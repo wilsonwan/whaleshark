@@ -30,7 +30,7 @@ export interface StandInPlayer {
   writeLine(line: string): Promise<void>;
   notify(method: string, params: Fields): Promise<void>;
   itemId(): string;
-  childThread(id: string): Fields;
+  childThread(id: string, parent?: string): Fields;
   turnObject(
     status: "inProgress" | "completed" | "interrupted" | "failed",
     error: Fields | null,
@@ -733,6 +733,81 @@ async function playMcp(player: StandInPlayer, script: string) {
   }
 }
 
+function childRun(player: StandInPlayer, threadId: string, parent = player.thread) {
+  const turnId = threadId + "-run";
+  const scoped = (method: string, fields: Fields) =>
+    player.notify(method, {
+      threadId,
+      turnId,
+      ...(method === "item/completed" && { completedAtMs: startedAtMs + 5 }),
+      ...fields,
+    });
+  const turn = (status: "inProgress" | "completed" | "interrupted" | "failed") =>
+    player.notify(status === "inProgress" ? "turn/started" : "turn/completed", {
+      threadId,
+      turn: {
+        ...player.turnObject(
+          status,
+          status === "failed" ? errorOf("private child failure", null) : null,
+        ),
+        id: turnId,
+      },
+    });
+  return {
+    async start() {
+      await player.notify("thread/started", {
+        thread: player.childThread(threadId, parent),
+      });
+      await turn("inProgress");
+    },
+    turn,
+    async progress() {
+      const command = commandItem(player, "read", "ls", {
+        status: "completed",
+        output: subagentOutput,
+        exitCode: 0,
+      });
+      await scoped("item/completed", { item: command });
+      await scoped("item/completed", { item: command });
+      await scoped("thread/tokenUsage/updated", {
+        tokenUsage: { total: counts(4), last: counts(1), modelContextWindow: 999 },
+      });
+    },
+    spawn: (receiver: string) =>
+      scoped("item/completed", {
+        item: {
+          ...collabCall(player, player.itemId(), undefined),
+          senderThreadId: threadId,
+          receiverThreadIds: [receiver],
+          status: "completed",
+        },
+      }),
+  };
+}
+
+async function spawnChildren(player: StandInPlayer, ids: string[], prompt = subagentPrompt) {
+  const call = collabCall(player, player.itemId(), undefined);
+  await item(player, "started", { ...call, prompt });
+  await item(player, "completed", { ...call, status: "completed", receiverThreadIds: ids, prompt });
+}
+
+async function childReports(player: StandInPlayer, reports: Record<string, string>) {
+  const call = {
+    ...collabCall(player, player.itemId(), undefined),
+    tool: "wait",
+    prompt: null,
+    receiverThreadIds: Object.keys(reports),
+  };
+  await item(player, "started", call);
+  await item(player, "completed", {
+    ...call,
+    status: "completed",
+    agentsStates: Object.fromEntries(
+      Object.entries(reports).map(([id, message]) => [id, { status: "completed", message }]),
+    ),
+  });
+}
+
 export const standInScripts: Record<string, StandInScript> = {
   async "mcp-relay"(player) {
     const { FakeTools } = await import("./fake-tool-scripts.ts");
@@ -913,6 +988,79 @@ export const standInScripts: Record<string, StandInScript> = {
     await finish(player);
   },
 
+  async subagents(player) {
+    const a = childRun(player, "first-child");
+    const b = childRun(player, "second-child");
+    const nested = childRun(player, "inner-child", "first-child");
+    await a.start();
+    await a.progress();
+    await spawnChildren(player, ["first-child", "second-child", "first-child"]);
+    await b.start();
+    await a.spawn("inner-child");
+    await nested.start();
+    await nested.turn("completed");
+    await b.turn("interrupted");
+    await a.turn("completed");
+    await childReports(player, { "first-child": "🐋".repeat(16001) });
+    await spawnChildren(player, ["unmatched"]);
+    await player.answerTurn();
+    await finish(player);
+  },
+  async "subagent-after-turn"(player) {
+    await begin(player, "subagent-after-turn");
+    const child = childRun(player, "idle-child");
+    await spawnChildren(player, ["idle-child"]);
+    await child.start();
+    await finish(player);
+    await player.waitForFile(releaseFileName);
+    await child.progress();
+    await child.turn("completed");
+  },
+  async "subagent-fail"(player) {
+    await begin(player, "subagent-fail");
+    const a = childRun(player, "failing-child");
+    const b = childRun(player, "closed-child");
+    await spawnChildren(player, ["failing-child", "closed-child"]);
+    await a.start();
+    await b.start();
+    await a.turn("failed");
+    await player.notify("thread/closed", { threadId: "closed-child" });
+    await childReports(player, { "closed-child": "late report" });
+    await finish(player);
+  },
+  async "subagent-stop"(player) {
+    await begin(player, "subagent-stop");
+    await spawnChildren(player, ["active-child", "sibling-child"]);
+    const one = childRun(player, "active-child");
+    const two = childRun(player, "sibling-child");
+    await one.start();
+    await two.start();
+    await player.waitForFile(releaseFileName);
+    await one.turn("completed");
+    await two.turn("completed");
+    await say(player, ["Both finished."], true);
+    await finish(player);
+  },
+  async "subagent-echo"(player) {
+    await begin(player, "subagent-echo");
+    const token = player.access("whaleshark")!.token;
+    const child = childRun(player, "echo-child");
+    await spawnChildren(player, ["echo-child"], "part one " + token.slice(0, 17));
+    await child.start();
+    await child.turn("completed");
+    await childReports(player, { "echo-child": token.slice(17) + " part two " + token });
+    await finish(player);
+  },
+  async "subagent-check"(player) {
+    await begin(player, "subagent-check");
+    const child = childRun(player, "check-child");
+    await spawnChildren(player, ["check-child"]);
+    await child.start();
+    await player.waitForFile(releaseFileName);
+    await child.turn("completed");
+    await childReports(player, { "check-child": "private report" });
+    await finish(player);
+  },
   async subagent(player) {
     const sub = `${player.thread}-sub`;
     const subTurn = "sub-turn-1";
@@ -1352,6 +1500,7 @@ export const standInScripts: Record<string, StandInScript> = {
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export function standInScriptName(text: string): string {
+  if (text.startsWith("Spawn one subagent with the one-line task")) return "subagent-check";
   if (text === "Reply with just OK. Do not use tools.") return "usage-check";
   if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";
   if (text.startsWith("Call Whaleshark find_tools")) return "mcp-length";

@@ -17,12 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
-import {
-  parseServerRelease,
-  releaseListFileName,
-  maxReleaseListBytes,
-} from "../apps/server/src/bundle/release.ts";
-import { readBounded } from "../apps/desktop/src/bounded-file.ts";
+import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
 import { desktopTimeoutMs, smokeReport } from "../apps/desktop/src/smoke-timing.ts";
 import { desktopSmoke } from "../apps/desktop/src/desktop-smoke.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
@@ -33,7 +28,7 @@ import {
   installerName,
   checkInstaller,
   windowsPath,
-  windowsRelease,
+  desktopRelease,
   checkSize,
   fromDesktop,
   packageDir,
@@ -102,22 +97,22 @@ function linuxLayout(app: string) {
     resources,
     server.version,
     dirname(bundleDir("linux-x64")),
-    !!process.env.WHALESHARK_RELEASE_LIST,
+    process.env.WHALESHARK_RELEASE_LIST,
   );
   return server;
 }
 
-export function checkRelease(
-  resources: string,
-  version: string,
-  folder: string,
-  required: boolean,
-) {
+export function checkRelease(resources: string, version: string, folder: string, list?: string) {
   const path = join(resources, releaseListFileName);
-  if (!required && !existsSync(path)) return;
-  const release = parseServerRelease(readBounded(path, maxReleaseListBytes));
-  if (release.version !== version)
-    throw new Error("The release version differs from the bundled server");
+  if (list === undefined) {
+    if (readdirSync(resources).includes(releaseListFileName))
+      throw Error("Unexpected packaged release list");
+    return;
+  }
+  const bytes = desktopRelease(path, version);
+  if (!bytes.equals(desktopRelease(list, version)))
+    throw Error("The packaged release list changed");
+  const release = parseServerRelease(bytes.toString());
   const file = release.files["linux-x64"];
   const actual = describeFile({ folder, version, name: file.name });
   if (file.size !== actual.size || file.sha256 !== actual.sha256)
@@ -223,8 +218,8 @@ export async function checkWindowsResources(
   const expected = ["app.asar", helperName];
   if (list !== undefined) {
     expected.push(releaseListFileName);
-    const actual = windowsRelease(join(resources, releaseListFileName), version);
-    if (!actual.equals(windowsRelease(list, version)))
+    const actual = desktopRelease(join(resources, releaseListFileName), version);
+    if (!actual.equals(desktopRelease(list, version)))
       throw Error("The packaged release list changed");
   }
   const files = readdirSync(resources);

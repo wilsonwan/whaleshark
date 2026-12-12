@@ -1,0 +1,284 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "vite-plus/test";
+
+const read = (name: string) => readFileSync(name, "utf8").replaceAll("\r\n", "\n");
+const workflow = (name: string) => read(".github/workflows/" + name + ".yml");
+const build = workflow("release-build");
+const tag = workflow("release");
+const ci = workflow("check");
+const sign = workflow("android-release");
+const install = read(".github/actions/install/action.yml");
+
+const checkout = `uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false`;
+const workspace = 'uses: ./.github/actions/install\n        with:\n          cache: "false"';
+const node = `uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false`;
+const download = (
+  name: string,
+  path: string,
+) => `uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ${name}
+          path: ${path}`;
+const upload = (
+  name: string,
+  path: string,
+  days = "${{ github.event_name == 'pull_request' && 1 || 7 }}",
+) => `uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${name}
+          path: ${path}
+          retention-days: ${days}
+          if-no-files-found: error`;
+const version = "${{ needs.version.outputs.version }}";
+const checked = "${{ needs.build.outputs.version }}";
+
+function job(text: string, name: string) {
+  return text
+    .split("\n  " + name + ":\n")[1]
+    .split(/\n  [\w-]+:/)[0]
+    .trimEnd()
+    .split("\n      - ");
+}
+function steps(
+  needs: string,
+  minutes: number,
+  extra = "",
+  runner = "ubuntu-latest",
+  condition = "",
+) {
+  return `    needs: ${needs}
+${condition}    runs-on: ${runner}
+    timeout-minutes: ${minutes}
+${extra}    steps:`;
+}
+const pr = "    if: github.event_name == 'pull_request'\n";
+const assembly = (apk: string) => [
+  checkout,
+  workspace,
+  download("release-linux", "incoming/linux"),
+  download("release-windows", "incoming/windows"),
+  download("release-server-x64", "incoming/x64"),
+  download("release-server-arm64", "incoming/arm64"),
+  download("server-release", "incoming/list"),
+  download(apk, "incoming/android"),
+  'run: node scripts/release-collect.ts incoming files "$VERSION"',
+  'run: node scripts/release-assemble.ts files "$VERSION"',
+];
+
+test("the read-only rehearsal is gated and cannot invoke signing or draft jobs", () => {
+  for (const text of [ci, tag, build, sign, install])
+    expect(text).not.toMatch(/pull_request_target|secrets: inherit|set -x|self-hosted/i);
+  for (const text of [ci, build, install])
+    expect(text).not.toMatch(
+      /\bsecrets\b|environment:|contents: write|github.token|GH_TOKEN|android-release\.yml|release\.yml|release-draft\.ts|ANDROID_RELEASE_|signing-certificate|release-key/i,
+    );
+  expect(ci).toContain("release: ${{ steps.paths.outputs.release }}");
+  expect(job(ci, "release-dry-run")).toEqual([
+    `    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.release == 'true'
+    uses: ./.github/workflows/release-build.yml`,
+  ]);
+  const [gate, ...checks] = job(ci, "gate");
+  expect(gate).toContain("release-dry-run");
+  expect(gate.slice(gate.indexOf("    if:"))).toBe(`    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:`);
+  expect(checks).toEqual([
+    `env:
+          RESULTS: \${{ toJSON(needs.*.result) }}
+        run: jq -e 'all(.[]; . == "success" or . == "skipped")' <<< "$RESULTS"`,
+  ]);
+  expect(ci).not.toMatch(/WHALESHARK_RELEASE_LIST|server-release-files/);
+  expect(build.split("  version:\n    runs-on:")[0]).toBe(`name: Build release files
+on:
+  workflow_call:
+    outputs:
+      version:
+        value: \${{ jobs.version.outputs.version }}
+permissions:
+  contents: read
+jobs:
+`);
+  const jobs = (text: string) =>
+    [...text.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
+  expect(jobs(build)).toEqual([
+    "version",
+    "server-x64",
+    "server-arm64",
+    "release-list",
+    "linux",
+    "windows",
+    "android-test",
+    "assemble-test",
+  ]);
+  expect(jobs(tag)).toEqual(["build", "android", "assemble", "draft"]);
+  expect(job(build, "version")).toEqual([
+    `    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: \${{ steps.check.outputs.version }}
+    steps:`,
+    checkout + "\n          fetch-depth: 0",
+    workspace,
+    `id: check
+        env:
+          DELETED: \${{ github.event.deleted }}
+        run: node scripts/check-release-event.ts`,
+  ]);
+});
+
+test("both cold native builds supply the one list to both desktop packages", () => {
+  for (const arch of ["x64", "arm64"])
+    expect(job(build, "server-" + arch)).toEqual([
+      steps("version", 15, "", arch === "x64" ? "ubuntu-latest" : "ubuntu-24.04-arm"),
+      checkout,
+      workspace,
+      "run: pnpm bundle:server" + (arch === "x64" ? "" : " --platform linux-arm64"),
+      "run: pnpm check:bundle",
+      upload(
+        "release-server-" + arch,
+        `apps/server/dist/bundle/whaleshark-server-${version}-linux-${arch}.tar.gz`,
+      ),
+    ]);
+  expect(job(build, "release-list")).toEqual([
+    steps("[version, server-x64, server-arm64]", 10),
+    checkout,
+    workspace,
+    download("release-server-x64", "x64"),
+    download("release-server-arm64", "arm64"),
+    "run: node scripts/server-release-files.ts x64 arm64\n        env:\n          RELEASE_VERSION: " +
+      version,
+    upload("server-release", "x64/server-release.json"),
+  ]);
+  for (const linux of [true, false]) {
+    const os = linux ? "linux" : "windows";
+    const env =
+      "    env:\n      WHALESHARK_RELEASE_LIST: list/server-release.json\n" +
+      (linux ? "      WHALESHARK_PACKAGE_CHECK_DIR: /tmp/whaleshark-package-check\n" : "");
+    const name = linux
+      ? `Whaleshark-${version}-x86_64.AppImage`
+      : `Whaleshark-Setup-${version}-x64.exe`;
+    expect(job(build, os)).toEqual([
+      steps("[version, release-list]", 30, env, linux ? "ubuntu-latest" : "windows-latest"),
+      checkout,
+      workspace,
+      download("server-release", "list"),
+      "run: pnpm package",
+      ...(linux
+        ? [
+            'run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"',
+          ]
+        : []),
+      "run: pnpm check:package",
+      upload("release-" + os, "apps/desktop/dist/package/" + name),
+    ]);
+  }
+});
+
+test("the disposable signing path cleans up and stops after recording a draft", () => {
+  const apk = "apps/android/app/build/outputs/apk/release/whaleshark-android-" + version + ".apk";
+  expect(job(build, "android-test")).toEqual([
+    steps("[version, release-list]", 30, "", "ubuntu-latest", pr),
+    checkout,
+    workspace,
+    `uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"`,
+    "run: node scripts/check-gradle-wrapper.ts",
+    "run: node scripts/android-sdk.ts",
+    download("server-release", "${{ runner.temp }}/server-release"),
+    'run: node scripts/android-release.ts check\n        env:\n          SERVER_RELEASE: "true"',
+    "run: node scripts/android-release.ts clean\n        if: always()",
+    upload("release-android-test", `|\n            ${apk}\n            ${apk}.sha256`, "1"),
+  ]);
+  expect(job(build, "assemble-test")).toEqual([
+    steps(
+      "[version, linux, windows, android-test]",
+      10,
+      `    env:\n      VERSION: ${version}\n`,
+      "ubuntu-latest",
+      pr,
+    ),
+    ...assembly("release-android-test"),
+    'run: node scripts/release-rehearse.ts files "$VERSION"',
+  ]);
+});
+
+test("only tag pushes call signing by name and only draft can write", () => {
+  const keys = ["KEYSTORE", "STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"].map(
+    (s) => "ANDROID_RELEASE_" + s,
+  );
+  expect(tag.split("\n  assemble:\n")[0]).toBe(`name: Draft a release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release-\${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/release-build.yml
+  android:
+    needs: build
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version: ${checked}
+      server-release: true
+    secrets:
+${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
+  expect(job(tag, "assemble")).toEqual([
+    steps("[build, android]", 10, `    env:\n      VERSION: ${checked}\n`),
+    ...assembly("whaleshark-android-" + checked),
+    upload("release-files", "files", "30"),
+  ]);
+  expect(job(tag, "draft")).toEqual([
+    `    needs: [build, assemble]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:`,
+    checkout,
+    node,
+    download("release-files", "files"),
+    `run: node scripts/release-draft.ts files "$VERSION"
+        env:
+          VERSION: ${checked}
+          GH_TOKEN: \${{ github.token }}`,
+  ]);
+});
+
+test("only ordinary installs restore the pnpm store and the documented exceptions stay narrow", () => {
+  expect(install.split("  steps:\n")[0]).toContain('    default: "true"');
+  expect(install.trimEnd().split("\n    - ").slice(1)).toEqual([
+    node.replaceAll("\n  ", "\n"),
+    `shell: bash
+      run: npm install --global "$(node -p 'require("./package.json").packageManager')"`,
+    `id: store
+      if: inputs.cache == 'true'
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"`,
+    `uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true'
+      with:
+        path: \${{ steps.store.outputs.path }}
+        key: pnpm-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-\${{ runner.os }}-\${{ runner.arch }}-`,
+    "shell: bash\n      run: pnpm install --frozen-lockfile",
+  ]);
+  const rules = read("AGENTS.md").split("### Workflows")[1];
+  expect(rules).toContain("The following exceptions apply. `android-release.yml`");
+  expect(rules).toContain(
+    "`release-build.yml` runs only by workflow_call from the read-only pull-request rehearsal or the tag build, with no secrets or write permission. `release.yml` runs only on pushes of tags matching `v*`. Only its `draft` job has `contents: write`, to create a draft release, and installs no packages. Its `android` job passes only the four named signing secrets to `android-release.yml`. All other jobs have `contents: read` only. Every other rule here holds.",
+  );
+});

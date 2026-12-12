@@ -138,7 +138,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       limits: true,
       limitStop: true,
       spendReset: true,
-      subagents: false,
+      subagents: true,
       stopSubagent: false,
       relayedServers: true,
       steer: true,
@@ -275,6 +275,7 @@ class CodexSession implements AdapterSession {
         session.#outputEnded = true;
         session.#tools?.end();
         session.#rpc.end();
+        session.#mapping.subagents.close();
         session.#requests.withdrawAll();
         void session.#agent?.close();
       },
@@ -311,6 +312,8 @@ class CodexSession implements AdapterSession {
     this.#mapping = new CodexMapping(
       {
         requests: this.#requests,
+        clock,
+        scrubChild: (text) => this.#tools?.output?.childText(text) ?? text,
         overflow: () => this.#giveUp("Codex sent too many events before it confirmed the turn."),
         report: (event) => {
           if (this.#failure !== undefined) return;
@@ -342,6 +345,7 @@ class CodexSession implements AdapterSession {
       onNotification: (method, params) => this.#notification(method, params),
       drop,
       rawLog: open.rawLog,
+      mainThread: () => this.#thread,
       scrub: this.#tools && ((line) => this.#tools?.output?.scrub(line) ?? line),
       clock,
     });
@@ -588,6 +592,7 @@ class CodexSession implements AdapterSession {
   }
 
   async close(): Promise<void> {
+    this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
     this.#switching?.confirm();
@@ -780,6 +785,7 @@ class CodexSession implements AdapterSession {
     const id = threadIdOf(result);
     if (!isFields(result) || !id || id === this.#thread || id === this.#open.reference)
       throw new Error(unreadableAnswerText);
+    this.#mapping.subagents.exclude(id);
     await this.#request("thread/unsubscribe", { threadId: id });
     const model = typeof result.model === "string" ? this.#find(result.model) : undefined;
     const mismatch = accessMismatch(mode, result, result.sandbox) ?? this.#opening.get(id);
@@ -885,6 +891,7 @@ class CodexSession implements AdapterSession {
   #giveUp(text: string): void {
     if (this.#over || this.#failure !== undefined) return;
     this.#mapping.turnRefused(text);
+    this.#mapping.subagents.close();
     this.#failure = text;
     this.#switching?.confirm();
     this.#turn?.steers?.stop();
@@ -903,6 +910,7 @@ class CodexSession implements AdapterSession {
     this.#report({ type: "exited", ...exit });
     this.#tools?.end();
     this.#tools?.output?.end(this.#open.rawLog);
+    this.#mapping.subagents.close();
     this.#limits.close();
     this.#over = true;
     this.#switching?.confirm();
@@ -912,6 +920,8 @@ class CodexSession implements AdapterSession {
   #report(event: AdapterEvent): void {
     if (this.#over) return;
     if (event.type === "turn-ended") {
+      if (this.#turn?.interrupt !== "none" || event.outcome === "interrupted")
+        this.#mapping.subagents.close();
       if (event.outcome === "failed" && event.limit?.resetsAt === null) {
         event = { ...event, limit: { resetsAt: this.#limits.pendingReset() } };
       }
