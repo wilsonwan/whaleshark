@@ -49,6 +49,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxAgentIdLength: 64,
     maxRequestKindLength: 64,
     maxItemIdLength: 100,
+    maxNoticeLength: 4000,
     maxHoldReasonLength: 80,
     maxRequestTitleLength: 200,
     maxRequestReasonLength: 4000,

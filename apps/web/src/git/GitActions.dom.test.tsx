@@ -16,7 +16,12 @@ const field = () =>
   within(tools()).getByRole<HTMLTextAreaElement>("textbox", { name: "Commit message" });
 const loaded = () => screen.findByRole("button", { name: "Fetch" });
 const actionCalls = (git: { calls: readonly { action: string }[] }) =>
-  git.calls.filter((call) => call.action !== "status" && call.action !== "diff");
+  git.calls.filter(
+    (call) =>
+      call.action !== "status" &&
+      call.action !== "diff" &&
+      !["account", "getPullRequest", "refreshPullRequest"].includes(call.action),
+  );
 
 async function start(change: MockRepositoryInit = {}, options: Partial<MockGitOptions> = {}) {
   const app = await startOpen({

@@ -48,6 +48,31 @@ describe("rows", () => {
     expect(fix.textContent).toContain("Idle");
   });
 
+  test("the pull request badge describes changes without changing the row name", () => {
+    const { source } = start([session("a", { title: "Fix", unread: true, pinnedAt: T0 })]);
+    const name = "Fix, whaleshark, Sample agent, Idle, unread, pinned";
+    for (const [state, checks, failed, pending, words, icon] of [
+      ["open", "none", 0, 0, "no checks", "none"],
+      ["draft", "pending", 0, 1, "1 check pending", "pending"],
+      ["open", "pending", 0, 99_999, "99999 checks pending", "pending"],
+      ["open", "failed", 1, 0, "1 check failed", "failed"],
+      ["draft", "failed", 99_999, 0, "99999 checks failed", "failed"],
+      ["open", "passed", 0, 0, "checks passed", "passed"],
+      ["merged", "passed", 0, 0, "checks passed", "merged"],
+      ["closed", "failed", 2, 0, "2 checks failed", "closed"],
+    ] as const) {
+      act(() => source.setPullRequest("a", { number: 12, state, checks, failed, pending }));
+      const description = `pull request 12, ${state}, ${words}`;
+      const button = screen.getByRole("button", { name, description });
+      expect(button.getAttribute("aria-describedby")).toBeTruthy();
+      expect(within(button).getByText("#12").querySelector(`[data-icon="${icon}"]`)).toBeTruthy();
+    }
+    act(() => source.setPullRequest("a", null));
+    const plain = screen.getByRole("button", { name });
+    expect(plain.getAttribute("aria-describedby")).toBeNull();
+    expect(within(plain).queryByText("#12")).toBeNull();
+  });
+
   test("an empty title shows New session, muted", () => {
     start([session("a", { title: "" })]);
     const empty = row("New session");

@@ -138,6 +138,7 @@ export interface SampleSet {
 export interface MockSource extends SessionSource {
   /** Adds or replaces whole entities, as a server would report them. */
   put(entities: { projects?: readonly Project[]; sessions?: readonly Session[] }): void;
+  setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
   /** Removes entities by id. */
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
   /**
@@ -1089,6 +1090,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           model,
           thinkingLevel,
           context: null,
+          pullRequest: null,
         },
       ],
     });
@@ -1347,6 +1349,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     updateSettings,
     listAgents: () => Promise.resolve(ok(agents)),
     startSession,
+    setPullRequest(id, pullRequest) {
+      const session = findAny(id);
+      if (session) publish({ sessions: [{ ...session, pullRequest }] });
+    },
     put: ({ projects = [], sessions = [] }) =>
       publish(
         { projects, sessions },

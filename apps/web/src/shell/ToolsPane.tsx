@@ -7,7 +7,7 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { useSyncExternalStore, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { GitView } from "../git/GitView";
-import { retireGitStore, setGitCommandSource } from "../git/holder";
+import { retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
 import type { Session } from "../sessions/model";
 import { Tabs, type TabItem } from "../ui/Tabs";
@@ -43,6 +43,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const tab = useToolsTab();
   const book = usePageTabs();
   const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
+  useGitDirectory(source, session);
   const open = session !== null;
   useLayoutEffect(() => {
     setGitCommandSource(source);
