@@ -77,6 +77,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.wilsonwan.whaleshark"
+        testInstrumentationRunner = "io.github.wilsonwan.whaleshark.PageContainmentTest"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionName = appVersion.first

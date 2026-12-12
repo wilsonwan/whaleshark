@@ -41,7 +41,7 @@ export const approvalCommand = "pnpm install";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
 const sessionRowLabel = new RegExp(
-  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(, unread)?(, pinned)?$`,
+  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(?:, working in the background: pnpm build in the background)?(, unread)?(, pinned)?$`,
 );
 
 /** The canvas colour the app must show in each system scheme. */
@@ -161,7 +161,7 @@ export function panelTitle(root: ParentNode): string | null {
 /** The button of the approvals panel with exactly this text, once its request is loaded. */
 export function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
-    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button',
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button:enabled:not([aria-disabled="true"])',
   );
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
@@ -731,7 +731,7 @@ async function pickSuggestion(
   await picked;
 }
 
-async function sha256(file: File) {
+async function sha256(file: Blob) {
   const bytes = await file.arrayBuffer();
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -801,6 +801,104 @@ async function checkComposerInputs() {
   );
   pressEnter(field, false);
   await received;
+}
+
+export function buildNoticeShown(root: ParentNode) {
+  return conversationParts(root, '[role="note"][aria-label="Session notice"]').some(
+    (note) =>
+      note.textContent === "The build passed." &&
+      note.querySelector("strong")?.textContent === "build",
+  );
+}
+
+export function secretProvided(root: ParentNode, hash: string) {
+  const line = conversationParts(root, 'article[aria-label="Secret requested"] [data-end]').at(-1);
+  const reply = conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').at(-1);
+  return (
+    line?.textContent === "Provided" &&
+    !!reply &&
+    follows(reply, line) &&
+    reply.textContent?.includes(hash) === true
+  );
+}
+
+async function checkSecretAnswer(action: "Provide" | "Decline") {
+  await sendFromComposer("tools-secret");
+  const field = () =>
+    document.querySelector<HTMLInputElement>(
+      'section[aria-labelledby] input[type="password"][aria-label="Package registry token"]',
+    );
+  await until(
+    () => panelTitle(document) === "Secret requested" && field() !== null,
+    `the secret request to ${action}`,
+    turnTimeoutMs,
+  );
+  const value = crypto.randomUUID();
+  const hash = await sha256(new Blob([value]));
+  const input = field()!;
+  input.focus();
+  document.execCommand("insertText", false, value);
+  document.execCommand("undo");
+  if (input.value) throw new Error("Could not undo typing in the secret field");
+  document.execCommand("redo");
+  if (input.value !== value) throw new Error("Could not redo typing in the secret field");
+  await until(() => panelButton(document, action) !== null, action);
+  panelButton(document, action)!.click();
+  await Promise.resolve();
+  const pending = field();
+  if (!pending?.disabled) throw new Error("Expected a pending secret answer");
+  // Chromium only runs editing commands on an enabled field. Try them before the reply arrives.
+  pending.disabled = false;
+  pending.focus();
+  document.execCommand("undo");
+  const empty = !pending.value;
+  document.execCommand("redo");
+  pending.disabled = true;
+  if (!empty || pending.value) throw new Error(`Expected a fresh secret field after ${action}`);
+  await until(() => panelTitle(document) === null, "the secret panel to go", turnTimeoutMs);
+  if (action === "Provide") {
+    await until(
+      () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
+      "Provided and the hash in the last reply",
+      turnTimeoutMs,
+    );
+  } else await untilDone("the declined secret request to finish");
+}
+
+async function checkAgentTools() {
+  await sendFromComposer("tools-message");
+  await until(
+    () => buildNoticeShown(document) && smokeSessionState(document) === "Done",
+    "the build notice with build in bold",
+    turnTimeoutMs,
+  );
+
+  await checkSecretAnswer("Provide");
+
+  await sendFromComposer("tools-hold");
+  const marked = () =>
+    smokeSessionRow(document)?.textContent?.includes(
+      "In the background: pnpm build in the background",
+    );
+  await until(
+    () =>
+      smokeSessionState(document) === "Working" &&
+      marked() === true &&
+      agentReplyShown(document, "keep_working gave"),
+    "the background mark and the hold reply",
+    turnTimeoutMs,
+  );
+  const composer = messageField(document)!;
+  typeInto(composer, "tools-release");
+  pressEnter(composer, true);
+  await until(
+    () =>
+      smokeSessionState(document) === "Done" &&
+      marked() === false &&
+      userMessageCount(document, "tools-release") === 1,
+    "the background mark to go",
+    turnTimeoutMs,
+  );
 }
 
 async function checkSteering() {
@@ -1077,6 +1175,8 @@ export async function checkSession() {
     () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
     turnTimeoutMs,
   );
+  // The fake waits for tool discovery once per process. Archiving closes this agent.
+  await checkSecretAnswer("Decline");
   await checkSessionList();
   await sendFromComposer("approval");
   await answerInPanel("Run a command", "Allow once");
@@ -1099,6 +1199,7 @@ export async function checkSession() {
   );
   await checkQueue();
   await checkCompaction();
+  await checkAgentTools();
 }
 
 export async function checkShell(channel: SmokeChannel, packaged = false) {

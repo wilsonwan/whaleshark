@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
+import { forgeChangedFileSchema, forgeFileDiffSchema, forgeFilePathSchema } from "./forge-files.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
@@ -169,6 +170,25 @@ export const forgeMethods = {
     result: page.extend({ items: z.array(pullSummary).max(50) }),
   },
   "forge.pullRequest": { params: item, result: z.object({ repository, pullRequest }) },
+  "forge.changedFiles": {
+    params: item.extend({ cursor: cursor.optional() }),
+    result: z
+      .object({
+        items: z.array(forgeChangedFileSchema).max(100),
+        next: cursor.nullable(),
+        filesCapped: z.boolean(),
+        unreadable: safeCount(),
+      })
+      .refine(({ items, unreadable }) => items.length + unreadable <= 100),
+  },
+  "forge.fileDiff": {
+    params: item.extend({ path: forgeFilePathSchema }),
+    result: forgeFileDiffSchema,
+  },
+  "forge.startText": {
+    params: z.object({ target, number, kind: z.enum(["issue", "pullRequest"]) }),
+    result: z.object({ text: boundedText(16_384) }),
+  },
   "forge.comments": {
     params: z.object({ target, number, cursor: cursor.optional() }),
     result: commentPage,

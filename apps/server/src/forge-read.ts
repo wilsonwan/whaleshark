@@ -2,6 +2,7 @@ import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whal
 import type { DatabaseSync } from "node:sqlite";
 import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
 import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
+import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
 
 type List = "forge.issues" | "forge.pullRequests";
@@ -111,6 +112,30 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         repository,
         pullRequest: { ...withSessions(pull), commentPage: comments(number, pull.commentPage) },
       };
+    },
+    "forge.changedFiles": async (params: ParsedParams<"forge.changedFiles">) => {
+      const { forge, repo, request, read, binding } = await resolve(params);
+      const { number, cursor } = params;
+      const key = binding("forge.changedFiles", number, 100);
+      const { after } = cursors.open(key, cursor);
+      const page = await read(["forge.changedFiles", number, after], () =>
+        forge.listChangedFiles(repo, number, after, request),
+      );
+      return { ...page, next: cursors.issue(key, page.next) };
+    },
+    "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff">) => {
+      const { forge, repo, request, read } = await resolve(params);
+      const { number, path } = params;
+      return read(["forge.fileDiff", number, path], () =>
+        forge.readFileDiff(repo, number, path, request),
+      );
+    },
+    "forge.startText": async (params: ParsedParams<"forge.startText">) => {
+      const { forge, repo, request, read } = await resolve(params);
+      const { number, kind } = params;
+      return read(["forge.startText", kind, number], async () =>
+        startText(repo, await forge.readStartItem(repo, kind, number, request)),
+      );
     },
     "forge.comments": async (params: ParsedParams<"forge.comments">) => {
       const { forge, repo, request, read, comments, binding } = await resolve(params);
