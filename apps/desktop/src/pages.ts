@@ -3,7 +3,7 @@ import type { BrowserWindow, Rectangle } from "electron";
 import { pageChannels } from "./page-channels";
 import { pageView, preparePages, suppressLinks } from "./page-view";
 import type { ServerIpc } from "./server-bridge";
-import type { ChosenServer, Machines } from "./ssh/machines";
+import type { MachineServers, Machines } from "./ssh/machines";
 import { placeView, shortcuts } from "./view-placement";
 import { fromOwnPage } from "./window-controls";
 
@@ -43,7 +43,7 @@ const bound = (s: string) => Array.from(s.slice(0, 4000)).slice(0, 2000).join(""
 export function installPages(
   ipc: ServerIpc,
   win: BrowserWindow,
-  server: ChosenServer,
+  server: MachineServers,
   machines: Pick<Machines, "chosen" | "onChange">,
 ) {
   let prepared: ReturnType<typeof preparePages> | undefined;
@@ -70,19 +70,26 @@ export function installPages(
     live.set(row.key.page, row);
   }
   function connected(row: Live) {
-    const state = server.state;
+    const state = server.getState(row.key.machine);
     return (
-      state.machine === row.key.machine &&
+      machines.chosen() === row.key.machine &&
+      state?.machine === row.key.machine &&
       state.state === "connected" &&
       state.connection === row.connection
     );
   }
   async function load(row: Live) {
     const { machine, session, page } = row.key;
-    const state = server.state;
-    if (state.machine !== machine || state.state !== "connected") return end(row, "offline");
+    const state = server.getState(row.key.machine);
+    if (state?.machine !== machine || state.state !== "connected") return end(row, "offline");
     row.connection = state.connection;
-    const reply = await server.request("pages.read", { session, page }, undefined, machine);
+    const reply = await server.request(
+      "pages.read",
+      { session, page },
+      undefined,
+      machine,
+      row.connection,
+    );
     if (!current(row)) return;
     if (!connected(row) || reply.machine !== machine) return end(row, "offline");
     if (reply.outcome === "error")
@@ -130,7 +137,7 @@ export function installPages(
     report(row, "ready", { title: parsed.data.page.title });
   }
   function open(key: PageKey) {
-    if (key.machine !== server.state.machine || key.load <= lastLoad) return;
+    if (key.machine !== machines.chosen() || key.load <= lastLoad) return;
     lastLoad = key.load;
     for (const row of live.values()) {
       if (row.key.machine !== key.machine || row.key.session !== key.session) end(row);

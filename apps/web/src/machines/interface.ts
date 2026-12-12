@@ -1,4 +1,11 @@
-import { readState, unreadableState, type ServerState } from "../desktop/server";
+import { maxEntries, maxNameCharacters } from "./fields";
+import {
+  readState,
+  unreadableState,
+  validMachine,
+  type DesktopServer,
+  type ServerState,
+} from "../desktop/server";
 
 export interface MachineSummary {
   id: string;
@@ -6,6 +13,7 @@ export interface MachineSummary {
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
+  selection?: number;
   state: ServerState;
   activity?: "idle" | "busy" | "unknown";
   host?: string;
@@ -37,6 +45,7 @@ export type MachineResult =
 export type MachineView = { user: string; hostname: string; port: number } | { error: string };
 
 export interface DesktopMachines {
+  server(id: string): DesktopServer;
   /** This computer first, then the saved connections in the order saved. */
   list(): Promise<MachineSummary[]>;
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
@@ -86,10 +95,27 @@ function readSummary(value: unknown): MachineSummary | undefined {
   const summary = record(value);
   if (!summary) return undefined;
   const { id, name, kind, active } = summary;
-  if (!isText(id) || id === "" || !isText(name) || typeof active !== "boolean") return undefined;
+  if (
+    !validMachine(id) ||
+    !isText(name) ||
+    !name ||
+    name.length > 2 * maxNameCharacters ||
+    Array.from(name).length > maxNameCharacters ||
+    /\p{Cc}/u.test(name) ||
+    typeof active !== "boolean"
+  )
+    return undefined;
   if (kind !== "local" && kind !== "ssh") return undefined;
-  const state = { ...(readState(summary.state) ?? unreadableState), machine: id };
+  if ((kind === "local") !== (id === "local")) return undefined;
+  const checked = record(summary.state)?.machine === id ? readState(summary.state) : undefined;
+  const state = checked ?? { ...unreadableState, machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
+  if (
+    typeof summary.selection === "number" &&
+    Number.isSafeInteger(summary.selection) &&
+    summary.selection > 0
+  )
+    read.selection = summary.selection;
   if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
     read.activity = summary.activity;
   if (kind === "local") return read;
@@ -106,9 +132,11 @@ function readList(value: unknown): MachineSummary[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const machines: MachineSummary[] = [];
-  for (const item of value) {
+  let saved = 0;
+  for (const item of value.slice(0, maxEntries + 1)) {
     const machine = readSummary(item);
     if (!machine || seen.has(machine.id)) continue;
+    if (machine.kind === "ssh" && ++saved > maxEntries) continue;
     seen.add(machine.id);
     machines.push(machine);
   }
@@ -121,7 +149,7 @@ function readResult(value: unknown): MachineResult {
   const result = record(value);
   if (!result) return unreadableResult;
   if (result.ok === true) {
-    return isText(result.id) && result.id !== "" ? { ok: true, id: result.id } : unreadableResult;
+    return validMachine(result.id) ? { ok: true, id: result.id } : unreadableResult;
   }
   if (result.ok !== false || !isText(result.message)) return unreadableResult;
   const field = entryFields.find((name) => name === result.field);
@@ -142,7 +170,7 @@ function readView(value: unknown): MachineView {
   return { error: view && isText(view.error) ? cut(view.error) : unreadableResultText };
 }
 
-export function readMachines(value: unknown): DesktopMachines | undefined {
+export function readMachines(value: unknown): Omit<DesktopMachines, "server"> | undefined {
   const source = record(value);
   if (!source) return undefined;
   const raw: Record<string, (...args: unknown[]) => unknown> = {};
@@ -199,7 +227,7 @@ export function readMachines(value: unknown): DesktopMachines | undefined {
     chosen: async () => {
       try {
         const chosen = await raw.chosen!();
-        return isText(chosen) && chosen !== "" ? chosen : "local";
+        return validMachine(chosen) ? chosen : "local";
       } catch {
         return "local";
       }

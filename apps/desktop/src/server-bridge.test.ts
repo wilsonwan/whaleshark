@@ -45,6 +45,7 @@ function setup() {
   } as const;
   const connection = {
     state,
+    getState: vi.fn(() => state),
     request: vi.fn(async () => ({
       outcome: "failure" as const,
       machine: "local",
@@ -99,27 +100,44 @@ describe("the server bridge", () => {
   test("acts on every message from the window's own page", async () => {
     const { connection, send, own } = setup();
     expect(await send(serverChannels.install, own)).toEqual({ ok: true });
-    expect(send(serverChannels.getState, own)).toBe(connection.state);
+    expect(send(serverChannels.getState, own, "local")).toBe(connection.state);
+    expect(connection.getState).toHaveBeenCalledWith("local");
     expect(await send(serverChannels.request, own, "ping", {})).toEqual({
       outcome: "failure",
       machine: "local",
       reason: "timeout",
     });
-    expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined, undefined);
-    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 }, "local");
-    expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 }, "local");
+    expect(connection.request).toHaveBeenCalledWith(
+      "ping",
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    );
+    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 }, "local", 5, 3);
+    expect(connection.request).toHaveBeenLastCalledWith(
+      "ping",
+      {},
+      { timeoutMs: 60_000 },
+      "local",
+      5,
+      3,
+    );
     const bytes = new ArrayBuffer(1);
     const params = { name: "n", size: 1 };
-    expect(await send(serverChannels.upload, own, params, bytes, 3, "local")).toMatchObject({
+    expect(
+      await send(serverChannels.upload, own, params, bytes, 3, "local", 5, undefined),
+    ).toMatchObject({
       reason: "timeout",
     });
-    expect(connection.upload).toHaveBeenCalledWith(params, bytes, 3, "local");
-    send(serverChannels.dropUpload, own, 3, "local");
-    expect(connection.dropUpload).toHaveBeenCalledWith(3, "local");
-    send(serverChannels.retry, own);
-    expect(connection.retry).toHaveBeenCalledOnce();
-    send(serverChannels.acknowledge, own, 3);
-    expect(connection.acknowledge).toHaveBeenCalledWith(3);
+    expect(connection.upload).toHaveBeenCalledWith(params, bytes, 3, "local", 5, undefined);
+    send(serverChannels.dropUpload, own, 3, "local", 5);
+    expect(connection.dropUpload).toHaveBeenCalledWith(3, "local", 5);
+    send(serverChannels.retry, own, "local");
+    expect(connection.retry).toHaveBeenCalledExactlyOnceWith("local");
+    send(serverChannels.acknowledge, own, 3, "local", 5);
+    expect(connection.acknowledge).toHaveBeenCalledWith(3, "local", 5);
   });
 
   const strangers = {
@@ -136,12 +154,13 @@ describe("the server bridge", () => {
     };
     expect(send(serverChannels.install, event)).toBeUndefined();
     expect(install).not.toHaveBeenCalled();
-    expect(send(serverChannels.getState, event)).toBeUndefined();
+    expect(send(serverChannels.getState, event, "local")).toBeUndefined();
+    expect(connection.getState).not.toHaveBeenCalled();
     expect(send(serverChannels.request, event, "ping", {})).toBeUndefined();
     expect(
-      send(serverChannels.upload, event, { name: "n", size: 0 }, new ArrayBuffer(0), 3, "local"),
+      send(serverChannels.upload, event, { name: "n", size: 0 }, new ArrayBuffer(0), 3, "local", 5),
     ).toBeUndefined();
-    send(serverChannels.dropUpload, event, 3, "local");
+    send(serverChannels.dropUpload, event, 3, "local", 5);
     expect(connection.upload).not.toHaveBeenCalled();
     expect(connection.dropUpload).not.toHaveBeenCalled();
     send(serverChannels.retry, event);

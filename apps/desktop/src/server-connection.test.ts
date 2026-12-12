@@ -563,6 +563,19 @@ describe("a slow page", () => {
     expect(events.at(-1)).toMatchObject({ connection: 2 });
   });
 
+  test("an empty queue admits one event larger than 8 MiB", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0, "🐋".repeat(250), 8000));
+    expect(connection.unacknowledged.bytes).toBeGreaterThan(maxUnackedBytes);
+    expect(events).toHaveLength(1);
+    expect(last().closed).toBe(false);
+    last().send(changed(1));
+    expect(last().closed).toBe(true);
+    expect(events).toHaveLength(1);
+  });
+
   test("past 8 MiB of unacknowledged events, forwarding stops, and the memory held stays bounded", async () => {
     const { connection, last, events } = setup();
     last().hello();

@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { EventEmitter } from "node:events";
 import { expect, test, vi, beforeEach } from "vite-plus/test";
 import type { BrowserWindow } from "electron";
-import type { ChosenServer, Machines } from "./ssh/machines";
+import type { MachineServers, Machines } from "./ssh/machines";
 import type { RequestOutcome } from "./server-connection";
 import { installPages } from "./pages";
 import { pageChannels } from "./page-channels";
@@ -112,7 +112,10 @@ function setup() {
   const clear = installPages(
     { on: (k, fn) => ipc.on(k, fn), handle: vi.fn() },
     win as unknown as BrowserWindow,
-    server as unknown as ChosenServer,
+    {
+      getState: (id: string) => (id === server.state.machine ? server.state : undefined),
+      request,
+    } as unknown as MachineServers,
     {
       chosen: () => server.state.machine,
       onChange: (listener) => {
@@ -310,6 +313,7 @@ test("machine, connection, page, revision, and load identify a read", async () =
     { session: "s", page: "p" },
     undefined,
     "local",
+    1,
   );
   server.state.machine = "abcdef123456";
   machines.emit("change", [{ id: server.state.machine, active: true }]);

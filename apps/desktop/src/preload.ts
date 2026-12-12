@@ -35,6 +35,7 @@ ipcRenderer.on(promptChannels.changed, (_event, prompt: unknown) => {
 */
 const eventListeners = new Set<(event: unknown) => void>();
 ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
+  const { machine, connection } = value as { machine: string; connection: number };
   for (const listener of eventListeners) {
     try {
       listener(value);
@@ -44,7 +45,7 @@ ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
       });
     }
   }
-  ipcRenderer.send(serverChannels.acknowledge, 1);
+  ipcRenderer.send(serverChannels.acknowledge, 1, machine, connection);
 });
 
 const argument = process.argv.findLast((arg) => arg.startsWith(startupSwitch));
@@ -147,16 +148,46 @@ contextBridge.exposeInMainWorld("whaleshark", {
     ...(startup?.carriedServer
       ? { install: () => ipcRenderer.invoke(serverChannels.install) }
       : {}),
-    getState: () => ipcRenderer.invoke(serverChannels.getState),
-    request: (method: unknown, params: unknown, options: unknown, machine: unknown) =>
-      ipcRenderer.invoke(serverChannels.request, method, params, options, machine),
-    upload: (params: unknown, bytes: unknown, id: unknown, machine: unknown) =>
+    getState: (machine: unknown) => ipcRenderer.invoke(serverChannels.getState, machine),
+    request: (
+      method: unknown,
+      params: unknown,
+      options: unknown,
+      machine: unknown,
+      connection: unknown,
+      selection: unknown,
+    ) =>
+      ipcRenderer.invoke(
+        serverChannels.request,
+        method,
+        params,
+        options,
+        machine,
+        connection,
+        selection,
+      ),
+    upload: (
+      params: unknown,
+      bytes: unknown,
+      id: unknown,
+      machine: unknown,
+      connection: unknown,
+      selection: unknown,
+    ) =>
       bytes instanceof ArrayBuffer && bytes.byteLength <= maxFileBytes
-        ? ipcRenderer.invoke(serverChannels.upload, params, bytes, id, machine)
+        ? ipcRenderer.invoke(
+            serverChannels.upload,
+            params,
+            bytes,
+            id,
+            machine,
+            connection,
+            selection,
+          )
         : undefined,
-    dropUpload: (id: unknown, machine: unknown) =>
-      ipcRenderer.send(serverChannels.dropUpload, id, machine),
-    retry: () => ipcRenderer.send(serverChannels.retry),
+    dropUpload: (id: unknown, machine: unknown, connection: unknown) =>
+      ipcRenderer.send(serverChannels.dropUpload, id, machine, connection),
+    retry: (machine: unknown) => ipcRenderer.send(serverChannels.retry, machine),
     onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
     onEvent: (listener: unknown) => {
       if (typeof listener !== "function") return () => {};

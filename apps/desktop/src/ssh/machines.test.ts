@@ -201,9 +201,9 @@ describe("the chosen machine", () => {
 
   test("the server part speaks to it: its state and its requests", async () => {
     const t = setup({ entries: [machine(1)], chosen: id(1) });
-    expect(t.server.state).toMatchObject({ machine: id(1), state: "connecting" });
+    expect(t.server.getState(id(1))).toMatchObject({ machine: id(1), state: "connecting" });
     await connected(t, id(1));
-    const outcome = t.server.request("ping", {}, undefined, id(1));
+    const outcome = t.server.request("ping", {}, undefined, id(1), 1);
     await settle();
     t.last(id(1)).send({ type: "reply", id: t.last(id(1)).requests()[0]!.id, result: {} });
     expect(await outcome).toMatchObject({ outcome: "result", machine: id(1) });
@@ -212,6 +212,8 @@ describe("the chosen machine", () => {
 
   test.each([
     ["the machine chosen before", "local"],
+    ["an unknown machine", id(99)],
+    ["an invalid machine", "ABCDEFGHIJKL"],
     ["no machine", undefined],
   ])("a request from the page for %s is refused and sent nowhere", async (_name, machineId) => {
     const t = setup({ entries: [machine(1)] });
@@ -221,12 +223,12 @@ describe("the chosen machine", () => {
     const sent = () => [t.last("local").requests().length, t.last(id(1)).requests().length];
     const before = sent();
     expect(
-      await t.server.request("projects.add", { path: "/code/x" }, undefined, machineId),
-    ).toEqual({ outcome: "failure", machine: id(1), reason: "not_connected" });
+      await t.server.request("projects.add", { path: "/code/x" }, undefined, machineId, 1, 1),
+    ).toMatchObject({ outcome: "failure", reason: "connection_lost" });
     expect(sent()).toEqual(before);
   });
 
-  test("choosing moves the page: it gets the new state, then only the new machine's events", async () => {
+  test("choosing keeps both machines attached to the page", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, "local");
     await connected(t, id(1));
@@ -239,7 +241,7 @@ describe("the chosen machine", () => {
       data: { ...directoryChanged.data, seq: 2, previous: 1 },
     });
     t.last(id(1)).send(directoryChanged);
-    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local", id(1)]);
+    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local", "local", id(1)]);
     expect(t.machines.chosen()).toBe(id(1));
   });
 
@@ -285,13 +287,17 @@ describe("the chosen machine", () => {
     expect(t.pageStates).toHaveLength(before);
   });
 
-  test("events and acknowledgements follow the chosen machine", async () => {
+  test("acknowledgements follow their own connection", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, id(1));
     t.machines.choose(id(1));
     t.last(id(1)).send(directoryChanged);
-    expect(t.registry.server.state.machine).toBe(id(1));
-    t.server.acknowledge(1);
+    const link = t.registry.target(id(1))!.connection;
+    t.machines.choose("local");
+    t.server.acknowledge(1, "local", 1);
+    expect(link.unacknowledged.events).toBe(1);
+    t.server.acknowledge(1, id(1), 1);
+    expect(link.unacknowledged.events).toBe(0);
     t.server.pageReset();
   });
 });
@@ -319,7 +325,7 @@ describe("saving", () => {
     const added = (result as { id: string }).id;
     expect(t.count(added)).toBe(1);
     expect(t.machines.chosen()).toBe(added);
-    expect(t.pageStates.at(-1)).toMatchObject({ machine: added, state: "connecting" });
+    expect(t.server.getState(added)).toMatchObject({ machine: added, state: "connecting" });
     expect(
       JSON.parse(require("node:fs").readFileSync(join(folder, storeFileName), "utf8")),
     ).toEqual({
@@ -568,10 +574,10 @@ describe("connect, disconnect and Try again", () => {
     expect(t.count("local")).toBe(2);
   });
 
-  test("the server part's retry is Try again for the chosen machine", async () => {
-    const t = setup({ entries: [machine(1)], chosen: id(1) });
+  test("the server part retries a background machine without prompting", async () => {
+    const t = setup({ entries: [machine(1)], chosen: "local" });
     t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
-    t.server.retry();
+    t.server.retry(id(1));
     await settle();
     expect(t.gate.refresh).toHaveBeenCalledOnce();
     expect(t.count(id(1))).toBe(2);
@@ -665,14 +671,15 @@ describe("the network coming back", () => {
 });
 
 describe("things at once", () => {
-  test("a state change of a machine that is not chosen does not reach the page", async () => {
+  test("a state change of a machine that is not chosen reaches the page", async () => {
     const t = setup({ entries: [machine(1)] });
     const before = t.pageStates.length;
     await connected(t, id(1));
-    expect(t.pageStates).toHaveLength(before);
+    expect(t.pageStates).toHaveLength(before + 1);
+    expect(t.pageStates.at(-1)).toMatchObject({ machine: id(1), connection: 1 });
   });
 
-  test("choosing while events arrive ends with the new machine's state and none of the old one's later events", async () => {
+  test("switching back and forth keeps events on their original link", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, "local");
     await connected(t, id(1));
@@ -686,7 +693,7 @@ describe("things at once", () => {
     t.last(id(1)).send(directoryChanged);
     t.machines.choose(id(1));
     expect(t.pageStates.at(-1)).toMatchObject({ machine: id(1) });
-    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local"]);
+    expect(t.pageEvents.map((event) => event.machine)).toEqual(["local", "local", id(1)]);
   });
 
   test("a machine removed and then chosen is not chosen", () => {
@@ -744,23 +751,30 @@ describe("closing", () => {
   });
 });
 
-test("uploads only to the chosen machine and drops the call when it changes", async () => {
+test("equal upload ids, drops and leaving a machine affect only their link", async () => {
   const t = setup({ entries: [machine(1)] });
   await connected(t, "local");
   await connected(t, id(1));
-  const upload = (machine: string) =>
-    t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, machine);
-  expect(await upload(id(1))).toMatchObject({ outcome: "failure", reason: "not_connected" });
-  expect(t.last("local").requests()).toHaveLength(0);
-  expect(t.last(id(1)).requests()).toHaveLength(0);
-  const pending = upload("local");
+  const upload = (machine: string, number: number) =>
+    t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, machine, number);
+  const local = upload("local", 1);
+  const remote = upload(id(1), 2);
   expect(t.last("local").requests()).toHaveLength(1);
-  t.machines.choose(id(1));
-  expect(await pending).toMatchObject({ outcome: "failure", reason: "connection_lost" });
-  const other = upload(id(1));
   expect(t.last(id(1)).requests()).toHaveLength(1);
-  t.server.dropUpload(1, id(1));
-  expect(await other).toMatchObject({ outcome: "failure" });
+  t.server.dropUpload(1, id(1), 1);
+  t.server.dropUpload(1, "local", 1);
+  expect(await local).toMatchObject({ reason: "connection_lost" });
+  expect(await upload(id(1), 2)).toMatchObject({ code: "invalid_params" });
+  const second = upload("local", 1);
+  t.machines.choose(id(1));
+  expect(await second).toMatchObject({ reason: "connection_lost" });
+  const attachment = { name: "n", size: 1, id: "a1", kind: "file", mediaType: null };
+  t.last(id(1)).send({
+    type: "reply",
+    id: t.last(id(1)).requests()[0]!.id,
+    result: { attachment },
+  });
+  expect(await remote).toMatchObject({ outcome: "result", machine: id(1), connection: 2 });
 });
 
 test("only the attempt started by the person's action may ask", async () => {
@@ -818,4 +832,217 @@ test("reloading while a retry checks SSH does not let the next page ask", async 
   t.server.pageReset();
   await pending;
   expect(t.attempts).toEqual(["background"]);
+});
+
+describe("the page on every link", () => {
+  test("a delayed chooser write is never dispatched or accepted after switching back", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    const selection = t.machines.list()[0]!.selection;
+    const write = () =>
+      t.server.request("projects.add", { path: "/p" }, undefined, "local", 1, selection);
+    const pending = write();
+    const remote = t.server.request("ping", {}, undefined, id(1), 2);
+    const local = t.last("local");
+    expect(local.requests()).toHaveLength(1);
+    t.machines.choose(id(1));
+    t.machines.choose("local");
+    expect(t.machines.list()[0]!.selection).not.toBe(selection);
+    expect(await write()).toMatchObject({ reason: "connection_lost" });
+    local.send({
+      type: "reply",
+      id: local.requests()[0]!.id,
+      error: { code: "invalid_params", message: "old" },
+    });
+    t.last(id(1)).send({ type: "reply", id: t.last(id(1)).requests()[0]!.id, result: {} });
+    expect(await pending).toMatchObject({ reason: "connection_lost" });
+    expect(await remote).toMatchObject({ outcome: "result", machine: id(1), connection: 2 });
+    expect(local.requests()).toHaveLength(1);
+    expect(t.last(id(1)).requests()).toHaveLength(1);
+  });
+
+  test.each(["route", "disconnect", "drop"])(
+    "a %s change retires the old connection before another write",
+    async (change) => {
+      const t = setup({ entries: [machine(1)] });
+      const target = id(1);
+      await connected(t, target);
+      const old = t.last(target);
+      const write = () => t.server.request("projects.add", { path: "/p" }, undefined, target, 1);
+      const pending = write();
+      old.send(directoryChanged);
+      old.send({
+        type: "reply",
+        id: old.requests()[0]!.id,
+        error: { code: "invalid_params", message: "old" },
+      });
+      if (change === "route") t.machines.save({ ...machine(1), host: "else.test" });
+      if (change === "disconnect") {
+        t.machines.disconnect(target);
+        t.machines.connect(target);
+      }
+      if (change === "drop") {
+        old.end();
+        expect(t.server.getState(target)).toMatchObject({ state: "connecting" });
+        expect(t.pageStates.at(-1)).toMatchObject({ machine: target, state: "connecting" });
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(await pending).toMatchObject({ reason: "connection_lost" });
+      await connected(t, target);
+      expect(t.server.getState(target)).toMatchObject({ connection: 2 });
+      expect(await write()).toMatchObject({ reason: "connection_lost" });
+      expect(
+        await t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, target, 1),
+      ).toMatchObject({ reason: "connection_lost" });
+      expect(t.last(target).requests()).toEqual([]);
+      old.send(directoryChanged);
+      t.last(target).send(directoryChanged);
+      t.server.acknowledge(1, target, 1);
+      const link = t.registry.target(target)!.connection;
+      expect(t.pageEvents.map((e) => e.connection)).toEqual([1, 2]);
+      expect(link.unacknowledged.events).toBe(1);
+      t.server.acknowledge(1, target, 2);
+      expect(link.unacknowledged.events).toBe(0);
+      expect(t.last("local").requests()).toEqual([]);
+    },
+  );
+
+  test("an inactive machine can be read but a call or background retry cannot start it", async () => {
+    const t = setup({ entries: [machine(1, { connectAtStart: false })] });
+    await connected(t, "local");
+    expect(t.server.getState(id(1))).toMatchObject({ state: "unavailable", machine: id(1) });
+    for (const target of [id(1), id(2), undefined, null, ["local"], "LOCAL"]) {
+      t.server.retry(target);
+      expect(await t.server.request("ping", {}, undefined, target, undefined)).toMatchObject({
+        reason: "not_connected",
+      });
+      expect(
+        await t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, target, 1),
+      ).toMatchObject({ outcome: "failure" });
+    }
+    for (const number of [undefined, "1", 0, -1, 1.5]) {
+      expect(await t.server.request("ping", {}, undefined, "local", number)).toMatchObject({
+        reason: "not_connected",
+      });
+    }
+    expect(t.count(id(1))).toBe(0);
+    expect(t.gate.refresh).not.toHaveBeenCalled();
+    expect(t.last("local").requests()).toEqual([]);
+  });
+
+  test("a full page queue closes only its link, and a new link starts empty", async () => {
+    const t = setup({ entries: [machine(1)] });
+    await connected(t, "local");
+    await connected(t, id(1));
+    const local = t.last("local");
+    for (let n = 0; n < 1000; n++) local.send(directoryChanged);
+    t.machines.choose(id(1));
+    expect(local.closed).toBe(false);
+    t.last(id(1)).send(directoryChanged);
+    local.send(directoryChanged);
+    expect(local.closed).toBe(true);
+    expect(t.last(id(1)).closed).toBe(false);
+    expect(t.pageEvents).toHaveLength(1001);
+    await vi.advanceTimersByTimeAsync(250);
+    await connected(t, "local");
+    t.last("local").send(directoryChanged);
+    expect(t.pageEvents.at(-1)).toMatchObject({ machine: "local", connection: 3 });
+    expect(t.registry.target("local")!.connection.unacknowledged.events).toBe(1);
+    expect(t.registry.target(id(1))!.connection.unacknowledged.events).toBe(1);
+  });
+
+  test("adding and removing a link attaches and retires the page without another listener", async () => {
+    const t = setup();
+    const added = t.machines.save({ name: "New", host: "new.test", connectAtStart: true });
+    if (!added.ok) throw new Error(added.message);
+    const target = added.id;
+    await connected(t, target);
+    const socket = t.last(target);
+    socket.send(directoryChanged);
+    const pending = t.server.request("ping", {}, undefined, target, 1);
+    t.machines.remove(target);
+    expect(await pending).toMatchObject({ reason: "connection_lost" });
+    socket.send(directoryChanged);
+    expect(t.pageEvents.map((e) => e.machine)).toEqual([target]);
+    expect(t.server.getState(target)).toBeUndefined();
+    t.server.retry(target);
+    expect(await t.server.request("ping", {}, undefined, target, 1)).toMatchObject({
+      outcome: "failure",
+    });
+    expect(t.count(target)).toBe(1);
+    expect(t.last("local").requests()).toEqual([]);
+  });
+
+  test("reload clears both queues and cancels both recordings and uploads, even while opening", async () => {
+    const t = setup({ entries: [machine(1)] });
+    const ids = ["local", id(1)];
+    for (const target of ids) await connected(t, target);
+    const calls = ids.map((target, i) => {
+      const socket = t.last(target);
+      socket.send(directoryChanged);
+      const recording = t.server.request("dictation.begin", {}, undefined, target, i + 1);
+      const upload = t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, target, i + 1);
+      const reply = () =>
+        socket.send({
+          type: "reply",
+          id: socket.requests()[0]!.id,
+          result: { dictation: "voice", model: "nano", liveText: false },
+        });
+      return { recording, upload, reply, socket, target };
+    });
+    calls[0]!.reply();
+    expect(await calls[0]!.recording).toMatchObject({ outcome: "result" });
+    t.server.pageReset();
+    calls[1]!.reply();
+    expect(await calls[1]!.recording).toMatchObject({ reason: "connection_lost" });
+    for (const { upload, socket, target } of calls) {
+      expect(await upload).toMatchObject({ reason: "connection_lost" });
+      expect(socket.requests().map((r) => r.method)).toEqual([
+        "dictation.begin",
+        "attachments.upload",
+        "dictation.cancel",
+      ]);
+      expect(t.registry.target(target)!.connection.unacknowledged).toEqual({ bytes: 0, events: 0 });
+    }
+  });
+});
+
+test("leaving while opening a recording cancels the late result on that machine", async () => {
+  const t = setup({ entries: [machine(1)] });
+  await connected(t, "local");
+  await connected(t, id(1));
+  const socket = t.last("local");
+  const pending = t.server.request("dictation.begin", {}, undefined, "local", 1, 1);
+  t.machines.choose(id(1));
+  t.machines.choose("local");
+  socket.send({
+    type: "reply",
+    id: socket.requests()[0]!.id,
+    result: { dictation: "voice", model: "nano", liveText: false },
+  });
+  expect(await pending).toMatchObject({ reason: "connection_lost" });
+  expect(socket.requests().map((r) => r.method)).toEqual(["dictation.begin", "dictation.cancel"]);
+  expect(t.last(id(1)).requests()).toEqual([]);
+});
+
+test("a reloaded page can reuse an upload id before the old call settles", async () => {
+  const t = setup();
+  await connected(t, "local");
+  const upload = () => t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, "local", 1);
+  const pending = t.server.request("ping", {}, undefined, "local", 1);
+  const old = upload();
+  t.server.pageReset();
+  const next = upload();
+  expect(await old).toMatchObject({ reason: "connection_lost" });
+  const socket = t.last("local");
+  socket.send({ type: "reply", id: socket.requests()[0]!.id, result: {} });
+  expect(await pending).toMatchObject({ reason: "connection_lost" });
+  expect(socket.requests().map((r) => r.method)).toEqual([
+    "ping",
+    "attachments.upload",
+    "attachments.upload",
+  ]);
+  t.server.dropUpload(1, "local", 1);
+  expect(await next).toMatchObject({ reason: "connection_lost" });
 });

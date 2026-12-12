@@ -12,6 +12,7 @@ export interface MachineSummary {
   kind: "local" | "ssh";
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
+  selection?: number;
   state: ConnectionState;
   activity?: "idle" | "busy" | "unknown";
   host?: string;
@@ -44,18 +45,7 @@ export interface Machines {
   storeProblem(): string | null;
 }
 
-export type ChosenServer = Pick<
-  ServerConnection,
-  "state" | "retry" | "acknowledge" | "attachPage" | "pageReset" | "upload" | "dropUpload"
-> & {
-  /** Refused unless `machine` is the chosen one: the page may not know yet that it changed. */
-  request(
-    method: unknown,
-    params: unknown,
-    options: unknown,
-    machine: unknown,
-  ): Promise<RequestOutcome>;
-};
+export type MachineServers = MachineRegistry["server"];
 
 export interface RegistryOptions {
   local: ServerConnection;
@@ -90,6 +80,7 @@ export class MachineRegistry {
   #wasOnline = true;
   #closed = false;
   #pageNumber = 0;
+  #selection = 1;
 
   constructor(options: RegistryOptions) {
     this.#options = options;
@@ -113,6 +104,7 @@ export class MachineRegistry {
       },
     };
     this.#links.set(link.id, full);
+    if (this.#page) link.connection.attachPage(this.#page);
     return full;
   }
 
@@ -194,10 +186,9 @@ export class MachineRegistry {
 
   #select(next: Link): void {
     if (next === this.#current) return;
-    this.#current.connection.attachPage(undefined);
+    this.#current.connection.cancelTransfers();
+    this.#selection++;
     this.#current = next;
-    next.connection.attachPage(this.#page);
-    this.#page?.state(next.connection.state);
     this.#changed();
   }
 
@@ -209,8 +200,9 @@ export class MachineRegistry {
         name: entry?.name ?? localName,
         kind: entry ? "ssh" : "local",
         active: link.active,
-        state: link.connection.state,
+        state: link.connection.pageState,
       };
+      if (link === this.#current) summary.selection = this.#selection;
       if (link.connection.directory.watching) summary.activity = link.connection.directory.activity;
       if (entry) {
         summary.host = entry.host;
@@ -326,28 +318,86 @@ export class MachineRegistry {
     };
   }
 
-  get server(): ChosenServer {
-    const current = () => this.#current;
+  #connected(machine: unknown, number: unknown, selection?: unknown) {
+    const link = this.#link(machine);
+    if (!link?.active || this.#closed || typeof number !== "number") return;
+    if (selection !== undefined && (link !== this.#current || selection !== this.#selection))
+      return;
+    const state = link.connection.pageState;
+    if (state.state === "connected" && state.connection === number) return link.connection;
+  }
+
+  async #dispatch(
+    machine: unknown,
+    number: unknown,
+    selection: unknown,
+    run: (connection: ServerConnection) => Promise<RequestOutcome>,
+  ): Promise<RequestOutcome & { connection?: number }> {
+    if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 1)
+      return {
+        outcome: "failure",
+        machine: this.#link(machine)?.id ?? "",
+        reason: "not_connected",
+      };
+    const connection = this.#connected(machine, number, selection);
+    if (!connection)
+      return {
+        outcome: "failure",
+        machine: this.#link(machine)?.id ?? "",
+        connection: number,
+        reason: "connection_lost",
+      };
+    const page = this.#pageNumber;
+    const reply = await run(connection);
+    if (page !== this.#pageNumber || connection !== this.#connected(machine, number, selection))
+      return {
+        outcome: "failure",
+        machine: connection.machine,
+        connection: number,
+        reason: "connection_lost",
+      };
+    return reply.outcome === "result" ? reply : { ...reply, connection: number };
+  }
+
+  get server() {
     return {
-      get state() {
-        return current().connection.state;
+      getState: (machine: unknown) => this.#link(machine)?.connection.pageState,
+      request: (
+        method: unknown,
+        params: unknown,
+        options: unknown,
+        machine: unknown,
+        number: unknown,
+        selection?: unknown,
+      ) =>
+        this.#dispatch(machine, number, selection, (connection) =>
+          connection.request(method, params, options),
+        ),
+      upload: (
+        params: unknown,
+        bytes: unknown,
+        id: unknown,
+        machine: unknown,
+        number: unknown,
+        selection?: unknown,
+      ) =>
+        this.#dispatch(machine, number, selection, (connection) =>
+          connection.upload(params, bytes, id, machine),
+        ),
+      dropUpload: (id: unknown, machine: unknown, number: unknown) =>
+        this.#connected(machine, number)?.dropUpload(id, machine),
+      retry: (machine: unknown) => {
+        if (this.#link(machine)?.active) void this.retry(machine, "background");
       },
-      request: async (method, params, options, machine) =>
-        machine === current().id
-          ? current().connection.request(method, params, options)
-          : { outcome: "failure", machine: current().id, reason: "not_connected" },
-      upload: (params, bytes, id, machine) =>
-        current().connection.upload(params, bytes, id, machine),
-      dropUpload: (id, machine) => current().connection.dropUpload(id, machine),
-      retry: () => void this.retry(current().id, "background"),
-      acknowledge: (count) => current().connection.acknowledge(count),
-      attachPage: (page) => {
+      acknowledge: (count: unknown, machine: unknown, number: unknown) =>
+        this.#connected(machine, number)?.acknowledge(count),
+      attachPage: (page: PageSink | undefined) => {
         this.#page = page;
-        current().connection.attachPage(page);
+        for (const link of this.#links.values()) link.connection.attachPage(page);
       },
       pageReset: () => {
         this.#pageNumber++;
-        current().connection.pageReset();
+        for (const link of this.#links.values()) link.connection.pageReset();
       },
     };
   }

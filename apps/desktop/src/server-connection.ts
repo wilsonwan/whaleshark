@@ -246,6 +246,12 @@ export class ServerConnection {
     return this.#machine;
   }
 
+  get pageState(): ConnectionState {
+    if (this.#state.state === "connected" && !this.#attempt?.connection)
+      return { machine: this.#machine, socket: this.#socket, state: "connecting" };
+    return this.#state;
+  }
+
   get attempting(): boolean {
     return this.#attempt !== undefined;
   }
@@ -312,6 +318,12 @@ export class ServerConnection {
 
   /** Forgets what the page had not acknowledged: the page that held it is gone. */
   pageReset(): void {
+    this.cancelTransfers();
+    this.#unacked = [];
+    this.#unackedBytes = 0;
+  }
+
+  cancelTransfers(): void {
     this.#pageGeneration++;
     const attempt = this.#attempt;
     if (attempt?.dictation) {
@@ -319,8 +331,7 @@ export class ServerConnection {
       attempt.dictation = undefined;
     }
     for (const upload of this.#uploads.values()) upload.abort();
-    this.#unacked = [];
-    this.#unackedBytes = 0;
+    this.#uploads.clear();
   }
 
   #cancelDictation(attempt: Attempt, dictation: string) {
@@ -478,7 +489,7 @@ export class ServerConnection {
       };
     } finally {
       clearTimeout(timer);
-      this.#uploads.delete(id);
+      if (this.#uploads.get(id) === upload) this.#uploads.delete(id);
     }
   }
 
@@ -551,6 +562,7 @@ export class ServerConnection {
     if (this.#attempt !== attempt || attempt.client.end || attempt.carrier?.live === false) return;
     clearTimeout(attempt.helloTimer);
     const connection = this.#nextConnection();
+    this.pageReset();
     attempt.connection = connection;
     this.directory.reset(connection);
     this.#connectedBefore = true;
@@ -587,8 +599,7 @@ export class ServerConnection {
       // The server said it stops: no server runs, and the first retry is the shortest.
       this.#failures = 0;
       this.#setState({ state: "not-running", connectedBefore: true });
-    }
-    // Otherwise the state stays until the next attempt's outcome.
+    } else this.#publish(this.pageState);
     this.#scheduleBackoff();
   }
 
@@ -662,6 +673,10 @@ export class ServerConnection {
     if (!force && JSON.stringify(next) === JSON.stringify(this.#state)) return;
     this.#state = next;
     this.#log(describeState(next));
+    this.#publish(next);
+  }
+
+  #publish(next: ConnectionState) {
     this.#page?.state(next);
     for (const listener of this.#listeners) listener(next);
   }

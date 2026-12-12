@@ -1,3 +1,5 @@
+import { maxEntries } from "../machines/fields";
+import type { DesktopMachines, MachineSummary } from "../machines/interface";
 import { validReport, type SetupReport } from "../machines/setup-report";
 import {
   eventDataSchema,
@@ -122,11 +124,15 @@ function readApp(value: unknown): ServerApp | undefined {
     : undefined;
 }
 
+export function validMachine(value: unknown): value is string {
+  return isText(value) && /^(?:local|[0-9a-f]{12})$/.test(value);
+}
+
 function machineOf(value: unknown): string | undefined {
   const message = record(value);
   if (!message) return undefined;
   if (message.machine === undefined) return localMachine;
-  return isText(message.machine) ? message.machine : undefined;
+  return validMachine(message.machine) ? message.machine : undefined;
 }
 
 const needsPersonReasons: readonly unknown[] = ["auth", "host-key-unknown", "host-key-changed"];
@@ -185,7 +191,7 @@ export function readState(value: unknown): ServerState | undefined {
       return isText(state.message) && isBoolean(state.connectedBefore)
         ? {
             state: "unavailable",
-            message: state.message,
+            message: boundText(state.message),
             connectedBefore: state.connectedBefore,
             socket,
             machine,
@@ -196,7 +202,7 @@ export function readState(value: unknown): ServerState | undefined {
         ? {
             state: "needs-person",
             reason: state.reason as NeedsPersonReason,
-            message: state.message,
+            message: boundText(state.message),
             socket,
             machine,
           }
@@ -219,7 +225,9 @@ export function readState(value: unknown): ServerState | undefined {
 export const maxErrorTextLength = 2000;
 
 const boundText = (text: string, limit = maxErrorTextLength) =>
-  Array.from(text).slice(0, limit).join("");
+  Array.from(text.slice(0, limit * 2))
+    .slice(0, limit)
+    .join("");
 
 const failureReasons = new Set(["not_connected", "connection_lost", "timeout"]);
 const invalidOutcome = { outcome: "failure", reason: "invalid" } as const;
@@ -300,13 +308,66 @@ const serverMethods = [
   "onEvent",
 ] as const;
 
-/**
-  Reads the `server` part the preload exposes. Undefined when it is missing or malformed.
+const lost = { outcome: "failure", reason: "connection_lost" } as const;
+const offline = { outcome: "failure", reason: "not_connected" } as const;
 
-  The chosen machine is that of the newest state. An event from another machine is dropped, and a
-  reply from another machine is a lost connection.
-*/
-export function readServer(value: unknown, canInstall = false): DesktopServer | undefined {
+export function unavailableServer(machine: string): DesktopServer {
+  return {
+    getState: async () => ({ ...unreadableState, machine: validMachine(machine) ? machine : "" }),
+    request: async () => offline,
+    upload: async () => offline,
+    onStateChange: () => () => {},
+    onEvent: () => () => {},
+    retry: () => {},
+  };
+}
+
+function listeners<T>() {
+  const callbacks = new Set<(value: T) => void>();
+  return {
+    add: (listener: (value: T) => void) => {
+      callbacks.add(listener);
+      return () => {
+        callbacks.delete(listener);
+      };
+    },
+    send(value: T) {
+      for (const listener of callbacks) {
+        try {
+          listener(value);
+        } catch (error) {
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
+      }
+    },
+    clear: () => callbacks.clear(),
+  };
+}
+
+function channels() {
+  return { states: listeners<ServerState>(), events: listeners<ServerEventMessage>() };
+}
+
+interface Link {
+  id: string;
+  active: boolean;
+  state?: ServerState;
+  changes: ReturnType<typeof channels>;
+  nextUpload: number;
+  server?: DesktopServer;
+}
+
+export function readServer(value: unknown): DesktopServer | undefined {
+  return readServers(value, false)?.chosen;
+}
+
+export function readServers(
+  value: unknown,
+  canInstall: boolean,
+  machines?: Pick<DesktopMachines, "list" | "onChange">,
+) {
   const source = record(value);
   if (!source) return undefined;
   const raw: Record<string, (...args: unknown[]) => unknown> = {};
@@ -315,44 +376,9 @@ export function readServer(value: unknown, canInstall = false): DesktopServer | 
     if (typeof method !== "function") return undefined;
     raw[name] = method as (...args: unknown[]) => unknown;
   }
-  const subscribe = (name: "onStateChange" | "onEvent", forward: (value: unknown) => void) => {
-    let unsubscribe: unknown;
-    try {
-      unsubscribe = raw[name]!(forward);
-    } catch {
-      return () => {};
-    }
-    return () => {
-      if (typeof unsubscribe === "function") unsubscribe();
-    };
-  };
-  let chosen: string | undefined;
-  let streamed = false;
-  let nextUpload = 0;
-  let selection = 0;
-  const choose = (machine: string) => {
-    if (machine !== chosen) selection++;
-    chosen = machine;
-  };
-  const stateListeners = new Set<(state: ServerState) => void>();
-  const stateOf = (value: unknown): ServerState =>
-    readState(value) ?? {
-      ...unreadableState,
-      machine: machineOf(value) ?? chosen ?? localMachine,
-    };
-  subscribe("onStateChange", (value) => {
-    streamed = true;
-    const state = stateOf(value);
-    choose(state.machine);
-    for (const listener of stateListeners) listener(state);
-  });
-  const fromChosen = (message: unknown) => {
-    const machine = machineOf(message);
-    return machine === undefined || chosen === undefined || machine === chosen;
-  };
   const install = canInstall && source.install;
-  return {
-    ...(typeof install === "function"
+  const installer =
+    typeof install === "function"
       ? {
           install: async (): Promise<InstallResult> => {
             try {
@@ -372,65 +398,189 @@ export function readServer(value: unknown, canInstall = false): DesktopServer | 
             return { ok: false, message: "Could not read the installer’s reply." };
           },
         }
-      : {}),
-    getState: async () => {
+      : {};
+  const links = new Map<string, Link>();
+  const chosen = channels();
+  let current: Link | undefined;
+  let selection: number | undefined;
+  let listed = false;
+  const machineOfMessage = (message: unknown) =>
+    machines ? record(message)?.machine : machineOf(message);
+
+  function linkFor(id: string): Link {
+    const existing = links.get(id);
+    if (existing) return existing;
+    const link: Link = {
+      id,
+      active: !machines,
+      nextUpload: 0,
+      changes: channels(),
+    };
+    links.set(id, link);
+    return link;
+  }
+
+  function update(list: MachineSummary[]) {
+    const ids = new Set(list.map(({ id }) => id));
+    listed = true;
+    for (const [id, link] of links) {
+      if (ids.has(id)) continue;
+      links.delete(id);
+      link.active = false;
+      link.state = { ...unreadableState, machine: id };
+      link.changes.states.send(link.state);
+      link.changes.states.clear();
+      link.changes.events.clear();
+    }
+    for (const summary of list) {
+      const link = linkFor(summary.id);
+      link.active = summary.active;
+      link.state ??= summary.state;
+    }
+    const selected = list.find((summary) => summary.selection !== undefined);
+    const next = selected && links.get(selected.id);
+    if (next === current && selection === selected?.selection) return;
+    current = next;
+    selection = selected?.selection;
+    chosen.states.send(current?.state ?? unreadableState);
+  }
+
+  function find(id: string) {
+    if (!listed && links.size < maxEntries + 1) return linkFor(id);
+    return links.get(id);
+  }
+
+  const local = linkFor(localMachine);
+  if (!machines) current = local;
+  machines?.onChange(update);
+  const initial = machines?.list().then((list) => {
+    if (!listed) update(list);
+  });
+
+  raw.onStateChange!((value: unknown) => {
+    const id = machines ? record(value)?.machine : localMachine;
+    if (!validMachine(id)) return;
+    const link = find(id);
+    if (!link) return;
+    const checked = readState(value);
+    const state = checked?.machine === id ? checked : { ...unreadableState, machine: id };
+    link.state = state;
+    link.changes.states.send(state);
+    if (link === current) chosen.states.send(state);
+  });
+
+  raw.onEvent!((value: unknown) => {
+    const id = machines ? record(value)?.machine : localMachine;
+    if (!validMachine(id)) return;
+    const link = links.get(id);
+    if (!link?.active || link.state?.state !== "connected") return;
+    const number = record(value)?.connection;
+    if (isCount(number) && number !== link.state.connection) return;
+    if (!machines && (machineOf(value) ?? localMachine) !== id) return;
+    const event = readEvent(value);
+    if (!event) return;
+    link.changes.events.send(event);
+    if (link === current) chosen.events.send(event);
+  });
+
+  function part(fixed?: Link): DesktopServer {
+    const changes = fixed?.changes ?? chosen;
+    async function send<M extends MethodName>(
+      method: M,
+      dispatch: (link: Link, connection: number, choice?: number) => unknown,
+    ): Promise<RequestOutcome<M>> {
+      const link = fixed ?? current;
+      if (!link?.active || link.state?.state !== "connected") return offline;
+      const { connection } = link.state;
+      const choice = fixed ? undefined : selection;
+      let reply: unknown;
       try {
-        const state = stateOf(await raw.getState!());
-        if (!streamed) choose(state.machine);
-        return state;
+        reply = await dispatch(link, connection, choice);
       } catch {
-        return { ...unreadableState, machine: chosen ?? localMachine };
+        reply = undefined;
       }
+      if (
+        !link.active ||
+        link.state?.state !== "connected" ||
+        link.state.connection !== connection ||
+        (!fixed && choice !== selection)
+      )
+        return lost;
+      const machine = machineOfMessage(reply);
+      if (!record(reply) || (machine === undefined && !machines)) return invalidOutcome;
+      if (machine !== link.id) return lost;
+      const number = record(reply)?.connection;
+      if (isCount(number) && number !== connection) return lost;
+      if (machines && !isCount(number)) return invalidOutcome;
+      return readOutcome(method, reply);
+    }
+    return {
+      ...(!fixed || fixed.id === localMachine ? installer : {}),
+      async getState() {
+        if (initial && !listed) await initial;
+        const link = fixed ?? current;
+        if (!link || links.get(link.id) !== link)
+          return { ...unreadableState, machine: link?.id ?? "" };
+        const choice = selection;
+        const before = link.state;
+        let value: unknown;
+        try {
+          value = await raw.getState!(link.id);
+        } catch {
+          value = undefined;
+        }
+        if (!fixed && (current !== link || selection !== choice))
+          return current?.state ?? unreadableState;
+        if (before !== link.state) return link.state ?? unreadableState;
+        const state = readState(value);
+        link.state =
+          state && machineOfMessage(value) === link.id
+            ? state
+            : { ...unreadableState, machine: link.id };
+        return link.state;
+      },
+      request(method, params, options) {
+        if (method === "pages.read" || !isMethodName(method))
+          return Promise.resolve(invalidOutcome);
+        return send(method, (link, connection, choice) =>
+          raw.request!(method, params, options, link.id, connection, choice),
+        );
+      },
+      upload(params, bytes, signal) {
+        if (bytes.byteLength > maxFileBytes || bytes.byteLength !== params.size)
+          return Promise.resolve(invalidOutcome);
+        return send("attachments.upload", async (link, connection, choice) => {
+          const id = ++link.nextUpload;
+          const drop = () => raw.dropUpload!(id, link.id, connection);
+          if (signal.aborted) return { ...lost, machine: link.id, connection };
+          signal.addEventListener("abort", drop, { once: true });
+          try {
+            const buffer =
+              bytes.byteLength === bytes.buffer.byteLength
+                ? bytes.buffer
+                : Uint8Array.from(bytes).buffer;
+            const reply = await raw.upload!(params, buffer, id, link.id, connection, choice);
+            return signal.aborted ? { ...lost, machine: link.id, connection } : reply;
+          } finally {
+            signal.removeEventListener("abort", drop);
+          }
+        });
+      },
+      retry() {
+        const link = fixed ?? current;
+        if (link?.active) raw.retry!(link.id);
+      },
+      onStateChange: changes.states.add,
+      onEvent: changes.events.add,
+    };
+  }
+  return {
+    chosen: part(),
+    server: (id: string) => {
+      if (!validMachine(id)) return unavailableServer(id);
+      const link = find(id);
+      if (!link) return unavailableServer(id);
+      return (link.server ??= part(link));
     },
-    request: async (method, params, options) => {
-      if (method === "pages.read" || !isMethodName(method)) return invalidOutcome;
-      try {
-        const reply = await raw.request!(method, params, options, chosen);
-        if (!fromChosen(reply)) return { outcome: "failure", reason: "connection_lost" };
-        return readOutcome(method, reply);
-      } catch {
-        return invalidOutcome;
-      }
-    },
-    upload: async (params, bytes, signal) => {
-      const machine = chosen;
-      if (machine === undefined) return { outcome: "failure", reason: "not_connected" };
-      if (bytes.byteLength > maxFileBytes || bytes.byteLength !== params.size)
-        return invalidOutcome;
-      const lost = { outcome: "failure", reason: "connection_lost" } as const;
-      if (signal.aborted) return lost;
-      const id = ++nextUpload;
-      const started = selection;
-      const drop = () => raw.dropUpload!(id, machine);
-      signal.addEventListener("abort", drop, { once: true });
-      try {
-        const buffer =
-          bytes.byteLength === bytes.buffer.byteLength
-            ? bytes.buffer
-            : Uint8Array.from(bytes).buffer;
-        const reply = await raw.upload!(params, buffer, id, machine);
-        if (signal.aborted || started !== selection || !fromChosen(reply)) return lost;
-        return readOutcome("attachments.upload", reply);
-      } catch {
-        return invalidOutcome;
-      } finally {
-        signal.removeEventListener("abort", drop);
-      }
-    },
-    retry: () => {
-      raw.retry!();
-    },
-    onStateChange: (listener) => {
-      stateListeners.add(listener);
-      return () => {
-        stateListeners.delete(listener);
-      };
-    },
-    onEvent: (listener) =>
-      subscribe("onEvent", (value) => {
-        if (!fromChosen(value)) return;
-        const event = readEvent(value);
-        if (event) listener(event);
-      }),
   };
 }

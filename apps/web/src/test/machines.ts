@@ -7,7 +7,7 @@ import type {
   MachineSummary,
   MachineView,
 } from "../machines/interface";
-import { connectedState, socket } from "./server";
+import { connectedState, fakeServer, socket } from "./server";
 
 export const forgeId = "0123456789ab";
 export const anvilId = "ba9876543210";
@@ -69,6 +69,7 @@ export function fakeMachines(
   };
   const part: DesktopMachines = {
     ...mocks,
+    server: (id) => fakeServer(list.find((machine) => machine.id === id)?.state).server,
     list: async () => list,
     onChange: (listener) => {
       listeners.add(listener);

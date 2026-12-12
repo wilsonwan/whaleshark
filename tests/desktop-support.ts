@@ -4,9 +4,10 @@ import {
   type ServerEvent,
 } from "../apps/desktop/src/server-connection";
 import type { ConnectionState } from "../apps/desktop/src/server-state";
-import type { ChosenServer } from "../apps/desktop/src/ssh/machines";
+import type { MachineServers, Machines } from "../apps/desktop/src/ssh/machines";
 import { socketCarrier } from "../apps/desktop/src/socket-carrier";
-import { readServer, type RequestOutcome } from "../apps/web/src/desktop/server";
+import { readDesktop } from "../apps/web/src/desktop/desktop";
+import type { RequestOutcome } from "../apps/web/src/desktop/server";
 import { createServerSource } from "../apps/web/src/sessions/server-source";
 
 /*
@@ -17,7 +18,7 @@ import { createServerSource } from "../apps/web/src/sessions/server-source";
 
 const plain = <T>(value: T): T => structuredClone(value);
 
-export function connectPage(connection: ChosenServer) {
+export function connectPage(connection: MachineServers | ServerConnection, machines?: Machines) {
   const stateListeners = new Set<(value: unknown) => void>();
   const eventListeners = new Set<(value: unknown) => void>();
   connection.attachPage({
@@ -26,7 +27,7 @@ export function connectPage(connection: ChosenServer) {
     },
     event: (event: ServerEvent) => {
       for (const listener of eventListeners) listener(plain(event));
-      connection.acknowledge(1);
+      connection.acknowledge(1, event.machine, event.connection);
     },
   });
   const outcomes = new Map<string, RequestOutcome[]>();
@@ -34,22 +35,26 @@ export function connectPage(connection: ChosenServer) {
     set.add(listener);
     return () => set.delete(listener);
   };
-  const server = readServer({
-    getState: async () => plain(connection.state),
-    request: async (method: unknown, params: unknown, options: unknown, machine: unknown) => {
-      const outcome = plain(
-        await connection.request(plain(method), plain(params), plain(options), machine),
-      );
-      const name = String(method);
-      outcomes.set(name, [...(outcomes.get(name) ?? []), outcome as RequestOutcome]);
-      return outcome;
+  const { server } = readDesktop({
+    machines,
+    server: {
+      getState: async (machine: unknown) =>
+        plain("getState" in connection ? connection.getState(machine) : connection.pageState),
+      request: async (...args: Parameters<MachineServers["request"]>) => {
+        const outcome = plain(await connection.request(...plain(args)));
+        const name = String(args[0]);
+        outcomes.set(name, [...(outcomes.get(name) ?? []), outcome as RequestOutcome]);
+        return outcome;
+      },
+      upload: async (...args: Parameters<MachineServers["upload"]>) =>
+        plain(await connection.upload(...plain(args))),
+      dropUpload: (...args: Parameters<MachineServers["dropUpload"]>) =>
+        connection.dropUpload(...args),
+      retry: (machine: unknown) =>
+        "getState" in connection ? connection.retry(machine) : connection.retry(),
+      onStateChange: (listener: (value: unknown) => void) => listen(stateListeners, listener),
+      onEvent: (listener: (value: unknown) => void) => listen(eventListeners, listener),
     },
-    upload: async (params: unknown, bytes: unknown, id: unknown, machine: unknown) =>
-      plain(await connection.upload(plain(params), plain(bytes), id, machine)),
-    dropUpload: (id: unknown, machine: unknown) => connection.dropUpload(id, machine),
-    retry: () => connection.retry(),
-    onStateChange: (listener: (value: unknown) => void) => listen(stateListeners, listener),
-    onEvent: (listener: (value: unknown) => void) => listen(eventListeners, listener),
   });
   if (!server) throw new Error("The stand-in for the bridge is not a valid server part");
   return {
