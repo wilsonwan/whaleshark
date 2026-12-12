@@ -69,7 +69,7 @@ function until(condition: () => boolean, what: string | (() => string), timeoutM
       if (met) resolve();
       else if (performance.now() - started > timeoutMs)
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
-      else requestAnimationFrame(poll);
+      else setTimeout(poll, 10);
     }
     poll();
   });
