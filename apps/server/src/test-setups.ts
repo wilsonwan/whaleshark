@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import { acpTest, acpTestMinimumVersion } from "./test-acp-hooks.ts";
 import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
@@ -96,6 +97,7 @@ export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodePro
 export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
 
 export const acpStandInVersion = formatVersion(minimumVersions.antigravity);
+export const copilotStandInVersion = formatVersion(minimumVersions.copilot);
 
 export const acpOldStandInVersion = "0.9.0";
 
@@ -124,10 +126,13 @@ export function acpStandIn({
 
 export const acpVersions = { ...minimumVersions, acptest: acpTestMinimumVersion };
 
-export function acpAgents(locate: () => AcpProgram | undefined): readonly AgentAdapter[] {
+export function acpAgents(
+  locate: (version: string) => AcpProgram | undefined,
+): readonly AgentAdapter[] {
   return [
-    acpAdapter(antigravity, { locate }),
-    acpAdapter(acpTest, { locate, versions: acpVersions }),
+    acpAdapter(antigravity, { locate: () => locate(acpStandInVersion) }),
+    acpAdapter(acpTest, { locate: () => locate(acpStandInVersion), versions: acpVersions }),
+    acpAdapter(copilot, { locate: () => locate(copilotStandInVersion) }),
   ];
 }
 
@@ -523,8 +528,10 @@ async function untilReleased(file: string): Promise<void> {
   while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-function onlyAcp(program: AcpProgram | undefined): ServerSetup {
-  return withAdapters(acpAgents(() => program));
+function onlyAcp(options: Parameters<typeof acpStandIn>[0] | null = {}): ServerSetup {
+  return withAdapters(
+    acpAgents((version) => (options ? acpStandIn({ version, ...options }) : undefined)),
+  );
 }
 
 function onlyAcpChanging(
@@ -539,8 +546,8 @@ function onlyAcpChanging(
         maxSessions,
         idleCloseMs,
         checkCacheMs: cacheMs,
-        adapters: acpAgents(() =>
-          existsSync(programChangedFile(parts.dataDir)) ? changed() : acpStandIn(),
+        adapters: acpAgents((version) =>
+          existsSync(programChangedFile(parts.dataDir)) ? changed() : acpStandIn({ version }),
         ),
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
@@ -868,18 +875,18 @@ export const testSetups: Record<string, ServerSetup> = {
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
-  acp: onlyAcp(acpStandIn()),
-  "acp-load": onlyAcp(acpStandIn({ capabilities: ["load", "close"] })),
-  "acp-neither": onlyAcp(acpStandIn({ capabilities: [] })),
-  "acp-modes-only": onlyAcp(acpStandIn({ capabilities: ["resume", "close", "modes-only"] })),
-  "acp-no-close": onlyAcp(acpStandIn({ capabilities: ["resume"] })),
-  "acp-missing": onlyAcp(undefined),
-  "acp-old": onlyAcp(acpStandIn({ version: acpOldStandInVersion })),
-  "acp-unreadable": onlyAcp(acpStandIn({ version: "unreadable" })),
-  "acp-hanging-version": onlyAcp(acpStandIn({ version: "hang" })),
-  "acp-signed-out": onlyAcp(acpStandIn({ signInExit: 1 })),
-  "acp-unknown-sign-in": onlyAcp(acpStandIn({ signInExit: 2 })),
-  "acp-hanging-sign-in": onlyAcp(acpStandIn({ signInExit: "hang" })),
+  acp: onlyAcp(),
+  "acp-load": onlyAcp({ capabilities: ["load", "close"] }),
+  "acp-neither": onlyAcp({ capabilities: [] }),
+  "acp-modes-only": onlyAcp({ capabilities: ["resume", "close", "modes-only"] }),
+  "acp-no-close": onlyAcp({ capabilities: ["resume"] }),
+  "acp-missing": onlyAcp(null),
+  "acp-old": onlyAcp({ version: acpOldStandInVersion }),
+  "acp-unreadable": onlyAcp({ version: "unreadable" }),
+  "acp-hanging-version": onlyAcp({ version: "hang" }),
+  "acp-signed-out": onlyAcp({ signInExit: 1 }),
+  "acp-unknown-sign-in": onlyAcp({ signInExit: 2 }),
+  "acp-hanging-sign-in": onlyAcp({ signInExit: "hang" }),
   "acp-missing-later": onlyAcpChanging(() => undefined),
   "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
   "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),

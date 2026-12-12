@@ -66,7 +66,7 @@ class FakeMachine(
     private val scope: CoroutineScope,
     entities: List<JsonObject> = listOf(project(), session("s")),
     timelines: Map<String, List<JsonObject>> = emptyMap(),
-    private val agents: JsonObject = defaultAgents(),
+    var agents: JsonObject = defaultAgents(),
 ) : MachineLink {
     companion object {
         fun project() = buildJsonObject {
@@ -147,6 +147,7 @@ class FakeMachine(
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
     private val scripts = ArrayDeque<Turn>()
     val calls = mutableListOf<Request>()
+    val models = mutableMapOf<String, JsonObject>()
 
     fun script(vararg turns: Turn) {
         scripts.addAll(turns)
@@ -336,6 +337,8 @@ class FakeMachine(
                     }
                 )
             "agents.list" -> return ok(agents)
+            "agents.models" ->
+                return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")
             "sessions.start" -> {
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
@@ -351,8 +354,17 @@ class FakeMachine(
                         agent,
                         params["mode"]?.jsonPrimitive?.content ?: "ask",
                     )
-                change(new)
-                return ok(buildJsonObject { put("session", JsonObject(new - "seq" - "kind")) })
+                val started = new.updated {
+                    put(
+                        "data",
+                        new.getValue("data").jsonObject.updated {
+                            params["model"]?.let { put("model", it) }
+                            params["thinkingLevel"]?.let { put("thinkingLevel", it) }
+                        },
+                    )
+                }
+                change(started)
+                return ok(buildJsonObject { put("session", JsonObject(started - "seq" - "kind")) })
             }
             "timeline.unsubscribe" -> {
                 subscriptions.remove(id)
@@ -387,6 +399,15 @@ class FakeMachine(
                 )
             }
             "timeline.subscribe" -> return ok(subscription(id, params["cursor"]?.jsonObject))
+            "sessions.setModel" ->
+                update(id) {
+                    put("model", params.getValue("model"))
+                    put("thinkingLevel", params.getValue("thinkingLevel"))
+                }
+            "sessions.compact" -> {
+                if (!running.add(id)) return refused("session_busy")
+                state(id, "working")
+            }
             "sessions.setMode" -> update(id) { put("mode", params.string("mode")) }
             "sessions.stop" -> if (id in running) end(id, "stopped")
             "sessions.send" -> {

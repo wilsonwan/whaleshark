@@ -322,10 +322,27 @@ function hook(name: string, script: string): void {
 }
 
 describe("starting a session in a new worktree", () => {
-  test.each(["model", "worktree"])(
-    "a start cancelled during the %s check leaves the project alone",
-    async (step) => {
-      const steps = steppedGit(["add"]);
+  test.each([
+    ["model", "--version"],
+    ["--version", "--show-toplevel"],
+    ["--show-toplevel", "--git-common-dir"],
+    ["--git-common-dir", "rev-parse -q --verify"],
+    ["rev-parse -q --verify", "remote"],
+    ["rev-parse -q --verify", "check-ref-format", undefined, "topic"],
+    ["check-ref-format", "refs/heads/topic^{commit}", undefined, "topic"],
+    ["refs/heads/topic^{commit}", "branch --no-track", undefined, "topic"],
+    ["remote", "for-each-ref"],
+    ["for-each-ref", "branch --no-track"],
+    ["branch --no-track", "worktree add"],
+    ["branch --no-track", "worktree add", "ws/check"],
+    ["worktree add", "worktree unlock"],
+    ["worktree unlock", "ls-files --others"],
+    ["ls-files --others", "copying ignored files"],
+  ])(
+    "a start cancelled during %s skips %s and leaves the project alone %#",
+    async (step, next, competingBranch?: string, branch?: string) => {
+      const copying = step === "ls-files --others";
+      const steps = steppedGit(copying ? [step, "worktree remove"] : [step]);
       const scene = await open(step === "model" ? {} : { environment: steps.environment });
       const { session } = await scene.call("sessions.start", {
         project: scene.project,
@@ -340,7 +357,7 @@ describe("starting a session in a new worktree", () => {
       const tool = sessionTools.find((entry) => entry.name === "session_start")!;
       const pending = tool.run({
         session: session.id,
-        input: tool.input.parse({ text: "Check", worktree: true, model: "large" }),
+        input: tool.input.parse({ text: "Check", worktree: true, model: "large", branch }),
         signal: controller.signal,
         sessions: scene.toolOptions.sessions(),
         conversation: scene.toolOptions.conversation?.(),
@@ -348,17 +365,25 @@ describe("starting a session in a new worktree", () => {
         load: () => {},
       });
       if (step === "model") await vi.waitFor(() => expect(scene.agent.listings).toHaveLength(1));
-      else await waitForStep(steps, "add");
+      else await waitForStep(steps, step);
+      if (competingBranch) git(env, repo, "branch", competingBranch);
       controller.abort();
       if (step === "model") release();
-      else steps.open("add");
+      else steps.open(step);
+      if (copying) {
+        await waitForStep(steps, "worktree remove");
+        const folder = String(rows(scene, "worktrees")[0]!.folder);
+        expect(existsSync(join(folder, ".env"))).toBe(false);
+        steps.open("worktree remove");
+      }
       expect(await pending).toMatchObject({ error: expect.stringMatching(/^cancelled: /) });
+      if (!copying) expect(steps.calls().some((line) => line.includes(next))).toBe(false);
       expect(scene.logs.filter((line) => line.startsWith("Worktree create"))).toHaveLength(
         step === "model" ? 0 : 1,
       );
       expect(rows(scene, "sessions")).toHaveLength(1);
       expect(rows(scene, "worktrees")).toEqual([]);
-      expect(branches()).toEqual(["main"]);
+      expect(branches()).toEqual(competingBranch ? ["main", competingBranch] : ["main"]);
       expect(worktreeList()).toEqual([repo]);
       expect(scene.agent.opened).toHaveLength(0);
       expect(scene.failed).toEqual([]);

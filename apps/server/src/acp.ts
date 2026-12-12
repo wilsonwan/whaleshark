@@ -88,6 +88,15 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 }
 
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
+  hooks = { ...hooks };
+  if (hooks.clientMeta !== undefined) {
+    const encoded = JSON.stringify(hooks.clientMeta);
+    const clientMeta: unknown =
+      encoded && Buffer.byteLength(encoded) <= 4096 ? JSON.parse(encoded) : undefined;
+    if (!isRecord(hooks.clientMeta) || !isRecord(clientMeta))
+      throw new Error("ACP client metadata must be a JSON object of at most 4 KiB");
+    hooks = { ...hooks, clientMeta };
+  }
   const clock = options.clock ?? systemSessionClock;
   const versions = options.versions ?? minimumVersions;
   if (!Object.hasOwn(versions, hooks.minimumVersion)) {
@@ -497,12 +506,15 @@ class AcpSession implements AdapterSession {
 
   async #initialize(): Promise<void> {
     const { name } = this.#hooks;
+    const capabilities: ClientCapabilities = { ...clientCapabilities };
+    if (this.#hooks.clientMeta)
+      capabilities._meta = { ...capabilities._meta, ...this.#hooks.clientMeta };
     const answered = await this.#ask(
       "initialize",
       {
         protocolVersion: PROTOCOL_VERSION,
         clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-        clientCapabilities,
+        clientCapabilities: capabilities,
       },
       initializeMs,
       acpTexts.didNotStart(name),
@@ -515,6 +527,8 @@ class AcpSession implements AdapterSession {
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
       throw new AcpFailure(acpTexts.protocolVersion(name));
     }
+    if (isObject(answered.result) && this.#hooks.clientAccepted?.(answered.result._meta) === false)
+      throw new AcpFailure(acpTexts.modeUnavailable(name));
     this.#facts = initialized.facts;
   }
 
@@ -696,7 +710,7 @@ class AcpSession implements AdapterSession {
       params,
       scope === "child",
       scope === "opening",
-      this.#modes.advancePermission,
+      this.#modes.canAdvance(scope === "child"),
     );
   }
 

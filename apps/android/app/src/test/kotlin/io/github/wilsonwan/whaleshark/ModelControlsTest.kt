@@ -1,0 +1,378 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ModelControlsTest : ConversationFixture() {
+    private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    private fun tap(value: String) = tag(value).performClick()
+
+    private fun state(value: String) =
+        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
+
+    private val polite =
+        SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    @Test
+    fun loadingRetryHiddenTextDefaultsAndUnlistedChoices() = runTest {
+        lateinit var held: kotlinx.coroutines.CompletableDeferred<Unit>
+        val fake =
+            open(0) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] =
+                    listing(
+                        model("b", "low").changed {
+                            put("name", "B\u202e")
+                            put("description", "hello\u200b")
+                        }
+                    )
+                change(conversation())
+                failNext("agents.models", "unsupported", "ignored")
+                held = hold("agents.models")
+            }
+        tag("model")
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("Model")
+            .assert(state("a · high, busy"))
+        tag("thinking").assertDoesNotExist()
+        tag("context").assertDoesNotExist()
+        held.complete(Unit)
+        settle()
+        text("The agent does not offer this.").assert(polite)
+        val count = fake.params("agents.list").size
+        tap("retry-models")
+        settle()
+        assertEquals(count, fake.params("agents.list").size)
+        tag("model").assertIsEnabled().assert(state("a · high")).performClick()
+        tag("model-id-a").assertDoesNotExist()
+        tag("model-default").assertTextEquals("Default")
+        tag("model-id-b")
+            .assertTextContains("Bhidden character U+202E")
+            .assertTextContains("hellohidden character U+200B")
+            .performClick()
+        settle()
+        assertEquals(setModel("s", "b", null).params, fake.params("sessions.setModel").single())
+        tag("thinking").assert(state("Default"))
+        fake.change(conversation().sessionData { put("model", "b") })
+        settle()
+        tag("thinking").assert(state("high")).performClick()
+        tag("thinking-id-high").assertDoesNotExist()
+        tap("thinking-default")
+        settle()
+        fake.models["fake"] = listing()
+        fake.drop()
+        settle()
+        tag("model").assertDoesNotExist()
+        fake.connect()
+        settle()
+        tap("model")
+        tag("model-id-b").assertDoesNotExist()
+        tap("model-default")
+        settle()
+        assertEquals(setModel("s", null, null).params, fake.params("sessions.setModel").last())
+    }
+
+    @Test
+    fun aModelChangeKeepsOnlyAnOfferedLevelAndBothWaitForTheReply() = runTest {
+        val fake =
+            open(0) {
+                agents = catalogue(capable("fake", "models"))
+                models["fake"] = fullList
+                change(conversation(state = "working"))
+            }
+        tag("model").assert(state("Name a")).performClick()
+        tag("model-default").assertTextEquals("Default (Name a)")
+        val held = fake.hold("sessions.setModel")
+        tap("model-id-b")
+        settle()
+        tag("model").assertIsNotEnabled().assert(state("Name b, busy"))
+        tag("thinking")
+            .assertIsNotEnabled()
+            .assertContentDescriptionEquals("Thinking")
+            .assert(state("Think high, busy"))
+        tag("stop").assertIsEnabled()
+        held.complete(Unit)
+        settle()
+        assertEquals(setModel("s", "b", "high").params, fake.params("sessions.setModel").single())
+        fake.failNext("sessions.setModel", "model_unavailable", "not\tavailable")
+        tap("thinking")
+        tap("thinking-default")
+        settle()
+        text("not?available").assert(polite)
+        tag("thinking").assert(state("Think high"))
+        tap("model")
+        tap("model-id-c")
+        settle()
+        tag("thinking").assertDoesNotExist()
+        assertEquals(setModel("s", "c", null).params, fake.params("sessions.setModel").last())
+    }
+
+    @Test
+    fun contextAndCompactAreOfferedIndependentlyAndTrackTheDirectory() = runTest {
+        val fake =
+            open(0) {
+                agents =
+                    catalogue(
+                        agentEntry("fake"),
+                        capable("meter", "contextUsage"),
+                        capable("only", "compact"),
+                        capable("both", "compact", "contextUsage"),
+                    )
+            }
+        tag("model").assertDoesNotExist()
+        tag("context").assertDoesNotExist()
+        fake.change(conversation("meter"))
+        settle()
+        tag("context").assertContentDescriptionEquals("Context: not known yet").performClick()
+        text("Shown after the agent's first reply").assertExists()
+        tag("compact").assertDoesNotExist()
+        fun usage(used: Long, limit: Long) =
+            conversation("meter").sessionData {
+                putJsonObject("context") {
+                    put("used", used)
+                    put("limit", limit)
+                }
+            }
+        fake.change(usage(84000, 200000))
+        settle()
+        text("42% of the context used").assertExists()
+        text("84,000 of 200,000 tokens").assertExists()
+        tap("close-context")
+        tag("context").assertContentDescriptionEquals("Context: 42% used")
+        fake.change(usage(207, 200))
+        settle()
+        tag("context").assertContentDescriptionEquals("Context: 104% used")
+        fake.change(usage(MAX_SAFE_INTEGER, 1))
+        settle()
+        tag("context")
+            .assertContentDescriptionEquals("Context: 900719925474099100% used")
+            .performClick()
+        text("9,007,199,254,740,991 of 1 tokens").assertExists()
+        tap("close-context")
+        fake.change(conversation("only"))
+        settle()
+        tag("context").assertContentDescriptionEquals("Compact").performClick()
+        text("Shown after the agent's first reply").assertDoesNotExist()
+        tag("compact").assertIsEnabled()
+        tap("close-context")
+        fake.change(conversation("both", "idle"))
+        settle()
+        tap("context")
+        text("Compacting summarises the conversation to free context.").assertExists()
+        tag("compact").assertIsNotEnabled()
+        for (status in listOf("working", "needs-you")) {
+            fake.change(conversation("both", status))
+            settle()
+            tag("compact").assertIsNotEnabled()
+        }
+        fake.change(
+            conversation("both", "working").sessionData {
+                putJsonObject("hold") {
+                    put("reason", "wait")
+                    put("until", 1234)
+                }
+            }
+        )
+        settle()
+        tag("compact").assertIsNotEnabled()
+        fake.change(conversation("both"))
+        settle()
+        fake.failNext("sessions.compact", "session_busy", "still busy")
+        tap("compact")
+        settle()
+        text("still busy").assert(polite)
+        val held = fake.hold("sessions.compact")
+        tap("compact")
+        settle()
+        tag("compact").assertIsNotEnabled()
+        held.complete(Unit)
+        settle()
+        tag("compact").assertDoesNotExist()
+        tag("stop").assertIsEnabled()
+        assertEquals(
+            listOf(compactSession("s").params, compactSession("s").params),
+            fake.params("sessions.compact"),
+        )
+        assertTrue(sessions.timeline.value!!.snapshot.value.items.isEmpty())
+    }
+
+    @Test
+    fun compactionRevisionsReplaceHistoryWithoutAnnouncements() = runTest {
+        val fake = open(1, { example(63) })
+        val running = "Compacting the conversation"
+        await(hasContentDescription(running))
+        val before = compose.onNodeWithContentDescription(running)
+        before.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        var rev = 64
+        suspend fun revise(seq: Int, trigger: String, spoken: String) {
+            fake.publish(
+                "s",
+                example(seq).changed {
+                    put("id", "item-63")
+                    put("seq", 63)
+                    put("rev", ++rev)
+                    put("trigger", trigger)
+                },
+            )
+            settle()
+            await(hasContentDescription(spoken))
+            compose
+                .onNodeWithContentDescription(spoken)
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            assertEquals(1, sessions.timeline.value!!.snapshot.value.items.size)
+        }
+        for (trigger in listOf("auto", "manual")) {
+            val suffix = if (trigger == "auto") " automatically" else ""
+            revise(65, trigger, "Compacted the conversation$suffix, 152,300 → 18,400 tokens")
+            before.assertDoesNotExist()
+            revise(67, trigger, "Compacted the conversation$suffix")
+            revise(69, trigger, "Compaction failed$suffix")
+            val error = "The agent could not summarise the conversation"
+            text(error).assertDoesNotExist()
+            tap("disclosure")
+            text(error).assertExists()
+            revise(71, trigger, "Compaction cancelled$suffix")
+            text(error).assertDoesNotExist()
+            revise(63, trigger, running + suffix)
+        }
+    }
+
+    private suspend fun TestScope.openNewSession(): FakeMachine {
+        val app = compose.activity.application as ScriptedApp
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                agents = catalogue(capable("fake", "models", "compact"), agentEntry("none")),
+            )
+        fake.models["fake"] = fullList
+        fake.connect()
+        val scope = backgroundScope
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        app.sessions = { _, project -> MachineSessions(fake, "office", scope, project, dispatcher) }
+        val entry = MachineEntry("m", "office", "sam", listOf(Address("work.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        app.shell.load()
+        await(hasTestTag("open-m"))
+        tap("open-m")
+        await(hasTestTag("new-session"))
+        tap("new-session")
+        settle()
+        await(hasTestTag("model"))
+        return fake
+    }
+
+    @Test
+    fun restoringTheNewSessionRouteWithFreshMachineStateLoadsModels() = runTest {
+        val fake = openNewSession()
+        val app = compose.activity.application as ScriptedApp
+        val machine = app.shell.machines.value!!.single()
+        assertEquals(1, fake.params("agents.models").size)
+        val original = checkNotNull(machine.sessions)
+        assertEquals(1, original.newSession.visit)
+        original.cancel()
+        val fresh =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                machine.project,
+                StandardTestDispatcher(testScheduler),
+            )
+        fake.models["fake"] = listing(model("restored", default = true))
+        app.shell.machines.value = listOf(machine.copy(sessions = fresh))
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("new-session-pane"))
+        settle()
+        assertEquals(2, fake.params("agents.models").size)
+        tag("model").assertIsEnabled().assert(state("Default (Name restored)"))
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun newChoicesResetAndRotationNeverRepeatsAWrite() = runTest {
+        val fake = openNewSession()
+        tag("model").assert(state("Default (Name a)")).performClick()
+        tap("model-id-a")
+        tap("thinking")
+        tap("thinking-id-high")
+        tap("model")
+        tap("model-id-b")
+        tag("thinking").assert(state("Default"))
+        tap("new-agent")
+        tap("agent-none")
+        tag("model").assertDoesNotExist()
+        tap("new-agent")
+        tap("agent-fake")
+        settle()
+        tag("model").assert(state("Default (Name a)")).performClick()
+        tap("model-id-a")
+        tap("thinking")
+        tap("thinking-id-low")
+        tag("message").performTextReplacement("first")
+        fake.drop()
+        fake.models["fake"] = listing(model("a", "high"))
+        fake.connect()
+        settle()
+        tag("start").assertIsNotEnabled()
+        text(
+                "The chosen model or thinking level is no longer offered. Choose again or use Default."
+            )
+            .assert(polite)
+        tag("thinking").assert(state("low"))
+        fake.drop()
+        fake.models["fake"] = fullList
+        fake.connect()
+        settle()
+        tag("start").assertIsNotEnabled()
+        tap("thinking")
+        tap("thinking-id-low")
+        tag("start").assertIsEnabled()
+        val starting = fake.hold("sessions.start")
+        tap("start")
+        settle()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("starting"))
+        tag("thinking").assertIsNotEnabled().assert(state("Think low, busy"))
+        starting.complete(Unit)
+        settle()
+        await(hasTestTag("conversation"))
+        settle()
+        assertEquals(1, fake.params("sessions.start").size)
+        assertEquals(1, fake.params("sessions.send").size)
+        val switching = fake.hold("sessions.setModel")
+        tap("thinking")
+        tap("thinking-id-high")
+        settle()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("thinking"))
+        tag("thinking").assertIsNotEnabled()
+        tag("stop").assertIsEnabled()
+        fake.drop()
+        fake.connect()
+        switching.complete(Unit)
+        settle()
+        await(hasText("The connection was lost. The outcome is unknown."))
+        assertEquals(1, fake.params("sessions.setModel").size)
+        tap("stop")
+        settle()
+        val compacting = fake.hold("sessions.compact")
+        tap("context")
+        tap("compact")
+        settle()
+        compose.activityRule.scenario.recreate()
+        await(hasTestTag("compact"))
+        tag("compact").assertIsNotEnabled()
+        compacting.complete(Unit)
+        settle()
+        tag("compact").assertDoesNotExist()
+        assertEquals(1, fake.params("sessions.compact").size)
+    }
+}

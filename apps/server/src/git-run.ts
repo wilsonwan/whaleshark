@@ -129,6 +129,7 @@ export function gitMessage(
 
 export interface GitCommand {
   cwd: string;
+  check?: () => void;
   /** The command's own arguments, which follow `gitOptions`. */
   args: readonly string[];
   /** The runner clock's time when the method's request arrived. */
@@ -225,12 +226,13 @@ class GitRunner {
       try {
         const environment = await untilAborted(this.#options.environment(), signal, ended);
         const env = gitEnvironment(environment);
-        const version = await this.#version(env, signal, ended);
+        const version = await this.#version(env, signal, ended, command.check);
         if (version === undefined) throw unavailable(missingGitMessage);
         if (compareVersions(version, minimumGitVersion) < 0) {
           throw unavailable(oldGitMessage(version));
         }
         if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
+        command.check?.();
         return await runGit(command, env, signal, ended);
       } finally {
         this.#release();
@@ -277,12 +279,14 @@ class GitRunner {
     env: AgentEnvironment,
     signal: AbortSignal,
     ended: () => unknown,
+    check?: () => void,
   ): Promise<Version | undefined> {
     const { clock } = this.#options;
     for (;;) {
       if (signal.aborted) throw ended();
       const last = this.#last;
       if (last !== undefined && clock.now() - last.at <= versionKeptMs) return last.version;
+      check?.();
       this.#reading ??= this.#startReading(env, signal);
       const reading = await untilAborted(this.#reading, signal, ended);
       if (!reading.callerTimedOut) return reading.version;
