@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -6,7 +6,15 @@ import { wordListTermSchema } from "@whaleshark/protocol";
 import { setupConnection } from "../test-connection.ts";
 import { migrations } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
-import { begin, closeDictations, setup, speech, temporaryFolder } from "./dictate-support.ts";
+import {
+  begin,
+  closeDictations,
+  setup,
+  speech,
+  temporaryFolder,
+  until,
+} from "./dictate-support.ts";
+import { vocabulary } from "./correction.ts";
 import { WordLists } from "./word-lists.ts";
 
 afterEach(closeDictations);
@@ -23,6 +31,14 @@ test("migration 16 backs up the previous database, preserves data and indexes bo
   };
   const previous = await openStorage({ ...options, migrations: migrations.slice(0, 15) });
   project(previous.db);
+  previous.db.exec(`
+    INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq)
+      VALUES ('s','p','fake','First','done',1,2,1);
+    INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write,cost_micros)
+      VALUES ('s','p','fake',1,2,'small',10,20,3,4,50);
+  `);
+  const usage = previous.db.prepare("SELECT * FROM usage").all();
+  expect(usage).toHaveLength(1);
   previous.db.close();
   const { db, backupsFolder } = await openStorage({
     ...options,
@@ -35,6 +51,8 @@ test("migration 16 backs up the previous database, preserves data and indexes bo
     expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
     expect(() => backup.prepare("SELECT * FROM word_list_terms")).toThrow();
     expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(16);
+    expect(backup.prepare("SELECT * FROM usage").all()).toEqual(usage);
+    expect(db.prepare("SELECT * FROM usage").all()).toEqual(usage);
     expect(db.prepare("SELECT id FROM projects").get()?.id).toBe("p");
     expect(db.prepare("PRAGMA index_list(word_list_terms)").all()).toEqual(
       expect.arrayContaining([
@@ -47,7 +65,7 @@ test("migration 16 backs up the previous database, preserves data and indexes bo
       insert.run(String(list), list);
       expect(() => insert.run("new", list)).toThrow(/UNIQUE/);
     }
-    db.exec("DELETE FROM projects");
+    db.exec("DELETE FROM usage; DELETE FROM sessions; DELETE FROM projects");
     expect(db.prepare("SELECT project_id FROM word_list_terms").all()).toEqual([
       { project_id: null },
     ]);
@@ -69,6 +87,9 @@ test.each(["term", "heardAs"])("the server normalises and checks %s", (field) =>
   for (const [value, rule] of [
     [" ", "64"],
     ["𐐀".repeat(65), "64"],
+    ["x".repeat(65), "64"],
+    ["x\ud800", "Unicode"],
+    ["\udc00y", "Unicode"],
     ["1 2 3 4 5", "four"],
     ["!?#", "letter"],
     ["abc\x00", "control"],
@@ -93,6 +114,16 @@ test.each(["term", "heardAs"])("the server normalises and checks %s", (field) =>
     expect(result[field as "term" | "heardAs"]).toEqual(field === "term" ? expected : [expected]);
     client.call("dictation.removeTerm", { id: result.id });
   }
+});
+
+test("spellings outside a word window are stored but cannot match", () => {
+  const { connect, db, clock } = setup();
+  const heardAs = ["C++", ".net", "R&D"];
+  const client = connect();
+  client.call("dictation.addTerm", { project: null, term: "Other", heardAs });
+  const entries = new WordLists({ db, log: () => {} }, clock).merged();
+  expect(entries[0].heardAs).toEqual(heardAs);
+  expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
 });
 
 test("readers follow just their lists until close and writes never log spellings", () => {
@@ -226,6 +257,46 @@ test.each([false, true])("the loaded model reports word list support %s", async 
     JSON.stringify(supported ? ["first", ...terms.reverse().slice(0, 99)] : []),
   ]);
 });
+
+test("live previews keep the heard spelling until the piece is final", async () => {
+  const client = setup({ scripts: [{ name: "stream" }], model: "live" }).connect();
+  client.call("dictation.addTerm", { project: null, term: "milliseconds", heardAs: ["ms"] });
+  const recording = begin(client);
+  recording.send(speech(1000));
+  await until(() => expect(recording.previews().length).toBeGreaterThan(0));
+  recording.finish();
+  await recording.untilEnded();
+  expect(recording.previews()[0].committed).toMatch(/^\d+ ms$/);
+  expect(recording.pieces()).toEqual(["piece 1: 1000 milliseconds"]);
+});
+
+test.each(["gpu", "cpu"] as const)(
+  "a failed %s transcription reports only the kind of failure",
+  async (device) => {
+    const { connect, logs, dataDir, dictation } = setup({
+      device,
+      scripts: [{ name: "words", supported: true, fail: true }],
+    });
+    const client = connect();
+    client.call("dictation.addTerm", { project: null, term: "PrivateName", heardAs: [] });
+    const recording = begin(client);
+    recording.send(speech(1000));
+    recording.finish();
+    const ended = await recording.untilEnded();
+    expect(logs.join(" ")).not.toMatch(/PrivateName|Could not encode/);
+    expect(ended).toMatchObject({
+      reason: "failed",
+      message: "The speech engine could not transcribe the audio",
+    });
+    expect(logs.join(" ")).toContain(ended.message);
+    if (device === "gpu") {
+      const failure = readFileSync(join(dataDir, "dictation", "gpu.json"), "utf8");
+      expect(failure).not.toMatch(/PrivateName|Could not encode/);
+      expect(failure).toContain(ended.message);
+      expect(dictation.state().using).toBe("cpu");
+    }
+  },
+);
 
 test("the echo passes through the snapshot taken at begin", async () => {
   const { connect, logs } = setup();

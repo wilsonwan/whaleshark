@@ -4,7 +4,7 @@ import type { EngineDevice, EngineSystem, LoadedModel, PreviewText } from "./spe
 
 export type FakeScript =
   | { name: "echo" }
-  | { name: "words"; supported: boolean }
+  | { name: "words"; supported: boolean; fail?: boolean }
   | { name: "stream" }
   /**
    * Every call waits for one byte from the Unix socket at `steps`, after writing the call's name
@@ -134,7 +134,10 @@ class FakeBackend implements EngineBackend {
     this.#requireModel();
     await this.#step("transcribe");
     const script = this.#script;
-    if (script.name === "words") return JSON.stringify(wordList);
+    if (script.name === "words") {
+      if (script.fail && wordList.length) throw new Error(`Could not encode ${wordList[0]}`);
+      return JSON.stringify(wordList);
+    }
     if (script.name === "hang") {
       process.stderr.write("transcribe hangs\n");
       return new Promise<string>(() => {});

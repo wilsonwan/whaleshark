@@ -216,6 +216,7 @@ export const dictationWord = /[\p{L}\p{Nd}]+(?:['._/-][\p{L}\p{Nd}]+)*/gu;
 
 const spelling = z
   .string()
+  .refine((text) => !/\p{Cs}/u.test(text), "expected valid Unicode")
   .refine(
     (text) => !/[\p{Cc}\u2028\u2029]/u.test(text),
     "expected no control characters or line breaks",
