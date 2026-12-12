@@ -1,3 +1,4 @@
+import { reportedChild } from "./codex-subagents-check.ts";
 import { judgeUsage, codexProcesses } from "./codex-usage-check.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
 import { codexStandIn, codexStandInVersion } from "../apps/server/src/test-setups.ts";
@@ -1899,4 +1900,88 @@ describe("the usage check", () => {
     ).toBe(false);
     expect(judgeUsage(log, "s", { ...sessions, rows: [] }, models)).toBe(false);
   });
+});
+
+describe("the subagents check", () => {
+  test("requires a later report on the same running item", () => {
+    const first = item({
+      kind: "subagent",
+      status: "running",
+      name: null,
+      description: "",
+      depth: 1,
+      progress: null,
+      duration: null,
+      result: null,
+      resultCut: false,
+    });
+    if (first.kind !== "subagent") throw new Error();
+    const final = {
+      ...first,
+      status: "done" as const,
+      rev: first.rev + 1,
+      duration: 10,
+      result: "ok",
+    };
+    expect(reportedChild(first, final)).toBe(true);
+    expect(reportedChild(undefined, final)).toBe(false);
+    expect(reportedChild(final, final)).toBe(false);
+    for (const wrong of [
+      undefined,
+      first,
+      { ...final, id: "other" },
+      { ...final, seq: first.seq + 1 },
+      { ...final, rev: first.rev },
+      { ...final, status: "stopped" as const },
+      { ...final, result: null },
+      { ...final, result: " " },
+    ])
+      expect(reportedChild(first, wrong)).toBe(false);
+  });
+  test.each(["ready", "signed-out"] as const)(
+    "runs only the supported step when %s",
+    async (state) => {
+      const run = setup();
+      const program = codexStandIn(codexStandInVersion, state === "signed-out" ? state : undefined);
+      writeFileSync(
+        join(run.programs, "codex"),
+        `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+      );
+      mkdirSync(join(run.home, ".codex"));
+      writeFileSync(run.config, "x".repeat(1024 * 1024 + 1));
+      const dir = join(run.home, ".codex-stand-in");
+      const lines: string[] = [];
+      const code = await runCodexCheck({
+        subagents: true,
+        env: run.env,
+        root: run.base,
+        timing,
+        out: (line) => {
+          lines.push(line);
+          if (line === "Pass running subagent.") writeFileSync(join(dir, "release"), "");
+        },
+      });
+      const report = lines.join("\n");
+      expect(lines.every((l) => l.length <= 2000)).toBe(true);
+      expect(report).not.toMatch(
+        /private report|check-child|Spawn one|stand-in-secret|Bearer|threadId/u,
+      );
+      expect(report).toContain("Unsupported individual stop");
+      expect(report).toContain("Unverified configuration");
+      expect(code, report).toBe(state === "ready" ? 0 : 1);
+      const threads = join(dir, "threads");
+      if (state === "ready") {
+        expect(report).toContain("Pass completed subagent report.");
+        expect(readdirSync(threads)).toHaveLength(1);
+        expect(JSON.parse(readFileSync(join(threads, readdirSync(threads)[0]!), "utf8"))).toEqual({
+          turns: 1,
+        });
+      } else {
+        expect(report).toContain("Unverified subagent report");
+        expect(existsSync(threads) ? readdirSync(threads) : []).toEqual([]);
+      }
+      expect(readdirSync(run.base)).toEqual([]);
+    },
+    30000,
+  );
 });

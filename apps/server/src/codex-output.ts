@@ -31,13 +31,26 @@ function withText(event: Item, text: string): Item {
 
 export class CodexOutput {
   #secret = new GivenSecrets();
+  #token: string;
   #tails = new Map<string, Tail>();
   #stderr?: Tail;
   #boundary?: Tail;
   #waiting: { event: Item; safe: string }[] = [];
 
   constructor(token: string) {
+    this.#token = token;
     this.#secret.add(0, token);
+  }
+
+  childText(value: string) {
+    let safe = this.scrub(value);
+    const held = this.#secret.heldTail(safe);
+    if (held >= 8) safe = safe.slice(0, -held) + secretMark;
+    for (let at = 1; at <= this.#token.length - 8; at++) {
+      const rest = this.#token.slice(at);
+      if (safe.startsWith(rest)) return secretMark + safe.slice(rest.length);
+    }
+    return safe;
   }
 
   scrub(line: string) {
@@ -147,6 +160,7 @@ export class CodexOutput {
     this.#tails.clear();
     this.#waiting = [];
     this.#boundary = undefined;
+    this.#token = "";
     this.#secret.forget(0);
   }
 }

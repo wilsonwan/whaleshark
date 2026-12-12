@@ -214,3 +214,12 @@ test("on start and resume Codex reaches switched-on command servers and preserve
   }
   await inspect();
 });
+
+test("a child cannot echo the grant across its prompt and report", async () => {
+  const { items, play, inspect } = await open();
+  expect(await play("subagent-echo")).toBe("done");
+  expect((await items()).filter((i) => i.kind === "subagent")).toMatchObject([
+    { description: "part one [secret]", result: "[secret] part two [secret]" },
+  ]);
+  await inspect("echo-child");
+});

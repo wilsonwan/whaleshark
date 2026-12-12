@@ -5,7 +5,7 @@ import { readVersions, versionsLimit } from "./android-sdk-install.ts";
 
 const outputLimit = 64 * 1024;
 
-function expectedDigest(path: string) {
+export function expectedDigest(path: string) {
   const missing = new Error(
     "No expected signing certificate is set. Add apps/android/signing-certificate.txt.",
   );

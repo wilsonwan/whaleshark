@@ -836,3 +836,141 @@ test("the permission scope on the wire survives every supported path shape", () 
   h.answer(allow);
   expect(h.sent).toEqual([{ id: 1, result: { permissions, scope: "turn" } }]);
 });
+
+test("early child turns can ask only after the spawn matches, and stale starts cannot reopen them", () => {
+  const h = setup(true);
+  const threadId = "child";
+  const turnId = "early";
+  const start = () =>
+    h.notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
+  start();
+  h.ask(commandApproval, { threadId, turnId }, 1);
+  h.notify("item/completed", {
+    item: {
+      id: "spawn",
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      senderThreadId: "parent",
+      status: "completed",
+      receiverThreadIds: [threadId],
+      agentsStates: {},
+    },
+  });
+  h.ask(commandApproval, { threadId, turnId }, "1");
+  h.start();
+  expect(h.prompt()).toMatchObject({ reason: "From a subagent." });
+  expect(h.sent).toMatchObject([{ id: 1, error: {} }]);
+  h.notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
+  expect(h.events).toContainEqual({ type: "request-withdrawn", key: h.open()[0]!.key });
+  start();
+  h.ask(commandApproval, { threadId, turnId }, 2);
+  expect(h.sent).toMatchObject([
+    { id: 1, error: {} },
+    { id: 2, error: {} },
+  ]);
+  expect(h.open()).toHaveLength(1);
+});
+
+test("a child item kept across turns never grants permission to ask", () => {
+  const h = setup();
+  const threadId = "child";
+  h.notify("item/completed", {
+    item: {
+      id: "spawn",
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      senderThreadId: "parent",
+      status: "completed",
+      receiverThreadIds: [threadId],
+      agentsStates: {},
+    },
+  });
+  h.notify("turn/started", { threadId, turn: { id: "first", status: "inProgress" } });
+  h.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  h.notify("turn/started", { threadId, turn: { id: "idle", status: "inProgress" } });
+  h.ask(commandApproval, { threadId, turnId: "idle" }, 1);
+  h.mapping.turnStarting();
+  h.mapping.turnStarted("next");
+  h.ask(commandApproval, { threadId, turnId: "idle" }, 2);
+  expect(h.sent).toMatchObject([
+    { id: 1, error: {} },
+    { id: 2, error: {} },
+  ]);
+  expect(h.open()).toHaveLength(0);
+});
+
+function childSpawn(h: ReturnType<typeof setup>, id: string) {
+  h.notify("item/completed", {
+    item: {
+      type: "collabAgentToolCall",
+      id: "spawn-" + id,
+      tool: "spawnAgent",
+      status: "completed",
+      senderThreadId: "parent",
+      receiverThreadIds: [id],
+      agentsStates: {},
+    },
+  });
+}
+
+test.each(["review", { thread_spawn: { parent_thread_id: "other", depth: 1 } }])(
+  "a conflicting child source %j cannot ask",
+  (subAgent) => {
+    const h = setup();
+    h.notify("thread/started", {
+      thread: { id: "child", parentThreadId: "parent", source: { subAgent } },
+    });
+    childSpawn(h, "child");
+    h.notify("turn/started", { threadId: "child", turn: { id: "run", status: "inProgress" } });
+    h.ask(commandApproval, { threadId: "child", turnId: "run" });
+    expect(h.open()).toHaveLength(0);
+    expect(h.sent).toMatchObject([{ error: {} }]);
+  },
+);
+
+test("display candidates cannot use up a verified child's request place", () => {
+  const h = setup();
+  for (let i = 0; i < 64; i++)
+    h.notify("turn/started", { threadId: "other" + i, turn: { id: "run", status: "inProgress" } });
+  childSpawn(h, "child");
+  h.notify("turn/started", { threadId: "child", turn: { id: "run", status: "inProgress" } });
+  h.ask(commandApproval, { threadId: "child", turnId: "run" });
+  expect(h.open()).toHaveLength(1);
+  h.notify("thread/closed", { threadId: "child" });
+  expect(h.events).toContainEqual({ type: "request-withdrawn", key: h.open()[0]!.key });
+  h.notify("turn/started", { threadId: "child", turn: { id: "late", status: "inProgress" } });
+  h.ask(commandApproval, { threadId: "child", turnId: "late" }, 2);
+  expect(h.sent).toMatchObject([{ id: 2, error: {} }]);
+});
+
+test("an ended child's approval cannot reopen after ten thousand foreign starts", () => {
+  const h = setup();
+  childSpawn(h, "child");
+  const start = (threadId: string) =>
+    h.notify("turn/started", { threadId, turn: { id: "run", status: "inProgress" } });
+  start("child");
+  h.notify("turn/completed", { threadId: "child", turn: { id: "run", status: "completed" } });
+  for (let i = 0; i < maxEarlyNotifications; i++) start("other" + i);
+  start("child");
+  h.ask(commandApproval, { threadId: "child", turnId: "run" });
+  expect(h.open()).toHaveLength(0);
+});
+
+test("contradictory thread metadata withdraws an open approval and releases its child's place", () => {
+  const h = setup();
+  childTurn(h);
+  h.ask(commandApproval, childScope);
+  h.notify("thread/started", {
+    thread: { id: "child", parentThreadId: "parent", source: { subAgent: "review" } },
+  });
+  expect(h.events).toContainEqual({ type: "request-withdrawn", key: h.open()[0]!.key });
+  h.ask(commandApproval, childScope, 2);
+  expect(h.sent).toMatchObject([{ id: 2, error: {} }]);
+  for (let i = 0; i < 64; i++) {
+    const threadId = "valid" + i;
+    h.notify("thread/started", { thread: { id: threadId, parentThreadId: "parent" } });
+    h.notify("turn/started", { threadId, turn: { id: "active", status: "inProgress" } });
+  }
+  h.ask(commandApproval, { threadId: "valid63", turnId: "active" }, 3);
+  expect(h.open()).toHaveLength(2);
+});

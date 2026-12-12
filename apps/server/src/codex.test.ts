@@ -404,7 +404,7 @@ describe("the adapter's description", () => {
       limits: true,
       limitStop: true,
       spendReset: true,
-      subagents: false,
+      subagents: true,
       stopSubagent: false,
       relayedServers: true,
       steer: true,
@@ -985,10 +985,8 @@ describe("open", () => {
         await session.startTurn("ok", []);
         await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
         const result = session.setMode("ask");
-        await vi.waitFor(
-          () => expect(raw.some((line) => line.includes("different"))).toBe(true),
-          wait,
-        );
+        await vi.waitFor(() => expect(raw).toContain('{"method":"thread/settings/updated"}'), wait);
+        expect(raw.join("\n")).not.toContain("different");
         if (race === "timeout") clock.advance(30000);
         if (race === "compact") await session.compact();
         if (race === "input") {
