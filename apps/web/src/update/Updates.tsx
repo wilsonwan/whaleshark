@@ -77,12 +77,13 @@ export function UpdateNotice() {
   const { update } = useDesktop();
   useLayoutEffect(() => observe(update), [update]);
   const state = useUpdate();
-  const [later, setLater] = useState<string>();
+  const [later, setLater] = useState<{ version: string; failure?: number }>();
   if (
     !state?.version ||
     (later &&
-      state.kind === "available" &&
-      compareVersions(parseVersion(state.version)!, parseVersion(later)!) <= 0)
+      ((state.kind === "available" &&
+        compareVersions(parseVersion(state.version)!, parseVersion(later.version)!) <= 0) ||
+        (state.kind === "failed" && later.failure === state.offerId)))
   )
     return null;
   return (
@@ -90,7 +91,15 @@ export function UpdateNotice() {
       aria-label="Update"
       className="mx-2 mb-2 flex max-h-40 flex-col gap-2 overflow-auto rounded-lg border border-line bg-surface-2 p-3 text-small"
     >
-      <Details state={state} later={() => setLater(state.version)} />
+      <Details
+        state={state}
+        later={() =>
+          setLater({
+            version: state.version!,
+            failure: state.kind === "failed" ? state.offerId : undefined,
+          })
+        }
+      />
     </section>
   );
 }

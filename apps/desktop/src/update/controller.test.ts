@@ -1,3 +1,4 @@
+import { desktopEntry } from "../desktop-entry";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -398,4 +399,50 @@ test("only the two activity kinds and boolean transitions are accepted, includin
   expect(updates.snapshot().kind).toBe("available");
   page.detach();
   expect(page.busy("dictation", false)).toBe(false);
+});
+
+test("only the verified image with a loaded page refreshes the managed launcher in a temporary home", async () => {
+  const share = join(root, "share");
+  const entry = join(share, "applications/whaleshark.desktop");
+  const icon = join(root, "icon");
+  mkdirSync(join(share, "applications"), { recursive: true });
+  writeFileSync(icon, "stand-in icon");
+  const previous = "[Desktop Entry]\nExec=" + old + "\nX-Whaleshark-Entry=1\n";
+  writeFileSync(entry, previous);
+  refresh.mockImplementation(() =>
+    desktopEntry("refresh", root, { APPIMAGE: next, XDG_DATA_HOME: share }, icon),
+  );
+  const { updates } = await start();
+  await updates.download(version, 1);
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, version, false);
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, "1.2.5");
+  expect(readFileSync(entry, "utf8")).toBe(previous);
+  await launch(next, version);
+  expect(readFileSync(entry, "utf8")).toContain('Exec="' + next + '" %U');
+  expect(readFileSync(old, "utf8")).toBe("previous");
+});
+
+test("busy activity starting during the final read requires a fresh digest after it ends", async () => {
+  const { updates, page } = await start();
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  eligible.mockImplementationOnce(() => page.busy("upload", true));
+  updates.page(
+    () => true,
+    (state) => {
+      if (state.kind === "waiting") resume();
+    },
+  );
+  const pending = updates.download(version, 1);
+  await waiting;
+  writeFileSync(join(root, store.read().attempt!.name), "substituted");
+  page.busy("upload", false);
+  await pending;
+  expect(updates.snapshot().reason).toBe("checksum");
+  expect(restart).not.toHaveBeenCalled();
+  expect(existsSync(next)).toBe(false);
 });

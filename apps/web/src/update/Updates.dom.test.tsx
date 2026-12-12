@@ -106,6 +106,10 @@ test("the notice shows wait, progress with and without total, cancellation, retr
   expect(screen.getByText(failures.checksum)).toBeTruthy();
   fireEvent.click(button("Retry"));
   expect(raw.download).toHaveBeenLastCalledWith("1.0.1", 2);
+  fireEvent.click(button("Later"));
+  expect(screen.queryByText(failures.checksum)).toBeNull();
+  emit({ kind: "failed", reason: "checksum", offerId: 3 });
+  expect(screen.getByText(failures.checksum)).toBeTruthy();
   emit({ kind: "ready" });
   expect(screen.getByText("Whaleshark will restart to finish updating.")).toBeTruthy();
   expect(screen.queryByText("Cancel")).toBeNull();

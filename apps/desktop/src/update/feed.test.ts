@@ -252,6 +252,7 @@ test("checks framing and counts chunked bytes even without a stated length", asy
     "Content-Length: 0\r\n\r\n",
     "Content-Length: 3\r\n\r\nab",
     "Content-Length: 2\r\n\r\nabc",
+    "Connection: close\r\nContent-Length: 2\r\n\r\nabc",
     "Content-Length: 5\r\n\r\n12345",
     "Content-Length: x\r\n\r\na",
     "Content-Length: 1\r\nContent-Length: 1\r\n\r\na",
@@ -322,4 +323,18 @@ test("first data, progress and payload deadlines close the transport", async () 
     await failure;
     await end;
   }
+});
+
+test("cancellation closes an in-flight response before another hop", async () => {
+  const abort = new AbortController();
+  const disconnected = event();
+  replies.push((socket) => {
+    socket.once("close", disconnected.resolve);
+    socket.write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\na");
+  });
+  const receive = vi.fn(async () => abort.abort());
+  await expect(transport.file(origin + linux, abort.signal, 4, receive)).rejects.toThrow();
+  await disconnected.promise;
+  expect(receive).toHaveBeenCalledOnce();
+  expect(calls).toEqual([origin + linux]);
 });
