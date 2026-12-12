@@ -29,6 +29,7 @@ import {
   turn,
   useSessionServers,
   waitForState,
+  withoutTitleChanges,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
 
@@ -434,7 +435,7 @@ describe("the timeline and the directory", () => {
     const [request] = await asked(client, session, "approval");
     await answer(client, session, request?.request as string, allowOnce);
     await waitForEnd(client, session, from);
-    const seen = client.events.slice(from).flatMap((event) => {
+    const seen = withoutTitleChanges(client, from).flatMap((event) => {
       if (event.name === "timeline.changed") {
         return event.data.items.flatMap((item) =>
           item.kind === "request" ? [`item:${item.outcome}`] : [],

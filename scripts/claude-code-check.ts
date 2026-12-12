@@ -37,6 +37,7 @@ export const notesText = "one\ntwo\nthree\n";
 export const approvedCommand = "touch approved.txt";
 
 export const prompts = {
+  title: "Reply with the single word ok",
   reply: "Reply with the single word ok.",
   tools: `Use your Read tool once on ${notesFileName}, then your Bash tool once to run \`echo ok\`, then reply with one word.`,
   list: "Write the numbers from 1 to 300, one per line, and nothing else.",
@@ -1042,6 +1043,33 @@ export async function openSession(
   return session.id;
 }
 
+export async function runTitleCheck(
+  client: Pick<ClientConnection, "call">,
+  view: CheckView,
+  project: string,
+  options: RunOptions = {},
+): Promise<CheckResult> {
+  const name = "Claude Code names the request for a one-word reply";
+  const timing = options.timing ?? defaultTiming;
+  options.announce?.(name);
+  try {
+    const session = await openSession(client, view, project, "ask", timing);
+    const deadline = Date.now() + Math.min(120_000, timing.turnMs);
+    await client.call("sessions.send", { session, text: prompts.title });
+    await view.waitFor("the agent's title", deadline - Date.now(), () => {
+      const title = view.session?.data.title;
+      return !!title && title !== prompts.title;
+    });
+    const title = view.session?.data.title ?? "";
+    const words = title.trim().split(/\s+/u).length;
+    const length = Array.from(title).length;
+    const passed = title.toLowerCase() !== "ok" && words >= 2 && length <= 100;
+    return { name, passed, reason: `the title has ${words} words and ${length} code points` };
+  } catch (error) {
+    return failedCheck(name, error);
+  }
+}
+
 export interface ChecksRun {
   results: CheckResult[];
   session: string;
@@ -1556,6 +1584,12 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
             timing: options.timing,
             announce,
           })),
+        );
+        results.push(
+          await runTitleCheck(connection.client, view, run.project, {
+            timing: options.timing,
+            announce,
+          }),
         );
         const trust = await runTrustCheck(
           connection.client,
