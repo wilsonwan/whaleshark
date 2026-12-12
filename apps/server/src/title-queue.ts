@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, opendir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { AgentAdapter } from "./adapter.ts";
@@ -11,6 +11,21 @@ const timeoutMs = 120_000;
 const maxRunning = 2;
 const maxWaiting = 50;
 
+const folderPrefix = "session-title-";
+
+export async function removeEmptyTitleFolders(dataDir: string): Promise<void> {
+  const entries = await opendir(dataDir);
+  for await (const entry of entries) {
+    if (
+      entry.isDirectory() &&
+      entry.name.startsWith(folderPrefix) &&
+      entry.name.length === folderPrefix.length + 6
+    ) {
+      await rmdir(join(dataDir, entry.name)).catch(() => {});
+    }
+  }
+}
+
 interface TitleJob {
   session: string;
   text: string;
@@ -20,7 +35,7 @@ interface TitleJob {
   timer: unknown;
 }
 
-interface TitleOptions {
+interface TitleQueueOptions {
   clock: SessionClock;
   dataDir: string;
   processes: AgentProcessRecorder;
@@ -31,11 +46,11 @@ interface TitleOptions {
 }
 
 export class TitleQueue {
-  #options: TitleOptions;
+  #options: TitleQueueOptions;
   #waiting = new Set<TitleJob>();
   #running = new Map<TitleJob, Promise<void>>();
 
-  constructor(options: TitleOptions) {
+  constructor(options: TitleQueueOptions) {
     this.#options = options;
   }
 
@@ -111,7 +126,7 @@ export class TitleQueue {
         ),
       ]);
       if (!env || !this.#current(job)) return;
-      const folder = await mkdtemp(join(dataDir, "title-"));
+      const folder = await mkdtemp(join(dataDir, folderPrefix));
       try {
         if (!this.#current(job)) return;
         title = agentTitle(await job.write({ text: job.text, env, signal, folder, processes }));

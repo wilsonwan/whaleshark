@@ -1,3 +1,7 @@
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { temporaryFolder } from "./test-support.ts";
+import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { expect, test } from "vite-plus/test";
 import { agentTitle, firstTitle } from "./session-title.ts";
 
@@ -35,4 +39,26 @@ test.each([
   ["x".repeat(20_000), "x".repeat(99) + "…"],
 ])("clean the first non-empty answer line %#", (text, expected) => {
   expect(agentTitle(text)).toBe(expected);
+});
+
+test("only empty working folders with a generated title name are removed at restart", async ({
+  onTestFinished,
+}) => {
+  const root = await temporaryFolder();
+  onTestFinished(root.remove);
+  for (const name of [
+    "session-title-ABC123",
+    "session-title-other",
+    "session-title-999999",
+    "another-folder",
+  ]) {
+    mkdirSync(join(root.path, name));
+  }
+  writeFileSync(join(root.path, "session-title-999999", "file"), "kept");
+  await removeEmptyTitleFolders(root.path);
+  expect(readdirSync(root.path).sort()).toEqual([
+    "another-folder",
+    "session-title-999999",
+    "session-title-other",
+  ]);
 });
