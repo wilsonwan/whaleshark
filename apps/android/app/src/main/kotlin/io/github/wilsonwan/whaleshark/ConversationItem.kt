@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +70,7 @@ internal fun ConversationItem(
     row: ConversationRow,
     agent: String,
     cache: MarkdownCache,
+    openPage: (ItemContent.Page) -> Unit = {},
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
@@ -80,6 +82,7 @@ internal fun ConversationItem(
     ) {
         when (val content = item.content) {
             is ItemContent.User -> UserText(content.text)
+            is ItemContent.Page -> PageCard(content, agent, item.time, openPage)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
                 Copyable(source.text, markdown = true) {
@@ -125,6 +128,45 @@ internal fun ConversationItem(
             ItemContent.Unknown -> {
                 val words = "This item needs a newer version of the app."
                 Text(words, Modifier.semantics { contentDescription = words })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageCard(
+    page: ItemContent.Page,
+    agent: String,
+    time: Long,
+    open: (ItemContent.Page) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            val label = "Page from $agent"
+            Text(
+                label,
+                Modifier.semantics { contentDescription = label },
+                style = MaterialTheme.typography.labelLarge,
+            )
+            ProvideTextStyle(MaterialTheme.typography.titleMedium) { Revealed(page.title) }
+            Text(
+                android.text.format.DateFormat.getTimeFormat(LocalContext.current)
+                    .format(java.util.Date(time)),
+                style = MaterialTheme.typography.labelMedium,
+                color = LocalWhalesharkColors.current[ColorTokens.textMuted],
+            )
+            if (page.removed) Text(PAGE_REMOVED)
+            else {
+                val name = "Open page ${revealHidden(page.title).text}"
+                TextButton(
+                    onClick = { open(page) },
+                    modifier =
+                        Modifier.testTag("open-page-${page.page}").semantics {
+                            contentDescription = name
+                        },
+                ) {
+                    Text("Open")
+                }
             }
         }
     }

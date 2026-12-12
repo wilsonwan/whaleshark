@@ -35,6 +35,7 @@ interface Answer {
   headers?: Record<string, string>;
   json?: unknown;
   stdout?: string;
+  base64?: string;
   stderr?: string;
   code?: number;
   wait?: "file" | "forever";
@@ -89,6 +90,7 @@ function reply() {
     for (const [name, value] of Object.entries(answer.headers ?? {})) lines.push(name + ": " + value);
     process.stdout.write(lines.join("\\r\\n") + "\\r\\n\\r\\n");
   }
+  if (answer.base64) output = Buffer.from(answer.base64, "base64");
   if (output) process.stdout.write(output);
   if (answer.stderr) process.stderr.write(answer.stderr.replaceAll("<token>",process.env.GH_TOKEN));
   process.exitCode = answer.code ?? 0;

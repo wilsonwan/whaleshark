@@ -127,6 +127,35 @@ function related(value: unknown) {
   return { number: number(data.number), title: text(data.title, 300), state: state(data.state) };
 }
 
+export function startFields(repo: ForgeRepository, data: Node) {
+  const issue = data.__typename === "Issue";
+  const merged = data.state === "MERGED";
+  const fields = issue
+    ? { ...related(data), url: address(data.url) }
+    : pullRequest({
+        number: data.number,
+        title: data.title,
+        state: merged ? "closed" : state(data.state),
+        draft: data.isDraft,
+        merged_at: merged ? "merged" : null,
+        html_url: data.url,
+        head: { ref: data.headRefName, sha: data.headRefOid },
+        base: { ref: data.baseRefName },
+      });
+  const labels = nodes(data.labels, 20).map(label);
+  const kind = issue ? "issues" : "pull";
+  const canonical = `https://github.com/${repo.owner}/${repo.name}/${kind}/${fields.number}`;
+  return {
+    ...fields,
+    ...body(data.body),
+    labels,
+    labelsMore: count(record(data.labels).totalCount) > labels.length,
+    url: fields.url === canonical ? fields.url : null,
+    quoteBranches:
+      "head" in fields && (fields.head !== data.headRefName || fields.base !== data.baseRefName),
+  };
+}
+
 export function issueSummary(data: Node): ForgeIssueSummary {
   const reason = data.stateReason;
   return {

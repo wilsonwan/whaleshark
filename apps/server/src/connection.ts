@@ -20,6 +20,7 @@ import {
   type ReplyError,
   type Request,
 } from "@whaleshark/protocol";
+import { restartForgeList } from "./forge-cache.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call, Handlers } from "./methods.ts";
@@ -311,6 +312,8 @@ export class ServerConnection {
     }
     const params = methods[method].params.safeParse(request.params ?? {});
     if (!params.success) {
+      if (method === "forge.changedFiles" && params.error.issues[0]?.path[0] === "cursor")
+        return this.#replyError(id, { code: errorCode.invalidParams, message: restartForgeList });
       return this.#replyError(id, {
         code: errorCode.invalidParams,
         message: `Invalid params for ${method} at ${describeIssue(params.error, "params")}`,

@@ -57,6 +57,7 @@ object ErrorCodes {
     const val AGENT_UNAVAILABLE = "agent_unavailable"
     const val SESSION_BUSY = "session_busy"
     const val REQUEST_CLOSED = "request_closed"
+    const val PAGE_REMOVED = "page_removed"
     const val MODE_UNAVAILABLE = "mode_unavailable"
     const val TOO_MANY_SESSIONS = "too_many_sessions"
     const val TOO_MANY_SUBSCRIPTIONS = "too_many_subscriptions"
