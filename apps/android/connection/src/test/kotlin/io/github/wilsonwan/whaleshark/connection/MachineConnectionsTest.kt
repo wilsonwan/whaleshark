@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.HOME
 import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.TAILNET
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.Hello
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
@@ -187,5 +189,66 @@ class MachineConnectionsTest {
         connections.networkChanged()
         phone.settle()
         assertEquals(2, phone.pings())
+    }
+
+    @Test
+    fun onlyThePersonStartsAConnectionThatStoppedForThem() = phoneTest { phone, connections ->
+        val changed = NeedsPersonReason.HostKeyChanged(HOME, "SHA256:a", "SHA256:b")
+        val reasons =
+            listOf(
+                NeedsPersonReason.HostKeyUnknown(HOME),
+                changed,
+                NeedsPersonReason.SignInNeeded,
+                NeedsPersonReason.AuthRejected,
+                NeedsPersonReason.KeyUnreadable,
+            )
+        connections.update(listOf(bench))
+        connections.appVisible()
+        val machine = connections.connection(bench)
+        suspend fun staysAcrossHiding(stopped: MachineState) {
+            assertEquals(stopped, machine.state.value)
+            connections.appHidden()
+            delay(1.days)
+            assertEquals(stopped, machine.state.value)
+            connections.appVisible()
+            delay(1.days)
+            assertEquals(stopped, machine.state.value)
+            phone.noAttempt()
+            machine.connect()
+        }
+        for (reason in reasons) {
+            phone.attempts.receive().end(AttachResult.NeedsPerson(reason))
+            phone.settle()
+            staysAcrossHiding(MachineState.NeedsPerson(reason))
+        }
+        val server = AppInfo("whaleshark-server", "9.0.0")
+        phone.server.greeting = Hello(2, emptyList(), server)
+        phone.attach(phone.attempts.receive())
+        phone.settle()
+        staysAcrossHiding(MachineState.Incompatible(server, 2))
+        assertTrue(phone.attemptNow().person)
+    }
+
+    @Test
+    fun anyOtherFailureIsTriedAgainInTheBackgroundAfterHiding() = phoneTest { phone, connections ->
+        val failures =
+            listOf(
+                AttachResult.Failed("No luck."),
+                AttachResult.NotRunning,
+                AttachResult.NotInstalled(NotInstalledReason.Old),
+                AttachResult.Unreachable(HOME, UnreachableKind.Refused),
+            )
+        connections.update(listOf(bench))
+        for (failure in failures) {
+            connections.appVisible()
+            val attempt = phone.attemptNow()
+            assertEquals(false, attempt.person)
+            connections.appHidden()
+            delay(30.seconds - 1.milliseconds)
+            attempt.end(failure)
+            delay(1.days)
+            assertEquals(MachineState.Idle, connections.connection(bench).state.value)
+            phone.noAttempt()
+        }
     }
 }

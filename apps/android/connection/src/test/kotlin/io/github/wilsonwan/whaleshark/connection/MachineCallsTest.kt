@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -129,6 +130,27 @@ class MachineCallsTest {
         assertEquals(JsonObject(emptyMap()), machine.call("ping", JsonObject(emptyMap())))
     }
 
+    @Test
+    fun aCallOverTheLimitFailsAtOnceUntilAnotherIsDone() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        phone.server.answer = { null }
+        val calls = List(MAX_CALLS) { phone.waitingCall(machine) }
+        suspend fun refused() {
+            val failure = thrown<CallException> { machine.call("folders.list", params) }
+            assertEquals(CallFailure.TooManyWaiting, failure.failure)
+        }
+        refused()
+        calls[0].cancelAndJoin()
+        val replaced = phone.waitingCall(machine)
+        refused()
+        phone.settle()
+        phone.link.send(Reply.Success(phone.server.requests.last().id, params))
+        assertEquals(params, replaced.await().getOrThrow())
+        phone.server.answer = { Reply.Success(it.id, params) }
+        repeat(2) { assertEquals(params, machine.call("folders.list", params)) }
+    }
+
     private fun FakePhone.collect(
         machine: MachineConnection,
         onEvent: suspend (String) -> Unit = {},
@@ -224,4 +246,36 @@ class MachineCallsTest {
             phone.settle()
             assertEquals(listOf("1", "2", "3", "4"), seen)
         }
+
+    private fun Job.running(): Int = children.sumOf { 1 + it.running() }
+
+    @Test
+    fun aBlockedCollectorHoldsOneReaderHoweverManyAttemptsFollow() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        val turns = Channel<Unit>()
+        val seen = phone.collect(machine) { turns.receive() }
+        phone.link.send(event("1"), event("2"), Bye("stopping", "Stopping"))
+        machine.reaches<MachineState.Reconnecting>()
+        val duringAndAfter =
+            List(5) {
+                phone.attach(phone.attempts.receive())
+                phone.settle()
+                val during = phone.job.running()
+                machine.reaches<MachineState.Failed>()
+                phone.settle()
+                during to phone.job.running()
+            }
+        assertEquals(List(5) { duringAndAfter.first() }, duringAndAfter)
+        val machineReaderAndCollector = 3
+        assertEquals(machineReaderAndCollector, phone.job.children.count())
+
+        phone.attach(phone.attempts.receive())
+        phone.settle()
+        phone.link.send(event("3"))
+        repeat(2) { turns.send(Unit) }
+        machine.reaches<MachineState.Connected>()
+        phone.settle()
+        assertEquals(listOf("1", "2", "3"), seen)
+    }
 }

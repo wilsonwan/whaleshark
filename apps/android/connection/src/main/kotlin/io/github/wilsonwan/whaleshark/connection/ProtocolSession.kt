@@ -8,16 +8,22 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+
+/** The protocol's limit, less the directory's one subscribe and the one `ping`. */
+const val MAX_CALLS = MAX_WAITING_CALLS - 2
 
 private val PING_LIMIT = 10.seconds
 
@@ -42,6 +48,7 @@ internal class ProtocolSession(
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()
     private val delivery = Mutex()
+    private val freeCalls = Semaphore(MAX_CALLS)
 
     init {
         client.addEventMessageListener { undelivered.add(it) }
@@ -99,18 +106,22 @@ internal class ProtocolSession(
     private suspend fun ping() {
         try {
             client.ping()
-        } catch (_: CallException) {
-            return
+        } catch (e: CallException) {
+            if (e.failure == CallFailure.TooManyWaiting) awaitCancellation()
         }
     }
 
-    suspend fun call(method: String, params: JsonObject): JsonObject =
+    suspend fun call(method: String, params: JsonObject): JsonObject {
+        if (!freeCalls.tryAcquire()) throw CallException(CallFailure.TooManyWaiting)
         try {
-            client.call(method, params)
+            return client.call(method, params)
         } catch (e: CallException) {
             throw if (e.failure is CallFailure.Ended) ConnectionEndedException(awaitEnd().message)
             else e
+        } finally {
+            freeCalls.release()
         }
+    }
 
     fun end(cause: SessionEnd) {
         closedBecause.complete(cause)

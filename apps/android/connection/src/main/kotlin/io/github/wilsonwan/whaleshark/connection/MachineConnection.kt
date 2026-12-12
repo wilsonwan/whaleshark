@@ -80,6 +80,7 @@ internal constructor(
             val state: MachineState,
             val wait: Duration = Duration.INFINITE,
             val endsOnNetworkChange: Boolean = false,
+            val waitsForPerson: Boolean = false,
         ) : Step
     }
 
@@ -131,7 +132,10 @@ internal constructor(
     /** Starts an attempt in the background when [state] is [MachineState.Idle]. */
     fun start() = tell(Command.Start)
 
-    /** Ends the connection or the attempt, and tries no more. [directory] is kept. */
+    /**
+     * Ends the connection or the attempt, and tries no more. [directory] is kept, and so is a
+     * [state] that only [connect] ends.
+     */
     fun close() = tell(Command.Close)
 
     /**
@@ -153,7 +157,8 @@ internal constructor(
     /**
      * Sends a request on the current connection and returns the reply's result. Throws a
      * [NotConnectedException] at once when there is none, a [ConnectionEndedException] when it ends
-     * first, and the protocol's `CallException` for an error the server replies with.
+     * first, and the protocol's `CallException` for an error the server replies with or, at once,
+     * when [MAX_CALLS] calls already wait.
      */
     suspend fun call(method: String, params: JsonObject): JsonObject =
         (session ?: throw NotConnectedException()).call(method, params)
@@ -186,7 +191,7 @@ internal constructor(
                         Command.Connect -> personAttempt()
                         Command.Start ->
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
-                        Command.Close -> idle()
+                        Command.Close -> idle().takeUnless { rest.waitsForPerson }
                         Command.NetworkChanged ->
                             Step.Attempt(person = false).takeIf { rest.endsOnNetworkChange }
                         Command.Foreground -> null
@@ -269,7 +274,7 @@ internal constructor(
             is Outcome.Refused ->
                 when (val failure = outcome.failure) {
                     is AttachResult.NeedsPerson ->
-                        Step.Rest(MachineState.NeedsPerson(failure.reason))
+                        Step.Rest(MachineState.NeedsPerson(failure.reason), waitsForPerson = true)
                     is AttachResult.NotInstalled ->
                         Step.Rest(
                             MachineState.NotInstalled(
@@ -287,7 +292,10 @@ internal constructor(
                 if (outcome.lasted) backOff.reset()
                 when (val end = outcome.end) {
                     is SessionEnd.Incompatible ->
-                        Step.Rest(MachineState.Incompatible(end.server.app, end.server.protocol))
+                        Step.Rest(
+                            MachineState.Incompatible(end.server.app, end.server.protocol),
+                            waitsForPerson = true,
+                        )
                     is SessionEnd.PingUnanswered -> Step.Attempt(person = false)
                     is SessionEnd.Ended -> retry { MachineState.Reconnecting(it, end.message) }
                 }
@@ -342,10 +350,9 @@ internal constructor(
         try {
             return coroutineScope {
                 launch { session.watchCarrier() }
-                val earlier = reader
-                reader = scope.launch {
-                    earlier?.join()
-                    session.read(mutableEvents)
+                launch {
+                    reader?.join()
+                    reader = scope.launch { session.read(mutableEvents) }
                 }
                 val open = withTimeoutOrNull(attached.timeLeft) { session.start(directory) }
                 val outcome =

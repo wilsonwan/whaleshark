@@ -22,7 +22,7 @@ sealed interface MachineState {
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
 
-    /** Not retried while in this state. */
+    /** Only [MachineConnection.connect] ends this state. */
     data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
 
     data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState
@@ -30,8 +30,8 @@ sealed interface MachineState {
     data class NotRunning(val nextAttemptAt: Long) : MachineState
 
     /**
-     * The server speaks the major version [protocol], which this app does not. Not retried while in
-     * this state.
+     * The server speaks the major version [protocol], which this app does not. Only
+     * [MachineConnection.connect] ends this state.
      */
     data class Incompatible(val server: AppInfo, val protocol: Long) : MachineState
 

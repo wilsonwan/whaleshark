@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.HOME
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import kotlin.time.Duration.Companion.days
@@ -10,12 +11,12 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -95,21 +96,28 @@ class MachineRacesTest {
     }
 
     @Test
-    fun closingInAnyStateEndsInIdleWithNothingOpen() {
+    fun closingLeavesNothingOpenAndOnlyAStateForThePersonStays() {
         for ((name, reach) in ends) phoneTest { phone ->
             val machine = phone.machine()
             reach(phone, machine)
+            val reached = machine.state.value
+            val stays = name in listOf("needs the person", "incompatible")
             machine.close()
             machine.networkChanged()
             machine.foreground()
             phone.settle()
-            assertEquals(name, MachineState.Idle, machine.state.value)
+            assertEquals(name, if (stays) reached else MachineState.Idle, machine.state.value)
             phone.nothingIsOpen()
             delay(1.days)
             phone.noAttempt()
             machine.start()
             phone.settle()
-            assertNotNull(name, phone.attempts.tryReceive().getOrNull())
+            assertEquals(name, !stays, phone.attempts.tryReceive().isSuccess)
+            if (stays) {
+                assertEquals(name, reached, machine.state.value)
+                machine.connect()
+                assertTrue(name, phone.attemptNow().person)
+            }
         }
     }
 
@@ -282,5 +290,62 @@ class MachineRacesTest {
         phone.links.last().stdout.close()
         machine.reaches<MachineState.Reconnecting>()
         phone.attemptAfter(1.seconds)
+    }
+
+    private fun FakePhone.unanswered(count: Int, call: suspend () -> Unit) =
+        repeat(count) {
+            scope.launch {
+                try {
+                    call()
+                } catch (_: Exception) {
+                    return@launch
+                }
+            }
+        }
+
+    private fun FakePhone.unansweredCalls(machine: MachineConnection) =
+        unanswered(MAX_WAITING_CALLS) { machine.call("folders.list", noParams) }
+
+    @Test
+    fun aPingGoesOutHoweverManyCallsWait() = phoneTest { phone ->
+        for (pingIsAnswered in listOf(true, false)) {
+            val machine = phone.machine()
+            phone.server.answer = phone.server::answerFromExamples
+            phone.connected(machine)
+            phone.server.answer = {
+                if (pingIsAnswered && it.method == "ping") phone.server.answerFromExamples(it)
+                else null
+            }
+            phone.unansweredCalls(machine)
+            phone.unanswered(1) { machine.directory.subscribe() }
+            phone.settle()
+            val before = phone.pings()
+            machine.networkChanged()
+            phone.settle()
+            assertEquals(before + 1, phone.pings())
+            if (pingIsAnswered) {
+                delay(1.days)
+                assertTrue(machine.state.value is MachineState.Connected)
+                phone.noAttempt()
+            } else {
+                phone.attemptAfter(10.seconds)
+            }
+            machine.close()
+            phone.settle()
+        }
+    }
+
+    @Test
+    fun aPingThisAppCannotSendIsNoAnswer() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        phone.server.answer = { null }
+        phone.unansweredCalls(machine)
+        phone.unanswered(2) { machine.directory.subscribe() }
+        phone.settle()
+        machine.networkChanged()
+        phone.settle()
+        assertEquals(0, phone.pings())
+        phone.attemptAfter(10.seconds)
     }
 }
