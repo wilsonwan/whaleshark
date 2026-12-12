@@ -14,10 +14,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
   ClientConnection,
+  Entity,
   ItemContent,
   SessionState,
   TimelineItem,
 } from "../packages/protocol/src/index.ts";
+import { CheckView } from "./claude-code-check.ts";
 import type { SignalSource } from "./smoke-server.ts";
 import {
   checkAgentsList,
@@ -31,8 +33,10 @@ import {
   hashConfig,
   judgeProbe,
   newWord,
+  prompts,
   readCodexRawLog,
   runCodexCheck,
+  runCodexChecks,
   runProbe,
   tallyCodexDropped,
   type CodexLogEntry,
@@ -105,6 +109,19 @@ describe("the configuration file", () => {
     expect(changed.reason).toContain("absent");
     expect(changed.reason).toContain("abc");
     expect(checkConfigUnchanged("/c", "abc", "def").passed).toBe(false);
+  });
+
+  test("a file that cannot be read, before, after or both, fails", () => {
+    const unreadable = "unreadable: EACCES";
+    for (const [before, after] of [
+      [unreadable, unreadable],
+      [unreadable, "abc"],
+      ["abc", unreadable],
+    ] as const) {
+      const result = checkConfigUnchanged("/c", before, after);
+      expect(result.passed).toBe(false);
+      expect(result.reason).toContain("could not be read");
+    }
   });
 });
 
@@ -623,10 +640,12 @@ describe("tallyCodexDropped", () => {
       ...opened("s1", 2, "thread/start"),
       sent("s1", 3, "turn/start"),
       itemNote("item/started", { type: "agentMessage", id: "m", text: "" }),
+      itemNote("item/started", { type: "userMessage", id: "u" }),
       answer("s1", 3, { turn: { id: turn } }),
       itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
     ]);
-    expect(tally.droppedMethods.size).toBe(0);
+    expect([...tally.droppedMethods]).toEqual([["item/started", 1]]);
+    expect([...tally.droppedItemTypes]).toEqual([["userMessage", 1]]);
   });
 });
 
@@ -900,6 +919,73 @@ async function noProcessesLeft(home: string): Promise<void> {
 }
 
 const timing = { turnMs: 120_000, stopMs: 20_000 };
+
+describe("the stop of turn 3", () => {
+  const limits = { turnMs: 5000, stopMs: 100 };
+
+  function client(answerStop: () => Promise<void>) {
+    const view = new CheckView();
+    let seq = 0;
+    const setState = (state: SessionState) =>
+      view.applyEntities([
+        {
+          kind: "session",
+          id: "s1",
+          seq: ++seq,
+          data: { state } as Extract<Entity, { kind: "session" }>["data"],
+        },
+      ]);
+    const call = async (method: string, params: Record<string, unknown>) => {
+      switch (method) {
+        case "directory.subscribe":
+          return { entities: [] };
+        case "projects.add":
+          return { project: { id: "p1" } };
+        case "projects.setTrust":
+          return {};
+        case "sessions.start":
+          setState("idle");
+          return { session: { id: "s1" } };
+        case "agents.list":
+          return { agents: [] };
+        case "timeline.subscribe":
+        case "timeline.fetch":
+          return { items: [], older: false };
+        case "sessions.send":
+          setState("working");
+          if (params.text === prompts.list) view.applyItems([agent("1")]);
+          else setState("done");
+          return {};
+        case "sessions.stop":
+          view.applyItems([item({ kind: "turn-end", outcome: "stopped" })]);
+          setState("stopped");
+          await answerStop();
+          return {};
+        default:
+          throw new Error(`unexpected ${method}`);
+      }
+    };
+    return { client: { call } as unknown as Pick<ClientConnection, "call">, view };
+  }
+
+  async function stopResult(answerStop: () => Promise<void>) {
+    const fake = client(answerStop);
+    const { results } = await runCodexChecks(fake.client, fake.view, "/p", { timing: limits });
+    return results.find((result) => result.name === "turn 3: stop");
+  }
+
+  test("passes when the stop is answered at once", async () => {
+    expect(await stopResult(async () => {})).toMatchObject({ passed: true });
+  });
+
+  test("fails when the answer to the stop itself comes past the limit", async () => {
+    const result = await stopResult(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(result).toMatchObject({
+      passed: false,
+      reason: "timed out after 0.1 seconds waiting for the answer to the stop",
+    });
+  });
+});
 
 describe("a whole run against a scripted codex", () => {
   test("passes all five turns, prints the report, leaves the configuration file alone and removes its folders", async () => {

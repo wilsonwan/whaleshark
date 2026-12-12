@@ -60,6 +60,7 @@ export const prompts = {
 
 export const defaultProbeMs = 30_000;
 
+const unreadablePrefix = "unreadable: ";
 const maxPages = 50;
 const maxReasonLength = 300;
 const fullAccessModes = [{ mode: "full-access", enforcedBy: "agent" }];
@@ -79,12 +80,20 @@ export async function hashConfig(path: string): Promise<string> {
       .digest("hex");
   } catch (error) {
     const code = isFields(error) && typeof error.code === "string" ? error.code : "error";
-    return code === "ENOENT" ? "absent" : `unreadable: ${code}`;
+    return code === "ENOENT" ? "absent" : `${unreadablePrefix}${code}`;
   }
 }
 
 export function checkConfigUnchanged(path: string, before: string, after: string): CheckResult {
   const name = "Codex's configuration file is unchanged";
+  const unreadable = [before, after].find((hash) => hash.startsWith(unreadablePrefix));
+  if (unreadable !== undefined) {
+    return {
+      name,
+      passed: false,
+      reason: `${path} could not be read: before ${before}, after ${after}`,
+    };
+  }
   return before === after
     ? {
         name,
@@ -434,8 +443,23 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
   };
   const sessions = new Map<
     string,
-    { mapping: CodexMapping; reports: { count: number }; pending: Map<unknown, string> }
+    {
+      mapping: CodexMapping;
+      reports: { count: number };
+      pending: Map<unknown, string>;
+      beforeTurnId: Fields[] | undefined;
+    }
   >();
+  const note = (mapping: CodexMapping, reports: { count: number }, message: Fields) => {
+    const before = reports.count;
+    const method = String(message.method);
+    mapping.notification(method, message.params);
+    if (reports.count > before) return;
+    bump(tally.droppedMethods, method);
+    if (method === "item/started" || method === "item/completed") {
+      bump(tally.droppedItemTypes, itemTypeOf(message.params));
+    }
+  };
   for (const { session, fromAdapter, message } of entries) {
     let held = sessions.get(session);
     if (!held) {
@@ -444,7 +468,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
         report: () => reports.count++,
         drop: (reason) => bump(tally.unreadable, reason),
       });
-      held = { mapping, reports, pending: new Map() };
+      held = { mapping, reports, pending: new Map(), beforeTurnId: undefined };
       sessions.set(session, held);
     }
     const { mapping, reports, pending } = held;
@@ -452,27 +476,30 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     if (fromAdapter) {
       if (typeof method !== "string" || id === undefined) continue;
       pending.set(id, method);
-      if (method === "turn/start") mapping.turnStarting();
+      if (method === "turn/start") {
+        mapping.turnStarting();
+        held.beforeTurnId = [];
+      }
       continue;
     }
     if (typeof method === "string") {
-      if (id !== undefined) {
-        bump(tally.requests, method);
-        continue;
-      }
-      const before = reports.count;
-      mapping.notification(method, message.params);
-      if (reports.count === before) {
-        bump(tally.droppedMethods, method);
-        if (method === "item/started" || method === "item/completed") {
-          bump(tally.droppedItemTypes, itemTypeOf(message.params));
-        }
-      }
+      if (id !== undefined) bump(tally.requests, method);
+      else if (held.beforeTurnId !== undefined) held.beforeTurnId.push(message);
+      else note(mapping, reports, message);
       continue;
     }
     const answered = pending.get(id);
     pending.delete(id);
     const result = isFields(message.result) ? message.result : undefined;
+    if (answered === "turn/start") {
+      const turn = isFields(result?.turn) ? result.turn : {};
+      if (typeof turn.id === "string") mapping.turnStarted(turn.id);
+      else mapping.turnRefused();
+      const early = held.beforeTurnId ?? [];
+      held.beforeTurnId = undefined;
+      for (const each of early) note(mapping, reports, each);
+      continue;
+    }
     if (result === undefined) continue;
     if (answered === "thread/start" || answered === "thread/resume") {
       const thread = isFields(result.thread) ? result.thread : {};
@@ -486,9 +513,6 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
         sandbox: named(result.sandbox),
       });
       if (!tally.threads.includes(thread.id)) tally.threads.push(thread.id);
-    } else if (answered === "turn/start") {
-      const turn = isFields(result.turn) ? result.turn : {};
-      if (typeof turn.id === "string") mapping.turnStarted(turn.id);
     }
   }
   return tally;
@@ -534,6 +558,21 @@ export function formatCodexReport(report: CodexReport): string[] {
     `Raw log: ${reading.entries.length} messages (lines the adapter sent start with "sent: "), ${reading.stderrLines} stderr lines, ` +
       `${reading.cutEntries} entries cut at 64 KiB (not counted above), ${reading.otherEntries} other entries`,
   ];
+}
+
+async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`timed out after ${ms / 1000} seconds waiting for ${what}`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface CodexRunOptions {
@@ -598,14 +637,15 @@ export async function runCodexChecks(
       });
       if (streamed && !settled()) {
         const stoppedAt = Date.now();
-        await client.call("sessions.stop", { session: sessionId });
-        await view.waitFor("the turn to stop", timing.stopMs, () => {
+        const stopped = view.waitFor("the turn to stop", timing.stopMs, () => {
           const items = view.itemsAfter(since);
           return (
             view.state === "stopped" &&
             items.some((item) => item.kind === "turn-end" && item.outcome === "stopped")
           );
         });
+        const answered = client.call("sessions.stop", { session: sessionId });
+        await Promise.all([within(timing.stopMs, "the answer to the stop", answered), stopped]);
         elapsedMs = Date.now() - stoppedAt;
       }
     } catch (error) {
