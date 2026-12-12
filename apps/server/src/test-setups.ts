@@ -17,6 +17,7 @@ import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
+import { titleAnswers, type TitleAnswer } from "./test-title.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
 import { fakeModels, refusedModelPrefix } from "./fake-scripts.ts";
 import { firstTools } from "./tools/first-tools.ts";
@@ -69,6 +70,8 @@ export const standInVersion = "2.1.345";
 export const oldStandInVersion = "2.1.300";
 
 export type StandInFlag =
+  | `title-${TitleAnswer}`
+  | "title-retry"
   | "signed-out"
   | "unreadable"
   | "hang"
@@ -577,6 +580,15 @@ export function piStandIn(version = "1.10.0", auth = 0) {
 }
 
 export const testSetups: Record<string, ServerSetup> = {
+  ...Object.fromEntries(
+    titleAnswers.map((answer) => [
+      "titles-" + answer,
+      withAdapters([
+        fakeAdapterWith({ titleAnswer: answer }),
+        claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
+      ]),
+    ]),
+  ),
   pi: withAdapters([piAdapter(() => piStandIn())]),
   "pi-missing": withAdapters([piAdapter(() => undefined)]),
   "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),

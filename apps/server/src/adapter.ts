@@ -36,6 +36,8 @@ export interface AgentAdapter {
    */
   readonly permissionModes: readonly OfferedMode[];
   readonly capabilities: AgentCapabilities;
+  /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
+  title?(options: TitleOptions): Promise<string>;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
    * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends
@@ -61,6 +63,12 @@ export interface AgentAdapter {
    * server reads as `unknown`.
    */
   check(options: CheckOptions): Promise<AgentCheck>;
+}
+
+export interface TitleOptions extends CheckOptions {
+  text: string;
+  folder: string;
+  processes: AgentProcessRecorder;
 }
 
 export interface CheckOptions {
