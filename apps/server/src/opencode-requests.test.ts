@@ -1,0 +1,216 @@
+import { maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
+import { expect, test, vi } from "vite-plus/test";
+import { jsonBytes, maxContentBytes } from "./item-size.ts";
+import { permissions } from "./opencode-permissions.ts";
+import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
+import { effect } from "./opencode-stand-in-scripts.ts";
+
+const option = { label: "A", value: "a" };
+const field = { type: "string", key: "colour", options: [option] };
+const multi = { ...field, type: "multiselect", key: "other", custom: true };
+const form = (...fields: unknown[]) => formDetails({ fields });
+
+test("single and multiple selections retain their original keys and values including custom text", () => {
+  const selection = form({ ...field, key: "__proto__" }, multi, { type: "string", key: "name" });
+  if (!selection) throw new Error("Missing questions");
+  expect(
+    formAnswer(selection.fields, [
+      { chosen: ["A"], written: null },
+      { chosen: ["A"], written: "extra" },
+      { chosen: [], written: "x".repeat(10000) },
+    ]),
+  ).toEqual({ ["__proto__"]: "a", other: ["a", "extra"], name: "x".repeat(10000) });
+  expect(
+    formAnswer(selection.fields.slice(0, 1), [{ chosen: ["A"], written: "extra" }]),
+  ).toBeUndefined();
+  expect(
+    formAnswer(selection.fields.slice(0, 1), [{ chosen: ["unknown"], written: null }]),
+  ).toBeUndefined();
+  expect(form({ ...multi, maxItems: 1 })?.details).toMatchObject({
+    questions: [{ multiple: false }],
+  });
+});
+
+test("list limits apply to selected values and written text together", () => {
+  const options = [option, { label: "B", value: "b" }];
+  const selection = form({ ...multi, options, minItems: 2, maxItems: 2 });
+  if (!selection) throw new Error("Missing questions");
+  expect(selection.details).toMatchObject({ questions: [{ multiple: true }] });
+  expect(formAnswer(selection.fields, [{ chosen: ["A"], written: null }])).toBeUndefined();
+  expect(formAnswer(selection.fields, [{ chosen: ["A", "B"], written: "extra" }])).toBeUndefined();
+  expect(formAnswer(selection.fields, [{ chosen: ["A"], written: "extra" }])).toEqual({
+    other: ["a", "extra"],
+  });
+});
+
+test("fields fit the question limits without shortening keys, option labels or values", () => {
+  const key = "x".repeat(65536),
+    label = "a".repeat(200),
+    value = "b".repeat(65536);
+  const selection = form({
+    ...field,
+    key,
+    title: "x".repeat(102),
+    description: "b".repeat(4001),
+    options: [{ label, value, description: "a".repeat(4001) }],
+  });
+  expect(selection?.fields).toEqual([{ key, list: false, options: [{ label, value }] }]);
+  expect(selection?.details).toMatchObject({
+    questions: [
+      {
+        header: "x".repeat(99) + "…",
+        text: "b".repeat(3999) + "…",
+        options: [{ label, description: "a".repeat(3999) + "…" }],
+      },
+    ],
+  });
+  const options = Array.from({ length: 16 }, (_, i) => ({
+    label: label.slice(0, 198) + i,
+    value: "a",
+    description: "🐋".repeat(4000),
+  }));
+  const max = form(...Array.from({ length: 8 }, (_, i) => ({ ...field, key: String(i), options })));
+  expect(requestDetailsSchema.parse(max?.details)).toMatchObject({ kind: "question" });
+  expect(jsonBytes(max?.details)).toBeLessThan(maxContentBytes);
+  expect(form({ ...field, options: options.map((o) => ({ ...o, value })) })).toBeUndefined();
+  expect(
+    form({ ...field, options: options.map((o) => ({ ...o, value: value.slice(0, 64000) })) }),
+  ).toBeDefined();
+});
+
+test.each(
+  [
+    [],
+    [field, field],
+    [{ ...field, key: "" }],
+    [{ ...field, key: "a".repeat(65537) }],
+    [{ ...field, hidden: true }],
+    [{ ...field, key: "[hidden]" }],
+    [{ ...field, options: [{ ...option, value: "[hidden]" }] }],
+    [{ ...field, when: [] }],
+    [{ ...field, type: "external" }],
+    [{ ...field, type: "number" }],
+    [{ ...multi, options: undefined }],
+    [{ ...multi, minItems: -1 }],
+    [{ ...multi, minItems: 3 }],
+    [{ ...multi, maxItems: 0 }],
+    [{ ...multi, minItems: 2, maxItems: 1 }],
+    [{ ...multi, options: [], custom: false }],
+    [{ ...field, options: [option, option] }],
+    [{ ...field, options: [null] }],
+    [{ ...field, options: [{ ...option, label: "a".repeat(201) }] }],
+    [{ ...field, options: [{ ...option, value: "a".repeat(65537) }] }],
+    [
+      {
+        ...field,
+        options: Array.from({ length: 17 }, (_, i) => ({ ...option, label: String(i) })),
+      },
+    ],
+    Array.from({ length: 9 }, (_, i) => ({ ...field, key: String(i) })),
+  ].map((fields) => ({ fields })),
+)("unsupported form %# is rejected as a whole", ({ fields }) =>
+  expect(form(...fields)).toBeUndefined(),
+);
+
+test("approvals show the complete command, target list or supplied diff and offer no lasting choice", () => {
+  const log = vi.fn();
+  const command = "c".repeat(65536);
+  const details = approval(
+    { action: "shell", resources: [command], message: "a".repeat(4001) },
+    log,
+  );
+  expect(details).toMatchObject({
+    subject: { kind: "command", command },
+    reason: "a".repeat(3999) + "…",
+  });
+  expect(details?.choices.map((c) => c.id)).toEqual(["once", "reject"]);
+  expect(approval({ action: "shell", resources: [command + "!"] }, log)).toBeUndefined();
+  expect(approval({ action: "shell", resources: [] }, log)).toBeUndefined();
+  expect(approval({ action: "shell", resources: ["cat [hidden]"] }, log)).toBeUndefined();
+  expect(approval({ action: "shell", resources: ["cmd\u001b"] }, log)).toBeUndefined();
+  expect(approval({ resources: ["foo"] }, log)?.title).toBe("Run a tool");
+  expect(approval({ tool: "x".repeat(201), resources: ["foo"] }, log)?.title).toBe(
+    "x".repeat(199) + "…",
+  );
+  expect(approval({ action: "read", resources: ["foo", "bar"] }, log)?.subject).toEqual({
+    kind: "tool",
+    name: "read",
+    input: JSON.stringify({ action: "read", resources: ["foo", "bar"] }),
+  });
+  const files = [{ file: "foo", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b\n" }];
+  const edit = { action: "edit", resources: ["foo"], metadata: { files } };
+  expect(approval(edit, log)?.subject).toMatchObject({
+    kind: "edit",
+    changes: [{ path: "foo", hunks: [{ lines: [{ text: "a" }, { text: "b" }] }] }],
+  });
+  expect(approval({ ...edit, resources: ["foo", "bar"] }, log)?.subject).toMatchObject({
+    kind: "tool",
+    input: expect.stringContaining("bar"),
+  });
+  expect(approval({ action: "read", resources: ["x".repeat(maxItemBytes)] }, log)).toBeUndefined();
+});
+
+const deny = { action: "edit", resource: "private/*", effect: "deny" };
+const config = [
+  { type: "directory" },
+  {
+    type: "document",
+    info: { permissions: [deny, { action: "shell", resource: "*", effect: "allow" }] },
+  },
+  {
+    type: "document",
+    info: {
+      agents: {
+        build: {
+          permissions: [
+            { ...deny, resource: "~/locked" },
+            { ...deny, resource: "$HOME/no" },
+          ],
+        },
+      },
+    },
+  },
+];
+test("only relative local edits are allowed, with user and project denials last", () => {
+  const rules = permissions("accept-edits", config, "/home/test");
+  expect(rules.slice(-3)).toEqual([
+    deny,
+    { ...deny, resource: "/home/test/locked" },
+    { ...deny, resource: "/home/test/no" },
+  ]);
+  for (const resource of [
+    "/outside",
+    "..",
+    "../out",
+    "sub/../other",
+    "a/..",
+    "C:\\path",
+    "~user/file",
+    "local:foo",
+    ".",
+    "",
+  ])
+    expect(effect(rules, "edit", resource), resource).toBe("ask");
+  expect(effect(rules, "edit", "src/a")).toBe("allow");
+  expect(effect(rules, "edit", "private/key")).toBe("deny");
+  expect(effect(rules, "shell", "pwd")).toBe("ask");
+  expect(permissions("ask", config, "/home/test")).toEqual([
+    { action: "*", resource: "*", effect: "ask" },
+    ...rules.slice(-3),
+  ]);
+  expect(permissions("full-access", config, "/home/test")).toEqual([
+    { action: "*", resource: "*", effect: "allow" },
+  ]);
+});
+test.each(
+  [
+    null,
+    [null],
+    [{}],
+    [{ type: "document", info: { permissions: {} } }],
+    [{ type: "document", info: { permissions: [{ effect: "deny" }] } }],
+    [{ type: "document", info: { agents: { build: null } } }],
+  ].map((config) => ({ config })),
+)("unreadable permissions %# fail closed", ({ config }) => {
+  expect(() => permissions("ask", config, "/home/test")).toThrow("permission settings");
+});

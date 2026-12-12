@@ -71,6 +71,14 @@ export class OpenCodeTurn {
   #finished = new Set<string>();
   #step?: { id: string; model: string };
   #ended = false;
+  #declined = new Set<string>();
+
+  declined(source?: Fields) {
+    if (typeof source?.id !== "string" || !source.id || source.id.length > 1024) return;
+    if (source.messageID === undefined) this.#declined.add(source.id);
+    else if (typeof source.messageID === "string" && source.messageID.length <= 1024)
+      this.#declined.add(toolKey(source.messageID, source.id));
+  }
 
   constructor(sink: Sink) {
     this.#sink = sink;
@@ -231,10 +239,16 @@ export class OpenCodeTurn {
     const output = success ? outputText(data.content) : errorMessage(data.error);
     const metadata = data.metadata === undefined ? {} : fields(data.metadata);
     const tool = toolResult(call.tool, output, metadata, this.#sink.log);
-    this.#tool(key, call.name, tool, success ? "done" : "failed");
+    const declined = this.#declined.has(key) || this.#declined.has(id(data.id));
+    this.#tool(key, call.name, tool, success ? "done" : declined ? "declined" : "failed");
   }
 
-  #tool(key: string, name: string, tool: Tool, status: "running" | "done" | "failed"): void {
+  #tool(
+    key: string,
+    name: string,
+    tool: Tool,
+    status: "running" | "done" | "declined" | "failed",
+  ): void {
     const content = { kind: "tool", tool, status, duration: null } as const;
     if (status !== "running") return this.#publish(key, content);
     const fitted = fitContent(content).content;
@@ -308,6 +322,6 @@ export class OpenCodeTurn {
     }
     const tool = startTool(name, state.status === "streaming" ? undefined : fields(state.input));
     if (running) return this.#tool(key, name, tool, "running");
-    this.#result(key, { name, tool }, state.status === "completed", state);
+    this.#result(key, { name, tool }, state.status === "completed", { ...state, id: part.id });
   }
 }

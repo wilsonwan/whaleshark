@@ -142,9 +142,13 @@ export class OpenCodeHttp {
     await this.#request(path, body === undefined ? "DELETE" : "POST", body, 204);
   }
 
+  async patch(path: string, body: unknown): Promise<void> {
+    await this.#request(path, "PATCH", body, 204);
+  }
+
   async #request(
     path: string,
-    kind: "GET" | "POST" | "DELETE" | "probe" | "stream",
+    kind: "GET" | "POST" | "PATCH" | "DELETE" | "probe" | "stream",
     body?: unknown,
     expected = 200,
     budget?: { remaining: number },
@@ -156,7 +160,15 @@ export class OpenCodeHttp {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, this.#closed.signal]);
     const timer = this.#clock.setTimeout(() => controller.abort(), requestMs);
-    this.#open.rawLog(this.scrub(`OpenCode ${method} /api${path} ${payload ?? ""}`));
+    const privateBody =
+      path === "/config" ||
+      (path === "/session" && kind === "POST") ||
+      /^\/session\/[\w-]+$/.test(path) ||
+      kind === "PATCH" ||
+      path.includes("/form/");
+    this.#open.rawLog(
+      this.scrub(`OpenCode ${method} /api${path} ${privateBody ? "" : (payload ?? "")}`),
+    );
     try {
       const response = await fetch(this.#origin + "/api" + path, {
         redirect: "manual",
@@ -209,18 +221,22 @@ export class OpenCodeHttp {
       }
       if (response.status === 204 && expected === 204) return;
       const value = this.parse(text);
-      this.#open.rawLog(
-        `OpenCode replied ${response.status} ${value === undefined ? this.scrub(text) : JSON.stringify(value)}`,
-      );
+      if (!privateBody)
+        this.#open.rawLog(
+          `OpenCode replied ${response.status} ${value === undefined ? this.scrub(text) : JSON.stringify(value)}`,
+        );
       if (response.status !== expected || kind === "stream") {
         if (response.ok) {
           this.#open.drop("unexpected OpenCode reply status");
-          if (path.endsWith("/agent"))
+          if (expected === 204 || path === "/config")
             throw new OpenCodeError("OpenCode did not confirm the request.");
           return;
         }
         throw new OpenCodeError(
-          fields(value) && typeof value.message === "string" && value.message.trim()
+          path !== "/config" &&
+            fields(value) &&
+            typeof value.message === "string" &&
+            value.message.trim()
             ? cutString(value.message, 2000)
             : "OpenCode reported an error.",
           response.status,

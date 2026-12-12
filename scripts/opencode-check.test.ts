@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
-import { configDigest, observations, passed, services } from "./opencode-check.ts";
+import {
+  approvalResult,
+  trustFixture,
+  configDigest,
+  observations,
+  passed,
+  services,
+} from "./opencode-check.ts";
 
 test("a change in either global configuration changes the check, unrelated files do not", async () => {
   const root = await temporaryFolder();
@@ -109,4 +116,82 @@ test("checks each turn against its own result, including the file, diff and reme
   expect(passed(3, [edit], "")).toBe(false);
   expect(passed(4, [{ ...reply, text: "kumquat" }], file)).toBe(true);
   for (let index = 0; index < 5; index++) expect(passed(index, [], file)).toBe(false);
+});
+
+test("the approval check requires the requested decision, edit, question and trust evidence", async () => {
+  const root = await temporaryFolder();
+  try {
+    const project = join(root.path, "project");
+    const marker = join(root.path, "marker");
+    await trustFixture(project, marker);
+    const envelope = { id: "a", seq: 1, rev: 1, time: 1 };
+    const reply = {
+      ...envelope,
+      kind: "agent",
+      author: "OpenCode",
+      model: null,
+      streaming: false,
+      text: "kelpberry",
+    } as const;
+    const request = {
+      ...envelope,
+      kind: "request",
+      request: "a",
+      outcome: "answered",
+      details: {
+        kind: "approval",
+        title: "shell",
+        reason: null,
+        subject: { kind: "command", command: "pwd" },
+        choices: [],
+      },
+      choice: { label: "Allow once", allows: true },
+    } satisfies TimelineItem;
+    const tool = {
+      ...envelope,
+      kind: "tool",
+      duration: null,
+      status: "done",
+      tool: {
+        kind: "command",
+        command: "cat notes.txt",
+        output: null,
+        exitCode: 0,
+        outputTruncated: false,
+      },
+    } satisfies TimelineItem;
+    expect(approvalResult(0, [request, tool], "", false)).toBe(true);
+    expect(approvalResult(1, [request, tool], "", false)).toBe(false);
+    expect(
+      approvalResult(
+        1,
+        [
+          { ...request, choice: { label: "Deny", allows: false } },
+          { ...tool, status: "declined" },
+        ],
+        "",
+        false,
+      ),
+    ).toBe(true);
+    expect(approvalResult(2, [request], "ok", false)).toBe(false);
+    expect(approvalResult(2, [], "ok", false)).toBe(true);
+    expect(approvalResult(3, [], "", false)).toBeUndefined();
+    expect(
+      approvalResult(3, [{ ...request, details: { kind: "question", questions: [] } }], "", false),
+    ).toBe(true);
+    expect(approvalResult(4, [tool], "", false)).toBe(true);
+    expect(approvalResult(5, [reply], "", false)).toBe(false);
+    expect(
+      approvalResult(
+        5,
+        [{ ...envelope, kind: "turn-end", outcome: "failed", error: "not trusted" }],
+        "",
+        false,
+      ),
+    ).toBe(true);
+    expect(approvalResult(6, [reply], "", true)).toBe(true);
+    expect(approvalResult(6, [reply], "", false)).toBe(false);
+  } finally {
+    await root.remove();
+  }
 });
