@@ -1,3 +1,4 @@
+import { readPairing, type DesktopPairing } from "./pairing";
 import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
@@ -33,6 +34,7 @@ export interface Desktop {
   machines?: DesktopMachines;
   pages?: DesktopPages;
   setup?: DesktopSetup;
+  pairing?: DesktopPairing;
   prompts?: DesktopPrompts;
 }
 
@@ -113,6 +115,7 @@ export function readDesktop(source: unknown): Desktop {
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   const setup = part(readSetup, "setup");
+  const pairing = part(readPairing, "pairing");
   return {
     ...(instance ? { instance } : {}),
     ...(app ? { app } : {}),
@@ -123,6 +126,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
     ...(setup ? { setup } : {}),
+    ...(pairing ? { pairing } : {}),
   };
 }
 

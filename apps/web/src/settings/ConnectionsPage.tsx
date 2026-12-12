@@ -11,6 +11,7 @@ import { StateDot } from "../machines/StateDot";
 import { subscribeAddRequest, takeAddRequest } from "../machines/request";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
+import { PairAndroid } from "./PairAndroid";
 import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
 
 function Detail({ term, children }: { term: string; children: ReactNode }) {
@@ -186,7 +187,12 @@ export function ConnectionsPage() {
   }, []);
   if (status.source === "sample") {
     return (
-      <p className="text-muted">This window shows sample data. It is not connected to a server.</p>
+      <SettingsPageBody>
+        <p className="text-muted">
+          This window shows sample data. It is not connected to a server.
+        </p>
+        <PairAndroid sample />
+      </SettingsPageBody>
     );
   }
   const chosen = status.state.machine;
@@ -237,6 +243,7 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
+      <PairAndroid />
       {dialog?.kind === "add" ? (
         <ConnectionDialog
           otherNames={entries.map((machine) => machine.name)}
