@@ -177,7 +177,7 @@ function SessionTerminals({
       ) : selected ? (
         <Suspense fallback={<p role="status">Attaching…</p>}>
           <Screen
-            key={selected.id}
+            key={selected.id + ":" + selected.createdAt}
             list={list}
             record={selected}
             port={live ? port : undefined}

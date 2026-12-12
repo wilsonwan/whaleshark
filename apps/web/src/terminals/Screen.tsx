@@ -20,7 +20,7 @@ import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useTerminals } from "./context";
 import { fitsPaste, inputQueue, tooMuchPaste } from "./input";
-import type { TerminalList } from "./list";
+import { sameTerminal, type TerminalList } from "./list";
 import { output } from "./output";
 import type { Size, TerminalPort } from "./source";
 
@@ -46,6 +46,14 @@ function appearance(element: HTMLElement) {
   };
 }
 
+function limitReports({ parser }: Terminal) {
+  for (const color of [4, 10, 11, 12])
+    parser.registerOscHandler(color, (data) => data.includes("?"));
+  parser.registerCsiHandler({ intermediates: "$", final: "p" }, () => true);
+  parser.registerCsiHandler({ prefix: "?", intermediates: "$", final: "p" }, () => true);
+  parser.registerDcsHandler({ intermediates: "$", final: "q" }, () => true);
+}
+
 function connect(
   element: HTMLElement,
   port: TerminalPort,
@@ -59,11 +67,18 @@ function connect(
   let fit: FitAddon;
   let last: Size | undefined;
   let force = false;
+  let resizing = false;
+  let pendingResize = false;
   let frame: number | undefined;
   let stopped = false;
+  let disposed = false;
   let ready = false;
-  let inputLifetime = new AbortController();
-  let queue: ReturnType<typeof inputQueue> | undefined;
+  const inputLifetime = new AbortController();
+  const queue = inputQueue((text) => port.input(record.id, text, inputLifetime.signal), report);
+  function latest() {
+    const selected = list.state.selected;
+    return selected && selected !== record && sameTerminal(selected, record) ? selected : current;
+  }
   const running = () => !stopped && ready && current.state === "running";
   function report(failure: Failure) {
     if (!stopped) list.report(failure);
@@ -85,16 +100,24 @@ function connect(
     const before = current;
     const drawing = terminal;
     terminal?.resize(size.cols, size.rows);
+    resizing = true;
     void port.resize(record.id, size).then((result) => {
+      resizing = false;
+      if (pendingResize) {
+        pendingResize = false;
+        schedule();
+      }
       if (drawing !== terminal) return;
       if (!result.ok) report(result.failure);
-      else if (running() && before === current && last === size)
+      else if (running() && before === current)
         terminal?.resize(result.value.terminal.cols, result.value.terminal.rows);
     });
   }
   function schedule(focused = false) {
     force ||= focused;
-    if (frame === undefined && running()) frame = requestAnimationFrame(measure);
+    if (!running()) return;
+    if (resizing) pendingResize = true;
+    else if (frame === undefined) frame = requestAnimationFrame(measure);
   }
   function paste(text: string) {
     if (!running()) return;
@@ -122,9 +145,6 @@ function connect(
   }
   function reset(size: Size) {
     const focused = terminal && document.activeElement === terminal.textarea;
-    inputLifetime.abort();
-    inputLifetime = new AbortController();
-    queue?.stop();
     last ??= { cols: size.cols, rows: size.rows };
     ready = false;
     selected(false);
@@ -136,8 +156,10 @@ function connect(
       scrollback: 1000,
       disableStdin: true,
       linkHandler: { activate() {} },
+      windowOptions: { getIconTitle: false, getWinTitle: false },
       ...appearance(element),
     });
+    limitReports(screen);
     terminal = screen;
     fit = new FitAddon();
     screen.loadAddon(fit);
@@ -145,10 +167,9 @@ function connect(
     const input = screen.textarea!;
     input.dataset.terminalInput = "";
     input.setAttribute("aria-label", label(current));
-    input.addEventListener("focus", () => schedule(true));
     screen.onSelectionChange(() => selected(screen.hasSelection()));
     screen.onData((text) => {
-      if (running() && screen === terminal) queue?.push(text);
+      if (running() && screen === terminal) queue.push(text);
     });
     screen.attachCustomKeyEventHandler((event) => {
       if (event.defaultPrevented) return false;
@@ -164,6 +185,7 @@ function connect(
       return false;
     });
     if (focused) screen.focus();
+    input.addEventListener("focus", () => schedule(true));
   }
   function sync(next: TerminalRecord) {
     const resized = current.cols !== next.cols || current.rows !== next.rows;
@@ -173,7 +195,7 @@ function connect(
     terminal.options.disableStdin = !running();
     if (current.state !== "running") {
       inputLifetime.abort();
-      queue?.stop();
+      queue.stop();
     }
     if (ready && resized) terminal.resize(next.cols, next.rows);
   }
@@ -184,7 +206,7 @@ function connect(
       ready() {
         ready = true;
         progress("");
-        queue = inputQueue((text) => port.input(record.id, text, inputLifetime.signal), report);
+        current = latest();
         if (terminal!.cols !== current.cols || terminal!.rows !== current.rows)
           terminal!.resize(current.cols, current.rows);
         sync(current);
@@ -192,7 +214,7 @@ function connect(
       },
       fail: (message) => fail({ message }),
     },
-    () => current,
+    latest,
   );
   function fail(error: Failure) {
     if (stopped) return;
@@ -210,7 +232,7 @@ function connect(
     if (stopped) return;
     if (!result.ok) return fail(result.failure);
     const { terminal: t } = result.value;
-    if (t.id !== record.id || t.target.session !== record.target.session)
+    if (!sameTerminal(t, record))
       return fail({ message: "The server returned a different terminal." });
     if (current === record) current = t;
     stream.begin(result.value);
@@ -220,13 +242,13 @@ function connect(
     stopped = true;
     stream.stop();
     inputLifetime.abort();
-    queue?.stop();
+    queue.stop();
     resize.disconnect();
     element.removeEventListener("paste", native, true);
     if (terminal) terminal.options.disableStdin = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
     void attachment.detach().then((result) => {
-      if (!result.ok && list.state.port === port) list.report(result.failure);
+      if (!result.ok && !disposed && list.state.port === port) list.report(result.failure);
     });
   }
   return {
@@ -242,6 +264,7 @@ function connect(
       }
     },
     dispose() {
+      disposed = true;
       stop();
       terminal?.dispose();
       terminal = undefined;

@@ -31,6 +31,7 @@ export interface TerminalPort {
 export type TerminalSource = (machine: string, connection: number, session: string) => TerminalPort;
 
 const numbers = new WeakMap<DesktopServer, number>();
+const updateServer = "This server cannot run terminals yet. Update the server.";
 function reserve(server: DesktopServer) {
   const transfer = (numbers.get(server) ?? maxUploadTransfer) + 1;
   if (transfer > maxTransfer) throw new Error("No more terminal transfers in this window.");
@@ -51,7 +52,7 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
       if (reply.outcome === "error")
         return failed(
           reply.code === "unknown_method"
-            ? "This server cannot run terminals yet. Update the server."
+            ? updateServer
             : Array.from(reply.message).slice(0, 2000).join(""),
           reply.code,
         );
@@ -85,8 +86,13 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
           if (event.name === "terminals.removed") change(event.data.terminal);
         }),
       attach(terminal, receive) {
+        if (!server.onData)
+          return {
+            reply: Promise.resolve(failed<never>(updateServer, "unknown_method")),
+            detach: async () => ok({}),
+          };
         const transfer = reserve(server);
-        const stopData = server.onData?.((frame) => {
+        const stopData = server.onData((frame) => {
           if (frame.kind === "invalid") receive(null);
           else if (
             frame.machine === machine &&
@@ -107,7 +113,7 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
         return {
           reply: call("terminals.attach", { terminal, transfer }),
           detach() {
-            stopData?.();
+            stopData();
             stopEvents();
             return call("terminals.detach", { transfer });
           },

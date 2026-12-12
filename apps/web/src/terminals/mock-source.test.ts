@@ -111,3 +111,39 @@ test("mock limits, worktrees, failures and agent activity while shown", async ()
   value(await full.create(size));
   expect(await full.create(size)).toMatchObject({ failure: { code: "too_many_terminals" } });
 });
+
+test("detaching stops output and unsubscribing stops sample terminal events", async () => {
+  const source = createMockTerminalSource(sessions(), [record()]);
+  const port = source("local", 0, "s1");
+  const change = vi.fn(),
+    receive = vi.fn();
+  const stop = port.watch(change);
+  const a = port.attach("t1", receive);
+  value(await a.reply);
+  value(await port.input("t1", "x"));
+  expect(change).toHaveBeenCalledOnce();
+  expect(receive).toHaveBeenCalledTimes(2);
+  stop();
+  await a.detach();
+  value(await port.input("t1", "y"));
+  expect(change).toHaveBeenCalledOnce();
+  expect(receive).toHaveBeenCalledTimes(2);
+});
+
+test("the sample snapshot keeps 4 MiB exactly and drops the oldest row one byte beyond", async () => {
+  const port = createMockTerminalSource(sessions(), [record()])("local", 0, "s1");
+  const prompt = "/code/p1 $ ";
+  const row = "title " + "x".repeat(65536 - 6 - prompt.length - 2);
+  for (let i = 0; i < 63; i++) value(await port.input("t1", row + "\r"));
+  value(await port.input("t1", "x".repeat(65536 - prompt.length)));
+  for (const size of [4194304, 4194304 - 65536 + 1]) {
+    let bytes = 0;
+    const attachment = port.attach("t1", (frame) => {
+      if (frame instanceof Uint8Array) bytes += frame.length;
+    });
+    expect(value(await attachment.reply).snapshotBytes).toBe(size);
+    expect(bytes).toBe(size);
+    await attachment.detach();
+    value(await port.input("t1", "y"));
+  }
+});

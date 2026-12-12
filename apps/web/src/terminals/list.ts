@@ -12,6 +12,10 @@ export function exitText(t: Terminal) {
 export interface Selection {
   id?: string;
 }
+export function sameTerminal(a: Terminal, b: Terminal) {
+  return a.id === b.id && a.createdAt === b.createdAt && a.target.session === b.target.session;
+}
+
 export function terminalList(session: string, selection: Selection) {
   let port: TerminalPort | undefined;
   let revision = 0;
@@ -42,15 +46,7 @@ export function terminalList(session: string, selection: Selection) {
     const index = records.findIndex((t) => t.id === selection.id);
     if (index >= 0 && !next.some((t) => t.id === selection.id))
       selection.id = next[Math.min(index, next.length - 1)]?.id;
-    if (
-      confirmation &&
-      !next.some(
-        (t) =>
-          t.id === confirmation!.id &&
-          t.createdAt === confirmation!.createdAt &&
-          t.state === "running",
-      )
-    )
+    if (confirmation && !next.some((t) => sameTerminal(t, confirmation!) && t.state === "running"))
       confirmation = undefined;
     for (const record of next) {
       const old = records.find((t) => t.id === record.id);
@@ -172,7 +168,8 @@ export function terminalList(session: string, selection: Selection) {
   }
   async function close(t: Terminal, confirmed = false) {
     const active = port;
-    if (!active || !records.some((r) => r.id === t.id && r.createdAt === t.createdAt)) return;
+    const exists = () => records.some((r) => sameTerminal(r, t));
+    if (!active || !exists()) return;
     if (t.state === "running" && !confirmed) {
       confirmation = t;
       changed();
@@ -182,7 +179,7 @@ export function terminalList(session: string, selection: Selection) {
     notice = undefined;
     changed();
     const result = await active.close(t.id);
-    if (active !== port) return;
+    if (active !== port || !exists()) return;
     if (!result.ok) report(result.failure);
     else event(t.id);
   }

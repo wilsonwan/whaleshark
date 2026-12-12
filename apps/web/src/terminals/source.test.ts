@@ -221,3 +221,131 @@ test("an explicit open never replaces a terminal removed during the first list",
   expect(list.state.records).toEqual([]);
   expect(f.waiting()).toEqual([]);
 });
+
+test("a desktop without data frames refuses attachment before enabling input", async () => {
+  const f = setup();
+  delete f.server.onData;
+  const attachment = f.port.attach(t.id, vi.fn());
+  expect(f.waiting()).toEqual([]);
+  expect(await attachment.reply).toMatchObject({
+    failure: { message: "This server cannot run terminals yet. Update the server." },
+  });
+  await attachment.detach();
+  expect(f.waiting()).toEqual([]);
+});
+
+test("32 distinct changes fit, a 33rd needs a fresh list even during creation", async () => {
+  const f = setup();
+  const list = terminalList("s1", {});
+  list.connect(f.port);
+  const remove = (id: number) =>
+    f.emit({
+      kind: "event",
+      connection: 1,
+      name: "terminals.removed",
+      data: { terminal: "gone-" + id },
+    });
+  for (let i = 0; i < 32; i++) remove(i);
+  remove(0);
+  f.reply(result({ terminals: [t] }));
+  await flush();
+  expect(f.waiting()).toEqual([]);
+  expect(list.state.records).toEqual([t]);
+  const create = list.create();
+  for (let i = 0; i < 33; i++) remove(i);
+  f.reply(result({ terminal: other }));
+  await create;
+  expect(list.state.records).toEqual([t]);
+  expect(f.waiting()).toEqual(["terminals.list"]);
+  for (let i = 0; i < 33; i++) remove(i);
+  f.reply(result({ terminals: [other] }));
+  await flush();
+  expect(list.state.records).toEqual([t]);
+  expect(f.waiting()).toEqual(["terminals.list"]);
+  f.reply(result({ terminals: [t, other] }));
+  await flush();
+  expect(list.state.records).toEqual([t, other]);
+  expect(f.waiting()).toEqual([]);
+});
+
+test("a removed or wrong-session creation is reconciled before another attempt", async () => {
+  const f = setup();
+  const list = terminalList("s1", {});
+  list.connect(f.port);
+  f.reply(result({ terminals: [t] }));
+  await flush();
+  for (const terminal of [other, record({ id: "t3", target: { session: "s2" } })]) {
+    const create = list.create();
+    f.emit({
+      kind: "event",
+      connection: 1,
+      name: "terminals.removed",
+      data: { terminal: other.id },
+    });
+    f.reply(result({ terminal }));
+    await create;
+    expect(list.state.records).toEqual([t]);
+    expect(f.waiting()).toEqual(["terminals.list"]);
+    f.reply(result({ terminals: [t] }));
+    await flush();
+    expect(f.waiting()).toEqual([]);
+  }
+});
+
+test("an old create arriving after the new list cannot add a tab or change selection", async () => {
+  const f = setup();
+  const list = terminalList("s1", {});
+  const stop = list.connect(f.port, "always");
+  f.reply(result({ terminals: [] }));
+  await flush();
+  expect(f.waiting()).toEqual(["terminals.create"]);
+  stop();
+  list.connect(f.source("local", 2, "s1"));
+  f.replyTo("terminals.list", result({ terminals: [t] }, 2));
+  await flush();
+  f.reply(result({ terminal: other }));
+  await flush();
+  expect(list.state.records).toEqual([t]);
+  expect(list.state.selected).toEqual(t);
+  expect(f.waiting()).toEqual([]);
+});
+
+test("reusing a terminal id invalidates both the open dialog and its close action", async () => {
+  const f = setup();
+  const list = terminalList("s1", {});
+  list.connect(f.port);
+  f.reply(result({ terminals: [t] }));
+  await flush();
+  await list.close(t);
+  expect(list.state.confirmation).toBe(t);
+  const replacement = record({ createdAt: t.createdAt + 1 });
+  f.emit({
+    kind: "event",
+    connection: 1,
+    name: "terminals.changed",
+    data: { terminal: replacement },
+  });
+  expect(list.state.confirmation).toBeUndefined();
+  await list.close(t, true);
+  expect(f.waiting()).toEqual([]);
+  expect(list.state.selected).toBe(replacement);
+});
+
+test("a late close reply leaves a terminal created with the same id alone", async () => {
+  const f = setup();
+  const list = terminalList("s1", {});
+  list.connect(f.port);
+  f.reply(result({ terminals: [t] }));
+  await flush();
+  const close = list.close(t, true);
+  const replacement = record({ createdAt: t.createdAt + 1 });
+  f.emit({
+    kind: "event",
+    connection: 1,
+    name: "terminals.changed",
+    data: { terminal: replacement },
+  });
+  f.reply(result({}));
+  await close;
+  expect(list.state.records).toEqual([replacement]);
+});
