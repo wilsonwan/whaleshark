@@ -152,6 +152,7 @@ async function startPackaged() {
 
 test("the packaged default instance refreshes its menu entry on startup", async () => {
   await startPackaged();
+  expect(app.setDesktopName).toHaveBeenLastCalledWith("whaleshark.desktop");
   expect(menu).toHaveBeenCalledExactlyOnceWith(
     "refresh",
     root,

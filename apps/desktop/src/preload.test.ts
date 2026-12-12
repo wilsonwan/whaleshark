@@ -1,3 +1,4 @@
+import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -248,5 +249,37 @@ test("only a pairing-capable desktop exposes read and cancel", async () => {
   } finally {
     process.argv.pop();
     delete exposed.pairing;
+  }
+});
+
+test("the notifications part forwards only values and both listeners can unsubscribe", async () => {
+  const part = exposed.notifications!;
+  expect(await part.supported!()).toBe("answer");
+  expect(await part.focused!()).toBe("answer");
+  expect(await part.setBadge!(0)).toBe("answer");
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    [notificationChannels.supported],
+    [notificationChannels.focused],
+    [notificationChannels.setBadge, 0],
+  ]);
+  const item = { key: "local/s", title: "Title", body: "Body", silent: true, urgency: "low" };
+  expect(await part.show!(item)).toBe("answer");
+  part.close!(item.key);
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(notificationChannels.show, item);
+  expect(ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(notificationChannels.close, item.key);
+  for (const [method, channel, value] of [
+    ["onFocusChange", notificationChannels.focusChange, true],
+    ["onClick", notificationChannels.click, item.key],
+  ] as const) {
+    const listener = vi.fn();
+    const stop = part[method]!(listener) as () => void;
+    const forward = ipcRenderer.on.mock.calls.find(([name]) => name === channel)![1] as (
+      event: unknown,
+      value: unknown,
+    ) => void;
+    forward({}, value);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(value);
+    stop();
+    expect(ipcRenderer.off).toHaveBeenCalledWith(channel, forward);
   }
 });
