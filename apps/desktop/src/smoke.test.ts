@@ -21,13 +21,15 @@ test("only the app's own files count as local requests", () => {
 });
 
 test("only the main frame of the live smoke window can use the smoke channels", () => {
-  const sender = Object.assign(new EventEmitter(), { mainFrame: {} });
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, focus: vi.fn() });
   const own = { sender, senderFrame: sender.mainFrame };
   let destroyed = false;
   const window = { webContents: sender, isDestroyed: () => destroyed } as unknown as BrowserWindow;
   const pass = vi.fn();
   const fail = vi.fn();
   installSmokeChecks(window, { project: "project", label: "test", pass, fail });
+  sender.emit("dom-ready");
+  expect(sender.focus).toHaveBeenCalledOnce();
   const send = (event: unknown) => {
     ipc.emit("csp-violation", event, "script-src", "file");
     ipc.emit("smoke-failed", event, "error");

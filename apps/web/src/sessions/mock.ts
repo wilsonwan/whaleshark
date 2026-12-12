@@ -4,6 +4,7 @@ import {
   errorCode,
   filesFindParamsSchema,
   maxMessageAttachments,
+  maxPagesPerSession,
   maxSnoozeMs,
   sessionsSendParamsSchema,
   type Attachment,
@@ -1278,6 +1279,24 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     answer,
     requestDetails,
     setMode,
+    listPages(session) {
+      return Promise.resolve(
+        ok(
+          timeline(session)
+            .items.filter((item) => item.kind === "page")
+            .slice(-maxPagesPerSession)
+            .reverse()
+            .map(({ page, title, size, removed, time }) => ({
+              id: page,
+              title,
+              size,
+              removed,
+              createdAt: time,
+              updatedAt: time,
+            })),
+        ),
+      );
+    },
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);

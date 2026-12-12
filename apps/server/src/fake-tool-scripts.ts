@@ -252,7 +252,33 @@ export type ToolScript = (
   interrupted: Promise<void>,
 ) => Promise<void>;
 
+function launchSession(options: Record<string, unknown>): ToolScript {
+  return async (player, tools) => {
+    await tools.call("find_tools", { query: "session_start session_wait" });
+    const started = await tools.call("session_start", { text: "folder", ...options });
+    if (started.kind === "result" && !started.isError) {
+      const { session } = JSON.parse(started.text) as { session: { id: string } };
+      await tools.call("session_wait", { sessions: [session.id] });
+    }
+    await player.emit(done);
+  };
+}
+
 export const toolScripts: Record<string, ToolScript> = {
+  "tools-launch": launchSession({}),
+  "tools-launch-worktree": launchSession({ worktree: true, title: "Check login" }),
+  "tools-launch-folder": launchSession({ worktree: false }),
+  async "tools-launch-secret"(player, tools, interrupted) {
+    await findSecretTool(tools);
+    const secret = await tools.call(secretTool, askArguments, { redacted: true });
+    if (secret.kind !== "result" || secret.isError) return player.emit(done);
+    await launchSession({ title: "Check " + secret.text, text: "folder " + secret.text })(
+      player,
+      tools,
+      interrupted,
+    );
+  },
+
   async "tools-all"(player, tools) {
     await tools.call("show_message", { text: "Hello" });
     await tools.call("keep_working", { reason: holdReason, minutes: 0 });
@@ -260,6 +286,11 @@ export const toolScripts: Record<string, ToolScript> = {
     await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
     await tools.call("find_tools", { query: secretFindQuery });
     await tools.call(secretTool, {});
+    await tools.call("find_tools", { query: "agent_list project_list session" });
+    for (const name of await tools.names()) {
+      if (name === "agent_list" || name === "project_list" || name.startsWith("session_"))
+        await tools.call(name, {});
+    }
     await tools.call("find_tools", { query: "terminal" });
     for (const name of await tools.names()) {
       if (name.startsWith("terminal_"))

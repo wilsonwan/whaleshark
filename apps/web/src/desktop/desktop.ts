@@ -1,3 +1,4 @@
+import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
@@ -30,6 +31,7 @@ export interface Desktop {
   /** Speaks to the chosen machine's server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
+  pages?: DesktopPages;
   setup?: DesktopSetup;
   prompts?: DesktopPrompts;
 }
@@ -107,6 +109,7 @@ export function readDesktop(source: unknown): Desktop {
   const carriedServer =
     instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
   const server = part((value) => readServer(value, !!carriedServer), "server");
+  const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   const setup = part(readSetup, "setup");
@@ -116,6 +119,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
+    ...(pages ? { pages } : {}),
     ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
     ...(setup ? { setup } : {}),

@@ -1,3 +1,4 @@
+import { piExtension } from "../apps/server/src/pi-grant.ts";
 import { redPng } from "./claude-code-conversation-check.ts";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ test.each([
       id: "pi",
       name: "Pi",
       state,
-      tools: false,
+      tools: true,
       capabilities: {
         models: true,
         steer: true,
@@ -163,7 +164,7 @@ test("one Pi serves messages, all built-ins, failed tools and extension UI", asy
     { text: "cancelled" },
   ]);
   expect(agentPids(server, session)).toHaveLength(1);
-  expect(readdirSync(home)).toEqual(["pi-sessions"]);
+  expect(readdirSync(home)).toEqual(["pi-sessions", "title-calls"]);
 });
 
 test("handled, queued, refused, provider and retry failures settle and allow another turn", async () => {
@@ -219,7 +220,7 @@ test("trust changes restart Pi with its own store and the same session", async (
   }
   expect(await environment()).toMatchObject({
     folder,
-    args: ["--mode", "rpc", "--approve"],
+    args: ["--mode", "rpc", "--approve", "--extension", piExtension],
     names: expect.arrayContaining(["HOME"]),
   });
   const [reference] = readdirSync(join(home, "pi-sessions"));
@@ -235,6 +236,8 @@ test("trust changes restart Pi with its own store and the same session", async (
     join(home, ".pi/agent/sessions"),
     "--session",
     reference,
+    "--extension",
+    piExtension,
   ]);
   expect(agentPids(server, session)).toHaveLength(2);
 });
@@ -437,7 +440,7 @@ test("listing leaves no session, shares a cache, and restores the chosen model a
   expect(await turn(client, session, "models")).toBe("done");
   expect(await last()).toMatchObject({
     model: "Reason",
-    text: 'other/reason/v2 high ["--mode","rpc","--approve","--model","other/reason/v2","--thinking","high"]',
+    text: `other/reason/v2 high ["--mode","rpc","--approve","--model","other/reason/v2","--thinking","high","--extension","${piExtension}"]`,
   });
   expect(await turn(client, session, "refuse-model")).toBe("done");
   const change = (model: string | null, thinkingLevel: string | null) =>

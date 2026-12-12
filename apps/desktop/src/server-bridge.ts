@@ -40,7 +40,9 @@ export function installServerBridge(
   );
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
   ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
-    own(event) ? connection.request(method, params, options, machine) : undefined,
+    own(event) && method !== "pages.read"
+      ? connection.request(method, params, options, machine)
+      : undefined,
   );
   ipc.handle(serverChannels.upload, (event, params, bytes, id, machine) =>
     own(event) ? connection.upload(params, bytes, id, machine) : undefined,
