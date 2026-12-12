@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckOptions } from "./adapter.ts";
+import type { CheckOptions, TitleOptions } from "./adapter.ts";
 import type { AcpProgram } from "./acp.ts";
 import { readSessionId, type AgentFacts } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
@@ -13,17 +13,73 @@ import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-
 import { readExitCode } from "./agent-versions.ts";
 import type { SessionClock } from "./timeline.ts";
 
-const failed = "The agent could not list its models and remove the temporary session.";
+const listingFailure = "The agent could not list its models and remove the temporary session.";
 
 export async function listAcpModels(
+  hooks: AcpHooks,
+  options: CheckOptions,
+  clock: SessionClock,
+  locate: (folder: string) => Promise<AcpProgram>,
+  initialize: unknown,
+  validate: (result: unknown) => AgentFacts,
+) {
+  return isolatedAcp(
+    hooks,
+    options,
+    clock,
+    locate,
+    initialize,
+    validate,
+    async ({ answer, sessionId, ask }) => {
+      const state = modelOptions(answer);
+      if (!state) throw new Error(listingFailure);
+      if (hooks.inspectLevels) {
+        for (const model of state.models) {
+          if (model.default) continue;
+          const selected = modelOptions(
+            await ask("session/set_config_option", {
+              sessionId,
+              configId: state.modelId,
+              value: model.id,
+            }),
+          );
+          if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
+            throw new Error(listingFailure);
+          model.thinkingLevels = selected.current.thinkingLevels;
+          model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
+        }
+      }
+      return state.models;
+    },
+  );
+}
+
+interface TemporarySession {
+  answer: unknown;
+  sessionId: string;
+  link: AcpLink;
+  ask: (method: string, params: unknown) => Promise<unknown>;
+}
+
+interface TitleProcess extends Pick<TitleOptions, "folder" | "processes"> {
+  setup: NonNullable<AcpHooks["titleSetup"]>;
+  onUpdate(params: unknown): boolean;
+}
+
+export async function isolatedAcp<T>(
   hooks: AcpHooks,
   { env, signal }: CheckOptions,
   clock: SessionClock,
   locate: (folder: string) => Promise<AcpProgram>,
   initialize: unknown,
   validate: (result: unknown) => AgentFacts,
+  work: (session: TemporarySession) => Promise<T>,
+  title?: TitleProcess,
 ) {
-  const deadline = clock.now() + 20_000;
+  const failed = title
+    ? "The agent could not write a title and remove the temporary session."
+    : listingFailure;
+  const deadline = title ? Infinity : clock.now() + 20_000;
   let agent: AgentProcess | undefined;
   let folder: string | undefined;
   let pid: number | undefined;
@@ -39,6 +95,11 @@ export async function listAcpModels(
     link.close();
     void agent?.close();
   };
+  let stopInspection = () => {};
+  function refuse() {
+    decision = true;
+    stopInspection();
+  }
   const link = new AcpLink({
     clock,
     write: (line, written) => agent?.write(line, written),
@@ -47,40 +108,47 @@ export async function listAcpModels(
     onCleanupError: () => {
       cleanupError = true;
     },
+    onUnsupportedRequest: title ? refuse : undefined,
     onPermission: () => {
-      decision = true;
+      refuse();
       return { outcome: { outcome: "cancelled" } };
     },
     onQuestion: () => {
-      decision = true;
+      refuse();
       return { action: "cancel" };
     },
     rawLog: () => {},
     log: () => {},
-    drop: () => {},
-    onUpdate: () => {},
+    drop: title ? refuse : () => {},
+    onUpdate: (params) => {
+      if (title && !title.onUpdate(params)) refuse();
+    },
   });
   const ask = async (method: string, params: unknown) => {
     const remaining = deadline - clock.now();
-    if (decision || ended || remaining <= 0) throw new Error(failed);
-    return link.request(method, params, Math.min(remaining, 10_000));
+    if (decision || ended || signal.aborted || remaining <= 0) throw new Error(failed);
+    return link.request(
+      method,
+      params,
+      method === "session/prompt" ? undefined : Math.min(remaining, 10_000),
+    );
   };
   try {
     signal.throwIfAborted();
-    folder = mkdtempSync(join(tmpdir(), "whaleshark-acp-"));
-    process.once("exit", remove);
+    folder = title?.folder ?? mkdtempSync(join(tmpdir(), "whaleshark-acp-"));
+    if (!title) process.once("exit", remove);
     const program = await locate(folder);
     signal.throwIfAborted();
     signal.addEventListener("abort", end, { once: true });
     agent = spawnAgentProcess({
       command: program.command,
-      args: [...program.args, ...hooks.args],
+      args: [...program.args, ...hooks.args, ...(title?.setup.args ?? [])],
       env,
       folder,
-      sessionId: "the ACP model listing",
+      sessionId: title ? "the ACP title" : "the ACP model listing",
       log: () => {},
       rawLog: () => {},
-      processes: {
+      processes: title?.processes ?? {
         add: (id) => {
           pid = id;
         },
@@ -94,48 +162,43 @@ export async function listAcpModels(
     });
     await agent.started;
     const facts = validate(await ask("initialize", initialize));
-    const deletion = facts.sessionCapabilities.includes("delete");
-    if (!deletion && !hooks.forget) throw new Error(failed);
+    const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
+    const forget = title && hooks.titleDelete ? undefined : hooks.forget;
+    if (!deletion && !forget) throw new Error(failed);
     if (
       hooks.authMethod !== undefined &&
       !isObject(await ask("authenticate", { methodId: hooks.authMethod }))
     )
       throw new Error(failed);
-    const answer = await ask("session/new", { cwd: folder, mcpServers: [] });
+    const answer = await ask("session/new", {
+      ...title?.setup.settings,
+      cwd: folder,
+      mcpServers: [],
+    });
     const sessionId = readSessionId(answer);
     if (!sessionId) throw new Error(failed);
     signal.removeEventListener("abort", end);
-    let stopInspection: () => void = () => {};
-    const interrupted = new Promise<never>((_, reject) => {
-      stopInspection = () => reject(new Error(failed));
-    });
+    const accepted =
+      !deletion &&
+      forget &&
+      /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(sessionId) &&
+      forget.accepts(sessionId);
     try {
-      const state = modelOptions(answer);
-      if (!state) throw new Error(failed);
-      if (hooks.inspectLevels) {
-        signal.throwIfAborted();
-        signal.addEventListener("abort", stopInspection, { once: true });
-        for (const model of state.models) {
-          if (model.default) continue;
-          const selected = modelOptions(
-            await Promise.race([
-              ask("session/set_config_option", {
-                sessionId,
-                configId: state.modelId,
-                value: model.id,
-              }),
-              interrupted,
-            ]),
-          );
-          if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
-            throw new Error(failed);
-          model.thinkingLevels = selected.current.thinkingLevels;
-          model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
-        }
-      }
-      return state.models;
+      await link.settled();
+      if (decision || ended || (!deletion && !accepted)) throw new Error(failed);
+      signal.throwIfAborted();
+      const interrupted = new Promise<never>((_, reject) => {
+        stopInspection = () => reject(new Error(failed));
+      });
+      signal.addEventListener("abort", stopInspection, { once: true });
+      return await Promise.race([work({ answer, sessionId, link, ask }), interrupted]);
     } finally {
       signal.removeEventListener("abort", stopInspection);
+      if (title && (decision || signal.aborted)) {
+        await link.repliesQueued();
+        if (link.outstanding(link.nextId - 1) === "session/prompt")
+          await link.notify("session/cancel", { sessionId });
+      }
       await clean(sessionId, folder);
     }
     async function clean(sessionId: string, folder: string) {
@@ -146,18 +209,14 @@ export async function listAcpModels(
         } catch {}
       }
       signal.addEventListener("abort", end, { once: true });
-      const forget = hooks.forget;
+      const timeoutMs = Math.min(
+        title && signal.aborted ? 2000 : 10_000,
+        deadline + 10_000 - clock.now(),
+      );
       const removed = deletion
-        ? isObject(
-            await link.request(
-              "session/delete",
-              { sessionId },
-              Math.min(10_000, deadline + 10_000 - clock.now()),
-            ),
-          )
-        : forget &&
-          /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(sessionId) &&
-          forget.accepts(sessionId) &&
+        ? isObject(await link.request("session/delete", { sessionId }, timeoutMs))
+        : accepted &&
+          forget &&
           (await readExitCode({
             command: program.command,
             args: [...program.args, ...forget.args, sessionId],
@@ -165,7 +224,7 @@ export async function listAcpModels(
             cwd: folder,
             clock,
             signal: signal.aborted ? undefined : signal,
-            timeoutMs: Math.min(10_000, deadline + 10_000 - clock.now()),
+            timeoutMs,
           })) === 0;
       if (facts.sessionCapabilities.includes("list")) {
         const checked = await link.request(
@@ -189,10 +248,11 @@ export async function listAcpModels(
     throw new Error(failed);
   } finally {
     signal.removeEventListener("abort", end);
+    if (title && decision) await link.repliesQueued();
     link.close();
     await agent?.close();
     process.off("exit", remove);
-    if (folder)
+    if (folder && !title)
       await rm(folder, { recursive: true, force: true }).catch(() => {
         throw new Error(failed);
       });

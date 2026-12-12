@@ -37,6 +37,7 @@ describe("the defaults", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -70,6 +71,7 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -93,6 +95,7 @@ describe("an update", () => {
           snoozeUntilLimit: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          allowPortForwardStreams: true,
         },
       },
     ]);
@@ -118,6 +121,7 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update({ defaultProjectTrust: "ask" });
@@ -159,6 +163,7 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      allowPortForwardStreams: true,
     });
     expect(next.logs).toEqual([]);
   });
@@ -278,3 +283,38 @@ test.each([
     });
   }
 });
+
+test("forwarding is on without a row and stores only a changed switch across loads", () => {
+  const first = setup();
+  first.settings.load();
+  expect(stored(first.db)).toEqual([]);
+  for (const allowPortForwardStreams of [false, true]) {
+    first.settings.update({ allowPortForwardStreams });
+    expect(stored(first.db)).toEqual([
+      { name: "allowPortForwardStreams", value: JSON.stringify(allowPortForwardStreams) },
+    ]);
+    const next = setup(first.db);
+    next.settings.load();
+    expect(next.directory.get("settings", "machine")?.data).toEqual({
+      ...defaultSettings,
+      allowPortForwardStreams,
+    });
+    expect(next.logs).toEqual([]);
+  }
+});
+
+test.each(["not-json", '"private value"', "0", "null", "true" + " ".repeat(maxSettingsBytes)])(
+  "an invalid forwarding switch fails closed without logging the stored value",
+  (value) => {
+    const { db, settings, logs, directory } = setup();
+    db.prepare("INSERT INTO settings(name,value) VALUES ('allowPortForwardStreams',?)").run(value);
+    settings.load();
+    expect(directory.get("settings", "machine")?.data).toEqual({
+      ...defaultSettings,
+      allowPortForwardStreams: false,
+    });
+    expect(logs).toEqual([
+      "The stored allowPortForwardStreams value is invalid, so port forwarding is off",
+    ]);
+  },
+);

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -20,13 +21,38 @@ import {
 import type { AdapterAttachment } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
+import { sensitive } from "./acp-forms.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { isObject } from "./acp-updates.ts";
 import { readCommands, repeatedCommandReason, cutCommandsReason } from "./agent-commands.ts";
 
+export function fixedJson<T>(value: T): T {
+  const encoded = JSON.stringify(value);
+  if (
+    Buffer.byteLength(encoded) > 4096 ||
+    sensitive(encoded) ||
+    /authorization|bearer\s|(?<![a-z0-9_-])[a-z0-9_-]{43}(?![a-z0-9_-])/iu.test(encoded)
+  )
+    throw new Error("Invalid fixed ACP settings");
+  const copy = JSON.parse(encoded) as T;
+  if (!isDeepStrictEqual(copy, value)) throw new Error("Invalid fixed ACP settings");
+  return copy;
+}
+
+export function checkedArguments(args: readonly string[]): string[] {
+  if (
+    !Array.isArray(args) ||
+    args.some((arg: unknown) => typeof arg !== "string" || arg.includes("\0"))
+  )
+    throw new Error("Invalid ACP arguments");
+  return [...fixedJson(args)];
+}
+
 export function checkedHooks(hooks: AcpHooks): AcpHooks {
   const { compactCommand, forget, steer, hiddenCommands = [] } = hooks;
   for (const flag of [
+    hooks.tools,
+    hooks.relayedServers,
     hooks.models,
     hooks.inspectLevels,
     hooks.commands,
@@ -35,6 +61,8 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     hooks.images,
   ])
     if (flag !== undefined && typeof flag !== "boolean") throw new Error("Invalid ACP capability");
+  for (const hook of [hooks.mcpTool, hooks.serverAvailable])
+    if (hook !== undefined && typeof hook !== "function") throw new Error("Invalid ACP tool hook");
   if (
     hooks.defaults !== undefined &&
     (!modelIdSchema.safeParse(hooks.defaults?.model).success ||
@@ -69,6 +97,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     throw new Error("Invalid ACP steering hook");
   return {
     ...hooks,
+    ...(hooks.toolArgs !== undefined && { toolArgs: checkedArguments(hooks.toolArgs) }),
     hiddenCommands: hiddenCommands.map((name) => name.toLowerCase()),
     ...(forget && { forget: { ...forget, args: [...forget.args] } }),
   };
