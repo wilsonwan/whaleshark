@@ -1,3 +1,4 @@
+import { Directory } from "./setup/directory";
 import { isArrayBuffer } from "node:util/types";
 import {
   CallError,
@@ -235,6 +236,11 @@ export class ServerConnection {
     this.#state = { state: "connecting", socket: this.#socket, machine: this.#machine };
   }
 
+  readonly directory = new Directory(() => this.#request("directory.subscribe", {}), {
+    events: maxUnackedEvents,
+    bytes: maxUnackedBytes,
+  });
+
   get machine(): string {
     return this.#machine;
   }
@@ -341,6 +347,15 @@ export class ServerConnection {
     `requestTimeout`.
   */
   async request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
+    if (method === "directory.subscribe") {
+      const parsed = methods[method].params.safeParse(params === undefined ? {} : params);
+      if (parsed.success && (this.directory.watching || !parsed.data.cursor))
+        return this.directory.page();
+    }
+    return this.#request(method, params, options);
+  }
+
+  async #request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
     if (typeof method !== "string" || !isMethodName(method)) {
       return {
         outcome: "error",
@@ -480,6 +495,7 @@ export class ServerConnection {
   }
 
   #end(): void {
+    this.directory.reset();
     clearTimeout(this.#wait);
     this.#wait = undefined;
     const attempt = this.#attempt;
@@ -535,6 +551,7 @@ export class ServerConnection {
     clearTimeout(attempt.helloTimer);
     const connection = this.#nextConnection();
     attempt.connection = connection;
+    this.directory.reset(connection);
     this.#connectedBefore = true;
     attempt.stableTimer = setTimeout(() => {
       this.#failures = 0;
@@ -553,6 +570,7 @@ export class ServerConnection {
     clearTimeout(attempt.stableTimer);
     if (this.#attempt !== attempt) return;
     this.#attempt = undefined;
+    this.directory.reset();
     if (attempt.connection === undefined) {
       this.#failed(
         endBeforeHelloState(
@@ -608,7 +626,9 @@ export class ServerConnection {
   #onEvent(attempt: Attempt, event: KnownEvent): void {
     const connection = attempt.connection;
     const page = this.#page;
-    if (this.#attempt !== attempt || connection === undefined || !page) return;
+    if (this.#attempt !== attempt || connection === undefined) return;
+    if (event.name === "directory.changed") this.directory.change(event.data);
+    if (!page) return;
     if (event.name === "dictation.ended") {
       attempt.lastEnded = event.data.dictation;
       if (attempt.dictation === event.data.dictation) attempt.dictation = undefined;

@@ -32,7 +32,7 @@ export async function withSmokeMachine(
     await mkdir(runtimeDir, { mode: 0o700 });
     writeServerShim(home, { main: serverMain, dataDir });
     const bin = writeStandInSsh(join(folder, "bin"));
-    setStandIn(bin, { home });
+    setStandIn(bin, { home, setup: "smoke" });
     const result = await check({
       ...withRuntimeDir(env, runtimeDir),
       PATH: `${bin}:${env.PATH}`,

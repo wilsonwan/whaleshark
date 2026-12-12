@@ -15,17 +15,17 @@ export function checkSize(bytes: number) {
   if (bytes > 256 * 1024 * 1024) throw new Error("The AppImage exceeds 256 MiB");
 }
 
-export async function packageDesktop(args: string[]) {
+export async function packageDesktop(args: string[], list = process.env.WHALESHARK_RELEASE_LIST) {
   const {
     values: { build },
   } = parseArgs({ args, options: { build: { type: "string" } } });
   const version = bundleVersion(desktop.version, build);
   execFileSync("pnpm", ["build"], { stdio: "inherit" });
   execFileSync("pnpm", ["bundle:server", ...args], { stdio: "inherit" });
-  await buildImage(version);
+  await buildImage(version, list);
 }
 
-export async function buildImage(version: string) {
+export async function buildImage(version: string, list?: string) {
   const builder = await import("../apps/desktop/src/packager.ts");
   const artifactName = `Whaleshark-${version}-x86_64.AppImage`;
   const icon = join(appDir, "assets/icon.png");
@@ -56,6 +56,7 @@ export async function buildImage(version: string) {
         afterPack: ({ appOutDir }) => {
           // The extraResources filter drops node_modules, including the server's native packages.
           cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
+          if (list) cpSync(list, join(appOutDir, "resources/server-release.json"));
           rmSync(join(appOutDir, "resources/default_app.asar"), { force: true });
         },
         toolsets: { appimage: "1.0.3" },

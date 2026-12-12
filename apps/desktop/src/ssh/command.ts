@@ -5,7 +5,7 @@ import { runLimited, type Spawn } from "./run-limited";
 
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
 
-export function forcedOptions(controlPath: string, person = false): string[] {
+export function forcedOptions(controlPath: string, person = false, client = false): string[] {
   const option = (setting: string) => ["-o", setting];
   return [
     ...option(person ? "BatchMode=no" : "BatchMode=yes"),
@@ -21,7 +21,9 @@ export function forcedOptions(controlPath: string, person = false): string[] {
     ...option("ForwardX11=no"),
     ...option("ClearAllForwardings=yes"),
     ...option("PermitLocalCommand=no"),
-    ...option("ControlMaster=yes"),
+    ...option(client ? "ControlMaster=no" : "ControlMaster=yes"),
+    // OpenSSH otherwise falls back to a fresh connection when the master disappears.
+    ...(client ? option("ProxyCommand=false") : []),
     ...option("ControlPersist=no"),
     ...option(`ControlPath=${controlPath.replace(/%/g, "%%")}`),
     ...option("LogLevel=INFO"),
@@ -33,7 +35,12 @@ export type CommandResult = { ok: true; args: string[] } | { ok: false; message:
 export function sshArguments(
   entry: MachineEntry,
   controlPath: string,
-  options: { person?: boolean; home?: string; extraArgs?: readonly string[] } = {},
+  options: {
+    setup?: "direct" | "client";
+    person?: boolean;
+    home?: string;
+    extraArgs?: readonly string[];
+  } = {},
 ): CommandResult {
   const checked = checkEntry(entry, []);
   if (!checked.ok) {
@@ -45,7 +52,11 @@ export function sshArguments(
     ok: true,
     args: [
       ...(options.extraArgs ?? []),
-      ...forcedOptions(controlPath, options.person),
+      ...forcedOptions(
+        controlPath,
+        options.setup !== "client" && options.person,
+        options.setup === "client",
+      ),
       ...(port === undefined ? [] : ["-p", String(port)]),
       ...(user === undefined ? [] : ["-l", user]),
       ...(identityFile === undefined
@@ -53,7 +64,7 @@ export function sshArguments(
         : ["-i", identityFile.startsWith("~/") ? join(home, identityFile.slice(2)) : identityFile]),
       "--",
       sshHost(host),
-      remoteCommand,
+      options.setup ? "sh -s" : remoteCommand,
     ],
   };
 }
