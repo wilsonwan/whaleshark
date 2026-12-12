@@ -9,7 +9,7 @@ import type { ForgeRepository, ForgeRequest, PullRequest, Checks, ForgePage } fr
 import { fillBodies } from "./forge-bodies.ts";
 import { record } from "./forge-github-fields.ts";
 import {
-  body,
+  commentBody,
   comment,
   conversation,
   count,
@@ -148,7 +148,7 @@ export abstract class GitHubReads {
         if (values.length !== ids.length) invalid();
         return values.map((value, index) => {
           if (value.id !== ids[index]) invalid();
-          return body(value.body);
+          return commentBody(value.body);
         });
       });
   }
@@ -265,7 +265,7 @@ export abstract class GitHubReads {
       const value = record(data.node ?? missing());
       if (value.id !== id || !value.repository || !sameRepository(repository, value.repository))
         missing();
-      return { ...comment(value), ...body(value.body) };
+      return { ...comment(value), ...commentBody(value.body) };
     });
   }
 

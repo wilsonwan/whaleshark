@@ -34,7 +34,14 @@ const milestone = z.object({
 const times = { createdAt: safeCount(), updatedAt: safeCount() };
 const body = { body: codePointsUpTo(65_536), cut: z.boolean() };
 const commentId = z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/);
-const comment = z.object({ id: commentId, author, ...body, ...times, editable: z.boolean() });
+const comment = z.object({
+  id: commentId,
+  author,
+  ...body,
+  ...times,
+  editable: z.boolean(),
+  fromApp: z.boolean().optional(),
+});
 const noNul = (value: string) => !value.includes("\0");
 const cursor = boundedText(512).refine(noNul);
 const commentPage = z.object({ items: z.array(comment).max(50), next: cursor.nullable() });
@@ -227,7 +234,131 @@ export type ForgeRun = z.output<typeof run>;
 export type ForgeJob = z.output<typeof job>;
 export type ForgeStep = z.output<typeof step>;
 
+export const forgeCommentFooter = "<sub>Sent from Whaleshark</sub>";
+export const maxForgeCommentLength = 65_536 - 2 - forgeCommentFooter.length;
+
+export function forgeCommentText(value: string) {
+  let text = value;
+  for (;;) {
+    const end = text.trimEnd();
+    if (!end.endsWith(forgeCommentFooter)) return text;
+    const before = end.slice(0, -forgeCommentFooter.length);
+    if (!before) return "";
+    if (before.endsWith("\n\n")) {
+      text = before.slice(0, -2);
+      continue;
+    }
+    if (!/[\r\n]$/.test(before)) return text;
+    text = before.slice(0, before.endsWith("\r\n") ? -2 : -1);
+    let line = text.length;
+    while (line && (text[line - 1] === " " || text[line - 1] === "\t")) line--;
+    if (line && (text[line - 1] === "\n" || text[line - 1] === "\r"))
+      text = text.slice(0, line - (text.endsWith("\r\n", line) ? 2 : 1));
+  }
+}
+
+const commentText = boundedText(maxForgeCommentLength).refine(
+  (value) => !/[\p{Cs}]|(?![\t\r\n])\p{Cc}/u.test(value) && !!forgeCommentText(value).trim(),
+);
+const title = boundedText(256)
+  .refine((value) => !/[\0\r\n\u0085\u2028\u2029]/u.test(value))
+  .trim()
+  .min(1);
+const description = body.body.refine(noNul);
+const distinct = (values: string[]) =>
+  new Set(values.map((value) => value.toLowerCase())).size === values.length;
+const labels = z
+  .array(boundedText(100).refine((value) => noNul(value) && !!value.trim()))
+  .max(50)
+  .refine(distinct);
+const assignees = z.array(login).max(10).refine(distinct);
+const destination = z.object({
+  target,
+  login,
+  repository: repository.extend({
+    owner: repository.shape.owner.refine(noNul),
+    name: repository.shape.name.refine(noNul),
+  }),
+});
+const existing = destination.extend({ number });
+const changeRun = destination.extend({ run: forgeRunIdSchema.regex(/^[1-9][0-9]*$/) });
+const partial = boundedText(1000).optional();
+const changed = z.object({ issue: issueSummary });
+const subIssue = existing.extend({ child: number }).refine((value) => value.number !== value.child);
+const counts = z.object({ subIssues: issueSummary.shape.subIssues.unwrap() });
+const accepted = z.object({ run: forgeRunSummarySchema });
+
+function fits(value: unknown) {
+  try {
+    return byteLength(JSON.stringify(value)) <= 1024 * 1024;
+  } catch {
+    return false;
+  }
+}
+
+function write<P, R>(params: z.ZodType<P, P>, result: z.ZodType<R, R>) {
+  return {
+    params: z.custom<P>(fits).pipe(params),
+    result: z.custom<R>(fits).pipe(result),
+  };
+}
+
 export const forgeMethods = {
+  "forge.createIssue": write(
+    destination.extend({
+      title,
+      body: description,
+      labels,
+      assignees,
+      milestone: number.nullable(),
+      parent: number.nullable(),
+    }),
+    changed.extend({ parentFailed: partial, metadataFailed: partial }),
+  ),
+  "forge.editIssue": write(
+    existing
+      .extend({
+        title: title.optional(),
+        body: description.optional(),
+        expectedUpdatedAt: safeCount(),
+      })
+      .refine((value) => value.title !== undefined || value.body !== undefined),
+    changed,
+  ),
+  "forge.setIssueState": write(
+    existing
+      .extend({
+        state: issueState,
+        reason: z.enum(["completed", "not-planned", "duplicate"]).optional(),
+        duplicateOf: number.optional(),
+        comment: commentText.optional(),
+      })
+      .refine(
+        ({ number, state, reason, duplicateOf }) =>
+          (state === "closed" || reason === undefined) &&
+          (reason === "duplicate"
+            ? duplicateOf !== undefined && duplicateOf !== number
+            : duplicateOf === undefined),
+      ),
+    changed,
+  ),
+  "forge.addComment": write(existing.extend({ body: commentText }), z.object({ comment })),
+  "forge.setLabels": write(
+    existing.extend({ labels }),
+    z.object({ labels: z.array(label).max(50) }),
+  ),
+  "forge.setAssignees": write(
+    existing.extend({ assignees }),
+    z.object({ assignees: shared.assignees }),
+  ),
+  "forge.setMilestone": write(
+    existing.extend({ milestone: number.nullable() }),
+    z.object({ milestone: shared.milestone }),
+  ),
+  "forge.addSubIssue": write(subIssue, counts),
+  "forge.removeSubIssue": write(subIssue, counts),
+  "forge.rerunRun": write(changeRun.extend({ failedOnly: z.boolean() }), accepted),
+  "forge.cancelRun": write(changeRun, accepted),
   "forge.runs": {
     params: list.extend({ filter: runFilter.optional() }),
     result: page.extend({ items: z.array(forgeRunSummarySchema).max(50) }),
