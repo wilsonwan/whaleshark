@@ -148,6 +148,7 @@ export class SessionWorktrees {
     activeSender(params);
     const made = await worktrees.create({
       id,
+      check: () => activeSender(params),
       project: params.project,
       base: wanted.base,
       ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
