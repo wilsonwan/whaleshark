@@ -123,7 +123,7 @@ afterEach(async () => {
 test.each(["needs-you", "working"])(
   "share the page subscription and refuse %s even when it arrives before the reply",
   async (state) => {
-    const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+    const page = f.registry.server.request("directory.subscribe", {}, undefined, "local", 1);
     await f.setup.invoke("probe", "local", "background");
     expect(f.requests()).toHaveLength(1);
     f.changed(1, state);
@@ -152,8 +152,8 @@ test("an idle wait stays with the original machine, resets on activity and reche
   await advance(59999);
   expect(f.requests()).toHaveLength(1);
   f.registry.choose(entry.id);
-  expect(await f.registry.server.request("ping", {}, undefined, "local")).toMatchObject({
-    reason: "not_connected",
+  expect(await f.registry.server.request("ping", {}, undefined, "local", 1, 1)).toMatchObject({
+    reason: "connection_lost",
   });
   f.changed(1, "needs-you");
   await advance(60000);
@@ -171,9 +171,31 @@ test("an idle wait stays with the original machine, resets on activity and reche
   await f.reply(5);
   expect(await update).toMatchObject({ ok: true, message: "Skipped menu entry" });
   expect(f.install).toHaveBeenCalledOnce();
-  expect(f.sent).not.toHaveBeenCalled();
+  expect(f.sent).toHaveBeenCalledTimes(4);
   expect(f.registry.machines.chosen()).toBe(entry.id);
 });
+test("only known idle activity starts the minute timer", async () => {
+  await f.watch();
+  f.changed(1, "working");
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  try {
+    const update = f.update("idle");
+    await advance();
+    expect(timer).not.toHaveBeenCalledWith(expect.any(Function), 60000);
+    f.changed(3, "idle");
+    expect(f.local.directory.activity).toBe("unknown");
+    await advance(5000);
+    expect(timer).not.toHaveBeenCalledWith(expect.any(Function), 60000);
+    await f.reply(4);
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 60000);
+    await advance(60000);
+    await f.reply(4);
+    expect(await update).toMatchObject({ ok: true });
+  } finally {
+    timer.mockRestore();
+  }
+});
+
 test("a gap and a dropped connection each discard elapsed idle time", async () => {
   await f.watch();
   const update = f.update("idle");
@@ -272,7 +294,7 @@ test("Cancel still stops the update while the final directory check is outstandi
 test("a page joining after a held event gets a new snapshot on the same connection", async () => {
   await f.setup.invoke("probe", "local");
   f.changed(1, "working");
-  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local", 1);
   expect(f.requests()).toHaveLength(1);
   await f.reply();
   expect(f.requests()).toHaveLength(2);
@@ -471,7 +493,7 @@ test.each(["held gap", "jump", "brief work"])(
 test("a stale page reply cannot clear known work", async () => {
   await f.watch();
   f.changed(1, "working");
-  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local");
+  const page = f.registry.server.request("directory.subscribe", {}, undefined, "local", 1);
   await f.reply(1);
   expect(f.local.directory.activity).toBe("busy");
   expect((await page).outcome).not.toBe("result");

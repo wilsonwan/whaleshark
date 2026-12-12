@@ -1225,6 +1225,16 @@ A session's worktree is `ready`, `missing` when its folder is gone or is no long
 
 A removed worktree stays `removed`. The session keeps its timeline, title, pin, archive and queue, and a send, a compaction, a check or a removal fails with `worktree_removed`, "This session's worktree was removed. Start a new session to keep working". For a session without a worktree, these three methods fail with `not_found`, "This session has no worktree".
 
+### Worktree cleanup
+
+`worktrees.cleanupPlan` takes `{}` and returns a single-use `plan` id, up to 100 `proposed` worktrees in order of oldest use, up to 500 `skipped` rows and the full `skippedCount`. Each skip names the `session`, `branch`, `reason` and a short `message`. The plan reports `idleDays` and whether the forge was available (`ok`), absent (`none`) or `unreachable`. In the last case `forgeMessage` explains the failure. A merge since the last successful refresh may be missing. Planning never fetches Git refs.
+
+A proposal gives the `session`, `folder`, `branch`, whether the checkout is `present`, and `why` it qualifies. For `merged`, the `evidence` has `kind` of `git` with the remote-tracking `ref`, or `pullRequest` with its `number`. For `idle`, it gives `lastUsed` in milliseconds since the epoch. When `branchKept` is true, `unpushed` describes the commits the person would lose by deleting the branch.
+
+After review, send `worktrees.cleanUp` with the `plan`, the distinct session ids to `remove` and a separate `deleteBranches` list drawn from selected rows with `branchKept`. Send an empty second list to keep all those branches. The server keeps the last four plans for ten minutes. An invalid selection or stale plan fails with `invalid_params`. The `results` follow the requested order. Each has a `session` and an `outcome` of `removed` (with `branchDeleted` and `folderLeft`), `changed`, `refused` (with `code` and `message`) or `not_started` if time ran out. Request another plan to review changes.
+
+The machine setting `worktreeIdleDays` accepts whole days from 1 to 365 and defaults to 14. `worktreeSweep` defaults to false. When enabled, the server automatically removes only clean, present, merged worktrees whose branch can be deleted safely. Each removal leaves a notice in the session.
+
 ## Files
 
 `files.list` and `files.read` browse a working folder and read its files, and `files.search` searches their text. None writes, creates, renames, deletes or locks anything.
