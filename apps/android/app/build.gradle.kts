@@ -64,6 +64,7 @@ kotlin { compilerOptions { allWarningsAsErrors = true } }
 val robolectricAndroidAll = configurations.create("robolectricAndroidAll") { isTransitive = false }
 
 dependencies {
+    implementation(project(":connection"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
