@@ -148,6 +148,9 @@ import {
   worktreesCheckResultSchema,
   worktreesRemoveParamsSchema,
   worktreesRemoveResultSchema,
+  worktreesCleanupPlanResultSchema,
+  worktreesCleanUpParamsSchema,
+  worktreesCleanUpResultSchema,
 } from "./worktrees.ts";
 import {
   terminalsAttachParamsSchema,
@@ -402,6 +405,11 @@ export const methods = {
   "worktrees.check": { params: worktreesCheckParamsSchema, result: worktreesCheckResultSchema },
   /** Removes a session's worktree when it is as a recent check found it. The session stays. */
   "worktrees.remove": { params: worktreesRemoveParamsSchema, result: worktreesRemoveResultSchema },
+  "worktrees.cleanupPlan": { params: z.object({}), result: worktreesCleanupPlanResultSchema },
+  "worktrees.cleanUp": {
+    params: worktreesCleanUpParamsSchema,
+    result: worktreesCleanUpResultSchema,
+  },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
   /** Starts a terminal for a project or a session. */

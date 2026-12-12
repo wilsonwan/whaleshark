@@ -1,3 +1,4 @@
+import type { CleanupWindow } from "./cleanup-window.ts";
 import { remoteHead } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
@@ -165,6 +166,11 @@ export interface RemovalOptions {
   fingerprint: string;
   deleteUnpushed: boolean;
   close?: () => Promise<void>;
+  cleanup?: {
+    window: CleanupWindow;
+    confirm(check: WorktreeCheck): Promise<boolean>;
+    ready(): boolean;
+  };
 }
 
 export type RemovalResult =
@@ -231,19 +237,27 @@ class Budget {
   readonly timedOut: () => MethodError;
   #runGit: RunGit;
   #clock: SessionClock;
+  #window: CleanupWindow | undefined;
 
-  constructor(runGit: RunGit, clock: SessionClock, end: number, timedOut: () => MethodError) {
+  constructor(
+    runGit: RunGit,
+    clock: SessionClock,
+    end: number,
+    timedOut: () => MethodError,
+    window?: CleanupWindow,
+  ) {
     this.#runGit = runGit;
     this.#clock = clock;
-    this.end = end;
+    this.#window = window;
+    this.end = Math.min(end, window?.end ?? Infinity);
     this.timedOut = timedOut;
   }
 
   within(limitMs: number, timedOut: () => MethodError): Budget {
     const end = this.#clock.now() + limitMs;
     return end < this.end
-      ? new Budget(this.#runGit, this.#clock, end, timedOut)
-      : new Budget(this.#runGit, this.#clock, this.end, this.timedOut);
+      ? new Budget(this.#runGit, this.#clock, end, timedOut, this.#window)
+      : new Budget(this.#runGit, this.#clock, this.end, this.timedOut, this.#window);
   }
 
   async git(
@@ -252,10 +266,13 @@ class Budget {
   ): Promise<GitOutput> {
     const now = this.#clock.now();
     const left = this.end - now;
+    this.#window?.check();
+    if (this.#window && left <= 0) throw this.timedOut();
     const ownFirst = own.ms < left;
     try {
       return await this.#runGit({
         ...command,
+        ...(this.#window && { signal: this.#window.signal, localOnly: true }),
         startedAt: now,
         timeLimitMs: ownFirst ? own.ms : left,
       });
@@ -375,9 +392,13 @@ export class Worktrees {
   }
 
   /** Checks what removing a worktree the create operation made would lose, within 60 seconds. */
-  check(project: string, worktree: WorktreeRecord): Promise<WorktreeCheck> {
+  check(project: string, worktree: WorktreeRecord, window?: CleanupWindow): Promise<WorktreeCheck> {
     return this.#logged("check", project, async () => {
-      const budget = this.#budget(checkTimeLimitMs, "The check did not finish within 60 seconds.");
+      const budget = this.#budget(
+        checkTimeLimitMs,
+        "The check did not finish within 60 seconds.",
+        window,
+      );
       const located = await this.#locate(budget, project);
       return this.#check(budget, located, project, worktree);
     });
@@ -398,20 +419,25 @@ export class Worktrees {
       const budget = this.#budget(
         removeTimeLimitMs,
         "The removal did not finish within 5 minutes and was stopped.",
+        options.cleanup?.window,
       );
       const located = await this.#locate(budget, project);
       const inspected = await this.#inspect(budget, worktree);
       const inTurn = () =>
-        this.#turns.take(worktree.repository, budget.end, budget.timedOut, () =>
-          this.#removeInTurn(budget, located, project, worktree, options),
+        this.#turns.take(
+          worktree.repository,
+          budget.end,
+          budget.timedOut,
+          () => this.#removeInTurn(budget, located, project, worktree, options),
+          options.cleanup?.window.signal,
         );
       return inspected === null ? inTurn() : this.#options.slots.hold(inspected.gitDir, inTurn);
     });
   }
 
-  #budget(limitMs: number, message: string): Budget {
+  #budget(limitMs: number, message: string, window?: CleanupWindow): Budget {
     const { runGit, clock } = this.#options;
-    return new Budget(runGit, clock, clock.now() + limitMs, timedOut(message));
+    return new Budget(runGit, clock, clock.now() + limitMs, timedOut(message), window);
   }
 
   async #logged<T>(what: string, project: string, work: () => Promise<T>): Promise<T> {
@@ -1238,14 +1264,26 @@ export class Worktrees {
         `A ${check.operation} is in progress in this worktree, so it is not removed. Finish or abort it in a terminal, or ask the agent to.`,
       );
     }
+    const { cleanup } = options;
+    if (cleanup && !(await cleanup.confirm(check))) return { removed: false, check };
     if (options.close !== undefined) {
-      await options.close();
+      if (cleanup) {
+        cleanup.window.check();
+        await cleanup.window.read(options.close());
+      } else await options.close();
       const closed = await this.#check(outer, located, project, worktree);
-      if (closed.fingerprint !== options.fingerprint) return { removed: false, check: closed };
+      if (
+        closed.fingerprint !== options.fingerprint ||
+        (cleanup && !(await cleanup.confirm(closed)))
+      )
+        return { removed: false, check: closed };
     }
     const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
-    if (!(await this.#removeWorktree(outer, located, worktree, check.present, folders))) {
-      return { removed: false, check: await this.#check(outer, located, project, worktree) };
+    if (!(await this.#removeWorktree(outer, located, worktree, check.present, folders, cleanup))) {
+      return {
+        removed: false,
+        check: cleanup ? check : await this.#check(outer, located, project, worktree),
+      };
     }
     const { tip } = check.branch;
     return {
@@ -1253,7 +1291,12 @@ export class Worktrees {
       branchDeleted:
         tip !== null &&
         (check.branch.delete || options.deleteUnpushed) &&
-        (await this.#deleteBranch(outer, located, worktree, tip)),
+        (await this.#deleteBranch(outer, located, worktree, tip, cleanup !== undefined).catch(
+          (error: unknown) => {
+            if (!cleanup || !(error instanceof MethodError)) throw error;
+            return false;
+          },
+        )),
       folderLeft: await exists(worktree.folder),
     };
   }
@@ -1265,6 +1308,7 @@ export class Worktrees {
     worktree: WorktreeRecord,
     present: boolean,
     folders: readonly string[],
+    cleanup?: RemovalOptions["cleanup"],
   ): Promise<boolean> {
     const asChecked = async () => ((await linkedRecord(worktree)) !== null) === present;
     const remove = (force: boolean) =>
@@ -1283,10 +1327,17 @@ export class Worktrees {
         },
         { ms: removeTimeLimitMs, timedOut: budget.timedOut },
       );
+    if (
+      cleanup &&
+      present &&
+      (await realpath(worktree.folder).catch(() => null)) !== worktree.folder
+    )
+      return false;
     if (!(await asChecked())) return false;
     if (!present) {
       const there = await exists(worktree.folder);
       const record = await findRecord(worktree);
+      if (cleanup && (there || (await exists(worktree.folder)) || !cleanup.ready())) return false;
       if (record === null) return true;
       // Git refuses to remove a worktree whose folder is there without its `.git` file, and has no
       // command that clears its record of one alone.
@@ -1295,11 +1346,26 @@ export class Worktrees {
         return true;
       }
     }
-    let output = await remove(false);
+    if (cleanup && !cleanup.ready()) return false;
+    let output: GitOutput;
+    try {
+      output = await remove(false);
+    } catch (error) {
+      if (
+        cleanup &&
+        error instanceof MethodError &&
+        error.code === errorCode.timedOut &&
+        !(await exists(worktree.folder)) &&
+        (await findRecord(worktree)) === null
+      )
+        return true;
+      throw error;
+    }
     if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
       throw new MethodError(errorCode.notAllowed, submodulesMessage);
     }
     if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) {
+      if (cleanup) return false;
       if (!(await asChecked())) return false;
       output = await remove(true);
     }
@@ -1312,6 +1378,7 @@ export class Worktrees {
     located: Located,
     worktree: WorktreeRecord,
     tip: string,
+    cleanup = false,
   ): Promise<boolean> {
     const { branch } = worktree;
     const kept = await this.#branchUse(budget, located, worktree, false);
@@ -1329,12 +1396,16 @@ export class Worktrees {
       this.#logKept(worktree, "it moved on, or Git could not delete it");
       return false;
     }
-    await budget.git({
-      cwd: located.root,
-      args: ["config", "--remove-section", `branch.${branch}`],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "fail",
-    });
+    await budget
+      .git({
+        cwd: located.root,
+        args: ["config", "--remove-section", `branch.${branch}`],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      })
+      .catch((error: unknown) => {
+        if (!cleanup) throw error;
+      });
     return true;
   }
 }

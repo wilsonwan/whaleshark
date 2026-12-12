@@ -1,3 +1,4 @@
+import { CleanupWindow } from "./cleanup-window.ts";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -2032,4 +2033,46 @@ describe("no prompt on a fetch", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+});
+
+test("the remaining cleanup budget includes the repository queue and prevents a late removal", async () => {
+  const clock = new TestClock();
+  const scene = open({ clock });
+  const made = await create(scene, { branch: "to-keep" });
+  const check = await scene.worktrees.check(scene.project, record(made));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let planned = false;
+  const creation = scene.worktrees.create({
+    project: scene.project,
+    id: randomUUID(),
+    branch: "held",
+    base: { kind: "current" },
+    planned: () => {
+      planned = true;
+      return held;
+    },
+  });
+  await vi.waitFor(() => expect(planned).toBe(true), { timeout: 10_000 });
+  const window = new CleanupWindow(clock, 15_000, new AbortController().signal);
+  const waiting = vi.spyOn(clock, "setTimeout");
+  const removing = scene.worktrees.remove(scene.project, record(made), {
+    fingerprint: check.fingerprint,
+    deleteUnpushed: false,
+    cleanup: { window, ready: () => true, confirm: async () => true },
+  });
+  await vi.waitFor(
+    () =>
+      expect(waiting.mock.calls.filter(([, ms]) => ms === 15_000).length).toBeGreaterThanOrEqual(4),
+    { timeout: 10_000 },
+  );
+  clock.advance(15_000);
+  await expect(removing).rejects.toMatchObject({ code: "timed_out" });
+  waiting.mockRestore();
+  release();
+  await creation;
+  expect(worktreeList()).toContain(made.folder);
+  expect(branches()).toContain(made.branch);
 });

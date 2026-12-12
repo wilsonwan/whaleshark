@@ -172,3 +172,21 @@ describe("WorktreeTurns", () => {
     expect(free).toBe(true);
   });
 });
+
+test("a cleanup cancelled while waiting for the repository never takes its turn", async () => {
+  const clock = new TestClock();
+  const turns = new WorktreeTurns(clock);
+  const first = holder();
+  const running = turns.take("repository", clock.now() + limitMs, timedOut, first.work);
+  const stop = new AbortController();
+  const second = holder();
+  const waiting = settled(
+    turns.take("repository", clock.now() + limitMs, timedOut, second.work, stop.signal),
+  );
+  stop.abort();
+  expect(await waiting).toEqual({ error: errorCode.timedOut });
+  expect(clock.pending).toBe(0);
+  first.held.release();
+  await running;
+  expect(second.held.started).toBe(false);
+});

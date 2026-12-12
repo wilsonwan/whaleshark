@@ -310,3 +310,92 @@ export const worktreesRemoveResultSchema = z.discriminatedUnion("removed", [
   }),
   z.object({ removed: z.literal(false), check: worktreeCheckSchema }),
 ]);
+
+const cleanupItem = z.object({
+  session: entityIdSchema,
+  folder: realPathSchema,
+  branch: worktreeBranchSchema,
+  present: z.boolean(),
+  branchKept: z.boolean(),
+  unpushed: worktreeCheckSchema.shape.unpushed.optional(),
+});
+
+const proposed = z
+  .discriminatedUnion("why", [
+    cleanupItem.extend({
+      why: z.literal("merged"),
+      evidence: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("git"), ref: bytesBetween(1, 524) }),
+        z.object({ kind: z.literal("pullRequest"), number: z.int().positive() }),
+      ]),
+    }),
+    cleanupItem.extend({ why: z.literal("idle"), evidence: z.object({ lastUsed: safeCount() }) }),
+  ])
+  .refine((item) => item.branchKept === (item.unpushed !== undefined));
+
+export const worktreesCleanupPlanResultSchema = z
+  .object({
+    plan: entityIdSchema,
+    proposed: z.array(proposed).max(100),
+    skipped: z
+      .array(
+        z.object({
+          session: entityIdSchema,
+          branch: worktreeBranchSchema,
+          reason: z.enum([
+            "working",
+            "starting",
+            "recent",
+            "terminal",
+            "changes",
+            "operation",
+            "locked",
+            "submodules",
+            "not_on_branch",
+            "nested_repository",
+            "check_failed",
+            "not_checked",
+          ]),
+          message: boundedText(200),
+        }),
+      )
+      .max(500),
+    skippedCount: safeCount(),
+    forge: z.enum(["ok", "unreachable", "none"]),
+    forgeMessage: boundedText(500).optional(),
+    idleDays: z.int().min(1).max(365),
+  })
+  .refine((plan) => (plan.forge === "unreachable") === (plan.forgeMessage !== undefined));
+
+const distinct = (ids: string[]) => new Set(ids).size === ids.length;
+
+export const worktreesCleanUpParamsSchema = z
+  .object({
+    plan: entityIdSchema,
+    remove: z.array(entityIdSchema).min(1).max(100).refine(distinct),
+    deleteBranches: z.array(entityIdSchema).max(100).refine(distinct),
+  })
+  .refine(({ remove, deleteBranches }) => deleteBranches.every((id) => remove.includes(id)));
+
+const cleanupResult = z.object({ session: entityIdSchema });
+export const worktreesCleanUpResultSchema = z.object({
+  results: z
+    .array(
+      z.discriminatedUnion("outcome", [
+        cleanupResult.extend({
+          outcome: z.literal("removed"),
+          branchDeleted: z.boolean(),
+          folderLeft: z.boolean(),
+        }),
+        cleanupResult.extend({ outcome: z.literal("changed") }),
+        cleanupResult.extend({ outcome: z.literal("not_started") }),
+        cleanupResult.extend({
+          outcome: z.literal("refused"),
+          code: boundedText(64),
+          message: boundedText(500),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(100),
+});
