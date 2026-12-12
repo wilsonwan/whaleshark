@@ -394,6 +394,7 @@ async function closeQuietly(file: OpenFile | OpenFolder | undefined): Promise<vo
 }
 
 interface CopyOptions {
+  check?: () => void;
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;
@@ -464,6 +465,7 @@ class Copier implements Sink {
   }
 
   tick(): void {
+    this.#options.check?.();
     this.#deadline.check();
   }
 
@@ -640,6 +642,7 @@ class Copier implements Sink {
 }
 
 export async function copyIgnored(options: {
+  check?: () => void;
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;

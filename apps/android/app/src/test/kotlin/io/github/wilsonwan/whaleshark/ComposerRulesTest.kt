@@ -93,7 +93,7 @@ class ComposerRulesTest {
         assertEquals("later", "later".modeName())
     }
 
-    private class PausableWorker(private val delegate: CoroutineDispatcher) :
+    internal class PausableWorker(private val delegate: CoroutineDispatcher) :
         CoroutineDispatcher() {
         private val waiting = ArrayDeque<() -> Unit>()
         var paused = false

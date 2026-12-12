@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { KnownItem } from "@whaleshark/protocol";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import { dataDir, folder, home, isRunning, start, sleep } from "./test-session-server.ts";
 import type { ServerProcess } from "./test-support.ts";
 
-export const hookSets = [antigravity, acpTest] as const;
+export const hookSets = [antigravity, acpTest, copilot] as const;
 
 export function begin(setup = "acp", env: Record<string, string> = {}): Promise<ServerProcess> {
   return start(setup, { WHALESHARK_TERMINAL_HOST: "detached", ...env });

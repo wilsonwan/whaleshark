@@ -63,6 +63,8 @@ export interface AcpHooks {
    * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.
    */
   readonly authMethod?: string;
+  readonly clientMeta?: Readonly<Record<string, unknown>>;
+  readonly clientAccepted?: (meta: unknown) => boolean;
   readonly tool?: AcpToolHook;
   /**
    * The agent's mode selected in full access: the one that asks least while still asking before it
@@ -70,6 +72,7 @@ export interface AcpHooks {
    */
   readonly fullAccessBase?: string;
   readonly modes?: Partial<Record<PermissionMode, string>>;
+  /** Returning false for an empty list means the session must supply its own policy evidence. */
   readonly modeAllowed?: (mode: PermissionMode, configOptions: readonly unknown[]) => boolean;
   readonly untrusted?:
     | "refuse"

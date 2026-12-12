@@ -12,6 +12,7 @@ const structural: ReadonlySet<string> = new Set([
   "trigger",
   "change",
   "request",
+  "session",
   "id",
   "page",
 ]);

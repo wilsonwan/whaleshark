@@ -6,6 +6,8 @@ import { startupDesktop } from "./desktop/desktop";
 import { chooseDictationSource } from "./dictation/choose";
 import { createMockDictationSource, intervalTicker } from "./dictation/mock-source";
 import { DictationProvider } from "./dictation/source";
+import { chooseTerminalSource } from "./terminals/choose";
+import { createMockTerminalSource } from "./terminals/mock-source";
 import { chooseFilesSource } from "./files/choose";
 import { createMockFilesSource, sampleFolder, sampleFilePaths } from "./files/mock-source";
 import { chooseGitSource } from "./git/choose";
@@ -35,6 +37,24 @@ function sampleSources() {
 let samples: ReturnType<typeof sampleSources> | undefined;
 const mock = () => (samples ??= sampleSources());
 const source = chooseSource(startupDesktop, () => mock().source);
+const terminals = chooseTerminalSource(startupDesktop, () =>
+  createMockTerminalSource(source, [
+    {
+      id: "sample-agent",
+      target: { session: "s01" },
+      folder: source.getState()!.projects[0]!.path,
+      name: "Terminal 1",
+      startedBy: "agent",
+      agentInputAt: null,
+      createdAt: Date.now(),
+      cols: 80,
+      rows: 24,
+      offset: 0,
+      title: null,
+      state: "running",
+    },
+  ]),
+);
 const files = chooseFilesSource(startupDesktop, () => mock().files);
 const git = chooseGitSource(startupDesktop, () => mock().git);
 const dictation = chooseDictationSource(startupDesktop, () =>
@@ -44,7 +64,7 @@ const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <DictationProvider source={dictation}>
-      <App desktop={startupDesktop} source={source} git={git} files={files} />
+      <App desktop={startupDesktop} source={source} git={git} files={files} terminals={terminals} />
     </DictationProvider>,
   );
 }

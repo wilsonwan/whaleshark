@@ -37,6 +37,7 @@ export interface HandlerSetupOptions {
   log?: (line: string) => void;
   fail?: (error: unknown) => void;
   maxSessions?: number;
+  maxQueued?: number;
   sessionClock?: HandlerOptions["sessionClock"];
   environment?: HandlerOptions["environment"];
   presenceFiles?: HandlerOptions["presenceFiles"];
@@ -83,6 +84,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
     {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
+      maxQueued: options.maxQueued,
       idleCloseMs,
       checkCacheMs,
       adapters: options.adapters ?? [],
