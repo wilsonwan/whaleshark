@@ -1,4 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
+import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { killProcessGroup } from "./agent-process.ts";
@@ -24,6 +25,9 @@ const browserReads = [
   "readIssue",
   "listPullRequests",
   "readPullRequestFull",
+  "listChangedFiles",
+  "readFileDiff",
+  "readStartItem",
   "listComments",
   "readComment",
   "listChoices",
@@ -457,6 +461,18 @@ function apiReply(
   graphql: boolean,
   now: number,
 ) {
+  if (
+    !graphql &&
+    (operation === "readFileDiff" || operation === "listChangedFiles") &&
+    !isUtf8(stdout)
+  ) {
+    // Preserve literal U+FFFD. Lone surrogates mark undecodable bytes in JSON strings so the
+    // file mapper can reject just that path or patch.
+    const escaped = stdout.toString("latin1").replaceAll("\xef\xbf\xbd", "\\ufffd");
+    stdout = Buffer.from(
+      Buffer.from(escaped, "latin1").toString().replaceAll("�", "\\ud800\\ud800"),
+    );
+  }
   const { status, headers, json } = response(stdout, operation);
   const data = record(json);
   const http = status ?? fallbackStatus(data, code === 0 ? "" : stderr);
