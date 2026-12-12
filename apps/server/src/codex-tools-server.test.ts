@@ -47,7 +47,13 @@ async function open(mode?: string) {
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
       const path = join(entry.parentPath, entry.name);
       check(path);
-      if (entry.isFile()) check(readFileSync(path));
+      if (entry.isFile()) {
+        const bytes = readFileSync(path);
+        check(bytes);
+        expect(
+          /part one [a-zA-Z0-9_-]{17}|[a-zA-Z0-9_-]{26} part two/u.test(bytes.toString("latin1")),
+        ).toBe(false);
+      }
     }
   };
   const info = async (id = session) => {
@@ -128,6 +134,19 @@ test.each(["answer", "refuse", "stop"])(
   },
 );
 
+test("completed messages stay filtered in notifications, storage and the next session_read", async () => {
+  const { session, play, items, inspect, client } = await open();
+  expect(await play("mcp-pieces")).toBe("done");
+  expect(await play("mcp-read " + session)).toBe("done");
+  const messages = (await items()).filter((i) => i.kind === "agent");
+  expect(messages.at(-1)?.text === "Withheld").toBe(true);
+  expect(messages.map((i) => i.text.includes("[secret]"))).toEqual([true, true, true, false]);
+  expect(
+    /part one [a-zA-Z0-9_-]{17}|[a-zA-Z0-9_-]{26} part two/u.test(JSON.stringify(client.events)),
+  ).toBe(false);
+  await inspect();
+});
+
 test("a one-minute hold ends when Codex clears it", async () => {
   const { client, session, items, play } = await open();
   await client.client.call("sessions.send", { session, text: "mcp-hold" });
@@ -170,7 +189,7 @@ test("on start and resume Codex reaches switched-on command servers and preserve
       transport: {
         kind: "command",
         command: process.execPath,
-        args: [new URL("./mcp/stdio-notes.ts", import.meta.url).pathname],
+        args: [new URL("./codex-relay-stand-in.ts", import.meta.url).pathname],
         env: {},
         secretEnv: [],
       },
@@ -186,7 +205,7 @@ test("on start and resume Codex reaches switched-on command servers and preserve
     expect(await play("mcp-relay")).toBe("done");
     const last = (await items()).at(-1);
     for (const name of ["calendar", "search"])
-      expect(last?.kind === "agent" && last.text).toContain(name + " Notes.lookup-1");
+      expect(last?.kind === "agent" && last.text).toContain(name + " show_message");
     if (count === 1) {
       const pid = agentPids(server, session)[0];
       expect(await play("exit")).toBe("done");

@@ -50,6 +50,9 @@ export const startModes = [
   "mcp-failed",
   "mcp-never",
   "mcp-refused",
+  "mcp-header-refused",
+  "mcp-twice-refused",
+  "mcp-unrelated",
   "mcp-output-end",
   "mcp-clash",
   "hang-models",
@@ -723,6 +726,37 @@ export const standInScripts: Record<string, StandInScript> = {
   "mcp-clear": (player) => playMcp(player, "mcp-clear"),
   "mcp-info": (player) =>
     playOne(player, "mcp-info", [JSON.stringify(player.threadRequest.servers)]),
+  async "mcp-read"(player) {
+    const { FakeTools } = await import("./fake-tool-scripts.ts");
+    const access = player.access("whaleshark")!;
+    const tools = new FakeTools(access);
+    const client = await tools.client();
+    try {
+      const changed = tools.listChanged();
+      await tools.call("find_tools", { query: "session_read" });
+      await changed;
+      const session = describeInput(player.params).split(" ")[1];
+      const result = await tools.call("session_read", { session }, { redacted: true });
+      const withheld =
+        result.kind === "result" &&
+        !result.isError &&
+        result.text.includes("[secret]") &&
+        !result.text.includes(access.token.slice(0, 17)) &&
+        !result.text.includes(access.token.slice(17));
+      await playOne(player, "mcp-read", [withheld ? "Withheld" : "Unexpected result"]);
+    } finally {
+      await client.close();
+    }
+  },
+  async "mcp-pieces"(player) {
+    const { token } = player.access("whaleshark")!;
+    await begin(player, "mcp-pieces");
+    await say(player, ["part one ", token.slice(0, 17)], true);
+    await say(player, [token.slice(17), " part two"], true);
+    const escaped = Array.from(token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+    await say(player, [escaped.slice(0, 101), escaped.slice(101, 165), escaped.slice(165)], true);
+    await finish(player);
+  },
   async "mcp-echo"(player) {
     const { token } = player.access("whaleshark")!;
     await begin(player, "mcp-echo");

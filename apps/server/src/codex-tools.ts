@@ -138,7 +138,7 @@ export class CodexTools {
     const entry = this.#servers.get(params.name);
     if (!entry) return;
     const status = statusOf(params, entry.url, false);
-    if (status === "starting" && this.#state === "ready") return;
+    if (status === "starting") return;
     entry.latest = { thread: structuredClone(params.threadId), status };
     if (this.#thread) this.#update(params.name, status);
   }

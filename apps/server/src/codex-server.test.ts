@@ -72,6 +72,8 @@ import {
   turnRefusedText,
   type StartMode,
 } from "./codex-stand-in-scripts.ts";
+import { catalogueOf } from "./tools/find-tools.ts";
+import { firstTools } from "./tools/first-tools.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -370,13 +372,26 @@ describe("a turn", () => {
         requiredHumanApproval: true,
       },
     });
-    expect(requests[4]?.params).toMatchObject({ includeLayers: true });
-    expect(requests[5]?.params).toMatchObject({
+    expect(requests[4]?.params).toEqual({ cwd: folder, includeLayers: true });
+    expect(requests[5]?.params).toEqual({
       approvalPolicy: "never",
       approvalsReviewer: "user",
       config: {
         "features.default_mode_request_user_input": true,
-        mcp_servers: { whaleshark: { http_headers: { Authorization: "Bearer [token]" } } },
+        mcp_servers: {
+          whaleshark: {
+            url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/u),
+            http_headers: { Authorization: "Bearer [token]" },
+            startup_timeout_sec: 30,
+            tool_timeout_sec: 86400,
+            tools: Object.fromEntries(
+              catalogueOf(firstTools()).preAllowed.map((name) => [
+                name,
+                { approval_mode: "approve" },
+              ]),
+            ),
+          },
+        },
       },
       sandbox: "danger-full-access",
     });

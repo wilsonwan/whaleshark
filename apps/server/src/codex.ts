@@ -42,7 +42,7 @@ import {
   requestTimeoutMs,
   type CodexModel,
 } from "./codex-models.ts";
-import { CodexTools } from "./codex-tools.ts";
+import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
@@ -798,15 +798,14 @@ class CodexSession implements AdapterSession {
       try {
         result = await request({ ...access.config, ...tools });
       } catch (error) {
-        if (
-          !tools ||
-          !(error instanceof CodexAnswerError) ||
-          modeError(error) ||
-          !/mcp[_ ]?server/iu.test(error.message)
-        )
-          throw error;
+        if (!tools || !toolsRefused(error)) throw error;
         this.#tools?.fail();
-        result = await request(access.config);
+        try {
+          result = await request(access.config);
+        } catch (retryError) {
+          if (toolsRefused(retryError)) throw new CodexAnswerError(toolsUnavailable);
+          throw retryError;
+        }
       }
     } catch (error) {
       const refusal = modeError(error);
@@ -898,6 +897,21 @@ class CodexSession implements AdapterSession {
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
   }
+}
+
+function toolsRefused(error: unknown) {
+  return (
+    error instanceof CodexAnswerError &&
+    (error.code === -32600 || error.code === -32602) &&
+    !modeError(error) &&
+    !isThreadGone(error) &&
+    /\b(?:mcp[_ ]?servers?|http_headers|tool_timeout_sec|startup_timeout_sec|approval_mode)\b/iu.test(
+      error.message,
+    ) &&
+    /\b(?:invalid|unsupported|unknown|unexpected|unrecognised|unrecognized|rejected|refused|disallowed|not (?:supported|allowed|permitted)|must be|cannot parse|failed to (?:parse|load) config)\b/iu.test(
+      error.message,
+    )
+  );
 }
 
 function isThreadGone(error: unknown): boolean {

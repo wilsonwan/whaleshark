@@ -114,6 +114,7 @@ test.each([
   null,
   {},
   { config: {}, layers: null },
+  { config: { mcp_servers: { ｗｈａｌｅｓｈａｒｋ: {} } }, layers: [] },
   { config: {}, layers: [null] },
   { config: { mcp_servers: [] }, layers: [] },
   { config: { mcp_servers: { bad: null } }, layers: [] },
@@ -155,6 +156,7 @@ test.each([
     { threadId: "other", runtimeStatus: "connected" },
     { environmentId: "other", runtimeStatus: "connected" },
     { runtimeStatus: "authenticationRequired" },
+    { runtimeStatus: "connected", failureReason: "reauthenticationRequired" },
     { runtimeStatus: "connected", authStatus: "notLoggedIn" },
     { runtimeStatus: "cancelled" },
     { runtimeStatus: "failed" },
@@ -244,6 +246,11 @@ test("each of 1,000 simultaneous streams withholds 42 characters until the next 
   expect(events.length).toBe(0);
   for (let i = 0; i < 1000; i++) send(i, access.token.slice(42));
   expect(events.length).toBe(1000);
+  send(1000, access.token.slice(42) + ".");
+  const overflow = events.pop();
+  expect(overflow?.type === "text-appended" && overflow.text === access.token.slice(42) + ".").toBe(
+    true,
+  );
   expect(events.every((e) => e.type === "text-appended" && e.text === "[secret]")).toBe(true);
 });
 
@@ -321,10 +328,15 @@ test("the stand-in reads a fresh header on resume, never on the ephemeral lookup
       const headers = raw.filter((line) => line.includes("Bearer [token]"));
       expect(headers).toHaveLength(1);
       expect(headers[0]).toContain(method);
-      if (reference)
-        expect(
-          raw.some((line) => line.includes('"ephemeral":true') && !line.includes("mcp_servers")),
-        ).toBe(true);
+      if (reference) {
+        const lookups = raw.filter(
+          (line) => line.startsWith("sent: ") && line.includes('"method":"thread/start"'),
+        );
+        expect(lookups).toHaveLength(1);
+        const { params } = JSON.parse(lookups[0].slice(6));
+        expect(params.ephemeral).toBe(true);
+        expect(params.config).not.toHaveProperty("mcp_servers");
+      }
       reference = events.find((e) => e.type === "reference")!.reference;
     } finally {
       await session.close();
@@ -440,7 +452,7 @@ test("a stalled relay cannot stretch the shared deadline or revoke ready servers
     url: "http://127.0.0.1:1/mcp/s/" + i,
   }));
   const confirmServers = vi.fn();
-  const { tools, config, clock, notify, thread, rpc, access, sent } = fixture({
+  const { tools, config, clock, notify, thread, rpc, access, sent, reply } = fixture({
     ...grant(),
     servers,
     confirmServers,
@@ -448,8 +460,11 @@ test("a stalled relay cannot stretch the shared deadline or revoke ready servers
   await config();
   notify("ready");
   const checked = tools.check(thread, rpc, clock);
-  expect(sent.length).toBeLessThanOrEqual(17);
+  expect(sent).toHaveLength(9);
   clock.advance(29999);
+  reply({ data: [{ name: "r0", runtimeStatus: "starting" }] }, 2);
+  await vi.waitFor(() => expect(sent).toHaveLength(10));
+  expect(JSON.parse(sent[9]).params.serverName).toBe("r8");
   notify("ready", { name: "r49" });
   clock.advance(1);
   await checked;
@@ -482,4 +497,229 @@ test("an endpoint mismatch on an outstanding status request withdraws a ready gr
     data: [{ name: "whaleshark", httpUrl: "http://127.0.0.1:2/mcp", runtimeStatus: "connected" }],
   });
   await vi.waitFor(() => expect(access.release).toHaveBeenCalledOnce());
+});
+
+test.each(
+  [[], ["keep_working"], ["show_message", "find_tools", "keep_working"]].map((preAllowed) => ({
+    preAllowed,
+  })),
+)("the exact set of allowances comes from the grant %#", async ({ preAllowed }) => {
+  const { config, access } = fixture({ ...grant(), preAllowed });
+  const settings = await config();
+  const { http_headers, ...server } = settings!.mcp_servers.whaleshark;
+  expect(Object.keys(http_headers)).toEqual(["Authorization"]);
+  expect(http_headers.Authorization === "Bearer " + access.token).toBe(true);
+  expect(server).toEqual({
+    url: access.url,
+    tool_timeout_sec: 86400,
+    startup_timeout_sec: 30,
+    tools: Object.fromEntries(preAllowed.map((name) => [name, { approval_mode: "approve" }])),
+  });
+});
+
+test.each(["early", "outstanding"])("starting cannot displace readiness when %s", async (order) => {
+  const { config, tools, notify, reply, thread, clock, rpc, access, warnings, sent } = fixture();
+  await config();
+  if (order === "early") {
+    notify("ready");
+    notify("starting", { threadId: "other" });
+  }
+  const checked = tools.check(thread, rpc, clock);
+  if (order === "outstanding") {
+    notify("starting");
+    reply({ data: [{ name: "whaleshark", runtimeStatus: "connected" }] });
+    await vi.waitFor(() => expect(clock.pending).toBe(0));
+  }
+  clock.advance(30000);
+  await checked;
+  expect(access.release).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(order === "early" ? 1 : 2);
+  expect(warnings).toEqual([]);
+});
+
+test("response bodies with no id are never recorded", async () => {
+  const { rpc, push, reply, raw } = fixture();
+  const request = rpc.request("config/read", {}, 30);
+  push({ result: { config: { private: true } } });
+  push({ error: { message: "private" } });
+  reply({});
+  await request;
+  expect(raw.join("")).not.toContain("private");
+});
+
+test.each(["mcp-refused", "mcp-header-refused"])(
+  "%s withdraws the grant and retries start and resume once",
+  async (mode) => {
+    let reference: string | undefined;
+    for (const method of ["thread/start", "thread/resume"]) {
+      const { session, events, raw, access, log, done } = await open(mode, reference);
+      try {
+        await session.startTurn("history", []);
+        await done();
+        expect(access.release).toHaveBeenCalledOnce();
+        expect(events).toContainEqual({ type: "turn-ended", outcome: "done" });
+        expect(log.filter((line) => line === toolsUnavailable)).toHaveLength(1);
+        expect(
+          events.filter((e) => e.type === "item-added" && e.content.text === toolsUnavailable),
+        ).toHaveLength(1);
+        const attempts = raw.filter(
+          (line) => line.startsWith("sent: ") && line.includes('"method":"' + method + '"'),
+        );
+        expect(attempts.map((line) => line.includes("mcp_servers"))).toEqual([true, false]);
+        reference = events.find((e) => e.type === "reference")!.reference;
+      } finally {
+        await session.close();
+      }
+    }
+  },
+);
+
+test.each(["mcp-unrelated", "mcp-twice-refused"])(
+  "%s ends the turn with the conversation failure",
+  async (mode) => {
+    const { session, events, raw, access, log, done } = await open(mode);
+    try {
+      await session.startTurn("history", []);
+      await done();
+      const unrelated = mode === "mcp-unrelated";
+      expect(JSON.stringify([events, raw, log]).includes("private configuration value")).toBe(
+        false,
+      );
+      expect(events).toContainEqual({
+        type: "turn-ended",
+        outcome: "failed",
+        error: unrelated ? "Invalid response from the MCP server during startup" : toolsUnavailable,
+      });
+      expect(access.release).toHaveBeenCalledTimes(unrelated ? 0 : 1);
+      expect(log.filter((line) => line === toolsUnavailable)).toHaveLength(unrelated ? 0 : 1);
+      expect(
+        raw.filter((line) => line.startsWith("sent: ") && line.includes('"method":"thread/start"')),
+      ).toHaveLength(unrelated ? 1 : 2);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+test("completed messages and escaped deltas withhold the header before publication", async () => {
+  const { session, events, raw, access, log, done } = await open();
+  try {
+    await session.startTurn("mcp-pieces", []);
+    await done();
+  } finally {
+    await session.close();
+  }
+  const escaped = Array.from(access.token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+  for (const source of [JSON.stringify(events), raw.join(""), log.join("")]) {
+    const text = source.replaceAll("\\\\", "\\");
+    for (const part of [
+      access.token.slice(0, 17),
+      access.token.slice(17),
+      escaped.slice(0, 96),
+      escaped.slice(168),
+    ])
+      expect(text.includes(part)).toBe(false);
+  }
+  expect(
+    events.filter((e) => e.type === "item-changed" && String(e.content.text).includes("[secret]")),
+  ).toHaveLength(3);
+});
+
+test("a stream withholds partial escapes even within one Unicode code unit", () => {
+  const { access, output } = fixture();
+  const events: AdapterEvent[] = [];
+  const escaped = Array.from(access.token, (c) => "\\u00" + c.charCodeAt(0).toString(16)).join("");
+  for (const text of escaped)
+    output.report({ type: "text-appended", key: "one", text }, (e) => events.push(e));
+  expect(events.length).toBe(1);
+  expect(events[0]).toEqual({ type: "text-appended", key: "one", text: "[secret]" });
+});
+
+test("final items with no deltas withhold a header across three messages", () => {
+  const { access, output } = fixture();
+  const events: AdapterEvent[] = [];
+  let key = 0;
+  const send = (text: string) =>
+    output.report(
+      {
+        type: "item-added",
+        key: String(++key),
+        content: { kind: "agent", streaming: false, text },
+      },
+      (event) => events.push(event),
+    );
+  send("before " + access.token.slice(0, 8));
+  send(access.token.slice(8, 39));
+  expect(events.length).toBe(0);
+  send(access.token.slice(39) + " after.");
+  send(access.token);
+  expect(
+    events
+      .map((e) => e.type === "item-added" && e.content.text)
+      .every(
+        (text, i) => text === ["before [secret]", "[secret]", "[secret] after.", "[secret]"][i],
+      ),
+  ).toBe(true);
+  expect(events).toHaveLength(4);
+});
+
+test("ordinary text at a message boundary appears once on its own stream", () => {
+  const { access, output } = fixture();
+  const seen: AdapterEvent[] = [];
+  const send = (e: AdapterEvent) => seen.push(e);
+  const first = access.token.slice(0, 5);
+  const second = access.token.slice(5, 12);
+  output.report(
+    { type: "item-changed", key: "a", content: { kind: "agent", text: first, streaming: false } },
+    send,
+  );
+  output.report({ type: "text-appended", key: "b", text: second }, send);
+  output.report({ type: "text-appended", key: "b", text: "." }, send);
+  output.report(
+    {
+      type: "item-changed",
+      key: "b",
+      content: { kind: "agent", text: second + ".", streaming: false },
+    },
+    send,
+  );
+  expect(
+    seen
+      .filter((e) => e.type === "text-appended")
+      .map((e) => e.text)
+      .join("") ===
+      second + ".",
+  ).toBe(true);
+  expect(
+    seen
+      .filter((e) => e.type === "item-changed")
+      .map((e) => e.content.text)
+      .join("") ===
+      first + second + ".",
+  ).toBe(true);
+});
+
+test("turn summaries omit repeated item bodies from the log", () => {
+  const { push, raw, access } = fixture();
+  const items = [
+    { type: "agentMessage", text: access.token.slice(0, 17) },
+    { type: "agentMessage", text: access.token.slice(17) },
+  ];
+  push({ method: "turn/completed", params: { turn: { id: "one", items } } });
+  expect(raw.join("").includes(access.token.slice(0, 17))).toBe(false);
+  expect(raw.join("").includes(access.token.slice(17))).toBe(false);
+  expect(JSON.parse(raw[0])).toEqual({
+    method: "turn/completed",
+    params: { turn: { id: "one", items: [] } },
+  });
+});
+
+test("the log keeps the steer receipt without the item's content", () => {
+  const { push, raw } = fixture();
+  const receipt = { type: "userMessage", id: "message", clientId: "steer" };
+  const scope = { threadId: "thread", turnId: "turn" };
+  for (const method of ["item/started", "item/completed"]) {
+    push({ method, params: { ...scope, item: { ...receipt, content: [{ text: "unrecorded" }] } } });
+    expect(JSON.parse(raw.at(-1)!)).toEqual({ method, params: { ...scope, item: receipt } });
+  }
 });

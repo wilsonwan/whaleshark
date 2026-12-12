@@ -272,6 +272,14 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
   const { mcp_servers, ...config } = params.config as Fields;
   if (startMode === "mcp-refused" && mcp_servers)
     return void fail(id, invalidRequest, "MCP server configuration refused");
+  if (startMode === "mcp-unrelated" && mcp_servers)
+    return void fail(id, internalError, "Invalid response from the MCP server during startup");
+  if ((startMode === "mcp-header-refused" && mcp_servers) || startMode === "mcp-twice-refused")
+    return void fail(
+      id,
+      startMode === "mcp-header-refused" ? -32602 : invalidRequest,
+      "Invalid http_headers: private configuration value",
+    );
   servers = (mcp_servers ?? {}) as Record<string, Server>;
   const reports = Object.entries(servers).map(([name, entry]) => {
     const header = entry.http_headers.Authorization;
@@ -281,6 +289,8 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
       !token ||
       JSON.stringify([process.argv, process.env]).includes(token)
     )
+      process.exit(1);
+    if (name !== "whaleshark" && ("tools" in entry || "default_tools_approval_mode" in entry))
       process.exit(1);
     return { name, url: entry.url, digest: createHash("sha256").update(token).digest("hex") };
   });

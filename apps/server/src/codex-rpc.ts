@@ -190,7 +190,11 @@ export class CodexRpc {
     try {
       const scrub = this.#options.scrub;
       if (scrub) {
-        if (line.includes("\\u")) line = JSON.stringify(JSON.parse(line));
+        if (line.includes("\\u")) {
+          line = JSON.stringify(JSON.parse(line), (_, value: unknown) =>
+            typeof value === "string" ? scrub(value) : value,
+          );
+        }
         line = scrub(line);
       }
       message = JSON.parse(line);
@@ -209,8 +213,7 @@ export class CodexRpc {
       (typeof id === "string" && id.length <= maxRequestIdLength);
     const reply = typeof id === "number" ? this.#pending.get(id)?.method : undefined;
     if (
-      (method === undefined || "result" in message || "error" in message) &&
-      id !== undefined &&
+      ((method === undefined && id !== undefined) || "result" in message || "error" in message) &&
       (!reply ||
         reply === "config/read" ||
         reply === "mcpServerStatus/list" ||
@@ -219,13 +222,37 @@ export class CodexRpc {
           this.#options.scrub))
     ) {
       this.#options.rawLog(JSON.stringify({ id: valid ? id : null }));
+    } else if (this.#options.scrub && (method === "item/started" || method === "item/completed")) {
+      const params = isFields(message.params) ? message.params : {};
+      const item = isFields(params.item) ? params.item : {};
+      const name = (value: unknown) => (typeof value === "string" ? value : undefined);
+      this.#options.rawLog(
+        JSON.stringify({
+          method,
+          params: {
+            threadId: name(params.threadId),
+            turnId: name(params.turnId),
+            item: { type: name(item.type), id: name(item.id), clientId: name(item.clientId) },
+          },
+        }),
+      );
     } else if (
       method === "mcpServer/startupStatus/updated" ||
       (this.#options.scrub && typeof method === "string" && /delta$/iu.test(method))
     ) {
       this.#options.rawLog(JSON.stringify({ method }));
-    } else
-      this.#options.rawLog(incoming ? JSON.stringify({ id: valid ? id : null, method }) : line);
+    } else if (incoming) this.#options.rawLog(JSON.stringify({ id: valid ? id : null, method }));
+    else if (this.#options.scrub && line.includes('"items"')) {
+      try {
+        this.#options.rawLog(
+          JSON.stringify(message, (key, value: unknown) =>
+            key === "items" && Array.isArray(value) ? [] : value,
+          ),
+        );
+      } catch {
+        this.#options.rawLog("(unreadable Codex output)");
+      }
+    } else this.#options.rawLog(line);
     if (typeof method === "string") {
       if (id === undefined) this.#options.onNotification(method, message.params);
       else if (valid) {
