@@ -3,7 +3,7 @@ import tailwind from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 
 const productionPolicy =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
 export default defineConfig({
   base: "./",
   build: {

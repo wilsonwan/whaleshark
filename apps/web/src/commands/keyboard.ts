@@ -11,6 +11,32 @@ import { commandForKey, runCommand } from "./registry";
 export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event);
   if (!command) return;
+  const terminal =
+    event.target instanceof HTMLElement && event.target.hasAttribute("data-terminal-input");
+  if (!terminal && (command.id === "terminal.next" || command.id === "terminal.previous")) return;
+  if (terminal) {
+    if (
+      ![
+        "layout.bottom",
+        "layout.tools",
+        "settings.open",
+        "files.show",
+        "files.search",
+        "git.show",
+        "terminal.new",
+        "terminal.next",
+        "terminal.previous",
+      ].includes(command.id)
+    )
+      return;
+    event.stopPropagation();
+  }
+  if (
+    !getOverlays().palette &&
+    document.querySelector('[role="dialog"]:not([data-ending-style])') &&
+    (command.id.startsWith("terminal.") || command.id === "layout.bottom")
+  )
+    return;
   event.preventDefault();
   if (event.repeat) return;
   const overlays = getOverlays();
