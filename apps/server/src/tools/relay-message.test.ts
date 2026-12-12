@@ -256,3 +256,26 @@ test("progress and cancellation references also use exact integers", () => {
     expect(decodeMessage(Buffer.from('{"jsonrpc":"2.0",' + fields + "}"))).toBeUndefined();
   }
 });
+
+test("the end of a GET waits for every queued event, even when the first write blocks", async () => {
+  const delivered: string[] = [];
+  let resume!: () => void;
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      delivered.push(chunk.toString());
+      if (delivered.length === 1) resume = done;
+      else done();
+    },
+  });
+  const writer = new RelayWriter(stream);
+  const finished = new Promise<void>((done) => stream.once("finish", done));
+  const release = vi.fn();
+  for (const text of ["one", "two", "three"]) writer.send({ text, release });
+  writer.end();
+  expect(delivered).toEqual(["one"]);
+  expect(release).not.toHaveBeenCalled();
+  resume();
+  await finished;
+  expect(delivered.filter(Boolean)).toEqual(["one", "two", "three"]);
+  expect(release).toHaveBeenCalledTimes(3);
+});

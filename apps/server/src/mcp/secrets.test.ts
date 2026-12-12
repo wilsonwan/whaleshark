@@ -119,7 +119,7 @@ test("command reads validate content, size and each folder, and only return decl
     secretEnv: ["KEY"],
   };
   const value = randomUUID().repeat(456).slice(0, 16384);
-  const read = () => store.environment("id", command);
+  const read = () => store.values("id", command);
   const listed = () => {
     const shown = store.list("id", command);
     return shown.kind === "command" && shown.secretEnv[0]!.set;
@@ -172,7 +172,7 @@ test.each(["before", "during"])("the descriptor must stay private %s the read", 
     return stat;
   });
   try {
-    const result = store.environment("id", command);
+    const result = store.values("id", command);
     expect(changed).toBe(true);
     expect(!!result).toBe(false);
     expect(vi.mocked(readSync).mock.calls.length > 0).toBe(when === "during");
@@ -180,4 +180,19 @@ test.each(["before", "during"])("the descriptor must stay private %s the read", 
     vi.mocked(fstatSync).mockReset();
     vi.mocked(readSync).mockClear();
   }
+});
+
+test("a retained header file binds its origin even when its contents cannot be read", () => {
+  save();
+  const edit = (url: string) => store.checkChange("id", transport, { ...transport, url });
+  for (const content of [Buffer.from([255]), "\n", "x".repeat(16385), "x".repeat(16384)]) {
+    writeFileSync(path, content);
+    expect(isSet()).toBe(content.length === 16384);
+    expect(!!store.values("id", transport)).toBe(isSet());
+    edit("https://EXAMPLE.org:443/path?q=2");
+    for (const url of ["https://example.org:444/", "https://other.org/", "http://example.org/"])
+      expect(() => edit(url)).toThrow("Clear the MCP credentials");
+  }
+  store.set("id", "header", "Authorization", null);
+  edit("https://other.org/");
 });
