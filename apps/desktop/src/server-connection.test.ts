@@ -538,6 +538,23 @@ describe("a slow page", () => {
     };
   }
 
+  test("late events from a failed carrier cannot reach its replacement", async () => {
+    const { connection, last, events } = setup();
+    const old = last();
+    old.hello();
+    await settle();
+    old.events.failed({ message: "gone", code: "ENOENT" });
+    connection.retry();
+    last().hello();
+    await settle();
+    old.events.data(encodeDataFrame(maxUploadTransfer + 1, Uint8Array.of(1)));
+    old.send(changed(0, "old"));
+    last().send(changed(0, "new"));
+    expect(events).toEqual([
+      { machine: "local", connection: 2, name: "directory.changed", data: changed(0, "new").data },
+    ]);
+  });
+
   test("events reach the page with their connection number", async () => {
     const { last, events } = setup();
     last().hello();
@@ -564,6 +581,19 @@ describe("a slow page", () => {
     await settle();
     last().send(changed(0));
     expect(events.at(-1)).toMatchObject({ connection: 2 });
+  });
+
+  test("an empty queue admits one event larger than 8 MiB", async () => {
+    const { connection, last, events } = setup();
+    last().hello();
+    await settle();
+    last().send(changed(0, "🐋".repeat(250), 8000));
+    expect(connection.unacknowledged.bytes).toBeGreaterThan(maxUnackedBytes);
+    expect(events).toHaveLength(1);
+    expect(last().closed).toBe(false);
+    last().send(changed(1));
+    expect(last().closed).toBe(true);
+    expect(events).toHaveLength(1);
   });
 
   test("past 8 MiB of unacknowledged events, forwarding stops, and the memory held stays bounded", async () => {
@@ -813,7 +843,11 @@ test.each(["reload", "switch"])(
     const params = { transfer, terminal: "one" };
     const first = connection.request("terminals.attach", params);
     if (action === "reload") connection.pageReset();
-    else connection.attachPage(undefined);
+    else connection.cancelTransfers();
+    expect(last().requests()).toMatchObject([
+      { method: "terminals.attach", params },
+      { method: "terminals.detach", params: { transfer } },
+    ]);
     connection.pageReset();
     last().events.data(encodeDataFrame(transfer, Uint8Array.of(1)));
     last().send({

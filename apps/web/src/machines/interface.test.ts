@@ -325,3 +325,27 @@ describe("the actions", () => {
     expect(await machines.storeProblem()).toBeNull();
   });
 });
+
+test("rejects invalid machine ids, mismatched kinds and names outside the saved limits", async () => {
+  const { raw } = rawMachines();
+  raw.list.mockResolvedValueOnce([
+    { ...sshSummary, id: "ABCDEF123456" },
+    { ...sshSummary, id: "a".repeat(13) },
+    { ...sshSummary, id: "local" },
+    { ...localSummary, id },
+    { ...sshSummary, name: "line\nbreak" },
+    { ...sshSummary, name: "a".repeat(65) },
+    { ...sshSummary, name: "" },
+    { ...sshSummary, selection: -1, state: localSummary.state },
+    localSummary,
+  ]);
+  const machines = readMachines(raw)!;
+  expect(await machines.list()).toEqual([
+    { ...sshSummary, state: { ...unreadableState, machine: id } },
+    localSummary,
+  ]);
+  raw.chosen.mockResolvedValueOnce("invalid");
+  expect(await machines.chosen()).toBe("local");
+  raw.remove.mockResolvedValueOnce({ ok: true, id: "invalid" });
+  expect(await machines.remove(id)).toEqual({ ok: false, message: unreadableResultText });
+});
