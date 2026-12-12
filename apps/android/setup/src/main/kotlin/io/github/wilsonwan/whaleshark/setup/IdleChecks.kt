@@ -1,0 +1,82 @@
+package io.github.wilsonwan.whaleshark.setup
+
+import io.github.wilsonwan.whaleshark.connection.AppVisibility
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.VerifiedAttach
+import io.github.wilsonwan.whaleshark.connection.VerifiedTarget
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal data class IdleReading(
+    val attempt: VerifiedAttach,
+    val revision: Long,
+    val foreground: AppVisibility?,
+)
+
+internal class IdleChecks(private val machine: MachineConnection) {
+    private val directory = machine.directory
+
+    fun status(target: VerifiedTarget): Idle {
+        val attempt = machine.currentAttach
+        val activity = directory.activity.value
+        return when {
+            attempt?.state !is MachineState.Connected || !target.sameTarget(attempt.target) ||
+                !activity.current -> Idle.UNKNOWN
+            activity.busy -> Idle.BUSY
+            else -> Idle.IDLE
+        }
+    }
+
+    fun read(target: VerifiedTarget, waiting: Boolean): IdleReading? {
+        val attempt = machine.currentAttach ?: return null
+        val foreground = if (waiting) machine.appVisibility.value else null
+        if (foreground?.visible == false) return null
+        val revision = directory.activity.value.revision
+        if (status(target) != Idle.IDLE) return null
+        return IdleReading(attempt, revision, foreground)
+    }
+
+    fun current(reading: IdleReading, subscription: Long? = null): Boolean {
+        val activity = directory.activity.value
+        return activity.current && !activity.busy && reading.revision == activity.revision &&
+            (subscription == null || (!activity.pending && subscription == activity.subscription)) &&
+            (reading.foreground == null || reading.foreground === machine.appVisibility.value) &&
+            reading.attempt === machine.currentAttach
+    }
+
+    suspend fun refresh(reading: IdleReading): Long? {
+        if (!current(reading)) return null
+        val subscription = try {
+            withTimeoutOrNull(10.seconds) { directory.refresh() }
+        } catch (_: CallException) {
+            null
+        }
+        return subscription?.takeIf { current(reading, it) }
+    }
+
+    suspend fun await(target: VerifiedTarget, wake: MutableStateFlow<IdleReading?>): IdleReading? {
+        val signals = combine(
+            machine.attaches,
+            machine.appVisibility,
+            directory.activity,
+            wake,
+        ) { _, _, _, _ -> Unit }
+        fun changedTarget() = machine.currentAttach?.let { !target.sameTarget(it.target) } == true
+        while (true) {
+            signals.first { changedTarget() || read(target, true) != null }
+            if (changedTarget()) return null
+            val start = read(target, true) ?: continue
+            val requested = wake.value
+            if (requested != null && wake.compareAndSet(requested, null) && requested == start) return start
+            val interrupted = withTimeoutOrNull(60.seconds) {
+                signals.first { !current(start) || wake.value != null }
+            }
+            if (interrupted == null && current(start)) return start
+        }
+    }
+}

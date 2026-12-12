@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.setup.Outcome
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
 import java.time.Instant
@@ -940,6 +941,33 @@ class ShellTest : ShellFixture() {
         notice.assertDoesNotExist()
         fake.play("s1", Turn.REPLY)
         notice.assertDoesNotExist()
+    }
+
+    @Test
+    fun setupFollowsThePermittedConnectionAcrossRotationReplacementAndRemoval() = runTest {
+        openSavedMachine()
+        val saved = shell.machines.value!!.single()
+        val setup = checkNotNull(saved.setup)
+        compose.activityRule.scenario.recreate()
+        shell.refreshPermission()
+        assertSame(setup, shell.machines.value!!.single().setup)
+        val file = SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+        suspend fun replace(host: String) {
+            file.write(listOf(saved.entry.copy(addresses = listOf(Address(host, 22)))))
+            shell.load()
+        }
+        replace("second.example")
+        val replacement = checkNotNull(shell.machines.value!!.single().setup)
+        assertNotSame(setup, replacement)
+        assertEquals(Outcome.Cancelled, setup.probe())
+        replace("192.168.1.3")
+        assertNull(shell.machines.value!!.single().setup)
+        assertEquals(Outcome.Cancelled, replacement.probe())
+        replace("third.example")
+        val third = checkNotNull(shell.machines.value!!.single().setup)
+        file.write(emptyList())
+        shell.load()
+        assertEquals(Outcome.Cancelled, third.probe())
     }
 
     @Test

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.setup
 
 import io.github.wilsonwan.whaleshark.connection.CommandResult
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.SetupResult
 import kotlin.time.Duration
 
@@ -17,6 +18,7 @@ sealed interface RunResult<out T> {
         val launched: Boolean = exit != null,
         val unknown: Boolean = false,
         val targetLost: Boolean = false,
+        val reason: NeedsPersonReason? = null,
         val change: Rollback? = null,
     ) : RunResult<Nothing> {
         val message = display(message)
@@ -69,7 +71,12 @@ internal suspend fun <T> Channel.execute(
                 else -> read(output, result.status)
             }
         is SetupResult.TargetLost ->
-            RunResult.Failure(step, "The machine changed. Check again.", targetLost = true)
+            RunResult.Failure(
+                step,
+                "The machine changed. Check again.",
+                targetLost = true,
+                reason = result.reason,
+            )
         is CommandResult.TimedOut -> interrupted(result.launched, "The command timed out.")
         is CommandResult.Interrupted -> interrupted(result.launched)
         is CommandResult.Rejected ->
