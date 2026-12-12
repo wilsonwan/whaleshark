@@ -32,6 +32,48 @@ const secretRequestId = "5e7a9c1b-3d4f-4a6b-8c0d-2e4f6a8b0c1d";
 const sessionHold = { reason: "pnpm build in the background", until: 1765451400000 };
 const sessionRequest = { id: requestId, kind: "approval", at: 1765451100500, seq: 32 };
 const secretSessionRequest = { id: secretRequestId, kind: "secret", at: 1765451100600, seq: 93 };
+
+const standing = [
+  {
+    id: "45d333b6-5088-4d81-a67b-90bd343b5ff1",
+    session: sessionId,
+    cause: "needs-you",
+    request: { id: secretRequestId, kind: "secret" },
+    at: 1765451100600,
+  },
+  {
+    id: "eb2f4f33-99c5-4dc5-9a3d-536ec091bf7b",
+    session: otherSessionId,
+    cause: "finished",
+    request: null,
+    at: 1765451100700,
+  },
+  {
+    id: "ac7757ca-e769-4817-ba9b-4ed8dc120f3e",
+    session: "35528010-76cb-4100-86d5-39a70a89d67c",
+    cause: "failed",
+    request: null,
+    at: 1765451100800,
+  },
+];
+const notificationsSubscribe = {
+  params: [{}],
+  result: [
+    { epoch, notifications: [] },
+    { epoch, notifications: standing },
+  ],
+};
+const notificationsSent = [
+  ...standing,
+  {
+    id: "7e86eab3-1089-4052-8ceb-6e2b850c0e16",
+    session: sessionId,
+    cause: "future-cause",
+    request: null,
+    at: 1765451100900,
+  },
+].map((notification) => ({ epoch, notification }));
+
 const sessionData = (
   state: string,
   lastActivity = 1765450800000,
@@ -2537,6 +2579,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       method: "directory.subscribe",
       params,
     })),
+    ...requests("notifications.subscribe", 150, notificationsSubscribe.params),
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
     ...requests("projects.rename", 240, projectsRename.params),
@@ -2593,6 +2636,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       id: 100 + index,
       result,
     })),
+    ...replies(150, notificationsSubscribe.result),
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
     ...replies(240, projectsRename.result),
@@ -2678,6 +2722,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
+    ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
@@ -3395,6 +3440,7 @@ export const methodExamples: Record<
 > = {
   ping: { params: [{}], result: [{}] },
   "directory.subscribe": directorySubscribe,
+  "notifications.subscribe": notificationsSubscribe,
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.rename": projectsRename,
@@ -3466,6 +3512,7 @@ export const methodExamples: Record<
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
+  "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.changed": dictationStates,
   "dictation.text": dictationText,

@@ -42,6 +42,7 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import { notificationsSubscribeResultSchema, notificationsSentSchema } from "./notifications.ts";
 import {
   filesListParamsSchema,
   filesListResultSchema,
@@ -178,6 +179,7 @@ export const methods = {
     params: directorySubscribeParamsSchema,
     result: directorySubscribeResultSchema,
   },
+  "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   /** Lists the folders inside one folder of the server's machine, for the folder browser. */
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   /** Adds a folder as a project. */
@@ -406,6 +408,7 @@ export interface EventSpec {
 export const events = {
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
+  "notifications.sent": { data: notificationsSentSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
