@@ -106,15 +106,23 @@ if (script.queriesHang && (args.includes("-V") || args.includes("-G"))) {
   appendFileSync(join(folder, "ready.jsonl"), `${process.pid}\n`);
   if (script.exit !== undefined) finish(script.exit);
   else if (script.hang) setInterval(() => {}, 1 << 30);
-  else if (command !== undefined) {
-    const env = { ...process.env };
+  else if (command === "sh -s" && script.setup !== "script") {
+    if (script.setup !== "smoke") finish(255);
+    else {
+      process.stdout.write(
+        "WHALESHARK-SETUP\nos=Linux\narch=x86_64\nlibc=glibc 2.36\nsystemd=yes\nlinger=yes\nfetch=curl\ntools=sha256sum tar gzip\nfree=999999\ncurrent=0.0.1\n",
+      );
+      finish(0);
+    }
+  } else if (command !== undefined) {
+    const env: NodeJS.ProcessEnv = command === "sh -s" ? {} : { ...process.env };
     if (script.home) env.HOME = script.home;
     delete env.XDG_DATA_HOME;
     for (const [name, value] of Object.entries(script.env ?? {})) {
       if (value === null) delete env[name];
       else env[name] = value;
     }
-    remote = spawn("sh", ["-c", command], { stdio: "inherit", env });
+    remote = spawn("sh", command === "sh -s" ? ["-s"] : ["-c", command], { stdio: "inherit", env });
     remote.once("exit", (code) => finish(code ?? 255));
   } else finish(255);
 }

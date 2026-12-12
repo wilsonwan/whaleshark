@@ -1,3 +1,4 @@
+import { OpenCodeCompactions } from "./opencode-compaction.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { cutString, fitContent, maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
@@ -80,7 +81,9 @@ export class OpenCodeTurn {
       this.#declined.add(toolKey(source.messageID, source.id));
   }
 
-  constructor(sink: Sink) {
+  readonly compactions: OpenCodeCompactions;
+  constructor(sink: Sink, manual = false) {
+    this.compactions = new OpenCodeCompactions(sink.report, manual);
     this.#sink = sink;
   }
 
@@ -89,10 +92,10 @@ export class OpenCodeTurn {
     this.#ended = true;
     this.#open.clear();
     this.#finished.clear();
-    this.#sink.report({ type: "turn-ended", ...result });
+    this.#sink.report({ type: "turn-ended", ...this.compactions.end(result) });
   }
 
-  event(type: string, data: Fields, buffered = false): void {
+  event(type: string, data: Fields, buffered = false, seq?: unknown, created?: unknown): void {
     if (this.#ended) return;
     try {
       switch (type) {
@@ -104,6 +107,17 @@ export class OpenCodeTurn {
           return this.end({ outcome: "interrupted" });
         case "session.execution.failed":
           return this.end(failure(data.error));
+        case "session.compaction.started":
+          return this.compactions.event("running", data, buffered, seq, created);
+        case "session.compaction.ended":
+          return this.compactions.event("done", data, buffered, seq, created);
+        case "session.compaction.failed":
+          return this.compactions.event("failed", data, buffered, seq, created);
+        case "session.compaction.delta":
+        case "session.usage.updated":
+        case "session.usage.recorded":
+        case "session.inbox.cancelled":
+          return;
         case "session.step.started":
           this.#step = { id: messageID(data.assistantMessageID), model: modelName(data.model) };
           return;
@@ -258,6 +272,7 @@ export class OpenCodeTurn {
   /** Reads the current prompt's messages, oldest first. */
   rebuild(messages: unknown[]): void {
     let remaining = maxParts;
+
     for (const value of messages) {
       if (this.#ended) return;
       try {
@@ -272,6 +287,18 @@ export class OpenCodeTurn {
                 : failure(message.error),
             );
           this.#sink.drop("an invalid OpenCode idle message");
+          continue;
+        }
+        if (message.type === "compaction") {
+          if (
+            message.status === "completed" ||
+            message.status === "running" ||
+            message.status === "failed"
+          )
+            this.compactions.history(
+              message,
+              message.status === "completed" ? "done" : message.status,
+            );
           continue;
         }
         if (message.type !== "assistant") continue;
