@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
+import { isObject } from "./acp-updates.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
 import {
@@ -116,17 +118,50 @@ export type AcpStandInCapability =
   | "conversation"
   | "delete"
   | "image"
-  | "judge";
+  | "judge"
+  | "http";
+
+const acpTitleAnswers = [
+  "normal",
+  "long",
+  "empty",
+  "failure",
+  "hang",
+  "held",
+  "permission",
+  "question",
+  "tool",
+  "exit",
+  "wrong-model",
+  "no-delete",
+  "refuse-delete",
+  "malformed",
+  "drift",
+  "broken",
+  "early-drift",
+  "terminal",
+  "level-change",
+  "wrong-content",
+  "wrong-update",
+  "early-question",
+  "early-permission",
+  "hang-delete",
+  "opening-tool",
+  "tool-update",
+  "cancelled",
+] as const;
 
 export function acpStandIn({
   version = acpStandInVersion,
   signInExit = 0,
   listing,
+  title,
   capabilities = ["resume", "close"],
 }: {
   version?: string;
   signInExit?: number | "hang";
   listing?: string;
+  title?: (typeof acpTitleAnswers)[number];
   capabilities?: readonly AcpStandInCapability[];
 } = {}): AcpProgram {
   return {
@@ -136,7 +171,11 @@ export function acpStandIn({
       acpStandInPath,
       version,
       String(signInExit),
-      [...capabilities, ...(listing ? ["listing-" + listing] : [])].join(",") || "none",
+      [
+        ...capabilities,
+        ...(listing ? ["listing-" + listing] : []),
+        ...(title ? ["title-" + title] : []),
+      ].join(",") || "none",
     ],
   };
 }
@@ -472,7 +511,11 @@ function onlyClaudeCodeChanging(
   );
 }
 
-function withAdapters(adapters: readonly AgentAdapter[], dictation = fakeDictation): ServerSetup {
+function withAdapters(
+  adapters: readonly AgentAdapter[],
+  dictation = fakeDictation,
+  tools = firstTools,
+): ServerSetup {
   return {
     migrations,
     handlers: (parts) =>
@@ -484,7 +527,7 @@ function withAdapters(adapters: readonly AgentAdapter[], dictation = fakeDictati
         adapters,
         environment: serverEnvironmentReader,
         dictation,
-        tools: firstTools(),
+        tools: tools(),
       }),
     hostName: systemHostName,
   };
@@ -656,6 +699,59 @@ export function piStandIn(version = "1.10.0", auth = 0, script = "normal") {
       script,
     ],
   };
+}
+
+export const titleHooks = {
+  ...conversationHooks,
+  authMethod: "silent",
+  titleModel: { model: "two", level: "low" },
+  titleSetup: { args: ["--isolated-title"], settings: { _meta: { isolate: true } } },
+  titleDelete: true,
+} satisfies AcpHooks;
+
+function withAcpTitle(answer: (typeof acpTitleAnswers)[number], hooks: AcpHooks = titleHooks) {
+  return withAdapters([
+    acpAdapter(hooks, {
+      versions: acpVersions,
+      locate: () =>
+        acpStandIn({ title: answer, capabilities: ["resume", "close", "conversation", "delete"] }),
+    }),
+  ]);
+}
+
+export const toolsHooks: AcpHooks = {
+  ...acpTest,
+  modes: { ask: "default", "accept-edits": "accept-edits", auto: "auto", "full-access": "app" },
+  fullAccessBase: "accept-edits",
+  tools: true,
+  relayedServers: true,
+  toolArgs: ["--with-tools"],
+  mcpTool(call) {
+    const origin = isObject(call._meta) && call._meta.injected;
+    if (isObject(origin) && typeof origin.server === "string" && typeof origin.tool === "string")
+      return { server: origin.server, tool: origin.tool };
+  },
+};
+
+function withAcpTools(variant: "resume" | "load" | "no-http" | "no-origin" | "missing") {
+  return withAdapters(
+    [
+      acpAdapter(variant === "no-origin" ? { ...toolsHooks, mcpTool: undefined } : toolsHooks, {
+        versions: acpVersions,
+        locate: () =>
+          variant === "missing"
+            ? undefined
+            : acpStandIn({
+                capabilities:
+                  variant === "no-http"
+                    ? ["resume", "close"]
+                    : [variant === "load" ? "load" : "resume", "close", "http"],
+              }),
+      }),
+    ],
+    fakeDictation,
+    testTools,
+  );
 }
 
 export const testSetups: Record<string, ServerSetup> = {
@@ -1057,4 +1153,15 @@ export const testSetups: Record<string, ServerSetup> = {
       },
     ),
   ]),
+  "acp-tools": withAcpTools("resume"),
+  "acp-tools-load": withAcpTools("load"),
+  "acp-tools-no-http": withAcpTools("no-http"),
+  "acp-tools-no-origin": withAcpTools("no-origin"),
+  "acp-tools-missing": withAcpTools("missing"),
+  ...Object.fromEntries(
+    acpTitleAnswers.map((answer) => ["acp-title-" + answer, withAcpTitle(answer)]),
+  ),
+  "acp-title-no-model": withAcpTitle("normal", { ...titleHooks, titleModel: undefined }),
+  "acp-title-no-setup": withAcpTitle("normal", { ...titleHooks, titleSetup: undefined }),
+  "acp-title-no-removal": withAcpTitle("normal", { ...titleHooks, titleDelete: undefined }),
 };

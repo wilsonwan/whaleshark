@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import type { AdapterEvent } from "./adapter.ts";
+import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { copilot, copilotPolicy } from "./copilot.ts";
@@ -145,6 +145,7 @@ async function openWith(
   spawn: typeof fake.spawn,
   clock: TestClock = new TestClock(),
   reference?: string,
+  tools?: AdapterTools,
 ) {
   fake.spawn = spawn;
   const folder = mkdtempSync(join(tmpdir(), "ws-acp-order-"));
@@ -160,6 +161,7 @@ async function openWith(
   );
   const session = await adapter.open({
     sessionId: "order",
+    tools,
     folder,
     mode: "full-access",
     model: null,
@@ -1364,4 +1366,102 @@ test("the last ten seconds of a listing are reserved for cleanup", async () => {
   clock.advance(1);
   await failed;
   expect(clock.pending).toBe(0);
+});
+
+const liveGrant = () => ({
+  token: "k" + "z".repeat(42),
+  url: "http://127.0.0.1:2345/mcp",
+  preAllowed: ["show_message"],
+  servers: [],
+  release: vi.fn(),
+  confirmServers: vi.fn(),
+});
+
+async function toolPeer(hooks: AcpHooks = { ...acpTest, tools: true }) {
+  const tools = liveGrant();
+  let peer!: AgentProcessOptions;
+  const run = await openWith(
+    hooks,
+    (options) => {
+      peer = options;
+      return {
+        ...answeringProcess(options),
+        write(text: string, written: () => void) {
+          written();
+          const { id, method } = JSON.parse(text) as Message;
+          if (!method) return;
+          setImmediate(() => {
+            if (method === "initialize")
+              options.onOutput(
+                response(id, {
+                  protocolVersion: 1,
+                  agentCapabilities: {
+                    sessionCapabilities: { resume: {} },
+                    mcpCapabilities: { http: true },
+                  },
+                }),
+              );
+            else if (method === "session/new")
+              options.onOutput(response(id, { sessionId: "a1", ...modeState("accept-edits") }));
+            else if (method !== "session/prompt") options.onOutput(response(id, {}));
+          });
+        },
+      };
+    },
+    new TestClock(),
+    undefined,
+    tools,
+  );
+  await run.session.startTurn("first", []);
+  return { ...run, tools, peer };
+}
+
+test.each(["stdout", "exit"])("the grant ends immediately on %s alone", async (reason) => {
+  const { peer, tools, session } = await toolPeer();
+  expect(tools.release).not.toHaveBeenCalled();
+  if (reason === "stdout") peer.onOutputEnd?.();
+  else peer.onExit({ code: 0, signal: null });
+  expect(tools.confirmServers).toHaveBeenLastCalledWith([]);
+  expect(tools.release).toHaveBeenCalledOnce();
+  if (reason === "stdout") peer.onExit({ code: 0, signal: null });
+  await session.close();
+  expect(tools.release).toHaveBeenCalledOnce();
+});
+
+test("agent-enforced full access keeps its own decision path", async () => {
+  const identify = vi.fn(() => ({ server: "whaleshark", tool: "show_message" }));
+  const { peer, events, session } = await toolPeer({
+    ...acpTest,
+    tools: true,
+    mcpTool: identify,
+    modes: { "full-access": "accept-edits" },
+  });
+  peer.onOutput(grant("permission"));
+  await vi.waitFor(() => expect(events.some((e) => e.type === "request")).toBe(true));
+  expect(identify).not.toHaveBeenCalled();
+  peer.onExit({ code: 0, signal: null });
+  await session.close();
+});
+
+test("held letters end in their own message and late text stays out of the next turn", async () => {
+  const { peer, events, session } = await toolPeer();
+  const message = (id: string, text: string) =>
+    chunk(text).replace('"content":', '"messageId":"' + id + '","content":');
+  const end = (id: number) => response(id, { stopReason: "end_turn" });
+  peer.onOutput(message("one", "work") + message("two", "done") + end(2));
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+  peer.onOutput(message("one", "late work"));
+  await session.startTurn("second", []);
+  peer.onOutput(message("one", "next") + end(4));
+  await vi.waitFor(() => expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(2));
+  const text = events.flatMap((e) =>
+    e.type === "item-added" && e.content.kind === "agent"
+      ? [e.content.text]
+      : e.type === "text-appended"
+        ? [e.text]
+        : [],
+  );
+  expect(text.join("")).toBe("workdonenext");
+  peer.onExit({ code: 0, signal: null });
+  await session.close();
 });

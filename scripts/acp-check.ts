@@ -44,6 +44,7 @@ import {
   type RunningServer,
   type Timing,
 } from "./claude-code-check.ts";
+import { checkTools, refined } from "./acp-tools-check.ts";
 import type { AnswerOptions } from "./acp-approvals-check.ts";
 import {
   conversationChecks,
@@ -766,7 +767,19 @@ export async function runTurns(
     () => view.session !== undefined,
   );
   const tools = checkedTurns(client, view, session.id, options);
+  const deadline = Date.now() + 120_000;
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
+  if (conversation) {
+    const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
+    if (title) {
+      const changed = () => refined(view.session?.data.title, prompts.reply);
+      await view.waitFor("a refined session title", deadline - Date.now(), changed).catch(() => {});
+      results.push(judgement("title refinement", Date.now() <= deadline && changed()));
+      results.push(
+        judgement("title model, isolation and deletion outside the session log", "unverified"),
+      );
+    } else results.push(judgement("title refinement", "unsupported"));
+  }
   if (first) results.push(judgement("starting model", reportedModel(view.itemsAfter(0), first)));
   const before = options.person ? 0 : (await readEntries()).length;
   const command =
@@ -793,6 +806,19 @@ export async function runTurns(
       )
     : undefined;
   results.push(...(extra?.results ?? []));
+  if (conversation)
+    results.push(
+      ...(await checkTools(
+        client,
+        view,
+        hooks,
+        session.id,
+        conversation,
+        readEntries,
+        false,
+        options.announce,
+      )),
+    );
   return { results, notes, session: session.id, agent, words: extra?.words ?? [] };
 }
 
@@ -1012,6 +1038,19 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
       }
+      if (!probe && turns.person)
+        results.push(
+          ...(await checkTools(
+            connection.client,
+            view,
+            checked.hooks,
+            session,
+            turns.person,
+            readEntries,
+            true,
+            announce,
+          )),
+        );
       if (probe)
         results.push(
           await checkedTurns(connection.client, view, session, turns).plain(
