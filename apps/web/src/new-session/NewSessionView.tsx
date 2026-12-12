@@ -3,10 +3,9 @@ import { useState } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { commandById, runCommand } from "../commands/registry";
-import { readyFiles, useDraft } from "../composer/drafts";
+import { clearNewSessionAttachments, readyFiles, useDraft } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { clearFailure, useFailure } from "../composer/failures";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
 import { modeItems } from "../permissions/ModePicker";
 import { startingMode, type PermissionMode } from "../permissions/modes";
@@ -93,7 +92,6 @@ export function NewSessionView() {
   const { draft, project: rememberedProject, agent: rememberedAgent, starting } = useMemory();
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, newSessionKey);
-  const failure = useFailure(newSessionKey);
   const projects = state?.projects ?? [];
   const project = startingProject(projects, rememberedProject);
   const agents = list.status === "listed" ? list.agents : [];
@@ -138,7 +136,7 @@ export function NewSessionView() {
 
   const send = () => {
     if (!canStart) return;
-    clearFailure(newSessionKey);
+    inputs.update({ failure: null });
     void startNewSession(source, {
       project,
       agent,
@@ -167,12 +165,12 @@ export function NewSessionView() {
             focusKey={newSessionKey}
             value={draft}
             onChange={(next) => {
+              clearNewSessionAttachments(next ? inputs : undefined);
               remember({ draft: next });
-              clearFailure(newSessionKey);
+              inputs.update({ failure: null });
             }}
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
-            failure={failure}
             readOnly={starting}
             action={<SendButton onClick={send} disabled={!canStart} reason={reason} />}
           />

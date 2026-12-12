@@ -1,12 +1,13 @@
 import type { Attachment, AttachmentKind } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { useConnection, type ConnectionStatus } from "../sessions/data";
+import { newSessionKey } from "../new-session/memory";
+import { useConnection, type ConnectionStatus, type SessionSource } from "../sessions/data";
 import { appFailures, expiredAttachmentText, type Failure } from "../sessions/project-actions";
 
 export type Chip =
   | { state: "uploading"; file: FileInfo; controller: AbortController }
-  | { state: "ready"; file: Attachment }
-  | { state: "failed"; file: FileInfo; message: string };
+  | { state: "ready"; file: Attachment; announcement?: number }
+  | { state: "failed"; file: FileInfo; message: string; announcement?: number };
 
 export interface FileInfo {
   name: string;
@@ -29,19 +30,20 @@ export function readyFiles(chips: readonly Chip[]) {
 
 interface DraftState {
   text: string;
-  editing: boolean;
+  taking: "edit" | "send" | null;
   chips: readonly Chip[];
-  announcement: string;
+  failure: string | null;
 }
 
 export class Draft {
-  #state: DraftState = { text: "", editing: false, chips: [], announcement: "" };
+  #state: DraftState = { text: "", taking: null, chips: [], failure: null };
+  #announcement = 0;
   #listeners = new Set<() => void>();
 
   read = () => this.#state;
 
   get occupied() {
-    return !!this.#state.text || this.#state.chips.length > 0 || this.#state.editing;
+    return !!this.#state.text || this.#state.chips.length > 0 || this.#state.taking !== null;
   }
 
   subscribe = (listener: () => void) => {
@@ -52,7 +54,7 @@ export class Draft {
   };
 
   update(change: Partial<DraftState>) {
-    this.#state = { ...this.#state, announcement: "", ...change };
+    this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
   }
 
@@ -63,9 +65,9 @@ export class Draft {
 
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
     if (!this.#state.chips.includes(chip)) return;
+    const completed = { ...result, announcement: ++this.#announcement };
     this.update({
-      chips: this.#state.chips.map((current) => (current === chip ? result : current)),
-      announcement: result.state === "failed" ? result.message : "Attachment ready",
+      chips: this.#state.chips.map((current) => (current === chip ? completed : current)),
     });
   }
 
@@ -98,6 +100,21 @@ export function draftFor(session: string, machine: string) {
   return draft;
 }
 
+export function sessionDraft(source: SessionSource, session: string) {
+  return draftFor(session, machineOf(source.getConnection()));
+}
+
+export function clearNewSessionAttachments(keep?: Draft) {
+  for (const sessions of drafts.values()) {
+    const draft = sessions.get(newSessionKey);
+    if (!draft || draft === keep) continue;
+    for (const chip of draft.read().chips) {
+      if (chip.state === "uploading") chip.controller.abort();
+    }
+    draft.update({ chips: [], failure: null });
+  }
+}
+
 export function useDraft(session: string) {
   const machine = machineOf(useConnection());
   const draft = draftFor(session, machine);
@@ -125,6 +142,11 @@ export function dropMissingDrafts(machine: string, ids: ReadonlySet<string>) {
 
 export function dropMachineUploads(machine: string) {
   for (const draft of drafts.get(machine)?.values() ?? []) draft.dropUploads();
+}
+
+export function forgetMachineDrafts(machine: string) {
+  dropMachineUploads(machine);
+  drafts.delete(machine);
 }
 
 export function resetDrafts() {

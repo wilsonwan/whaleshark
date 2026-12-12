@@ -1,5 +1,10 @@
-import { clearFailure, showFailure } from "../composer/failures";
-import { draftFor, machineOf, readyFiles, uploaded } from "../composer/drafts";
+import {
+  clearNewSessionAttachments,
+  draftFor,
+  machineOf,
+  readyFiles,
+  uploaded,
+} from "../composer/drafts";
 import { focusComposer } from "../composer/focus";
 import { currentView, getHistory } from "../history/history";
 import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
@@ -75,31 +80,41 @@ export async function startNewSession(
   if (mine !== attempt) return outcome;
   if (outcome.outcome === "not-started") {
     remember({ starting: false });
-    showFailure(newSessionKey, outcome.failure.message);
+    draft.update({ failure: outcome.failure.message });
     return outcome;
   }
   const failure = outcome.outcome === "not-sent" ? outcome.failure : null;
-  if (failure !== null) showFailure(newSessionKey, failure.message);
+  if (failure !== null) draft.update({ failure: failure.message, chips: uploaded(files, failure) });
   const id = outcome.session;
   stopWaiting = whenListed(
     source,
     id,
     (session) => {
       stopWaiting = () => {};
-      draft.update({ text: "", chips: [] });
-      remember({ starting: false, draft: "" });
-      clearFailure(newSessionKey);
       if (failure !== null) {
-        draftFor(id, machine).update({ text: request.text, chips: uploaded(files, failure) });
-        showFailure(id, failure.message);
+        const destination = draftFor(id, machine);
+        if (destination.occupied) {
+          remember({ starting: false });
+          destination.update({
+            failure: failure.message + " Your first message is still in New session.",
+          });
+          return;
+        }
+        destination.update({
+          text: request.text,
+          chips: draft.read().chips,
+          failure: failure.message,
+        });
       }
+      clearNewSessionAttachments();
+      remember({ starting: false, draft: "" });
       if (currentView(getHistory()).kind !== "new") return;
       openSession(source, session);
       focusComposer(id);
     },
     () => {
       abandonStart();
-      showFailure(newSessionKey, goneText);
+      draft.update({ failure: goneText });
     },
   );
   return outcome;

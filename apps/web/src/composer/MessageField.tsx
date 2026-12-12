@@ -18,7 +18,6 @@ import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
 import { addFiles } from "./attachments";
 import type { Draft } from "./drafts";
-import { clearFailure, showFailure } from "./failures";
 import { useSuggestions } from "./Suggestions";
 import { registerComposer } from "./focus";
 
@@ -73,7 +72,6 @@ export function MessageField({
   onAltArrowUp,
   placeholder,
   action,
-  failure,
   readOnly,
   fieldRef,
 }: {
@@ -89,14 +87,13 @@ export function MessageField({
   onAltArrowUp?: () => boolean;
   placeholder: string;
   action: ReactNode;
-  failure: string | null;
   readOnly?: boolean;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, editing, announcement } = draft.read();
+  const { chips, taking, failure } = draft.read();
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const suggestions = useSuggestions(
@@ -108,10 +105,9 @@ export function MessageField({
   );
   const canAttach = capabilities.images || capabilities.files;
   const add = (files: FileList | null) => {
-    if (!files?.length || readOnly || editing) return;
+    if (!files?.length || readOnly || taking !== null) return;
     const error = addFiles(source, draft, files, capabilities);
-    if (error) showFailure(focusKey, error);
-    else clearFailure(focusKey);
+    draft.update({ failure: error || null });
     field.current?.focus();
   };
   const ref = useCallback(
@@ -177,7 +173,7 @@ export function MessageField({
           disabled={readOnly}
           remove={(chip) => {
             draft.remove(chip);
-            clearFailure(focusKey);
+            draft.update({ failure: null });
             field.current?.focus();
           }}
         />
@@ -199,7 +195,7 @@ export function MessageField({
               <IconButton
                 label="Attach files or images"
                 icon={<Paperclip />}
-                disabled={readOnly || editing}
+                disabled={readOnly || taking !== null}
                 onClick={() => chooser.current?.click()}
               />
             </>
@@ -224,8 +220,16 @@ export function MessageField({
           {action}
         </div>
       </div>
-      <div aria-live="polite" className="sr-only">
-        <Revealed text={announcement} />
+      <div aria-live="polite" aria-relevant="additions" className="sr-only">
+        {chips.map(
+          (chip) =>
+            chip.state !== "uploading" &&
+            chip.announcement !== undefined && (
+              <span key={chip.announcement}>
+                <Revealed text={chip.state === "failed" ? chip.message : "Attachment ready"} />
+              </span>
+            ),
+        )}
       </div>
       <div aria-live="polite">
         {failure ? (

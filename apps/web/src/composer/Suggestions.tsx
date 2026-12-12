@@ -206,9 +206,11 @@ export function useSuggestions(
     if (!word) return;
     const insert =
       typeof row === "string" ? `@${/\s/u.test(row) ? `"${row}"` : row} ` : `/${row.name} `;
-    afterPick.current = word.start + insert.length;
+    const next = value.slice(0, word.start) + insert + value.slice(word.end);
     close();
-    change(value.slice(0, word.start) + insert + value.slice(word.end));
+    if (field.current && next.length > field.current.maxLength) return;
+    afterPick.current = word.start + insert.length;
+    change(next);
     field.current?.focus();
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -239,7 +241,12 @@ export function useSuggestions(
       }),
       onBlur: close,
       onSelect: () => {
-        if (word && field.current && field.current.selectionStart !== caret) move(field.current);
+        if (
+          word &&
+          field.current &&
+          (field.current.selectionStart !== caret || field.current.selectionEnd !== caret)
+        )
+          move(field.current);
       },
       onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
         move(event.currentTarget);

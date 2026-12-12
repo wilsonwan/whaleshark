@@ -61,7 +61,11 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
             <IconButton
               label="Send now"
               icon={<Send />}
-              disabled={busy}
+              tooltip={
+                actions.occupied ? "Empty the field first to send this message now" : undefined
+              }
+              focusableWhenDisabled
+              disabled={actions.occupied || busy}
               onClick={() => actions.onSendNow(entry)}
             />
           )}

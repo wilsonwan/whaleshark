@@ -9,7 +9,6 @@ import type { Session } from "../sessions/model";
 import { IconButton } from "../ui/IconButton";
 import { machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
-import { clearFailure, showFailure, useFailure } from "./failures";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { QueueList } from "./QueueList";
@@ -28,15 +27,14 @@ const sendLabels: Record<Delivery, SendLabel> = { start: "Send", steer: "Steer",
 */
 export function Composer({ session, onSent }: { session: Session; onSent: () => void }) {
   const source = useSource();
-  const { draft, machine, text, chips } = useDraft(session.id);
-  const reason = blockedBy(chips);
+  const { draft, machine, text, chips, taking } = useDraft(session.id);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const caretAtEnd = useRef(false);
   const id = session.id;
   const running = agentRunning(session);
   const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
-  const failure = useFailure(id);
+  const reason = blockedBy(chips, capabilities);
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -68,11 +66,15 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   }, [text]);
 
   const type = (next: string) => {
-    draft.update({ text: next });
-    clearFailure(id);
+    draft.update({ text: next, failure: null });
   };
 
-  const deliver = (text: string, delivery: Delivery, files: readonly Attachment[]) => {
+  const deliver = (
+    text: string,
+    delivery: Delivery,
+    files: readonly Attachment[],
+    fromQueue = false,
+  ) => {
     onSent();
     const sent = files.length
       ? source.send(
@@ -83,19 +85,21 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         )
       : source.send(id, text, delivery);
     void sent.then((outcome) => {
+      if (fromQueue) draft.update({ taking: null });
       if (outcome.ok) return;
-      if (!draft.occupied) draft.update({ text, chips: uploaded(files, outcome.failure) });
-      if (machineOf(source.getConnection()) === machine) showFailure(id, outcome.failure.message);
+      draft.update({
+        ...(!draft.occupied && { text, chips: uploaded(files, outcome.failure) }),
+        failure: outcome.failure.message,
+      });
     });
   };
 
   const send = (delivery: Delivery) => {
     const { text, chips } = draft.read();
     const current = messageText(text);
-    if ((!current && !chips.length) || blockedBy(chips)) return;
+    if ((!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
-    draft.update({ text: "", chips: [] });
-    clearFailure(id);
+    draft.update({ text: "", chips: [], failure: null });
     field.current?.focus();
     deliver(current, delivery, files);
   };
@@ -107,14 +111,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
 
   const take = (entry: QueueEntry, action: "remove" | "edit" | "send") => {
     if (inFlight.current.has(entry.id)) return;
-    if (action === "edit") {
+    if (action !== "remove") {
       if (draft.occupied) return;
-      draft.update({ editing: true });
+      draft.update({ taking: action });
     }
     inFlight.current.add(entry.id);
     unqueuing.current.add(entry.id);
     showPending();
-    clearFailure(id);
+    draft.update({ failure: null });
     void source.unqueue(id, entry.id).then((outcome) => {
       unqueuing.current.delete(entry.id);
       const stillListed = listed.current.some((candidate) => candidate.id === entry.id);
@@ -122,16 +126,20 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         inFlight.current.delete(entry.id);
         showPending();
       }
-      if (action === "edit") {
-        if (outcome.ok) {
-          caretAtEnd.current = true;
-          const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
-          draft.update({ text, chips: uploaded(entry.attachments), editing: false });
-        } else draft.update({ editing: false });
+      const here = machineOf(source.getConnection()) === machine;
+      if (!outcome.ok) {
+        draft.update({
+          ...(action !== "remove" && { taking: null }),
+          failure: outcome.failure.message,
+        });
+      } else if (action === "send" && here) {
+        deliver(entry.text, "start", entry.attachments ?? [], true);
+      } else if (action !== "remove") {
+        caretAtEnd.current = true;
+        const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
+        draft.update({ text, chips: uploaded(entry.attachments), taking: null });
       }
-      if (machineOf(source.getConnection()) !== machine) return;
-      if (!outcome.ok) showFailure(id, outcome.failure.message);
-      else if (action === "send") deliver(entry.text, "start", entry.attachments ?? []);
+      if (!here) return;
       field.current?.focus();
     });
   };
@@ -175,7 +183,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onSend={(queue) => send(queue ? "queue" : enterDelivery)}
         onAltArrowUp={editNewest}
         placeholder="Send a message"
-        failure={failure}
+        readOnly={taking === "send"}
         action={
           <>
             {message || chips.length ? (

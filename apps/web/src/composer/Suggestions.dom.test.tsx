@@ -188,3 +188,30 @@ test("a closed search cannot reopen in another session or launch a waiting query
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(find).toHaveBeenCalledTimes(1);
 });
+
+test("extending a selection beyond the command closes its list even when the start stays put", async () => {
+  const { source } = start();
+  vi.spyOn(source, "listCommands").mockResolvedValue(commands("echo"));
+  await openSession();
+  type("/echo rest", 5);
+  await screen.findByRole("option");
+  field().setSelectionRange(5, 10);
+  fireEvent.select(field());
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test.each([0, 1])(
+  "a mention fits the field exactly or leaves the original text intact (%i extra units)",
+  async (extra) => {
+    const { source } = start();
+    vi.spyOn(source, "findFiles").mockResolvedValue(files("file.txt"));
+    await openSession();
+    const suffix = " " + "x".repeat(field().maxLength - "@file.txt  ".length + extra);
+    type("@" + suffix, 1);
+    await screen.findByRole("option");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(field().value.length).toBeLessThanOrEqual(field().maxLength);
+    expect(field().value).toBe((extra ? "@" : "@file.txt ") + suffix);
+    expect(source.send).not.toHaveBeenCalled();
+  },
+);
