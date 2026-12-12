@@ -18,7 +18,7 @@ const message = {
   kind: "user",
   id: "message",
   time: T0,
-  text: "Read this **literally** <b>here</b>",
+  text: "Read this **literally** <b>here</b> A\u202eB\u200bC",
   from,
 } as const;
 
@@ -176,6 +176,11 @@ test("a sender is distinct from the launcher, with attachments, ordinary and aut
   const article = await screen.findByRole("article", { name: "Message from Session b" });
   expect(article.textContent).toContain("From Session b");
   expect(article.textContent).toContain(message.text);
+  expect(
+    Array.from(article.querySelectorAll("[data-hidden-character]"), (mark) =>
+      mark.getAttribute("data-hidden-character"),
+    ),
+  ).toEqual(["U+202E", "U+200B"]);
   expect(article.querySelector("strong, b")).toBeNull();
   expect(article.textContent).toContain("notes.txt");
   expect(screen.getAllByRole("article", { name: "You" }).map((node) => node.textContent)).toEqual([
