@@ -19,7 +19,7 @@ import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
-import { acpTest } from "./test-acp-hooks.ts";
+import { acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
   acpOldStandInVersion,
@@ -1346,6 +1346,72 @@ describe("GitHub Copilot CLI", () => {
     expect(selected).toHaveLength(1);
     expect(selected[0]).toContain('"interactive"');
     expect(selected[0]).not.toMatch(/plan|autopilot/);
+  });
+
+  test.each(["ask", "auto", "full-access"] as const)(
+    "the simulated %s policy is selected on new, resume and load",
+    async (mode) => {
+      let reference: string | undefined;
+      for (const route of ["new", "resume", "load"] as const) {
+        const run = await openWith(simulatedCopilot, {
+          program: program([route === "load" ? "load" : "resume", "judge", "close"]),
+          reference,
+          startScript: "plan",
+        });
+        expect(await run.session.setMode(mode)).toEqual({ outcome: "switched" });
+        await run.session.startTurn("mode", []);
+        await turnEnd(run);
+        const expected = mode === "auto" ? "assisted" : "interactive";
+        expect(agentTexts(run)).toEqual([expected]);
+        expect(sent(run, "session/" + route)).toHaveLength(1);
+        expect(sent(run, "session/set_config_option")).toEqual([
+          expect.stringContaining('"value":"' + expected + '"'),
+        ]);
+        expect(sent(run, "session/set_mode")).toEqual([]);
+        reference ??= run.events.find((e) => e.type === "reference")!.reference;
+        await run.session.close();
+      }
+    },
+  );
+
+  test("a Copilot form tied to a tool is for a person only", async () => {
+    const run = await openWith(copilot, { program: program() });
+    await run.session.startTurn("copilot-question", []);
+    await vi.waitFor(
+      () =>
+        expect(run.events.find((e) => e.type === "request")).toMatchObject({
+          personOnly: true,
+          details: { kind: "question", questions: [{ written: false }, { written: true }] },
+        }),
+      wait,
+    );
+    run.session.interrupt();
+    await turnEnd(run);
+  });
+
+  test("Copilot cannot extend the opening deadline by asking for folder trust", async () => {
+    const run = await openWith(copilot, { program: program(), startScript: "trust-ask" });
+    const failed = failure(run, "copilot-ask");
+    await vi.waitFor(
+      () =>
+        expect(run.events.find((e) => e.type === "request")).toMatchObject({
+          details: { title: "Trust this folder?" },
+        }),
+      wait,
+    );
+    run.clock.advance(30_000);
+    expect(await failed).toBe(acpTexts.didNotAnswer(copilot.name));
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(sent(run, "session/prompt")).toEqual([]);
+    expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+  });
+
+  test("Copilot closes if it refuses restoration from autopilot", async () => {
+    const run = await openWith(copilot, { program: program(), startScript: "mode-refused" });
+    await run.session.startTurn("mode-self autopilot", []);
+    expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(run.raw.join("")).not.toContain('"outcome":"selected"');
   });
 
   test("an untrusted resume is refused before running even the version check", async () => {

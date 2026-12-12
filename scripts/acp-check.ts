@@ -794,7 +794,7 @@ export async function runResumeTurn(
  */
 export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   const out = options.out ?? ((line) => console.log(line));
-  if (options.approvals && (!process.stdin.isTTY || !process.stderr.isTTY)) {
+  if (options.approvals && !options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
     out("Run the approvals check in an interactive terminal to answer the requests.");
     return 1;
   }
@@ -887,6 +887,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         project,
         trustProject,
         readEntries,
+        answer: options.answer,
         announce,
         launched: (session) =>
           log
