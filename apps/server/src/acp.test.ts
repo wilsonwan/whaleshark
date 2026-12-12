@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -11,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { AgentAdapter, AdapterEvent, AdapterSession } from "./adapter.ts";
+import type { AgentAdapter, AdapterEvent, AdapterSession, AdapterTools } from "./adapter.ts";
 import { acpAdapter, clientCapabilities, locateProgram, type AcpProgram } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { closingText } from "./acp-stand-in-scripts.ts";
@@ -26,6 +27,7 @@ import {
   acpStandIn,
   acpStandInVersion,
   acpVersions,
+  toolsHooks,
   type AcpStandInCapability,
 } from "./test-setups.ts";
 
@@ -313,6 +315,7 @@ interface Opened {
 }
 
 interface OpenOptions {
+  tools?: AdapterTools;
   reference?: string;
   trusted?: boolean;
   program?: AcpProgram | undefined;
@@ -352,6 +355,7 @@ async function openWith(
     model: null,
     thinkingLevel: null,
     trusted: options.trusted ?? true,
+    tools: options.tools,
     reference: options.reference,
     report: (event) => events.push(event),
     drop: (reason) => drops.push(reason),
@@ -1557,4 +1561,228 @@ test("a saturated link leaves unsent work untaken and bounds unresolved receipts
   expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
   expect(run.events.filter((event) => event.type === "message-taken")).toHaveLength(0);
   await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+});
+
+describe("the ACP tools handover", () => {
+  const url = "http://127.0.0.1:4567/mcp";
+  const offer = (name: string, id = name) => ({ name, url: url + "/s/" + id });
+  function grant(servers: AdapterTools["servers"] = []) {
+    return {
+      url,
+      token: randomBytes(32).toString("base64url"),
+      servers,
+      preAllowed: ["show_message"],
+      release: vi.fn(),
+      confirmServers: vi.fn(),
+    };
+  }
+  const program = acpStandIn({ capabilities: ["http", "resume", "close"] });
+
+  async function inspect(
+    run: Opened,
+    method: string,
+    tools?: AdapterTools,
+    selected: AdapterTools["servers"] = [],
+  ) {
+    const since = run.events.length;
+    await run.session.startTurn("mcp-servers", []);
+    expect(await turnEnd(run, since)).toMatchObject({ outcome: "done" });
+    const servers = tools
+      ? [{ name: "whaleshark", url }, ...selected].map(({ name, url }) => ({
+          name,
+          url,
+          type: "http",
+          headers: [{ name: "Authorization", value: "Bearer " + tools.token }],
+        }))
+      : [];
+    const digest = createHash("sha256").update(JSON.stringify(servers)).digest("hex");
+    expect(JSON.parse(agentTexts(run).at(-1)!)).toEqual({
+      method,
+      names: servers.map((server) => server.name),
+      count: servers.length,
+      digest,
+      toolArgs: !!tools,
+    });
+    expect(sent(run, method)).toHaveLength(1);
+    if (tools) {
+      expect(JSON.stringify([run.events, run.raw, run.logs, run.drops]).includes(tools.token)).toBe(
+        false,
+      );
+      expect(sent(run, method)[0]!.match(/"value":"\[token\]"/gu)).toHaveLength(servers.length);
+    }
+  }
+
+  test("a reply ending with a possible token prefix keeps its ordinary final letters", async () => {
+    const tools = grant();
+    tools.token = "k" + tools.token.slice(1);
+    const run = await openWith(toolsHooks, { program, tools });
+    await run.session.startTurn("check", []);
+    await turnEnd(run);
+    const reply = run.events.flatMap((e) =>
+      e.type === "item-added" && e.content.kind === "agent"
+        ? [e.content.text]
+        : e.type === "text-appended"
+          ? [e.text]
+          : [],
+    );
+    expect(reply.join("")).toBe("ok");
+  });
+
+  test("a grant cannot enable an undeclared handover", async () => {
+    const tools = grant();
+    const run = await openWith({ ...acpTest, toolArgs: ["--with-tools"] }, { program, tools });
+    expect(run.adapter).not.toHaveProperty("tools");
+    expect(run.adapter.capabilities.relayedServers).toBe(false);
+    await inspect(run, "session/new");
+    expect(tools.confirmServers.mock.calls).toEqual([[[]]]);
+    expect(tools.release).toHaveBeenCalledOnce();
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+  });
+
+  test("no grant adds no flags or servers", async () => {
+    await inspect(await openWith(toolsHooks, { program }), "session/new");
+  });
+
+  test("new, resume and load use only their own grant for all turns", async () => {
+    let reference: string | undefined;
+    for (const method of ["new", "resume", "load"]) {
+      const servers = Array.from({ length: 50 }, (_, i) =>
+        offer("x".repeat(30) + String(i).padStart(2, "0")),
+      );
+      const tools = grant(servers);
+      const run = await openWith(toolsHooks, {
+        tools,
+        reference,
+        program:
+          method === "load" ? acpStandIn({ capabilities: ["http", "load", "close"] }) : program,
+      });
+      await inspect(run, "session/" + method, tools, servers);
+      reference ??= run.events.find((e) => e.type === "reference")?.reference;
+      expect(reference).toBeDefined();
+      await inspect(run, "session/" + method, tools, servers);
+      expect(tools.confirmServers.mock.calls).toEqual([[servers.map((server) => server.name)]]);
+      expect(tools.release).not.toHaveBeenCalled();
+      await run.session.close();
+      expect(tools.confirmServers).toHaveBeenLastCalledWith([]);
+      expect(tools.release).toHaveBeenCalledOnce();
+    }
+  });
+
+  test("only safe distinct relay names are confirmed, before the session request", async () => {
+    const limit = offer("limit", "x".repeat(2048 - url.length - 3));
+    const selected = [offer("first"), limit];
+    const tools = grant([
+      ...selected,
+      offer("a_b"),
+      offer("a-b"),
+      offer("a_b", "different"),
+      offer("conflict"),
+      offer("x".repeat(33)),
+      offer("1invalid"),
+      offer("path", "../other"),
+      { ...limit, name: "long", url: limit.url + "a" },
+      { name: "foreign", url: "http://127.0.0.1:4568/mcp/s/name" },
+    ]);
+    const run = await openWith(
+      { ...toolsHooks, serverAvailable: (name) => name !== "conflict" },
+      { program, tools, startScript: "held-open" },
+    );
+    const started = inspect(run, "session/new", tools, selected);
+    await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+    expect(tools.confirmServers).toHaveBeenCalledWith(["first", "limit"]);
+    writeFileSync(join(run.folder, "release"), "");
+    await started;
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+    expect(run.logs.filter((line) => line.includes("Some MCP servers"))).toHaveLength(1);
+  });
+
+  test.each(["too many", "not supported"])(
+    "%s relay offers keep only Whaleshark",
+    async (reason) => {
+      const tools = grant(
+        Array.from({ length: reason === "too many" ? 51 : 1 }, (_, i) => offer("r" + i)),
+      );
+      const run = await openWith(
+        { ...toolsHooks, relayedServers: reason === "too many" },
+        { tools, program },
+      );
+      await inspect(run, "session/new", tools);
+      expect(tools.confirmServers.mock.calls).toEqual([[[]]]);
+      expect(tools.release).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    "no HTTP",
+    "own conflict",
+    "normalised clash",
+    "non-loopback",
+    "bad port",
+    "bad token",
+  ])("%s withdraws everything and reports once", async (reason) => {
+    const tools = grant([offer(reason === "normalised clash" ? "whale_shark" : "good")]);
+    if (reason === "non-loopback") tools.url = "http://example.invalid:1234/mcp";
+    if (reason === "bad port") tools.url = "http://127.0.0.1:65536/mcp";
+    if (reason === "bad token") tools.token += "x";
+    const run = await openWith(
+      { ...toolsHooks, serverAvailable: () => reason !== "own conflict" },
+      { tools, program: reason === "no HTTP" ? acpStandIn() : program },
+    );
+    await run.session.startTurn("mcp-servers", []);
+    await turnEnd(run);
+    expect(JSON.parse(agentTexts(run)[0]!)).toMatchObject({ count: 0, toolArgs: true });
+    expect(tools.confirmServers.mock.calls).toEqual([[[]]]);
+    expect(tools.release).toHaveBeenCalledOnce();
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+    expect(run.logs.filter((line) => line.includes("could not take"))).toHaveLength(1);
+    expect(run.adapter.tools).toBe("http");
+    expect(run.adapter.capabilities.relayedServers).toBe(true);
+  });
+
+  test.each(["startup", "auth", "end-handover", "silent", "stop", "close"])(
+    "%s revokes a pending handover without a late prompt",
+    async (reason) => {
+      const tools = grant([offer("one")]);
+      const controlled = ["stop", "close"].includes(reason);
+      const run = await openWith(toolsHooks, {
+        tools,
+        program,
+        startScript: controlled ? "held-open" : reason,
+      });
+      const started = failure(run, "mcp-servers");
+      if (controlled || reason === "silent") {
+        await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+        if (reason === "silent") {
+          run.clock.advance(29999);
+          expect(tools.release).not.toHaveBeenCalled();
+          run.clock.advance(1);
+        } else {
+          if (reason === "stop") run.session.interrupt();
+          else void run.session.close();
+          expect(tools.release).toHaveBeenCalledOnce();
+          writeFileSync(join(run.folder, "release"), "");
+        }
+      }
+      if (controlled) expect(await started).toBeUndefined();
+      else {
+        expect(await started).toBeTruthy();
+        expect(itemsOf(run, "notice")).toHaveLength(1);
+      }
+      await run.session.close();
+      expect(tools.release).toHaveBeenCalledOnce();
+      expect(tools.confirmServers).toHaveBeenLastCalledWith([]);
+      expect(sent(run, "session/prompt")).toHaveLength(0);
+      expect(sent(run, "session/new")).toHaveLength(reason === "startup" ? 0 : 1);
+    },
+  );
+
+  test("invalid declarations are refused and relays require HTTP delivery", () => {
+    const adapter = (extra: Partial<AcpHooks>) =>
+      acpAdapter({ ...acpTest, ...extra }, { versions: acpVersions });
+    expect(adapter({ relayedServers: true }).capabilities.relayedServers).toBe(false);
+    for (const key of ["tools", "relayedServers", "mcpTool", "serverAvailable", "toolArgs"])
+      expect(() => adapter({ [key]: 1 })).toThrow();
+    expect(() => adapter({ toolArgs: ["é".repeat(2046)] })).not.toThrow();
+    expect(() => adapter({ toolArgs: ["é".repeat(2046) + "a"] })).toThrow();
+  });
 });

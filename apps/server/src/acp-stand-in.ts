@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import {
+  appendFileSync,
   watch,
   unlinkSync,
   statSync,
@@ -11,10 +12,12 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { LineSplitter } from "./agent-process.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   askRequestId,
+  inspectServers,
+  playTitle,
   authErrorText,
   deafScripts,
   modeRefusedText,
@@ -55,16 +58,20 @@ const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
 const conversation = capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
 const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
-if (hookArgs[0] === "forget") {
+if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
   const id = hookArgs[1] ?? "";
-  if (!safeId(id) || turnsOf(id) !== 0) process.exit(1);
+  if (!safeId(id) || (hookArgs[0] === "forget" && turnsOf(id) !== 0)) process.exit(1);
   unlinkSync(join(sessionsFolder, id));
   process.exit(0);
 }
 const startFile = join(process.cwd(), "stand-in-script");
 const releaseFile = join(process.cwd(), "release");
 const named = existsSync(startFile) ? readFileSync(startFile, "utf8").trim().split(/\s+/u)[0] : "";
-const startScript = listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
+const title = hookArgs.includes("--isolated-title")
+  ? ([...capabilities].find((value) => value.startsWith("title-"))?.slice(6) ?? "normal")
+  : undefined;
+const startScript =
+  title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
 let selected = "one";
 let level = "low";
 let authenticated = false;
@@ -81,7 +88,7 @@ function modelState() {
       type: "select",
       category: "model",
       name: "Model",
-      currentValue: listing === "wrong-model" ? "one" : selected,
+      currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
         startScript === "flat"
           ? choices
@@ -106,10 +113,10 @@ function modelState() {
   ];
 }
 
-function signalFile(file: string, signal: AbortSignal) {
+function signalFile(file: string, signal: AbortSignal, folder = process.cwd()) {
   return new Promise<void>((resolve, reject) => {
-    const path = join(process.cwd(), file);
-    const watcher = watch(process.cwd(), check);
+    const path = join(folder, file);
+    const watcher = watch(folder, check);
     function check() {
       if (!signal.aborted && !existsSync(path)) return;
       watcher.close();
@@ -252,6 +259,28 @@ let modeSet = copilot
 let interactive = !copilot;
 let initializeParams: unknown;
 let projectConfig: unknown;
+let handover: ReturnType<typeof inspectServers>;
+let settings: unknown;
+
+function reportTitle(event: string, extra: Record<string, unknown> = {}) {
+  if (!title) return;
+  const report = {
+    event,
+    pid: process.pid,
+    folder: process.cwd(),
+    mode: modeSet ?? null,
+    authenticated,
+    args: hookArgs,
+    model: selected,
+    level: selected === "four" ? null : level,
+    settings,
+    mcpServers: handover?.report.names ?? [],
+    deleted: event === "delete",
+    ...extra,
+  };
+  appendFileSync(join(homedir(), "title-calls"), JSON.stringify(report) + "\n");
+}
+
 let counter = 0;
 const requests = new Map<
   unknown,
@@ -296,6 +325,8 @@ async function play(
   let calls = 0;
   const player: StandInPlayer = {
     sessionId,
+    handover,
+    signal: cancel.signal,
     prompt: message,
     blocks,
     model: () => selected + " " + (selected === "four" ? "none" : level),
@@ -347,7 +378,18 @@ async function play(
   };
   let outcome: StandInOutcome;
   try {
-    outcome = (await standInScripts[name]?.(player)) ?? { stopReason: "end_turn" };
+    if (title) {
+      reportTitle("prompt", { prompt: message });
+      if (title === "level-change") level = "high";
+      if (title === "normal" || title === "level-change")
+        await player.update({
+          sessionUpdate: "config_option_update",
+          configOptions: modeState().configOptions,
+        });
+      outcome = await playTitle(title, player, reportTitle, () =>
+        signalFile("release-title", cancel.signal, homedir()),
+      );
+    } else outcome = (await standInScripts[name]?.(player)) ?? { stopReason: "end_turn" };
   } catch (error) {
     if (!(error instanceof Cancelled)) throw error;
     outcome = { stopReason: "cancelled" };
@@ -440,9 +482,20 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
     projectConfig = (params?._meta as Params)?.projectConfig;
+    handover = inspectServers(method, params?.mcpServers, process.argv, process.env);
+    if (!handover) return fail(id, -32602, "Invalid servers");
+    if (title) {
+      const { cwd, mcpServers: _, ...rest } = params ?? {};
+      if (cwd !== process.cwd()) return fail(id, -32602, "Invalid folder");
+      settings = rest;
+      reportTitle("new");
+    }
   }
   if (method === "initialize") {
     initializeParams = params;
+    reportTitle("initialize");
+    if (title === "early-question")
+      reportTitle("question", { answer: await ask("elicitation/create", { requestId: id }) });
     const client = params?.clientCapabilities as Params;
     const meta = client?._meta as Params;
     interactive = !copilot || (meta?.["github.com/copilot"] as Params)?.interactive === true;
@@ -459,7 +512,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           audio: false,
           embeddedContext: false,
         },
-        mcpCapabilities: { http: false, sse: false },
+        mcpCapabilities: { http: capabilities.has("http"), sse: false },
         sessionCapabilities: {
           ...(listing === "retained" || listing === "private" || listing === "cursor"
             ? { list: {} }
@@ -479,7 +532,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     });
   } else if (method === "session/delete") {
     const sessionId = knownSession(params);
-    if (startScript === "hang-delete") {
+    if (startScript === "hang-delete" || listing === "hang-delete") {
       writeFileSync(join(sessionsFolder, "deleting"), "");
       return;
     }
@@ -491,6 +544,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     )
       return sessionNotFound(id);
     unlinkSync(join(sessionsFolder, sessionId));
+    reportTitle("delete");
     if (listing === "question-on-delete") {
       const reply = (await ask("elicitation/create", { sessionId })) as Params;
       if (reply?.action !== "cancel") writeFileSync(join(sessionsFolder, "answered"), "");
@@ -500,6 +554,10 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     authenticated = params?.methodId === "silent";
     await respond(id, {});
   } else if (method === "session/new") {
+    if (startScript === "end-handover") {
+      process.stdout.end();
+      return;
+    }
     if (startScript === "silent") return;
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
@@ -514,11 +572,35 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       return fail(id, -32000, authErrorText);
     if (listing === "unsafe") return respond(id, { sessionId: "--all", ...modeState() });
     const sessionId = createSession();
-    if (startScript === "trust-ask" || check) {
-      await ask("session/request_permission", {
+    if (startScript === "trust-ask" || check || title === "early-permission") {
+      const answer = await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
         _meta: { requestId: id },
       });
+      reportTitle("permission", { answer });
+    }
+    if (title === "opening-tool")
+      await notify(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId: "early",
+        title: "Unexpected tool",
+      });
+    if (title === "early-drift") {
+      const result = { sessionId, ...modeState() };
+      selected = "three";
+      const update = {
+        sessionUpdate: "config_option_update",
+        configOptions: modeState().configOptions,
+      };
+      return writeLine(
+        JSON.stringify({ jsonrpc: "2.0", id, result }) +
+          "\n" +
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId, update },
+          }),
+      );
     }
     await respond(id, { sessionId, ...modeState() });
     if (conversation && startScript !== "no-commands")
@@ -613,8 +695,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   }
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
-input.on("line", (line) => {
+function receive(line: string) {
   let message: {
     id?: unknown;
     method?: unknown;
@@ -630,6 +711,7 @@ input.on("line", (line) => {
   if (typeof message.method === "string") {
     if (message.id !== undefined) void handle(message.id, message.method, message.params);
     else if (message.method === "session/cancel" && running !== undefined && !running.deaf) {
+      reportTitle("cancel");
       running.cancel.abort();
     }
   } else if (message.id !== undefined) {
@@ -638,5 +720,12 @@ input.on("line", (line) => {
     if (message.error === undefined) open?.resolve(message.result);
     else open?.reject(message.error);
   }
-});
-input.on("close", () => process.exit(0));
+}
+const input = new LineSplitter(
+  16 * 1024 * 1024,
+  receive,
+  () => process.exit(1),
+  (part) => Buffer.byteLength(part),
+);
+process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
+process.stdin.on("end", () => process.exit(0));

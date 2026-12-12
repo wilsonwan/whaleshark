@@ -1,5 +1,7 @@
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
 import { runAndroidChecks } from "./android-ci.ts";
@@ -7,10 +9,22 @@ import { runAndroidChecks } from "./android-ci.ts";
 test("only the Android check caches the wrapper distribution and dependency downloads", () => {
   const ci = readFileSync(".github/workflows/check.yml", "utf8");
   const job = ci.split("\n  android:\n")[1].split("\n  gate:")[0];
-  expect(job).toMatch(
-    /check-gradle-wrapper\.ts[\s\S]*actions\/cache@[a-f0-9]{40}[\s\S]*android-ci\.ts/,
+  const [before, rest] = job.split("actions/cache/restore@");
+  const [checks, after] = rest.split("actions/cache/save@");
+  expect(before).toContain("check-gradle-wrapper.ts");
+  expect(checks).toMatch(/^[a-f0-9]{40} /);
+  expect(checks).toMatch(
+    /android-ci\.ts snapshot[\s\S]*android-ci\.ts\n[\s\S]*android-ci\.ts downloads\n +if: always\(\) && steps.snapshot.outcome == 'success'/,
   );
-  const paths = job.split("path: |")[1].split("key:")[0].trim().split(/\s+/);
+  const save = after.split("\n      - ")[0];
+  expect(save.slice(0, 40)).toBe(checks.slice(0, 40));
+  expect(save).toContain("if: always() && steps.downloads.outputs.changed == 'true'");
+  expect(save).toContain("continue-on-error: true");
+  expect(save).toContain("path: *android-downloads");
+  expect(save).toContain(
+    "key: ${{ steps.gradle.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}",
+  );
+  const paths = checks.split("path: &android-downloads |")[1].split("key:")[0].trim().split(/\s+/);
   expect(paths).toEqual([
     "~/.gradle/wrapper/dists",
     "!~/.gradle/wrapper/dists/**/*.lck",
@@ -19,6 +33,47 @@ test("only the Android check caches the wrapper distribution and dependency down
   ]);
   const release = readFileSync(".github/workflows/android-release.yml", "utf8");
   expect(release).not.toMatch(/actions\/cache|android-ci\.ts/);
+});
+
+test("save only new distributions and artifacts, even when a restored artifact disappears", ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "android-cache-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const output = join(home, "output");
+  function step(command: string) {
+    writeFileSync(output, "");
+    execFileSync(process.execPath, [resolve("scripts/android-ci.ts"), command], {
+      cwd: home,
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        RUNNER_TEMP: home,
+        GITHUB_OUTPUT: output,
+      },
+    });
+    return readFileSync(output, "utf8").trim();
+  }
+  function add(path: string) {
+    const file = join(home, ".gradle", path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "download");
+    return file;
+  }
+  step("snapshot");
+  add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.lck");
+  add("caches/modules-2/metadata-1/index.bin");
+  expect(step("downloads")).toBe("changed=false");
+  add("wrapper/dists/gradle-bin/hash/gradle-bin.zip.ok");
+  expect(step("downloads")).toBe("changed=true");
+  const restored = add("caches/modules-2/files-2.1/group/name/1/hash/name.pom");
+  step("snapshot");
+  expect(step("downloads")).toBe("changed=false");
+  rmSync(restored);
+  expect(step("downloads")).toBe("changed=false");
+  add("caches/modules-2/files-2.1/group/name/1/hash/name.jar");
+  expect(step("downloads")).toBe("changed=true");
 });
 
 function standIn(stderr: string, status: number) {
@@ -44,7 +99,12 @@ function build(...failures: string[]) {
       done();
     },
   });
-  return { run, pause, log: () => log, start: () => runAndroidChecks(run, pause, output) };
+  return {
+    run,
+    pause,
+    log: () => log,
+    start: (random = () => 0.5) => runAndroidChecks(run, pause, output, random),
+  };
 }
 
 const rateLimit = `Execution failed for task ':app:generateDebugUnitTestLintModel'.
@@ -62,7 +122,7 @@ test("the Android checks retry a rate-limited download and report both attempts"
     ["check", "assembleDebug", "assembleRelease", "--no-build-cache", "--info"],
     expect.objectContaining({ cwd: "apps/android" }),
   );
-  expect(pause).toHaveBeenCalledExactlyOnceWith(10_000);
+  expect(pause).toHaveBeenCalledExactlyOnceWith(30_000);
   expect(log()).toContain("attempt 2");
   expect(log()).toContain(rateLimit);
 });
@@ -94,17 +154,41 @@ test("a download error before the last 65,536 characters is logged but cannot tr
   expect(run).toHaveBeenCalledTimes(1);
 });
 
-test("three failed downloads report each error and stop after two pauses", async () => {
+test("four rate limits then success report all attempts and the varied pauses", async () => {
+  const { run, pause, log, start } = build(rateLimit, rateLimit, rateLimit, rateLimit);
+  const random = vi
+    .fn()
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(0.75)
+    .mockReturnValueOnce(0.25)
+    .mockReturnValueOnce(0.9999);
+  expect(await start(random)).toBe(0);
+  expect(run).toHaveBeenCalledTimes(5);
+  expect(pause.mock.calls).toEqual([[27_000], [63_000], [114_000], [264_000]]);
+  for (const seconds of [27, 63, 114, 264]) expect(log()).toContain(`Retrying in ${seconds}s`);
+  for (let attempt = 1; attempt <= 5; attempt++) expect(log()).toContain(`attempt ${attempt} of 5`);
+});
+
+test("five failed downloads report each error and stop after four pauses", async () => {
   const failures = [
     "Could not GET 'https://example.org/a'. Connection refused",
     "Could not HEAD 'https://example.org/b'. Read timed out",
     "Could not download c.jar. Received status code 503 from server: Service Unavailable",
+    rateLimit,
+    "Could not download e.jar. Connection reset",
   ];
   const { run, pause, log, start } = build(...failures);
   expect(await start()).toBe(1);
-  expect(run).toHaveBeenCalledTimes(3);
-  expect(pause.mock.calls).toEqual([[10_000], [20_000]]);
+  expect(run).toHaveBeenCalledTimes(5);
+  expect(pause.mock.calls).toEqual([[30_000], [60_000], [120_000], [240_000]]);
   for (const failure of failures) expect(log()).toContain(failure);
+});
+
+test("a verification failure after a rate limit ends the retries", async () => {
+  const { run, pause, start } = build(rateLimit, "Dependency verification failed");
+  expect(await start()).toBe(1);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(pause).toHaveBeenCalledTimes(1);
 });
 
 test.each([
