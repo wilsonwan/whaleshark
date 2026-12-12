@@ -157,12 +157,19 @@ internal constructor(
 
     /**
      * Sends a request on the current connection and returns the reply's result. Throws a
-     * [NotConnectedException] at once when there is none, a [ConnectionEndedException] when it ends
-     * first, and the protocol's `CallException` for an error the server replies with or, at once,
-     * when [MAX_CALLS] calls already wait.
+     * [NotConnectedException] at once when there is none or [expected] has been replaced, a
+     * [ConnectionEndedException] when it ends first, and the protocol's `CallException` for an
+     * error the server replies with or, at once, when [MAX_CALLS] calls already wait.
      */
-    suspend fun call(method: String, params: JsonObject): JsonObject =
-        (session ?: throw NotConnectedException()).call(method, params)
+    suspend fun call(
+        method: String,
+        params: JsonObject,
+        expected: MachineState.Connected? = null,
+    ): JsonObject {
+        val current = session ?: throw NotConnectedException()
+        if (expected != null && state.value !== expected) throw NotConnectedException()
+        return current.call(method, params)
+    }
 
     private suspend fun own() {
         try {

@@ -233,7 +233,7 @@ internal fun SessionPane(
                     }
                 }
             }
-            SessionAnnouncements(list, listState)
+            SessionAnnouncements(list, listState, selected)
         }
     }
 }
@@ -275,7 +275,12 @@ private fun ProjectFilter(list: SessionList, choose: (String?) -> Unit) {
 }
 
 @Composable
-private fun BoxScope.SessionAnnouncements(list: SessionList, state: LazyListState) {
+private fun BoxScope.SessionAnnouncements(
+    list: SessionList,
+    state: LazyListState,
+    selected: String?,
+) {
+    val conversation by rememberUpdatedState(selected)
     val host = remember { SnackbarHostState() }
     val current by rememberUpdatedState(list)
     LaunchedEffect(state) {
@@ -285,7 +290,11 @@ private fun BoxScope.SessionAnnouncements(list: SessionList, state: LazyListStat
             .collect { (next, keys) ->
                 if (previous !== next) {
                     for (row in next.needsYou) {
-                        if (row.id in visible && previous.others.any { it.id == row.id }) {
+                        if (
+                            row.id != conversation &&
+                                row.id in visible &&
+                                previous.others.any { it.id == row.id }
+                        ) {
                             launch { host.showSnackbar(row.announcement) }
                         }
                     }

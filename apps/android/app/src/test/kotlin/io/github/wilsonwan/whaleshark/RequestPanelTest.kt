@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -55,6 +56,68 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     private fun details(seq: Int) = example(seq).getValue("details").jsonObject
+
+    @Test
+    fun equalLabelsSpeakTheirEffectsAndTheHeadingTakesFocusFirst() = runTest {
+        val machine = open(0)
+        machine.showRequest(
+            1,
+            details(32).changed {
+                putJsonArray("choices") {
+                    for (allow in listOf(false, true)) addJsonObject {
+                        put("id", "choice-$allow")
+                        put("allows", allow)
+                        put("label", "Same$marker")
+                    }
+                }
+            },
+        )
+        settle()
+        val heading = panelText("Approval needed")
+        heading
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+        val nodes =
+            compose
+                .onAllNodes(
+                    hasAnyAncestor(hasTestTag("request")) and
+                        SemanticsMatcher.keyIsDefined(SemanticsProperties.Focused)
+                )
+                .fetchSemanticsNodes()
+        assertEquals(heading.fetchSemanticsNode().id, nodes.first().id)
+        tag("choice-0").assertContentDescriptionEquals("Same$spoken, denies")
+        tag("choice-1").assertContentDescriptionEquals("Same$spoken, allows").performClick()
+        settle()
+        assertEquals("choice-true", machine.answers().single().field("choice"))
+    }
+
+    private fun editsTogether(write: Boolean) = runTest {
+        val machine = open(0)
+        machine.showRequest(1, details(44))
+        settle()
+        tag("option-0-0").performClick()
+        val first = tag("option-1-0").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val second =
+            tag("option-1-1").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        val edit = tag("written-1").fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+        compose.runOnIdle {
+            assertTrue(first())
+            assertTrue(if (write) edit(AnnotatedString("also")) else second())
+        }
+        send.performScrollTo().performClick()
+        settle()
+        val answer = machine.answers().single().getValue("answers").jsonArray[1].jsonObject
+        assertEquals(
+            if (write) listOf("Unit") else listOf("Unit", "End to end"),
+            answer.getValue("chosen").jsonArray.map { it.jsonPrimitive.content },
+        )
+        if (write) assertEquals("also", answer.field("written"))
+    }
+
+    @Test fun twoCheckboxesInOneFrameKeepBothChoices() = editsTogether(false)
+
+    @Test fun typingInTheSameFrameKeepsTheCheckbox() = editsTogether(true)
 
     @Test
     fun offeredChoicesAreLiteralOrderedAndSentByOriginalId() = runTest {

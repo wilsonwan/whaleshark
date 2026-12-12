@@ -24,6 +24,15 @@ interface MachineLink {
     val events: Flow<Event>
 
     suspend fun call(method: String, params: JsonObject): JsonObject
+
+    suspend fun callOn(
+        connection: MachineState.Connected,
+        method: String,
+        params: JsonObject,
+    ): JsonObject {
+        if (state.value !== connection) throw NotConnectedException()
+        return call(method, params)
+    }
 }
 
 class ConnectionLink(private val machine: MachineConnection) : MachineLink {
@@ -32,6 +41,12 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
     override val events = machine.events
 
     override suspend fun call(method: String, params: JsonObject) = machine.call(method, params)
+
+    override suspend fun callOn(
+        connection: MachineState.Connected,
+        method: String,
+        params: JsonObject,
+    ) = machine.call(method, params, connection)
 }
 
 sealed interface SessionResult<out T> {
@@ -56,12 +71,17 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
     suspend fun <T> call(
         call: SessionCall<T>,
         waitForSlotOn: MachineState.Connected? = null,
+        writeOn: MachineState.Connected? = null,
     ): SessionResult<T> {
         if (online == null) return disconnected()
         return try {
             val result =
-                if (waitForSlotOn == null) link.call(call.method.name, call.params)
-                else callWhenFree(call, waitForSlotOn) ?: return disconnected()
+                when {
+                    writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
+                    waitForSlotOn != null ->
+                        callWhenFree(call, waitForSlotOn) ?: return disconnected()
+                    else -> link.call(call.method.name, call.params)
+                }
             SessionResult.Success(call.method.result(result))
         } catch (_: NotConnectedException) {
             disconnected()

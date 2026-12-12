@@ -2,7 +2,11 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -89,6 +93,24 @@ class ComposerRulesTest {
         assertEquals("later", "later".modeName())
     }
 
+    private class PausableWorker(private val delegate: CoroutineDispatcher) :
+        CoroutineDispatcher() {
+        private val waiting = ArrayDeque<() -> Unit>()
+        var paused = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (paused) waiting.add { delegate.dispatch(context, block) }
+            else delegate.dispatch(context, block)
+        }
+
+        fun resume() {
+            paused = false
+            check(waiting.isNotEmpty())
+            while (waiting.isNotEmpty()) waiting.removeFirst()()
+        }
+    }
+
+    private lateinit var worker: PausableWorker
     private lateinit var machine: FakeMachine
     private lateinit var owner: MachineSessions
     private val controls
@@ -100,7 +122,10 @@ class ComposerRulesTest {
     private val request
         get() = checkNotNull(controls.request)
 
-    private suspend fun TestScope.open(setup: FakeMachine.() -> Unit = {}) {
+    private suspend fun TestScope.open(
+        keepConnection: Boolean = false,
+        setup: FakeMachine.() -> Unit = {},
+    ) {
         machine =
             FakeMachine(
                 backgroundScope,
@@ -112,16 +137,182 @@ class ComposerRulesTest {
             )
         machine.connect()
         machine.setup()
+        worker = PausableWorker(StandardTestDispatcher(testScheduler))
+        val link =
+            if (keepConnection)
+                object : MachineLink by machine {
+                    override val state = MutableStateFlow(machine.state.value)
+                }
+            else machine
         owner =
             MachineSessions(
-                machine,
+                link,
                 "test",
                 backgroundScope,
                 MutableStateFlow(null),
-                StandardTestDispatcher(testScheduler),
+                worker,
             )
         owner.selected.value = "s"
         testScheduler.runCurrent()
+    }
+
+    private fun replacedBeforeDispatch(
+        turn: Turn? = null,
+        restart: Boolean = false,
+        tap: () -> Unit,
+    ) = runTest {
+        open()
+        if (turn != null) machine.play("s", turn)
+        testScheduler.runCurrent()
+        worker.paused = true
+        tap()
+        testScheduler.runCurrent()
+        assertTrue(machine.calls.none { it.method.startsWith("sessions.") })
+        assertTrue(Operation.entries.any(controls::busy) || controls.request?.busy == true)
+        if (restart) machine.restart()
+        else {
+            machine.drop()
+            machine.connect()
+        }
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(
+            emptyList<String>(),
+            machine.calls.map { it.method }.filter { it.startsWith("sessions.") },
+        )
+        assertFalse(Operation.entries.any(controls::busy))
+        assertFalse(controls.request?.busy == true)
+    }
+
+    private fun send() {
+        controls.draft = Draft("hello")
+        controls.send(connection, controls.draft)
+    }
+
+    @Test fun sendStaysOnItsConnection() = replacedBeforeDispatch(tap = ::send)
+
+    @Test fun sendStaysInItsEpoch() = replacedBeforeDispatch(restart = true, tap = ::send)
+
+    @Test
+    fun stopStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.QUESTION) {
+            controls.stop(connection, null)
+        }
+
+    @Test
+    fun modeStaysOnItsConnection() = replacedBeforeDispatch {
+        controls.switch(connection, PermissionMode.FULL_ACCESS)
+    }
+
+    @Test
+    fun approvalStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.APPROVAL) {
+            request.answer(connection, Answer.Approval("allow"))
+        }
+
+    @Test
+    fun writtenAnswerStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.QUESTION) {
+            val response = Response().write("here", false)
+            request.update(0) { response }
+            request.answer(connection, Answer.Questions(listOf(response.answer())))
+        }
+
+    @Test
+    fun dismissalStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.QUESTION) {
+            request.answer(connection, Answer.Dismiss)
+        }
+
+    @Test
+    fun trustStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.TRUST) {
+            request.answer(connection, Answer.Trust(true))
+        }
+
+    private fun working(until: Long?) =
+        FakeMachine.session("s").sessionData {
+            put("state", "working")
+            if (until != null)
+                putJsonObject("hold") {
+                    put("reason", "work")
+                    put("until", until)
+                }
+        }
+
+    private fun changedHoldBeforeDispatch(until: Long?) = runTest {
+        open()
+        machine.change(working(until))
+        testScheduler.runCurrent()
+        worker.paused = true
+        controls.stop(connection, until?.let { SessionHold("work", it) })
+        testScheduler.runCurrent()
+        launch { machine.change(working(6)) }
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(machine.params("sessions.stop").isEmpty())
+        assertFalse(controls.busy(Operation.STOP))
+        assertNull(controls.failure)
+    }
+
+    @Test fun aNewHoldRequiresConfirmation() = changedHoldBeforeDispatch(null)
+
+    @Test fun confirmationCoversOnlyTheSameHold() = changedHoldBeforeDispatch(5)
+
+    @Test
+    fun aModeMustStillBeOfferedAtDispatch() = runTest {
+        open()
+        worker.paused = true
+        controls.switch(connection, PermissionMode.FULL_ACCESS)
+        testScheduler.runCurrent()
+        launch { machine.change(FakeMachine.session("s", agent = "other")) }
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(machine.params("sessions.setMode").isEmpty())
+        assertFalse(controls.busy(Operation.MODE))
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun anUnofferedAnswerNeverEntersTheBusyState() = runTest {
+        open()
+        machine.play("s", Turn.APPROVAL)
+        testScheduler.runCurrent()
+        request.answer(connection, Answer.Approval("other"))
+        assertFalse(request.busy)
+        testScheduler.runCurrent()
+        assertNull(request.failure)
+        assertTrue(machine.params("sessions.answer").isEmpty())
+    }
+
+    @Test
+    fun theLiveTimestampMustMatchEvenBeforeThePanelUpdates() = runTest {
+        open()
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val current = request
+        val summary = current.summary
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            machine.change(
+                FakeMachine.session("s").sessionData {
+                    put("state", "needs-you")
+                    putJsonObject("request") {
+                        put("id", summary.id)
+                        put("kind", summary.kind)
+                        put("at", summary.at + 1)
+                        put("seq", summary.seq)
+                    }
+                }
+            )
+        }
+        assertSame(current, request)
+        current.answer(connection, Answer.Dismiss)
+        assertFalse(current.busy)
+        testScheduler.runCurrent()
+        assertTrue(machine.params("sessions.answer").isEmpty())
     }
 
     @Test
@@ -246,7 +437,7 @@ class ComposerRulesTest {
         machine.play("s", Turn.QUESTION)
         testScheduler.runCurrent()
         val first = request
-        first.update(0, Response().write("half", false))
+        first.update(0) { Response().write("half", false) }
         machine.change(
             FakeMachine.session("s").sessionData {
                 put("state", "needs-you")
@@ -318,13 +509,13 @@ class ComposerRulesTest {
         machine.play("s", Turn.QUESTION)
         testScheduler.runCurrent()
         val old = connection
-        request.update(0, Response().write("keep", false))
+        request.update(0) { Response().write("keep", false) }
         val gate = machine.hold("sessions.answer")
         machine.failNext("sessions.answer", "invalid_params", "echoed")
         repeat(2) { request.answer(old, Answer.Dismiss) }
         testScheduler.runCurrent()
         assertTrue(request.busy)
-        request.update(0, Response().write("changed", false))
+        request.update(0) { Response().write("changed", false) }
         machine.drop()
         testScheduler.runCurrent()
         assertNull(request.details(old))
@@ -343,9 +534,12 @@ class ComposerRulesTest {
         assertNull(controls.request)
     }
 
-    @Test
-    fun unchangedSummaryInANewEpochHasNoOldInputOrAnswer() = runTest {
-        open()
+    @Test fun unchangedSummaryInANewEpochHasNoOldInputOrAnswer() = changedEpoch(false)
+
+    @Test fun theEpochAloneInvalidatesAnAnswerBeforeThePanelUpdates() = changedEpoch(true)
+
+    private fun changedEpoch(keepConnection: Boolean) = runTest {
+        open(keepConnection)
         machine.publish(
             "s",
             example(44).changed {
@@ -368,8 +562,14 @@ class ComposerRulesTest {
         )
         testScheduler.runCurrent()
         val previous = request
-        previous.update(0, Response().write("old", false))
+        previous.update(0) { Response().write("old", false) }
         machine.restart()
+        if (keepConnection) {
+            assertSame(previous, request)
+            assertTrue(previous.details(connection) is SessionResult.Success)
+            previous.answer(connection, Answer.Dismiss)
+            assertFalse(previous.busy)
+        }
         testScheduler.runCurrent()
         assertEquals("epoch-2", controls.epoch)
         assertEquals(previous.summary, request.summary)

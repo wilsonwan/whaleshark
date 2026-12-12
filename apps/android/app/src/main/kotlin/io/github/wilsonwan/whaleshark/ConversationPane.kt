@@ -56,7 +56,11 @@ internal fun ConversationDetails(
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
         Header(row?.title ?: "Session", back)
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.heightIn(max = 96.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+        ) {
             if (row != null) {
                 row.session.hold?.let {
                     val time =

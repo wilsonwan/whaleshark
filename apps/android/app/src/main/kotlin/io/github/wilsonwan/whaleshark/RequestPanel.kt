@@ -83,6 +83,10 @@ private fun RequestForm(details: RequestDetails, request: PendingRequest, connec
             RequestSubject(details.subject)
             for ((index, choice) in details.choices.withIndex()) {
                 val text = remember(choice) { revealHidden(choice.label) }
+                val ambiguous =
+                    details.choices.any {
+                        it.label == choice.label && it.allows != choice.allows
+                    }
                 TextButton(
                     onClick = { submit(Answer.Approval(choice.id)) },
                     enabled = enabled,
@@ -90,7 +94,12 @@ private fun RequestForm(details: RequestDetails, request: PendingRequest, connec
                         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("choice-$index")
                             .semantics {
-                                contentDescription = text.text
+                                contentDescription =
+                                    when {
+                                        !ambiguous -> text.text
+                                        choice.allows -> "${text.text}, allows"
+                                        else -> "${text.text}, denies"
+                                    }
                                 if (!choice.allows) traversalIndex = 1f
                             },
                     colors =
@@ -152,7 +161,7 @@ private fun QuestionGroup(
     index: Int,
     response: Response,
     enabled: Boolean,
-    update: (Response) -> Unit,
+    update: ((Response) -> Response) -> Unit,
 ) {
     val title = remember(question) { revealHidden(question.text) }
     Column(
@@ -170,7 +179,7 @@ private fun QuestionGroup(
             val selected = option.label in response.selected
             val label = remember(option) { revealHidden(option.label) }
             val description = remember(option) { option.description?.let(::revealHidden) }
-            val choose = { update(response.choose(option.label, question.multiple)) }
+            val choose = { update { it.choose(option.label, question.multiple) } }
             val action =
                 if (question.multiple)
                     Modifier.toggleable(selected, enabled, Role.Checkbox) { choose() }
@@ -207,8 +216,8 @@ private fun QuestionGroup(
                 "written-$index",
                 Modifier.fillMaxWidth(),
                 enabled,
-            ) {
-                update(response.write(it, question.multiple))
+            ) { text ->
+                update { it.write(text, question.multiple) }
             }
             response.written.warning("Answers", ProtocolLimits.MAX_WRITTEN_LENGTH)?.let {
                 MessageLine(it)

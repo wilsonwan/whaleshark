@@ -48,9 +48,9 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     var announced = false
 
-    fun update(index: Int, response: Response) {
+    fun update(index: Int, edit: (Response) -> Response) {
         if (!busy && !closed && index in responses.indices)
-            responses = responses.toMutableList().also { it[index] = response }
+            responses = responses.toMutableList().also { it[index] = edit(it[index]) }
     }
 
     fun details(connection: Connected) = result.takeIf {
@@ -90,6 +90,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     private fun current(connection: Connected): Boolean {
         checkTimeline()
+        return matchesSession(connection)
+    }
+
+    private fun matchesSession(connection: Connected): Boolean {
         val session = composer.live(connection)
         return !closed &&
             source === connection &&
@@ -131,8 +135,11 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         failure = null
         machine.scope.launch {
             try {
-                if (!current(connection)) return@launch
-                val sent = machine.actions.answer(composer.id, summary, answer)
+                val sent =
+                    machine.actions.write(connection) {
+                        if (matchesSession(connection)) answer(composer.id, summary, answer)
+                        else null
+                    } ?: return@launch
                 if (composer.request !== this@PendingRequest || closed) return@launch
                 when (sent) {
                     is SessionResult.Success -> close()

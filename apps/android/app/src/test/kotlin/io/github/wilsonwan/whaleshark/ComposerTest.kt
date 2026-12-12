@@ -6,6 +6,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -13,6 +14,7 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class ComposerTest : ConversationFixture() {
     private fun tag(value: String) = compose.onNodeWithTag(value)
@@ -25,6 +27,65 @@ class ComposerTest : ConversationFixture() {
 
     private val stop
         get() = tag("stop")
+
+    @Test
+    fun anOverlongEditKeepsThePreviousEditInTheSameFrame() = runTest {
+        open(0)
+        val edit = message.fetchSemanticsNode().config[SemanticsActions.SetText].action!!
+        compose.runOnIdle {
+            assertTrue(edit(AnnotatedString("keep")))
+            assertTrue(edit(AnnotatedString("a".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH + 1))))
+        }
+        message.assertTextContains("keep")
+        send.assertIsNotEnabled()
+        text("Messages are limited to 100,000 characters. You entered 100,001.").assertExists()
+    }
+
+    @Test
+    fun stopRemainsAvailableUntilAModeChangeReplies() = runTest {
+        val machine = open(0) { play("s", Turn.QUESTION) }
+        val gate = machine.hold("sessions.setMode")
+        tag("permission-mode").performClick()
+        tag("mode-auto").performClick()
+        settle()
+        tag("permission-mode").assertIsNotEnabled()
+        stop.assertIsEnabled().performClick()
+        settle()
+        assertEquals(1, machine.params("sessions.stop").size)
+        gate.complete(Unit)
+        settle()
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h320dp-land")
+    fun aMaximumMarkedReasonAndStopAreReachableInLandscape() = runTest {
+        val reason = "\u202e".repeat(ProtocolLimits.MAX_HOLD_REASON_LENGTH)
+        val machine =
+            open(0) {
+                change(
+                    FakeMachine.session("s").sessionData {
+                        put("state", "working")
+                        putJsonObject("hold") {
+                            put("reason", reason)
+                            put("until", 123456)
+                        }
+                    }
+                )
+            }
+        val time =
+            android.text.format.DateFormat.getTimeFormat(compose.activity)
+                .format(java.util.Date(123456))
+        val label = text("In the background: ${revealHidden(reason).text} until $time")
+        label.assertIsDisplayed()
+        val before = label.getUnclippedBoundsInRoot().bottom
+        text("Working").performScrollTo().assertIsDisplayed()
+        label.assertIsDisplayed()
+        assertTrue(label.getUnclippedBoundsInRoot().bottom < before)
+        stop.performScrollTo().assertIsDisplayed().performClick()
+        tag("confirm").performClick()
+        settle()
+        assertEquals(1, machine.params("sessions.stop").size)
+    }
 
     @Test
     fun multilineSendAndOfflineEditsKeepTheReadersPlace() = runTest {

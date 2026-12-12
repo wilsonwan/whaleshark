@@ -121,7 +121,7 @@ internal fun Composer(
                 Modifier.weight(1f),
                 placeholder = "Message the agent",
             ) {
-                controls.draft = draft.edit(it, ProtocolLimits.MAX_MESSAGE_LENGTH)
+                controls.draft = controls.draft.edit(it, ProtocolLimits.MAX_MESSAGE_LENGTH)
             }
             if (session.running) {
                 Action("Stop", "stop", connection != null && !stopping) {

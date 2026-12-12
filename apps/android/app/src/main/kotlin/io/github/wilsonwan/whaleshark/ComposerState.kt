@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -106,45 +107,47 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
     }
 
     fun send(connection: Connected, sent: Draft) {
-        if (sent !== draft || !sent.sendable || live(connection)?.running != false) return
-        write(connection, Operation.SEND) {
-            machine.actions.send(id, sent.text).also {
-                if (
-                    it is SessionResult.Success &&
-                        draft === sent &&
-                        machine.link.directory.snapshot.value.cursor?.epoch == epoch
-                )
-                    draft = Draft()
-            }
-        }
+        if (sent !== draft || !sent.sendable) return
+        write(connection, Operation.SEND, { !it.running }, sent) { send(id, sent.text) }
     }
 
     fun stop(connection: Connected, hold: SessionHold?) {
-        val session = live(connection) ?: return
-        if (!session.running || session.hold != hold) return
-        write(connection, Operation.STOP) { machine.actions.stop(id) }
+        write(connection, Operation.STOP, { it.running && it.hold == hold }) { stop(id) }
     }
 
     fun switch(connection: Connected, mode: PermissionMode) {
-        val session = live(connection) ?: return
-        val list = machine.agents.current(connection) as? SessionResult.Success ?: return
-        val offers = list.value.find { it.id == session.agent }?.offers().orEmpty()
-        if (session.mode == null || offers.none { it.mode == mode }) return
-        write(connection, Operation.MODE) { machine.actions.setMode(id, mode) }
+        fun offered(session: EntityData.Session): Boolean {
+            val list = machine.agents.current(connection) as? SessionResult.Success ?: return false
+            val offers = list.value.find { it.id == session.agent }?.offers().orEmpty()
+            return session.mode != null && offers.any { it.mode == mode }
+        }
+        write(connection, Operation.MODE, ::offered) { setMode(id, mode) }
     }
 
     private fun write(
         connection: Connected,
         operation: Operation,
-        call: suspend () -> SessionResult<Unit>,
+        allowed: (EntityData.Session) -> Boolean,
+        sent: Draft? = null,
+        call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ) {
-        if (busy(operation)) return
+        fun eligible() = live(connection)?.let(allowed) == true
+        if (busy(operation) || !eligible()) return
         pending += operation
         failure = null
         machine.scope.launch {
             try {
-                if (live(connection) == null) return@launch
-                val result = call()
+                val result =
+                    machine.actions.write(connection) {
+                        if (eligible()) call() else null
+                    }
+                if (
+                    result is SessionResult.Success &&
+                        sent != null &&
+                        draft === sent &&
+                        machine.link.directory.snapshot.value.cursor?.epoch == epoch
+                )
+                    draft = Draft()
                 if (result is SessionResult.Failure) {
                     failure =
                         if (result.replyLost) "The connection was lost. The outcome is unknown."

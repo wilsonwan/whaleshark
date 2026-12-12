@@ -884,6 +884,25 @@ class ShellTest {
     }
 
     @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun onlyThePanelAnnouncesTheOpenSessionsQuestion() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("session-s1").assertIsSelected()
+        fake.play("s1", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val polite =
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        compose.onNodeWithText("Question from the agent").assert(polite)
+        compose.onAllNodes(polite).assertCountEquals(1)
+        fake.play("s2", Turn.TRUST)
+        testScheduler.runCurrent()
+        compose.onNodeWithText("New session needs you: Trust").assertIsDisplayed()
+    }
+
+    @Test
     fun sessionEntersNeedsYouOnce() = runTest {
         val fake = openList()
         fake.call(
