@@ -4,6 +4,7 @@ import { forgeMethods } from "./forge.ts";
 import { mcpMethods } from "./mcp.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
+import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -438,6 +439,7 @@ export const methods = {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
   },
+  ...scheduleMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

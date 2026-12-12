@@ -21,7 +21,7 @@ interface ItemFields {
 
 export interface UserMessage extends ItemFields {
   kind: "user";
-  automatic?: "limit-reset";
+  automatic?: "limit-reset" | "schedule";
   text: string;
   from?: { session: string };
   attachments?: readonly Attachment[];

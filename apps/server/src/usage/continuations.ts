@@ -64,6 +64,7 @@ export function dropReason(record: SessionRecord, now: number) {
 }
 
 export class ContinueTimer {
+  schedules?: { earliest(): number | undefined; wake(): void };
   #db: DatabaseSync;
   #clock: SessionClock;
   #start: (id: string, at: number) => void | Promise<void>;
@@ -97,16 +98,22 @@ export class ContinueTimer {
         "SELECT id, continue_at FROM sessions WHERE continue_at IS NOT NULL ORDER BY continue_at",
       )
       .iterate();
+    let next = this.schedules?.earliest();
     for (const row of rows) {
       if (this.#busy.has(String(row.id))) continue;
-      const delay = Math.max(0, Math.min(Number(row.continue_at) - this.#clock.now(), minute));
-      this.#timer = this.#clock.setTimeout(() => this.#wake(), delay);
+      next = Math.min(next ?? Infinity, Number(row.continue_at));
       break;
+    }
+    if (next !== undefined) {
+      const delay = Math.max(0, Math.min(next - this.#clock.now(), minute));
+      this.#timer = this.#clock.setTimeout(() => this.#wake(), delay);
     }
   }
 
   #wake() {
+    if (this.#closed) return;
     try {
+      this.schedules?.wake();
       const due = this.#db
         .prepare("SELECT id, continue_at FROM sessions WHERE continue_at <= ? ORDER BY continue_at")
         .all(this.#clock.now());
