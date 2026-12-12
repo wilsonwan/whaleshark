@@ -16,8 +16,9 @@ import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import type { ServerParts } from "../methods.ts";
 import { pruneHourly } from "../stored-files.ts";
-import type { SessionClock } from "../timeline.ts";
-import { credentials, Secrets } from "./secrets.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
+import { OAuth } from "./oauth.ts";
+import { credentials, oauth, sameClient, Secrets } from "./secrets.ts";
 
 type Stored = McpDefinition & { id: string; createdAt: number; updatedAt: number };
 
@@ -50,6 +51,7 @@ export function newServer(definition: McpDefinition): Stored {
 }
 
 export class McpList {
+  readonly oauth: OAuth;
   #db: DatabaseSync;
   #directory: Directory;
   #secrets: Secrets;
@@ -76,17 +78,26 @@ export class McpList {
     return values;
   }
 
-  constructor({
-    db,
-    directory,
-    dataDir,
-    uid,
-    log,
-  }: Pick<ServerParts, "db" | "directory" | "dataDir" | "uid"> &
-    Partial<Pick<ServerParts, "log">>) {
+  constructor(
+    {
+      db,
+      directory,
+      dataDir,
+      uid,
+      log,
+    }: Pick<ServerParts, "db" | "directory" | "dataDir" | "uid"> &
+      Partial<Pick<ServerParts, "log">>,
+    clock: SessionClock = systemSessionClock,
+  ) {
     this.#db = db;
     this.#directory = directory;
     this.#secrets = new Secrets(dataDir, uid, log);
+    this.oauth = new OAuth(
+      clock,
+      this.#secrets,
+      (id) => this.#get(id).transport,
+      (id) => this.refresh(id),
+    );
     for (const row of db.prepare("SELECT * FROM mcp_servers ORDER BY rowid").all()) {
       const id = String(row.id);
       const definition = mcpDefinitionSchema.parse({
@@ -115,7 +126,7 @@ export class McpList {
     const names = transport.kind === "command" ? transport.secretEnv : transport.secretHeaders;
     const status = names.some((secret) => !secret.set)
       ? "needs-secret"
-      : transport.kind === "http" && transport.auth === "oauth"
+      : oauth(server.transport) && !this.oauth.available(server.id, server.transport)
         ? "needs-sign-in"
         : "ok";
     return { ...server, transport, status };
@@ -127,6 +138,8 @@ export class McpList {
 
   prune() {
     this.#secrets.prune(this.#servers);
+    for (const { id, transport } of this.#servers.values())
+      if (oauth(transport)) this.oauth.watchExpiry(id, transport);
     this.refresh();
   }
 
@@ -198,7 +211,9 @@ export class McpList {
       .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
       .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
     this.#servers.set(id, server);
-    if (params.transport) this.#secrets.pruneServer(id, transport);
+    if (sameClient(old.transport, transport)) this.oauth.cancelAttempt(id);
+    else this.oauth.changed(id);
+    if (params.transport) this.#secrets.pruneServer(id, transport, { previous: old.transport });
     this.refresh();
     return this.#listed(server);
   }
@@ -206,16 +221,39 @@ export class McpList {
   remove(id: string) {
     this.#get(id);
     this.#db.prepare("DELETE FROM mcp_servers WHERE id=?").run(id);
+    this.oauth.changed(id);
     this.#servers.delete(id);
     this.#secrets.pruneServer(id);
     this.refresh();
   }
 
   setSecret({ id, kind, name, value }: ParsedParams<"mcp.setSecret">) {
-    const target = credentials(this.#get(id).transport);
+    const transport = this.#get(id).transport;
+    if (kind === "oauth") {
+      if (!oauth(transport) || !transport.clientId)
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Save an OAuth client id before setting its secret.",
+        );
+      this.oauth.changed(id);
+      try {
+        this.#secrets.replaceClient(id, transport, value);
+      } catch {
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Cannot update the MCP client secret. Check the private credential folder.",
+        );
+      } finally {
+        this.#secrets.pruneServer(id, transport);
+        this.refresh(id);
+      }
+      return;
+    }
+    const target = credentials(transport);
     if (target.kind !== kind || !target.names.includes(name))
       throw new MethodError(errorCode.invalidParams, "This server has no such secret.");
     this.#secrets.set(id, kind, name, value);
+    this.oauth.cancelAttempt(id);
     this.refresh(id);
   }
 

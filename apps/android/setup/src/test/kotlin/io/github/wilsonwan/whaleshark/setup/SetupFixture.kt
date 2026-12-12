@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.setup
 
 import io.github.wilsonwan.whaleshark.connection.*
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -44,6 +45,16 @@ abstract class SetupFixture {
 
     protected fun loopback(body: suspend CoroutineScope.() -> Unit) =
         runBlocking<Unit> { withTimeout(WAIT_SECONDS.seconds) { body() } }
+
+    protected class LaunchPause {
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+
+        fun pause() {
+            entered.complete(Unit)
+            runBlocking { withTimeout(WAIT_SECONDS.seconds) { resume.await() } }
+        }
+    }
 
     protected suspend fun <T> connected(
         owner: MachineConnection = machine,

@@ -40,6 +40,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Git: Publish", undefined],
   ["Git: Refresh pull request", undefined],
   ["Git: Open pull request on GitHub", undefined],
+  ["Clean up worktrees…", undefined],
 ];
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {
