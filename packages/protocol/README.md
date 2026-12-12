@@ -1707,6 +1707,67 @@ An agent with `limitStop` can mark a failed `turn-end` with `limit` holding
 The machine settings `snoozeUntilLimit` and `continueAfterLimit` both
 default to false. The first snoozes until the reset. The second starts a
 turn one minute later with a notice and a `user` item marked
-`automatic: "limit-reset"`. A person's send or disabling continuation
-cancels the wait. After three consecutive automatic turns a person must
-send again.
+`automatic: "limit-reset"`. Any accepted non-reset send or disabling
+continuation cancels the wait. Three consecutive reset turns exhaust
+the allowance until another message is accepted.
+
+### Schedules
+
+The server runs schedules even when no client is connected. A directory
+`schedule` has a 22-character base64url id and only `enabled`, `nextDueAt`,
+`updatedAt` and `lastRun` in its data. The last run is null or has an
+`outcome` and `at` (when the server recorded it). Remove the entry on
+`{ removed: true }`. An older cursor gets a reset after deletion.
+
+- `schedules.create` takes a name (1 to 60 characters without controls),
+  a nonblank prompt (up to 8,000 characters), `enabled`, `trigger` and
+  `target`. It returns `{ schedule }` with the full definition. The server
+  supplies the id, `createdBy`, `modeCap`, `createdAt`, `updatedAt`,
+  `nextDueAt` and any `disabledReason`. Client creates are by a person
+  with a null cap.
+- `schedules.update` takes the id and one or more creation fields.
+  `schedules.get` takes the id. Both return `{ schedule }`.
+  Enabling or changing the trigger computes the next time from now.
+  A disabled schedule or a completed one-time trigger has no next time.
+- `schedules.runNow` takes the id and returns `{ run }` immediately. It
+  works even when disabled, leaves the timer alone and fails with `busy`
+  while a run of that schedule is starting.
+- `schedules.runs` takes the id and optionally a run id `before` (exclusive)
+  and a `limit` of 1 to 200 (default 50). It returns `{ runs, more }` in
+  reverse insertion order. The server keeps the latest 200 runs and
+  always protects unfinished ones.
+- `schedules.delete` takes the id and returns `{}`. It deletes the history
+  and drops waiting runs. A run already in progress finishes.
+
+A trigger has `kind: "time"` and a `time` with one of these kinds.
+Times on the wire are milliseconds since the epoch.
+
+- `once` takes `at`, one minute to 366 days ahead.
+- `every` takes 15 to 10,080 whole `minutes`, counted from the last due time.
+- `daily` takes 1 to 24 distinct local `times` in 24-hour `HH:MM` form,
+  1 to 7 distinct `days` from `mon` to `sun`, and an IANA `zone` known to
+  the server. Supply the client's zone by default. Leave at least 15
+  minutes between selections, including around the week. A skipped time
+  runs at the first minute after the gap, a repeated time at its first
+  occurrence. Times resolving to the same instant run together once.
+
+A target with `kind: "new"` takes the fields of `sessions.start`, except
+that a worktree cannot set a fixed branch and its hint defaults to the
+schedule name. The new session retains its `schedule` id after deletion.
+An agent creator also appears as `startedBy` and limits the new session
+to the lower of its saved and current permission modes. A target with
+`kind: "self"` takes a top-level `session`. A running turn gets a queued
+follow-up. Archived sessions are skipped. A missing session disables the
+schedule. Archiving an agent creator disables its schedules.
+
+Both targets produce a user item with `automatic: "schedule"` and the
+schedule id as `automaticId`. An agent creator also appears in `from`.
+Acceptance wakes a snoozed session, preserves its read mark and clears
+a pending limit continuation and its count, even when queued.
+
+Runs have `id`, `schedule`, `dueAt`, `startedAt`, `endedAt`, `manual`,
+`outcome`, `session` and `reason`. The last two may be null. A `starting`
+run has no end time. Up to four runs can start or deliver messages at
+once. Acceptance gives `started` or `sent`. Other outcomes are `skipped`,
+`failed`, `missed` (more than 12 hours late) and `interrupted` (a restart
+during a start). Only one late occurrence runs after a gap.

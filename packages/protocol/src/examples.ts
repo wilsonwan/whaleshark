@@ -580,6 +580,115 @@ const directoryChanged = [
   },
 ];
 
+const scheduleId = "F6Kc9Bc5A0MSYJj9_rPFQw";
+const scheduleChange = {
+  name: "Morning tests",
+  prompt: "Run the tests",
+  enabled: true,
+  trigger: {
+    kind: "time",
+    time: { kind: "daily", days: ["mon", "fri"], times: ["09:00"], zone: "Europe/London" },
+  },
+  target: {
+    kind: "new",
+    project: apiId,
+    agent: "claudecode",
+    worktree: { base: { kind: "current" } },
+  },
+};
+const schedule = {
+  ...scheduleChange,
+  id: scheduleId,
+  createdBy: { kind: "person" },
+  modeCap: null,
+  nextDueAt: 1766134800000,
+  createdAt: 1766048400000,
+  updatedAt: 1766048400000,
+  disabledReason: null,
+};
+const scheduleRun = {
+  id: "wg5EFnr-836G3mGtYtOeSQ",
+  schedule: scheduleId,
+  dueAt: 1766134800000,
+  startedAt: 1766134800000,
+  endedAt: 1766134800001,
+  outcome: "started",
+  session: otherSessionId,
+  reason: null,
+  manual: false,
+};
+const scheduleKey = { id: scheduleId };
+const scheduleExamples = {
+  "schedules.create": { params: [scheduleChange], result: [{ schedule }] },
+  "schedules.update": {
+    params: [
+      {
+        ...scheduleKey,
+        trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+        target: { kind: "self", session: sessionId },
+      },
+      { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
+    ],
+    result: [{ schedule }],
+  },
+  "schedules.get": {
+    params: [scheduleKey],
+    result: [
+      { schedule },
+      {
+        schedule: { ...schedule, createdBy: { kind: "agent", session: sessionId }, modeCap: "ask" },
+      },
+    ],
+  },
+  "schedules.delete": { params: [scheduleKey], result: [{}] },
+  "schedules.runNow": {
+    params: [scheduleKey],
+    result: [{ run: { ...scheduleRun, manual: true } }],
+  },
+  "schedules.runs": {
+    params: [{ ...scheduleKey, before: scheduleRun.id, limit: 10 }],
+    result: [{ runs: [scheduleRun], more: false }],
+  },
+};
+const scheduleDirectory = [
+  {
+    epoch,
+    previous: 33,
+    seq: 34,
+    entities: [
+      {
+        kind: "schedule",
+        id: scheduleId,
+        seq: 34,
+        data: {
+          enabled: true,
+          nextDueAt: schedule.nextDueAt,
+          updatedAt: schedule.updatedAt,
+          lastRun: { at: scheduleRun.startedAt, outcome: "started" },
+        },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 34,
+    seq: 35,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 35,
+        data: { ...sessionData("working"), startedBy: sessionId, schedule: scheduleId },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 35,
+    seq: 36,
+    entities: [{ kind: "schedule", id: scheduleId, seq: 36, data: { removed: true } }],
+  },
+];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const childDirectory = [
   {
@@ -2092,6 +2201,22 @@ const timelineChanged = [
     previous: 76,
     seq: 77,
     items: [{ ...pageItem, rev: 77, removed: true }],
+  },
+  {
+    session: otherSessionId,
+    epoch,
+    previous: 1,
+    seq: 2,
+    items: [
+      {
+        ...envelope(2),
+        kind: "user",
+        text: "Run the tests",
+        from: { session: sessionId },
+        automatic: "schedule",
+        automaticId: scheduleId,
+      },
+    ],
   },
 ];
 
@@ -3719,6 +3844,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 2700 + index * 10, examples.params),
     ),
     ...requests("settings.update", 1130, [childLimits]),
+    ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 3200 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -3880,6 +4008,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "This issue changed on GitHub since you opened it. Load it again, then make your change.",
     ),
     ...replies(1130, settingsUpdate.result),
+    ...Object.values(scheduleExamples).flatMap((examples, index) =>
+      replies(3200 + index * 10, examples.result),
+    ),
+    refusal(3260, "busy", "A run is starting"),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -3899,6 +4031,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
   ],
   bye: [
     {
@@ -4702,11 +4835,12 @@ export const methodExamples: Record<
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
   ...forgeWriteExamples,
+  ...scheduleExamples,
 };
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": [...directoryChanged, ...childDirectory],
+  "directory.changed": [...directoryChanged, ...childDirectory, ...scheduleDirectory],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

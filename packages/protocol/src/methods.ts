@@ -4,6 +4,7 @@ import { forgeMethods } from "./forge.ts";
 import { mcpMethods } from "./mcp.ts";
 import { cloneMethods, cloneEvents } from "./clones.ts";
 import { boundedText } from "./messages.ts";
+import { scheduleMethods } from "./schedules.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -192,6 +193,7 @@ export interface MethodSpec {
  */
 export const methods = {
   ...mcpMethods,
+  ...scheduleMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,

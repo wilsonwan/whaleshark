@@ -25,6 +25,17 @@ export const subagentSettings = {
   subagentFailures: z.int().min(1).max(10),
 };
 
+export const scheduleIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const runOutcomeSchema = z.enum([
+  "starting",
+  "started",
+  "sent",
+  "skipped",
+  "missed",
+  "failed",
+  "interrupted",
+]);
+
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
@@ -222,6 +233,7 @@ export const entityKinds = {
       /** The id of the project it belongs to. */
       project: entityIdSchema,
       startedBy: entityIdSchema.nullable().optional(),
+      schedule: scheduleIdSchema.optional(),
       parent: entityIdSchema.nullable().optional(),
       /** The id of its agent. */
       agent: agentIdSchema,
@@ -294,6 +306,17 @@ export const entityKinds = {
     }),
   },
   mcp: { data: mcpDirectorySchema },
+  schedule: {
+    data: z.union([
+      z.object({ removed: z.literal(true) }),
+      z.object({
+        enabled: z.boolean(),
+        nextDueAt: safeCount().nullable(),
+        updatedAt: safeCount(),
+        lastRun: z.object({ outcome: runOutcomeSchema, at: safeCount() }).nullable(),
+      }),
+    ]),
+  },
 } as const satisfies Record<string, { data: z.ZodType<Record<string, unknown>> }>;
 
 export type EntityKind = keyof typeof entityKinds;

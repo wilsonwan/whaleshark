@@ -45,6 +45,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
+import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
@@ -432,10 +433,39 @@ function serverHandlers(
     fail: parts.fail,
   });
   parts.onStop(() => cleanup.close());
+  async function checkStart(params: ParsedParams<"sessions.start">) {
+    const { adapter } = sessions.checkStart(params);
+    const check = await checks.get(adapter);
+    activeSender(params);
+    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+    if (params.model !== undefined) {
+      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+      activeSender(params);
+    }
+  }
+  async function start(params: ParsedParams<"sessions.start">) {
+    await checkStart(params);
+    activeSender(params);
+    const { worktree } = params;
+    if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
+    return sessions.start(params);
+  }
+  function send(params: ParsedParams<"sessions.send">) {
+    return sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params);
+  }
+  const schedules = new Schedules({
+    ...parts,
+    sessions,
+    clock: sessionClock,
+    check: checkStart,
+    start,
+    send,
+  });
   settings.load();
   sessions.recover();
   projects.load();
   sessions.load();
+  sessions.useSchedules(schedules);
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
@@ -499,26 +529,19 @@ function serverHandlers(
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent)),
     }),
-    "sessions.start": async (params) => {
-      const { adapter } = sessions.checkStart(params);
-      const check = await checks.get(adapter);
-      activeSender(params);
-      if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-      if (params.model !== undefined) {
-        await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
-        activeSender(params);
-      }
-      const { worktree } = params;
-      if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
-      return sessions.start(params);
-    },
+    "schedules.create": (params) => schedules.create(params),
+    "schedules.update": (params) => schedules.update(params),
+    "schedules.get": ({ id }) => schedules.get(id),
+    "schedules.delete": ({ id }) => schedules.delete(id),
+    "schedules.runs": (params) => schedules.runs(params),
+    "schedules.runNow": ({ id }) => schedules.runNow(id),
+    "sessions.start": start,
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
-    "sessions.send": (params) =>
-      sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params),
+    "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),
