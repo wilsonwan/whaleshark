@@ -1,1 +1,4 @@
 -keep class io.github.wilsonwan.whaleshark.setup.CarriedServerRelease { *; }
+-keep class io.github.wilsonwan.whaleshark.setup.ServerRelease { *; }
+-keep class io.github.wilsonwan.whaleshark.setup.ReleaseFile { *; }
+-keep class io.github.wilsonwan.whaleshark.setup.Script { *; }
