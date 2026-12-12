@@ -1347,3 +1347,17 @@ test("live and recovered quota failures keep only the structured reset and a scr
     expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
   }
 });
+
+test("an unexpected exit keeps the last reported step", async () => {
+  const { client, session } = await conversation();
+  const since = Date.now();
+  expect(await turn(client, session, "usage crash")).toBe("error");
+  const report = await client.client.call("usage.report", {
+    since,
+    until: Date.now() + 1,
+    by: "model",
+  });
+  expect(report.rows).toMatchObject([
+    { model: "test/example", turns: 1, input: 10, reportedCostMicros: 3 },
+  ]);
+});

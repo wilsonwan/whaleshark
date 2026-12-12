@@ -398,7 +398,17 @@ export class OpenCodeScripts {
         await this.#send("session.usage.updated", { tokens: { input: 9999 } });
         await this.#send("session.usage.recorded", { source: "title", ...usage });
         const step = { assistantMessageID: this.#message, ...usage };
-        await this.#send("session.step.ended", { ...step, sessionID: "ses_child", cost: 10 });
+        await this.#send("session.step.ended", {
+          ...step,
+          sessionID: "ses_child",
+          assistantMessageID: "msg_child",
+          cost: 10,
+        });
+        if (arg === "crash") {
+          await this.#send("session.step.ended", step);
+          await this.#text("Working");
+          return process.exit(1);
+        }
         if (arg === "stop") {
           await this.#send("session.step.ended", { ...step, cost: 0 });
           return this.#text("Working");

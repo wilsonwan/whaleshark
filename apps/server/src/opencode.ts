@@ -1033,6 +1033,7 @@ export class OpenCodeSession {
     if (this.#turn?.manual && !this.#failure) this.#failure = lostTouch;
     this.#settled?.();
     this.#finishFailure();
+    this.#turn?.mapping.usage.report();
     this.#turn = undefined;
     this.#server.http.report({ type: "exited", ...exit });
   }
