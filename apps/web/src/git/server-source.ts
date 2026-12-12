@@ -33,6 +33,7 @@ type GitMethod =
   | "forge.account"
   | "pullRequests.get"
   | "pullRequests.refresh"
+  | "pullRequests.generate"
   | "pullRequests.publish"
   | "git.status"
   | "git.diff"
@@ -77,9 +78,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     );
     if (outcome.outcome === "result") return ok(outcome.result);
     if (outcome.outcome === "error") {
-      const unsupported = method.startsWith("git.")
-        ? noGitSupport
-        : "This server cannot publish pull requests yet. Update the server.";
+      const unsupported =
+        method === "pullRequests.generate"
+          ? "This server cannot suggest pull request text yet."
+          : method.startsWith("git.")
+            ? noGitSupport
+            : "This server cannot publish pull requests yet. Update the server.";
       const message = outcome.code === errorCode.unknownMethod ? unsupported : outcome.message;
       return failed(message, outcome.code);
     }
@@ -99,6 +103,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     getPullRequest: (session) => call("pullRequests.get", { session }),
     refreshPullRequest: (session, force) =>
       call("pullRequests.refresh", { session, ...(force ? { force: true } : {}) }),
+    generate: (session, comparison) =>
+      call("pullRequests.generate", { ...comparison, session }, 135_000),
     publish: (session, fields) => call("pullRequests.publish", { ...fields, session }, 600_000),
     connection: () => connection,
     subscribeConnection: (listener) => {

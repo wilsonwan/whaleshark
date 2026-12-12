@@ -276,7 +276,7 @@ describe("pull requests", () => {
     suggestedBase: null,
     upstream: false,
   };
-  test("account has no session, defaults omit flags and only Publish extends the timeout", async () => {
+  test("account has no session, defaults omit flags and Publish waits ten minutes", async () => {
     const { fake, source } = await connected();
     const account = { state: "signed-in", login: "a".repeat(39) } as const;
     for (const explicit of [false, true]) {
@@ -420,5 +420,80 @@ describe("the desktop boundary for pull requests", () => {
       { checks: { ...large.checks, items: [{ ...check, url: url + "x" }] } },
     ])
       expect(read(change)).toBe("failure");
+  });
+});
+
+describe("writing pull request text", () => {
+  const method = "pullRequests.generate";
+  const suggestion = { title: "Save", body: "Details", base: "dev", generated: true, cut: false };
+
+  test.each([{ includeChanges: false }, { includeChanges: true, base: "dev" }])(
+    "sends only the comparison %j",
+    async (params) => {
+      const fake = fakeServer(connectedState(1));
+      const source = createGitServerSource(fake.server);
+      const pending = source.generate("s1", params);
+      expect(
+        fake.requests.map(({ method, params, options }) => [method, params, options]),
+      ).toStrictEqual([[method, { session: "s1", ...params }, { timeoutMs: 135_000 }]]);
+      fake.replyTo(method, result<typeof method>(suggestion));
+      expect(await pending).toStrictEqual({ ok: true, value: suggestion });
+    },
+  );
+
+  test.each(["generation_busy", "timed_out", "unsupported", "unknown_method", "git_failed"])(
+    "reports %s separately from a transport timeout",
+    async (code) => {
+      const fake = fakeServer(connectedState(1));
+      const source = createGitServerSource(fake.server);
+      const ask = () => source.generate("s1", { includeChanges: true });
+      const pending = ask();
+      fake.replyTo(method, { outcome: "error", code, message: "Details" });
+      expect(await pending).toStrictEqual({
+        ok: false,
+        failure: {
+          code,
+          message:
+            code === "unknown_method"
+              ? "This server cannot suggest pull request text yet."
+              : "Details",
+        },
+      });
+      const lost = ask();
+      fake.replyTo(method, { outcome: "failure", reason: "timeout" });
+      expect(await lost).toEqual({ ok: false, failure: { message: appFailures.timeout } });
+    },
+  );
+
+  test("the bridge checks each suggestion field and bounds the server error", () => {
+    const read = (value: unknown) =>
+      readOutcome(method, { outcome: "result", connection: 1, result: value });
+    const largest = {
+      title: "😀".repeat(100),
+      body: "😀".repeat(8000),
+      base: "é".repeat(127) + "x",
+      generated: false,
+      cut: true,
+    };
+    for (const value of [largest, { ...suggestion, title: "a", body: "", base: "x" }])
+      expect(read(value)).toEqual(result<typeof method>(value));
+    for (const change of [
+      { title: "" },
+      { title: "a\nb" },
+      { title: largest.title + "x" },
+      { body: largest.body + "x" },
+      { base: "" },
+      { base: "a..b" },
+      { base: largest.base + "x" },
+      { cut: 1 },
+      { generated: null },
+    ])
+      expect(read({ ...largest, ...change })).toEqual({ outcome: "failure", reason: "invalid" });
+    const code = "😀".repeat(2000);
+    const message = "😀".repeat(4000);
+    for (const end of ["", "x"])
+      expect(
+        readOutcome(method, { outcome: "error", code: code + end, message: message + end }),
+      ).toEqual({ outcome: "error", code, message });
   });
 });
