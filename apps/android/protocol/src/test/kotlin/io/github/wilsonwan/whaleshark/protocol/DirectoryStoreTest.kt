@@ -303,8 +303,8 @@ class DirectoryStoreTest {
         assertThrows(UnsupportedOperationException::class.java) { entities.clear() }
     }
 
-    private fun session(seq: Long, state: String) =
-        """{"kind":"session","id":"s","seq":$seq,"data":{"project":"p","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1}}"""
+    private fun session(seq: Long, state: String, id: String = "s") =
+        """{"kind":"session","id":"$id","seq":$seq,"data":{"project":"p","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1}}"""
 
     @Test
     fun aBriefBusyIntervalCountsEvenWhenTheReplyCoversBothEvents() = runTest {
@@ -425,5 +425,67 @@ class DirectoryStoreTest {
         assertTrue(!store.activity.value.current)
         subscribedAt(store, 4)
         assertTrue(store.activity.value.current)
+    }
+
+    @Test
+    fun aSupersededCursorMustBeReachedEvenIfTheReplyWasIdle() = runTest {
+        val store = store()
+        val first = subscribing(store)
+        subscribedAt(store, 1)
+        server.send(reply(0, 4, true, session(4, "idle")))
+        first.await().getOrThrow()
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 3)
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 4)
+        assertTrue(store.activity.value.current)
+    }
+
+    @Test
+    fun aGapRequiresAnEntityNewerThanTheWorkBeforeItCanShowIdle() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(2, 3, session(3, "needs-you")))
+        testScheduler.runCurrent()
+        server.send(reply(1, 3, true, session(1, "idle")))
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current)
+        for (seq in 3L..4L) {
+            val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+            server.send(reply(subscribes().last().first, 4, true, session(seq, "idle")))
+            assertEquals(seq == 4L, check.await() != null)
+        }
+        assertTrue(store.activity.value.current && !store.activity.value.busy)
+    }
+
+    @Test
+    fun unresolvedWorkHasTheSameBoundAsTheDirectory() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val sessions = Array(MAX_ENTITIES) { session(3, "working", "s$it") }
+        server.send(changed(2, 3, *sessions))
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        server.send(changed(3, 4, session(4, "working", "extra")))
+        assertEquals(
+            ConnectionState.Ended(
+                ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
+            ),
+            server.connection.state.value,
+        )
+        assertTrue(!store.activity.value.current)
+    }
+
+    @Test
+    fun anOlderBusyEntityCannotLowerTheSequenceNeededToClearWork() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 3, session(3, "working")))
+        val older = subscribing(store)
+        server.send(reply(1, 3, true, session(1, "needs-you")))
+        older.await().getOrThrow()
+        val next = subscribing(store)
+        server.send(reply(2, 3, true, session(2, "idle")))
+        next.await().getOrThrow()
+        assertTrue(!store.activity.value.current && store.activity.value.busy)
     }
 }

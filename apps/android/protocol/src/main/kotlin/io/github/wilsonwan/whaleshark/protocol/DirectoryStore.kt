@@ -32,6 +32,8 @@ private fun Entity.busy() =
         else -> false
     }
 
+private fun Entity.coversWork(sequence: Long) = seq > sequence || seq == sequence && busy()
+
 /**
  * A copy of the server's directory, kept up to date from `directory.changed` events by their
  * cursor. Events that arrive while a subscribe is in flight are held, and judged once the reply is
@@ -55,6 +57,8 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private var current = false
     private var revision = 0L
     private var missing: Cursor? = null
+    private var observed: Cursor? = null
+    private val work = HashMap<EntityKey, Long>()
     private val mutableActivity = MutableStateFlow(DirectoryActivity(false, false, 0, 0, false))
     val activity = mutableActivity.asStateFlow()
 
@@ -63,7 +67,31 @@ class DirectoryStore(private val scope: CoroutineScope) {
         revision++
     }
 
+    private fun observe(next: Cursor, entities: List<Entity>): OutsideLock? {
+        val previous = observed
+        if (previous?.epoch != next.epoch) work.clear()
+        if (previous?.epoch != next.epoch || previous.seq < next.seq) observed = next
+        for (entity in entities) {
+            if (!entity.busy()) continue
+            if (work.size == MAX_ENTITIES && entity.key !in work) return tooManyEntities()
+            work[entity.key] = maxOf(work[entity.key] ?: entity.seq, entity.seq)
+        }
+        return null
+    }
+
+    private fun reconciled(): Boolean {
+        val snapshot = mutableSnapshot.value
+        if (snapshot.cursor != observed) return false
+        for ((key, seq) in work) {
+            val entity = snapshot.entities[key] ?: return false
+            if (!entity.coversWork(seq)) return false
+        }
+        work.clear()
+        return true
+    }
+
     private fun publish() {
+        if (current && inFlight == 0 && !reconciled()) invalidate()
         mutableActivity.value = DirectoryActivity(current, busy, revision, issued, inFlight > 0)
     }
 
@@ -159,6 +187,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val before = cursor
         val next = result?.let { Cursor(it.epoch, it.seq) }
         val gap = missing
+        if (next != null && next.epoch == observed?.epoch)
+            observe(next, result.entities)?.let {
+                return it
+            }
         when {
             generation < applied -> revision++
             result == null || next == null -> invalidate()
@@ -168,6 +200,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 invalidate()
             gap != null && before?.epoch == next.epoch && gap.epoch != next.epoch -> invalidate()
             else -> {
+                if (next.epoch != observed?.epoch && held.isEmpty() && !heldOverflowed)
+                    observe(next, result.entities)?.let {
+                        return it
+                    }
                 applied = generation
                 if (before != next && held.none { it.epoch == next.epoch && it.seq == next.seq })
                     revision++
@@ -185,8 +221,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private fun receive(source: ClientConnection, change: DirectoryChange) {
         val effect =
             synchronized(lock) {
+                if (source !== connection || (cursor == null && inFlight == 0)) return
+                val error = observe(Cursor(change.epoch, change.seq), change.entities)
                 when {
-                    source !== connection -> null
+                    error != null -> error
                     inFlight > 0 -> {
                         hold(change)
                         null
@@ -257,16 +295,16 @@ class DirectoryStore(private val scope: CoroutineScope) {
         }
     }
 
+    private fun tooManyEntities(): OutsideLock {
+        invalidate()
+        val owner = checkNotNull(connection)
+        return { owner.protocolError("the directory holds more than $MAX_ENTITIES entities") }
+    }
+
     private fun apply(cursor: Cursor, entities: List<Entity>, reset: Boolean): OutsideLock? {
         val next = if (reset) HashMap() else HashMap(snapshot.value.entities)
         for (entity in entities) {
-            if (next.size == MAX_ENTITIES && entity.key !in next) {
-                invalidate()
-                val owner = checkNotNull(connection)
-                return {
-                    owner.protocolError("the directory holds more than $MAX_ENTITIES entities")
-                }
-            }
+            if (next.size == MAX_ENTITIES && entity.key !in next) return tooManyEntities()
             if (entity.busy()) revision++
             next[entity.key] = entity
         }
@@ -274,7 +312,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         fun lostWork(entity: Entity): Boolean {
             if (!entity.busy()) return false
             val replacement = next[entity.key] ?: return true
-            return !replacement.busy() && replacement.seq <= entity.seq
+            return !replacement.coversWork(entity.seq)
         }
         if (
             (old.cursor?.epoch == cursor.epoch && old.entities.values.any(::lostWork)) ||
