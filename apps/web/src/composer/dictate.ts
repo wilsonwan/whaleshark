@@ -1,6 +1,11 @@
-import type { DictationModel } from "@whaleshark/protocol";
-import { dictationShortcut, unavailableLines } from "../dictation/display";
-import { busyMessage, record, type Recording } from "../dictation/record";
+import { cloudProviders, type DictationModel } from "@whaleshark/protocol";
+import {
+  dictationMessage,
+  providerNames,
+  dictationShortcut,
+  unavailableLines,
+} from "../dictation/display";
+import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import type { SessionSource } from "../sessions/data";
 import type { Draft } from "./drafts";
@@ -11,6 +16,7 @@ interface Active {
   model: string;
   machine: string;
   since: number;
+  notice?: string;
   preview?: { committed: string; tentative: string };
   send?: () => void;
 }
@@ -18,7 +24,8 @@ interface Active {
 export type Bar =
   | Active
   | { kind: "downloading"; model: DictationModel; cancel: () => void; failure?: string }
-  | { kind: "error" | "ready"; message: string };
+  | { kind: "error"; message: string; code?: SetupCode }
+  | { kind: "ready"; message: string };
 
 export function activeRecording(draft: Draft) {
   const { dictation } = draft.read();
@@ -27,8 +34,8 @@ export function activeRecording(draft: Draft) {
     : undefined;
 }
 
-function error(draft: Draft, message: string) {
-  draft.update({ dictation: { kind: "error", message } });
+function error(draft: Draft, message: string, code?: SetupCode) {
+  draft.update({ dictation: { kind: "error", message: dictationMessage(message), code } });
 }
 
 function download(draft: Draft, source: DictationSource, model: DictationModel) {
@@ -40,6 +47,11 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
     if (status.status === "unavailable") {
       unsubscribe();
       error(draft, unavailableLines[status.reason]);
+      return;
+    }
+    if (status.state.cloud && status.state.cloud.provider !== "local") {
+      unsubscribe();
+      draft.update({ dictation: undefined });
       return;
     }
     const current = status.state.models.find((m) => m.id === id);
@@ -63,7 +75,7 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
     void source.cancelDownload(id).then((reply) => {
       const current = draft.read().dictation;
       if (!reply.ok && current?.kind === "downloading" && current.cancel === cancel) {
-        failure = reply.failure.message;
+        failure = dictationMessage(reply.failure.message);
         draft.update({ dictation: { ...current, failure } });
       }
     });
@@ -105,8 +117,13 @@ export function dictate(
   }
   const { models, model } = status.state;
   const chosen = models.find((m) => m.id === model);
-  if (!chosen) return error(draft, unavailableLines.unreadable);
-  if (chosen.download.state !== "ready") return download(draft, source, chosen);
+  const provider = status.state.cloud?.provider ?? "local";
+  if (provider === "local") {
+    if (!chosen) return error(draft, unavailableLines.unreadable);
+    if (chosen.download.state !== "ready") return download(draft, source, chosen);
+  }
+  const local = chosen?.name ?? "Local model";
+  const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
   if (status.state.dictating) return error(draft, busyMessage(machine));
   let insertion = {
     original: text,
@@ -126,12 +143,20 @@ export function dictate(
 
   function update(change: Partial<Active>) {
     const active = activeRecording(draft);
-    if (active) draft.update({ dictation: { ...active, ...change } });
+    if (active?.recording === recording) draft.update({ dictation: { ...active, ...change } });
   }
 
   const recording = record(source, {
     machine,
-    started: (model) => update({ model: models.find((m) => m.id === model)?.name ?? chosen.name }),
+    started: (id) => {
+      const actual = cloudProviders.find((p) => id === `cloud.${p}`);
+      update({
+        model: actual
+          ? `${providerNames[actual]} (cloud)`
+          : (models.find((m) => m.id === id)?.name ?? local),
+      });
+    },
+    notice: (text) => update({ model: local, notice: text && dictationMessage(text) }),
     preview: (committed, tentative) =>
       update({ preview: committed || tentative ? { committed, tentative } : undefined }),
     text: (textPiece) => {
@@ -152,18 +177,20 @@ export function dictate(
       update({ preview: undefined });
     },
     transcribing: () => update({ kind: "transcribing" }),
-    missing: () => {
+    missing: (message) => {
       unsubscribe();
       const latest = source.state();
       if (latest.status === "unavailable") return error(draft, unavailableLines[latest.reason]);
+      if (provider !== "local" || (latest.state.cloud && latest.state.cloud.provider !== "local"))
+        return error(draft, message);
       const selected = latest.state.models.find((m) => m.id === latest.state.model);
       if (!selected) return error(draft, unavailableLines.unreadable);
       download(draft, source, selected);
     },
-    ended: (reason, message) => {
+    ended: (reason, message, code) => {
       unsubscribe();
       const send = activeRecording(draft)?.send;
-      if (reason === "error") error(draft, message ?? "Dictation failed.");
+      if (reason === "error") error(draft, message ?? "Dictation failed.", code);
       else {
         draft.update({ dictation: undefined });
         if (reason === "finished" && draft.read().text.trim()) send?.();
@@ -171,7 +198,7 @@ export function dictate(
     },
   });
   draft.update({
-    dictation: { kind: "listening", recording, machine, model: chosen.name, since: Date.now() },
+    dictation: { kind: "listening", recording, machine, model: label, since: Date.now() },
   });
 }
 

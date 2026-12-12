@@ -2,6 +2,7 @@ import { Fish, Folder } from "lucide-react";
 import { useState } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
+import { Agents } from "../agents/Agents";
 import { commandById, runCommand } from "../commands/registry";
 import { clearNewSessionAttachments, readyFiles, useDraft } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
@@ -241,6 +242,7 @@ export function NewSessionView() {
               ) : null}
             </div>
           )}
+          <Agents compact />
         </div>
       </div>
     </div>

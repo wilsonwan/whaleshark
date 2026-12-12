@@ -42,6 +42,7 @@ import type {
   ConnectionStatus,
   MachineSettings,
   SessionSource,
+  SetupEvent,
   SourceChange,
   SourceState,
   StartOutcome,
@@ -166,6 +167,7 @@ function agentOf({
   version,
   message,
   permissionModes,
+  setup,
   capabilities,
 }: ListedAgent): Agent {
   return {
@@ -174,6 +176,7 @@ function agentOf({
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
     version,
     message,
+    ...(setup && { setup }),
     modes: permissionModes ?? null,
     capabilities: capabilities
       ? {
@@ -256,6 +259,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   let getGeneration = 0;
   let epochAsked: string | undefined;
   let names = new Map<string, string>();
+  const setupListeners = new Set<(event: SetupEvent) => void>();
   let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
   let listings = 0;
   let namedBy = 0;
@@ -529,6 +533,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
   }
 
   function startOver() {
+    listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
     const before = { settings, archivedCount };
@@ -801,8 +806,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
     for (const id of ids) if (sessions.has(id)) touch(id);
   }
 
-  function listAgents(): Promise<Outcome<readonly Agent[]>> {
-    if (listing && listing.on === connection) return listing.result;
+  function listAgents(fresh = false): Promise<Outcome<readonly Agent[]>> {
+    if (!fresh && listing && listing.on === connection) return listing.result;
     const generation = ++listings;
     const entry = {
       on: connection,
@@ -836,6 +841,13 @@ export function createServerSource(server: DesktopServer): ServerSource {
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    if (
+      event.kind === "event" &&
+      (event.name === "agents.setupChanged" || event.name === "agents.setupOutput")
+    ) {
+      for (const listener of setupListeners) listener(event);
+      return;
+    }
     if (event.kind === "event" && event.name === "timeline.changed") {
       const follow = follows.get(event.data.session);
       if (follow) judgeTimeline(event.data.session, follow, event.data);
@@ -885,6 +897,29 @@ export function createServerSource(server: DesktopServer): ServerSource {
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
       : { ok: false, failure: failureOf(outcome) };
+  }
+
+  async function setupCall<
+    M extends "agents.setupStart" | "agents.setupInput" | "agents.setupStop" | "agents.setupRuns",
+    T,
+  >(
+    method: M,
+    params: Params<M>,
+    read: (result: Result<M>) => T,
+    receive?: (value: T) => void,
+  ): Promise<Outcome<T>> {
+    const on = connection;
+    const reply = await onMachine<M>(() =>
+      server.request(method, params).then((outcome) => {
+        if (outcome.outcome === "result" && on === connection && outcome.connection === on)
+          receive?.(read(outcome.result));
+        return outcome;
+      }),
+    );
+    if (on !== connection || (reply.outcome === "result" && reply.connection !== on))
+      return failed(appFailures.connection_lost);
+    if (reply.outcome === "error") return failed(reply.message, reply.code);
+    return reply.outcome === "result" ? ok(read(reply.result)) : failed(appFailures[reply.reason]);
   }
 
   const done = () => undefined;
@@ -1192,6 +1227,14 @@ export function createServerSource(server: DesktopServer): ServerSource {
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
     listAgents,
+    setupStart: (params) => setupCall("agents.setupStart", params, ({ run }) => run),
+    setupInput: (params) => setupCall("agents.setupInput", params, done),
+    setupStop: (params) => setupCall("agents.setupStop", params, done),
+    setupRuns: (receive) => setupCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
+    subscribeSetup(listener) {
+      setupListeners.add(listener);
+      return () => setupListeners.delete(listener);
+    },
     startSession,
   };
 }
