@@ -137,7 +137,7 @@ const finish = (code, text) => {
 };
 const hang = () => {
   if (env.FAKE_PID_FILE) fs.writeFileSync(env.FAKE_PID_FILE, process.pid + "\\n");
-  setInterval(() => {}, 1e6);
+  setTimeout(() => process.exit(0), 60_000);
 };
 
 if (args[0] === "--version") {

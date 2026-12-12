@@ -54,7 +54,7 @@ export const prompts = {
   reply: "Reply with the single word ok.",
   command: `Run the command \`cat ${notesFileName}\`, then reply with one word.`,
   list: "Write the numbers from 1 to 300, one per line, and nothing else.",
-  edit: `Change the word two to ${newWord} in ${notesFileName}, editing only that file, then reply with one word.`,
+  edit: `Use apply_patch, not a shell command, to change the word two to ${newWord} in ${notesFileName}, editing only that file, then reply with one word.`,
   resume: "Reply with the word you changed in the file, and nothing else.",
 } as const;
 

@@ -786,7 +786,7 @@ if (args[0] === "--version") {
       }, 20);
       running = { thread, turn, timer };
       return;
-    } else if (text.includes("Change the word two to")) {
+    } else if (text.includes("change the word two to")) {
       const word = /to (\\S+) in/.exec(text)[1];
       const file = path.join(process.cwd(), "notes.txt");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("two", word));
