@@ -65,7 +65,16 @@ function listing(
     name: hooks.name,
     ...(hooks.setup && { setup: { install: hooks.setup.install, signIn: null } }),
     tools: false,
-    permissionModes: [{ mode: "full-access", enforcedBy: "app" }],
+    permissionModes: [
+      ...(hooks === antigravity
+        ? [
+            { mode: "ask", enforcedBy: "agent" },
+            { mode: "accept-edits", enforcedBy: "agent" },
+            { mode: "auto", enforcedBy: "agent" },
+          ]
+        : []),
+      { mode: "full-access", enforcedBy: "app" },
+    ],
     capabilities: noCapabilities,
     state,
     version,

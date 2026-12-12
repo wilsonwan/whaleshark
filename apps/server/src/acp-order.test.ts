@@ -69,7 +69,13 @@ function lateWritingProcess(options: AgentProcessOptions, between: (id: number) 
       protocolVersion: 1,
       agentCapabilities: { sessionCapabilities: { resume: {} } },
     }),
-    "session/new": () => ({ sessionId: "a1" }),
+    "session/new": () => ({
+      sessionId: "a1",
+      modes: {
+        currentModeId: "accept-edits",
+        availableModes: [{ id: "accept-edits", name: "Accept edits" }],
+      },
+    }),
   };
   return {
     pid: 1,
@@ -100,7 +106,13 @@ function lateWritingProcess(options: AgentProcessOptions, between: (id: number) 
 function answeringProcess(options: AgentProcessOptions) {
   const answers: Record<string, unknown> = {
     initialize: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } },
-    "session/new": { sessionId: "a1" },
+    "session/new": {
+      sessionId: "a1",
+      modes: {
+        currentModeId: "accept-edits",
+        availableModes: [{ id: "accept-edits", name: "Accept edits" }],
+      },
+    },
   };
   return {
     pid: 1,
@@ -128,16 +140,20 @@ async function openWith(
   hooks: AcpHooks,
   spawn: typeof fake.spawn,
   clock: TestClock = new TestClock(),
+  reference?: string,
 ) {
   fake.spawn = spawn;
   const folder = mkdtempSync(join(tmpdir(), "ws-acp-order-"));
   folders.push(folder);
   const events: AdapterEvent[] = [];
-  const adapter = acpAdapter(hooks, {
-    locate: () => acpStandIn(),
-    clock,
-    versions: acpVersions,
-  });
+  const adapter = acpAdapter(
+    { ...hooks, readVersion: async () => [99, 0, 0] },
+    {
+      locate: () => acpStandIn(),
+      clock,
+      versions: acpVersions,
+    },
+  );
   const session = await adapter.open({
     sessionId: "order",
     folder,
@@ -145,7 +161,7 @@ async function openWith(
     model: null,
     thinkingLevel: null,
     trusted: true,
-    reference: undefined,
+    reference,
     report: (event) => events.push(event),
     drop: () => {},
     rawLog: () => {},
@@ -266,4 +282,390 @@ describe.each(hookSets)("$name, when it ends while the open is failing", (hooks)
     );
     await session.close();
   });
+});
+
+const availableModes = ["default", "accept-edits", "auto", "plan"].map((id) => ({ id, name: id }));
+const config = (value: string) => ({
+  configOptions: [
+    {
+      id: "policy",
+      type: "select",
+      category: "mode",
+      currentValue: value,
+      options: availableModes.map(({ id }) => ({ value: id, name: id })),
+    },
+  ],
+});
+const modeState = (currentModeId: string) => ({ modes: { availableModes, currentModeId } });
+const changed = (currentModeId: string, sessionId = "a1") =>
+  line({
+    method: "session/update",
+    params: { sessionId, update: { sessionUpdate: "current_mode_update", currentModeId } },
+  });
+const grant = (id: string, params: object = {}) =>
+  line({
+    id,
+    method: "session/request_permission",
+    params: {
+      sessionId: "a1",
+      toolCall: { toolCallId: "tool", kind: "execute", title: "ls" },
+      options: [
+        { kind: "allow_once", name: "Allow", optionId: "yes" },
+        { kind: "reject_once", name: "Deny", optionId: "no" },
+      ],
+      ...params,
+    },
+  });
+const question = (id: number | string, scope: object) =>
+  line({
+    id,
+    method: "elicitation/create",
+    params: {
+      mode: "form",
+      message: "Choose",
+      requestedSchema: { properties: { note: { type: "string" } } },
+      ...scope,
+    },
+  });
+const response = (id: number, result: object) => line({ id, result });
+const refused = (id: number) =>
+  line({ id, error: { code: -32602, message: "Refused " + "x".repeat(1200) } });
+type Message = { method: string; id: number; params: Record<string, unknown>; result?: unknown };
+
+async function peer(
+  initial: object,
+  reply: (message: Message) => string,
+  method = "session/new",
+  hooks = antigravity,
+) {
+  const sent: Message[] = [];
+  let send: (lines: string) => void = () => {};
+  const clock = new TestClock();
+  const { events, session } = await openWith(
+    hooks,
+    (options) => {
+      send = options.onOutput;
+      return {
+        ...answeringProcess(options),
+        write(text: string) {
+          const msg = JSON.parse(text) as Message;
+          sent.push(msg);
+          const { id } = msg;
+          setImmediate(() => {
+            if (msg.method === "initialize")
+              send(
+                response(id, {
+                  protocolVersion: 1,
+                  agentCapabilities: {
+                    loadSession: true,
+                    sessionCapabilities: method === "session/load" ? {} : { resume: {} },
+                  },
+                }),
+              );
+            else if (msg.method === method)
+              send(reply(msg) + response(id, { sessionId: "a1", ...initial }));
+            else send(reply(msg));
+          });
+        },
+      };
+    },
+    clock,
+    method === "session/new" ? undefined : "a1",
+  );
+  const count = (method: string) => sent.filter((msg) => msg.method === method).length;
+  return { sent, events, session, clock, count, send: (lines: string) => send(lines) };
+}
+
+describe.each(["session/new", "session/resume", "session/load"])(
+  "%s mode verification",
+  (method) => {
+    test.each([
+      ["missing base", modeState("default"), { ...antigravity, fullAccessBase: "missing" }],
+      ["contradiction", { ...config("default"), ...modeState("accept-edits") }, antigravity],
+      ["plan without a base", modeState("plan"), acpTest],
+      ["wrong config response", config("default"), antigravity],
+    ] as const)("%s prevents input and grants", async (_, initial, hooks) => {
+      const run = await peer(
+        initial,
+        (msg) =>
+          msg.method === "session/set_config_option"
+            ? grant("early") + response(msg.id, config("default"))
+            : "",
+        method,
+        hooks,
+      );
+      await expect(run.session.startTurn("never", [])).rejects.toThrow();
+      expect(run.events).toContainEqual(
+        expect.objectContaining({ type: "mode-refused", mode: "full-access" }),
+      );
+      expect(run.count("session/prompt")).toBe(0);
+      expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+      await run.session.close();
+    });
+  },
+);
+
+test.each(["before", "after"])(
+  "requires a matching mode update %s the empty reply",
+  async (when) => {
+    const run = await peer(modeState("default"), ({ method, id }) => {
+      if (method !== "session/set_mode") return "";
+      const update = changed("accept-edits");
+      return when === "before" ? update + response(id, {}) : response(id, {}) + update;
+    });
+    await run.session.startTurn("go", []);
+    await vi.waitFor(() => expect(run.count("session/prompt")).toBe(1));
+    await run.session.close();
+  },
+);
+
+test("neither a replayed nor a foreign update verifies an empty mode reply", async () => {
+  const run = await peer(
+    modeState("default"),
+    ({ method, id }) => {
+      if (method === "session/load")
+        return changed("accept-edits") + grant("replay") + question("past", { sessionId: "a1" });
+      return method === "session/set_mode"
+        ? response(id, {}) + changed("accept-edits", "other") + grant("early")
+        : "";
+    },
+    "session/load",
+  );
+  const start = Promise.resolve(run.session.startTurn("never", []));
+  await vi.waitFor(() => expect(run.sent.filter((m) => m.result)).toHaveLength(3));
+  run.clock.advance(30000);
+  await expect(start).rejects.toThrow();
+  expect(run.count("session/prompt")).toBe(0);
+  expect(run.events.some((e) => e.type === "request" || e.type === "mode-refused")).toBe(false);
+  expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+  await run.session.close();
+});
+
+test("a contradictory update next to a good reply fails the open", async () => {
+  const run = await peer(config("default"), ({ method, id }) =>
+    method === "session/set_config_option"
+      ? response(id, config("accept-edits")) + changed("plan")
+      : "",
+  );
+  await expect(run.session.startTurn("never", [])).rejects.toThrow();
+  expect(run.count("session/prompt")).toBe(0);
+  await run.session.close();
+});
+
+test("a refused switch preserves the previous mode and bounds the explanation", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id }) =>
+    method === "session/set_config_option" ? refused(id) : "",
+  );
+  await run.session.startTurn("work", []);
+  expect(await run.session.setMode("ask")).toEqual({
+    outcome: "refused",
+    text: expect.stringMatching(/^Refused .{1016}$/u),
+  });
+  run.send(grant("live"));
+  await vi.waitFor(() =>
+    expect(run.sent).toContainEqual(
+      expect.objectContaining({
+        id: "live",
+        result: { outcome: { outcome: "selected", optionId: "yes" } },
+      }),
+    ),
+  );
+  await run.session.close();
+});
+
+test("an unconfirmed switch cannot grant a request, and failed restoration ends the turn", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id, params }) => {
+    if (method !== "session/set_config_option") return "";
+    return params.value === "auto"
+      ? grant("unverified") + response(id, config("plan"))
+      : refused(id);
+  });
+  await run.session.startTurn("work", []);
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "refused" });
+  expect(run.count("session/set_config_option")).toBe(2);
+  expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+  expect(run.events).toContainEqual(
+    expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+  );
+  await run.session.close();
+});
+
+test("unsolicited changes during a turn restore immediately or cancel and close on refusal", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id }) =>
+    method === "session/set_config_option" ? refused(id) : "",
+  );
+  await run.session.startTurn("work", []);
+  run.send(changed("plan") + grant("unsafe"));
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("exited"));
+  expect(run.events).toContainEqual(
+    expect.objectContaining({ type: "mode-refused", mode: "full-access" }),
+  );
+  expect(run.events).toContainEqual(
+    expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+  );
+  expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+  expect(run.count("session/cancel")).toBe(1);
+});
+
+test("a switch during the gap wins over the previous mode and a late gap answer", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id, params }) => {
+    if (method === "session/prompt") return response(id, { stopReason: "end_turn" });
+    if (method === "session/set_config_option") return response(id, config(String(params.value)));
+    return "";
+  });
+  await run.session.startTurn("first", []);
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  run.send(changed("plan"));
+  await vi.waitFor(() => expect(run.count("session/set_config_option")).toBe(1));
+  const next = run.session.startTurn("second", []);
+  await vi.waitFor(() => expect(run.count("_whaleshark/turn")).toBe(1));
+  expect(await run.session.setMode("ask")).toEqual({ outcome: "switched" });
+  run.clock.advance(1000);
+  await next;
+  const gap = run.sent.find((m) => m.method === "_whaleshark/turn")!;
+  run.send(response(gap.id, config("accept-edits")));
+  await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
+  expect(
+    run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
+  ).toEqual(["accept-edits", "default"]);
+  await run.session.close();
+});
+
+test("opening and prompt forms require live typed scope and do not block the reader", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id }) => {
+    if (method === "session/new")
+      return (
+        question("open", { requestId: id }) +
+        question("wrong", { requestId: String(id) }) +
+        grant("premature")
+      );
+    if (method === "session/prompt")
+      return (
+        question(7, { requestId: id }) +
+        question(7, { sessionId: "a1" }) +
+        question("7", { sessionId: "a1", toolCallId: "tool" }) +
+        question("foreign", { sessionId: "other" }) +
+        grant("other", { sessionId: "elsewhere", _meta: { requestId: id } }) +
+        question("long", { sessionId: "a1", toolCallId: "x".repeat(257) }) +
+        chunk("progress")
+      );
+    return "";
+  });
+  await run.session.startTurn("go", []);
+  await vi.waitFor(() => expect(run.events.some((e) => e.type === "item-added")).toBe(true));
+  const requests = run.events.filter((e) => e.type === "request");
+  expect(requests).toHaveLength(3);
+  expect(new Set(requests.map((e) => e.key)).size).toBe(3);
+  run.send(line({ method: "$/cancel_request", params: { requestId: 7 } }));
+  await vi.waitFor(() =>
+    expect(run.events.filter((e) => e.type === "request-withdrawn")).toEqual([
+      { type: "request-withdrawn", key: requests[1]!.key },
+    ]),
+  );
+  for (const { key } of requests) run.session.answer(key, { kind: "question", answers: null });
+  await vi.waitFor(() => expect(run.sent.filter((m) => m.result)).toHaveLength(8));
+  expect(run.sent.filter((m) => m.result).map((m) => [m.id, m.result])).toEqual(
+    expect.arrayContaining([
+      [7, { action: "cancel" }],
+      ["7", { action: "decline" }],
+      ["wrong", { action: "cancel" }],
+      ["open", { action: "decline" }],
+      ["foreign", { action: "cancel" }],
+      ["long", { action: "cancel" }],
+    ]),
+  );
+  expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+  await run.session.close();
+});
+
+test("a decision during a switch waits for verification before granting the tool", async () => {
+  const run = await peer(config("default"), () => "");
+  await run.session.setMode("ask");
+  await run.session.startTurn("go", []);
+  run.send(grant("decision"));
+  await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("request"));
+  const decision = run.events.find((e) => e.type === "request")!;
+  const switching = run.session.setMode("auto");
+  run.session.answer(decision.key, { kind: "approval", choice: "0" });
+  await vi.waitFor(() => expect(run.count("session/set_config_option")).toBe(1));
+  expect(run.sent.filter((m) => m.result)).toHaveLength(0);
+  const switchId = run.sent.find((m) => m.method === "session/set_config_option")!.id;
+  run.send(response(switchId, config("auto")));
+  expect(await switching).toEqual({ outcome: "switched" });
+  await vi.waitFor(() =>
+    expect(run.sent).toContainEqual(
+      expect.objectContaining({
+        id: "decision",
+        result: { outcome: { outcome: "selected", optionId: "yes" } },
+      }),
+    ),
+  );
+  await run.session.close();
+});
+
+test("an unreadable switch response fails without narrowing and restores before further input", async () => {
+  const run = await peer(config("accept-edits"), ({ method, id, params }) =>
+    method === "session/set_config_option"
+      ? response(id, params.value === "auto" ? {} : config("accept-edits"))
+      : "",
+  );
+  await run.session.startTurn("go", []);
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+  expect(run.count("session/set_config_option")).toBe(2);
+  expect(run.events.some((e) => e.type === "mode-refused")).toBe(false);
+  await run.session.close();
+});
+
+test("agent-enforced full access still sends a permission to the person", async () => {
+  const run = await peer(modeState("default"), () => "", "session/new", {
+    ...acpTest,
+    modes: { "full-access": "default" },
+  });
+  await run.session.startTurn("go", []);
+  run.send(grant("decision") + question("form", { sessionId: "a1" }));
+  await vi.waitFor(() => expect(run.events.filter((e) => e.type === "request")).toHaveLength(2));
+  await run.session.close();
+  expect(run.sent.filter((m) => m.result).map((m) => m.result)).toEqual([
+    { outcome: { outcome: "cancelled" } },
+    { action: "cancel" },
+  ]);
+});
+
+test.each([
+  ["full-access", "accept-edits", "enableTerminalSandbox", true],
+  ["ask", "default", "toolPermission", "always-proceed"],
+  ["accept-edits", "accept-edits", "toolPermission", "proceed-in-sandbox"],
+  ["auto", "auto", "toolPermission", "strict"],
+] as const)(
+  "a reported policy incompatible with %s blocks launch",
+  async (mode, target, id, currentValue) => {
+    const run = await peer(
+      { configOptions: [...config(target).configOptions, { id, currentValue }] },
+      () => "",
+    );
+    expect(await run.session.setMode(mode)).toEqual({ outcome: "switched" });
+    await expect(run.session.startTurn("never", [])).rejects.toThrow();
+    expect(run.events).toContainEqual(expect.objectContaining({ type: "mode-refused", mode }));
+    expect(run.count("session/prompt")).toBe(0);
+    await run.session.close();
+  },
+);
+
+test("leaving auto needs an unsandboxed reply even when the mode id matches", async () => {
+  const run = await peer(config("auto"), ({ method, id, params }) => {
+    if (method !== "session/set_config_option") return "";
+    return response(id, {
+      configOptions: [
+        ...config(String(params.value)).configOptions,
+        { id: "enableTerminalSandbox", currentValue: true },
+      ],
+    });
+  });
+  await run.session.setMode("auto");
+  await run.session.startTurn("work", []);
+  expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "refused" });
+  expect(
+    run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
+  ).toEqual(["accept-edits", "auto"]);
+  await run.session.close();
 });

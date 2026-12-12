@@ -4,10 +4,12 @@ import {
   RequestError,
   type AnyMessage,
   type ClientConnection,
-  type RequestPermissionRequest,
+  type CreateElicitationResponse,
   type RequestPermissionResponse,
   type Stream,
 } from "@agentclientprotocol/sdk";
+import { sensitive } from "./acp-forms.ts";
+import { readId } from "./acp-answers.ts";
 import { LineSplitter } from "./agent-process.ts";
 import { StreamBatch } from "./stream-batch.ts";
 import { quote } from "./log.ts";
@@ -34,6 +36,9 @@ export class TooManyRequests extends Error {
   }
 }
 
+export type RpcId = number | string;
+type Reply<T> = T | Promise<T>;
+
 export interface AcpLinkOptions {
   write: (text: string) => void;
   pauseOutput: () => void;
@@ -44,12 +49,15 @@ export interface AcpLinkOptions {
   log: (line: string) => void;
   clock: SessionClock;
   onUpdate: (params: unknown) => void;
-  onPermission: (params: RequestPermissionRequest) => RequestPermissionResponse;
+  onPermission: (params: unknown, id: RpcId) => Reply<RequestPermissionResponse>;
+  onQuestion?: (params: unknown, id: RpcId) => Reply<CreateElicitationResponse>;
+  onWithdraw?: (id: RpcId) => void;
 }
 
 type Classified =
   | { kind: "update"; params: unknown }
-  | { kind: "request" }
+  | { kind: "request"; id: RpcId }
+  | { kind: "cancel"; id: RpcId }
   | { kind: "response"; id: string | number }
   | { kind: "notification" };
 
@@ -57,7 +65,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isId = (value: unknown): value is string | number =>
-  typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+  readId(value) !== undefined || Number.isSafeInteger(value);
 
 /** No looser than the library's own rules, so that it takes every line it is given. */
 function classify(value: unknown): Classified | undefined {
@@ -66,11 +74,17 @@ function classify(value: unknown): Classified | undefined {
   if (Object.hasOwn(value, "method")) {
     if (typeof value.method !== "string") return undefined;
     if (!hasId) {
+      if (
+        value.method === "$/cancel_request" &&
+        isRecord(value.params) &&
+        isId(value.params.requestId)
+      )
+        return { kind: "cancel", id: value.params.requestId };
       return value.method === updateMethod
         ? { kind: "update", params: value.params }
         : { kind: "notification" };
     }
-    return isId(value.id) ? { kind: "request" } : undefined;
+    return isId(value.id) ? { kind: "request", id: value.id } : undefined;
   }
   if (!hasId || !isId(value.id)) return undefined;
   const hasResult = Object.hasOwn(value, "result");
@@ -92,7 +106,8 @@ export class AcpLink {
   #batch: StreamBatch;
   #input: ReadableStreamDefaultController<Uint8Array> | undefined;
   #connection: ClientConnection;
-  #sent = new Set<string | number>();
+  #sent = new Map<RpcId, string>();
+  #received = new Map<RpcId, { params?: unknown; written?: () => void }>();
   #inFlight = 0;
   #replaying = false;
   #replayed = 0;
@@ -125,11 +140,35 @@ export class AcpLink {
       write: (chunk) => {
         const text = this.#decoder.decode(chunk);
         options.write(text);
-        this.writeRaw(`to the agent: ${text.trimEnd()}`);
+        const sent: unknown = JSON.parse(text);
+        if (isRecord(sent) && isId(sent.id) && !("method" in sent)) {
+          this.#received.get(sent.id)?.written?.();
+          this.#received.delete(sent.id);
+        }
+        if (isRecord(sent) && isRecord(sent.result) && sent.result.action === "accept") {
+          this.writeRaw(
+            `to the agent: ${JSON.stringify({ id: sent.id, result: { action: "accept" } })}`,
+          );
+        } else this.writeRaw(`to the agent: ${text.trimEnd()}`);
       },
     });
     const app = client()
-      .onRequest("session/request_permission", ({ params }) => options.onPermission(params))
+      .onRequest(
+        "session/request_permission",
+        (params: unknown) => params,
+        ({ requestId }) =>
+          isId(requestId)
+            ? options.onPermission(this.#take(requestId), requestId)
+            : { outcome: { outcome: "cancelled" } },
+      )
+      .onRequest(
+        "elicitation/create",
+        (params: unknown) => params,
+        ({ requestId }) =>
+          isId(requestId) && options.onQuestion
+            ? options.onQuestion(this.#take(requestId), requestId)
+            : { action: "cancel" },
+      )
       .onRequest("*", ({ method }) => {
         options.log(`Refused a request of the agent: ${quote(method, 64)}`);
         throw RequestError.methodNotFound(method);
@@ -139,8 +178,27 @@ export class AcpLink {
     );
   }
 
+  #take(id: RpcId) {
+    const request = this.#received.get(id);
+    const params = request?.params;
+    if (request) delete request.params;
+    return params;
+  }
+
+  async repliesWritten() {
+    await Promise.all(
+      [...this.#received.values()].map(
+        (request) => new Promise<void>((resolve) => (request.written = resolve)),
+      ),
+    );
+  }
+
   get unanswered(): number {
     return this.#sent.size;
+  }
+
+  outstanding(id: unknown): string | undefined {
+    return isId(id) ? this.#sent.get(id) : undefined;
   }
 
   push(text: string): void {
@@ -156,6 +214,7 @@ export class AcpLink {
   end(onFinished: () => void = () => {}): void {
     if (this.#closed || this.#ended) return;
     this.#ended = true;
+    this.#releaseRequests();
     this.#onFinished = onFinished;
     this.#lines.end();
     this.#drain();
@@ -172,6 +231,7 @@ export class AcpLink {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#releaseRequests();
     this.#waiting = [];
     this.#release();
     this.#batch.flush();
@@ -231,8 +291,8 @@ export class AcpLink {
     }
   }
 
-  notify(method: string, params: unknown): void {
-    this.#connection.agent.notify(method, params).catch(() => {});
+  notify(method: string, params: unknown): Promise<void> {
+    return this.#connection.agent.notify(method, params).catch(() => {});
   }
 
   #recording(stream: Stream): Stream {
@@ -259,7 +319,8 @@ export class AcpLink {
     );
     const writable = new WritableStream<AnyMessage>({
       write: async (message) => {
-        if ("method" in message && "id" in message && isId(message.id)) this.#sent.add(message.id);
+        if ("method" in message && "id" in message && isId(message.id))
+          this.#sent.set(message.id, message.method);
         const writer = stream.writable.getWriter();
         try {
           await writer.write(message);
@@ -295,6 +356,11 @@ export class AcpLink {
     if (!this.#holding) this.#release();
     if (this.#ended && !this.#holding && this.#waiting.length === 0) this.#finishEnd();
     this.#pace();
+  }
+
+  #releaseRequests() {
+    for (const request of this.#received.values()) request.written?.();
+    this.#received.clear();
   }
 
   #release(): void {
@@ -333,21 +399,54 @@ export class AcpLink {
       return false;
     }
     const message = classify(parsed);
+    let logged = line;
+    let params: unknown;
+    if (
+      isRecord(parsed) &&
+      (parsed.method === "session/request_permission" || parsed.method === "elicitation/create")
+    ) {
+      if (
+        parsed.method === "elicitation/create" ||
+        sensitive(line) ||
+        message?.kind !== "request"
+      ) {
+        logged = JSON.stringify({
+          id: message?.kind === "request" ? message.id : undefined,
+          method: parsed.method,
+        });
+      }
+      if (message?.kind !== "request") {
+        this.#options.drop("an agent request without a usable id");
+        return false;
+      }
+      // The SDK retains the wire message until its handler answers. Give it only the
+      // envelope and take the payload synchronously when the handler starts.
+      params = parsed.params;
+      line = JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: parsed.method, params: {} });
+    }
     if (message === undefined) {
-      this.writeRaw(line);
+      this.writeRaw(logged);
       this.#options.drop(
         "a line from the agent that is not a request, a response or a notification",
       );
     } else if (message.kind === "update") {
       this.#update(line, message.params);
     } else if (message.kind === "notification") {
-      this.writeRaw(line);
+      this.writeRaw(logged);
       this.#options.drop("a notification from the agent that Whaleshark does not use");
     } else if (message.kind === "response" && !this.#sent.delete(message.id)) {
-      this.writeRaw(line);
+      this.writeRaw(logged);
       this.#options.drop("a response to a request that was not sent or is answered already");
     } else {
-      this.writeRaw(line);
+      this.writeRaw(logged);
+      if (message.kind === "request") {
+        if (this.#received.has(message.id)) {
+          this.#options.drop("a duplicate request from the agent");
+          return false;
+        }
+        this.#received.set(message.id, { params });
+      }
+      if (message.kind === "cancel") this.#options.onWithdraw?.(message.id);
       this.#input?.enqueue(this.#encoder.encode(`${line}\n`));
       return true;
     }

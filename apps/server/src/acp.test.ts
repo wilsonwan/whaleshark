@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readdirSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -7,7 +15,7 @@ import { acpAdapter, clientCapabilities, locateProgram, type AcpProgram } from "
 import type { AcpHooks } from "./acp-hooks.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
-import { formatVersion, type Version } from "./agent-versions.ts";
+import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
@@ -117,12 +125,21 @@ describe.each(hookSets)("finding the program of $name", (hooks) => {
 
 describe("the adapter's members", () => {
   test.each(hookSets)(
-    "$name is offered in full access only, enforced by the app, with no capability",
+    "$name offers its modes in ladder order, with only full access enforced by the app",
     async (hooks) => {
       const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
       expect(adapter.id).toBe(hooks.id);
       expect(adapter.name).toBe(hooks.name);
-      expect(adapter.permissionModes).toEqual([{ mode: "full-access", enforcedBy: "app" }]);
+      expect(adapter.permissionModes).toEqual([
+        ...(hooks === antigravity
+          ? [
+              { mode: "ask", enforcedBy: "agent" },
+              { mode: "accept-edits", enforcedBy: "agent" },
+              { mode: "auto", enforcedBy: "agent" },
+            ]
+          : []),
+        { mode: "full-access", enforcedBy: "app" },
+      ]);
       expect(adapter.capabilities).toEqual({
         models: false,
         compact: false,
@@ -453,6 +470,7 @@ describe.each(hookSets)("the client's offer to $name", (hooks) => {
         terminal: false,
         auth: { terminal: false },
         session: { notices: {} },
+        elicitation: { form: {} },
       },
     });
     expect(clientCapabilities).toEqual(params.clientCapabilities);
@@ -959,7 +977,7 @@ describe.each(hookSets)("setting the mode of $name", (hooks) => {
     await turnEnd(run);
     expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
     expect(sent(run, "session/set_config_option")).toHaveLength(
-      hooks.fullAccessBase === undefined ? 0 : 2,
+      hooks.fullAccessBase === undefined ? 0 : 1,
     );
   });
 
@@ -1084,4 +1102,57 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
     await closing;
     expect(exits(run)).toHaveLength(1);
   });
+});
+
+test.each(["resume", "load"] as const)(
+  "the isolation arguments and settings reach version, launch, new and %s",
+  async (method) => {
+    const versions: string[][] = [];
+    const hooks: AcpHooks = {
+      ...acpTest,
+      untrusted: { args: ["--isolate"], settings: { projectConfig: false } },
+      readVersion: async (run) => {
+        versions.push([...run.args]);
+        return readProgramVersion(run);
+      },
+    };
+    const program = acpStandIn({ capabilities: [method, "close"] });
+    let reference: string | undefined;
+    for (const request of ["session/new", `session/${method}`]) {
+      const run = await openWith(hooks, { program, trusted: false, reference });
+      await run.session.startTurn("env", []);
+      await turnEnd(run);
+      expect(versions.at(-1)).toEqual([...program.args, "--isolate"]);
+      expect(agentTexts(run)[0]).toContain("args: serve-acp --isolate\nprojectConfig: false");
+      expect(sent(run, request)[0]).toContain('"projectConfig":false');
+      expect(readdirSync(run.folder)).toEqual([]);
+      expect(
+        readdirSync(home, { recursive: true }).filter(
+          (entry) => !String(entry).startsWith(".acp-stand-in"),
+        ),
+      ).toEqual([".local", ".local/bin"]);
+      if (!reference) reference = run.events.find((e) => e.type === "reference")?.reference;
+      expect(reference).toBeDefined();
+      await run.session.close();
+    }
+  },
+);
+
+test("a switch while opening takes effect before the first prompt", async () => {
+  const run = await openWith(antigravity, { startScript: "held-open" });
+  const start = run.session.startTurn("mode", []);
+  await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+  const switchMode = run.session.setMode("auto");
+  writeFileSync(join(run.folder, "release"), "");
+  expect(await switchMode).toEqual({ outcome: "switched" });
+  await start;
+  await turnEnd(run);
+  expect(agentTexts(run)).toEqual(["auto"]);
+});
+
+test("a mode stored before launch is checked on first use", async () => {
+  const run = await openWith(antigravity, { startScript: "modes-without-auto" });
+  expect(await run.session.setMode("auto")).toEqual({ outcome: "switched" });
+  expect(await failure(run, "mode")).toBe(acpTexts.modeUnavailable(antigravity.name));
+  expect(sent(run, "session/prompt")).toEqual([]);
 });

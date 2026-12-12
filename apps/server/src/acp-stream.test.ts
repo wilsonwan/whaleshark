@@ -525,3 +525,45 @@ describe("the raw log", () => {
     expect(joined.indexOf('"n":2')).toBeLessThan(joined.indexOf('"result":{}'));
   });
 });
+
+test("only safe integer or bounded string request ids reach a handler", async () => {
+  const seen: (string | number)[] = [];
+  const made = harness({
+    onQuestion: (_, id) => {
+      seen.push(id);
+      return { action: "cancel" };
+    },
+  });
+  const valid = [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, "x".repeat(1024), "1", 1];
+  for (const id of [...valid, Number.MAX_SAFE_INTEGER + 1, 1.5, "", "x".repeat(1025)]) {
+    made.link.push(
+      JSON.stringify({ jsonrpc: "2.0", method: "elicitation/create", id, params: {} }) + "\n",
+    );
+  }
+  await made.link.settled();
+  expect(seen).toEqual(valid);
+  expect(made.drops).toHaveLength(4);
+});
+
+test("waiting for an answer keeps the stream open and logs neither form nor response content", async () => {
+  let answer = () => {};
+  const made = harness({
+    onQuestion: () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ action: "accept", content: { value: "answer-canary" } });
+      }),
+  });
+  const params = { message: "question-canary", mode: "form" };
+  made.link.push(
+    JSON.stringify({ jsonrpc: "2.0", method: "elicitation/create", params, id: "question" }) +
+      "\n" +
+      update() +
+      "\n",
+  );
+  await made.link.settled();
+  expect(made.updates).toHaveLength(1);
+  answer();
+  await made.link.repliesWritten();
+  expect(made.written.join("")).toContain("answer-canary");
+  expect(made.raw.join("")).not.toContain("canary");
+});
