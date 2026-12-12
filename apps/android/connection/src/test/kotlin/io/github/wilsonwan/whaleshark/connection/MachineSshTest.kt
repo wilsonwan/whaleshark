@@ -34,6 +34,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -98,6 +101,62 @@ class MachineSshTest {
             machine.directory.snapshot.collect { shown.add(it) }
         }
         return shown
+    }
+
+    @Test
+    fun equivalentIncompatibleRepliesHaveDistinctEvidenceEvenWhenThePinChanges() = sshTest {
+        server.greeting = Hello(2, emptyList(), AppInfo("whaleshark-server", "9.0.0"))
+        val ssh = ssh()
+        val machine = machine(ssh.address)
+        assertNull(machine.currentAttach)
+        machine.start()
+        val first = machine.reaches<MachineState.Incompatible>()
+        val attempt = checkNotNull(machine.currentAttach)
+        assertSame(first, attempt.state)
+        assertEquals(ssh.address, attempt.target.address)
+        assertEquals(ssh.hostKey, attempt.target.key)
+        val waiting = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        ssh.behaviour = { remote ->
+            waiting.complete(Unit)
+            runBlocking { resume.await() }
+            server.behind()(remote)
+        }
+        machine.connect()
+        waiting.await()
+        assertNull(machine.currentAttach)
+        phone.knownHosts.forget(machine.entry.id, ssh.address)
+        resume.complete(Unit)
+        assertEquals(first, machine.reaches<MachineState.Incompatible>())
+        val second = checkNotNull(machine.currentAttach)
+        assertNotSame(attempt, second)
+        assertEquals(ssh.hostKey, second.target.key)
+        phone.close()
+        assertNull(machine.currentAttach)
+    }
+
+    @Test
+    fun missingAndOldServersRetainTheVerifiedRoute() = sshTest {
+        for ((reply, reason) in
+            listOf(
+                scripted(line = "WHALESHARK-ATTACH 1 not-installed") to NotInstalledReason.Missing,
+                scripted(line = null, exit = 2) to NotInstalledReason.Old,
+            )) {
+            val ssh = ssh(behaviour = reply)
+            val machine = machine(ssh.address)
+            machine.start()
+            val state = machine.reaches<MachineState.NotInstalled>()
+            assertEquals(reason, state.reason)
+            val attempt = checkNotNull(machine.currentAttach)
+            assertSame(state, attempt.state)
+            assertEquals("machine-1", attempt.target.id)
+            assertEquals("me", attempt.target.user)
+            assertEquals(ssh.address, attempt.target.address)
+            assertEquals(ssh.hostKey, attempt.target.key)
+            machine.close()
+            machine.reaches<MachineState.Idle>()
+            assertNull(machine.currentAttach)
+        }
     }
 
     @Test

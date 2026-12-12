@@ -152,6 +152,7 @@ async function startPackaged() {
 
 test("the packaged default instance refreshes its menu entry on startup", async () => {
   await startPackaged();
+  expect(app.setDesktopName).toHaveBeenLastCalledWith("whaleshark.desktop");
   expect(menu).toHaveBeenCalledExactlyOnceWith(
     "refresh",
     root,
@@ -217,6 +218,9 @@ test.each([
       const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
       const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
       expect(JSON.parse(startup.slice(startupSwitch.length)).pairing).toBe(enabled);
+      expect(JSON.parse(startup.slice(startupSwitch.length)).sshMultiplexing).toBe(
+        platform !== "win32",
+      );
       expect(handle.mock.calls.some(([channel]) => channel === pairingChannels.read)).toBe(enabled);
     } finally {
       Object.defineProperty(process, "platform", original);

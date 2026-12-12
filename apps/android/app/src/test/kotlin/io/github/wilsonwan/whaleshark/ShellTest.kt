@@ -104,6 +104,8 @@ class ScriptedApp : WhalesharkApp() {
 
                 override suspend fun run(command: String): SshCommand? = null
 
+                override fun abort() = Unit
+
                 override suspend fun close() = Unit
             }
         val client = SshClient { _, _, trusts ->

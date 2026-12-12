@@ -437,9 +437,9 @@ A session is a conversation with one agent, in one project's folder. The server 
 
 A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
 
-- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A session started by an agent belongs to the user. Its first `user` item carries `from: { session: <id> }` with the launcher’s id. Messages from a person omit `from`.
+- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A session started by an agent belongs to the user. Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
-- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). It adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A send that succeeds, whatever its `delivery`, also makes the session read, wakes it and unarchives it, in the same transaction as the message; to an archived session it fails with `too_many_sessions`, and changes nothing, when that would pass the cap. It takes an optional `delivery`, see [The follow-up queue](#the-follow-up-queue). A send with no `delivery`, or `start`, while the session is `working` or `needs-you` fails with `session_busy`, so only one turn runs at a time.
+- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is neither it changes nothing and succeeds.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
 - `sessions.rename`, `sessions.pin`, `sessions.snooze`, `sessions.archive`, `sessions.markRead` and `sessions.markUnread` fail with `not_found` when no session has the id. One that changes nothing makes no directory change. Each that archives or unarchives a session is followed by the `machine`'s change, before the reply. The server logs each archive, unarchive and snooze woken by its time, and never a title or a query.
@@ -447,9 +447,9 @@ A later version adds a state by growth. A client that meets a `state` it does no
 
 ### The follow-up queue
 
-Each session has a queue of messages the user wrote while its agent worked. The server holds it, stores it, and drains it with or without a client. It survives a restart. Every agent has the queue.
+Each session has a queue of messages a person or another agent sent while its agent worked. The server holds it, stores it, and drains it with or without a client. It survives a restart. Every agent has the queue.
 
-`sessions.send` takes an optional `delivery`, one of three values and no other. Absent, it is `start`.
+`sessions.send` takes an optional `delivery`, one of three values and no other. It defaults to `start` for a person and `queue` for the `session_send` tool.
 
 | `delivery` | No turn runs               | A turn runs (`working` or `needs-you`)                                                                                                             |
 | ---------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -466,14 +466,15 @@ An entry has these fields:
 | `id`          | Made by the server: 1 to 64 ASCII letters, digits and hyphens, unique within the session.                              |
 | `kind`        | `follow-up`: it waits for the turn to end. `steer`: it was sent to steer the running turn, and not yet taken.          |
 | `text`        | The message, as `sessions.send` takes it: empty or only white space when it has attachments.                           |
-| `at`          | When the user sent it, in milliseconds since the epoch.                                                                |
+| `from`        | An agent’s message carries `{ session: <id> }` with the sending session’s id. A person’s message omits this field.     |
+| `at`          | When the message was sent, in milliseconds since the epoch.                                                            |
 | `attachments` | Present only when the message has at least one: its attachments, as in [Attachments](#attachments), in the order sent. |
 
 `kind` is an open set of 1 to 64 characters. A client that meets a `kind` it does not know keeps the entry and shows its `text`.
 
 - A session holds at most 20 entries, and the server at most 1,000 across every session. A `queue` or `steer` send that would pass either limit fails with `queue_full`, and nothing changes.
 - The directory carries only a summary, the session's `queue` field with `count` and `version`, never the text. A client reads the entries with `sessions.queue` when the `version` changes.
-- `sessions.queue` takes `session`. It gives `entries`: the session's queue, oldest first, each with `id`, `kind`, `text` and `at`. The largest result, 20 entries of 100,000 characters at their largest encoded size, fits in one frame.
+- `sessions.queue` takes `session`. It gives `entries`: the session's queue, oldest first, each with `id`, `kind`, `text` and `at`, and optionally `from` and `attachments`. The largest result, 20 entries of 100,000 characters at their largest encoded size, fits in one frame.
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
 - No method changes an entry's text. A user edits an entry by removing it and sending it again.
 
@@ -482,11 +483,13 @@ An entry has these fields:
 - An agent that offers steering says so in `capabilities.steer` of `agents.list`. A `steer` send to any other agent fails with `unsupported`.
 - The server hands the entry to the agent at once when the turn's agent session is open. While the turn waits for it to open, as while a trust request is open, the entry waits and is handed as soon as it is open.
 - When the agent takes the message into its conversation, the server removes the entry from the queue and adds a `user` item with its text at the end of the timeline, in one change. A steered message therefore sits in the timeline where the agent read it, and looks like a message that started a turn.
-- When the turn ends, in any way, while `steer` entries remain, each becomes a `follow-up` entry, at the front of the queue, in the order they were sent. No message a user sent is lost.
+- When the turn ends, any remaining `steer` entries return as `follow-up` entries at the front of the queue in the order sent. The server holds back any message whose receipt is still uncertain.
 
 #### Draining
 
-- When a turn ends normally, so that the session becomes `done`, and the queue holds a `follow-up` entry, the server starts the next turn with the oldest one: it removes the entry, adds its `user` item, and sets the state to `working`. It does not change `lastActivity`. This repeats after each turn that ends normally, one entry per turn, until the queue is empty.
+- When a turn ends normally, the server starts the next turn with the oldest eligible `follow-up`. It removes the entry, adds its `user` item and sets the state to `working`. It leaves `lastActivity` alone. A message keeps its `from` when it starts a turn or the agent takes it as a steer.
+- Before delivering an agent’s queued message or deferred steer, the server checks that the target’s permission mode is no higher than the sender’s mode both now and when it sent the message. If the check fails, the server holds the message back and adds a notice.
+- A held message appears as a `follow-up` and can be removed. The server skips it when draining the queue, even after a restart.
 - After a turn that ends in any other way, stopped, failed or interrupted, the queue waits and nothing is sent. The next turn that ends normally drains it again.
 - After a server restart, the queue waits too: nothing is sent on its own, and a turn that ended normally before the restart is not settled again.
 - Draining needs no client.
@@ -564,7 +567,7 @@ Each session has one read mark, on the server, which every client sees: `unread`
 
 - **Unread by activity.** A turn's end, whatever its outcome, including a turn the server records as interrupted at start, and the session becoming `needs-you`, make the session unread, in the same transaction. The server remembers the session's timeline `seq` after the change.
 - **Unread by the user.** `sessions.markUnread` makes the session unread as the user's own mark. Activity on a session the user marked unread keeps the user's mark.
-- **Read.** `sessions.markRead` without `seq` makes the session read, whatever made it unread. A client sends it when the user opens the session. With `seq`, the `seq` up to which the client has shown the session's timeline, it makes the session read only when activity at or below that `seq` made it unread; it leaves the user's own mark, and activity after the `seq`. A `sessions.send` that succeeds makes the session read.
+- **Read.** `sessions.markRead` without `seq` makes the session read, whatever made it unread. A client sends it when the user opens the session. With `seq`, the `seq` up to which the client has shown the session's timeline, it makes the session read only when activity at or below that `seq` made it unread; it leaves the user's own mark, and activity after the `seq`. A successful `sessions.send` from a person makes the session read. An agent’s message or answer leaves the mark alone.
 - A call that leaves the mark as it was makes no directory change. Starting, archiving, unarchiving, pinning, snoozing and renaming leave the mark as it is.
 
 ### Pins
@@ -576,7 +579,7 @@ Each session has one read mark, on the server, which every client sees: `unread`
 
 - `sessions.snooze` with `until`, a time after now and at most 366 days after now, sets `snoozedUntil`; another time fails with `invalid_params`. With `until` `null` it wakes the session, clearing `snoozedUntil`.
 - Snoozing an archived session fails with `session_archived`. A session may be snoozed in any state, and while pinned.
-- A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a `sessions.send` to it succeeds, and when it is woken. Needing the user and starting a turn do not wake it.
+- A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a person’s `sessions.send` succeeds, and when it is woken. Needing the user and starting a turn do not wake it.
 - The server checks snoozes at their time and at least once a minute, so a clock that jumps, or a machine that slept, wakes them within a minute. At start, before it listens, it wakes every session whose time passed while it was stopped; that change is in the snapshot, and no event is sent for it.
 
 ### Archiving
@@ -715,9 +718,9 @@ A client that meets an item whose `kind` it does not know, or whose fields do no
 
 ## Requests
 
-A request is something an agent asks a person during a turn, and waits on. This version has four kinds, `approval`, `question`, `trust` and `secret`. A later version adds a kind by growth.
+A request is something an agent asks during a turn and waits on. This version has four kinds, `approval`, `question`, `trust` and `secret`. A later version adds a kind by growth.
 
-Only a person answers a request, and only through `sessions.answer`. The server never answers one itself, never gives one a default answer and never lets one time out: a turn waits for as long as it takes. A request ends without an answer only when its turn ends, or when the agent withdraws it.
+A person answers through `sessions.answer`. Only a person can answer approvals, trust requests, secret requests and questions reserved for a person. An agent can use `session_answer` to answer or dismiss an ordinary question from a session it started directly, provided the session’s permission mode is no higher than its own. The server never supplies a default answer or times out a request. A request is cancelled when its turn ends or the agent withdraws it.
 
 ### Kinds
 
@@ -745,9 +748,10 @@ The schemas reject a count or a length outside these limits. A request id is 1 t
 A request is a `request` item on the session's timeline, with the fields in the table of [Timeline items](#timeline-items) and these rules:
 
 - The item is added as `open` when the request arrives, and changes once, when it closes. It is never changed again.
-- `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` is a person's answer. `dismissed` is for a question the user dismissed, or a secret the user refused to give. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
+- `outcome` is `open`, `answered`, `dismissed` or `cancelled`. `answered` means a person or agent answered. `dismissed` is for a dismissed question or a secret the user refused to give. An approval is never dismissed: the user picks one of its choices, and a choice that denies is the way to refuse. `cancelled` is for a request whose turn ended before it was answered, or that the agent withdrew.
 - `choice` is present only on an answered approval: the chosen choice's `label` and `allows`.
 - `answers` is present only on an answered question: one entry per question, in order, each with `chosen`, the labels of the options chosen, and `written`, the written answer or `null`.
+- When an agent answers or dismisses a question, `answeredBy` holds `{ session: <id> }` with the answering session’s id. The field is absent for a person’s answer or dismissal and forbidden on any other kind or outcome.
 - `trusted` is present only on an answered trust request: the person's answer. A trust request is never dismissed.
 - An answered secret request carries no field beyond `kind`, `request`, `details` and `outcome`, and the envelope's `id`, `seq`, `rev` and `time`: the schema rejects any other field on it, and the secret is never in the item.
 - The schemas reject an `answered` approval without `choice`, an `answered` question without `answers`, `answers` whose count differs from the questions', `choice`, `answers` or `trusted` on any other outcome or kind, and a `dismissed` approval or trust request.
@@ -798,17 +802,17 @@ When the answer passes, the server closes the item with its outcome and what the
 - A secret answer closes the request as `answered`, or as `dismissed` when `value` is `null`. A `value` that breaks a limit gets `invalid_params`, and the request stays open. The value is not in the item, the directory, the database or any log, and the server never puts it in an error.
 - A secret travels from a client to the server inside `sessions.answer`, over the connection: the user-only socket, or the stream over SSH. It travels from the server to the agent inside the result of the tool call that asked, over the loopback endpoint, and nowhere else. The timeline, the database and the logs hold only that a secret was given. No client may store the value, and a client drops it once the answer is sent.
 - A trust answer closes the request as `answered` with `trusted`, and does the same for every other open trust request of a session in the same project, in one commit with the project's new trust. See [Project trust](#project-trust).
-- Two clients answer the same request: the first to commit wins, and the other gets `request_closed`. The agent gets one answer.
+- If two clients or a client and an agent answer the same request, the first answer to commit wins and the other gets `request_closed`. The requesting agent gets one answer.
 - An error's `message` never holds the answer, a label or written text.
 - A `sessions.stop` on a `needs-you` session cancels its open requests at once, so an answer sent after it gets `request_closed`.
-- A client that disconnects while a request is open changes nothing. The request stays open until a person answers it from any client, or its turn ends.
+- A client that disconnects while a request is open changes nothing. The request stays open until it is answered, dismissed or cancelled.
 
 ### How a request ends
 
 | What happens                                                                                         | The request                                                   | The session                                     |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------- |
-| A person answers                                                                                     | `answered`, with the choice or the answers                    | `working`, or `needs-you` while another is open |
-| A person dismisses a question, or refuses a secret                                                   | `dismissed`                                                   | as above                                        |
+| A person or agent answers                                                                            | `answered`, with the choice or the answers                    | `working`, or `needs-you` while another is open |
+| A person or agent dismisses a question, or a person refuses a secret                                 | `dismissed`                                                   | as above                                        |
 | The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
 | The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
 | The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
@@ -1119,8 +1123,14 @@ Every read takes a Git `target` with either `project` or `session`. It uses the 
 - `forge.comments` takes `number` and optional `cursor`. Each page gives `items` and `next`, with up to 50 conversation comments in oldest-first order. Comments have no search cap.
 - `forge.comment` takes a comment `id` of 1 to 200 ASCII letters, digits, underscores, hyphens or equals signs. It returns one `comment`, including for a review thread.
 - `forge.choices` takes optional `refresh`. It returns `labels` and `assignable` people, up to 500 each, and `milestones`, up to 100 open and 100 closed. Each has `items` and a `more` flag.
+- `forge.runs` lists the latest CI runs first. It accepts optional `filter`, `limit` (1 to 50, default 30), `cursor` and `refresh`. The result has `repository`, `items`, `total`, `unreadable`, `next` and `capped`. Unreadable runs count towards the first 1,000. When that cap excludes further runs, `capped` is true and `next` is null.
+- `forge.run` takes a run id in `run` and optional `refresh`. It returns the `repository` and the `run` with the latest attempt's `jobs` and their `steps`, plus `canRerun` and `canCancel` for this sign-in. At most 300 jobs and 100 steps per job fit, with job headers taking priority over steps within 2 MiB of UTF-8 JSON. `jobsMore` and each job's `stepsMore` count all omissions.
 
-All filter fields are optional. The default list shows open items sorted by most recently updated. Set `state` to `open`, `closed` or `all` and `sort` to `updated`, `created` or `comments` in descending order. The server searches `query` as literal words on one line of up to 256 code points. Use a login or `@me` for `author` or `assignee`, or `none` for unassigned items. All `labels` must match, up to five names. Give a milestone title in `milestone`, or `none` for issues without one.
+Run filters are optional. Give a `branch` of 1 to 255 UTF-8 bytes or a `pullRequest` number to use its head branch. A changed head branch invalidates the cursor. Other filters are `event` (1 to 50 lower-case ASCII letters or underscores), `actor` (a login) and `status` (`queued`, `running`, `completed`, `failed` or `passed`).
+
+Run, job and step status is `queued`, `waiting`, `running` or `completed`. The `result` is null while unfinished. A run links up to ten `pullRequests`, with `pullRequestsMore` true if any were omitted. A pull request check may include both `run` and `job` when the forge identifies them. Treat these ids as opaque strings of up to 40 characters and pass them back unchanged.
+
+Issue and pull request filters are optional. The default list shows open items sorted by most recently updated. Set `state` to `open`, `closed` or `all` and `sort` to `updated`, `created` or `comments` in descending order. The server searches `query` as literal words on one line of up to 256 code points. Use a login or `@me` for `author` or `assignee`, or `none` for unassigned items. All `labels` must match, up to five names. Give a milestone title in `milestone`, or `none` for issues without one.
 
 Pull requests also accept `state: "merged"`, a boolean `draft`, `review` (`required`, `approved`, `changes-requested` or `requested-from-me`) and `checks` (`passed`, `failed` or `pending`).
 
@@ -1402,7 +1412,7 @@ A server that announces the `dictation` feature transcribes speech with a local 
 | Method                     | Params                                                                      | Result                                                                                |
 | -------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `dictation.subscribe`      | None.                                                                       | The dictation state. Each later state comes as a `dictation.changed` event.           |
-| `dictation.configure`      | One or more of `model`, `device` and the cloud settings below.              | An empty object.                                                                      |
+| `dictation.configure`      | One or more of `model`, `device`, `cleanUp` and the cloud settings below.   | An empty object.                                                                      |
 | `dictation.setKey`         | `provider` and `key`, 1 to 1,024 printable ASCII characters without spaces. | An empty object.                                                                      |
 | `dictation.removeKey`      | `provider`.                                                                 | An empty object.                                                                      |
 | `dictation.consent`        | `provider`, optional `address` and optional `given` (default true).         | An empty object.                                                                      |
@@ -1437,7 +1447,7 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 
 | Method             | Params                                                                                          | Result                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `dictation.begin`  | None.                                                                                           | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
+| `dictation.begin`  | Optional `project` and `agent` ids.                                                             | `dictation`: the new dictation's id. `model`: the id of the model used. `liveText`: whether `dictation.preview` events will come. |
 | `dictation.audio`  | `dictation`. `seq`: the chunk's number, from 0, one more each time. `pcm`: the samples, base64. | An empty object, once the server holds the chunk.                                                                                 |
 | `dictation.finish` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
 | `dictation.cancel` | `dictation`.                                                                                    | An empty object, at once. The end comes as `dictation.ended`.                                                                     |
@@ -1445,6 +1455,7 @@ Without consent or a key, `dictation.begin` fails with `cloud_consent_needed` or
 | Event               | Data                                                                                                                                                                     |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dictation.text`    | `dictation`. `piece`: its number, from 0. `text`: the piece's text, 1 to 4,000 characters.                                                                               |
+| `dictation.revised` | The same fields as `dictation.text`, with the full replacement text for that piece.                                                                                      |
 | `dictation.preview` | `dictation`. `piece`. `committed`: the stable part, 0 to 4,000 characters. `tentative`: the rest, 0 to 1,000 characters.                                                 |
 | `dictation.ended`   | `dictation`. `reason`: `finished`, `cancelled`, `limit`, `too_slow` or `failed`. `message`: for `limit`, `too_slow` and `failed`, 1 to 300 characters; otherwise `null`. |
 
@@ -1458,11 +1469,21 @@ A dictation is one recording that belongs to the connection that began it. The m
 - The server holds at most 2 minutes of audio that is not yet transcribed. When the engine falls that far behind, the dictation ends with `too_slow`.
 - The server cuts the audio at pauses and sends a `dictation.text` for each piece, numbered from 0, in order. Text already sent stays with the client when the dictation ends in any way.
 - When `liveText` is true, a `dictation.preview` follows each chunk of the piece being recorded. A preview is never inserted: the piece's `dictation.text` replaces it. A preview with empty `committed` and `tentative` clears the piece's preview when it gets no text.
-- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. A finish that is not done 60 seconds after it was asked ends with `failed`.
+- `dictation.finish` takes no more audio, transcribes the rest, and ends with `finished`. Finishing includes any outstanding clean-ups. After 60 seconds the server skips the rest of the clean-ups and keeps the original end reason. If transcription is still outstanding it ends with `failed`.
 - `dictation.cancel` and a dropped connection stop at once. Pieces not yet transcribed are dropped. A connection that is still open gets `dictation.ended` with `cancelled`.
 - `dictation.ended` is the last event of a dictation. Audio is held in memory only, and is never written to disk.
 
 A model id that is not in the list is `invalid_params`. A model id is at most 64 lowercase letters, digits, dots and hyphens, starting with a letter.
+
+### Optional dictation clean-up
+
+The machine setting `cleanUp` is a boolean in `dictation.configure`, the subscription result and `dictation.changed`. It defaults to false, including when absent. Changing it takes effect on the next recording and leaves the engine and cloud consent alone.
+
+At `dictation.begin` the server takes the personal list and the list for the optional `project` (1 to 200 characters), with project terms first. The optional `agent` is the session agent id, 1 to 64 lowercase ASCII letters or digits starting with a letter. With clean-up on and a non-empty list, the server sends each piece immediately as `dictation.text` after rule correction. It then asks the agent's title model to correct that piece alone. The list stays on the server for this check.
+
+A `dictation.revised` can follow once per piece, before `dictation.ended`, only on the originating connection. Every change must replace up to four words with an exact listed term. Changes to preferred spellings, numbers, negations or punctuation, extra words and replies invalidate the whole answer. The server allows 20 seconds per piece from the original event, including queue time. Without a revision the original text stands.
+
+For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failure stops further clean-ups for the recording and leaves transcription running.
 
 ## Terminals
 

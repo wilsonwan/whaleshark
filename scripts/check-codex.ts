@@ -1,9 +1,16 @@
 import { runCodexCheck } from "./codex-check.ts";
 
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== "conversation" && args[0] !== "approvals"))
-  throw new Error("Use check-codex.ts [conversation|approvals]");
+if (
+  args.length > 1 ||
+  (args.length === 1 &&
+    args[0] !== "conversation" &&
+    args[0] !== "approvals" &&
+    args[0] !== "tools")
+)
+  throw new Error("Use check-codex.ts [conversation|approvals|tools]");
 process.exitCode = await runCodexCheck({
   conversation: args[0] === "conversation",
+  tools: args[0] === "tools",
   approvals: args[0] === "approvals",
 });

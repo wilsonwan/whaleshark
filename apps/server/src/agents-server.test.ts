@@ -41,7 +41,7 @@ const codexRow = {
   id: "codex",
   name: "Codex",
   setup: expect.objectContaining({ install: expect.any(Object) }),
-  tools: false,
+  tools: true,
   permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
     mode,
     enforcedBy: "agent",
@@ -55,7 +55,7 @@ const codexRow = {
     spendReset: false,
     subagents: false,
     stopSubagent: false,
-    relayedServers: false,
+    relayedServers: true,
     steer: true,
     images: true,
     files: true,
@@ -425,6 +425,7 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: "OpenCode is not installed on this machine. Install it, then check again.",
       },
+      expect.objectContaining({ id: "copilot", state: "missing" }),
     ]);
     const project = await addProject(client);
     expect(
@@ -459,6 +460,7 @@ describe("the production server with Codex installed", () => {
       "antigravity",
       "pi",
       "opencode",
+      "copilot",
     ]);
     expect(agents[1]).toEqual({
       ...codexRow,

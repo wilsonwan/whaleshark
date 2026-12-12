@@ -38,6 +38,9 @@ export class FakeChild extends EventEmitter {
   readonly written: Buffer[] = [];
   readonly stdin = Object.assign(new EventEmitter(), {
     destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
     end: (script: string) => this.written.push(Buffer.from(script)),
     write: (bytes: Uint8Array) => {
       this.written.push(Buffer.from(bytes));

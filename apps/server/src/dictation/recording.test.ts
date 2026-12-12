@@ -115,9 +115,20 @@ class FakeHold implements DictationHold {
   }
 }
 
-type Sent = { [N in "dictation.text" | "dictation.preview" | "dictation.ended"]: EventData<N> };
+type Sent = {
+  [
+    N in "dictation.revised" | "dictation.text" | "dictation.preview" | "dictation.ended"
+  ]: EventData<N>;
+};
 
-function make(options: { liveText?: boolean; hold?: Promise<DictationHold>; model?: string } = {}) {
+function make(
+  options: {
+    cleanUp?: RecordingOptions["cleanUp"];
+    liveText?: boolean;
+    hold?: Promise<DictationHold>;
+    model?: string;
+  } = {},
+) {
   const clock = new TestClock();
   const hold = new FakeHold(options.liveText);
   const events: { name: keyof Sent; data: Sent[keyof Sent] }[] = [];
@@ -125,6 +136,7 @@ function make(options: { liveText?: boolean; hold?: Promise<DictationHold>; mode
   const ends: number[] = [];
   const recording = new Recording({
     id: "d1",
+    ...(options.cleanUp ? { cleanUp: options.cleanUp } : {}),
     model: options.model ?? "small",
     hold: options.hold ?? Promise.resolve(hold),
     clock,
@@ -295,7 +307,12 @@ describe("every way a dictation ends releases the hold once and holds no audio",
     });
     await settle();
     expect(world.named("dictation.ended")).toEqual([
-      { dictation: "d1", reason: "failed", message: "The model Small model is not downloaded" },
+      {
+        dictation: "d1",
+        cleanUp: null,
+        reason: "failed",
+        message: "The model Small model is not downloaded",
+      },
     ]);
     expect(world.hold.releases).toBe(0);
   });
@@ -320,7 +337,7 @@ describe("the end of a dictation", () => {
     await settle();
     expect(world.named("dictation.text")).toEqual([]);
     expect(world.named("dictation.ended")).toEqual([
-      { dictation: "d1", reason: "cancelled", message: null },
+      { dictation: "d1", cleanUp: null, reason: "cancelled", message: null },
     ]);
     expect(world.hold.count("transcribe")).toBe(0);
   });
@@ -373,7 +390,7 @@ describe("the chunks", () => {
     );
     await settle();
     expect(world.named("dictation.ended")).toEqual([
-      { dictation: "d1", reason: "cancelled", message: null },
+      { dictation: "d1", cleanUp: null, reason: "cancelled", message: null },
     ]);
     expect(world.hold.releases).toBe(1);
   });
@@ -447,7 +464,12 @@ describe("the limits", () => {
     expect(world.recording.accepting).toBe(false);
     await settle();
     expect(world.named("dictation.ended")).toEqual([
-      { dictation: "d1", reason: "limit", message: "Dictation stops after 10 minutes" },
+      {
+        dictation: "d1",
+        cleanUp: null,
+        reason: "limit",
+        message: "Dictation stops after 10 minutes",
+      },
     ]);
   });
 
@@ -512,6 +534,7 @@ describe("the limits", () => {
     expect(world.named("dictation.ended")).toEqual([
       {
         dictation: "d1",
+        cleanUp: null,
         reason: "failed",
         message: "The dictation did not finish within 60 seconds",
       },
@@ -644,4 +667,160 @@ describe("previews", () => {
       tentative: "",
     });
   });
+});
+
+function withCleanUp(safe = () => true) {
+  const calls: { text: string; sent: number; signal: AbortSignal; answer: () => void }[] = [];
+  const world = make({
+    liveText: true,
+    cleanUp: {
+      entries: [{ term: "Vite" }],
+      writer: {
+        safe,
+        submit: (text, sent, signal, complete) => {
+          const skip = () => complete("skipped");
+          signal.addEventListener("abort", skip, { once: true });
+          calls.push({
+            text,
+            sent,
+            signal,
+            answer: () => {
+              signal.removeEventListener("abort", skip);
+              complete({ answer: "Vite" });
+            },
+          });
+        },
+      },
+    },
+  });
+  world.hold.text = () => "vight";
+  return { ...world, calls };
+}
+
+test.each(["finished", "limit"])(
+  "at 60 seconds only clean-up is left, so the original end is %s",
+  async (reason) => {
+    const world = withCleanUp();
+    if (reason === "limit") {
+      for (let chunk = 0; chunk < 599; chunk++) {
+        world.send(silence(1000), 16000);
+        await settle();
+      }
+    }
+    world.hold.pause();
+    world.send(speech(1000), 16000);
+    if (reason === "finished") world.recording.finish();
+    await settle();
+    world.clock.advance(50_000);
+    world.hold.resume();
+    await settle();
+    expect(world.calls[0].sent).toBe(50_000);
+    expect(world.named("dictation.text")).toHaveLength(1);
+    world.clock.advance(9999);
+    expect(world.ended()).toEqual([]);
+    expect(world.calls[0].signal.aborted).toBe(false);
+    world.clock.advance(1);
+    await settle();
+    expect(world.calls[0].signal.aborted).toBe(true);
+    expect(world.named("dictation.ended")).toEqual([
+      {
+        dictation: "d1",
+        reason,
+        message: reason === "finished" ? null : "Dictation stops after 10 minutes",
+        cleanUp: { revised: 0, skipped: 1, discarded: 0, unchanged: 0, failure: null },
+      },
+    ]);
+    expect(world.hold.releases).toBe(1);
+  },
+);
+
+test.each([
+  { sent: 0, deadline: 20_000 },
+  { sent: 50_000, deadline: 60_000 },
+])(
+  "a revision sent for the piece at $sent ms rechecks the deadline after validation",
+  async ({ sent, deadline }) => {
+    for (const now of [deadline - 1, deadline]) {
+      const world = withCleanUp(() => {
+        world.clock.time = now;
+        return true;
+      });
+      world.hold.pause();
+      world.send(speech(1000));
+      world.recording.finish();
+      world.clock.advance(sent);
+      world.hold.resume();
+      await settle();
+      expect(world.calls[0].sent).toBe(sent);
+      world.calls[0].answer();
+      await settle();
+      const accepted = now < deadline;
+      expect(world.named("dictation.revised")).toHaveLength(accepted ? 1 : 0);
+      expect(world.named("dictation.ended")[0]).toMatchObject({
+        reason: "finished",
+        cleanUp: { skipped: accepted ? 0 : 1, revised: accepted ? 1 : 0 },
+      });
+    }
+  },
+);
+
+test("a transcription returning at the finish deadline after sleep sends no piece", async () => {
+  const world = withCleanUp();
+  world.hold.pause();
+  world.send(speech(1000));
+  world.recording.finish();
+  await settle();
+  world.clock.time = 60_000;
+  world.hold.resume();
+  await settle();
+  expect(world.named("dictation.ended")[0]).toMatchObject({
+    reason: "failed",
+    message: "The dictation did not finish within 60 seconds",
+  });
+  expect(world.named("dictation.text")).toEqual([]);
+  expect(world.calls).toHaveLength(0);
+});
+
+test("previews and empty transcriptions do no work and a transcription failure aborts the remaining call", async () => {
+  const world = withCleanUp();
+  world.hold.text = (piece) => (piece === 1 ? "" : "vight");
+  world.send(speech(2000));
+  await settle();
+  expect(world.named("dictation.preview").length).toBeGreaterThan(0);
+  expect(world.calls).toHaveLength(0);
+  world.send(join(speech(2000), silence(704), speech(4000), silence(704)));
+  await settle();
+  expect(world.calls.map((call) => call.text)).toEqual(["vight"]);
+  expect(world.named("dictation.text").map((data) => data.piece)).toEqual([0]);
+  world.hold.failOn("transcribe", new Error("failed piece"));
+  world.send(speech(1000));
+  world.recording.finish();
+  await settle();
+  expect(world.named("dictation.ended")[0]).toMatchObject({
+    reason: "failed",
+    message: "failed piece",
+    cleanUp: { skipped: 1 },
+  });
+  expect(world.calls[0].signal.aborted).toBe(true);
+  expect(world.named("dictation.revised")).toEqual([]);
+});
+
+test("the 60 second deadline includes an outstanding transcription and all its earlier pieces", async () => {
+  const world = withCleanUp();
+  world.send(join(speech(4000), silence(704)));
+  await settle();
+  world.hold.hangOn("transcribe");
+  world.send(speech(1000));
+  world.recording.finish();
+  await settle();
+  world.clock.advance(59_999);
+  expect(world.ended()).toHaveLength(0);
+  world.clock.advance(1);
+  await settle();
+  expect(world.named("dictation.ended")[0]).toMatchObject({
+    reason: "failed",
+    message: "The dictation did not finish within 60 seconds",
+    cleanUp: { skipped: 1 },
+  });
+  expect(world.calls[0].signal.aborted).toBe(true);
 });

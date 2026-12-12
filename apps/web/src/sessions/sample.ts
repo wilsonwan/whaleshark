@@ -358,6 +358,7 @@ function build(
     model: figure?.model ?? null,
     thinkingLevel: figure?.thinkingLevel ?? null,
     context: contextOf(figure),
+    hold: null,
     worktree: draft.worktree ?? null,
     pullRequest: null,
   };

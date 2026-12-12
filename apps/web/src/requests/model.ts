@@ -140,8 +140,14 @@ export type RequestOutcome = (typeof requestOutcomes)[number];
 export type RequestRecord =
   | { details: ApprovalDetails; outcome: "open" | "cancelled" }
   | { details: ApprovalDetails; outcome: "answered"; choice: { label: string; allows: boolean } }
-  | { details: QuestionDetails; outcome: "open" | "dismissed" | "cancelled" }
-  | { details: QuestionDetails; outcome: "answered"; answers: readonly QuestionAnswer[] }
+  | { details: QuestionDetails; outcome: "open" | "cancelled" }
+  | { details: QuestionDetails; outcome: "dismissed"; answeredBy?: { session: string } }
+  | {
+      details: QuestionDetails;
+      outcome: "answered";
+      answers: readonly QuestionAnswer[];
+      answeredBy?: { session: string };
+    }
   | {
       details: SecretDetails;
       outcome: "open" | "answered" | "declined" | "cancelled";

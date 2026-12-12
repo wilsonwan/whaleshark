@@ -121,6 +121,7 @@ export interface QueuedEntry {
   id: string;
   kind: QueueKind;
   at: number;
+  origin?: { session: string; ceiling: PermissionMode; hops: number };
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -264,6 +265,22 @@ function storedMode(value: unknown): PermissionMode {
   return mode.success ? mode.data : "ask";
 }
 
+function queuedEntry(row: Record<string, unknown>): QueuedEntry {
+  const entry: QueuedEntry = {
+    id: String(row.id),
+    kind: String(row.kind) as QueueKind,
+    at: Number(row.at),
+  };
+  if (typeof row.sender === "string") {
+    entry.origin = {
+      session: row.sender,
+      ceiling: storedMode(row.ceiling),
+      hops: Number(row.hops),
+    };
+  }
+  return entry;
+}
+
 /** The SQL of sessions and their timelines. It holds no state of its own. */
 export function archivedSessionCount(db: DatabaseSync): number {
   return Number(
@@ -342,14 +359,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, sender, ceiling, hops FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, sender, ceiling, hops FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -627,19 +644,13 @@ export class SessionStore {
   }
 
   queue(sessionId: string): QueuedEntry[] {
-    return this.#queue.all(sessionId).map((row) => ({
-      id: String(row.id),
-      kind: String(row.kind) as QueueKind,
-      at: Number(row.at),
-    }));
+    return this.#queue.all(sessionId).map(queuedEntry);
   }
 
   queueWithTexts(sessionId: string): (QueuedEntry & { text: string })[] {
     return this.#queueTexts.all(sessionId).map((row) => ({
-      id: String(row.id),
-      kind: String(row.kind) as QueueKind,
+      ...queuedEntry(row),
       text: String(row.text),
-      at: Number(row.at),
     }));
   }
 
@@ -658,7 +669,24 @@ export class SessionStore {
 
   /** Adds an entry at the end of a session's queue, and grows its queue version. */
   appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
-    this.#insertEntry.run(sessionId, entry.id, sessionId, entry.kind, entry.text, entry.at);
+    this.#insertEntry.run(
+      sessionId,
+      entry.id,
+      sessionId,
+      entry.kind,
+      entry.text,
+      entry.at,
+      entry.origin?.session ?? null,
+      entry.origin?.ceiling ?? null,
+      entry.origin?.hops ?? null,
+    );
+    this.#bumpQueue.run(sessionId);
+  }
+
+  holdEntry(sessionId: string, id: string): void {
+    this.db
+      .prepare("UPDATE queue_entries SET kind = 'held' WHERE session_id = ? AND id = ?")
+      .run(sessionId, id);
     this.#bumpQueue.run(sessionId);
   }
 

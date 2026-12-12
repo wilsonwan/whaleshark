@@ -216,7 +216,7 @@ async function start(
 }
 
 /** Runs the work registered for a stop, and waits for it within the time a stop has. */
-async function finishWork(work: readonly (() => Promise<void>)[]): Promise<void> {
+export async function finishWork(work: readonly (() => Promise<void>)[]): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const all = Promise.all(
     work.map((close) =>

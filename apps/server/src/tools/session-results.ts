@@ -51,7 +51,7 @@ function stateOf({ id, data }: Session) {
 
 export function summary(server: Conversation, caller: string, row: Session) {
   const { id, data } = row;
-  const scrub = (text: string) => server.scrub(id, text);
+  const scrub = (text: string) => server.scrub(caller, server.scrub(id, text));
   return {
     ...stateOf(row),
     ...(id === caller && { self: true }),
@@ -218,7 +218,7 @@ export function readSession(
 ) {
   const row = server.session(id);
   const { archivedAt, queue, hold } = row.data;
-  const scrub = (value: string) => server.scrub(id, value);
+  const scrub = (value: string) => server.scrub(caller, server.scrub(id, value));
   const session = {
     ...summary(server, caller, row),
     archivedAt,
@@ -274,7 +274,7 @@ export function waitForSessions(
       const last = server.lastMessage(id);
       return {
         ...stateOf(server.session(id)),
-        lastMessage: last && { ...last, text: server.scrub(id, last.text) },
+        lastMessage: last && { ...last, text: server.scrub(caller, server.scrub(id, last.text)) },
       };
     });
     return fitText(1000, (size) => ({

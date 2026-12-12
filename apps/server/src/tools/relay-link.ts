@@ -1,19 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { Writable } from "node:stream";
+import { HttpTransport, type HttpOptions } from "./http-transport.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   LinkBuffers,
-  maxBodyBytes,
+  StdioTransport,
+  startMs,
+  replyMs,
   RelayWriter,
   type Payload,
   type RelayBudget,
 } from "./relay-buffers.ts";
 import { decodeMessage, isId, validResult, type Id, type Message } from "./relay-message.ts";
 
-export const startMs = 30000;
-export const replyMs = 300000;
+export { startMs, replyMs };
 export const maxRequests = 16;
 const badLink = "The MCP server connection ended.";
 const tooMany = "Too many unanswered MCP requests.";
@@ -32,13 +34,16 @@ interface Request {
   timer: unknown;
   stream?: RelayWriter;
   releaseId?: () => void;
+  replying?: boolean;
 }
 
 interface Options {
+  http?: HttpOptions;
   clock: SessionClock;
   budget: RelayBudget;
   name: string;
   secrets: GivenSecrets;
+  established?: () => void;
   ended: () => void;
   refused: (limit: string) => void;
 }
@@ -49,6 +54,8 @@ function key(id: Id) {
 
 export class RelayLink {
   id?: string;
+  readonly reading = new AbortController();
+  #http?: HttpTransport;
   #phase: "starting" | "initialized" | "ready" | "closed" = "starting";
   #version?: string;
   #client = new Map<Id, Request>();
@@ -56,14 +63,13 @@ export class RelayLink {
   #seenClient = new Set<string>();
   #seenServer = new Set<string>();
   #options: Options;
-  #input?: RelayWriter;
-  #get?: RelayWriter;
+  #stdio?: StdioTransport;
+  #get?: { writer: RelayWriter; open: boolean };
   #waiting: Payload[] = [];
   #buffers: LinkBuffers;
   #writers = new Set<RelayWriter>();
-  #fromCommand?: ReturnType<GivenSecrets["messageChecks"]>;
+  #fromServer?: ReturnType<GivenSecrets["messageChecks"]>;
   #fromClient?: ReturnType<GivenSecrets["messageChecks"]>;
-  #first?: Payload;
 
   constructor(options: Options) {
     this.#options = options;
@@ -71,6 +77,35 @@ export class RelayLink {
       options.refused("64 messages, 4 MiB per link or 64 MiB overall");
       this.close();
     });
+    if (options.http) {
+      const credentials = Object.values(options.http.credentials);
+      this.#checks(credentials);
+      this.#http = new HttpTransport(options.http, {
+        clock: options.clock,
+        buffers: this.#buffers,
+        name: options.name,
+        version: () => this.#version,
+        session: (id) => {
+          this.#fromServer = options.secrets.messageChecks([...credentials, id]);
+        },
+        accepted: (hash) => this.#finish(this.#server, hash),
+        close: (reason) => this.close(reason),
+        receive: (bytes, source, json) => {
+          const decoded = decodeMessage(bytes, this.#fromServer?.());
+          if (!decoded) throw new Error();
+          const { message, compact } = decoded;
+          const answer = message.kind === "response";
+          if (answer ? message.id !== source : json) throw new Error();
+          this.#receive(message, compact, source);
+          return answer;
+        },
+      });
+    } else {
+      this.#stdio = new StdioTransport(this.#buffers, () => {
+        options.refused("256 KiB command line");
+        this.close();
+      });
+    }
   }
 
   reserveBody(size: number) {
@@ -84,15 +119,17 @@ export class RelayLink {
     return this.#phase === "closed";
   }
 
-  attach(stdin: Writable, credentials: string[]) {
-    this.#fromCommand = this.#options.secrets.messageChecks(credentials);
+  #checks(credentials: string[]) {
+    this.#fromServer = this.#options.secrets.messageChecks(credentials);
     this.#fromClient = this.#options.secrets.messageChecks(credentials);
-    this.#input = new RelayWriter(stdin);
-    if (this.#first) {
-      if (!decodeMessage(Buffer.from(this.#first.text), this.#fromClient())) return this.close();
-      this.#input.send(this.#first);
-    }
-    this.#first = undefined;
+  }
+
+  attach(stdin: Writable, credentials: string[]) {
+    this.#checks(credentials);
+    if (
+      !this.#stdio!.attach(stdin, (text) => !!decodeMessage(Buffer.from(text), this.#fromClient!()))
+    )
+      this.close();
   }
 
   handle(
@@ -106,18 +143,38 @@ export class RelayLink {
       return res.writeHead(400).end();
     if (method === "DELETE") {
       this.close();
+      if (this.#http) return this.#http.send({ method: "DELETE", res });
       return res.writeHead(200).end();
+    }
+    if (this.#http?.full) {
+      if (this.starting) this.close();
+      return res.writeHead(503).end();
     }
     if (method === "GET") {
       if (this.#get) return res.writeHead(409).end();
-      res.writeHead(200, headers);
-      res.flushHeaders();
       const writer = this.#stream(res);
-      this.#get = writer;
+      const get = { writer, open: false };
+      this.#get = get;
+      const open = () => {
+        res.writeHead(200, headers);
+        res.flushHeaders();
+        get.open = true;
+        this.#flush(writer);
+      };
       res.once("close", () => {
-        if (this.#get === writer) this.#get = undefined;
+        if (this.#get === get) this.#get = undefined;
       });
-      this.#flush(writer);
+      if (this.#http)
+        this.#http.send({
+          method: "GET",
+          res,
+          open,
+          end: () => {
+            get.open = false;
+            writer.end();
+          },
+        });
+      else open();
       return;
     }
     if (!body) return res.writeHead(400).end();
@@ -143,6 +200,7 @@ export class RelayLink {
     ) {
       return res.writeHead(400).end();
     }
+    let replyTo: string | undefined;
     if (message.kind === "request") {
       const { id, method } = message;
       if (this.#seenClient.has(key(id))) return res.writeHead(400).end();
@@ -170,17 +228,22 @@ export class RelayLink {
         this.#flush(stream);
       }
     } else if (message.kind === "response") {
-      const target = this.#server.get(key(message.id));
-      if (!target || !validResult(target.method, message.result)) return res.writeHead(400).end();
-      this.#finish(this.#server, key(message.id));
+      replyTo = key(message.id);
+      const target = this.#server.get(replyTo);
+      if (!target || target.replying || !validResult(target.method, message.result))
+        return res.writeHead(400).end();
+      target.replying = true;
     } else if (message.method === "notifications/cancelled") {
       if (this.#cancel(this.#client, message)) return res.writeHead(202).end();
     }
-    if (!this.#write(compact, message.kind === "request" ? key(message.id) : undefined)) {
+    if (!this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo)) {
       if (!res.headersSent) res.writeHead(503).end();
       return;
     }
-    if (message.kind !== "request") res.writeHead(202).end();
+    if (!this.#http && message.kind !== "request") {
+      if (replyTo) this.#finish(this.#server, replyTo);
+      res.writeHead(202).end();
+    }
   }
 
   #remember(seen: Set<string>, id: Id) {
@@ -214,19 +277,21 @@ export class RelayLink {
     return stream;
   }
 
-  #write(text: string, request?: string) {
-    const bytes = Buffer.byteLength(text);
-    if (bytes > maxBodyBytes) {
-      this.#options.refused("256 KiB command line");
-      this.close();
-      return false;
+  #write(text: string, id?: Id, res?: ServerResponse, replyTo?: string) {
+    const request = id === undefined ? undefined : key(id);
+    if (this.#http) {
+      const release = this.#buffers.hold(Buffer.byteLength(text));
+      if (!release) return false;
+      this.#http.send({
+        method: "POST",
+        payload: { text, release, request },
+        replyTo,
+        id,
+        res: id === undefined ? res : undefined,
+      });
+      return true;
     }
-    const release = this.#buffers.hold(bytes + 1);
-    if (!release) return false;
-    const payload = { text: text + "\n", release, request };
-    if (this.#input) this.#input.send(payload);
-    else this.#first = payload;
-    return true;
+    return this.#stdio!.write(text, request);
   }
 
   #flush(stream: RelayWriter) {
@@ -253,8 +318,10 @@ export class RelayLink {
     if (map === this.#client) {
       target.stream?.clear();
       target.stream?.stream.end();
-      return this.#input?.discard(hash);
+      this.#http?.cancel(hash, "request");
+      return this.#stdio?.discard(hash);
     }
+    if (target.replying) this.#http?.cancel(hash, "reply");
     const queued = this.#waiting.findIndex((item) => item.request === hash);
     if (queued !== -1) {
       this.#waiting.splice(queued, 1)[0]!.release();
@@ -267,7 +334,7 @@ export class RelayLink {
   read(chunk: Buffer) {
     this.#buffers.read(chunk, (bytes) => {
       try {
-        const decoded = decodeMessage(bytes, this.#fromCommand?.());
+        const decoded = decodeMessage(bytes, this.#fromServer?.());
         if (!decoded) return this.close();
         this.#receive(decoded.message, decoded.compact);
       } catch {
@@ -276,7 +343,7 @@ export class RelayLink {
     });
   }
 
-  #receive(message: Message, text: string) {
+  #receive(message: Message, text: string, source?: Id) {
     if (message.kind === "response") {
       const { id, result } = message;
       const target = this.#client.get(id);
@@ -300,6 +367,7 @@ export class RelayLink {
           this.id = randomUUID();
           this.#version = String(result.protocolVersion);
           this.#phase = "initialized";
+          this.#options.established?.();
         }
         const res = stream.stream as ServerResponse;
         res.writeHead(200, { ...headers, ...(this.id && { "Mcp-Session-Id": this.id }) });
@@ -355,7 +423,10 @@ export class RelayLink {
       ? requests.find((request) => request.progress === key(progress))
       : undefined;
     const stream =
-      related?.stream ?? this.#get ?? requests.find((request) => request.stream)?.stream;
+      (source === undefined ? undefined : this.#client.get(source)?.stream) ??
+      related?.stream ??
+      (this.#get?.open ? this.#get.writer : undefined) ??
+      requests.find((request) => request.stream)?.stream;
     const payload = {
       text: frame,
       release,
@@ -368,11 +439,12 @@ export class RelayLink {
   close(reason = badLink) {
     if (this.closed) return;
     this.#phase = "closed";
+    this.reading.abort();
+    this.#http?.close();
     this.id = undefined;
     this.#buffers.close();
-    this.#input?.clear();
-    this.#first = undefined;
-    this.#fromCommand = undefined;
+    this.#stdio?.close();
+    this.#fromServer = undefined;
     this.#fromClient = undefined;
     this.#waiting = [];
     this.#seenClient.clear();

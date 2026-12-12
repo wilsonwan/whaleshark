@@ -1278,6 +1278,7 @@ const sessionsQueue = {
     { entries: [followUpEntry] },
     { entries: [] },
     { entries: [attachedEntry, attachmentOnlyEntry] },
+    { entries: [{ ...followUpEntry, from: { session: otherSessionId } }] },
   ],
 };
 
@@ -1727,6 +1728,7 @@ export const itemExamples: readonly unknown[] = [
     request: "d4e5f6a7-b8c9-4d0e-8f1a-2b3c4d5e6f7a",
     details: questionDetails,
     outcome: "answered",
+    answeredBy: { session: otherSessionId },
     answers: [
       { chosen: ["Vitest"], written: null },
       { chosen: ["Unit", "End to end"], written: "Also the smoke check" },
@@ -2498,6 +2500,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "downloading", received: 104857600, total: 529038336 }),
@@ -2507,6 +2510,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels(
@@ -2523,6 +2527,7 @@ const dictationStates = [
     using: "cpu",
     gpu: { state: "failed", message: "Loading on the GPU failed: out of device memory" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -2532,6 +2537,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "none" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "ready" }, { state: "ready" }),
@@ -2541,6 +2547,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: true,
+    cleanUp: true,
   },
   {
     models: dictationModels({ state: "ready" }),
@@ -2550,6 +2557,7 @@ const dictationStates = [
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
   },
   {
     models: dictationModels({ state: "absent" }),
@@ -2559,6 +2567,7 @@ const dictationStates = [
     using: "cpu",
     gpu: { state: "none" },
     dictating: true,
+    cleanUp: true,
     cloud: {
       provider: "custom",
       cloudFallback: false,
@@ -2588,6 +2597,8 @@ const dictationConfigure = {
       cloudFallback: true,
     },
     { provider: "local", customAddress: null },
+    { cleanUp: false },
+    { cleanUp: true },
   ],
   result: [{}],
 };
@@ -2634,7 +2645,7 @@ const addHeardAs = {
 
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
-  params: [{}],
+  params: [{}, { project: apiId, agent: "claudecode" }],
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
@@ -2654,17 +2665,35 @@ const dictationText = [
   { dictation: dictationId, piece: 0, text: "Open the settings and turn on dark mode." },
   { dictation: dictationId, piece: 1, text: "Then restart." },
 ];
+const dictationRevised = [{ dictation: dictationId, piece: 1, text: "Then Restart." }];
 const dictationPreview = [
   { dictation: dictationId, piece: 0, committed: "Open the settings", tentative: " and turn" },
   { dictation: dictationId, piece: 1, committed: "", tentative: "" },
 ];
 const dictationNotice = [{ dictation: dictationId, text: "Using the local model: Custom failed." }];
 const dictationEnded = [
-  { dictation: dictationId, reason: "finished", message: null },
-  { dictation: dictationId, reason: "cancelled", message: null },
-  { dictation: dictationId, reason: "limit", message: "Dictation stops after 10 minutes" },
   {
     dictation: dictationId,
+    reason: "finished",
+    message: null,
+    cleanUp: { revised: 1, unchanged: 1, discarded: 0, skipped: 0, failure: null },
+  },
+  { dictation: dictationId, reason: "cancelled", message: null, cleanUp: null },
+  {
+    dictation: dictationId,
+    reason: "limit",
+    message: "Dictation stops after 10 minutes",
+    cleanUp: null,
+  },
+  {
+    dictation: dictationId,
+    cleanUp: {
+      revised: 0,
+      unchanged: 0,
+      discarded: 0,
+      skipped: 2,
+      failure: "No clean-up agent is available",
+    },
     reason: "too_slow",
     message:
       "The model Cohere Transcribe 2 is too slow for this machine. Choose a smaller model, such as Cohere Transcribe 2 Nano",
@@ -2673,6 +2702,7 @@ const dictationEnded = [
     dictation: dictationId,
     reason: "failed",
     message: "The speech engine ended with signal SIGSEGV",
+    cleanUp: null,
   },
 ];
 
@@ -3203,6 +3233,30 @@ const forgePage = {
 };
 const forgeProject = { project: apiId };
 const forgeSession = { session: sessionId };
+const runSummary = {
+  ...forgeTimes,
+  id: "1001",
+  number: 56,
+  attempt: 2,
+  title: linkedPull.title,
+  workflow: "Build",
+  event: "pull_request",
+  branch: linkedPull.head,
+  headCommit: linkedPull.headCommit,
+  status: "running",
+  result: null,
+  actor: forgePerson,
+  pullRequests: [42],
+  pullRequestsMore: false,
+  startedAt: forgeTimes.createdAt,
+  url: null,
+};
+const running = {
+  status: "running",
+  result: null,
+  startedAt: forgeTimes.createdAt,
+  completedAt: null,
+};
 const forgeExamples = {
   "forge.issues": {
     params: [
@@ -3261,7 +3315,10 @@ const forgeExamples = {
         repository: pullReading.repository,
         pullRequest: {
           ...pullSummary,
-          checks: linkedPull.checks,
+          checks: {
+            ...linkedPull.checks,
+            items: [{ ...linkedPull.checks.items[0], run: "1001", job: "2001" }],
+          },
           body: "Keep the cookie.",
           cut: false,
           commits: [
@@ -3383,6 +3440,44 @@ const forgeExamples = {
         labels: { items: [forgeLabel], more: false },
         milestones: { items: [forgeMilestone], more: false },
         assignable: { items: [forgePerson], more: false },
+      },
+    ],
+  },
+  "forge.runs": {
+    params: [
+      { target: forgeProject },
+      {
+        target: forgeSession,
+        filter: { branch: "topic", status: "running", actor: "river", event: "pull_request" },
+        cursor: "next-runs",
+        limit: 10,
+        refresh: true,
+      },
+      { target: forgeProject, filter: { pullRequest: 42 } },
+    ],
+    result: [{ ...forgePage, items: [runSummary] }],
+  },
+  "forge.run": {
+    params: [{ target: forgeSession, run: "1001", refresh: true }],
+    result: [
+      {
+        repository: pullReading.repository,
+        run: {
+          ...runSummary,
+          canRerun: false,
+          canCancel: true,
+          jobsMore: 0,
+          jobs: [
+            {
+              ...running,
+              id: "2001",
+              name: "build",
+              url: null,
+              steps: [{ ...running, number: 1, name: "Compile" }],
+              stepsMore: 0,
+            },
+          ],
+        },
       },
     ],
   },
@@ -3658,6 +3753,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
+    ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
     ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
@@ -4480,6 +4576,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.changed": dictationStates,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
+  "dictation.revised": dictationRevised,
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,
   "dictation.ended": dictationEnded,

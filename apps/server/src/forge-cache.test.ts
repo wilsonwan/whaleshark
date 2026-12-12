@@ -11,6 +11,9 @@ const login = "river";
 
 test.each([
   ["forge.issues", 30000],
+  ["forge.runs", 30000],
+  ["forge.runBranch", 30000],
+  ["forge.run", 15000],
   ["forge.pullRequests", 30000],
   ["forge.issue", 15000],
   ["forge.pullRequest", 15000],

@@ -344,6 +344,7 @@ function remoteSetup(
   report: SetupReport = available,
   state: object = missing,
   extra: Partial<DesktopSetup> = {},
+  sshMultiplexing?: boolean,
 ) {
   const remote = sshState(forgeId, state);
   const list = (activity: "idle" | "busy") => [
@@ -366,7 +367,7 @@ function remoteSetup(
     ...extra,
   };
   return {
-    ...setup(remote, { setup: api, machines: machines.part }),
+    ...setup(remote, { setup: api, machines: machines.part, sshMultiplexing }),
     api,
     machines,
     busy: () => act(() => machines.set(list("busy"))),
@@ -392,6 +393,31 @@ test.each<[Partial<SetupReport>, string, boolean]>([
   await user.click(screen.getByRole("button", { name: "Check again" }));
   expect(api.probe).toHaveBeenLastCalledWith(forgeId);
 });
+test.each([true, false, undefined])(
+  "the remote warning follows the sharing capability %s",
+  async (sshMultiplexing) => {
+    const { user, api } = remoteSetup(available, missing, {}, sshMultiplexing);
+    await user.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(api.probe).toHaveBeenLastCalledWith(forgeId);
+    (await screen.findByRole("button", { name: "Install the server" })).focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Install the server on Forge" });
+    expect(
+      dialog.textContent?.includes(
+        "Windows opens a new SSH connection for each step. Forge may ask you to sign in again.",
+      ),
+    ).toBe(sshMultiplexing === false);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  },
+);
+test("the bridge accepts only boolean sharing capabilities", () => {
+  for (const value of [false, true, "false", null, 0, undefined])
+    expect(readDesktop({ sshMultiplexing: value }).sshMultiplexing).toBe(
+      typeof value === "boolean" ? value : undefined,
+    );
+});
+
 test("a keyboard install returns focus, explains both folders and keeps progress in Settings", async () => {
   const result = deferred<SetupReply>();
   const install = vi.fn(() => result.promise);

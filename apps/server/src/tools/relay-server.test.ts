@@ -18,6 +18,7 @@ import {
   useSessionServers,
 } from "../test-session-server.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
+import { httpDocs } from "../mcp/http-docs.ts";
 import { FakeSink } from "./test-sink.ts";
 import { agentRecordsFolder } from "../agent-records.ts";
 
@@ -29,6 +30,7 @@ test("the fake reaches each offered server in its worktree and credentials stay 
   write(folder, "file", "original");
   commitAll(env, folder);
   const sink = await FakeSink.open(join(root, "sink.sock"));
+  const docs = await httpDocs();
   try {
     const server = await start("sessions", {
       WHALESHARK_TERMINAL_HOST: "detached",
@@ -61,6 +63,25 @@ test("the fake reaches each offered server in its worktree and credentials stay 
         on: true,
       });
     }
+    const header = randomUUID();
+    const { server: http } = await client.client.call("mcp.add", {
+      name: "http-docs",
+      enabled: true,
+      transport: {
+        kind: "http",
+        url: docs.url,
+        auth: "none",
+        headers: {},
+        secretHeaders: ["Authorization"],
+      },
+    });
+    await client.client.call("mcp.setSecret", {
+      id: http.id,
+      kind: "header",
+      name: "Authorization",
+      value: header,
+    });
+    values.set(header, join(dataDir, "mcp", "secrets", http.id, "header-Authorization"));
     const { session } = await client.client.call("sessions.start", {
       project,
       agent: "fake",
@@ -74,14 +95,21 @@ test("the fake reaches each offered server in its worktree and credentials stay 
     expect(items).toContainEqual(
       expect.objectContaining({
         kind: "agent",
-        text: "notes Notes.lookup-1\nanother Notes.lookup-1",
+        text: "notes Notes.lookup-1\nanother Notes.lookup-1\nhttp-docs show_message",
       }),
     );
     const token = sink.toolsMessages()[0]!.token;
     values.set(token, "");
+    expect(sink.toolsMessages()).toHaveLength(1);
+    expect(JSON.stringify(sink.toolsMessages()).includes(header)).toBe(false);
+    expect(docs.received.length).toBeGreaterThanOrEqual(3);
+    expect(docs.received.every((call) => call.headers.authorization === header)).toBe(true);
+    expect(JSON.stringify(docs.received).includes(token)).toBe(false);
     const pids = readdirSync(join(dataDir, agentRecordsFolder));
     expect(pids).toHaveLength(3);
     for (const pid of pids) {
+      for (const file of ["cmdline", "environ"])
+        expect(readFileSync("/proc/" + pid + "/" + file).includes(header)).toBe(false);
       expect(readlinkSync("/proc/" + pid + "/cwd")).toBe(sessionFolder);
       expect(readFileSync("/proc/" + pid + "/cmdline").includes(token)).toBe(false);
       expect(readFileSync("/proc/" + pid + "/environ").includes(token)).toBe(false);
@@ -99,6 +127,7 @@ test("the fake reaches each offered server in its worktree and credentials stay 
     }
     expect(readdirSync(join(dataDir, agentRecordsFolder))).toEqual([]);
   } finally {
+    await docs.close();
     await sink.close();
   }
 }, 30000);

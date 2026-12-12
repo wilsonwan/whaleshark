@@ -1,146 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { type PermissionMode, itemExamples, timelineItemSchema } from "@whaleshark/protocol";
+import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { MethodError } from "../method-error.ts";
-import type { Sessions } from "../sessions.ts";
-import { memoryDatabase, setupHandlers } from "../test-connection.ts";
-import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
-import {
-  ToolCalls,
-  agentClosedText,
-  type ToolCallsOptions,
-  cancelledText,
-  endCalls,
-  stoppingText,
-} from "./calls.ts";
+import { everyMode } from "../test-sessions.ts";
+import { agentClosedText, cancelledText, endCalls, stoppingText } from "./calls.ts";
 import { encodedBytes, listed } from "./catalogue.ts";
 import { catalogueOf, findMatches } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
 import { sessionTools } from "./session-tools.ts";
-import { TokenStore } from "./tokens.ts";
+import { setup, project } from "./test-session-tools.ts";
 import { tick } from "./test-secrets.ts";
 
-const project = "p";
 const catalogue = catalogueOf(firstTools());
 
-function setup(
-  options: {
-    mode?: PermissionMode;
-    limit?: number;
-    projects?: number;
-    extraAgents?: number;
-    db?: ReturnType<typeof memoryDatabase>;
-  } = {},
-) {
-  const db = options.db ?? memoryDatabase();
-  const clock = new TestClock();
-  const logs: string[] = [];
-  const log = (line: string) => logs.push(line);
-  const agent = testAdapter();
-  const limited = testAdapter(
-    "limited",
-    everyMode.filter(({ mode }) => mode !== "accept-edits"),
-  );
-  const high = testAdapter("high", fullAccessOnly, { models: false });
-  const missing = testAdapter("missing");
-  missing.adapter.check = async () => ({ state: "missing", version: null, message: "Install it" });
-  if (!options.db) {
-    const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
-    add.run(project, "API", "/srv/api", "trusted");
-    add.run("other", "Another", "/srv/other", "ask");
-    for (let index = 0; index < (options.projects ?? 0); index++) {
-      add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
-    }
-  }
-  let optionsForTools!: Omit<ToolCallsOptions, "log">;
-  const failed: unknown[] = [];
-  setupHandlers({
-    db,
-    sessionClock: clock,
-    log,
-    adapters: [
-      agent.adapter,
-      limited.adapter,
-      high.adapter,
-      missing.adapter,
-      ...Array.from({ length: options.extraAgents ?? 0 }, (_, i) => ({
-        ...testAdapter("agent" + i).adapter,
-        name: "🐋".repeat(1024),
-      })),
-    ],
-    environment: async () => ({ PATH: "/usr/bin" }),
-    presenceFiles: {
-      isFolder: async () => true,
-      realPath: async (path) => path,
-      readStart: async (path) =>
-        Buffer.from(
-          path.endsWith("/.git")
-            ? "gitdir: /repo/worktrees/tree"
-            : path.endsWith("/gitdir")
-              ? "/tree/.git"
-              : "tree",
-        ),
-    },
-    maxSessions: options.limit ?? 2000,
-    onTools: (tools) => {
-      optionsForTools = tools;
-    },
-    fail: (error) => failed.push(error),
-  });
-  const sessions = optionsForTools.sessions() as Sessions;
-  const caller = sessions.start({
-    project,
-    agent: "test",
-    mode: options.mode ?? "accept-edits",
-    model: "large",
-    thinkingLevel: "high",
-  }).session.id;
-  const calls = new ToolCalls({ ...optionsForTools, log });
-  const tokens = new TokenStore();
-  const grant = (id: string) => tokens.ofSession(id) ?? tokens.issue(id, clock.now()).grant;
-  const call = (name: string, args: unknown, id = caller, signal = new AbortController().signal) =>
-    calls.call(grant(id), { name, args, signal, load: () => {} });
-  const result = async <T = unknown>(name: string, args: unknown, id = caller): Promise<T> => {
-    const answer = await call(name, args, id);
-    if (!("text" in answer)) throw new Error(JSON.stringify(answer));
-    expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(8192);
-    return JSON.parse(answer.text) as T;
-  };
-  const launch = async (input: object = {}, id = caller) =>
-    result<{ session: { id: string; mode: string }; sent: boolean }>(
-      "session_start",
-      { text: "Build it", ...input },
-      id,
-    );
-  const start = () => sessions.start({ project, agent: "test" }).session.id;
-  const data = (id: string) => sessions.read({ sessions: [id] }).sessions[0]!.data;
-  const running = async () => {
-    const session = start();
-    sessions.send({ session, text: "go" });
-    await tick();
-    return session;
-  };
-  return {
-    db,
-    clock,
-    agent,
-    limited,
-    sessions,
-    caller,
-    logs,
-    start,
-    data,
-    running,
-    call,
-    result,
-    launch,
-    grant,
-    tokens,
-    failed,
-  };
-}
-
-test("all seven session tools load through find_tools and have strict bounded schemas", () => {
+test("all session tools load through find_tools and have strict bounded schemas", () => {
   expect(sessionTools.map((tool) => tool.name)).toEqual([
     "agent_list",
     "project_list",
@@ -149,13 +22,28 @@ test("all seven session tools load through find_tools and have strict bounded sc
     "session_search",
     "session_read",
     "session_wait",
+    "session_send",
+    "session_stop",
+    "session_update",
+    "session_set_model",
+    "session_queue",
+    "session_unqueue",
+    "session_answer",
   ]);
   for (const entry of sessionTools) {
     expect(entry).toMatchObject({
       area: "sessions",
       core: false,
       needsTurn: false,
-      askFirst: entry.name === "session_start",
+      askFirst: [
+        "session_start",
+        "session_send",
+        "session_stop",
+        "session_update",
+        "session_set_model",
+        "session_unqueue",
+        "session_answer",
+      ].includes(entry.name),
     });
     expect(findMatches(entry.name, sessionTools).names).toContain(entry.name);
     expect(encodedBytes(listed(entry).inputSchema)).toBeLessThanOrEqual(4096);

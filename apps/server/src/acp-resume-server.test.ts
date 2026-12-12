@@ -20,6 +20,7 @@ import {
 } from "./acp-server-support.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import { conversationGoneText } from "./sessions.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import {
@@ -37,6 +38,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
@@ -365,4 +367,41 @@ describe.each(hookSets)("restart with $name", (hooks) => {
       await waitUntilGroupGone(agentPids(server, session)[0] as number, 100);
     }
   });
+});
+
+test("Copilot holds a streamed reply until release or stop, independently of Antigravity", async () => {
+  const server = await begin();
+  const client = await connect();
+  const project = await addProject(client);
+  const session = await startSession(client, copilot.id, project);
+  const other = await startSession(client, antigravity.id, project);
+  await client.client.call("sessions.send", { session, text: "background" });
+  await waitForAgentItem(client, session);
+  expect(await turn(client, other, "env")).toBe("done");
+  expect(states(client, session).at(-1)).toBe("working");
+  expect(lastAgentText(await itemsOf(client, session))).toBe("Background work started.");
+  expect(lastAgentText(await itemsOf(client, other))).not.toContain("_meta");
+  expect(agentPids(server, session)[0]).not.toBe(agentPids(server, other)[0]);
+  await client.client.call("sessions.stop", { session });
+  expect(states(client, session).at(-1)).toBe("stopped");
+  expect(sentMethods(session)).toContain("session/cancel");
+  expect(states(client, other).at(-1)).toBe("done");
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "background" });
+  await vi.waitFor(async () => expect(kinds(await itemsOf(client, session)).at(-1)).toBe("agent"), {
+    timeout: 10000,
+  });
+  expect(states(client, session).at(-1)).toBe("working");
+  releaseStartScript();
+  await waitForState(client, session, "done", from);
+  expect(agentPids(server, session)).toHaveLength(1);
+});
+
+test("a Copilot session event is logged once without a timeline item", async () => {
+  const { client, session } = await openSession(copilot);
+  expect(await turn(client, session, "copilot-event")).toBe("done");
+  expect(kinds(await itemsOf(client, session))).toEqual(["user"]);
+  expect(
+    rawEntries(session).filter((line) => line.includes("github.com/copilot/sessionEvent")),
+  ).toHaveLength(1);
 });

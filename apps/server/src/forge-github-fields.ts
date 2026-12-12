@@ -4,10 +4,7 @@ import { redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
 export function unreadable() {
-  return new MethodError(
-    errorCode.forgeFailed,
-    "GitHub gave a pull request the server cannot read.",
-  );
+  return new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
 }
 
 export function record(value: unknown): Record<string, unknown> {
