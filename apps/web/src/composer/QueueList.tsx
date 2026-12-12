@@ -10,7 +10,7 @@ import { Tooltip } from "../ui/Tooltip";
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
 
-export const waitingLine = "Follow-ups are waiting in the queue.";
+export const waitingLine = "Queued messages wait.";
 
 const kindLabels: Record<QueueEntry["kind"], string> = {
   steer: "Steering:",

@@ -196,7 +196,9 @@ test("a sender is distinct from the launcher, with attachments, ordinary and aut
 });
 
 test("queue refreshes keep each sender and actions by kind, a lost entry fails, and a manual resend is the person's", async () => {
-  const { source, user } = startApp({ sessions: [session("a"), session("b"), session("c")] });
+  const { source, user } = startApp({
+    sessions: [session("a", { state: "stopped" }), session("b"), session("c")],
+  });
   const held = { ...queueEntry("f"), from };
   const steer = { ...queueEntry("s", "steer"), from: { session: "c" } };
   const future = { ...queueEntry("u", "unknown"), from };
@@ -212,6 +214,9 @@ test("queue refreshes keep each sender and actions by kind, a lost entry fails, 
     "Message from Session c",
     "Message from Session b",
   ]);
+  expect(
+    screen.getByText("Queued messages wait.", { selector: '[data-view="session"] p' }),
+  ).toBeTruthy();
   expect(rows()[1]!.textContent).toContain("Waiting for the agent");
   expect(rows()[2]!.textContent).toContain("Queued:");
   for (const row of rows().slice(1)) expect(within(row).getAllByRole("button")).toHaveLength(1);
