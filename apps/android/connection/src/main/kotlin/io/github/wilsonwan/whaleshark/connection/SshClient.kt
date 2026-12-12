@@ -2,7 +2,6 @@ package io.github.wilsonwan.whaleshark.connection
 
 import kotlinx.coroutines.channels.ReceiveChannel
 
-/** Opens SSH connections. Only its implementation knows which SSH library is used. */
 fun interface SshClient {
     /**
      * Opens TCP to [address] and runs the key exchange. [trusts] is called inside the exchange,
@@ -26,12 +25,14 @@ enum class UnreachableKind {
 sealed interface SshConnectResult {
     class Connected(val connection: SshConnection) : SshConnectResult
 
-    /** [SshClient.connect]'s `trusts` said no. Nothing was sent after the key exchange's reply. */
+    /**
+     * `trusts` said no, or the key does not fit a [HostKey]. Nothing was sent after the key
+     * exchange's reply.
+     */
     data object HostKeyRefused : SshConnectResult
 
     data class Unreachable(val kind: UnreachableKind) : SshConnectResult
 
-    /** The server has no host key of the type asked for. */
     data object NoHostKeyOfType : SshConnectResult
 
     data object NoCommonAlgorithm : SshConnectResult
@@ -48,17 +49,13 @@ interface SshConnection {
      */
     suspend fun signIn(user: String, handler: SignInHandler): SignInResult
 
-    /**
-     * Runs [command] on a new session channel with no terminal, no shell, no environment and no
-     * forwarding. Null when the server refuses it.
-     */
+    /** Null when the server refuses it. */
     suspend fun run(command: String): SshCommand?
 
     /** Ends the socket and every coroutine and thread this connection started. */
     suspend fun close()
 }
 
-/** The callbacks of [SshConnection.signIn]. */
 interface SignInHandler {
     /** The SSH wire encoding of the key to offer, or null to offer none. */
     suspend fun publicKey(): ByteArray?
@@ -84,7 +81,6 @@ data class SignInPrompt(val text: String, val echo: Boolean)
 sealed interface SignInResult {
     data object Success : SignInResult
 
-    /** The server accepted none of the methods offered. */
     data object Rejected : SignInResult
 
     class Failed(val cause: Throwable?) : SignInResult

@@ -18,7 +18,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class ProtocolSessionTest {
-    /** Runs on [target], and nothing while it is held. */
     private class HeldDispatcher(private val target: CoroutineDispatcher) : CoroutineDispatcher() {
         private val waiting = ArrayDeque<Pair<CoroutineContext, Runnable>>()
         private var held = false

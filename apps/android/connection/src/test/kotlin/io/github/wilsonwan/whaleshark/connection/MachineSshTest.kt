@@ -40,7 +40,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** A machine's connection over SSH to a server in this process, with real time. */
 class MachineSshTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -93,7 +92,6 @@ class MachineSshTest {
                 .singleOrNull()
                 ?.name
 
-    /** Every directory [machine] shows from now on, in order. */
     private fun snapshots(machine: MachineConnection): List<DirectorySnapshot> {
         val shown = CopyOnWriteArrayList<DirectorySnapshot>()
         phone.scope.launch(Dispatchers.Unconfined) {
@@ -402,7 +400,6 @@ class MachineSshTest {
         while (ssh.authCalls.get() == 0) Thread.yield()
     }
 
-    /** Runs [body] with a machine whose attempt is stuck at each step in turn. */
     private suspend fun atEachStep(
         body: suspend (step: String, machine: MachineConnection, stop: suspend () -> Unit) -> Unit
     ) {

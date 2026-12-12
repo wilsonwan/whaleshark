@@ -56,7 +56,7 @@ class KnownHosts(private val folder: File) {
 
     private fun load(): MutableMap<String, MutableMap<String, HostKey>> {
         if (!file.exists()) return linkedMapOf()
-        val bytes = if (file.isFile) readAtMost(file, MAX_KNOWN_HOSTS_BYTES) else null
+        val bytes = if (file.isFile) readUnlessLarger(file, MAX_KNOWN_HOSTS_BYTES) else null
         val parsed = bytes?.let {
             try {
                 parse(it)

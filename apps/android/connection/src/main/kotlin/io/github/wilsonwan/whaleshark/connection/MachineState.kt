@@ -4,7 +4,6 @@ import io.github.wilsonwan.whaleshark.protocol.AppInfo
 
 /** Each time is in milliseconds since the epoch. */
 sealed interface MachineState {
-    /** Not connected and not trying: the app has not asked for it. */
     data object Idle : MachineState
 
     /** [person] is true when the person started the attempt. */
@@ -21,20 +20,18 @@ sealed interface MachineState {
         val changedHostKeys: List<NeedsPersonReason.HostKeyChanged>,
     ) : MachineState
 
-    /** The connection was lost. */
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
 
-    /** Nothing is tried until the person starts an attempt. */
+    /** Not retried while in this state. */
     data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
 
     data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState
 
-    /** The server is installed there and does not run. */
     data class NotRunning(val nextAttemptAt: Long) : MachineState
 
     /**
-     * The server speaks the major version [protocol], which this app does not. Nothing is tried
-     * until the person starts an attempt.
+     * The server speaks the major version [protocol], which this app does not. Not retried while in
+     * this state.
      */
     data class Incompatible(val server: AppInfo, val protocol: Long) : MachineState
 

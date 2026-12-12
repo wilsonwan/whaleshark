@@ -14,10 +14,6 @@ private val privateFile =
         setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
     )
 
-/**
- * Writes [content] to a temporary name in the same folder, mode 0600 from the start, flushes it and
- * renames it onto [target].
- */
 internal fun writePrivateFile(target: File, content: ByteArray) {
     val folder = target.toPath().toAbsolutePath().parent
     Files.createDirectories(folder)
@@ -35,8 +31,7 @@ internal fun writePrivateFile(target: File, content: ByteArray) {
     }
 }
 
-/** The file's bytes, or null when it holds more than [max]. */
-internal fun readAtMost(file: File, max: Int): ByteArray? =
+internal fun readUnlessLarger(file: File, max: Int): ByteArray? =
     file.inputStream().use { stream ->
         val bytes = stream.readNBytes(max + 1)
         if (bytes.size > max) null else bytes

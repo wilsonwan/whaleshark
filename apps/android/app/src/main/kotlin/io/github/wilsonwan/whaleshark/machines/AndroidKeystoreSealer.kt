@@ -17,10 +17,6 @@ private const val KEY_BITS = 256
 private const val NONCE_BYTES = 12
 private const val TAG_BITS = 128
 
-/**
- * AES-256-GCM under a key that stays in the Android Keystore and needs no unlock. Sealed bytes are
- * the nonce, then the ciphertext with its tag.
- */
 class AndroidKeystoreSealer : KeySealer {
     override fun seal(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)

@@ -9,9 +9,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/**
- * Forwards loopback connections to [target] until paused; paused, it forwards nothing either way.
- */
 class LoopbackRelay(@Volatile var target: Address) : Closeable {
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val sockets = CopyOnWriteArrayList<Socket>()

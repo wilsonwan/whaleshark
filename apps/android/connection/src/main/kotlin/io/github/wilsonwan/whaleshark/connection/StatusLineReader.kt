@@ -38,10 +38,8 @@ sealed interface StatusLineProgress {
 }
 
 /**
- * Reads the status line from the command's standard output, fed chunk by chunk. At most
- * [MAX_BYTES_BEFORE_STATUS_LINE] bytes may come before the line, and the line, without its line
- * feed, holds at most [MAX_STATUS_LINE_BYTES]. Each chunk is consumed in one pass; after a result
- * other than [StatusLineProgress.NeedMore] the reader takes no more chunks.
+ * Takes no more chunks after a result other than [StatusLineProgress.NeedMore]. The line feed does
+ * not count towards [MAX_STATUS_LINE_BYTES].
  */
 class StatusLineReader {
     private var discarded = 0

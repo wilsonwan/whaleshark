@@ -21,7 +21,6 @@ import kotlinx.serialization.json.JsonObject
 
 private val PING_LIMIT = 10.seconds
 
-/** [message] is at most [MAX_MESSAGE_LENGTH] characters. */
 internal sealed interface SessionEnd {
     val message: String
 
@@ -32,10 +31,7 @@ internal sealed interface SessionEnd {
     data class Ended(override val message: String) : SessionEnd
 }
 
-/**
- * The protocol over one [carrier], from the preamble to the end. It owns no coroutine: its caller
- * runs [read], [watchCarrier] and [answerChecks], and closes the carrier.
- */
+/** Its caller runs [read], [watchCarrier] and [answerChecks], and closes [carrier]. */
 internal class ProtocolSession(
     private val carrier: AttachCarrier,
     private val name: String,
@@ -45,17 +41,12 @@ internal class ProtocolSession(
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()
-    /** Held while bytes taken from the carrier are not yet given to [client]. */
-    private val taking = Mutex()
+    private val delivery = Mutex()
 
     init {
         client.addEventMessageListener { undelivered.add(it) }
     }
 
-    /**
-     * Exchanges hellos and subscribes [directory] from the cursor it holds. Null when the session
-     * ended first.
-     */
     suspend fun start(directory: DirectoryStore): ConnectionState.Open? {
         directory.follow(client)
         client.open()
@@ -74,28 +65,20 @@ internal class ProtocolSession(
         }
     }
 
-    /**
-     * Reads the carrier until it ends and emits each event. Nothing more is read while a collector
-     * of [events] is behind.
-     */
     suspend fun read(events: MutableSharedFlow<Event>) {
         while (true) {
-            taking.withLock {
+            delivery.withLock {
                 client.receive(carrier.incoming.receiveCatching().getOrNull() ?: return)
             }
             while (undelivered.isNotEmpty()) events.emit(undelivered.removeFirst())
         }
     }
 
-    /** Ends the session when the carrier ends, after a `bye` in the last bytes [read] took. */
     suspend fun watchCarrier() {
         val end = carrier.awaitEnd()
-        taking.withLock { end(ended(end.message)) }
+        delivery.withLock { end(ended(end.message)) }
     }
 
-    /**
-     * Asks [answerChecks] for a `ping`. One that waits its turn stands for those asked after it.
-     */
     fun check() {
         checks.trySend(Unit)
     }
@@ -129,7 +112,6 @@ internal class ProtocolSession(
             else e
         }
 
-    /** Ends the session unless it has ended. Waiting calls fail. */
     fun end(cause: SessionEnd) {
         closedBecause.complete(cause)
         client.close()

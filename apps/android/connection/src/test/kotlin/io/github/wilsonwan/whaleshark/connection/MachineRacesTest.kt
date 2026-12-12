@@ -22,7 +22,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** Two things at once, checks of a connection that looks alive, and ends in every state. */
 class MachineRacesTest {
     @get:Rule val temporary = TemporaryFolder()
 

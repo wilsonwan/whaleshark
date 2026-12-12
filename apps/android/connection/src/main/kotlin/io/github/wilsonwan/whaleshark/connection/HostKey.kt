@@ -3,7 +3,10 @@ package io.github.wilsonwan.whaleshark.connection
 const val MAX_HOST_KEY_TYPE_LENGTH = 64
 const val MAX_HOST_KEY_BYTES = 8192
 
-/** A server's public key: its SSH algorithm name and its wire encoding. */
+/**
+ * [type] is the key's own type, `ssh-rsa` for every RSA signature algorithm. [blob] is its SSH wire
+ * encoding.
+ */
 class HostKey(val type: String, blob: ByteArray) {
     private val bytes = blob.copyOf()
 

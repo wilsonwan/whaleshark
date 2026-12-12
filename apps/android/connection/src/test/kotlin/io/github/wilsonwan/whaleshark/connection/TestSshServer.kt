@@ -56,7 +56,6 @@ fun sshBlob(key: PublicKey): ByteArray =
 
 fun hostKeyOf(pair: KeyPair) = HostKey(KeyUtils.getKeyType(pair.public), sshBlob(pair.public))
 
-/** What the server accepts. With nothing set, it offers only a public key that matches nothing. */
 data class ServerAuth(
     val none: Boolean = false,
     val publicKeys: List<ByteArray> = emptyList(),
@@ -74,7 +73,6 @@ data class Keyboard(
     val answers: List<String>,
 )
 
-/** The command's three streams; the behaviour that got it returns the exit status. */
 class RemoteCommand(val stdin: InputStream, val stdout: OutputStream, val stderr: OutputStream) {
     private val exit = LinkedBlockingQueue<Int>()
 
@@ -102,7 +100,6 @@ private fun copy(from: InputStream, to: OutputStream) {
     }
 }
 
-/** Sends back what it reads until its input ends. */
 fun echoInput(command: RemoteCommand) = copy(command.stdin, command.stdout)
 
 val echo: CommandBehaviour = { command ->
@@ -110,10 +107,6 @@ val echo: CommandBehaviour = { command ->
     0
 }
 
-/**
- * Prints [before], [line] with its line feed when set, and [stderr], then runs [peer] when set and
- * exits with [exit].
- */
 fun scripted(
     before: ByteArray = ByteArray(0),
     line: String? = "WHALESHARK-ATTACH 1 ok",
@@ -130,10 +123,6 @@ fun scripted(
     exit
 }
 
-/**
- * Apache MINA SSHD in this JVM on a free loopback port, with host keys the test made. Every command
- * other than [ATTACH_COMMAND] is recorded and fails the test at [close].
- */
 class TestSshServer(
     val hostKeys: List<KeyPair> = listOf(ed25519Pair()),
     val auth: ServerAuth = ServerAuth(none = true),
@@ -192,7 +181,6 @@ class TestSshServer(
         server.start()
     }
 
-    /** Hands each command to the test through [remoteCommands]; it ends when the test exits it. */
     fun handOver(): CommandBehaviour = { command ->
         remoteCommands.put(command)
         command.awaitExit()
@@ -203,7 +191,6 @@ class TestSshServer(
 
     fun openSessionCount() = openSessions.get()
 
-    /** Cuts every connection without a word. */
     fun cutConnections() = server.activeSessions.forEach { it.close(true) }
 
     fun awaitNoSessions() {
@@ -262,7 +249,6 @@ class TestSshServer(
             }
         }
 
-    /** Sends the configured banners, then accepts or refuses "none", or never answers. */
     private inner class NoneFactory : AbstractUserAuthFactory("none") {
         override fun createUserAuth(session: ServerSession) =
             object : AbstractUserAuth("none") {
@@ -313,9 +299,6 @@ class TestSshServer(
     }
 }
 
-/**
- * Runs a behaviour on its own thread; destroying the channel interrupts it and closes its streams.
- */
 private class BehaviourCommand(private val behaviour: CommandBehaviour) : Command {
     private lateinit var stdin: InputStream
     private lateinit var stdout: OutputStream
@@ -367,7 +350,6 @@ private class BehaviourCommand(private val behaviour: CommandBehaviour) : Comman
     }
 }
 
-/** Runs [ATTACH_COMMAND] under `/bin/sh -c` with only `HOME` and, when set, `XDG_DATA_HOME`. */
 fun realCommand(
     home: File,
     xdgDataHome: String? = null,

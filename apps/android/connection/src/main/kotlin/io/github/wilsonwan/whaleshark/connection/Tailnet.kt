@@ -19,10 +19,6 @@ internal fun isTailnetHost(host: String): Boolean {
     return octets.all { it <= 255 } && octets[0] == 100 && octets[1] in 64..127
 }
 
-/**
- * [AttachResult.Unreachable.message] with a hint when the phone's tailnet looks off, together at
- * most [MAX_MESSAGE_LENGTH] characters.
- */
 internal fun unreachableMessage(failure: AttachResult.Unreachable, vpn: Vpn): String {
     val mayBeTailnet =
         failure.kind == UnreachableKind.TimeOut || failure.kind == UnreachableKind.Unreachable

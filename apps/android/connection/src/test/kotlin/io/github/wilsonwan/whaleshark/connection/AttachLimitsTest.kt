@@ -25,7 +25,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The default limits, in virtual time, against a client that stops answering at a chosen step. */
 class AttachLimitsTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -44,7 +43,6 @@ class AttachLimitsTest {
         phone.close()
     }
 
-    /** Each step suspends for ever unless the test replaces it. */
     private open inner class FakeSsh : SshClient, SshConnection, SshCommand {
         val stopped = CompletableDeferred<Unit>()
         var closed = 0

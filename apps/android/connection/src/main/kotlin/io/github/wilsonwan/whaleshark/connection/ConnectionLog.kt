@@ -18,7 +18,6 @@ internal fun ConnectionLog.note(
     what: String,
 ) = line("$ANDROID_APP_NAME $appVersion ${entry.name} $address: $what")
 
-/** Whether the phone has an active VPN network. */
 fun interface Vpn {
     fun active(): Boolean
 }

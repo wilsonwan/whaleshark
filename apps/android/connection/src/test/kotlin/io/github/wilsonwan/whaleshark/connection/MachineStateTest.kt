@@ -28,7 +28,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The states of one machine, the waits between its attempts and the addresses it tries. */
 class MachineStateTest {
     @get:Rule val temporary = TemporaryFolder()
 

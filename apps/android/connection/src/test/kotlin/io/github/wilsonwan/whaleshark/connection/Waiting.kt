@@ -7,7 +7,6 @@ import org.junit.Assert.fail
 
 const val WAIT_SECONDS = 30L
 
-/** A count that threads change and tests wait on. */
 class Counter {
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()

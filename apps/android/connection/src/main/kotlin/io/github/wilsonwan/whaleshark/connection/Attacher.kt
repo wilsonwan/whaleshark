@@ -28,10 +28,7 @@ class Attacher(
 ) {
     private val oneAtATime = Mutex()
 
-    /**
-     * Connects, checks the host key, signs in and runs the `attach` command. Only with [person] may
-     * it call [PersonPrompts]. Cancelling closes what it opened.
-     */
+    /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
     suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
         oneAtATime.withLock {
             val attempt = Attempt(entry, address, person)

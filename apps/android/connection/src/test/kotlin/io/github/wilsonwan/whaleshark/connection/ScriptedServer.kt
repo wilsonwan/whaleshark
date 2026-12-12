@@ -27,7 +27,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
-/** The directory examples that the protocol package exports: a story of one server's changes. */
 object DirectoryExamples {
     private val root: JsonObject =
         checkNotNull(javaClass.getResourceAsStream("/protocol-examples.json")).use {
@@ -44,10 +43,8 @@ object DirectoryExamples {
             .jsonArray
             .map { it.jsonObject }
 
-    /** The machine `workstation` and two projects, at seq 3. */
     val everything = subscribeResult(reset = true, seq = 3)
 
-    /** The machine's new name, for a cursor at seq 3. */
     val catchUp = subscribeResult(reset = false, seq = 4) { it.isNotEmpty() }
 
     val upToDate = subscribeResult(reset = false, seq = 4) { it.isEmpty() }
@@ -82,7 +79,6 @@ object DirectoryExamples {
             }
     }
 
-    /** The `directory.changed` event that takes the directory to [seq], from 4. */
     fun change(seq: Long) =
         Event(
             "directory.changed",
@@ -101,17 +97,13 @@ fun JsonObject.with(name: String, value: String) = JsonObject(this + (name to Js
 fun event(name: String, number: Int = 0) =
     Event(name, JsonObject(mapOf("number" to JsonPrimitive(number))))
 
-/** The server's side of the protocol for any number of links, written with the protocol module. */
 class ScriptedServer {
-    /** The first message of each link. */
     @Volatile
     var greeting: Message =
         Hello(1, listOf("files.transfer"), AppInfo("whaleshark-server", "3.2.1"))
 
-    /** Null leaves the request unanswered. */
     @Volatile var answer: (Request) -> Reply? = ::answerFromExamples
 
-    /** A restarted server has another. */
     @Volatile var epoch = DirectoryExamples.epoch
 
     val received = CopyOnWriteArrayList<Message>()
@@ -156,7 +148,6 @@ class ScriptedServer {
             }
         }
 
-        /** Sends [messages] as one piece of the stream. */
         @Synchronized
         fun send(vararg messages: Message) {
             out(messages.map(::encodeMessage).reduce(ByteArray::plus))
@@ -165,7 +156,6 @@ class ScriptedServer {
         fun hangUp() = hangUp.invoke()
     }
 
-    /** Relays to this server after the status line, as `attach` does. */
     fun behind(stderr: String = ""): CommandBehaviour =
         scripted(
             stderr = stderr.toByteArray(),

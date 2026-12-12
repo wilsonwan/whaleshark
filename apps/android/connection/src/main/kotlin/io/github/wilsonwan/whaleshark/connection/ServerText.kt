@@ -7,8 +7,8 @@ const val MAX_LINK_BYTES = 512
 private const val TAILSCALE_LINK_START = "https://login.tailscale.com/"
 
 /**
- * [text] with each control character other than the line feed replaced by `?`, cut at a character
- * boundary to [MAX_SERVER_TEXT_BYTES] bytes of UTF-8.
+ * [text] with each unpaired surrogate and each control character but the line feed replaced by `?`,
+ * cut at a character boundary to [MAX_SERVER_TEXT_BYTES] bytes of UTF-8.
  */
 fun serverText(text: String): String {
     val shown = StringBuilder()

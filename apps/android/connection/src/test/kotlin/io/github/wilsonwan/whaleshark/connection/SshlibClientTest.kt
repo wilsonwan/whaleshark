@@ -20,7 +20,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What the issue requires of the SSH library, checked against MINA. */
 class SshlibClientTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -175,7 +174,6 @@ class SshlibClientTest {
     }
 }
 
-/** Offers nothing beyond "none"; fails the test when asked anything. */
 open class RefusingHandler : SignInHandler {
     override suspend fun publicKey(): ByteArray? = null
 

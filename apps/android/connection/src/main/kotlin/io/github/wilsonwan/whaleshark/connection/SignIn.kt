@@ -10,13 +10,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Ends a sign-in with [failure]. It holds no text from the server or the person. */
 internal class SignInStopped(val failure: AttachResult.Failure) : Exception("The sign-in stopped")
 
-/**
- * Signs in to [entry]'s server with the phone key, and in an attempt of the person with what they
- * answer.
- */
 internal class SignIn(
     private val entry: MachineEntry,
     private val address: Address,
@@ -30,7 +25,6 @@ internal class SignIn(
     private var restartLimit: () -> Unit = {}
     private var stopLimit: () -> Unit = {}
 
-    /** Null when the server accepted the sign-in. */
     suspend fun run(connection: SshConnection): AttachResult.Failure? = coroutineScope {
         val limit = if (person) limits.personSignIn else limits.backgroundSignIn
         var late = false

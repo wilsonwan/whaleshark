@@ -40,7 +40,6 @@ private const val READ_BUFFER_BYTES = 64 * 1024
 private const val NO_HOST_KEY_ALGORITHM = "No matching host key algorithm"
 private const val PROBE_NAME = "WHALESHARK_KEEPALIVE"
 
-/** [SshClient] on ConnectBot's sshlib. */
 class SshlibClient : SshClient {
     init {
         Ed25519Verification.install()
@@ -108,7 +107,6 @@ internal fun unreachableKind(failure: IOException): UnreachableKind =
 
 private class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
 
-/** A blocking socket channel: reads and writes may run at once on two threads. */
 private class SocketTransport(private val channel: SocketChannel) : Transport {
     private val inbound = ByteBuffer.allocate(READ_BUFFER_BYTES).flip()
 

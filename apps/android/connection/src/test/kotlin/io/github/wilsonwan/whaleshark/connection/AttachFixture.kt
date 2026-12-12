@@ -27,7 +27,6 @@ class RecordingLog : ConnectionLog {
     fun text(): String = lines.joinToString("\n")
 }
 
-/** Records what it is asked. Each callback fails the test unless the test sets it. */
 class ScriptedPrompts : PersonPrompts {
     val hostKeyQuestions = CopyOnWriteArrayList<HostKeyQuestion>()
     val questions = CopyOnWriteArrayList<SignInQuestion>()
@@ -59,7 +58,8 @@ class ScriptedPrompts : PersonPrompts {
     }
 }
 
-/** Everything one phone keeps and one machine entry, with a scope for its carriers. */
+private val shortestWaits = { 1.0 }
+
 class AttachFixture(temporary: TemporaryFolder) : Closeable {
     val log = RecordingLog()
     val prompts = ScriptedPrompts()
@@ -74,7 +74,6 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
     fun attacher(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
         Attacher(scope, client, keys, knownHosts, prompts, log, APP_VERSION, limits)
 
-    /** Waits are as short as they can be. */
     fun parts(limits: AttachLimits = AttachLimits()) =
         ConnectionParts(
             SshlibClient(),
@@ -85,7 +84,7 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
             log,
             APP_VERSION,
             limits,
-            random = { 1.0 },
+            random = shortestWaits,
         )
 
     fun pin(server: TestSshServer) {
@@ -107,7 +106,6 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
         return (result as? AttachResult.Attached)?.carrier ?: error("Not attached: $result")
     }
 
-    /** Nothing launched for a carrier or an attempt is left. */
     fun awaitNothingRunning() {
         runBlocking {
             withTimeout(WAIT_SECONDS.seconds) { scopeJob.children.forEach { it.join() } }
@@ -124,7 +122,6 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
     }
 }
 
-/** Reads from [channel] until [count] bytes came, and fails when it closes first. */
 suspend fun readBytes(channel: ReceiveChannel<ByteArray>, count: Int): ByteArray {
     val read = ByteArrayOutputStream()
     withTimeout(WAIT_SECONDS.seconds) { while (read.size() < count) read.write(channel.receive()) }

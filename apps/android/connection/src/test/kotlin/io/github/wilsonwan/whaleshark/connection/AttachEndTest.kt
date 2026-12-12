@@ -20,7 +20,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** Whatever ends an attempt or a carrier, the server sees it and nothing of it stays. */
 class AttachEndTest {
     @get:Rule val temporary = TemporaryFolder()
 

@@ -21,7 +21,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** The connections of two saved entries. */
 class MachineConnectionsTest {
     @get:Rule val temporary = TemporaryFolder()
 

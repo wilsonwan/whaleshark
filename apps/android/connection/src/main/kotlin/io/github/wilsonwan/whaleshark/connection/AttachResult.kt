@@ -10,7 +10,6 @@ const val MAX_NOTICES = 8
 const val MAX_STDERR_BYTES = 16 * 1024
 const val MAX_UNSENT_BYTES = 32L * 1024 * 1024
 
-/** What stops every retry until the person acts. */
 sealed interface NeedsPersonReason {
     data class HostKeyUnknown(val address: Address) : NeedsPersonReason
 
@@ -31,7 +30,6 @@ enum class NotInstalledReason {
     Old,
 }
 
-/** How one attempt to one address ended. */
 sealed interface AttachResult {
     /**
      * The server answered `ok`. The carrier owns the SSH connection from here. [timeLeft] is what
@@ -48,7 +46,6 @@ sealed interface AttachResult {
 
     data object NotRunning : Failure
 
-    /** The address could not be reached. [message] names it. */
     data class Unreachable(val address: Address, val kind: UnreachableKind) : Failure {
         val message: String =
             cutMessage(
@@ -61,7 +58,6 @@ sealed interface AttachResult {
             )
     }
 
-    /** [message] is at most [MAX_MESSAGE_LENGTH] characters. */
     data class Failed(val message: String) : Failure {
         init {
             require(message.length <= MAX_MESSAGE_LENGTH) { "A message is too long" }
@@ -70,11 +66,10 @@ sealed interface AttachResult {
 }
 
 /**
- * Sends a probe every [interval]. A probe still unanswered when the next one is due is a miss, and
- * [misses] misses in a row end the connection.
+ * Sends a probe each [interval] unless one is unanswered. [misses] intervals in a row on the same
+ * unanswered probe end the connection.
  */
 open class KeepAlive(val interval: Duration = 15.seconds, val misses: Int = 3) {
-    /** Returns when the next probe is due. */
     open suspend fun awaitNext() = delay(interval)
 }
 

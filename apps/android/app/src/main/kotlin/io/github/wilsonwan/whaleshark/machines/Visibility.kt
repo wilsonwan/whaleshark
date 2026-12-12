@@ -4,10 +4,6 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 
-/**
- * Whether any activity is started. An activity that stops to be made again, as on a rotation, does
- * not hide the app.
- */
 internal class StartedActivities(
     private val visible: () -> Unit,
     private val hidden: () -> Unit,
@@ -30,7 +26,6 @@ internal class StartedActivities(
     }
 }
 
-/** Watches the activities started from now on, until it is closed. */
 internal class VisibilityWatcher(
     private val application: Application,
     visible: () -> Unit,

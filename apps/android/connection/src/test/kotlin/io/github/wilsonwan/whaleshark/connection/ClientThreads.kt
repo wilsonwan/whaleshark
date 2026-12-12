@@ -3,10 +3,6 @@ package io.github.wilsonwan.whaleshark.connection
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.fail
 
-/**
- * Finds threads that still run the SSH client: a frame of the library or of our socket transport on
- * any live thread. Shared coroutine pool threads that are parked between tasks hold neither.
- */
 object ClientThreads {
     private val clientFrames =
         listOf(
@@ -21,7 +17,6 @@ object ClientThreads {
             }
             .map { (thread, frames) -> "${thread.name}: ${frames.take(8).joinToString(" < ")}" }
 
-    /** Threads that the client started and that are not shared coroutine pool threads. */
     fun startedSince(before: Set<Thread>): List<String> =
         Thread.getAllStackTraces()
             .keys

@@ -20,7 +20,6 @@ enum class CarrierEndReason {
     /** [AttachCarrier.close] was called, or its scope was cancelled. */
     Closed,
     CommandEnded,
-    /** More than [AttachLimits.unsentBytes] waited to be sent. */
     WriteQueueFull,
     NoKeepAliveAnswer,
     ConnectionLost,
@@ -41,15 +40,12 @@ internal sealed interface StatusLine {
 
     data class Broken(val failure: StatusLineFailure) : StatusLine
 
-    /** The command ended first. [lastError] is the last non-empty line of its standard error. */
     data class Ended(val exitStatus: Int?, val lastError: String?) : StatusLine
 }
 
 /**
- * The protocol's bytes over the `attach` command of one SSH connection, which it owns. It ends when
- * the command ends, when the server stops answering keep-alives, when too many bytes wait to be
- * sent, when [scope] is cancelled, and on [close]; each ends the SSH connection and everything the
- * attempt started.
+ * Carries the protocol over the `attach` command of one SSH connection, which it owns and closes
+ * when it ends.
  */
 class AttachCarrier
 internal constructor(
@@ -99,7 +95,6 @@ internal constructor(
         unsent.trySend(bytes)
     }
 
-    /** Ends the carrier. [awaitEnd] returns once the SSH connection is closed too. */
     fun close() {
         end(CarrierEndReason.Closed, closedMessage)
     }
@@ -111,7 +106,6 @@ internal constructor(
         return end
     }
 
-    /** Reads standard output up to the status line and stops there. */
     internal suspend fun readStatusLine(): StatusLine {
         val reader = StatusLineReader()
         for (bytes in command.stdout) {
@@ -126,7 +120,6 @@ internal constructor(
         return StatusLine.Ended(exitStatus, lastErrorLine())
     }
 
-    /** Starts carrying the protocol, beginning with [rest]. */
     internal fun start(rest: ByteArray) {
         work.launch { receive(rest) }
         work.launch { send() }
@@ -204,7 +197,6 @@ internal constructor(
         get() = "The connection to $name was closed."
 }
 
-/** The last [capacity] bytes added. */
 internal class TailBuffer(private val capacity: Int) {
     private val bytes = ByteArray(capacity)
     private var size = 0

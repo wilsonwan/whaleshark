@@ -15,7 +15,6 @@ private const val MAX_SEALED_BYTES = 1024
 
 class KeyUnreadableException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** The phone's public key. [toString] shows only the fingerprint. */
 class PhoneKey(publicKey: ByteArray, deviceModel: String = "") {
     private val key = publicKey.copyOf()
 
@@ -55,10 +54,7 @@ sealed interface PhoneKeyState {
     data class Present(val key: PhoneKey) : PhoneKeyState
 }
 
-/**
- * The phone's one Ed25519 key, kept in [folder]: its public half in `phone-key.pub` and its seed,
- * sealed by [sealer], in `phone-key.sealed`.
- */
+/** Keeps the phone's one key in [folder], its seed sealed by [sealer]. */
 class PhoneKeys(
     private val folder: File,
     private val sealer: KeySealer,
@@ -70,8 +66,7 @@ class PhoneKeys(
 
     /**
      * [PhoneKeyState.None] when there is no key or only its public half, [PhoneKeyState.Unreadable]
-     * when the files are damaged or the seal does not open to the stored public key. Opens the seal
-     * and holds the seed only while it compares.
+     * when the files are damaged or the seal does not open to the stored public key.
      */
     fun read(): PhoneKeyState = synchronized(lock) { readLocked() }
 
@@ -88,7 +83,6 @@ class PhoneKeys(
             }
         }
 
-    /** Deletes the sealing key and replaces both files. */
     fun makeNew(): PhoneKey =
         synchronized(lock) {
             try {
@@ -144,7 +138,7 @@ class PhoneKeys(
     private fun readStored(file: File, max: Int): ByteArray {
         val bytes =
             try {
-                if (file.isFile) readAtMost(file, max) else null
+                if (file.isFile) readUnlessLarger(file, max) else null
             } catch (e: IOException) {
                 throw KeyUnreadableException("The phone's key cannot be read", e)
             }

@@ -26,7 +26,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** What the views use: `call` and `events`. */
 class MachineCallsTest {
     @get:Rule val temporary = TemporaryFolder()
 

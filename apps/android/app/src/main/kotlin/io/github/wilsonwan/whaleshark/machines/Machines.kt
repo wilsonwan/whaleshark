@@ -22,11 +22,7 @@ private const val LOG_TAG = "Whaleshark"
 
 internal val androidLog = ConnectionLog { Log.i(LOG_TAG, it) }
 
-/**
- * The phone's key, the host keys it trusts and its connections, which follow the app's visibility
- * and the phone's network. Make one per process, before its first activity starts. Closing it ends
- * every connection.
- */
+/** Make one per process, before its first activity starts. */
 class Machines(
     application: Application,
     prompts: PersonPrompts,

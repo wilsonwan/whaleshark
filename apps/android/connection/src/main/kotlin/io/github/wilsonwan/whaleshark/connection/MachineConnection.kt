@@ -29,13 +29,10 @@ import kotlinx.serialization.json.JsonObject
 private val NOT_INSTALLED_CHECK = 5.minutes
 private val LASTING_CONNECTION = 60.seconds
 
-/** [MachineConnection.call] was used while the machine was not connected. Nothing was sent. */
 class NotConnectedException : Exception("Not connected")
 
-/** The connection ended while a call waited for its reply. [message] says why. */
 class ConnectionEndedException(override val message: String) : Exception(message)
 
-/** What every connection of this phone shares. */
 class ConnectionParts(
     val client: SshClient,
     val keys: PhoneKeys,
@@ -52,9 +49,8 @@ class ConnectionParts(
 )
 
 /**
- * One machine's connection: it makes the attempts, waits between them and holds the connection. The
- * controls return at once and are carried out in the order they are called. Everything runs in the
- * given scope; cancelling it closes the connection for good.
+ * The controls return at once and are carried out in the order they are called. Cancelling the
+ * given scope closes the connection for good.
  */
 class MachineConnection
 internal constructor(
@@ -80,7 +76,6 @@ internal constructor(
     private sealed interface Step {
         class Attempt(val person: Boolean) : Step
 
-        /** Shows [state] until a command, or for [wait] before the next attempt. */
         class Rest(
             val state: MachineState,
             val wait: Duration = Duration.INFINITE,
@@ -211,7 +206,6 @@ internal constructor(
         var networkChanged = false
         var next: Step? = null
 
-        /** The step begins once everything the attempt opened is closed. */
         fun stopFor(step: Step): Step {
             session = null
             life.cancel()
@@ -303,7 +297,6 @@ internal constructor(
 
     private fun timeAfter(wait: Duration) = parts.now() + wait.inWholeMilliseconds
 
-    /** One attempt and, when it succeeds, the life of its connection. Returns with all closed. */
     private suspend fun live(
         person: Boolean,
         connected: CompletableDeferred<Connected>,
