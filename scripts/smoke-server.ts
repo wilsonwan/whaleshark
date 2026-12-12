@@ -36,6 +36,7 @@ export interface SignalSource {
 }
 
 export interface SmokeOptions {
+  server?: { executable: string; args: string[]; version: string };
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   /** Where the server's log goes when the check fails. */
@@ -48,7 +49,11 @@ export interface SmokeOptions {
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
 /** Adds the folder as a project, and resolves with the project's id. */
-export async function addSmokeProject(dataDir: string, folder: string): Promise<string> {
+export async function addSmokeProject(
+  dataDir: string,
+  folder: string,
+  version?: string,
+): Promise<string> {
   const socket = connect(join(dataDir, "server.sock"));
   const client = new ClientConnection({
     app: { name: "smoke", version: "0.0.0" },
@@ -64,7 +69,9 @@ export async function addSmokeProject(dataDir: string, folder: string): Promise<
   try {
     return await Promise.race([
       (async () => {
-        await client.ready;
+        const hello = await client.ready;
+        if (version !== undefined && hello.app.version !== version)
+          throw new Error("The server version differs from the bundle");
         const { project } = await client.call("projects.add", { path: folder });
         return project.id;
       })(),
@@ -77,10 +84,10 @@ export async function addSmokeProject(dataDir: string, folder: string): Promise<
 }
 
 /**
-  Runs a check against a server from this checkout. It makes the temporary folders: the data
+  Runs a check against a server from this checkout or the packaged server. It makes the temporary folders: the data
   folder, the app's user data folder, and a home folder for the server that holds only the folders
   `smoke-project`, for the check to add as a project, and `smoke-session`, a project with no
-  session when the check runs. It starts `run --data-dir <folder>` on this
+  session when the check runs. It starts `run --data-dir <folder>` on the selected
   Node, waits until the server logs that it listens, and runs the check. Then it stops the server with SIGTERM and removes the folders, whether the check
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
@@ -131,8 +138,13 @@ export async function runSmoke(
     if (interrupted) return interruptedCode();
 
     const server = spawn(
-      process.execPath,
-      ["--disable-sigusr1", testEntryPath, "sessions", "run", "--data-dir", dataDir],
+      options.server?.executable ?? process.execPath,
+      [
+        ...(options.server?.args ?? ["--disable-sigusr1", testEntryPath, "sessions"]),
+        "run",
+        "--data-dir",
+        dataDir,
+      ],
       {
         env: { ...(options.env ?? process.env), HOME: home },
         stdio: ["ignore", "ignore", "pipe"],
@@ -171,7 +183,7 @@ export async function runSmoke(
     if (interrupted) return interruptedCode();
     if (!listening) return fail("The server did not start listening");
     try {
-      await addSmokeProject(dataDir, session);
+      await addSmokeProject(dataDir, session, options.server?.version);
     } catch (error) {
       return fail(`Adding the smoke project failed: ${String(error)}`);
     }

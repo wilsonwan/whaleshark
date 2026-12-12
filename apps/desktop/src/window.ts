@@ -1,4 +1,5 @@
 import type { BrowserWindowConstructorOptions, WebContents } from "electron";
+import { startupSwitch, type Startup } from "./server-channels";
 
 export const defaultSize = { width: 1440, height: 900 } as const;
 export const minimumSize = { width: 720, height: 480 } as const;
@@ -11,16 +12,22 @@ export function windowOptions(
   preload: string,
   smoke: boolean,
   workArea: { width: number; height: number },
+  startup?: Startup,
 ): BrowserWindowConstructorOptions {
   return {
     width: Math.min(defaultSize.width, workArea.width),
     height: Math.min(defaultSize.height, workArea.height),
     minWidth: minimumSize.width,
     minHeight: minimumSize.height,
+    title:
+      startup?.instance.kind === "other" ? `Whaleshark (${startup.instance.label})` : "Whaleshark",
     frame: false,
     webPreferences: {
       preload,
-      additionalArguments: smoke ? ["--smoke"] : [],
+      additionalArguments: [
+        ...(smoke ? ["--smoke"] : []),
+        ...(startup ? [startupSwitch + JSON.stringify(startup)] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

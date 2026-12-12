@@ -169,3 +169,16 @@ describe("a message from standard error", () => {
     expect(lastLine("")).toBe("");
   });
 });
+
+test("a changed key gives its fingerprint before the retained message is shortened", () => {
+  const fingerprint = "SHA256:" + "A".repeat(43);
+  const warning =
+    `REMOTE HOST IDENTIFICATION HAS CHANGED!\nThe fingerprint for the ED25519 key sent by the remote host is\n${fingerprint}.\n` +
+    "more\n".repeat(12);
+  expect(classifyFailure(warning, 255, host).outcome).toEqual({
+    state: "needs-person",
+    reason: "host-key-changed",
+    message: `The host key of ${host} has changed. Someone may be intercepting the connection, or the machine was reinstalled. Whaleshark will not connect to it.\n${fingerprint}\nIf you know why it changed, check the host and port and remove the old key from your known_hosts file in a terminal, then try again.`,
+  });
+  expect(classifyFailure(warning, 1, host).classification).toBe("other");
+});

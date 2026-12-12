@@ -2,12 +2,14 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts, machineOf } from "./composer/drafts";
+import { SetupProvider } from "./connection/ServerSetup";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { GitProvider, type GitSource } from "./git/source";
 import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { setCommandMachines } from "./machines/current";
+import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";
 import { createMachinesStore } from "./machines/store";
@@ -83,10 +85,13 @@ export function App({
         <MachinesProvider store={machines}>
           <GitProvider source={git}>
             <TooltipProvider>
-              <Shell desktopWindow={desktop.window} />
-              <CommandPalette />
-              <SettingsWindow />
+              <SetupProvider desktop={desktop}>
+                <Shell desktopWindow={desktop.window} />
+                <CommandPalette />
+                <SettingsWindow />
+              </SetupProvider>
               <AddProjectDialog />
+              {machines && desktop.prompts ? <PromptDialog prompts={desktop.prompts} /> : null}
             </TooltipProvider>
           </GitProvider>
         </MachinesProvider>

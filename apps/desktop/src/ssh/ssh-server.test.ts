@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFileSync, chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Server, utils, type ParsedKey } from "ssh2";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ServerConnection } from "../server-connection";
+import { AskpassServer, type Prompt } from "./askpass-server";
 import { killRunningSsh } from "./carrier";
 import { endsWithApp, sshArguments, sshSpawnOptions } from "./command";
 import { checkOpenSsh } from "./openssh";
@@ -13,6 +14,7 @@ import { maxControlPathBytes } from "./private-folder";
 import { writeServerShim } from "./stand-in";
 import {
   entry,
+  helper,
   serverMain,
   startServer,
   temporaryFolder,
@@ -42,16 +44,20 @@ interface SshServer {
 }
 
 /** `ssh2` sometimes makes a private key that it cannot read itself. */
-function generateKey() {
+function generateKey(passphrase?: string) {
   for (;;) {
-    const pair = utils.generateKeyPairSync("ed25519");
-    if (!(utils.parseKey(pair.private) instanceof Error)) return pair;
+    const pair = utils.generateKeyPairSync(
+      "ed25519",
+      passphrase ? { passphrase, cipher: "aes256-ctr", rounds: 16 } : {},
+    );
+    if (!(utils.parseKey(pair.private, passphrase) instanceof Error)) return pair;
   }
 }
 
 async function startSshServer(options: {
   home: string;
   authorized: ParsedKey;
+  password?: string;
   loginOutput?: string;
   loginHangs?: boolean;
   address?: string;
@@ -63,6 +69,17 @@ async function startSshServer(options: {
     state.connections++;
     client.on("error", () => {});
     client.on("authentication", (context) => {
+      if (options.password !== undefined) {
+        if (
+          context.method === "password" &&
+          context.username === "tester" &&
+          context.password === options.password
+        ) {
+          state.authenticated++;
+          context.accept();
+        } else context.reject(["password"]);
+        return;
+      }
       const key = options.authorized;
       if (
         context.method === "publickey" &&
@@ -125,6 +142,7 @@ async function startSshServer(options: {
 
 let root: string;
 let removeRoot: () => Promise<void>;
+let prompts: AskpassServer;
 let home: string;
 let dataDir: string;
 let run: string;
@@ -137,7 +155,7 @@ const connections: ServerConnection[] = [];
 const log: string[] = [];
 const processes = trackedSpawn();
 
-function writeConfig(options: { knownHost?: string; key?: string } = {}) {
+function writeConfig(options: { knownHost?: string; key?: string; password?: boolean } = {}) {
   const known = join(root, "known_hosts");
   writeFileSync(known, options.knownHost ?? "");
   const key = join(root, "id");
@@ -152,7 +170,7 @@ function writeConfig(options: { knownHost?: string; key?: string } = {}) {
       `  IdentityFile ${key}`,
       "  IdentitiesOnly yes",
       "  IdentityAgent none",
-      "  PasswordAuthentication no",
+      options.password ? "  PasswordAuthentication yes" : "  PasswordAuthentication no",
       "  KbdInteractiveAuthentication no",
       "",
     ].join("\n"),
@@ -161,6 +179,7 @@ function writeConfig(options: { knownHost?: string; key?: string } = {}) {
 
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
+  prompts = new AskpassServer();
   home = join(root, "home");
   dataDir = join(home, ".whaleshark");
   mkdirSync(dataDir, { recursive: true });
@@ -179,6 +198,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const connection of connections.splice(0)) connection.close();
+  prompts.close();
   await ssh?.close();
   ssh = undefined;
   await whaleshark?.stop();
@@ -188,7 +208,7 @@ afterEach(async () => {
   await removeRoot();
 });
 
-function connect(overrides: Partial<MachineEntry> = {}) {
+function connect(overrides: Partial<MachineEntry> = {}, person = false) {
   const machine: MachineEntry = {
     ...entry,
     host: "127.0.0.1",
@@ -198,7 +218,8 @@ function connect(overrides: Partial<MachineEntry> = {}) {
   };
   const links = sshLinks({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
-    env: { PATH: process.env.PATH, XDG_RUNTIME_DIR: run },
+    prompts,
+    env: { PATH: process.env.PATH, XDG_RUNTIME_DIR: run, HOME: home },
     spawn: processes.spawn,
     log: (line) => log.push(line),
     random: () => 1,
@@ -210,7 +231,7 @@ function connect(overrides: Partial<MachineEntry> = {}) {
     entry: () => machine,
   });
   connections.push(connection);
-  connection.start();
+  connection.start(person ? "person" : "background");
   return { connection, machine, links };
 }
 
@@ -248,6 +269,64 @@ function runThrough(control: string): Promise<string> {
 const controlOf = (folder = run) => join(folder, "whaleshark-app", `${entry.id}.ctl`);
 
 describe.skipIf(!usable)("the system ssh against an SSH server in the test process", () => {
+  test.each(["host-key", "password", "passphrase"] as const)(
+    "signs in after answering the %s dialog",
+    async (kind) => {
+      const secret = randomBytes(20).toString("hex");
+      if (kind === "host-key") writeConfig();
+      else {
+        await ssh!.close();
+        if (kind === "passphrase") {
+          identity = generateKey(secret);
+          authorized = utils.parseKey(identity.public) as ParsedKey;
+        }
+        ssh = await startSshServer({
+          home,
+          authorized,
+          password: kind === "password" ? secret : undefined,
+        });
+        writeConfig({
+          knownHost: `[127.0.0.1]:${ssh.port} ${ssh.hostKey.public}`,
+          password: kind === "password",
+        });
+      }
+      whaleshark = await startServer(dataDir, home);
+      expect(await prompts.listen(join(run, "whaleshark-app"), process.execPath, helper)).toBe(
+        true,
+      );
+      let question: Prompt | null = null;
+      const page = {
+        show: (value: Prompt | null) => {
+          question = value;
+        },
+        open: vi.fn(),
+      };
+      prompts.attach(page);
+      const { connection } = connect({}, true);
+      await until(
+        () => question !== null || connection.state.state !== "connecting",
+        "the SSH question",
+      );
+      const shown = question as Prompt | null;
+      expect(shown?.kind).toBe(kind);
+      if (!shown) throw new Error("No question");
+      prompts.respond(
+        page,
+        "answer",
+        shown.machine,
+        shown.id,
+        kind === "host-key" ? "yes" : secret,
+      );
+      await untilState(connection, (s) => s.state === "connected", "connected");
+      expect(ssh!.authenticated).toBe(1);
+      expect(question).toBeNull();
+      if (kind === "host-key")
+        expect(readFileSync(join(root, "known_hosts"), "utf8")).toContain(
+          ssh!.hostKey.public.split(" ")[1].trim(),
+        );
+    },
+  );
+
   test("connects for the first time, says hello and answers a request", async () => {
     whaleshark = await startServer(dataDir, home);
     const { connection } = connect();

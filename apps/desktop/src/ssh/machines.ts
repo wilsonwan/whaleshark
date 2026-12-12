@@ -1,4 +1,4 @@
-import type { PageSink, RequestOutcome, ServerConnection } from "../server-connection";
+import type { AttemptKind, PageSink, RequestOutcome, ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import { localMachine } from "../server-state";
 import type { MachineView } from "./describe";
@@ -86,6 +86,7 @@ export class MachineRegistry {
   #poll: ReturnType<typeof setInterval> | undefined;
   #wasOnline = true;
   #closed = false;
+  #pageNumber = 0;
 
   constructor(options: RegistryOptions) {
     this.#options = options;
@@ -173,10 +174,10 @@ export class MachineRegistry {
     return [...this.#links.values()].flatMap((link) => (link.entry ? [link.entry] : []));
   }
 
-  #activate(link: Link): void {
+  #activate(link: Link, kind: AttemptKind = "person"): void {
     if (link.active) return;
     link.active = true;
-    link.connection.start();
+    link.connection.start(kind);
     this.#changed();
   }
 
@@ -228,11 +229,11 @@ export class MachineRegistry {
     if (editing?.entry) {
       const before = editing.entry;
       editing.entry = entry;
-      if (!sameRoute(before, entry)) editing.connection.restart(endpointOf(entry));
+      if (!sameRoute(before, entry)) editing.connection.restart(endpointOf(entry), "person");
       this.#changed();
     } else {
       const link = this.#addEntry(entry, true);
-      link.connection.start();
+      link.connection.start("person");
       this.#select(link);
       this.#changed();
     }
@@ -266,18 +267,22 @@ export class MachineRegistry {
     this.#changed();
   }
 
-  async retry(id: unknown): Promise<void> {
+  async retry(id: unknown, kind: AttemptKind = "person"): Promise<void> {
     const link = this.#link(id);
     if (!link) return;
-    if (!link.active) return this.#activate(link);
+    if (!link.active) return this.#activate(link, kind);
+    if (link.connection.attempting) return;
+    const page = this.#pageNumber;
+    const state = link.connection.state;
     if (link.entry) await this.#options.gate.refresh();
-    link.connection.retry();
+    if (page === this.#pageNumber && state === link.connection.state) link.connection.retry(kind);
   }
 
   choose(id: unknown): void {
     const link = this.#link(id);
     if (!link) return;
-    this.#activate(link);
+    if (link.active && link.connection.state.state === "needs-person") void this.retry(id);
+    else this.#activate(link);
     if (link === this.#current) return;
     this.#select(link);
     const chosen = link.id;
@@ -303,13 +308,16 @@ export class MachineRegistry {
       upload: (params, bytes, id, machine) =>
         current().connection.upload(params, bytes, id, machine),
       dropUpload: (id, machine) => current().connection.dropUpload(id, machine),
-      retry: () => void this.retry(current().id),
+      retry: () => void this.retry(current().id, "background"),
       acknowledge: (count) => current().connection.acknowledge(count),
       attachPage: (page) => {
         this.#page = page;
         current().connection.attachPage(page);
       },
-      pageReset: () => current().connection.pageReset(),
+      pageReset: () => {
+        this.#pageNumber++;
+        current().connection.pageReset();
+      },
     };
   }
 

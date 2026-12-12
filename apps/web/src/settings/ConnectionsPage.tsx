@@ -1,5 +1,6 @@
 import { protocolMajor } from "@whaleshark/protocol";
 import { useEffect, useState, type ReactNode } from "react";
+import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
 import { connectionSummary, machineSummary, type Summary } from "../connection/status";
 import type { ServerState } from "../desktop/server";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -96,6 +97,7 @@ function MachineRow({
   onEdit: () => void;
   onRemove: () => void;
 }) {
+  const { app, carriedServer } = useDesktop();
   const { entry, state, summary } = row;
   const server = serverOf(state);
   const message = messageOf(state);
@@ -113,7 +115,13 @@ function MachineRow({
           )
         ) : null}
         {(entry ? row.active && tryAgainStates.has(state.state) : state.state !== "connected") ? (
-          <Button onClick={onTryAgain}>Try again</Button>
+          state.state === "needs-person" ? (
+            <Button variant="primary" onClick={onTryAgain}>
+              Connect
+            </Button>
+          ) : (
+            <Button onClick={onTryAgain}>Try again</Button>
+          )
         ) : null}
         {entry ? (
           <>
@@ -139,6 +147,10 @@ function MachineRow({
             <Detail term="Server protocol">{server.protocol}</Detail>
           </>
         ) : null}
+        {!entry && app ? <Detail term="App version">{app.version}</Detail> : null}
+        {!entry && carriedServer ? (
+          <Detail term="Server in this app">{carriedServer.version}</Detail>
+        ) : null}
         {!entry ? <Detail term="App protocol">{protocolMajor}</Detail> : null}
         {message ? (
           <Detail term="Message">
@@ -146,6 +158,12 @@ function MachineRow({
           </Detail>
         ) : null}
       </dl>
+      {!entry ? (
+        <>
+          <ServerSetup state={state} />
+          <SetupMessage />
+        </>
+      ) : null}
     </div>
   );
 }

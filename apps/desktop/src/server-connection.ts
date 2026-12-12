@@ -91,7 +91,8 @@ export interface CarrierEvents {
   drained?(): void;
 }
 
-export type OpenCarrier = (events: CarrierEvents) => Carrier;
+export type AttemptKind = "person" | "background";
+export type OpenCarrier = (events: CarrierEvents, kind?: AttemptKind) => Carrier;
 
 export interface Backoff {
   firstWaitMs: number;
@@ -238,6 +239,10 @@ export class ServerConnection {
     return this.#machine;
   }
 
+  get attempting(): boolean {
+    return this.#attempt !== undefined;
+  }
+
   get waiting(): boolean {
     return this.#wait !== undefined;
   }
@@ -251,12 +256,12 @@ export class ServerConnection {
     return { events: this.#unacked.length, bytes: this.#unackedBytes };
   }
 
-  start(): void {
+  start(kind: AttemptKind = "background"): void {
     if (this.#started || this.#closed) return;
     this.#started = true;
     if (this.#state.state === "connecting") this.#log(describeState(this.#state));
     else this.#setState({ state: "connecting" });
-    this.#connect();
+    this.#connect(kind);
   }
 
   /** Unlike `close`, keeps the page and the listeners, and `start` begins again as if new. */
@@ -270,7 +275,7 @@ export class ServerConnection {
   }
 
   /** Reconnects at the new address. A connection that is not started only takes the address. */
-  restart(socket: string): void {
+  restart(socket: string, kind: AttemptKind = "background"): void {
     if (this.#closed) return;
     this.#socket = socket;
     if (!this.#started) {
@@ -281,7 +286,7 @@ export class ServerConnection {
     this.#failures = 0;
     this.#connectedBefore = false;
     this.#setState({ state: "connecting" });
-    this.#connect();
+    this.#connect(kind);
   }
 
   /** Calls the listener after each change of state. Returns an unsubscribe. */
@@ -316,12 +321,12 @@ export class ServerConnection {
   }
 
   /** Resets the back-off, and tries now unless an attempt is running. */
-  retry(): void {
+  retry(kind: AttemptKind = "background"): void {
     if (!this.#started || this.#closed) return;
     this.#failures = 0;
     clearTimeout(this.#wait);
     this.#wait = undefined;
-    this.#connect();
+    this.#connect(kind);
   }
 
   /** The page has passed this many more events to its listeners. */
@@ -482,7 +487,7 @@ export class ServerConnection {
     attempt?.client.close();
   }
 
-  #connect(): void {
+  #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
     const attempt: Attempt = {
       timedOut: false,
@@ -501,24 +506,27 @@ export class ServerConnection {
       (hello) => this.#onReady(attempt, hello),
       () => {},
     );
-    attempt.carrier = this.#options.openCarrier({
-      connected: () => {
-        if (this.#attempt !== attempt) return;
-        attempt.helloTimer = setTimeout(() => {
-          attempt.timedOut = true;
-          attempt.client.close();
-        }, helloTimeoutMs);
-        attempt.client.open();
+    attempt.carrier = this.#options.openCarrier(
+      {
+        connected: () => {
+          if (this.#attempt !== attempt) return;
+          attempt.helloTimer = setTimeout(() => {
+            attempt.timedOut = true;
+            attempt.client.close();
+          }, helloTimeoutMs);
+          attempt.client.open();
+        },
+        failed: (failure) => {
+          if (this.#attempt !== attempt) return;
+          this.#attempt = undefined;
+          this.#failed(connectFailureState(failure, this.#socket, this.#connectedBefore));
+        },
+        data: (bytes) => attempt.client.receive(bytes),
+        closed: () => attempt.client.streamClosed(),
+        drained: () => attempt.client.drained(),
       },
-      failed: (failure) => {
-        if (this.#attempt !== attempt) return;
-        this.#attempt = undefined;
-        this.#failed(connectFailureState(failure, this.#socket, this.#connectedBefore));
-      },
-      data: (bytes) => attempt.client.receive(bytes),
-      closed: () => attempt.client.streamClosed(),
-      drained: () => attempt.client.drained(),
-    });
+      kind,
+    );
   }
 
   #onReady(attempt: Attempt, hello: Hello): void {

@@ -107,20 +107,17 @@ function needsPersonNotice(reason: NeedsPersonReason, name: string): NoticeText 
   switch (reason) {
     case "auth":
       return {
-        title: `${name} refused the sign-in.`,
-        advice:
-          "Whaleshark cannot ask for a password here. Add your key to the SSH agent, or name the key in this connection, then try again.",
+        title: `${name} needs you to sign in.`,
+        advice: "Press Connect to sign in.",
       };
     case "host-key-unknown":
       return {
         title: `The host key of ${name} is not known.`,
-        advice: "Connect to it once with ssh in a terminal to check its key, then try again.",
+        advice: "Press Connect to check the host key.",
       };
     case "host-key-changed":
       return {
         title: `The host key of ${name} has changed.`,
-        advice:
-          "Find out why before you connect. If the change is expected, remove the old key from your known_hosts file, then try again.",
       };
   }
 }

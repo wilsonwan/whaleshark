@@ -34,10 +34,14 @@ const provider = "custom";
 const firstPiece = join16(speech(4000), silence(700));
 const twoPieces = join16(firstPiece, speech(4000));
 
-async function world(answer: Parameters<typeof startProvider>[0], fallback = false) {
+async function world(
+  answer: Parameters<typeof startProvider>[0],
+  fallback = false,
+  options?: Parameters<typeof setup>[0],
+) {
   const server = await startProvider(answer);
   servers.push(server);
-  const made = setup();
+  const made = setup(options);
   const client = made.connect();
   const address = server.origin + "/v1";
   await made.dictation.configure({
@@ -384,3 +388,45 @@ test("withdrawal on disk ends the recording instead of falling back", async () =
   expect(client.events("dictation.notice")).toEqual([]);
   expect(server.requests).toBe(1);
 });
+
+test("recordings correct provider text locally without sending the stored terms", async () => {
+  let body = "";
+  const { client, start } = await world(async (req, res) => {
+    req.setEncoding("utf8");
+    for await (const part of req) body += part;
+    res.end('{"text":"well shark"}');
+  });
+  client.call("dictation.addHeardAs", { project: null, term: "Whaleshark", heardAs: "well shark" });
+  const session = start();
+  session.send(firstPiece);
+  session.finish();
+  await session.untilEnded();
+  expect(session.pieces()).toEqual(["Whaleshark"]);
+  expect(body).toContain("my-model");
+  expect(body).not.toMatch(/Whaleshark|well shark/);
+});
+
+test.each([false, true])(
+  "a local fallback uses its own word list support (%s)",
+  async (supported) => {
+    const { client, start } = await world(
+      (req, res) => {
+        req.resume();
+        res.writeHead(429).end();
+      },
+      true,
+      { scripts: [{ name: "words", supported }] },
+    );
+    client.call("dictation.addHeardAs", {
+      project: null,
+      term: "Whaleshark",
+      heardAs: "well shark",
+    });
+    const session = start();
+    session.send(twoPieces);
+    session.finish();
+    await session.untilEnded();
+    const sent = supported ? '["Whaleshark"]' : "[]";
+    expect(session.pieces()).toEqual([sent, sent]);
+  },
+);

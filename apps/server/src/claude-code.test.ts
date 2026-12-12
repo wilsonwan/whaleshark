@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { maxSessionQueue, type Answer, type PermissionMode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
@@ -12,6 +13,7 @@ import type {
   AdapterEvent,
   AdapterOpenOptions,
   AdapterSession,
+  AdapterTools,
   AgentAdapter,
 } from "./adapter.ts";
 import {
@@ -23,6 +25,8 @@ import {
   readSignedIn,
   unreadableAttachmentText,
 } from "./claude-code.ts";
+import { maxOpenMessages } from "./claude-code-mapping.ts";
+import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import { StreamBatch } from "./stream-batch.ts";
 import {
   autoCompactText,
@@ -43,6 +47,7 @@ import {
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 import { standIn, standInVersion, type StandInFlag } from "./test-setups.ts";
 
+vi.mock(import("@anthropic-ai/claude-agent-sdk"), async (load) => ({ ...(await load()) }));
 vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
@@ -134,6 +139,7 @@ interface Opened {
 
 interface OpenChoices {
   usageSoFar?: AdapterOpenOptions["usageSoFar"];
+  tools?: AdapterTools;
   model?: string | null;
   thinkingLevel?: string | null;
   flags?: StandInFlag[];
@@ -166,6 +172,7 @@ async function openSession(
     sessionId: "s1",
     folder: project,
     mode,
+    ...(choices.tools && { tools: choices.tools }),
     model: choices.model ?? null,
     thinkingLevel: choices.thinkingLevel ?? null,
     trusted,
@@ -1414,3 +1421,329 @@ test.each(["usage-too-much", "usage-bad-thinking"])(
     expect(run.drops).toHaveLength(1);
   },
 );
+
+describe("Claude Code output", () => {
+  function capture() {
+    const events: AdapterEvent[] = [];
+    const raw: string[] = [];
+    const token = randomBytes(32).toString("base64url");
+    const output = new ClaudeCodeOutput(
+      { report: (e) => events.push(e), rawLog: (line) => raw.push(line) },
+      token,
+    );
+    return { output, token, events, raw };
+  }
+
+  test("keeps independent tails, releases ordinary text at the end and forgets the value on exit", () => {
+    const { output, token, events } = capture();
+    const append = (key: string, text: string) =>
+      output.report({ type: "text-appended", key, text });
+    for (let split = 1; split < token.length; split++) {
+      append("reply", token.slice(0, split));
+      expect(events.length).toBe(split - 1);
+      append("reply", token.slice(split));
+    }
+    expect(events.every((e) => e.type === "text-appended" && e.text === "[secret]")).toBe(true);
+    events.length = 0;
+    const start = token.slice(0, 9);
+    append("a", start);
+    append("b", start);
+    append("a", token.slice(9));
+    append("b", "!");
+    append("c", start);
+    output.report({ type: "turn-ended", outcome: "interrupted" });
+    const pieces = events.flatMap((e) => (e.type === "text-appended" ? [e.text] : []));
+    expect(pieces.join("") === "[secret]" + start + "!" + start).toBe(true);
+    output.report({ type: "exited", code: 0, signal: null });
+    expect(output.scrub(token) === token).toBe(true);
+  });
+
+  test("holds at most one pending tail per available message slot", () => {
+    const { output, token, events } = capture();
+    for (let i = 0; i <= maxOpenMessages; i++) {
+      output.report({ type: "text-appended", key: String(i), text: token.slice(0, 5) });
+    }
+    expect(events.length).toBe(1);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "text-appended" && e.key === String(maxOpenMessages) && e.text === "[secret]",
+      ),
+    ).toBe(true);
+    output.report({ type: "turn-ended", outcome: "done" });
+    expect(events.length).toBe(maxOpenMessages + 2);
+  });
+
+  test("a complete reply replaces a pending tail, and notices and errors are scrubbed too", () => {
+    const { output, token, events } = capture();
+    output.report({ type: "text-appended", key: "a", text: token.slice(0, 8) });
+    output.report({
+      type: "item-changed",
+      key: "a",
+      content: { kind: "agent", streaming: false, text: token },
+    });
+    output.report({ type: "item-added", key: "n", content: { kind: "notice", text: token } });
+    output.report({ type: "turn-ended", outcome: "failed", error: token });
+    expect(JSON.stringify(events).includes(token)).toBe(false);
+    expect(events).toHaveLength(3);
+    expect(JSON.stringify(events).match(/\[secret\]/gu)).toHaveLength(3);
+  });
+
+  test("raw input deltas keep their original boundaries for ordinary text, and span log batches", () => {
+    const { output, token, raw } = capture();
+    const input = (partial_json: string) => {
+      const message = {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 3,
+          delta: { type: "input_json_delta", partial_json },
+        },
+      };
+      output.raw(JSON.stringify(message), message);
+    };
+    const prefix = token.slice(0, 20);
+    input(prefix);
+    input("!");
+    output.flush();
+    const read = () =>
+      raw
+        .flatMap((line) => JSON.parse(line) as { event: { delta: { partial_json: string } } }[])
+        .map((m) => m.event.delta.partial_json);
+    expect(JSON.stringify(read()) === JSON.stringify([prefix, "!"])).toBe(true);
+    raw.length = 0;
+    input(prefix);
+    for (let i = 0; i < 500; i++) input("");
+    expect(raw.length).toBeGreaterThan(0);
+    expect(raw.some((line) => line.includes(prefix))).toBe(false);
+    input(token.slice(20));
+    output.flush();
+    expect(read().join("") === "[secret]").toBe(true);
+  });
+});
+
+describe("Whaleshark's tools", () => {
+  let tools: AdapterTools;
+
+  beforeEach(() => {
+    tools = {
+      url: "http://127.0.0.1:9/mcp",
+      token: randomBytes(32).toString("base64url"),
+      preAllowed: ["show_message"],
+    };
+  });
+
+  async function openedWithOptions(choices: OpenChoices, mode: PermissionMode = "ask") {
+    const query = vi.spyOn(sdk, "query");
+    try {
+      const run = await openSession(mode, false, choices);
+      const options = query.mock.calls[0]?.[0].options;
+      if (!options?.canUseTool) throw new Error("No permission callback");
+      return { run, options, ask: options.canUseTool };
+    } finally {
+      query.mockRestore();
+    }
+  }
+
+  test("the SDK gets one HTTP server over input even in an untrusted project", async () => {
+    expect(claudeCodeAdapter({ locate: () => undefined }).tools).toBe("http");
+    const { run, options } = await openedWithOptions({ tools });
+    expect(options.mcpServersDelivery).toBe("initialize");
+    expect(options.strictMcpConfig).toBeUndefined();
+    expect(options.allowedTools?.some((name) => name.startsWith("mcp__")) ?? false).toBe(false);
+    const config = options.mcpServers?.whaleshark;
+    expect(Object.keys(options.mcpServers ?? {})).toEqual(["whaleshark"]);
+    if (config?.type !== "http") throw new Error("Expected an HTTP server");
+    const { headers, ...server } = config;
+    expect(server).toEqual({ type: "http", url: tools.url, alwaysLoad: true, timeout: 86400000 });
+    expect(headers?.Authorization === `Bearer ${tools.token}`).toBe(true);
+    expect(await turn(run, "recall")).toMatchObject({ outcome: "done" });
+    const pid = run.logs.join("\n").match(/Started the agent process (\d+)/u)?.[1];
+    expect(pid).toBeDefined();
+    const args = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    expect(args.includes("--mcp-config")).toBe(false);
+    expect(args.includes(tools.token)).toBe(false);
+    expect(args.includes("--await-initialize")).toBe(true);
+    expect([...run.raw, ...run.logs].some((line) => line.includes(tools.token))).toBe(false);
+    expect(run.events.some((e) => e.type === "item-added" && e.content.kind === "notice")).toBe(
+      false,
+    );
+  });
+
+  test("even a value echoed by the process is kept out of the raw log and timeline", async () => {
+    const run = await openSession("ask", true, { tools });
+    await turn(run, `look\nAttached file: ${tools.token}`);
+    expect(JSON.stringify([run.raw, run.events, run.logs]).includes(tools.token)).toBe(false);
+    expect(texts(run.events)).toEqual(["Attached file: [secret]"]);
+  });
+
+  test("the adapter reads the grant once while opening", async () => {
+    let reads = 0;
+    const run = await openSession("ask", true, {
+      tools: {
+        ...tools,
+        get token() {
+          reads++;
+          return tools.token;
+        },
+      },
+    });
+    expect(reads).toBe(1);
+    await turn(run, "recall");
+    await run.session.close();
+    expect(reads).toBe(1);
+  });
+
+  test("every piece of a streamed reply is scrubbed before reporting and logging", async () => {
+    const run = await openSession("ask", true, { tools });
+    await run.session.startTurn("mcp-stream", []);
+    await vi.waitFor(() => {
+      const agent = ofType(run, "item-added").find((e) => e.content.kind === "agent");
+      expect(
+        ofType(run, "text-appended").some((e) => e.key === agent?.key && e.text.endsWith(".")),
+      ).toBe(true);
+    }, wait);
+    run.session.interrupt();
+    await ended(run);
+    const streamed = ofType(run, "text-appended")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed === "thinking [secret].reply [secret].").toBe(true);
+    const raw = run.raw
+      .filter((line) => line.startsWith("["))
+      .flatMap(
+        (line) => JSON.parse(line) as { event: { delta?: { text?: string; thinking?: string } } }[],
+      );
+    expect(
+      raw.map(({ event: { delta } }) => delta?.text ?? delta?.thinking ?? "").join("") === streamed,
+    ).toBe(true);
+  });
+
+  test("tool input and output, standard error and turn errors use the same replacement", async () => {
+    const run = await openSession("ask", true, { tools });
+    const end = await turn(run, "mcp-output");
+    await run.session.close();
+    expect(JSON.stringify([run.raw, run.events, run.logs]).includes(tools.token)).toBe(false);
+    expect(run.raw.includes("stderr: diagnostic [secret]")).toBe(true);
+    expect(end).toMatchObject({ outcome: "failed", error: "error [secret]" });
+    expect(
+      run.events.find((e) => e.type === "item-changed" && e.content.kind === "tool"),
+    ).toMatchObject({
+      content: {
+        tool: { input: JSON.stringify({ query: "[secret]" }), output: "output [secret]" },
+      },
+    });
+  });
+
+  test.each(["recall", "mcp-pending"])("reports a later failure once after %s", async (first) => {
+    const run = await openSession("ask", true, { tools });
+    const notices = () =>
+      run.events.filter((e) => e.type === "item-added" && e.content.kind === "notice");
+    await turn(run, first);
+    expect(notices()).toHaveLength(0);
+    for (const text of ["mcp-failed", "mcp-failed"]) {
+      expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+    }
+    expect(notices()).toHaveLength(1);
+    expect(
+      run.logs.filter((line) => line.includes("did not take Whaleshark's tools")),
+    ).toHaveLength(1);
+  });
+
+  test.each([
+    [[], true],
+    [["mcp-not-applied"], false],
+    [["mcp-omitted"], undefined],
+  ] satisfies [StandInFlag[], boolean | undefined][])(
+    "the raw initialize response with %j keeps the original flag",
+    async (flags, applied) => {
+      const run = await openSession("ask", true, { tools, flags });
+      await turn(run, "recall");
+      const response = controlResponses(run).find((result) => result.output_style === "default");
+      if (!response) throw new Error("Missing initialize response");
+      expect(response.mcp_servers_applied).toBe(applied);
+    },
+  );
+
+  test("without a grant the SDK gets no server or delivery option", async () => {
+    const { options } = await openedWithOptions({});
+    expect(options.mcpServers).toBeUndefined();
+    expect(options.mcpServersDelivery).toBeUndefined();
+    expect(options.strictMcpConfig).toBeUndefined();
+    expect(options.allowedTools).toBeUndefined();
+  });
+
+  test.each([
+    ["mcp-failed", [], "failed"],
+    ["mcp-not-applied", ["mcp-not-applied"], "not applied"],
+    ["recall", ["mcp-omitted"], "not applied"],
+    ["recall", ["mcp-missing"], "missing"],
+    ["recall", ["mcp-needs-auth"], "needs-auth"],
+    ["mcp-user-server", [], "user configuration"],
+  ] satisfies [string, StandInFlag[], string][])(
+    "%s with %j gives one notice and log line",
+    async (script, flags, reason) => {
+      const run = await openSession("full-access", true, { tools, flags });
+      for (const text of [script, script])
+        expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+      const notices = run.events.flatMap((event) =>
+        event.type === "item-added" && event.content.kind === "notice" ? [event.content.text] : [],
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toContain(reason);
+      expect(
+        run.logs.filter((line) => line.includes("did not take Whaleshark's tools")),
+      ).toHaveLength(1);
+      expect(run.logs.some((line) => line.includes(reason))).toBe(true);
+    },
+  );
+
+  const host = { name: "whaleshark", source: "dynamic" };
+  const show = "mcp__whaleshark__show_message";
+  test.each(["accept-edits", "auto", "full-access"] as const)(
+    "pre-allows the dynamic tool in %s",
+    async (mode) => {
+      const { run, ask } = await openedWithOptions({ tools }, mode);
+      const input = { text: "example" };
+      const answer = ask(show, input, {
+        signal: new AbortController().signal,
+        toolUseID: "call",
+        requestId: "r",
+        mcpServer: host,
+      });
+      expect(run.events.some((e) => e.type === "request")).toBe(false);
+      expect(await answer).toMatchObject({ behavior: "allow", updatedInput: input });
+    },
+  );
+
+  test.each([
+    [show, host, true],
+    [show, { ...host, source: "user" }, false],
+    [show, { ...host, source: "project" }, false],
+    [show, { ...host, source: "local" }, false],
+    [show, { ...host, source: "managed" }, false],
+    [show, { ...host, source: "plugin" }, false],
+    [show, { ...host, source: "sdk" }, false],
+    [show, { ...host, source: "unknown" }, false],
+    [show, { ...host, name: "other" }, false],
+    [show, undefined, false],
+    ["mcp__whaleshark__test_turn_wait", host, false],
+    ["mcp__other__show_message", host, false],
+    ["show_message", host, false],
+  ] as const)("permission for %s from %j (pre-allowed %s)", async (name, mcpServer, allowed) => {
+    const { run, ask } = await openedWithOptions({ tools });
+    const input = { text: "example" };
+    const answer = ask(name, input, {
+      signal: new AbortController().signal,
+      toolUseID: "call",
+      requestId: "r",
+      ...(mcpServer && { mcpServer }),
+    });
+    const requests = run.events.filter((e) => e.type === "request");
+    expect(requests).toHaveLength(allowed ? 0 : 1);
+    if (!allowed) run.session.answer("call", { kind: "approval", choice: "deny" });
+    expect(await answer).toMatchObject(
+      allowed ? { behavior: "allow", updatedInput: input } : { behavior: "deny" },
+    );
+  });
+});

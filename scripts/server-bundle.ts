@@ -38,6 +38,10 @@ import { commitTime, packRelease } from "./server-tarball.ts";
 
 export const checkoutRoot = fileURLToPath(new URL("..", import.meta.url));
 
+export function metaphoneLicense(checkout: string): string {
+  return join(checkout, "apps/server/node_modules/double-metaphone/license");
+}
+
 export interface BundlePlatform {
   arch: BundleArch;
   /** The ELF `e_machine` of the platform's programs. */
@@ -396,6 +400,9 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
     } finally {
       rmSync(extracted, { recursive: true, force: true });
     }
+    const notice = join(partial, "DOUBLE-METAPHONE-LICENSE");
+    copyFileSync(metaphoneLicense(options.checkout), notice);
+    chmodSync(notice, fileMode);
     log("Building the server");
     await buildLib(options.checkout, join(partial, "lib"), platform.arch);
     log("Copying the native packages");

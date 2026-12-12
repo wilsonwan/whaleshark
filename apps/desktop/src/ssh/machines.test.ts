@@ -57,6 +57,7 @@ function setup(options: Options = {}) {
     new MachineStore(folder).write({ machines: options.entries, chosen: options.chosen });
   }
   const store = new FailingStore(folder);
+  const attempts: string[] = [];
   const sockets = new Map<string, FakeSocket[]>();
   const nextConnection = connectionNumbers();
   const connection = (machineId: string, socket: string, ssh: boolean) =>
@@ -67,7 +68,8 @@ function setup(options: Options = {}) {
       app: { name: "whaleshark-desktop", version: "0.0.0" },
       random: () => 0,
       nextConnection,
-      openCarrier: (events) => {
+      openCarrier: (events, kind) => {
+        if (ssh) attempts.push(kind!);
         const fake = new FakeSocket(events);
         sockets.set(machineId, [...(sockets.get(machineId) ?? []), fake]);
         return {
@@ -110,6 +112,7 @@ function setup(options: Options = {}) {
     store,
     gate,
     sockets,
+    attempts,
     last,
     count,
     pageStates,
@@ -294,7 +297,7 @@ describe("the chosen machine", () => {
 describe("saving", () => {
   const input = { name: "Build box", host: "build.example.test", connectAtStart: true };
 
-  test("a new entry is checked, saved, connected in the background and chosen", async () => {
+  test("a new entry is checked, saved, connected and chosen", async () => {
     const t = setup();
     const result = t.machines.save(input);
     expect(result).toMatchObject({ ok: true, id: expect.stringMatching(/^[0-9a-f]{12}$/) });
@@ -557,6 +560,7 @@ describe("connect, disconnect and Try again", () => {
     await settle();
     expect(t.gate.refresh).toHaveBeenCalledOnce();
     expect(t.count(id(1))).toBe(2);
+    expect(t.attempts).toEqual(["background", "background"]);
   });
 
   test("a machine removed while the check runs gets no attempt", async () => {
@@ -742,4 +746,61 @@ test("uploads only to the chosen machine and drops the call when it changes", as
   expect(t.last(id(1)).requests()).toHaveLength(1);
   t.server.dropUpload(1, id(1));
   expect(await other).toMatchObject({ outcome: "failure" });
+});
+
+test("only the attempt started by the person's action may ask", async () => {
+  const t = setup({ entries: [machine(1), machine(2, { connectAtStart: false })] });
+  expect(t.attempts.splice(0)).toEqual(["background"]);
+  t.registry.save({ ...machine(2), host: "other.test", connectAtStart: false });
+  t.registry.save({ ...machine(1), name: "Renamed" });
+  expect(t.attempts).toEqual([]);
+  t.registry.choose(id(2));
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  t.last(id(2)).events.failed({
+    message: "",
+    outcome: { state: "needs-person", reason: "auth", message: "m" },
+  });
+  t.registry.choose(id(2));
+  await settle();
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  t.registry.disconnect(id(2));
+  t.registry.connect(id(2));
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  t.registry.save({ ...machine(1), host: "else.test" });
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  t.registry.save({ name: "New", host: "new.test", connectAtStart: false });
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  await connected(t, id(2));
+  await t.registry.retry(id(2));
+  t.last(id(2)).events.closed();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(t.attempts.splice(0)).toEqual(["background"]);
+  t.last(id(2)).events.failed({
+    message: "",
+    outcome: { state: "not-installed", reason: "missing" },
+  });
+  await t.registry.retry(id(2));
+  expect(t.attempts.splice(0)).toEqual(["person"]);
+  t.last(id(2)).events.failed({
+    message: "",
+    outcome: { state: "not-installed", reason: "missing" },
+  });
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(t.attempts.splice(0)).toEqual(["background"]);
+  t.last(id(2)).events.failed({ message: "", outcome: { state: "unavailable", message: "m" } });
+  t.registry.networkBack();
+  expect(t.attempts.splice(0)).toEqual(["background"]);
+  t.registry.close();
+});
+
+test("reloading while a retry checks SSH does not let the next page ask", async () => {
+  const t = setup({ entries: [machine(1)] });
+  t.last(id(1)).events.failed({
+    message: "",
+    outcome: { state: "needs-person", reason: "auth", message: "m" },
+  });
+  const pending = t.registry.retry(id(1));
+  t.server.pageReset();
+  await pending;
+  expect(t.attempts).toEqual(["background"]);
 });
