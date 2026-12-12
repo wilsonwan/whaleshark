@@ -5,6 +5,9 @@ on:
       version:
         type: string
         required: true
+      server-release:
+        type: boolean
+        default: false
     secrets:
       ANDROID_RELEASE_KEYSTORE:
         required: false
@@ -28,17 +31,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release
+    env:
+      SERVER_RELEASE: ${{ inputs.server-release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
+        with:
+          cache: "false"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
       - run: node scripts/check-gradle-wrapper.ts
       - run: node scripts/android-sdk.ts
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        if: inputs.server-release
+        with:
+          name: server-release
+          path: ${{ runner.temp }}/server-release
       - run: node scripts/android-release.ts version
         env:
           RELEASE_VERSION: ${{ inputs.version }}

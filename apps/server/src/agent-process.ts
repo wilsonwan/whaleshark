@@ -5,6 +5,7 @@ import type { Duplex, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import { handoverOpening } from "./handover.ts";
 import { isSystemError, osReason } from "./exit.ts";
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
@@ -148,9 +149,12 @@ export class AgentProcess {
     child.stdin?.on("error", () => {});
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
     if (options.onOutputEnd) child.stdout?.once("end", options.onOutputEnd);
+    let echoingPrompt = false;
     const stderr = new LineSplitter(
       maxStderrLine,
       (line) => {
+        if (line.includes(handoverOpening)) echoingPrompt = true;
+        if (echoingPrompt) return;
         options.rawLog(`stderr: ${line}`);
         options.onStderr?.(line);
       },

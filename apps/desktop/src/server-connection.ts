@@ -482,7 +482,15 @@ export class ServerConnection {
         );
         return;
       }
-      attempt.client.call(method as MethodName, parsed.data as Params<MethodName>).then(
+      const signal =
+        method.startsWith("mcp.signIn") &&
+        options &&
+        typeof options === "object" &&
+        "signal" in options &&
+        options.signal instanceof AbortSignal
+          ? options.signal
+          : undefined;
+      attempt.client.call(method as MethodName, parsed.data as Params<MethodName>, { signal }).then(
         (result) => settle({ outcome: "result", connection, machine, result }),
         (error: unknown) => settle(callOutcome(error, machine)),
       );

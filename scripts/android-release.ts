@@ -3,15 +3,17 @@ import {
   checkSigning,
   cleanSigningFiles,
   packageApk,
+  signingList,
   writeKeystore,
 } from "./android-signing.ts";
-import { checkVersion } from "./release-version.ts";
+import { checkVersion, repositoryVersion } from "./release-version.ts";
 
 try {
   const env = process.env;
   switch (process.argv[2]) {
     case "version":
-      checkVersion(env.RELEASE_VERSION ?? "");
+      checkVersion(env.RELEASE_VERSION ?? "", repositoryVersion());
+      signingList(env);
       break;
     case "keystore":
       writeKeystore(env);
@@ -23,7 +25,7 @@ try {
       await packageApk();
       break;
     case "check":
-      checkSigning(env);
+      await checkSigning(env);
       break;
     case "clean":
       cleanSigningFiles(env);

@@ -1,3 +1,4 @@
+import { appVersionLabel } from "./app-version";
 import { useDesktop } from "../connection/ServerSetup";
 import { MachineWorktrees } from "./MachineWorktrees";
 import { Monitor, Moon, Sun } from "lucide-react";
@@ -170,7 +171,10 @@ export function GeneralPage() {
       <MachineWorktrees />
       {app && (
         <SettingsGroup title="About">
-          <SettingsRow name="App version" control={() => <span>{app.version}</span>} />
+          <SettingsRow
+            name="App version"
+            control={() => <span>{appVersionLabel(app.version)}</span>}
+          />
         </SettingsGroup>
       )}
     </SettingsPageBody>

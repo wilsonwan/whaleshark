@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { CallError, ClientConnection, type ConnectionEnd, type KnownEvent } from "./client.ts";
 import { eventExamples } from "./examples.ts";
-import { encodeFrame, preamble } from "./frame.ts";
+import { encodeFrame, frameHeaderLength, frameKind, preamble } from "./frame.ts";
 import { encodeMessage, type Hello, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
@@ -465,4 +465,36 @@ describe("event table", () => {
       expect((await failure(call)).kind).toBe("ended");
     },
   );
+});
+
+test("the start reply limit counts whitespace across reads and applies only to that call", async () => {
+  const fake = setup();
+  fake.client.open();
+  fake.sendBytes(concat(preamble, encodeMessage(serverHello())));
+  const redirect = "http://127.0.0.1:1234/mcp/callback";
+  const start = fake.client.call("mcp.signInStart", { server: "docs", redirect });
+  const ping = fake.client.call("ping");
+  const reply = JSON.stringify({
+    type: "reply",
+    id: 1,
+    result: {
+      issuer: "https://issuer.example",
+      tokenEndpoint: "https://issuer.example/token",
+      authorizationUrl: "https://issuer.example/authorize",
+      confirmClientSecret: false,
+    },
+  });
+  const bytes = encodeFrame(
+    frameKind.message,
+    new TextEncoder().encode(reply.padEnd(32769 - frameHeaderLength - 1)),
+  );
+  fake.sendBytes(bytes.subarray(0, 100));
+  fake.sendBytes(
+    concat(
+      bytes.subarray(100),
+      encodeMessage({ type: "reply", id: 2, result: { padding: "x".repeat(32769) } }),
+    ),
+  );
+  expect((await failure(start)).kind).toBe("invalid_result");
+  expect(await ping).toEqual({});
 });

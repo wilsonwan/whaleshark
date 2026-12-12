@@ -60,3 +60,9 @@ export const setupChannels = {
 } as const;
 
 export const pairingChannels = { read: "pairing:read", cancel: "pairing:cancel" } as const;
+
+export const mcpSignInChannels = {
+  start: "mcp-sign-in:start",
+  cancel: "mcp-sign-in:cancel",
+  progress: "mcp-sign-in:progress",
+} as const;

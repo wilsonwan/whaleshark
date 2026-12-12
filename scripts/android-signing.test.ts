@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { buildSignedApk, cleanSigningFiles, packageApk, writeKeystore } from "./android-signing.ts";
 import { appVersion } from "./release-version.ts";
+import { writeServerRelease } from "./server-release.ts";
 
 let root: string;
 let env: NodeJS.ProcessEnv;
@@ -142,4 +143,30 @@ test("signing cannot leave credentials in daemon logs, project history or diagno
     if (file.isFile())
       expect(containsSecret(readFileSync(join(file.parentPath, file.name), "utf8"))).toBe(false);
   }
+});
+
+test("only a checked matching release reaches Gradle as one absolute argument", () => {
+  const temp = join(root, "runner temp");
+  const dir = join(temp, "server-release");
+  mkdirSync(dir, { recursive: true });
+  const withList = { ...env, RUNNER_TEMP: temp, SERVER_RELEASE: "true" };
+  const args: string[] = [];
+  const build = (input: NodeJS.ProcessEnv) =>
+    buildSignedApk(input, (_, values) => {
+      args.push(...values.filter((value) => value.startsWith("-P")));
+      return { status: 0 };
+    });
+  build(env);
+  expect(args).toEqual([]);
+  expect(() => build(withList)).toThrow();
+  for (const arch of ["x64", "arm64"])
+    writeFileSync(join(dir, `whaleshark-server-${appVersion()}-linux-${arch}.tar.gz`), arch);
+  const { path } = writeServerRelease([dir]);
+  build(withList);
+  expect(args).toEqual(["-Pwhaleshark.serverRelease=" + path]);
+  const version = appVersion();
+  const otherVersion = version === "0.0.1" ? "0.0.2" : "0.0.1";
+  writeFileSync(path, readFileSync(path, "utf8").replaceAll(version, otherVersion));
+  expect(() => build(withList)).toThrow(/but the app/);
+  expect(args).toHaveLength(1);
 });

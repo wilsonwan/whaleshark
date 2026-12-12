@@ -1,5 +1,6 @@
 {
   "name": "whaleshark",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,6 +8,8 @@
     "dev:desktop": "node scripts/dev-desktop.ts",
     "dev:server": "node scripts/dev-server.ts",
     "build": "vp run -r build",
+    "version:set": "node scripts/set-version.ts",
+    "release:check": "node scripts/release-check.ts",
     "package": "node scripts/package-desktop.ts",
     "check:package": "node scripts/check-package.ts",
     "bundle:server": "node scripts/bundle-server.ts",
