@@ -61,8 +61,9 @@ const fixed = Object.fromEntries(${JSON.stringify(Object.keys(fixed))}.map(key =
 const call = {pid: process.pid, args, input, names: Object.keys(process.env), fixed};
 fs.appendFileSync(root + "/calls",JSON.stringify(call)+"\\n");
 const script = JSON.parse(fs.readFileSync(root + "/answers","utf8"));
-const operation = args[1] === "graphql" ? /\\bquery\\s+(\\w+)/.exec(JSON.parse(input).query)?.[1] : undefined;
-const key = operation ?? args[1];
+const operation = args[1] === "graphql" ? /\\b(?:query|mutation)\\s+(\\w+)/.exec(JSON.parse(input).query)?.[1] : undefined;
+const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : input ? "POST" : "GET";
+const key = operation ?? (script.answers[method + " " + args[1]] ? method + " " + args[1] : args[1]);
 let answer = version ? script.version : script.answers[key] ?? script.answers[args[1]] ?? script.fallback;
 if (Array.isArray(answer)) {
   const prefix = root + "/page-" + script.generation + "-" + encodeURIComponent(key) + "-";

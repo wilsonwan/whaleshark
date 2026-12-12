@@ -36,7 +36,29 @@ const browserReads = [
   "readRun",
 ] as const;
 
+export type Mutation = {
+  method: "POST" | "PATCH" | "DELETE";
+  status: 200 | 201 | 202;
+  empty?: boolean;
+  beforeSpawn: () => void;
+  invalidate: () => void;
+};
+
 type Operation =
+  | "issueTarget"
+  | "commentTarget"
+  | "issueLabels"
+  | "createIssue"
+  | "editIssue"
+  | "setIssueState"
+  | "addComment"
+  | "setLabels"
+  | "setAssignees"
+  | "setMilestone"
+  | "addSubIssue"
+  | "removeSubIssue"
+  | "rerunRun"
+  | "cancelRun"
   | (typeof browserReads)[number]
   | "account"
   | "findPullRequest"
@@ -190,6 +212,7 @@ export class GhRunner {
     endpoint: string,
     parse: (json: unknown) => T,
     body?: object,
+    mutation?: Mutation,
   ): Promise<T> {
     return this.withinDeadline(request, async (signal) => {
       await this.#acquire(signal);
@@ -212,12 +235,35 @@ export class GhRunner {
         ].filter(Boolean);
         const command = await this.#program(env, signal, folders);
         checkReady();
+        mutation?.beforeSpawn();
         return await this.#logged(operation, async () => {
           const args = ["api", endpoint, "--hostname", "github.com", "--include"];
+          if (mutation) args.push("--method", mutation.method);
           if (body) args.push("--input", "-");
-          const output = await execute({ command, env }, args, signal, JSON.stringify(body));
+          let sent = false;
           try {
-            return parse(apiReply(output, folders, operation, endpoint === "graphql", clock.now()));
+            const output = await execute(
+              { command, env },
+              args,
+              signal,
+              JSON.stringify(body),
+              () => {
+                sent = true;
+              },
+            );
+            return parse(
+              apiReply(
+                output,
+                folders,
+                operation,
+                endpoint === "graphql",
+                clock.now(),
+                mutation,
+                () => {
+                  sent = false;
+                },
+              ),
+            );
           } catch (error) {
             if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until))
               this.#limit = error;
@@ -227,7 +273,14 @@ export class GhRunner {
               error.code === errorCode.forgeSignedOut
             )
               this.#options.onSignedOut?.();
+            if (mutation && sent && error instanceof MethodError)
+              throw new MethodError(
+                error.code,
+                "The change may have happened. Load the item again. " + error.message,
+              );
             throw error;
+          } finally {
+            if (sent) mutation?.invalidate();
           }
         });
       } finally {
@@ -326,11 +379,13 @@ function execute(
   args: string[],
   signal: AbortSignal,
   input?: string,
+  onSpawn?: () => void,
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
     const child = spawn(program.command, args, { cwd: "/", env: program.env, detached: true });
     child.once("error", () => reject(new MethodError(errorCode.forgeUnavailable, missing)));
     if (child.pid === undefined) return;
+    onSpawn?.();
     const pid = child.pid;
     const chunks: Buffer[] = [];
     let size = 0;
@@ -429,11 +484,17 @@ function response(stdout: Buffer, operation: Operation) {
   try {
     const json: unknown = JSON.parse(
       decodeLine(stdout) ?? "",
-      operation === "readRun" || operation === "listRuns" ? exactId : undefined,
+      operation === "readRun" ||
+        operation === "listRuns" ||
+        operation === "issueTarget" ||
+        operation === "commentTarget" ||
+        operation === "createIssue"
+        ? exactId
+        : undefined,
     );
     return { status, headers, json };
   } catch {
-    return { status, headers, json: undefined };
+    return { status, headers, json: undefined, empty: stdout.length === 0 };
   }
 }
 
@@ -454,12 +515,30 @@ function milliseconds(header?: string) {
   return header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
 }
 
+function missingMessage(operation: Operation, mutation?: Mutation) {
+  if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
+    return "GitHub has no such run, or this sign-in cannot see it.";
+  if (operation === "createIssue" || operation === "issueLabels")
+    return "GitHub has no such repository, or this sign-in cannot see it.";
+  if (
+    operation === "commentTarget" ||
+    operation === "addComment" ||
+    browserReads.some((read) => read === operation)
+  )
+    return "GitHub has no such issue or pull request, or this sign-in cannot see it.";
+  if (operation === "issueTarget" || mutation)
+    return "GitHub has no such issue, or this sign-in cannot see it.";
+  return "GitHub has no such pull request, or this sign-in cannot see it.";
+}
+
 function apiReply(
   { code, stdout, stderr }: Output,
   folders: string[],
   operation: Operation,
   graphql: boolean,
   now: number,
+  mutation: Mutation | undefined,
+  refusedChange: () => void,
 ) {
   if (
     !graphql &&
@@ -473,17 +552,29 @@ function apiReply(
       Buffer.from(escaped, "latin1").toString().replaceAll("�", "\\ud800\\ud800"),
     );
   }
-  const { status, headers, json } = response(stdout, operation);
+  const { status, headers, json, empty } = response(stdout, operation);
   const data = record(json);
   const http = status ?? fallbackStatus(data, code === 0 ? "" : stderr);
   const errors = data?.errors;
   const graphError =
     graphql && errors !== undefined && !(Array.isArray(errors) && errors.length === 0);
   if (code === 0 && Number(http ?? 0) < 400 && !graphError) {
-    if (json === undefined)
+    if (mutation && status !== String(mutation.status))
+      throw new MethodError(
+        errorCode.forgeFailed,
+        "GitHub gave an unexpected status for this change.",
+      );
+    if (json === undefined && !(mutation?.empty && empty))
       throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
     return json;
   }
+  if (
+    !(graphError && data?.data != null) &&
+    (code === 4 ||
+      (http?.startsWith("4") && http !== "408") ||
+      (graphError && Array.isArray(errors)))
+  )
+    refusedChange();
   if (code === 4 || http === "401") throw new MethodError(errorCode.forgeSignedOut, signedOut);
   const details: unknown[] = Array.isArray(errors) ? errors : [];
   const first = record(details[0])?.message ?? details[0];
@@ -506,6 +597,7 @@ function apiReply(
   const reason = message + "\n" + stderr;
   const limited = /rate limit|too many requests|abuse detection/i;
   if (
+    http === "429" ||
     (refused && (exhausted || limited.test(reason))) ||
     hasGraphError("RATE_LIMITED") ||
     hasGraphMessage(limited)
@@ -520,21 +612,19 @@ function apiReply(
         : milliseconds(headers.get("x-ratelimit-reset")),
     );
   }
-  if (http === "403")
+  if (http === "403" || hasGraphError("FORBIDDEN"))
     throw new MethodError(
       errorCode.forgeNoPermission,
       "This GitHub sign-in may not do that in this repository.",
     );
+  if (operation === "issueLabels" && hasGraphError("NOT_FOUND"))
+    throw diagnostic(message || "A selected label does not exist in this repository.", folders);
   if ((http === "404" && operation !== "account") || hasGraphError("NOT_FOUND"))
-    throw new MethodError(
-      errorCode.notFound,
-      operation === "readRun"
-        ? "GitHub has no such run, or this sign-in cannot see it."
-        : browserReads.some((read) => read === operation)
-          ? "GitHub has no such issue or pull request, or this sign-in cannot see it."
-          : "GitHub has no such pull request, or this sign-in cannot see it.",
-    );
-  const error = diagnostic((http === "422" || graphError) && message ? message : stderr, folders);
+    throw new MethodError(errorCode.notFound, missingMessage(operation, mutation));
+  const error = diagnostic(
+    (mutation || http === "422" || graphError) && message ? message : stderr,
+    folders,
+  );
   if (http === "422" && /pull request already exists/i.test(reason))
     throw new ExistingPullRequest(error.code, error.message);
   throw error;
