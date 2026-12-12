@@ -1,12 +1,22 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { withTimeout } from "../apps/server/src/test-support.ts";
+import { entryText } from "../apps/server/src/raw-log.ts";
+import { fixture } from "../apps/server/src/pi-fixture.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { PassThrough } from "node:stream";
 import { PiConversation } from "../apps/server/src/pi-conversation.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   home,
+  dataDir,
+  connect,
+  startSession,
+  waitForOpenRequests,
   root,
   start,
   stop,
@@ -86,6 +96,7 @@ test("the report counts dropped types and tools, and names a resumed session onc
   piHistory([log, log], (line) => output.push(line));
   expect(output).toEqual([
     'Pi history IDs "s"',
+    "No Pi extension dialog received",
     'Dropped record "tool_execution_end" × 2',
     'Dropped tool "x" × 2',
   ]);
@@ -208,3 +219,81 @@ test.each(["pi", "pi-old", "negative"])(
   },
   20000,
 );
+
+test("the report detects a stand-in dialog without quoting it or answering it", async () => {
+  await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  await client.client.call("sessions.send", { session, text: "ui" });
+  await waitForOpenRequests(client, session);
+  const lines: string[] = [];
+  piHistory([await readFile(join(dataDir, "logs/agents.log"), "utf8")], (line) => lines.push(line));
+  expect(lines).toContain("Received a Pi extension dialog");
+  expect(lines.join(" ")).not.toMatch(/Continue|Notice/);
+  expect((await waitForOpenRequests(client, session))[0]?.outcome).toBe("open");
+});
+
+test.each(["x".repeat(70000), "first\u2028second", "short"])(
+  "the report identifies dialog %# without interpreting its contents",
+  (title) => {
+    const f = fixture();
+    f.running();
+    f.send({
+      type: "extension_ui_request",
+      method: "input",
+      id: "q",
+      title,
+      piDropped: "private diagnostic",
+      toolName: "private tool",
+    });
+    expect(f.events.at(-1)?.type).toBe("request");
+    expect(JSON.parse(f.raw.at(-1)!)).toEqual({ type: "extension_ui_request", method: "input" });
+    const output: string[] = [];
+    piHistory([f.raw.map((line) => "time session " + entryText(line)).join("\n")], (line) =>
+      output.push(line),
+    );
+    expect(output).toContain("Received a Pi extension dialog");
+    expect(output).toContain("No dropped records or tools");
+    expect(output.join(" ")).not.toContain("private");
+  },
+);
+
+test("dialog fields in an older raw log are not diagnostic messages", () => {
+  const lines: string[] = [];
+  const dialog = {
+    type: "extension_ui_request",
+    method: "input",
+    id: "q",
+    title: "Name",
+    piDropped: "private diagnostic",
+    toolName: "private tool",
+  };
+  piHistory(["time session " + JSON.stringify(dialog)], (line) => lines.push(line));
+  expect(lines).toContain("Received a Pi extension dialog");
+  expect(lines).toContain("No dropped records or tools");
+  expect(lines.join(" ")).not.toContain("private");
+});
+
+test("a late reply to the stand-in's expired question cannot settle the turn twice", async () => {
+  const program = piStandIn();
+  const child = spawn(program.command, program.args, { cwd: root, env: { HOME: home } });
+  const closed = once(child, "close");
+  const lines = createInterface({ input: child.stdout });
+  let settlements = 0;
+  lines.on("line", (line) => {
+    const record = JSON.parse(line) as { type: string };
+    if (record.type === "agent_settled" && ++settlements === 1)
+      child.stdin.end(
+        JSON.stringify({ type: "extension_ui_response", id: "question-0", value: "late" }) + "\n",
+      );
+  });
+  try {
+    child.stdin.write(JSON.stringify({ type: "prompt", id: "p", message: "ask-timeout" }) + "\n");
+    child.stdin.write(JSON.stringify({ type: "get_state", id: "s" }) + "\n");
+    expect(await withTimeout(closed, 10000, "the stand-in to exit")).toEqual([0, null]);
+    expect(settlements).toBe(1);
+  } finally {
+    lines.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+}, 15000);

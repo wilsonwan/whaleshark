@@ -1,0 +1,594 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+internal fun projectEntry(id: String, name: String) =
+    FakeMachine.project().changed { put("id", id) }.sessionData { put("name", name) }
+
+internal fun agentEntry(
+    id: String,
+    state: String = "ready",
+    message: String? = null,
+    modes: List<String> = emptyList(),
+    name: String = "Agent $id",
+) = buildJsonObject {
+    put("id", id)
+    put("name", name)
+    put("state", state)
+    put("version", JsonNull)
+    put("message", message)
+    putJsonArray("permissionModes") {
+        for (mode in modes) addJsonObject {
+            put("mode", mode)
+            put("enforcedBy", "agent")
+        }
+    }
+}
+
+internal fun catalogue(vararg agents: JsonObject) = buildJsonObject {
+    put("agents", JsonArray(agents.toList()))
+}
+
+internal fun settings(mode: String) = buildJsonObject {
+    put("kind", "settings")
+    put("id", "machine")
+    put("seq", 1)
+    putJsonObject("data") {
+        put("defaultProjectTrust", "ask")
+        put("defaultPermissionMode", mode)
+    }
+}
+
+private fun MachineSessions.choices(): StartChoices {
+    val snapshot = link.directory.snapshot.value
+    return newSession.choices(snapshot, snapshot.sessionList(null))
+}
+
+private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) :
+    MachineLink by fake {
+    override suspend fun callOn(
+        connection: Connected,
+        method: String,
+        params: JsonObject,
+    ): JsonObject {
+        val reply = fake.callOn(connection, method, params)
+        return if (method == "agents.list") list else reply
+    }
+}
+
+class NewSessionTest {
+    private fun TestScope.owner(link: MachineLink) =
+        MachineSessions(
+                link,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+            )
+            .also {
+                it.newSession.open(null)
+                testScheduler.runCurrent()
+                it.newSession.edit("first")
+            }
+
+    private fun MachineSessions.tap(choices: StartChoices = choices()) =
+        newSession.start(checkNotNull(connection), choices)
+
+    @Test
+    fun modeUsesTheHighestOfferAtOrBelowTheDefaultThenTheLowest() {
+        val offers =
+            listOf(PermissionMode.ACCEPT_EDITS, PermissionMode.FULL_ACCESS).map {
+                OfferedMode(it, ModeEnforcer.AGENT)
+            }
+        for (mode in listOf("ask", "accept-edits", "auto")) assertEquals(
+            PermissionMode.ACCEPT_EDITS,
+            startingMode(offers, mode),
+        )
+        for (mode in listOf("full-access", "new", null)) assertEquals(
+            PermissionMode.FULL_ACCESS,
+            startingMode(offers, mode),
+        )
+        assertNull(startingMode(emptyList(), null))
+    }
+
+    @Test
+    fun onlyAnExplicitOfferedModeSurvivesSettingsAndOfferChanges() = runTest {
+        val first = agentEntry("one", modes = listOf("full-access", "ask", "accept-edits"))
+        val second = agentEntry("two", modes = listOf("ask", "auto"))
+        val list = catalogue(first, second)
+        val fake = FakeMachine(backgroundScope, agents = list)
+        fake.connect()
+        val replies = AgentReplies(fake, list)
+        val machine = owner(replies)
+        val form = machine.newSession
+        fun mode() = machine.choices().mode
+        fun refresh(vararg entries: JsonObject) {
+            replies.list = catalogue(*entries)
+            machine.agents.refresh(machine.connection!!)
+            testScheduler.runCurrent()
+        }
+        assertEquals(PermissionMode.FULL_ACCESS, mode())
+        fake.change(settings("auto"))
+        assertEquals(PermissionMode.ACCEPT_EDITS, mode())
+        form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        fake.change(settings("full-access"))
+        assertEquals(PermissionMode.ASK, mode())
+        refresh(agentEntry("one", modes = listOf("accept-edits")), second)
+        assertEquals(PermissionMode.ACCEPT_EDITS, mode())
+        refresh(first, second)
+        assertEquals(PermissionMode.FULL_ACCESS, mode())
+        form.chooseMode(machine.choices().agent!!, PermissionMode.ASK)
+        val old = machine.choices()
+        form.chooseAgent("two")
+        assertEquals(PermissionMode.AUTO, mode())
+        form.chooseMode(old.agent!!, PermissionMode.ASK)
+        assertEquals(PermissionMode.AUTO, mode())
+        machine.tap(old)
+        form.open(null)
+        testScheduler.runCurrent()
+        assertEquals("two", machine.choices().agent?.id)
+        refresh(first, agentEntry("two", "signed-out"))
+        assertEquals("one", machine.choices().agent?.id)
+        form.chooseAgent("two")
+        assertEquals("one", machine.choices().agent?.id)
+        assertTrue(fake.calls.none { it.method.startsWith("sessions.") })
+    }
+
+    @Test
+    fun projectsPreferTheFilterThenTheLastConversationAndRemainLocal() = runTest {
+        val entries =
+            listOf(
+                projectEntry("b", "Same"),
+                projectEntry("a", "same"),
+                FakeMachine.session("s", "b"),
+            )
+        val agents = catalogue(agentEntry("z"), agentEntry("a"))
+        val fake = FakeMachine(backgroundScope, entries, agents = agents)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        assertEquals("a", machine.choices().project?.id)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        machine.selected.value = null
+        form.open(null)
+        assertEquals("b", machine.choices().project?.id)
+        form.open("a")
+        assertEquals("a", machine.choices().project?.id)
+        form.chooseAgent("a")
+        val other = FakeMachine(backgroundScope, entries, agents = agents)
+        other.connect()
+        val second = owner(other)
+        assertEquals("a", second.choices().project?.id)
+        assertEquals("z", second.choices().agent?.id)
+        val old = machine.choices()
+        form.chooseProject("b")
+        fake.change(projectEntry("b", "🦈".repeat(100)))
+        assertEquals("🦈".repeat(100), machine.choices().project?.name)
+        machine.tap(old)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(
+            buildJsonObject {
+                put("project", "b")
+                put("agent", "a")
+            },
+            fake.params("sessions.start").single(),
+        )
+        assertTrue(fake.params("sessions.setMode").isEmpty())
+    }
+
+    @Test
+    fun staleAndInvalidTapsNeverCreateEvenBeforeTheUiCatchesUp() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        val old = machine.choices()
+        fake.change(settings("ask"))
+        machine.tap(old)
+        machine.tap(old.copy(project = null))
+        machine.tap(old.copy(agent = null))
+        machine.tap(old.copy(mode = null))
+        val stale = machine.choices()
+        val maximum = "🦈".repeat(100000)
+        for (text in listOf("", "\t\n\ufeff\u00a0", "valid", maximum + "!")) {
+            form.edit(text)
+            if (text != "valid") machine.tap()
+            assertNull(form.pending)
+        }
+        machine.tap(stale)
+        assertEquals("valid", machine.choices().draft.text)
+        form.edit(maximum)
+        val source = machine.connection!!
+        val gate = fake.hold("agents.list")
+        form.open(null)
+        machine.tap()
+        testScheduler.runCurrent()
+        machine.tap()
+        fake.drop()
+        form.start(source, machine.choices())
+        fake.connect()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        form.start(source, machine.choices())
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        assertEquals(JsonPrimitive(maximum), fake.params("sessions.send").single()["text"])
+    }
+
+    @Test
+    fun refusalsRefreshOnlyTheListAndALostStartNeverInfersAnId() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        for (code in listOf("agent_unavailable", "unknown_agent", "mode_unavailable")) {
+            val reads = fake.params("agents.list").size
+            fake.failNext("sessions.start", code, "try later")
+            machine.tap()
+            testScheduler.runCurrent()
+            assertEquals("try later", form.failure)
+            assertEquals("first", machine.choices().draft.text)
+            assertEquals(reads + 1, fake.params("agents.list").size)
+        }
+        val gate = fake.hold("sessions.start")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertTrue(EntityKey("session", "s-3") in fake.directory.snapshot.value.entities)
+        fake.drop()
+        fake.connect()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(
+            "The session may have been created. Check the session list before starting again.",
+            form.failure,
+        )
+        assertEquals("first", machine.choices().draft.text)
+        assertNull(form.destination)
+        assertEquals(4, fake.params("sessions.start").size)
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertTrue(fake.params("timeline.subscribe").isEmpty())
+    }
+
+    @Test
+    fun disconnectAfterCreationMovesTheDraftWithoutSending() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine =
+            owner(
+                object : MachineLink by fake {
+                    override suspend fun callOn(
+                        connection: Connected,
+                        method: String,
+                        params: JsonObject,
+                    ): JsonObject {
+                        val reply = fake.callOn(connection, method, params)
+                        if (method == "sessions.start") fake.drop()
+                        return reply
+                    }
+                }
+            )
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals("s-3", machine.newSession.destination)
+        assertEquals("", machine.choices().draft.text)
+        machine.selected.value = "s-3"
+        testScheduler.runCurrent()
+        assertEquals("first", machine.composer!!.draft.text)
+        assertEquals("Not connected to office.", machine.composer!!.failure)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun lostSendKeepsBothDraftsWhenOccupiedAndNeverReplays() = runTest {
+        for (occupied in listOf(false, true)) {
+            val fake = FakeMachine(backgroundScope)
+            fake.connect()
+            val machine = owner(fake)
+            val gate = fake.hold("sessions.send")
+            machine.tap()
+            testScheduler.runCurrent()
+            machine.selected.value = "s-3"
+            testScheduler.runCurrent()
+            if (occupied) machine.composer!!.draft = Draft("existing")
+            fake.drop()
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            fake.connect()
+            testScheduler.runCurrent()
+            assertEquals("s-3", machine.newSession.destination)
+            val composer = machine.composer!!
+            assertEquals(if (occupied) "existing" else "first", composer.draft.text)
+            assertEquals(if (occupied) "first" else "", machine.choices().draft.text)
+            if (occupied) assertTrue(machine.newSession.failure!!.contains("still in New session"))
+            assertTrue(
+                composer.failure!!.contains(
+                    "The message may have arrived. Check the conversation before sending again."
+                )
+            )
+            assertEquals(1, fake.params("sessions.start").size)
+            assertEquals(1, fake.params("sessions.send").size)
+        }
+    }
+
+    @Test
+    fun onlyTheReturnedIdOrAFreshDirectoryCanEndTheWait() = runTest {
+        for (missing in listOf(true, false)) {
+            val fake = FakeMachine(backgroundScope)
+            fake.connect()
+            val visible = FakeMachine(backgroundScope)
+            visible.connect()
+            val machine =
+                owner(
+                    object : MachineLink by fake {
+                        override val directory = visible.directory
+                    }
+                )
+            machine.tap()
+            testScheduler.runCurrent()
+            visible.change(FakeMachine.session("unrelated"))
+            testScheduler.runCurrent()
+            assertNotNull(machine.newSession.pending)
+            assertNull(machine.newSession.destination)
+            if (missing) {
+                fake.drop()
+                testScheduler.runCurrent()
+                assertNotNull(machine.newSession.pending)
+                fake.connect()
+                testScheduler.runCurrent()
+                assertEquals("first", machine.choices().draft.text)
+                assertTrue(machine.newSession.failure!!.contains("missing"))
+                assertNull(machine.newSession.destination)
+            } else {
+                visible.change(FakeMachine.session("s-3"))
+                testScheduler.runCurrent()
+                assertEquals("s-3", machine.newSession.destination)
+                assertEquals("", machine.choices().draft.text)
+            }
+            assertNull(machine.newSession.pending)
+            assertEquals(1, fake.params("sessions.start").size)
+            assertEquals(1, fake.params("sessions.send").size)
+        }
+    }
+
+    @Test
+    fun theFullCatalogueUsesProtocolBoundsAndAnEmptyOneCannotStart() = runTest {
+        val long = "🦈".repeat(1024)
+        val modes = List(64) { "ask" }
+        val maximum =
+            Array(64) { i ->
+                agentEntry("a$i", if (i == 63) "ready" else "missing", long, modes, long)
+            }
+        val fake = FakeMachine(backgroundScope, agents = catalogue(*maximum))
+        fake.connect()
+        val machine = owner(fake)
+        assertEquals(64, machine.agents.cached.size)
+        assertEquals("a63", machine.choices().agent?.id)
+        assertEquals(long, machine.agents.name("a63"))
+        assertEquals(long, machine.agents.cached.first().message)
+        assertEquals(64, machine.choices().agent!!.permissionModes.size)
+        assertEquals(PermissionMode.ASK, machine.choices().mode)
+        for (invalid in
+            listOf(
+                catalogue(*maximum, agentEntry("extra")),
+                catalogue(agentEntry("a", modes = modes + "ask")),
+                catalogue(agentEntry("a", name = long + "!")),
+                catalogue(agentEntry("a", message = long + "!")),
+            )) {
+            assertTrue(runCatching { SessionMethods.agents.result(invalid) }.isFailure)
+        }
+        val empty = FakeMachine(backgroundScope, agents = catalogue())
+        empty.connect()
+        val other = owner(empty)
+        assertNull(other.choices().agent)
+        other.tap()
+        testScheduler.runCurrent()
+        assertTrue(empty.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun aResetFallsBackToTheFirstRemainingProjectAndKeepsTheTextWithNone() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val project = EntityData.Project("Same", "/test", null)
+        val form = machine.newSession
+        val reset = snapshot("b" to project, "a" to project)
+        form.updateDirectory(reset)
+        assertEquals("a", form.choices(reset, reset.sessionList(null)).project?.id)
+        val empty = snapshot()
+        form.updateDirectory(empty)
+        val choice = form.choices(empty, empty.sessionList(null))
+        assertNull(choice.project)
+        assertEquals("first", choice.draft.text)
+        machine.tap(choice)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.change(projectEntry("p", "🦈".repeat(101)))
+        assertNull(machine.connection)
+    }
+
+    @Test
+    fun aCancelledMachineCannotMoveTheDraftOrNavigateOnALateReply() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val gate = fake.hold("sessions.send")
+        fake.failNext("sessions.send", "internal", "failed")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.send").size)
+        machine.cancel()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(machine.newSession.destination)
+        assertEquals("first", machine.drafts[DraftKey("office", null)].text)
+        assertEquals("", machine.drafts[DraftKey("office", "s-3")].text)
+    }
+
+    @Test
+    fun simultaneousReadsShareOneCallAndAFailedListBlocksEvenACachedChoice() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val gate = fake.hold("agents.list")
+        val readCount = fake.params("agents.list").size
+        fake.failNext("agents.list", "internal", "list failed")
+        machine.selected.value = "s"
+        machine.newSession.open(null)
+        testScheduler.runCurrent()
+        fake.change(FakeMachine.session("new", agent = "other"))
+        testScheduler.runCurrent()
+        assertEquals(readCount + 1, fake.params("agents.list").size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("fake", machine.choices().agent?.id)
+        machine.tap()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun recoveringTheFirstMessageDoesNotEvictAnotherDraft() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val others = List(31) { DraftKey("other", "s$it") }
+        for (key in others) machine.drafts[key] = Draft("keep $key")
+        machine.newSession.edit("transfer")
+        fake.failNext("sessions.send", "internal", "failed")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals("transfer", machine.drafts[DraftKey("office", "s-3")].text)
+        assertEquals("", machine.choices().draft.text)
+        for (key in others) assertEquals("keep $key", machine.drafts[key].text)
+    }
+
+    @Test fun aRefusedStartKeepsTheOldestDraft() = startAtCapacity(false)
+
+    @Test fun aLostStartKeepsTheOldestDraft() = startAtCapacity(true)
+
+    private fun startAtCapacity(loseReply: Boolean) = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val gate = fake.hold("sessions.start")
+        if (!loseReply) fake.failNext("sessions.start", "agent_unavailable", "unavailable")
+        repeat(31) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        machine.tap()
+        if (loseReply) testScheduler.runCurrent()
+        machine.drafts[DraftKey("other", "s31")] = Draft("new")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        if (loseReply) fake.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(machine.newSession.pending)
+        assertNotNull(machine.newSession.failure)
+        assertEquals("first", machine.choices().draft.text)
+        assertEquals("", machine.drafts[DraftKey("other", "s0")].text)
+        assertEquals("new", machine.drafts[DraftKey("other", "s31")].text)
+        machine.drafts[DraftKey("other", "s32")] = Draft("after")
+        assertEquals("", machine.choices().draft.text)
+    }
+
+    @Test
+    fun aFullStoreKeepsBothTheFirstMessageAndAnOccupiedDestination() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val gate = fake.hold("sessions.send")
+        fake.failNext("sessions.send", "internal", "failed")
+        machine.tap()
+        testScheduler.runCurrent()
+        machine.selected.value = "s-3"
+        testScheduler.runCurrent()
+        val composer = machine.composer!!
+        composer.draft = Draft("existing")
+        repeat(32) { machine.drafts[DraftKey("other", "s$it")] = Draft("other") }
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("existing", composer.draft.text)
+        assertEquals("", machine.drafts[DraftKey("other", "s1")].text)
+        assertEquals("other", machine.drafts[DraftKey("other", "s2")].text)
+        assertEquals("first", machine.choices().draft.text)
+        assertTrue(composer.failure!!.contains("still in New session"))
+    }
+
+    @Test
+    fun openingResolvesTheRememberedAgentAgainstTheFreshList() = runTest {
+        val a = agentEntry("a", modes = listOf("ask", "full-access"))
+        val b = agentEntry("b")
+        val both = catalogue(a, b)
+        val fake = FakeMachine(backgroundScope, agents = both)
+        fake.connect()
+        val replies = AgentReplies(fake, both)
+        val machine = owner(replies)
+        val form = machine.newSession
+        for (choice in listOf("none", "agent", "mode")) {
+            form.chooseAgent("b")
+            replies.list = catalogue(a, agentEntry("b", "signed-out"))
+            machine.agents.refresh(machine.connection!!)
+            testScheduler.runCurrent()
+            assertEquals("a", machine.choices().agent?.id)
+            replies.list = both
+            val gate = fake.hold("agents.list")
+            form.open(null)
+            testScheduler.runCurrent()
+            val cached = machine.choices().agent!!
+            assertEquals("a", cached.id)
+            when (choice) {
+                "agent" -> form.chooseAgent("a")
+                "mode" -> form.chooseMode(cached, PermissionMode.ASK)
+            }
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(if (choice == "none") "b" else "a", machine.choices().agent?.id)
+            if (choice == "mode") assertEquals(PermissionMode.ASK, machine.choices().mode)
+        }
+    }
+
+    @Test
+    fun invisibleNamesFallBackToTheId() {
+        val names =
+            catalogue(agentEntry("a", name = " \u200b\u202e"), agentEntry("b", name = "A\u200bB"))
+        assertEquals(
+            listOf("a", "A\u200bB"),
+            SessionMethods.agents.result(names).map { it.displayName },
+        )
+    }
+
+    @Test
+    fun aFullStoreWithEveryStartPendingReusesOnlyReleasedSlots() {
+        val drafts = Drafts()
+        val keys = List(32) { DraftKey("machine$it", null) }
+        val starts = keys.map {
+            drafts[it] = Draft("first")
+            drafts.Start(it)
+        }
+        val extra = DraftKey("machine0", "another")
+        drafts[extra] = Draft("extra")
+        assertEquals("", drafts[extra].text)
+        for (key in keys) assertEquals("first", drafts[key].text)
+        starts.last().close()
+        drafts[extra] = Draft("extra")
+        assertEquals("", drafts[keys.last()].text)
+        assertEquals("extra", drafts[extra].text)
+    }
+}
