@@ -81,6 +81,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxPageTitleLength: 120,
     maxPagesPerSession: 50,
     maxRequestIdLength: 64,
+    maxForgeCommentLength: 65_503,
   });
   expect(exported.sessionStates).toEqual([...sessionStates]);
   expect(Object.keys(exported.messages).sort()).toEqual(Object.keys(messageExamples).sort());

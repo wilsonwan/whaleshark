@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  subagentSettings,
   branchPrefixSchema,
   defaultBranchPrefix,
   maxSettingsBytes,
@@ -15,7 +16,14 @@ import {
 import type { Directory } from "./directory.ts";
 import { inTransaction } from "./session-store.ts";
 
+export const defaultSubagentSettings = {
+  subagentDepth: 4,
+  subagentsRunning: 4,
+  subagentFailures: 3,
+};
+
 export const defaultSettings: SettingsValues = {
+  ...defaultSubagentSettings,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
   worktreeSweep: false,
@@ -36,6 +44,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   priceOverrides: priceOverridesSchema,
+  ...subagentSettings,
   continueAfterLimit: z.boolean(),
   snoozeUntilLimit: z.boolean(),
   worktreeSweep: z.boolean(),

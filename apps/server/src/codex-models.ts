@@ -113,20 +113,52 @@ export async function readModels(
 
 export async function listCodexModels(
   program: CodexProgram,
-  { env, signal }: CheckOptions,
+  check: CheckOptions,
   clock: SessionClock,
 ): Promise<AgentModel[]> {
+  return isolatedCodex(program, check, clock, "models", async (rpc) => {
+    const models = await readModels((params) =>
+      rpc.request("model/list", params, requestTimeoutMs),
+    );
+    return models.map((model) => model.listed);
+  });
+}
+
+export async function isolatedCodex<T>(
+  program: CodexProgram,
+  { env, signal }: CheckOptions,
+  clock: SessionClock,
+  purpose: "models" | "limits",
+  work: (rpc: CodexRpc) => Promise<T>,
+): Promise<T> {
   signal.throwIfAborted();
-  const folder = await mkdtemp(join(tmpdir(), "whaleshark-models-"));
+  const folder = await mkdtemp(join(tmpdir(), `whaleshark-${purpose}-`));
   let agent: AgentProcess | undefined;
-  let startedThread = false;
+  let unexpected = false;
+  let result: T;
+  const fail = () => {
+    unexpected = true;
+    rpc.end();
+  };
   const rpc = new CodexRpc({
     clock,
     write: (text) => agent?.write(text),
     unreadBytes: () => agent?.stdin.writableLength ?? 0,
     onNotification: (method) => {
-      if (method === "thread/started" || method === "turn/started") startedThread = true;
+      if (
+        method === "thread/started" ||
+        method === "turn/started" ||
+        (purpose === "limits" && method === "mcpServer/startupStatus/updated")
+      )
+        fail();
     },
+    onRequest:
+      purpose === "limits"
+        ? () => {
+            fail();
+            return true;
+          }
+        : undefined,
     drop: () => {},
     rawLog: () => {},
   });
@@ -138,24 +170,29 @@ export async function listCodexModels(
       command: program.command,
       args: [...program.args, "app-server", "--listen", "stdio://"],
       folder,
-      env,
-      sessionId: "the model listing",
+      env:
+        purpose === "models"
+          ? env
+          : { ...env, CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" },
+      sessionId: purpose === "models" ? "the model listing" : "plan limits",
       processes: { add: () => {}, remove: () => {} },
       log: () => {},
       rawLog: () => {},
       onOutput: (text) => rpc.push(text),
       onExit: abort,
     });
+    signal.throwIfAborted();
     await initialise(rpc, false);
-    const models = await readModels((params) =>
-      rpc.request("model/list", params, requestTimeoutMs),
-    );
-    if (startedThread) throw new Error("Codex started a thread while listing models");
-    return models.map((model) => model.listed);
+    signal.throwIfAborted();
+    if (unexpected) throw new Error("Codex started unexpected work");
+    result = await work(rpc);
   } finally {
     signal.removeEventListener("abort", abort);
     rpc.end();
     await agent?.close();
     await rm(folder, { recursive: true, force: true });
   }
+  signal.throwIfAborted();
+  if (unexpected) throw new Error("Codex started unexpected work");
+  return result;
 }

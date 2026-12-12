@@ -120,7 +120,7 @@ export function watchNotifications(
     for (const source of sources) {
       const status = source.getConnection();
       const state = source.getState();
-      if (status.source !== "server" || !state) continue;
+      if (status.source !== "server" || status.state.machine === null || !state) continue;
       const id = status.state.machine;
       const summary = machines?.get().machines.find((machine) => machine.id === id);
       if (machines && !summary?.active) continue;

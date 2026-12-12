@@ -36,7 +36,8 @@ function useDropMissing(source: SessionSource) {
       dropMissingViews((id) => ids.has(id));
       if (!state) return;
       const status = source.getConnection();
-      sessionsOf.set(status.source === "server" ? status.state.machine : "", ids);
+      if (status.source === "server" && status.state.machine === null) return;
+      sessionsOf.set(machineOf(status), ids);
       const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
       dropMissingDrafts(machineOf(status), ids);
       dropMissingCommitDrafts(exists);

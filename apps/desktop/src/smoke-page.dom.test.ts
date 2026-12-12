@@ -703,6 +703,31 @@ test("only the selected session finishing satisfies the worktree smoke step", ()
   expect(completedWorktreeRow(root)).toBe(second);
 });
 
+test("Windows smoke waits for the real add form and window controls", () => {
+  const shell =
+    sidebar("") +
+    `<main aria-label="Main"><h1>Connect to a machine</h1>
+ <p>Whaleshark on Windows works with servers on your other machines over SSH.</p>
+ <label>Name<input></label><label>Host<input></label>
+ <button disabled>Save</button><button>Cancel</button></main>
+ <button aria-label="Minimise"></button><button aria-label="Maximise"></button><button aria-label="Close"></button>`;
+  expect(shellRendered(page(shell), true)).toBe(true);
+  expect(shellRendered(page(shell))).toBe(false);
+  for (const token of [
+    "Connect to a machine",
+    "over SSH",
+    "Host",
+    "Name",
+    "disabled",
+    "Save",
+    "Cancel",
+    "Minimise",
+    "Maximise",
+    "Close",
+  ])
+    expect(shellRendered(page(shell.replace(token, "")), true)).toBe(false);
+});
+
 test("the smoke check opens Notifications and waits for four named choices without sending a test", async () => {
   const root = page(
     '<div role="dialog" aria-labelledby="title"><h2 id="title">Dictation</h2>' +

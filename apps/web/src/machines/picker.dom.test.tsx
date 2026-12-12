@@ -4,7 +4,7 @@ import type { Entity } from "@whaleshark/protocol";
 import { commands } from "../commands/registry";
 import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import type { Desktop } from "../desktop/desktop";
-import type { ServerState } from "../desktop/server";
+import type { MachineState, ServerState } from "../desktop/server";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { currentView, getHistory, showView } from "../history/history";
 import { getLayout, toggleSidebar } from "../layout/layout";
@@ -140,7 +140,7 @@ describe("the machine picker", () => {
   });
 
   test("names each state in words, and keeps them apart from this computer's", async () => {
-    const states: Array<[ServerState, string]> = [
+    const states: Array<[MachineState, string]> = [
       [sshState("a00000000001", { state: "connecting" }), "Connecting"],
       [
         sshState("a00000000002", { state: "needs-person", reason: "auth", message: "m" }),

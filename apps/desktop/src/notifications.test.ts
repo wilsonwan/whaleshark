@@ -37,6 +37,7 @@ function setup(linux = true) {
   });
   const platform = {
     linux,
+    localServer: linux,
     icon: "icon.png",
     supported: vi.fn(() => true),
     badge: vi.fn((_count: number) => true),
@@ -102,10 +103,24 @@ test("the full limits are accepted, only Linux body markup is escaped and extras
   send(channels.close, "bad");
   expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
   const other = setup(false);
-  other.show();
+  other.show("0123456789ab/s/1");
   expect(other.platform.create).toHaveBeenCalledWith(expect.objectContaining({ body: item.body }));
   expect(other.send(channels.setBadge, 1)).toBe(false);
   expect(other.platform.badge).not.toHaveBeenCalled();
+});
+
+test("a client rejects local notification delivery and closure but forwards SSH clicks", () => {
+  const { send, show, platform, webContents } = setup(false);
+  send(channels.show, item);
+  send(channels.close, item.key);
+  expect(platform.create).not.toHaveBeenCalled();
+  expect(platform.log.mock.calls).toEqual([["key"], ["key"]]);
+  const remote = "0123456789ab/session";
+  const first = show(remote);
+  send(channels.close, remote);
+  expect(first.close).toHaveBeenCalledOnce();
+  show(remote).emit("click");
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, remote);
 });
 
 test("only live main frames can ask about support, focus, delivery or badges", () => {
@@ -365,33 +380,36 @@ test("only the page may show the test and no renderer may close it by key", () =
   expect(delivery.close).not.toHaveBeenCalled();
 });
 
-test("a test replaces a test and a click only dismisses it", async () => {
-  const { show, send, window, webContents, platform } = setup();
-  const old = show("test", testAlert);
-  const retired = send(channels.show, testAlert);
-  const current = platform.create.mock.results[1]!.value as Delivery;
-  expect(old.close).toHaveBeenCalledBefore(current.show);
-  expect(platform.create).toHaveBeenLastCalledWith({
-    title: "Whaleshark",
-    body: "Notifications are working",
-    silent: false,
-    urgency: "normal",
-    icon: "icon.png",
-  });
-  old.emit("click");
-  expect(current.close).not.toHaveBeenCalled();
-  current.emit("show");
-  window.isMinimized.mockReturnValue(true);
-  current.emit("click");
-  await retired;
-  expect(current.close).toHaveBeenCalledOnce();
-  expect(platform.flash).not.toHaveBeenCalled();
-  expect(platform.badge).not.toHaveBeenCalled();
-  expect(window.restore).not.toHaveBeenCalled();
-  expect(window.show).not.toHaveBeenCalled();
-  expect(window.focus).not.toHaveBeenCalled();
-  expect(webContents.send).not.toHaveBeenCalled();
-});
+test.each([true, false])(
+  "a test replaces a test and a click only dismisses it (local server %s)",
+  async (localServer) => {
+    const { show, send, window, webContents, platform } = setup(localServer);
+    const old = show("test", testAlert);
+    const retired = send(channels.show, testAlert);
+    const current = platform.create.mock.results[1]!.value as Delivery;
+    expect(old.close).toHaveBeenCalledBefore(current.show);
+    expect(platform.create).toHaveBeenLastCalledWith({
+      title: "Whaleshark",
+      body: "Notifications are working",
+      silent: false,
+      urgency: "normal",
+      icon: "icon.png",
+    });
+    old.emit("click");
+    expect(current.close).not.toHaveBeenCalled();
+    current.emit("show");
+    window.isMinimized.mockReturnValue(true);
+    current.emit("click");
+    await retired;
+    expect(current.close).toHaveBeenCalledOnce();
+    expect(platform.flash).not.toHaveBeenCalled();
+    expect(platform.badge).not.toHaveBeenCalled();
+    expect(window.restore).not.toHaveBeenCalled();
+    expect(window.show).not.toHaveBeenCalled();
+    expect(window.focus).not.toHaveBeenCalled();
+    expect(webContents.send).not.toHaveBeenCalled();
+  },
+);
 
 test("tests and sessions share the 24 slots and retire with their page", () => {
   const { show, webContents } = setup();

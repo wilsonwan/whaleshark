@@ -13,7 +13,7 @@ export function keepConversations(source: SessionSource): () => void {
   let reopen: string | undefined;
   const machineOf = () => {
     const status = source.getConnection();
-    return status.source === "server" ? status.state.machine : undefined;
+    return status.source === "server" ? (status.state.machine ?? undefined) : undefined;
   };
   const record = () => {
     const current = machineOf();

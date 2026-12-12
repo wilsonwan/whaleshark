@@ -1,3 +1,4 @@
+import type { Platform } from "./platform";
 import type { App, BrowserWindow } from "electron";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -31,7 +32,7 @@ export const sandboxMessage =
 
 type InstanceApp = Pick<
   App,
-  "setPath" | "getPath" | "setDesktopName" | "requestSingleInstanceLock"
+  "setPath" | "getPath" | "setDesktopName" | "setAppUserModelId" | "requestSingleInstanceLock"
 > & {
   on(event: "second-instance", listener: () => void): unknown;
   commandLine: Pick<App["commandLine"], "appendSwitch" | "hasSwitch" | "getSwitchValue">;
@@ -42,10 +43,13 @@ export function startInstance(
   instance: Instance,
   getWindow: () => Pick<BrowserWindow, "restore" | "focus" | "isMinimized"> | undefined,
   exit: (code: number) => never,
+  platform: Platform,
 ) {
   const command = app.commandLine;
   if (command.hasSwitch("no-sandbox")) {
-    console.error(sandboxMessage);
+    console.error(
+      platform.localServer ? sandboxMessage : "Whaleshark does not run without its sandbox.",
+    );
     exit(1);
   }
   const storage =
@@ -53,7 +57,8 @@ export function startInstance(
   const override = command.hasSwitch("smoke") && command.getSwitchValue("smoke-user-data");
   app.setPath("userData", override || join(app.getPath("appData"), storage));
   const name = instance.kind === "default" ? "whaleshark" : `whaleshark-${instance.id}`;
-  if (process.platform === "linux") {
+  if (platform.appUserModelId) app.setAppUserModelId(platform.appUserModelId);
+  else {
     app.setDesktopName(name);
     command.appendSwitch("class", name);
   }
