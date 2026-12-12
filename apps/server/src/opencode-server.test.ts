@@ -1348,6 +1348,9 @@ test("live and recovered quota failures keep only the structured reset and a scr
     } else expect(limitWait?.resetsAt).toBeNull();
     expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
   }
+  expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).not.toContain(
+    "private quota response",
+  );
 });
 
 test("an unexpected exit keeps the last reported step", async () => {

@@ -870,7 +870,10 @@ export class OpenCodeSession {
             value.type === "session.reasoning.ended" ||
             value.type === "session.step.ended" ||
             value.type === "session.step.failed" ||
-            value.type === "session.execution.failed"))
+            (value.type === "session.execution.failed" &&
+              fields(value.data) &&
+              fields(value.data.error) &&
+              value.data.error.response !== undefined)))
       )
         this.#open.rawLog(
           fields(value) && typeof value.type === "string" && /^[a-z.-]{1,64}$/.test(value.type)

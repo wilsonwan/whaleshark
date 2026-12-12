@@ -380,6 +380,7 @@ export class OpenCodeScripts {
         const error = {
           type: arg === "ordinary" ? "provider.rate-limit" : "provider.go-limit",
           message: "Usage limit reached. " + process.env.OPENCODE_PASSWORD,
+          response: { body: "private quota response" },
           retryAfterMs: arg?.endsWith("reset") ? 600_000 : undefined,
         };
         if (arg?.startsWith("recover")) {
