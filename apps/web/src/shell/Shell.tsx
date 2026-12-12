@@ -1,3 +1,4 @@
+import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
@@ -372,7 +373,10 @@ export function Shell({
                 </>
               )}
               {shown ? (
-                <SessionTitle project={shown.project} title={shown.session.title} />
+                <>
+                  <SessionTitle project={shown.project} title={shown.session.title} />
+                  <BranchMenu session={shown.session} />
+                </>
               ) : (
                 <span className="min-w-0 truncate px-1.5 font-semibold">New session</span>
               )}
@@ -440,7 +444,7 @@ export function Shell({
   );
   return (
     <PageProvider desktop={pages} session={shown?.session ?? null}>
-      {layout}
+      <WorktreeDialogs view={shown?.session.id}>{layout}</WorktreeDialogs>
     </PageProvider>
   );
 }

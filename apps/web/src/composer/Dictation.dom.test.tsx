@@ -227,6 +227,22 @@ test("a non-streaming recording ignores preview events", async () => {
   idle();
 });
 
+test.each(["missing", "removed"] as const)(
+  "a %s worktree blocks a pending dictation send",
+  async (state) => {
+    const { source, tick, send } = await setup();
+    const branch = "ws/topic";
+    act(() => source.put({ sessions: [session("a", { worktree: { branch, state: "ready" } })] }));
+    await click("Dictate");
+    await tick();
+    await enter();
+    act(() => source.put({ sessions: [session("a", { worktree: { branch, state } })] }));
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    expect(field().value).toBe("Hello world");
+  },
+);
+
 test.each(["Send", "Enter"])("%s finishes first and sends all text once", async (key) => {
   const { send, finish, tick } = await setup();
   await click("Dictate");
