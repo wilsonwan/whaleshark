@@ -150,3 +150,5 @@ internal fun plainText(text: String) = buildString {
         }
     }
 }
+
+internal fun display(text: String) = plainText(text).take(MESSAGE_LIMIT)
