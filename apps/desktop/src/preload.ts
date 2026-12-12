@@ -2,6 +2,7 @@ import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import {
+  setupChannels,
   machinesChannels,
   promptChannels,
   serverChannels,
@@ -78,6 +79,25 @@ contextBridge.exposeInMainWorld("whaleshark", {
     focus: (key: unknown) => ipcRenderer.send(pageChannels.focus, key),
     shortcuts: (list: unknown) => ipcRenderer.send(pageChannels.shortcuts, list),
     onChange: (listener: unknown) => listen(pageChannels.changed, listener),
+  },
+  setup: {
+    jobs: () => ipcRenderer.invoke(setupChannels.jobs),
+    ...Object.fromEntries(
+      [
+        "resume",
+        "probe",
+        "install",
+        "update",
+        "cancelUpdate",
+        "rollbackPreview",
+        "rollback",
+        "enableLinger",
+      ].map((action) => [
+        action,
+        (...args: unknown[]) => ipcRenderer.invoke(setupChannels.action, action, ...args),
+      ]),
+    ),
+    onProgress: (listener: unknown) => listen(setupChannels.progress, listener),
   },
   prompts: {
     onPrompt: (listener: unknown) => {

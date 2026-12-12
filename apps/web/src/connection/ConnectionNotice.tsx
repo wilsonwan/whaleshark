@@ -3,7 +3,7 @@ import { localMachine, type ServerState } from "../desktop/server";
 import { useMachines, useMachinesStore, useNoticeMachine } from "../machines/context";
 import { useConnection, useSource } from "../sessions/data";
 import { Button } from "../ui/Button";
-import { ServerSetup, SetupMessage, useSetupResult } from "./ServerSetup";
+import { offer, ServerSetup, SetupMessage, useSetupResult, useSetupRows } from "./ServerSetup";
 import { noticeText, sideToUpdate, type NoticeText } from "./status";
 
 function Retry({
@@ -50,15 +50,40 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
   const status = useConnection();
   const machine = useNoticeMachine(status.source === "server" ? status.state : undefined);
   const result = useSetupResult();
+  const rows = useSetupRows();
   if (status.source !== "server") return null;
   const { state } = status;
   const text = hasData ? undefined : noticeText(state, machine, status.tooOld);
-  if (!text && !result) return null;
+  const row = rows[state.machine];
+  const stateMessage = row?.info && offer(row.info, state, machine.name).message;
+  const show = !!(
+    (stateMessage && stateMessage !== "Current") ||
+    row?.progress ||
+    row?.result?.message ||
+    (row?.info?.current && row.info.system && row.info.system.linger !== "yes")
+  );
+  if (!text && !result && !show) return null;
   const localRetry = text && machine.local && state.state !== "connected";
   return (
-    <Notice title={text?.title ?? "Server setup on this computer"}>
+    <Notice
+      title={
+        text?.title ??
+        (show && !machine.local
+          ? "Server setup on " + machine.name
+          : "Server setup on this computer")
+      }
+    >
       {text ? <ConnectionDetails state={state} text={text} /> : null}
-      {text && !machine.local && result ? <p>Server setup on this computer</p> : null}
+      {(!text && show) ||
+      (text &&
+        (state.state === "not-installed" ||
+          state.state === "needs-person" ||
+          state.state === "unavailable" ||
+          state.state === "connecting")) ? (
+        <ServerSetup state={state} />
+      ) : null}
+      {!machine.local ? <SetupMessage id={state.machine} /> : null}
+      {(text || show) && !machine.local && result ? <p>Server setup on this computer</p> : null}
       <SetupMessage>
         {result && !result.ok && !localRetry ? (
           <Retry
@@ -113,13 +138,9 @@ function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeTe
             The server speaks protocol {state.serverProtocol}, and this app speaks protocol{" "}
             {state.appProtocol}. Server version {state.server.version}.
           </p>
-          {sideToUpdate(state.serverProtocol, state.appProtocol) === "server" ? (
-            <ServerSetup state={state}>
-              <Retry id={state.machine} />
-            </ServerSetup>
-          ) : (
+          <ServerSetup state={state}>
             <Retry id={state.machine} />
-          )}
+          </ServerSetup>
         </>
       );
     case "needs-person":

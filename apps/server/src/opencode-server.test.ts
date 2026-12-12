@@ -33,6 +33,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
@@ -100,6 +101,7 @@ test.each([
     expect(agents.find((agent) => agent.id === "opencode")).toEqual({
       id: "opencode",
       name: "OpenCode",
+      setup: expect.objectContaining({ install: expect.any(Object) }),
       tools: false,
       permissionModes: [
         { mode: "ask", enforcedBy: "agent" },
@@ -107,13 +109,13 @@ test.each([
         { mode: "full-access", enforcedBy: "agent" },
       ],
       capabilities: {
-        models: false,
-        compact: false,
-        contextUsage: false,
-        steer: false,
-        images: false,
-        files: false,
-        commands: false,
+        models: true,
+        compact: true,
+        contextUsage: true,
+        steer: true,
+        images: true,
+        files: true,
+        commands: true,
       },
       state,
       version,
@@ -650,7 +652,7 @@ test.each(["exit", "crash"])(
     if (script === "crash") {
       expect(first).toMatchObject([
         { kind: "user" },
-        { kind: "agent", text: "Working", streaming: false },
+        { kind: "agent", text: "Working…", streaming: false },
         { kind: "tool", status: "cancelled" },
         {
           kind: "turn-end",
@@ -728,7 +730,7 @@ test("two sessions have separate processes, passwords and timelines and stop ind
     checkOrder(items);
     expect(items).toMatchObject([
       { kind: "user", text: "slow " + id },
-      { kind: "agent", streaming: false, text: "Working" },
+      { kind: "agent", streaming: false, text: "Working…" },
       { kind: "turn-end", outcome: "stopped" },
     ]);
   }
@@ -895,7 +897,11 @@ test.each(["ask", "accept-edits"] as const)(
       await waitForState(client, session, "working", from);
       await vi.waitFor(
         async () =>
-          expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Working" }),
+          expect((await timeline(client, session)).at(-1)).toMatchObject({
+            kind: "agent",
+            streaming: true,
+            text: "Working…",
+          }),
         { timeout: 10000 },
       );
       if (text === "slow")
@@ -974,3 +980,273 @@ test("stopping a turn with sixteen approvals delivers the interrupt and every re
     { timeout: 5000 },
   );
 });
+
+function listing() {
+  return readFileSync(join(home, "listing"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { pid: number; folder: string; config: string });
+}
+
+test("one private model listing is shared, leaves no history and ends with its folder", async () => {
+  await launch();
+  const { client } = await connect();
+  const list = () => client.call("agents.models", { agent: "opencode" });
+  const first = await list();
+  expect(await list()).toEqual(first);
+  expect(first.models).toMatchObject([
+    {
+      id: "test/example",
+      default: true,
+      thinkingLevels: [{ id: "low" }, { id: "high" }, { id: "refused" }],
+    },
+    { id: "test/plain", default: false, thinkingLevels: [] },
+  ]);
+  expect(listing()).toHaveLength(1);
+  const [record] = listing();
+  expect(isRunning(record.pid)).toBe(false);
+  expect(() => readdirSync(record.folder)).toThrow();
+  expect(JSON.parse(record.config)).toMatchObject({
+    plugins: [],
+    policies: [{ action: "mcp.use", effect: "deny", resource: "*" }],
+  });
+  expect(readdirSync(home)).toEqual(["listing"]);
+});
+
+test("server shutdown ends an unanswered model listing", async () => {
+  const server = await launch("opencode-models-hang");
+  const { client } = await connect();
+  const running = client.call("agents.models", { agent: "opencode" }).catch(() => {});
+  const [record] = await vi.waitFor(listing, { timeout: 15000 });
+  expect(isRunning(record.pid)).toBe(true);
+  await stop(server);
+  await running;
+  await waitUntilGone(record.pid);
+  expect(() => readdirSync(record.folder)).toThrow();
+});
+
+test("a stored model, a refused change, a concurrent mode switch and a reset on resume", async () => {
+  const { server, client, session } = await conversation();
+  const choose = (model: string | null, thinkingLevel: string | null) =>
+    client.client.call("sessions.setModel", { session, model, thinkingLevel });
+  await choose("test/example", "high");
+  expect(await turn(client, session, "models")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    model: "example",
+    text: expect.stringContaining('"variant":"high"'),
+  });
+  expect(await refusal(choose("test/example", "refused"))).toMatchObject({
+    code: "model_unavailable",
+  });
+  expect(await entityData(client, "session", session)).toMatchObject({
+    model: "test/example",
+    thinkingLevel: "high",
+  });
+  await client.client.call("sessions.send", { session, text: "requests" });
+  await waitForOpenRequests(client, session, 2);
+  await Promise.all([
+    choose("test/plain", null),
+    client.client.call("sessions.setMode", { session, mode: "ask" }),
+  ]);
+  expect(await waitForOpenRequests(client, session, 2)).toHaveLength(2);
+  await client.client.call("sessions.stop", { session });
+  expect(await turn(client, session, "models")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ model: "plain" });
+  await stop(server);
+  await launch();
+  const next = await connect();
+  await next.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  expect(await turn(next, session, "models")).toBe("done");
+  expect((await timeline(next, session)).at(-1)).toMatchObject({
+    model: "example",
+    text: expect.stringContaining('"variant":"default"'),
+  });
+});
+
+test.each(["compact", "compact-replay", "compact-fail", "compact-hold"])(
+  "compaction after %s is a single item without a user message",
+  async (script) => {
+    const { client, session } = await conversation();
+    expect(await turn(client, session, script)).toBe("done");
+    const before = await timeline(client, session);
+    if (script === "compact")
+      expect(before.at(-1)).toMatchObject({ kind: "compaction", trigger: "auto", status: "done" });
+    const from = client.events.length;
+    await client.client.call("sessions.compact", { session });
+    if (script === "compact-hold") {
+      await vi.waitFor(
+        async () =>
+          expect((await timeline(client, session)).at(-1)).toMatchObject({ status: "running" }),
+        { timeout: 10000 },
+      );
+      expect(await refusal(client.client.call("sessions.compact", { session }))).toMatchObject({
+        code: "session_busy",
+      });
+      await client.client.call("sessions.stop", { session });
+    }
+    const failed = script === "compact-fail";
+    const stopped = script === "compact-hold";
+    await waitForState(client, session, failed ? "error" : stopped ? "stopped" : "done", from);
+    const added = known((await timeline(client, session)).slice(before.length));
+    expect(added.filter((i) => i.kind === "user")).toEqual([]);
+    expect(added.filter((i) => i.kind === "compaction")).toMatchObject([
+      {
+        trigger: "manual",
+        status: failed ? "failed" : stopped ? "cancelled" : "done",
+        ...(failed ? { error: "Could not compact." } : {}),
+      },
+    ]);
+    if (!failed && !stopped)
+      expect((await entityData(client, "session", session)).context).toMatchObject({
+        used: 321,
+        limit: 4096,
+      });
+  },
+);
+
+test("context is flushed at settlement, commands refresh, run with arguments and clear on trust change", async () => {
+  const { client, session } = await conversation();
+  const commands = () => client.client.call("sessions.commands", { session });
+  expect(await turn(client, session, "usage")).toBe("done");
+  const state = await entityData(client, "session", session);
+  expect(state.context).toMatchObject({ used: 321, limit: 4096 });
+  expect(await commands()).toMatchObject({ known: true, commands: [{ name: "review" }] });
+  expect(await turn(client, session, "/review one two")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    text: '{"name":"review","text":"one two"}',
+  });
+  expect(await turn(client, session, "commands")).toBe("done");
+  await vi.waitFor(async () =>
+    expect(await commands()).toMatchObject({ commands: [{ name: "check" }] }),
+  );
+  expect(await turn(client, session, "/unknown yes")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Hello" });
+  await client.client.call("projects.setTrust", { project: state.project, trust: "untrusted" });
+  expect(await commands()).toEqual({ known: false, commands: [] });
+});
+
+test("look keeps a mention, a file and an image in order on a prompt and a listed command", async () => {
+  const { client, session } = await conversation();
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  for (const text of ["look @notes.txt", "/review @notes.txt"]) {
+    const file = await client.client.upload({
+      name: "notes.txt",
+      bytes: Buffer.from("unique-attachment-sea"),
+    });
+    const image = await client.client.upload({ name: "red.png", bytes: png });
+    const from = client.events.length;
+    await client.client.call("sessions.send", {
+      session,
+      text,
+      attachments: [file.attachment.id, image.attachment.id],
+    });
+    await waitForState(client, session, "done", from);
+    const reply = known(await timeline(client, session)).at(-1);
+    if (reply?.kind !== "agent") throw new Error("Missing attachment reply");
+    expect(JSON.parse(reply.text)).toMatchObject({
+      text: text.replace("/review ", ""),
+      files: [
+        { name: "notes.txt", value: "unique-attachment-sea" },
+        { name: "red.png", value: "data:image/png;base64," + png.toString("base64") },
+      ],
+    });
+  }
+  const log = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  expect(log).not.toContain("unique-attachment-sea");
+  expect(log).not.toContain(png.toString("base64"));
+});
+
+test.each(["same", "reconnect"])("steers are taken once by id, including %s", async (text) => {
+  const { client, session } = await conversation();
+  await client.client.call("sessions.send", { session, text: "steer" });
+  await waitForAgentItem(client, session);
+  for (const message of ["same", text])
+    await client.client.call("sessions.send", { session, text: message, delivery: "steer" });
+  await waitForState(client, session, "done");
+  expect(
+    known(await timeline(client, session))
+      .filter((i) => i.kind === "user")
+      .map((i) => i.text),
+  ).toEqual(["steer", "same", text]);
+  const log = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  expect(log.match(/"type":"session.execution.started"/g)).toHaveLength(1);
+  expect((await client.client.call("sessions.queue", { session })).entries).toEqual([]);
+});
+
+test.each(["steer-keep", "steer", "requests"])(
+  "stop during %s clears a pending submission and preserves the follow-up",
+  async (script) => {
+    const { client, session, server } = await conversation();
+    await client.client.call("sessions.send", { session, text: script });
+    if (script === "requests") await waitForOpenRequests(client, session, 2);
+    else await waitForAgentItem(client, session);
+    const text = script === "steer-keep" ? "hold" : "pending";
+    await client.client.call("sessions.send", { session, text, delivery: "steer" });
+    const file = join(home, ".opencode-stand-in", reference(session)!);
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(file, "utf8")).inbox).toHaveLength(1), {
+      timeout: 10000,
+    });
+    if (script !== "steer") {
+      await client.client.call("sessions.stop", { session });
+      expect(JSON.parse(readFileSync(file, "utf8")).inbox).toEqual([]);
+      if (script === "requests") expect(replies(session)).toHaveLength(2);
+    }
+    await stop(server);
+    await launch();
+    const next = await connect();
+    const { entries } = await next.client.call("sessions.queue", { session });
+    expect(entries).toMatchObject([{ kind: "follow-up", text }]);
+    await next.client.call("sessions.unqueue", { session, entry: entries[0].id });
+    expect(await turn(next, session, "history")).toBe("done");
+    expect(
+      known(await timeline(next, session))
+        .filter((i) => i.kind === "user")
+        .map((i) => i.text),
+    ).toEqual([script, "history"]);
+  },
+);
+
+test("without safe cancellation only follow-ups are offered", async () => {
+  await launch("opencode-no-steer");
+  const client = await connect();
+  const session = await startSession(client, "opencode");
+  await client.client.call("sessions.send", { session, text: "steer" });
+  expect(
+    await refusal(
+      client.client.call("sessions.send", { session, text: "next", delivery: "steer" }),
+    ),
+  ).toMatchObject({ code: "unsupported" });
+  await client.client.call("sessions.send", { session, text: "next", delivery: "queue" });
+  await client.client.call("sessions.stop", { session });
+  expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
+    { kind: "follow-up" },
+  ]);
+});
+
+test.each(["lost-taken", "lost-unknown"])(
+  "a lost steer reply never causes automatic resubmission after restart (%s)",
+  async (text) => {
+    const { client, session, server } = await conversation();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await waitForAgentItem(client, session);
+    await client.client.call("sessions.send", { session, text, delivery: "steer" });
+    await waitForState(client, session, "error");
+    const users = (await timeline(client, session))
+      .filter((i) => i.kind === "user")
+      .map((i) => i.text);
+    expect(users).toEqual(text === "lost-taken" ? ["steer", text] : ["steer"]);
+    await stop(server);
+    await launch();
+    const next = await connect();
+    expect(await turn(next, session, "history")).toBe("done");
+    const { entries } = await next.client.call("sessions.queue", { session });
+    if (text === "lost-taken") expect(entries).toEqual([]);
+    else {
+      expect(entries).toMatchObject([{ kind: "follow-up", text }]);
+      await next.client.call("sessions.unqueue", { session, entry: entries[0].id });
+    }
+    expect(
+      (await timeline(next, session)).filter((i) => i.kind === "user").map((i) => i.text),
+    ).toEqual([...users, "history"]);
+  },
+);

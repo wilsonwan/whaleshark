@@ -17,6 +17,13 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 
 /** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
+  readonly setup?: {
+    install?: { command: string | null; docs: string };
+    signIn?: {
+      program(env: AgentEnvironment): { command: string; args: readonly string[] } | undefined;
+      args: readonly string[];
+    };
+  };
   /** The agent's id: a lowercase ASCII word of 1 to 64 characters. */
   readonly id: string;
   /** The agent's name, for people. */
@@ -293,6 +300,7 @@ export type AdapterEvent =
    * `limit` tokens. Only an adapter whose capabilities have `contextUsage` reports it.
    */
   | { type: "context"; used: number; limit: number }
+  | { type: "message-pending"; key: string; pending: boolean }
   | { type: "message-taken"; key: string }
   /**
    * The agent's whole list of slash commands: each report replaces the one before. Only an adapter

@@ -713,7 +713,13 @@ export class Sessions implements ToolSessions {
         .queueWithTexts(live.record.id)
         .map(({ id, kind, text, at }): QueueEntry => {
           const attachments = attached.get(id)?.map(publicAttachment) ?? [];
-          return { id, kind, text, at, ...(attachments.length > 0 && { attachments }) };
+          return {
+            id,
+            kind: kind === "pending" ? "steer" : kind === "held" ? "follow-up" : kind,
+            text,
+            at,
+            ...(attachments.length > 0 && { attachments }),
+          };
         }),
     };
   }
@@ -727,7 +733,7 @@ export class Sessions implements ToolSessions {
         `The session has no queued message with the id ${quote(params.entry, 64)}`,
       );
     }
-    if (entry.kind === "steer") {
+    if (entry.kind === "steer" || entry.kind === "pending") {
       throw new MethodError(
         errorCode.alreadySent,
         "The message was already handed to the agent, so it cannot be removed from the queue",
@@ -1180,6 +1186,13 @@ export class Sessions implements ToolSessions {
     return this.#options.projects.get(live.record.project);
   }
 
+  hasRunningTurn(agent: string): boolean {
+    for (const live of this.#sessions.values()) {
+      if (live.record.agent === agent && live.turn !== undefined) return true;
+    }
+    return false;
+  }
+
   /** Fails with `unknown_agent` when no adapter has the id. */
   adapter(agent: string): AgentAdapter {
     const adapter = this.#adapters.get(agent);
@@ -1488,6 +1501,16 @@ export class Sessions implements ToolSessions {
         return this.#openRequest(live, event.key, event.details);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
+      case "message-pending":
+        if (
+          turn &&
+          live.queue.some(
+            (entry) =>
+              entry.id === event.key && (entry.kind === "steer" || entry.kind === "pending"),
+          )
+        )
+          this.#store.setSteerPending(live.record.id, event.key, event.pending);
+        return;
       case "message-taken":
         return this.#taken(live, event.key);
       case "usage": {
@@ -2059,7 +2082,9 @@ export class Sessions implements ToolSessions {
 
   #taken(live: Live, key: unknown): void {
     if (live.turn === undefined) return this.#drop(live, "a taken message while no turn runs");
-    const entry = live.queue.find((queued) => queued.id === key && queued.kind === "steer");
+    const entry = live.queue.find(
+      (queued) => queued.id === key && (queued.kind === "steer" || queued.kind === "pending"),
+    );
     if (entry === undefined) {
       return this.#drop(live, "a taken message whose key is not a steer waiting in the queue");
     }

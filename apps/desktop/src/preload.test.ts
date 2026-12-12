@@ -1,6 +1,12 @@
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { machinesChannels, promptChannels, serverChannels, startupSwitch } from "./server-channels";
+import {
+  setupChannels,
+  machinesChannels,
+  promptChannels,
+  serverChannels,
+  startupSwitch,
+} from "./server-channels";
 
 const exposed: Record<string, Record<string, (...args: unknown[]) => unknown>> = {};
 const ipcRenderer = {
@@ -192,4 +198,36 @@ test("the pages interface exposes only view controls and state changes", () => {
   expect(listener).toHaveBeenCalledExactlyOnceWith({ load: 1, state: "ready" });
   off();
   expect(ipcRenderer.off).toHaveBeenCalledWith("pages:changed", fn);
+});
+
+test("setup keeps the named machine, arguments and a removable progress listener", async () => {
+  const setup = exposed.setup!;
+  expect(await setup.jobs!()).toBe("answer");
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.jobs);
+  await setup.resume!("local");
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.action, "resume", "local");
+  const id = "0123456789ab";
+  for (const action of [
+    "probe",
+    "install",
+    "update",
+    "rollbackPreview",
+    "rollback",
+    "enableLinger",
+    "cancelUpdate",
+  ]) {
+    const args = action === "update" ? [id, "now", true] : [id];
+    expect(await setup[action]!(...args)).toBe("answer");
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(setupChannels.action, action, ...args);
+  }
+  const listener = vi.fn();
+  const stop = setup.onProgress!(listener) as () => void;
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === setupChannels.progress,
+  )![1] as (event: unknown, data: unknown) => void;
+  const event = { machine: id, step: "download" };
+  forward({}, event);
+  expect(listener).toHaveBeenCalledExactlyOnceWith(event);
+  stop();
+  expect(ipcRenderer.off).toHaveBeenCalledWith(setupChannels.progress, forward);
 });

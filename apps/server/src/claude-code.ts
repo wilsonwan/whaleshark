@@ -160,6 +160,13 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
+    setup: {
+      install: {
+        command: "curl -fsSL https://claude.ai/install.sh | bash",
+        docs: "https://code.claude.com/docs/en/setup",
+      },
+      signIn: { program: options.locate, args: ["auth", "login"] },
+    },
     ownMcpServers,
     tools: "http",
     projectMcpFiles: () => [".mcp.json"],

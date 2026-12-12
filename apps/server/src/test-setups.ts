@@ -1,3 +1,4 @@
+import { setupAdapter } from "./agent-setup/test-adapter.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -200,6 +201,10 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "mcp.importServers": noSettings,
     "mcp.repoFiles": noSettings,
     "agents.list": noAgents,
+    "agents.setupStart": noAgents,
+    "agents.setupInput": noAgents,
+    "agents.setupStop": noAgents,
+    "agents.setupRuns": noAgents,
     "agents.models": noAgents,
     "sessions.start": noSessions,
     "sessions.setMode": noSessions,
@@ -426,9 +431,14 @@ export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
   };
 }
 
-function onlyOpenCode(scenario = "normal", version = "2.5.1"): ServerSetup {
+function onlyOpenCode(
+  scenario = "normal",
+  version = "2.5.1",
+  omit?: (keyof AgentAdapter["capabilities"])[],
+): ServerSetup {
   return withAdapters([
     openCodeAdapter({
+      omit,
       locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
     }),
   ]);
@@ -643,6 +653,7 @@ export const testSetups: Record<string, ServerSetup> = {
     hostName: systemHostName,
   },
   two: withMigrations(migrations.slice(0, 2)),
+  "agent-setup": withAdapters([setupAdapter]),
   // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,
@@ -828,6 +839,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
+  "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
+  "opencode-models-hang": onlyOpenCode("models-hang"),
   "opencode-old": onlyOpenCode("normal", "1.9.0"),
   "opencode-unknown": onlyOpenCode("normal", "unreadable"),
   "opencode-missing": onlyOpenCode("missing"),

@@ -1,3 +1,4 @@
+import { validReport, type SetupReport } from "../machines/setup-report";
 import {
   eventDataSchema,
   isMethodName,
@@ -66,7 +67,9 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
-export type InstallResult = { ok: true; message?: string } | { ok: false; message: string };
+export type InstallResult = ({ ok: true; message?: string } | { ok: false; message: string }) & {
+  report?: SetupReport;
+};
 
 export interface DesktopServer {
   install?: () => Promise<InstallResult>;
@@ -358,9 +361,10 @@ export function readServer(value: unknown, canInstall = false): DesktopServer | 
                 result?.ok === true ||
                 (result?.ok === false && typeof result.message === "string")
               ) {
+                const checked = validReport(result.report) ? { report: result.report } : {};
                 return typeof result.message === "string"
-                  ? { ok: result.ok, message: result.message.slice(0, 4000) }
-                  : { ok: true };
+                  ? { ok: result.ok, message: result.message.slice(0, 4000), ...checked }
+                  : { ok: true, ...checked };
               }
             } catch {
               return { ok: false, message: "Could not contact the installer." };

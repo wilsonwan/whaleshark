@@ -114,6 +114,13 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
   return {
     id: codexId,
     name: codexAuthor,
+    setup: {
+      install: {
+        command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        docs: "https://developers.openai.com/codex/cli/",
+      },
+      signIn: { program: options.locate, args: ["login", "--device-auth"] },
+    },
     capabilities: {
       models: true,
       compact: true,

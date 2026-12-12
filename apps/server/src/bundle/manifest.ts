@@ -11,7 +11,13 @@ import {
 import { join } from "node:path";
 import { osReason } from "../exit.ts";
 import { quote } from "../log.ts";
-import { parseVersion } from "./version.ts";
+import { bundleArchs, checkBundleVersion, type BundleArch } from "@whaleshark/server-release";
+export {
+  bundleArchs,
+  checkBundleVersion,
+  maxVersionBytes,
+  type BundleArch,
+} from "@whaleshark/server-release";
 
 export const manifestFileName = "bundle.json";
 export const nodeFileName = "node";
@@ -21,12 +27,7 @@ export const maxBundleFiles = 20_000;
 export const maxPathBytes = 512;
 /** `maxBundleFiles` entries of about 150 bytes each. */
 export const maxManifestBytes = 4 * 1024 * 1024;
-/** The version becomes the name of a folder. */
-export const maxVersionBytes = 64;
 export const maxDatabaseVersion = 100_000;
-
-export const bundleArchs = ["x64", "arm64"] as const;
-export type BundleArch = (typeof bundleArchs)[number];
 
 const maxShownPath = 200;
 const readChunkBytes = 1024 * 1024;
@@ -54,18 +55,6 @@ export interface BundleManifest {
   entry: string;
   /** Every file of the bundle but the manifest itself. */
   files: BundleFile[];
-}
-
-/** Checks a bundle's version and returns it. Throws an Error that names `what` and the problem. */
-export function checkBundleVersion(value: unknown, what: string): string {
-  if (typeof value !== "string") throw new Error(`${what} is not a string`);
-  if (Buffer.byteLength(value) > maxVersionBytes) {
-    throw new Error(`${what} is longer than ${maxVersionBytes} bytes`);
-  }
-  if (parseVersion(value) === undefined) {
-    throw new Error(`${what} ${quote(value)} is not a version`);
-  }
-  return value;
 }
 
 /** Throws an Error that names the first problem. */
