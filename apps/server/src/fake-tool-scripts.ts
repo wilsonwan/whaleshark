@@ -359,10 +359,16 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_list session_search session_read session_wait session_start",
       "session_send session_stop session_update session_set_model",
       "session_queue session_unqueue session_answer",
+      "subagent_start subagent_read subagent_send subagent_stop",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
-      if (name === "agent_list" || name === "project_list" || name.startsWith("session_"))
+      if (
+        name === "agent_list" ||
+        name === "project_list" ||
+        name.startsWith("session_") ||
+        name.startsWith("subagent_")
+      )
         await tools.call(name, {});
     }
     await tools.call("find_tools", { query: "terminal" });
