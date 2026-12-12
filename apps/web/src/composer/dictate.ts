@@ -49,6 +49,11 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
       error(draft, unavailableLines[status.reason]);
       return;
     }
+    if (status.state.cloud && status.state.cloud.provider !== "local") {
+      unsubscribe();
+      draft.update({ dictation: undefined });
+      return;
+    }
     const current = status.state.models.find((m) => m.id === id);
     if (current?.download.state === "downloading") {
       downloading = true;

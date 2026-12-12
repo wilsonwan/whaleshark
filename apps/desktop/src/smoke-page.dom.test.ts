@@ -1,9 +1,10 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   addButtonIn,
   addProjectButton,
   connectedToMachine,
   dialogTitled,
+  checkDictation,
   dictationModels,
   transcriptionShown,
   settingsPageButton,
@@ -623,5 +624,29 @@ test("the smoke check needs both chips and both hashes in a later reply", () => 
   expect(seen(reply + message)).toBe(false);
   for (const part of ["abc", "def", "dot.png", "hello.txt", "attachments"]) {
     expect(seen((message + reply).replace(part, ""))).toBe(false);
+  }
+});
+
+test("the dictation smoke check waits for Transcription even when models are listed", async () => {
+  const root = page(
+    '<div role="dialog" aria-labelledby="title"><h2 id="title">Dictation</h2>' +
+      '<nav aria-label="Settings pages"><button>Dictation</button></nav>' +
+      '<div role="radiogroup" aria-label="Model"><span role="radio"></span></div></div>',
+  );
+  document.body.append(root);
+  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frame);
+  try {
+    const checking = checkDictation();
+    await Promise.resolve();
+    expect(frame).toHaveBeenCalledOnce();
+    root
+      .querySelector('[role="dialog"]')!
+      .insertAdjacentHTML("beforeend", "<section><h3>Transcription</h3></section>");
+    frame.mock.calls[0]![0](0);
+    await checking;
+  } finally {
+    root.remove();
+    vi.unstubAllGlobals();
   }
 });

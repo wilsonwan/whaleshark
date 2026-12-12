@@ -991,3 +991,50 @@ test("an older server records with the local model and sends no cloud settings",
   expect(configure).not.toHaveBeenCalled();
   expect(consent).not.toHaveBeenCalled();
 });
+
+test.each(["shortcut", "button"])(
+  "a local download does not block a cloud start by %s",
+  async (how) => {
+    const { dictation, start, tick } = await setup();
+    const cancel = vi.spyOn(dictation, "cancelDownload");
+    await act(async () => {
+      await dictation.deleteModel("cohere-2-nano");
+    });
+    await click("Dictate");
+    await tick();
+    expect(bar().textContent).toContain("Downloading");
+    expect(button("Dictate").disabled).toBe(true);
+    await act(async () => {
+      await dictation.consent({ provider: "groq", given: true });
+      await dictation.setKey({ provider: "groq", key: "dummy" });
+      await dictation.configure({ provider: "groq", cloudFallback: true });
+    });
+    if (how === "shortcut") await press();
+    else {
+      expect(button("Dictate").disabled).toBe(false);
+      await click("Dictate");
+    }
+    expect(start).toHaveBeenCalledOnce();
+    await tick();
+    expect(bar().textContent).toContain("Groq (cloud)");
+    expect(field().value).toBe("Hello");
+    await tick(9);
+    expect(bar().textContent).toContain("Groq (cloud)");
+    expect(cancel).not.toHaveBeenCalled();
+    await click("Cancel");
+  },
+);
+
+test.each(["cancel", "disconnect"])("the notice timeout is cleared on %s", async (end) => {
+  const { dictation } = await cloudSetup();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await click("Dictate");
+  const timers = vi.getTimerCount();
+  act(() =>
+    dictation.emit({ name: "dictation.notice", data: { dictation: "sample-1", text: "Fallback" } }),
+  );
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  if (end === "cancel") await click("Cancel");
+  else act(() => dictation.setUnavailable("not-connected"));
+  expect(vi.getTimerCount()).toBe(timers);
+});

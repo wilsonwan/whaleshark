@@ -14,9 +14,10 @@ export const providerNames: Record<CloudProvider, string> = {
 };
 
 export function dictationMessage(text: string): string {
-  return Array.from(text.replace(/\p{Cc}/gu, ""))
+  const message = Array.from(text.replace(/\p{Cc}/gu, ""))
     .slice(0, maxDictationEndMessageLength)
     .join("");
+  return message.trim() ? message : "Dictation failed.";
 }
 
 /** Sizes in decimal units: MB below 1 GB, and GB to two places from 1 GB up. */

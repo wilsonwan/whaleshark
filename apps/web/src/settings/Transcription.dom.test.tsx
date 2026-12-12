@@ -5,6 +5,7 @@ import { createMockDictationSource, sampleDictation } from "../dictation/mock-so
 import { createDictationServerSource } from "../dictation/server-source";
 import type { DictationSource } from "../dictation/source";
 import { failed, type Outcome } from "../sessions/project-actions";
+import { createServerSource } from "../sessions/server-source";
 import { openSettings } from "../shell/overlays";
 import { deferred, done } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -582,4 +583,256 @@ test("cancelling Custom setup leaves the local choice and saves only completed f
   expect(source.state()).toMatchObject({
     state: { cloud: { customAddress: "x", provider: "local" } },
   });
+});
+
+async function desktopPage(initial = sampleDictation()) {
+  const fake = fakeServer(connectedState(1, "0", ["dictation"]));
+  const source = createDictationServerSource(fake.server);
+  const user = await open(source);
+  await act(async () =>
+    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: initial }),
+  );
+  const changed = (state: typeof initial) =>
+    fake.emit({ kind: "event", connection: 1, name: "dictation.changed", data: state });
+  const reply = async (method: "dictation.configure" | "dictation.consent" | "dictation.setKey") =>
+    act(async () => fake.replyTo(method, { outcome: "result", connection: 1, result: {} }));
+  return { fake, user, source, changed, reply };
+}
+
+function customState(customAddress = address, model = "old") {
+  const state = sampleDictation();
+  const cloud = state.cloud!;
+  cloud.provider = "custom";
+  cloud.customAddress = customAddress;
+  cloud.providers.find((item) => item.id === "custom")!.model = model;
+  return state;
+}
+
+test.each(["before", "after"])(
+  "a Custom address saved %s Allow leaves the OpenAI choice alone",
+  async (order) => {
+    const { fake, source, user, changed, reply } = await desktopPage(customState());
+    const next = address + "/new";
+    edit("Address", next);
+    await user.click(radio("OpenAI"));
+    await dialog("Send dictation to OpenAI?");
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+    await user.tab();
+    expect(document.activeElement).toBe(button("Allow"));
+    if (order === "after") await user.keyboard("{Enter}");
+    act(() => changed(customState(next)));
+    await reply("dictation.configure");
+    if (order === "before") {
+      expect(screen.queryByRole("dialog", { name: "Send dictation to OpenAI?" })).toBeTruthy();
+      expect(document.activeElement).toBe(button("Allow"));
+      await user.keyboard("{Enter}");
+    }
+    expect(fake.waiting()).toEqual(["dictation.consent"]);
+    expect(fake.requests[0]?.params).toStrictEqual({ provider: "openai", given: true });
+    await reply("dictation.consent");
+    expect(fake.waiting()).toEqual(["dictation.configure"]);
+    expect(fake.requests[0]?.params).toStrictEqual({ provider: "openai" });
+    expect(screen.queryByText("Send dictation to Custom?")).toBeNull();
+    source.close();
+  },
+);
+
+test("remote prompts identify the target while the directory is pending", async () => {
+  const remote = {
+    ...connectedState(1, "0", ["dictation"], "machine-beta"),
+    socket: "machine-beta",
+  };
+  const fake = fakeServer(remote);
+  const source = createServerSource(fake.server);
+  const dictation = createDictationServerSource(fake.server);
+  const { user } = renderApp({ source, dictation });
+  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  const state = sampleDictation();
+  state.cloud!.provider = "groq";
+  state.cloud!.providers.find((entry) => entry.id === "groq")!.keySet = true;
+  await act(async () =>
+    fake.replyTo("dictation.subscribe", { outcome: "result", connection: 1, result: state }),
+  );
+  act(() => openSettings("dictation"));
+  await dialog("Dictation");
+  await user.click(radio("OpenAI"));
+  expect((await dialog("Send dictation to OpenAI?")).textContent).toContain(
+    "When you dictate on machine-beta,",
+  );
+  await user.click(button("Cancel"));
+  await user.click(button("Remove key"));
+  expect(await dialog("Remove the Groq key from machine-beta?")).toBeTruthy();
+  expect(fake.waiting()).toContain("directory.subscribe");
+  source.close();
+  dictation.close();
+});
+
+test.each([true, false])(
+  "consent given=%s finishes on the same machine after leaving Dictation",
+  async (given) => {
+    const state = sampleDictation();
+    if (!given) {
+      state.cloud!.provider = "openai";
+      state.cloud!.providers.find((entry) => entry.id === "openai")!.consented = true;
+    }
+    const { fake, user, reply, source } = await desktopPage(state);
+    if (given) await user.click(radio("OpenAI"));
+    await user.click(button(given ? "Allow" : "Withdraw"));
+    expect(fake.requests[0]?.params).toStrictEqual({ provider: "openai", given });
+    await user.click(button("General"));
+    await dialog("General");
+    await reply("dictation.consent");
+    expect(fake.waiting()).toEqual(["dictation.configure"]);
+    expect(fake.requests[0]?.params).toStrictEqual({ provider: given ? "openai" : "local" });
+    await reply("dictation.configure");
+    source.close();
+  },
+);
+
+test("reopening Dictation while Allow is pending still prevents duplicates and shows a refused choice", async () => {
+  const source = mock();
+  const user = await open(source);
+  const gate = deferred<Outcome<void>>();
+  const consent = vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
+  const configure = vi.spyOn(source, "configure").mockResolvedValueOnce(failed("Choice refused."));
+  await user.click(radio("Groq"));
+  await user.click(button("Allow"));
+  await user.click(button("General"));
+  await user.click(button("Dictation"));
+  await user.click(radio("Groq"));
+  expect(screen.queryByText("Allow")).toBeNull();
+  await act(async () => gate.resolve(done()));
+  expect(configure).toHaveBeenCalledExactlyOnceWith({ provider: "groq" });
+  expect(consent).toHaveBeenCalledOnce();
+  expect(screen.getByText("Choice refused.")).toBeTruthy();
+  checked(local);
+});
+
+test.each(["Address", "Model"])(
+  "an overtaken %s save displays the newest confirmed value and unlocks",
+  async (name) => {
+    const { source, changed, reply } = await desktopPage(customState());
+    const mine = name === "Address" ? address + "/mine" : "mine";
+    const latest = name === "Address" ? address + "/latest" : "latest";
+    edit(name, mine);
+    const update = (value: string) =>
+      changed(name === "Address" ? customState(value) : customState(address, value));
+    act(() => {
+      update(mine);
+      update(latest);
+    });
+    await reply("dictation.configure");
+    expect(input(name).value).toBe(latest);
+    expect(input(name).readOnly).toBe(false);
+    expect(button("Allow…").disabled).toBe(false);
+    source.close();
+  },
+);
+
+test("a refusal containing only controls still explains that withdrawal failed", async () => {
+  const { user, source } = await selected();
+  source.failNext("\u0000\n\t");
+  await user.click(button("Withdraw"));
+  expect(screen.getByText("Dictation failed.").closest('[role="alert"]')).toBeTruthy();
+  expect(screen.getByText("Allowed")).toBeTruthy();
+});
+
+test("an accepted key is gone before the request and stays out of the page and storage", async () => {
+  const state = sampleDictation();
+  state.cloud!.provider = "openai";
+  const { source, user, fake, changed, reply } = await desktopPage(state);
+  const secret = "dummy-private-key-180";
+  await user.click(button("Set key…"));
+  const field = input("API key");
+  const send = source.setKey;
+  let cleared = false;
+  source.setKey = (params) => {
+    cleared = field.value === "";
+    return send(params);
+  };
+  fireEvent.change(field, { target: { value: secret } });
+  await user.click(button("Save"));
+  expect(cleared).toBe(true);
+  expect(fake.waiting()).toEqual(["dictation.setKey"]);
+  expect(fake.requests[0]?.params).toStrictEqual({ provider: "openai", key: secret });
+  const accepted = sampleDictation();
+  accepted.cloud!.provider = "openai";
+  accepted.cloud!.providers.find((entry) => entry.id === "openai")!.keySet = true;
+  act(() => changed(accepted));
+  await reply("dictation.setKey");
+  expect(JSON.stringify(localStorage).includes(secret)).toBe(false);
+  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(field.value).toBe("");
+  await user.click(button("Set key…"));
+  expect(input("API key").value).toBe("");
+  await user.click(button("Cancel"));
+  await user.click(screen.getByRole("switch"));
+  expect(fake.waiting()).toEqual(["dictation.configure"]);
+  for (const value of [
+    document.body.innerHTML,
+    JSON.stringify(localStorage),
+    JSON.stringify(source.state()),
+    JSON.stringify(fake.requests),
+  ])
+    expect(value.includes(secret)).toBe(false);
+  source.close();
+});
+
+test("Cancel clears the key without sending it", async () => {
+  const { source, user } = await selected();
+  const setKey = vi.spyOn(source, "setKey");
+  await user.click(button("Set key…"));
+  const field = input("API key");
+  fireEvent.change(field, { target: { value: "dummy-not-saved" } });
+  await user.click(button("Cancel"));
+  expect(field.value).toBe("");
+  expect(setKey).not.toHaveBeenCalled();
+  expect(screen.getByText("No key")).toBeTruthy();
+});
+
+test("Enter on Cancel never gives consent", async () => {
+  const source = mock();
+  const consent = vi.spyOn(source, "consent");
+  const user = await open(source);
+  await user.click(radio("Groq"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+  await user.keyboard("{Enter}");
+  expect(consent).not.toHaveBeenCalled();
+  checked(local);
+});
+
+test("two Allows in one turn give consent only once", async () => {
+  const { user, fake, source, reply } = await desktopPage();
+  await user.click(radio("Groq"));
+  const allow = button("Allow");
+  act(() => {
+    allow.click();
+    allow.click();
+  });
+  expect(fake.waiting()).toEqual(["dictation.consent"]);
+  await reply("dictation.consent");
+  expect(fake.waiting()).toEqual(["dictation.configure"]);
+  source.close();
+});
+
+test("a provider change while away cancels the pending choice even when the provider changes back", async () => {
+  const source = mock();
+  const user = await open(source);
+  const gate = deferred<Outcome<void>>();
+  vi.spyOn(source, "consent").mockReturnValueOnce(gate.promise);
+  const configure = vi.spyOn(source, "configure");
+  await user.click(radio("OpenAI"));
+  await user.click(button("Allow"));
+  await user.click(button("General"));
+  const cloud = sampleDictation().cloud!;
+  act(() => {
+    source.update({ cloud: { ...cloud, provider: "groq" } });
+    source.update({ cloud });
+  });
+  await act(async () => gate.resolve(done()));
+  expect(configure).not.toHaveBeenCalled();
+  await user.click(button("Dictation"));
+  checked(local);
+  await user.click(radio("Groq"));
+  expect(await dialog("Send dictation to Groq?")).toBeTruthy();
 });

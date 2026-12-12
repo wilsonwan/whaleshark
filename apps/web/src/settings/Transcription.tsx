@@ -8,6 +8,7 @@ import {
   type ModelDownload,
 } from "@whaleshark/protocol";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCloudActions, watchCloudTarget } from "../dictation/cloud-actions";
 import { dictationMessage, downloadPercent, providerNames } from "../dictation/display";
 import { useDictationSource, type CloudSettings } from "../dictation/source";
 import type { Outcome } from "../sessions/project-actions";
@@ -19,7 +20,6 @@ import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 
 type Provider = CloudSettings["provider"];
 type Entry = CloudSettings["providers"][number];
-type Action = "choice" | "remove" | "key" | "consent" | "fallback";
 type Prompt =
   | { kind: "key" | "remove"; provider: CloudProvider }
   | { kind: "consent"; provider: CloudProvider; address?: string };
@@ -45,32 +45,57 @@ function VoiceDetection({ download }: { download: ModelDownload }) {
 
 interface Edit {
   text: string;
-  phase: "editing" | "saving" | "waiting" | "refused";
+  phase: "editing" | "saving" | "refused";
   error?: string;
 }
 
-function useField(saved: string | null) {
+function useField(saved: string | null, field: CloudProvider | "address") {
+  const source = useDictationSource();
   const [edit, setEdit] = useState<Edit>();
-  const changed = edit && edit.text !== saved;
-  if (edit?.phase === "waiting" && !changed) setEdit(undefined);
-  const saving = edit?.phase === "saving" || edit?.phase === "waiting";
+  const watching = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => watching.current?.(), [source]);
+  const saving = edit?.phase === "saving";
   async function save(
     validate: (value: string) => string | undefined,
     send: (value: string) => Promise<Outcome<void>>,
     onSuccess?: () => void,
   ) {
-    if (!edit || saving) return;
-    if (!changed) return setEdit(undefined);
-    const error = validate(edit.text);
+    if (!edit || watching.current) return;
+    const { text } = edit;
+    if (text === saved) return setEdit(undefined);
+    const error = validate(text);
     if (error) return setEdit({ ...edit, phase: "refused", error });
-    setEdit({ ...edit, phase: "saving" });
-    const reply = await send(edit.text);
-    if (reply.ok) onSuccess?.();
-    setEdit(
-      reply.ok
-        ? { ...edit, phase: "waiting", error: undefined }
-        : { ...edit, phase: "refused", error: dictationMessage(reply.failure.message) },
-    );
+    setEdit({ text, phase: "saving" });
+    let matched = false;
+    let accepted = false;
+    function observe() {
+      const status = source.state();
+      const cloud = status.status === "available" ? status.state.cloud : undefined;
+      const current =
+        field === "address"
+          ? cloud?.customAddress
+          : cloud?.providers.find((entry) => entry.id === field)?.model;
+      if (current === text) matched = true;
+      if (!accepted || !matched) return;
+      stop();
+      setEdit(undefined);
+      if (current === text) onSuccess?.();
+    }
+    const unsubscribe = source.subscribe(observe);
+    function stop() {
+      unsubscribe();
+      watching.current = undefined;
+    }
+    watching.current = stop;
+    const reply = await send(text);
+    if (watching.current !== stop) return;
+    if (!reply.ok) {
+      stop();
+      setEdit({ ...edit, phase: "refused", error: dictationMessage(reply.failure.message) });
+      return;
+    }
+    accepted = true;
+    observe();
   }
   return {
     props: {
@@ -80,7 +105,7 @@ function useField(saved: string | null) {
       "aria-invalid": !!edit?.error,
     },
     failure: edit?.error,
-    dirty: !!changed || saving,
+    dirty: saving || (!!edit && edit.text !== saved),
     save,
   };
 }
@@ -88,34 +113,31 @@ function useField(saved: string | null) {
 function ProviderFields({
   entry,
   cloud,
-  pending,
+  prompting,
   setup,
   choose,
   show,
-  run,
-  error,
 }: {
   entry: Entry;
   cloud: CloudSettings;
-  pending: boolean;
+  prompting: boolean;
   setup: boolean;
   choose: (provider: Provider, opener?: HTMLElement) => void;
   show: (prompt: Prompt, opener: HTMLElement) => void;
-  run: (place: Action, action: () => Promise<Outcome<void>>, then?: Provider) => Promise<void>;
-  error: (place: Action) => string | undefined;
 }) {
   const source = useDictationSource();
-  const model = useField(entry.model);
-  const address = useField(cloud.customAddress);
+  const { pending, run, error } = useCloudActions();
+  const model = useField(entry.model, entry.id);
+  const address = useField(cloud.customAddress, "address");
   const custom = entry.id === "custom";
   const ready = custom && !!entry.model && !!cloud.customAddress && !model.dirty && !address.dirty;
   const [renew, setRenew] = useState(false);
   useEffect(() => {
-    if (ready && !pending && (setup || renew)) {
+    if (ready && (setup || renew)) {
       setRenew(false);
-      choose("custom");
+      if (!pending && !prompting) choose("custom");
     }
-  }, [ready, setup, renew, choose, pending]);
+  }, [ready, setup, renew, choose, pending, prompting]);
   return (
     <>
       {custom && (
@@ -213,7 +235,7 @@ function ProviderFields({
                 checked={cloud.cloudFallback}
                 disabled={pending}
                 onCheckedChange={(cloudFallback) =>
-                  void run("fallback", () => source.configure({ cloudFallback }))
+                  void run("fallback", entry.id, () => source.configure({ cloudFallback }))
                 }
               />
             )}
@@ -230,6 +252,7 @@ function ProviderFields({
                   onClick={() =>
                     void run(
                       "consent",
+                      entry.id,
                       () => source.consent({ provider: entry.id, given: false }),
                       "local",
                     )
@@ -368,9 +391,7 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
   const [generation, setGeneration] = useState(0);
   const [setup, setSetup] = useState(false);
   const [prompt, setPrompt] = useState<Prompt & { opener: HTMLElement | null }>();
-  const [failure, setFailure] = useState<{ place: Action; message: string }>();
-  const [pending, setPending] = useState(false);
-  const request = useRef<{ custom: boolean } | null>(null);
+  const { pending, run, error, clearFailure } = useCloudActions();
   const radios = useRef(new Map<Provider, HTMLElement>());
 
   const selected = cloud.providers.find((item) => item.id === cloud.provider);
@@ -379,77 +400,36 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
 
   useLayoutEffect(() => {
     function reset() {
-      request.current = null;
-      setPending(false);
       setSetup(false);
       setPrompt(undefined);
-      setFailure(undefined);
+      setGeneration((n) => n + 1);
     }
-    let previous = source.state();
-    const stop = source.subscribe(() => {
-      const status = source.state();
-      const before = previous.status === "available" ? previous.state.cloud : undefined;
-      const next = status.status === "available" ? status.state.cloud : undefined;
-      previous = status;
-      if (!next || next.provider !== before?.provider) {
-        reset();
-        setGeneration((n) => n + 1);
-      } else if (next.customAddress !== before.customAddress) {
-        if (request.current?.custom) reset();
-        else setPrompt((current) => (current?.provider === "custom" ? undefined : current));
-      }
+    const stop = watchCloudTarget(source, (target) => {
+      if (target === "provider") reset();
+      else setPrompt((current) => (current?.provider === "custom" ? undefined : current));
     });
     return () => {
       stop();
       reset();
-      setGeneration((n) => n + 1);
     };
   }, [source]);
 
-  const error = (place: Action) => (failure?.place === place ? failure.message : undefined);
   function show(next: Prompt, from: HTMLElement | null) {
-    setFailure(undefined);
+    clearFailure();
     setPrompt({ ...next, opener: from });
-  }
-
-  async function run(place: Action, action: () => Promise<Outcome<void>>, then?: Provider) {
-    if (request.current) return;
-    const token = { custom: prompt?.provider === "custom" || cloud.provider === "custom" };
-    request.current = token;
-    setPending(true);
-    setFailure(undefined);
-    setPrompt(undefined);
-    setSetup(false);
-    let reply = await action();
-    if (request.current !== token) return;
-    if (reply.ok && then && then !== cloud.provider) {
-      reply = await source.configure({ provider: then });
-      if (request.current !== token) return;
-    }
-    request.current = null;
-    setPending(false);
-    if (!reply.ok)
-      setFailure({
-        place,
-        message:
-          place === "key"
-            ? "Could not save the key."
-            : place === "remove"
-              ? "Could not remove the key."
-              : dictationMessage(reply.failure.message),
-      });
   }
 
   function choose(provider: Provider, from?: HTMLElement) {
     const target = cloud.providers.find((item) => item.id === provider);
-    setFailure(undefined);
+    clearFailure();
     if (provider === "custom" && (!cloud.customAddress || !target?.model)) {
       setSetup(true);
       return;
     }
     setSetup(false);
     if (provider === "local" || target?.consented) {
-      if (provider !== cloud.provider) void run("choice", () => source.configure({ provider }));
+      if (provider !== cloud.provider)
+        void run("choice", provider, () => source.configure({ provider }));
       return;
     }
     show(
@@ -465,14 +445,18 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
   function submit(key?: string) {
     if (!prompt) return;
     const { provider } = prompt;
-    if (prompt.kind === "key" && key) void run("key", () => source.setKey({ provider, key }));
-    if (prompt.kind === "remove") void run("remove", () => source.removeKey({ provider }));
+    setPrompt(undefined);
+    if (prompt.kind === "key" && key)
+      void run("key", provider, () => source.setKey({ provider, key }));
+    if (prompt.kind === "remove")
+      void run("remove", provider, () => source.removeKey({ provider }));
     if (prompt.kind === "consent") {
       const { address } = prompt;
       void run(
         provider === cloud.provider ? "consent" : "choice",
-        () => source.consent({ provider, given: true, ...(address && { address }) }),
         provider,
+        () => source.consent({ provider, given: true, ...(address && { address }) }),
+        provider === cloud.provider ? undefined : provider,
       );
     }
   }
@@ -525,12 +509,10 @@ export function Transcription({ cloud, machine }: { cloud: CloudSettings; machin
           key={generation + editing.id}
           entry={editing}
           cloud={cloud}
-          pending={pending}
+          prompting={!!prompt}
           setup={setup}
           choose={choose}
           show={show}
-          run={run}
-          error={error}
         />
       )}
       <SettingsRow

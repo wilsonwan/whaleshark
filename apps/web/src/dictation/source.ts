@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { CloudActionsContext, useCloudRequests } from "./cloud-actions";
 import type { Microphone } from "./microphone";
 import type { Outcome } from "../sessions/project-actions";
 
@@ -61,7 +62,12 @@ export function DictationProvider({
   source: DictationSource;
   children: ReactNode;
 }) {
-  return createElement(DictationContext.Provider, { value: source }, children);
+  const actions = useCloudRequests(source);
+  return createElement(
+    DictationContext.Provider,
+    { value: source },
+    createElement(CloudActionsContext.Provider, { value: actions }, children),
+  );
 }
 
 export function useDictationSource(): DictationSource {
