@@ -18,6 +18,7 @@ export * from "./pages.ts";
 export * from "./paths.ts";
 export * from "./permissions.ts";
 export * from "./projects.ts";
+export * from "./clones.ts";
 export * from "./pull-requests.ts";
 export * from "./reader.ts";
 export * from "./server-version.ts";
