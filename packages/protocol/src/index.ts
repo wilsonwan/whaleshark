@@ -33,3 +33,5 @@ export * from "./usage.ts";
 export * from "./limits.ts";
 export * from "./version.ts";
 export * from "./worktrees.ts";
+export * from "./forward-frames.ts";
+export * from "./forward-streams.ts";

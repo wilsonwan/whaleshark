@@ -987,6 +987,7 @@ describe("the directory's snapshot", () => {
     };
     expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
     const settingsData = {
+      allowPortForwardStreams: false,
       subagentDepth: 8,
       subagentsRunning: 16,
       subagentFailures: 10,
@@ -1070,6 +1071,19 @@ describe("the directory's snapshot", () => {
             result: { epoch: "e".repeat(100), seq: max, reset, entities: [...entities, ...rows] },
           });
           expect(frame.length, label).toBeLessThan(maxFrameLength);
+          if (reset) {
+            const change = encodeMessage({
+              type: "event",
+              name: "directory.changed",
+              data: {
+                epoch: "e".repeat(100),
+                previous: max - 1,
+                seq: max,
+                entities: [...entities, ...rows],
+              },
+            });
+            expect(change.length, label).toBeLessThan(maxFrameLength);
+          }
         }
         const page = encodeMessage({
           type: "reply",

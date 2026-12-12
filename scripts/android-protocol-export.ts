@@ -1,6 +1,10 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
   eventExamples,
+  maxStreamControlBody,
+  maxStreamDataBody,
+  encodeStreamControl,
+  encodeStreamData,
   itemExamples,
   maxAgentIdLength,
   maxAppTextLength,
@@ -75,6 +79,7 @@ export interface ExportSource {
   messages: Readonly<Record<string, readonly unknown[]>>;
   methods: Readonly<Record<string, { params: readonly unknown[]; result: readonly unknown[] }>>;
   events: Readonly<Record<string, readonly unknown[]>>;
+  streamFrames: readonly number[][];
   items: readonly unknown[];
   unknownItems: readonly unknown[];
 }
@@ -139,11 +144,17 @@ export const packageSource: ExportSource = {
     maxPageTitleLength,
     maxPagesPerSession,
     maxRequestIdLength,
+    maxStreamControlBody,
+    maxStreamDataBody,
   },
   sessionStates,
   messages: messageExamples,
   methods: methodExamples,
   events: eventExamples,
+  streamFrames: [
+    [...encodeStreamControl({ type: "result", stream: 1, code: "ok" })],
+    [...encodeStreamData(1, new Uint8Array([0, 255]))],
+  ],
   items: itemExamples,
   unknownItems: unknownItemExamples,
 };
@@ -167,6 +178,7 @@ export function exportText(source: ExportSource = packageSource): string {
     messages: source.messages,
     methods: source.methods,
     events: source.events,
+    streamFrames: source.streamFrames,
     items: source.items,
     unknownItems: source.unknownItems,
   });
