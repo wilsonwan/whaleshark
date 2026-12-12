@@ -66,7 +66,9 @@ test.each([
   });
   if (state !== "ready") {
     expect(result).toMatchObject({ message: expect.stringContaining(message) });
-    await expect(adapter.open(options)).rejects.toThrow(message);
+    await expect(
+      adapter.open(options).then((session) => session.startTurn("test", [])),
+    ).rejects.toThrow(message);
   }
   expect(logs).toEqual([]);
 });
@@ -88,7 +90,8 @@ test.each([
   ["taken", "could not start", 3],
 ])("ends every child when startup fails (%s)", async (scenario, message, attempts) => {
   const { adapter, options, processes, logs } = setup(scenario);
-  await expect(adapter.open(options)).rejects.toThrow(message);
+  const session = await adapter.open(options);
+  await expect(session.startTurn("test", [])).rejects.toThrow(message);
   expect(logs.filter((line) => line.startsWith("Started the agent process"))).toHaveLength(
     attempts,
   );
@@ -99,6 +102,7 @@ test("discards a greeting over 4096 bytes and accepts the next address", async (
   const { adapter, options, drops, processes, raw } = setup("long");
   const session = await adapter.open(options);
   try {
+    await session.startTurn("idle", []);
     expect(drops).toEqual(["an OpenCode startup line over 4 KiB"]);
     expect(raw.join("")).not.toContain("server listening");
     expect(await session.setMode("full-access")).toEqual({ outcome: "switched" });
@@ -115,7 +119,8 @@ test("discards a greeting over 4096 bytes and accepts the next address", async (
 
 test("ends a process that has not announced its address after 20 seconds", async () => {
   const { adapter, options, clock, processes, raw } = setup("never");
-  const opening = adapter.open(options);
+  const session = await adapter.open(options);
+  const opening = session.startTurn("test", []);
   await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to listen"), { timeout: 10000 });
   clock.advance(19_999);
   expect(clock.pending).toBe(1);
@@ -127,10 +132,12 @@ test("ends a process that has not announced its address after 20 seconds", async
 test("a stop before session creation completes sends no prompt and leaves build selected", async () => {
   const { adapter, options, raw, events } = setup("plan");
   const session = await adapter.open(options);
+  options.rawLog = (line) => {
+    raw.push(line);
+    if (line.includes("POST /api/session ")) session.interrupt();
+  };
   try {
-    const starting = session.startTurn("never queued", []);
-    session.interrupt();
-    await starting;
+    await session.startTurn("never queued", []);
     expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "interrupted" });
     expect(raw.join("")).not.toContain("/prompt");
     expect(raw.join("")).toContain('/agent {"agent":"build"}');
@@ -160,7 +167,7 @@ test("a silent prompt times out after 30 seconds and closes its server", async (
   expect(processes.pids.size).toBe(0);
 });
 
-test("close waits no more than two seconds for an interrupt", async () => {
+test("close waits no more than one second for an interrupt", async () => {
   const { adapter, options, clock, processes, raw, events } = setup();
   const session = await adapter.open(options);
   await session.startTurn("deaf", []);
@@ -168,7 +175,7 @@ test("close waits no more than two seconds for an interrupt", async () => {
   const closed = session.close();
   expect(session.close()).toBe(closed);
   expect(raw.filter((line) => line.includes("/interrupt?resume=false"))).toHaveLength(1);
-  clock.advance(1999);
+  clock.advance(999);
   expect(processes.pids.size).toBe(1);
   clock.advance(1);
   await closed;
@@ -208,3 +215,29 @@ test("skips directories and non-executables and chooses the first executable on 
     join(paths[2], "opencode"),
   );
 });
+
+test.each(["interrupt", "close"])(
+  "%s during the version check ends that process without starting serve",
+  async (action) => {
+    const { adapter, options, logs, events } = setup("normal", "hang");
+    const session = await adapter.open(options);
+    const turn = session.startTurn("never queued", []);
+    const pid = await vi.waitFor(
+      () => {
+        const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
+        expect(value).toBeGreaterThan(0);
+        return value;
+      },
+      { timeout: 10000 },
+    );
+    if (action === "close") await session.close();
+    else session.interrupt();
+    await turn;
+    await waitUntilGone(pid);
+    await session.close();
+    expect(events).toEqual(
+      action === "close" ? [] : [{ type: "turn-ended", outcome: "interrupted" }],
+    );
+    expect(logs).toEqual([]);
+  },
+);

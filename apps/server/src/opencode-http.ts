@@ -23,6 +23,21 @@ export class OpenCodeError extends Error {
   }
 }
 
+export function passwordFilter(password: string) {
+  const credential = Buffer.from("opencode:" + password).toString("base64");
+  const replace = (value: string) =>
+    value.replaceAll(credential, "[hidden]").replaceAll(password, "[hidden]");
+  return (value: string) => {
+    const clean = replace(value);
+    if (!clean.includes("\\")) return clean;
+    const decoded = clean.replace(/\\u00([\da-f]{2})|\\\//gi, (match, hex: string | undefined) => {
+      const char = hex ? String.fromCharCode(Number.parseInt(hex, 16)) : "/";
+      return /^[a-z0-9+/=_-]$/i.test(char) ? char : match;
+    });
+    return decoded.includes(password) || decoded.includes(credential) ? replace(decoded) : clean;
+  };
+}
+
 export class OpenCodeHttp {
   readonly #origin: string;
   readonly #authorization: string;
@@ -42,20 +57,33 @@ export class OpenCodeHttp {
     this.#authorization = "Basic " + credential;
     this.#secrets.add(0, password);
     this.#secrets.add(0, credential);
-    this.scrub = (value) =>
-      value.replaceAll(credential, "[hidden]").replaceAll(password, "[hidden]");
+    this.scrub = passwordFilter(password);
+  }
+
+  #withhold(key: string, value: string): string {
+    const text = this.scrub(value);
+    const at = text.length - this.#secrets.heldTail(text);
+    if (at < text.length) this.#tails.set(key, text.slice(at));
+    else this.#tails.delete(key);
+    return text.slice(0, at);
   }
 
   report(event: AdapterEvent): void {
     if (event.type === "text-appended") {
-      const text = this.scrub((this.#tails.get(event.key) ?? "") + event.text);
-      const at = text.length - this.#secrets.heldTail(text);
-      if (at < text.length) this.#tails.set(event.key, text.slice(at));
-      else this.#tails.delete(event.key);
-      if (at) this.#open.report({ ...event, text: text.slice(0, at) });
+      const text = this.#withhold(event.key, (this.#tails.get(event.key) ?? "") + event.text);
+      if (text) this.#open.report({ ...event, text });
       return;
     }
-    if (event.type === "item-changed") this.#tails.delete(event.key);
+    if (event.type === "item-added" || event.type === "item-changed") {
+      this.#tails.delete(event.key);
+      const content = event.content;
+      if (typeof content.text === "string") {
+        const text = content.streaming
+          ? this.#withhold(event.key, content.text)
+          : this.scrub(content.text);
+        return this.#open.report({ ...event, content: { ...content, text } });
+      }
+    }
     if (event.type === "turn-ended" || event.type === "exited") {
       for (const [key, text] of this.#tails)
         this.#open.report({ type: "text-appended", key, text });
@@ -70,9 +98,10 @@ export class OpenCodeHttp {
 
   parse(text: string): unknown {
     try {
-      return JSON.parse(this.scrub(text), (_key, value: unknown) =>
-        typeof value === "string" ? this.scrub(value) : value,
-      );
+      const parsed: unknown = JSON.parse(text);
+      const canonical = JSON.stringify(parsed);
+      const clean = this.scrub(canonical);
+      return clean === canonical ? parsed : JSON.parse(clean);
     } catch {
       this.#open.drop("invalid JSON from OpenCode");
       return undefined;
@@ -87,7 +116,8 @@ export class OpenCodeHttp {
       typeof info.version !== "string" ||
       info.pid !== pid ||
       !Array.isArray(info.urls) ||
-      !info.urls.includes(this.#origin)
+      !info.urls.length ||
+      info.urls.some((url) => url !== this.#origin)
     ) {
       this.#open.drop("unexpected OpenCode reply to /info");
       throw new OpenCodeError("OpenCode's server could not start.");
@@ -178,12 +208,15 @@ export class OpenCodeHttp {
         text = read.bytes.toString("utf8");
       }
       if (response.status === 204 && expected === 204) return;
-      this.#open.rawLog(this.scrub(`OpenCode replied ${response.status} ${text}`));
       const value = this.parse(text);
+      this.#open.rawLog(
+        `OpenCode replied ${response.status} ${value === undefined ? this.scrub(text) : JSON.stringify(value)}`,
+      );
       if (response.status !== expected || kind === "stream") {
         if (response.ok) {
           this.#open.drop("unexpected OpenCode reply status");
-          if (expected === 204) throw new OpenCodeError("OpenCode did not confirm the request.");
+          if (path.endsWith("/agent"))
+            throw new OpenCodeError("OpenCode did not confirm the request.");
           return;
         }
         throw new OpenCodeError(
@@ -218,6 +251,7 @@ export async function readEvents(
   let data = "";
   let lineBytes = 0;
   let previousCR = false;
+  let separator = 0;
   const lines = new LineSplitter(
     maxEventBytes + 1,
     (line) => {
@@ -232,7 +266,11 @@ export async function readEvents(
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) return;
+      if (done) {
+        const size = bytes + (lineBytes ? separator + lineBytes : 0);
+        if (size > maxEventBytes) overflow(size);
+        return;
+      }
       total += value.byteLength;
       if (total > streamLimit) return;
       const chunk = Buffer.from(value.buffer, value.byteOffset, value.length);
@@ -242,7 +280,8 @@ export async function readEvents(
         const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
         lineBytes += piece.length;
         if (piece.length) previousCR = piece.at(-1) === 13;
-        if (bytes + lineBytes <= maxEventBytes + 1) lines.push(piece.toString("latin1"));
+        if (bytes + separator + lineBytes <= maxEventBytes + 1)
+          lines.push(piece.toString("latin1"));
         if (end < 0) break;
         const length = lineBytes - Number(previousCR);
         if (length === 0) {
@@ -251,8 +290,10 @@ export async function readEvents(
           else if (data) event(Buffer.from(data, "latin1").toString("utf8"));
           data = "";
           bytes = 0;
+          separator = 0;
         } else {
-          bytes += length + (bytes ? 1 : 0);
+          bytes += length + separator;
+          separator = previousCR ? 2 : 1;
           lines.push("\n");
         }
         lineBytes = 0;

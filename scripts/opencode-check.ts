@@ -81,6 +81,7 @@ export function passed(index: number, items: TimelineItem[], file: string): bool
           item.kind === "tool" &&
           item.status === "done" &&
           item.tool.kind === "command" &&
+          item.tool.exitCode === 0 &&
           item.tool.command.includes("cat notes.txt"),
       );
     case 2:

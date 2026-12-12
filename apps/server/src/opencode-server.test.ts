@@ -218,14 +218,35 @@ test("the private password stays out of arguments, replies, logs and all stored 
   const [pid] = agentPids(server, session);
   const password = passwordFor(pid);
   const credential = Buffer.from("opencode:" + password).toString("base64");
-  const leaked = (bytes: Buffer | string) => bytes.includes(password) || bytes.includes(credential);
+  const escaped = Array.from(
+    password,
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  ).join("");
+  const leaked = (bytes: Buffer | string) =>
+    [password, credential, escaped, password.slice(0, 20), password.slice(20)].some((value) =>
+      bytes.includes(value),
+    );
   expect(leaked(readFileSync(`/proc/${pid}/cmdline`))).toBe(false);
+  expect(await turn(client, session, "echoes")).toBe("done");
+  const echo = known(await timeline(client, session)).slice(-2);
+  expect(echo.some((item) => item.kind === "agent" && item.text === "[hidden]")).toBe(true);
+  expect(
+    echo.some(
+      (item) =>
+        item.kind === "tool" &&
+        item.tool.kind === "other" &&
+        item.tool.input === '{"[hidden]":true}',
+    ),
+  ).toBe(true);
   expect(await turn(client, session, "secret")).toBe("error");
   const items = await timeline(client, session);
   expect(leaked(JSON.stringify(items))).toBe(false);
   expect(items.at(-1)).toMatchObject({ error: "Rejected [hidden] and [hidden]" });
   await stop(server);
   expect(leaked(server.stderr() + server.stdout())).toBe(false);
+  expect(
+    readFileSync(join(dataDir, "logs", "agents.log"), "utf8").includes("stderr: key [hidden]"),
+  ).toBe(true);
   for (const dir of [dataDir, home]) {
     for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
       expect(leaked(entry.name)).toBe(false);
@@ -457,4 +478,65 @@ test("a flood keeps all text and the end of command output while another client 
   if (last?.kind !== "tool" || last.tool.kind !== "command") throw new Error("No command");
   expect(last.tool.outputTruncated).toBe(true);
   expect(last.tool.output?.endsWith("yyyend")).toBe(true);
+});
+
+test.each(["stop", "shutdown", "deaf"])(
+  "%s ends the foreground process even when it ignores EOF and SIGTERM",
+  async (action) => {
+    const server = await launch(action === "deaf" ? "opencode-foreground" : "opencode-starting");
+    const client = await connect();
+    const session = await startSession(client, "opencode");
+    await client.client.call("sessions.send", { session, text: "deaf" });
+    if (action === "deaf") await waitForAgentItem(client, session);
+    else
+      await vi.waitFor(
+        () => expect(Number(readFileSync(join(home, "starting-pid"), "utf8"))).toBeGreaterThan(0),
+        { timeout: 10000 },
+      );
+    const [pid] = agentPids(server, session);
+    try {
+      if (action === "stop") {
+        await client.client.call("sessions.stop", { session });
+        expect(states(client, session).at(-1)).toBe("stopped");
+      } else await stop(server);
+      expect(isRunning(pid)).toBe(false);
+      expect(server.stderr()).toContain("agent process group " + pid);
+    } finally {
+      if (isRunning(pid)) process.kill(pid, "SIGKILL");
+    }
+  },
+);
+
+test("a send straight after a refused password resumes on a new process", async () => {
+  const server = await launch("opencode-foreground");
+  const client = await connect();
+  const session = await startSession(client, "opencode");
+  try {
+    expect(await turn(client, session, "denied")).toBe("error");
+    const saved = reference(session);
+    expect(await turn(client, session, "history")).toBe("done");
+    expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Resumed " + saved });
+    expect(agentPids(server, session)).toHaveLength(2);
+  } finally {
+    await stop(server);
+    for (const pid of agentPids(server, session)) if (isRunning(pid)) process.kill(pid, "SIGKILL");
+  }
+});
+
+test("a session from a different folder is treated as a missing conversation", async () => {
+  const { server, client, session } = await conversation();
+  expect(await turn(client, session, "exit")).toBe("done");
+  await stop(server);
+  const path = join(home, ".opencode-stand-in", reference(session) as string);
+  const stored = JSON.parse(readFileSync(path, "utf8"));
+  stored.location.directory = home;
+  writeFileSync(path, JSON.stringify(stored));
+  await launch();
+  const again = await connect();
+  expect(await turn(again, session, "history")).toBe("error");
+  expect(reference(session)).toBeNull();
+  expect((await timeline(again, session)).at(-1)).toMatchObject({ error: conversationGoneText });
+  expect(
+    readFileSync(join(dataDir, "logs", "agents.log"), "utf8").match(/\/prompt /g),
+  ).toHaveLength(1);
 });

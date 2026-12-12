@@ -755,6 +755,7 @@ describe("the production entry", () => {
     expect(seen.has("sessions.ts")).toBe(true);
     expect(seen.has("claude-code.ts")).toBe(true);
     expect(seen.has("codex.ts")).toBe(true);
+    expect(seen.has("opencode.ts")).toBe(true);
     for (const file of [
       "fake-agent.ts",
       "fake-scripts.ts",
@@ -764,6 +765,8 @@ describe("the production entry", () => {
       "claude-code-stand-in-scripts.ts",
       "codex-stand-in.ts",
       "codex-stand-in-scripts.ts",
+      "opencode-stand-in.ts",
+      "opencode-stand-in-scripts.ts",
     ]) {
       expect(seen.has(file), file).toBe(false);
     }

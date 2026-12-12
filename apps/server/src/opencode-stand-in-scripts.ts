@@ -212,6 +212,31 @@ export class OpenCodeScripts {
         });
         await this.#tool("task", { prompt: "Explore" }, "Result");
         break;
+      case "echoes": {
+        const password = process.env.OPENCODE_PASSWORD as string;
+        const escaped = Array.from(
+          password,
+          (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+        ).join("");
+        const part = { assistantMessageID: this.#message, ordinal: 0 };
+        await this.#send("session.text.delta", { ...part, delta: password.slice(0, 20) });
+        await this.#send("session.text.delta", { ...part, delta: password.slice(20) });
+        const tool = { assistantMessageID: this.#message, id: "call-1" };
+        await this.#send("session.tool.input.started", { ...tool, name: "unknown" });
+        await this.#write(
+          JSON.stringify({
+            type: "session.tool.called",
+            data: {
+              sessionID: this.#sessionID,
+              ...tool,
+              executed: true,
+              input: { placeholder: true },
+            },
+          }).replace("placeholder", escaped),
+        );
+        process.stderr.write("key " + escaped + "\n");
+        break;
+      }
       case "errors":
         await this.#tool("shell", command, "No such file");
         break;

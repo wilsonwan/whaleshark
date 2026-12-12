@@ -17,8 +17,13 @@ if (args[0] === "--version") {
   args[2] === "127.0.0.1" &&
   args[3] === "--port"
 ) {
-  process.stdin.resume().on("end", () => process.exit(0));
-  if (scenario === "never") process.stderr.write("Waiting to listen\n");
+  if (scenario === "foreground" || scenario === "starting") {
+    process.on("SIGTERM", () => {});
+  } else process.stdin.resume().on("end", () => process.exit(0));
+  if (scenario === "starting") {
+    writeFileSync(join(homedir(), "starting-pid"), String(process.pid));
+    setInterval(() => {}, 60_000);
+  } else if (scenario === "never") process.stderr.write("Waiting to listen\n");
   else if (scenario === "taken") process.stderr.write("EADDRINUSE\n", () => process.exit(1));
   else await serve();
 } else process.exit(1);

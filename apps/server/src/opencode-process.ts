@@ -6,7 +6,7 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
-import { OpenCodeHttp } from "./opencode-http.ts";
+import { OpenCodeHttp, passwordFilter } from "./opencode-http.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export interface OpenCodeProgram {
@@ -27,9 +27,11 @@ export async function startOpenCode(
   open: AdapterOpenOptions,
   clock: SessionClock,
   onExit: (exit: ProcessExit) => void,
+  signal: AbortSignal,
 ): Promise<PrivateServer> {
   for (let attempt = 1; ; attempt++) {
     const password = randomBytes(32).toString("base64url");
+    const scrub = passwordFilter(password);
     let resolve!: (address: string) => void;
     let reject!: (error: Error) => void;
     const address = new Promise<string>((accept, fail) => {
@@ -63,11 +65,7 @@ export async function startOpenCode(
         if (line.includes("EADDRINUSE")) taken = true;
       },
       rawLog(line) {
-        open.rawLog(
-          line
-            .replaceAll(password, "[hidden]")
-            .replaceAll(Buffer.from("opencode:" + password).toString("base64"), "[hidden]"),
-        );
+        open.rawLog(scrub(line));
       },
       onExit(exit) {
         http?.close();
@@ -75,6 +73,12 @@ export async function startOpenCode(
         else reject(new Error(failed));
       },
     });
+    const abort = () => {
+      reject(new Error(failed));
+      http?.close();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
     const timer = clock.setTimeout(() => reject(new Error(failed)), 20_000);
     try {
       const origin = await address;
@@ -89,8 +93,9 @@ export async function startOpenCode(
     } catch (error) {
       http?.close();
       await child.close();
-      if (!taken || listening || attempt >= 3) throw error;
+      if (signal.aborted || !taken || listening || attempt >= 3) throw error;
     } finally {
+      signal.removeEventListener("abort", abort);
       clock.clearTimeout(timer);
     }
   }

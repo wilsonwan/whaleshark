@@ -91,25 +91,26 @@ export function openCodeAdapter({ locate, clock = systemSessionClock }: Options)
           "OpenCode is not installed on this machine. Install it, then send the message again.",
         );
       checkFolder(open.folder);
-      const version = await readProgramVersion({
-        ...program,
-        cwd: open.folder,
-        env: open.env,
-        clock,
-      });
-      if (!version)
-        throw new Error(
-          "Whaleshark could not read the version of OpenCode, so it did not start it. Check that OpenCode runs, then send the message again.",
+      return new OpenCodeAdapterSession(open, async (signal, onExit) => {
+        const version = await readProgramVersion({
+          ...program,
+          cwd: open.folder,
+          env: open.env,
+          signal,
+          clock,
+        });
+        if (!version)
+          throw new Error(
+            "Whaleshark could not read the version of OpenCode, so it did not start it. Check that OpenCode runs, then send the message again.",
+          );
+        if (compareVersions(version, minimum) < 0)
+          throw new Error(outdated(formatVersion(version)) + "send the message again.");
+        open.log(
+          `Starting OpenCode ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
         );
-      if (compareVersions(version, minimum) < 0)
-        throw new Error(outdated(formatVersion(version)) + "send the message again.");
-      open.log(
-        `Starting OpenCode ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
-      );
-      let session: OpenCodeSession;
-      const server = await startOpenCode(program, open, clock, (exit) => session.exited(exit));
-      session = new OpenCodeSession(open, server, clock);
-      return session;
+        const server = await startOpenCode(program, open, clock, onExit, signal);
+        return new OpenCodeSession(open, server, clock);
+      });
     },
   };
 }
@@ -120,6 +121,16 @@ type Turn = {
   mapping: OpenCodeTurn;
   stopping: boolean;
   interruptSent?: boolean;
+  submittedAt?: number;
+  acknowledged?: boolean;
+  answered: Set<string>;
+  recovery?: Recovery;
+};
+
+type Recovery = {
+  buffered: string[];
+  bytes: number;
+  timer?: unknown;
 };
 
 export class Reconnects {
@@ -136,7 +147,7 @@ function validId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,1024}$/.test(id);
 }
 
-export class OpenCodeSession implements AdapterSession {
+export class OpenCodeSession {
   readonly #open: AdapterOpenOptions;
   readonly #server: PrivateServer;
   readonly #clock: SessionClock;
@@ -144,6 +155,7 @@ export class OpenCodeSession implements AdapterSession {
   #turn: Turn | undefined;
   #closed = false;
   #late = 0;
+  #failure?: string;
   #closing: Promise<void> | undefined;
   #settled: (() => void) | undefined;
 
@@ -176,6 +188,8 @@ export class OpenCodeSession implements AdapterSession {
       this.#open.drop("unexpected OpenCode reply for the session");
       throw new OpenCodeError("Whaleshark could not read OpenCode's session.");
     }
+    if (reference !== undefined && (!fields(data.location) || data.location.directory !== folder))
+      throw new OpenCodeError("OpenCode could not find the session in this folder.", 404);
     this.#id = data.id;
     if (reference === undefined) this.#open.report({ type: "reference", reference: data.id });
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
@@ -188,6 +202,7 @@ export class OpenCodeSession implements AdapterSession {
       id: "msg_" + randomUUID().replaceAll("-", ""),
       phase: "preparing",
       stopping: false,
+      answered: new Set(),
       mapping: new OpenCodeTurn({
         log: this.#open.log,
         drop: (reason) => this.#drop(reason),
@@ -207,20 +222,22 @@ export class OpenCodeSession implements AdapterSession {
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       turn.phase = "submitted";
+      turn.submittedAt = this.#clock.now();
       const answer = await this.#server.http.post(`/session/${this.#id}/prompt`, {
         id: turn.id,
         text,
       });
       const data = fields(answer) ? answer.data : undefined;
+      if (this.#turn !== turn) return;
       if (
-        !fields(data) ||
-        data.id !== turn.id ||
-        data.type !== "user" ||
-        data.sessionID !== this.#id
+        fields(data) &&
+        data.id === turn.id &&
+        data.type === "user" &&
+        data.sessionID === this.#id
       ) {
-        this.#open.drop("unexpected OpenCode reply to the prompt");
-      } else if (turn.phase === "submitted") turn.phase = "enqueued";
-      if (this.#turn === turn && turn.stopping) this.#sendInterrupt(turn);
+        turn.acknowledged = true;
+        if (turn.stopping) this.#sendInterrupt(turn);
+      } else if (answer !== undefined) this.#open.drop("unexpected OpenCode reply to the prompt");
     } catch (error) {
       if (
         !this.#id &&
@@ -239,7 +256,8 @@ export class OpenCodeSession implements AdapterSession {
     const turn = this.#turn;
     if (!turn || turn.stopping || this.#closed) return;
     turn.stopping = true;
-    if (turn.phase === "running" || turn.phase === "enqueued") this.#sendInterrupt(turn);
+    if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
+      this.#sendInterrupt(turn);
   }
 
   #sendInterrupt(turn: Turn): void {
@@ -265,7 +283,7 @@ export class OpenCodeSession implements AdapterSession {
           this.#open.log(`Reconnecting to OpenCode for session ${this.#open.sessionId}`);
           current = await http.events();
           const turn = this.#turn;
-          if (turn && turn.phase !== "preparing") await this.#rebuild(turn);
+          if (turn && turn.phase !== "preparing") this.#recover(turn);
         }
         await readEvents(
           current,
@@ -283,13 +301,38 @@ export class OpenCodeSession implements AdapterSession {
     }
   }
 
-  async #rebuild(turn: Turn): Promise<void> {
+  #flush(turn: Turn, recovery: Recovery): void {
+    this.#clock.clearTimeout(recovery.timer);
+    if (turn.recovery !== recovery || this.#turn !== turn) return;
+    turn.recovery = undefined;
+    for (const text of recovery.buffered) {
+      if (this.#turn !== turn) break;
+      this.#event(text, true);
+    }
+  }
+
+  #recover(turn: Turn): void {
+    if (turn.recovery) this.#flush(turn, turn.recovery);
+    if (turn !== this.#turn) return;
+    const recovery: Recovery = { buffered: [], bytes: 0 };
+    turn.recovery = recovery;
+    void this.#rebuild(turn, recovery)
+      .catch((error: unknown) => {
+        if (turn.recovery === recovery || (error instanceof OpenCodeError && error.status === 401))
+          this.#fail(error, turn);
+      })
+      .finally(() => this.#flush(turn, recovery));
+  }
+
+  async #rebuild(turn: Turn, recovery: Recovery): Promise<void> {
+    const seen = new Set<string>();
+    let interrupted = false;
     const messages: unknown[] = [];
     const budget = { remaining: maxEventBytes };
     let query = "order=desc&limit=200";
     while (messages.length < 1002) {
       const reply = await this.#server.http.get(`/session/${this.#id}/message?${query}`, budget);
-      if (this.#turn !== turn) return;
+      if (this.#turn !== turn || turn.recovery !== recovery) return;
       if (
         !fields(reply) ||
         !Array.isArray(reply.data) ||
@@ -297,17 +340,35 @@ export class OpenCodeSession implements AdapterSession {
         reply.data.length > 200
       )
         break;
+      const latest = reply.data[0];
+      if (
+        !messages.length &&
+        (turn.phase === "enqueued" || turn.phase === "running") &&
+        fields(latest) &&
+        latest.type === "idle" &&
+        latest.outcome === "interrupted" &&
+        fields(latest.time) &&
+        typeof latest.time.created === "number" &&
+        turn.submittedAt !== undefined &&
+        latest.time.created >= turn.submittedAt
+      )
+        interrupted = true;
       for (const message of reply.data) {
         if (fields(message) && message.type === "user") {
-          if (message.id !== turn.id) return;
-          turn.phase = "running";
+          if (message.id !== turn.id) {
+            if (interrupted) turn.mapping.end({ outcome: "interrupted" });
+            return;
+          }
+          this.#advance(turn, "running");
           turn.mapping.rebuild(messages.reverse());
           return;
         }
         messages.push(message);
       }
       const cursor = fields(reply.cursor) ? reply.cursor.next : undefined;
-      if (typeof cursor !== "string" || cursor.length > 4096 || !cursor) break;
+      if (interrupted && !cursor) return turn.mapping.end({ outcome: "interrupted" });
+      if (typeof cursor !== "string" || cursor.length > 4096 || !cursor || seen.has(cursor)) break;
+      seen.add(cursor);
       query = "cursor=" + encodeURIComponent(cursor) + "&limit=200";
     }
     this.#open.drop("unexpected OpenCode reply to the message list");
@@ -319,11 +380,27 @@ export class OpenCodeSession implements AdapterSession {
     this.#open.drop(reason);
   }
 
-  #event(text: string): void {
+  #advance(turn: Turn, phase: "enqueued" | "running") {
+    turn.phase = phase;
+    if (turn.stopping) this.#sendInterrupt(turn);
+  }
+
+  #event(text: string, replay = false): void {
     if (this.#closed) return;
     const { http } = this.#server;
-    this.#open.rawLog(http.scrub(text));
     const value = http.parse(text);
+    if (!replay) {
+      if (
+        fields(value) &&
+        fields(value.data) &&
+        typeof value.type === "string" &&
+        value.type.endsWith(".delta")
+      )
+        this.#open.rawLog(
+          JSON.stringify({ ...value, data: { ...value.data, delta: "[streamed]" } }),
+        );
+      else this.#open.rawLog(value === undefined ? http.scrub(text) : JSON.stringify(value));
+    }
     if (value === undefined) return;
     if (!fields(value) || typeof value.type !== "string" || !fields(value.data))
       return this.#open.drop("an invalid OpenCode event");
@@ -342,24 +419,22 @@ export class OpenCodeSession implements AdapterSession {
         );
       return;
     }
-    if (
-      type === "session.inbox.enqueued" &&
-      data.inboxID === turn.id &&
-      (turn.phase === "submitted" || turn.phase === "enqueued")
-    ) {
-      turn.phase = "enqueued";
-      return;
+    if (turn.phase === "submitted" || turn.phase === "enqueued") {
+      if (type === "session.inbox.enqueued" && data.inboxID === turn.id)
+        return this.#advance(turn, "enqueued");
+      if (type === "session.inbox.delivered" && data.inboxID === turn.id)
+        return this.#advance(turn, "running");
+      if (type === "session.execution.started" && turn.phase === "enqueued")
+        return this.#advance(turn, "running");
     }
-    if (type === "session.execution.started" && turn.phase === "enqueued") {
-      turn.phase = "running";
-      return;
-    }
-    if (turn.phase !== "running" && !(turn.phase === "enqueued" && type === "session.idle")) {
-      return this.#drop("an OpenCode event before the turn");
-    }
-    if (type === "permission.asked" || type === "form.created") {
+    const request = type === "permission.asked" || type === "form.created";
+    if ((turn.phase === "running" || turn.phase === "enqueued") && request) {
       if (!validId(payload.id)) return this.#open.drop("an invalid OpenCode request");
       const permission = type === "permission.asked";
+      const key = type + payload.id;
+      if (turn.answered.has(key)) return;
+      if (turn.answered.size >= 1000) return this.#drop("too many OpenCode requests");
+      turn.answered.add(key);
       this.#open.log(
         permission ? "Rejected an OpenCode permission request" : "Cancelled an OpenCode form",
       );
@@ -370,21 +445,50 @@ export class OpenCodeSession implements AdapterSession {
       void reply.catch((error: unknown) => this.#fail(error, turn));
       return;
     }
-    turn.mapping.event(type, data);
+    if (turn.recovery) {
+      const recovery = turn.recovery;
+      recovery.bytes += Buffer.byteLength(text);
+      if (recovery.bytes <= maxEventBytes && type !== "session.execution.interrupted") {
+        recovery.buffered.push(text);
+        recovery.timer ??= this.#clock.setTimeout(() => this.#flush(turn, recovery), 1000);
+        return;
+      }
+      this.#flush(turn, recovery);
+      if (this.#turn !== turn) return;
+    }
+    if (
+      turn.phase !== "running" &&
+      !(
+        turn.phase === "enqueued" &&
+        (type === "session.idle" || type === "session.execution.interrupted")
+      )
+    )
+      return this.#drop("an OpenCode event before the turn");
+    turn.mapping.event(type, data, replay);
   }
 
   #fail(error: unknown, turn = this.#turn): void {
-    if (this.#closed || turn !== this.#turn) return;
-    const message = error instanceof OpenCodeError ? error.message : lostTouch;
-    turn?.mapping.end(
-      turn.stopping ? { outcome: "interrupted" } : { outcome: "failed", error: message },
-    );
+    if (this.#closed) return;
+    if (turn !== this.#turn && !(error instanceof OpenCodeError && error.status === 401)) return;
+    this.#failure = error instanceof OpenCodeError ? error.message : lostTouch;
+    this.#closed = true;
     void this.close();
+  }
+
+  #finishFailure(): void {
+    if (this.#failure === undefined || !this.#turn) return;
+    this.#turn.mapping.end(
+      this.#turn.stopping
+        ? { outcome: "interrupted" }
+        : { outcome: "failed", error: this.#failure },
+    );
   }
 
   exited(exit: ProcessExit): void {
     this.#closed = true;
     this.#settled?.();
+    this.#finishFailure();
+    this.#turn = undefined;
     this.#server.http.report({ type: "exited", ...exit });
   }
 
@@ -396,7 +500,7 @@ export class OpenCodeSession implements AdapterSession {
   async #close(): Promise<void> {
     if (this.#turn && !this.#closed && !this.#turn.stopping) {
       await new Promise<void>((resolve) => {
-        const timer = this.#clock.setTimeout(resolve, 2000);
+        const timer = this.#clock.setTimeout(resolve, 1000);
         this.#settled = () => {
           this.#clock.clearTimeout(timer);
           resolve();
@@ -407,10 +511,71 @@ export class OpenCodeSession implements AdapterSession {
     this.#closed = true;
     this.#server.http.close();
     await this.#server.process.close();
+    this.#finishFailure();
+  }
+
+  get closed(): boolean {
+    return this.#closed || this.#closing !== undefined;
+  }
+}
+
+type Connect = (
+  signal: AbortSignal,
+  onExit: (exit: ProcessExit) => void,
+) => Promise<OpenCodeSession>;
+
+class OpenCodeAdapterSession implements AdapterSession {
+  readonly #open: AdapterOpenOptions;
+  readonly #connect: Connect;
+  #connection?: OpenCodeSession;
+  #starting?: { abort: AbortController; ready: Promise<OpenCodeSession> };
+  #closing?: Promise<void>;
+
+  constructor(open: AdapterOpenOptions, connect: Connect) {
+    this.#open = open;
+    this.#connect = connect;
+  }
+
+  async startTurn(text: string): Promise<void> {
+    if (this.#closing) throw new Error(lostTouch);
+    if (!this.#connection) {
+      const abort = new AbortController();
+      const ready = this.#connect(abort.signal, (exit) => this.#connection?.exited(exit));
+      this.#starting = { abort, ready };
+      try {
+        this.#connection = await ready;
+      } catch (error) {
+        if (!abort.signal.aborted) throw error;
+        if (!this.#closing) this.#open.report({ type: "turn-ended", outcome: "interrupted" });
+        return;
+      } finally {
+        this.#starting = undefined;
+      }
+      if (this.#closing) return;
+    }
+    return this.#connection.startTurn(text);
+  }
+
+  interrupt(): void {
+    this.#starting?.abort.abort();
+    this.#connection?.interrupt();
+  }
+
+  close(): Promise<void> {
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close(): Promise<void> {
+    if (this.#starting) {
+      this.#starting.abort.abort();
+      await this.#starting.ready.catch(() => {});
+    }
+    await this.#connection?.close();
   }
 
   async setMode(): Promise<ModeSwitch> {
-    return this.#closed || this.#closing
+    return this.#connection?.closed || this.#closing
       ? { outcome: "failed", text: lostTouch }
       : { outcome: "switched" };
   }

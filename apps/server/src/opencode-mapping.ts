@@ -1,6 +1,6 @@
 import type { ItemContent, Tool } from "@whaleshark/protocol";
 import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
-import { cutString, fitContent } from "./item-size.ts";
+import { cutString, fitContent, maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
 import {
   errorMessage,
   fields,
@@ -14,8 +14,23 @@ import {
 type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop">;
 type Group = "text" | "reasoning";
 type ToolCall = { name: string; tool: Tool };
-type OpenPart = "streaming" | "rebuilt" | ToolCall;
+type TextPart = {
+  text: string;
+  bytes: number;
+  length: number;
+  rebuilt: boolean;
+  replay: string;
+};
+type OpenPart = TextPart | ToolCall;
+
 const maxParts = 1000;
+
+function append(part: TextPart, delta: string): void {
+  part.length += delta.length;
+  const kept = takeStart(delta, maxContentBytes - part.bytes);
+  part.text += kept;
+  part.bytes += jsonTextBytes(kept);
+}
 
 function id(value: unknown): string {
   const result = text(value);
@@ -69,7 +84,7 @@ export class OpenCodeTurn {
     this.#sink.report({ type: "turn-ended", ...result });
   }
 
-  event(type: string, data: Fields): void {
+  event(type: string, data: Fields, buffered = false): void {
     if (this.#ended) return;
     try {
       switch (type) {
@@ -87,11 +102,11 @@ export class OpenCodeTurn {
         case "session.text.started":
         case "session.text.delta":
         case "session.text.ended":
-          return this.#fragment("text", type, data);
+          return this.#fragment("text", type, data, buffered);
         case "session.reasoning.started":
         case "session.reasoning.delta":
         case "session.reasoning.ended":
-          return this.#fragment("reasoning", type, data);
+          return this.#fragment("reasoning", type, data, buffered);
         case "session.tool.input.started":
         case "session.tool.input.delta":
         case "session.tool.input.ended":
@@ -132,19 +147,26 @@ export class OpenCodeTurn {
     this.#sink.report({ type: known ? "item-changed" : "item-added", key, content });
   }
 
-  #fragment(group: Group, type: string, data: Fields): void {
+  #fragment(group: Group, type: string, data: Fields, buffered: boolean): void {
     const message = messageID(data.assistantMessageID);
     const key = textKey(message, group, data.ordinal);
     if (this.#finished.has(key) || type.endsWith(".started")) return;
     const model = this.#step?.id === message ? this.#step.model : null;
     if (type.endsWith(".ended")) return this.#text(key, group, model, text(data.text));
-    const delta = text(data.delta);
+    let delta = text(data.delta);
+    if (!this.#open.has(key)) this.#text(key, group, model, "", "streaming");
     const current = this.#open.get(key);
-    // OpenCode overlays live text on message reads. Queued deltas may already be
-    // in that snapshot. The next .ended replaces it with the authoritative text.
-    if (current === "rebuilt") return;
-    if (!current) this.#text(key, group, model, "", "streaming");
-    if (this.#open.has(key)) this.#sink.report({ type: "text-appended", key, text: delta });
+    if (!current || "tool" in current) return;
+    if (buffered && current.replay) {
+      if (current.replay.startsWith(delta)) {
+        current.replay = current.replay.slice(delta.length);
+        return;
+      }
+      if (delta.startsWith(current.replay)) delta = delta.slice(current.replay.length);
+      current.replay = "";
+    }
+    append(current, delta);
+    this.#sink.report({ type: "text-appended", key, text: delta });
   }
 
   #text(
@@ -152,9 +174,24 @@ export class OpenCodeTurn {
     group: Group,
     model: string | null,
     value: string,
-    part?: "streaming" | "rebuilt",
+    source?: "streaming" | "rebuilt" | "completed",
   ): void {
-    const streaming = part !== undefined;
+    const current = this.#open.get(key);
+    const previous = current && "length" in current ? current : undefined;
+    const streaming = source === "streaming" || source === "rebuilt";
+    if (previous && (previous.rebuilt || source) && previous.length > value.length) {
+      previous.rebuilt = true;
+      previous.replay = "";
+      if (streaming || previous.text.length !== previous.length) return;
+      value = previous.text;
+    }
+    let part: TextPart | undefined;
+    if (streaming) {
+      part = { text: "", bytes: 0, length: 0, rebuilt: source === "rebuilt", replay: "" };
+      append(part, value);
+      // OpenCode overlays live text in a snapshot, including deltas already queued on the new stream.
+      if (part.rebuilt && group === "text") part.replay = part.text.slice(previous?.length ?? 0);
+    }
     this.#publish(
       key,
       group === "text"
@@ -173,8 +210,7 @@ export class OpenCodeTurn {
       if (!call) this.#tool(key, name, startTool(name), "running");
       return;
     }
-    if (!call || typeof call === "string")
-      return this.#sink.drop("an OpenCode tool event without a call");
+    if (!call || !("tool" in call)) return this.#sink.drop("an OpenCode tool event without a call");
     if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
       text(type === "session.tool.input.delta" ? data.delta : data.text);
       return;
@@ -243,7 +279,13 @@ export class OpenCodeTurn {
             if (part.type === "tool") this.#rebuildTool(messageId, part);
             else if (part.type === "text" || part.type === "reasoning") {
               const key = textKey(messageId, part.type, ordinals[part.type]++);
-              this.#text(key, part.type, model, text(part.text), completed ? undefined : "rebuilt");
+              this.#text(
+                key,
+                part.type,
+                model,
+                text(part.text),
+                completed ? "completed" : "rebuilt",
+              );
             } else this.#sink.drop("an unknown OpenCode part");
           } catch {
             this.#sink.drop("a malformed OpenCode part");

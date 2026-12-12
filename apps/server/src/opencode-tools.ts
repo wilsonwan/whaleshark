@@ -124,6 +124,31 @@ export function startTool(name: string, input?: Fields): Tool {
   }
 }
 
+function completePatch(source: string, hunks: Hunk[]): boolean {
+  let index = 0;
+  let oldLines = 0;
+  let newLines = 0;
+  for (const line of source.split(/\r?\n/)) {
+    if (line.startsWith("@@")) {
+      if (oldLines || newLines) return false;
+      const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      if (!header) return false;
+      oldLines = Number(header[1] ?? 1);
+      newLines = Number(header[2] ?? 1);
+      index++;
+    } else if (index && line !== "\\ No newline at end of file") {
+      if (line === "" && !oldLines && !newLines) continue;
+      if (line.startsWith("-")) oldLines--;
+      else if (line.startsWith("+")) newLines--;
+      else if (line.startsWith(" ")) {
+        oldLines--;
+        newLines--;
+      } else return false;
+    }
+  }
+  return index === hunks.length && oldLines === 0 && newLines === 0;
+}
+
 function fileChanges(files: unknown[], log: (line: string) => void): FileChange[] {
   let unreadable = false;
   const changes = files.map((item) => {
@@ -138,6 +163,7 @@ function fileChanges(files: unknown[], log: (line: string) => void): FileChange[
       if (
         patch.shown === true &&
         patch.hunks.length &&
+        completePatch(file.patch, patch.hunks) &&
         patch.hunks.every(
           (hunk) =>
             Number.isSafeInteger(hunk.oldStart) &&

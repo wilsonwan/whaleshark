@@ -1,5 +1,5 @@
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
@@ -401,7 +401,7 @@ test("deltas buffered during the rebuild cannot double text OpenCode overlaid on
   const { send, turn, events, drops } = run();
   const snapshotText = snapshot([{ type: "text", text: "first" }], { created: 1 });
   turn.rebuild([snapshotText]);
-  send("text.delta", { ...part, delta: "first" });
+  turn.event("session.text.delta", { ...part, delta: "first" }, true);
   send("text.ended", { ...part, text: "first and last" });
   send("text.ended", { ...part, text: "first and last" });
   send("idle");
@@ -476,4 +476,101 @@ test("rebuilding stops at 1,000 parts and still settles the turn", () => {
   expect(events.at(-2)).toMatchObject({ content: { text: "999" } });
   expect(events.at(-1)).toEqual(done);
   expect(drops).toHaveLength(1);
+});
+
+test.each(["text", "reasoning"])(
+  "a partial snapshot keeps the longer %s and later deltas through interruption",
+  (group) => {
+    const { send, turn, events } = run();
+    send(group + ".delta", { ...part, delta: "abcdef" });
+    turn.rebuild([
+      snapshot([{ type: group, text: group === "text" ? "abc" : "" }], { created: 1 }),
+    ]);
+    send(group + ".delta", { ...part, delta: "ghi" });
+    send("execution.interrupted", { reason: "user" });
+    let shown = "";
+    for (const event of events) {
+      if (event.type === "item-added" || event.type === "item-changed")
+        shown = String(event.content.text);
+      if (event.type === "text-appended") shown += event.text;
+    }
+    expect(shown).toBe("abcdefghi");
+  },
+);
+
+test("a shorter end keeps the rebuilt text and the suffix after it", () => {
+  const { send, turn, events } = run();
+  turn.rebuild([snapshot([{ type: "text", text: "abcdef" }], { created: 1 })]);
+  send("text.delta", { ...part, delta: "ghi" });
+  send("text.ended", { ...part, text: "abc" });
+  expect(events.at(-1)).toMatchObject({
+    type: "item-changed",
+    content: { text: "abcdefghi", streaming: false },
+  });
+});
+
+test("rejects a patch with an invalid line inside the hunk", () => {
+  const { start, send, lastTool, logs } = run();
+  start("edit", { path: "a" });
+  send("tool.success", {
+    ...call,
+    content,
+    metadata: {
+      files: [{ file: "a", status: "modified", patch: "@@ -1 +1 @@\n-old\ninvalid\n+new\n" }],
+    },
+  });
+  expect(lastTool()).toMatchObject({ changes: [{ hunks: [] }] });
+  expect(logs).toEqual(["Whaleshark could not read a diff from OpenCode."]);
+});
+
+test("a new delta matching the snapshot is kept when it arrived after paging", () => {
+  const { send, turn, events } = run();
+  turn.rebuild([snapshot([{ type: "text", text: "abc" }], { created: 1 })]);
+  send("text.delta", { ...part, delta: "abc" });
+  expect(events.at(-1)).toMatchObject({ type: "text-appended", text: "abc" });
+});
+
+test("the last running tool fits the item budget even with a large command", () => {
+  const { start, events, lastTool } = run();
+  start("shell", { command: "z".repeat(maxContentBytes + 1) });
+  expect(jsonBytes(events.at(-1))).toBeLessThan(maxItemBytes);
+  const tool = lastTool();
+  if (tool.kind !== "command") throw new Error("Expected a command");
+  expect(tool.command.length).toBeLessThanOrEqual(maxOtherStringLength);
+});
+
+test("a full set of open tools leaves no room for appended text without its own item", () => {
+  const { send, events, drops } = run();
+  for (let i = 0; i < 1000; i++)
+    send("tool.input.started", { ...call, id: String(i), name: "shell" });
+  send("text.delta", { ...part, delta: "excess" });
+  expect(events).toHaveLength(1000);
+  expect(drops).toEqual(["too many open OpenCode parts"]);
+});
+
+test("remembers at most the thousand finished keys a snapshot can repeat", () => {
+  const { send, events } = run();
+  const add = vi.spyOn(Set.prototype, "add");
+  let kept = 0;
+  try {
+    for (let ordinal = 0; ordinal <= 1000; ordinal++)
+      send("text.ended", { ...part, ordinal, text: "done" });
+    kept = add.mock.calls.filter(
+      ([key]) => typeof key === "string" && key.startsWith('["msg_1","text",'),
+    ).length;
+  } finally {
+    add.mockRestore();
+  }
+  expect(kept).toBe(1000);
+  expect(events).toHaveLength(1001);
+});
+
+test("a recovered message larger than the retained text budget stays whole through a shorter end", () => {
+  const { turn, send, events } = run();
+  const whole = "x".repeat(maxContentBytes + 1);
+  turn.rebuild([snapshot([{ type: "text", text: whole }], { created: 1 })]);
+  send("text.ended", { ...part, text: "shorter" });
+  send("execution.succeeded");
+  expect(events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
+  expect(events[0].type === "item-added" && events[0].content.text === whole).toBe(true);
 });

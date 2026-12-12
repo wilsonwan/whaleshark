@@ -72,7 +72,7 @@ test("checks each turn against its own result, including the file, diff and reme
     text: "ok",
   } as const;
   const tool = { ...envelope, kind: "tool", status: "done", duration: null } as const;
-  const command: TimelineItem = {
+  const command = {
     ...tool,
     tool: {
       kind: "command",
@@ -81,7 +81,7 @@ test("checks each turn against its own result, including the file, diff and reme
       outputTruncated: false,
       exitCode: 0,
     },
-  };
+  } satisfies TimelineItem;
   const edit: TimelineItem = {
     ...tool,
     tool: {
@@ -101,6 +101,7 @@ test("checks each turn against its own result, including the file, diff and reme
   const file = "one\nkumquat\nthree\n";
   expect(passed(0, [reply], file)).toBe(true);
   expect(passed(1, [command], file)).toBe(true);
+  expect(passed(1, [{ ...command, tool: { ...command.tool, exitCode: 3 } }], file)).toBe(false);
   expect(passed(2, [reply, { ...envelope, kind: "turn-end", outcome: "stopped" }], file)).toBe(
     true,
   );

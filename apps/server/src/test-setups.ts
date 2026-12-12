@@ -709,6 +709,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
   "opencode-never": onlyOpenCode("never"),
+  "opencode-foreground": onlyOpenCode("foreground"),
+  "opencode-starting": onlyOpenCode("starting"),
   "opencode-taken": onlyOpenCode("taken"),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
