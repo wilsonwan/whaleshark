@@ -5,7 +5,7 @@
   "type": "module",
   "main": "dist/main.cjs",
   "scripts": {
-    "build": "vp build && vp build --mode preload && vp build --mode askpass && vp build --mode page-smoke"
+    "build": "vp build && vp build --mode preload && vp build --mode askpass && vp build --mode page-smoke && node ../../scripts/build-askpass.ts"
   },
   "dependencies": {
     "@whaleshark/protocol": "workspace:*",

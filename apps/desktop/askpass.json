@@ -1,0 +1,6 @@
+{
+  "main": "dist/askpass.cjs",
+  "output": "dist/whaleshark-askpass.exe",
+  "disableExperimentalSEAWarning": true,
+  "execArgvExtension": "none"
+}

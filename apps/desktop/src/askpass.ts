@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { isAbsolute } from "node:path";
-import { questionExpired, questionTimeoutMs } from "./ssh/askpass-protocol.ts";
+import { isAskpassPipe, questionExpired, questionTimeoutMs } from "./ssh/askpass-protocol.ts";
 
 function fail(): never {
   process.exit(1);
@@ -15,7 +15,7 @@ function ask() {
   const prompt = process.argv[2];
   if (
     !path ||
-    !isAbsolute(path) ||
+    (process.platform === "win32" ? !isAskpassPipe(path) : !isAbsolute(path)) ||
     Buffer.byteLength(path) > 90 ||
     !token ||
     !/^[a-f0-9]{64}$/.test(token) ||
