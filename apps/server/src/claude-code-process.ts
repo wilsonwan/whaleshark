@@ -1,7 +1,14 @@
 import { EventEmitter } from "node:events";
 import { PassThrough, type Writable } from "node:stream";
-import type { SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentProcess, ProcessExit } from "./agent-process.ts";
+import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
+import type { TitleOptions } from "./adapter.ts";
+import type { ClaudeCodeProgram } from "./claude-code.ts";
+import {
+  LineSplitter,
+  spawnAgentProcess,
+  type AgentProcess,
+  type ProcessExit,
+} from "./agent-process.ts";
 
 export const maxLine = 8 * 1024 * 1024;
 
@@ -75,4 +82,47 @@ export class SdkProcess implements SpawnedProcess {
     this.#signalCode = exit.signal as NodeJS.Signals | null;
     this.#events.emit("exit", exit.code, exit.signal);
   }
+}
+
+export function isolatedClaudeProcess(
+  program: ClaudeCodeProgram,
+  { env, folder, processes }: Pick<TitleOptions, "env" | "folder" | "processes">,
+) {
+  let agent: AgentProcess | undefined;
+  return {
+    close: async () => {
+      await agent?.close();
+    },
+    spawn: (spawn: SpawnOptions) => {
+      let sdkProcess: SdkProcess | undefined;
+      const lines = new LineSplitter(
+        maxLine,
+        (line) => sdkProcess?.writeLine(line),
+        () => {},
+        (piece) => Buffer.byteLength(piece),
+      );
+      const started = spawnAgentProcess({
+        command: program.command,
+        args: [...program.args, ...spawn.args],
+        env,
+        folder,
+        sessionId: "an isolated query",
+        log: () => {},
+        rawLog: () => {},
+        processes,
+        onOutput: (text) => lines.push(text),
+        onExit: (exit) => {
+          lines.end();
+          sdkProcess?.end(exit);
+        },
+      });
+      sdkProcess = new SdkProcess(started);
+      const spawned = sdkProcess;
+      started.started.catch((error: unknown) =>
+        spawned.failToStart(error instanceof Error ? error : new Error(String(error))),
+      );
+      agent = started;
+      return spawned;
+    },
+  };
 }

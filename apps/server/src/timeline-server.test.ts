@@ -4,12 +4,12 @@ import {
   maxTimelineEventBytes,
   maxTimelineSubscriptions,
   type Cursor,
-  type SessionState,
   type TimelineChanged,
   type TimelineItem,
   type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { states } from "./test-session-server.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { maxTotalHeldBytes } from "./connections.ts";
 import { largeMessageText, scripts } from "./fake-scripts.ts";
@@ -85,19 +85,6 @@ async function startSessions(client: ProtocolClient, count = 1): Promise<string[
     );
   }
   return sessions;
-}
-
-/** The states a session went through in the directory, from the client's `from`-th event on. */
-function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
-  return client.events
-    .slice(from)
-    .flatMap((event) =>
-      event.name === "directory.changed"
-        ? event.data.entities.flatMap((entity) =>
-            entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
-          )
-        : [],
-    );
 }
 
 /** Waits until a session leaves `working`, after the client's `from`-th event. */

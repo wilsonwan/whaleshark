@@ -1,3 +1,4 @@
+import { testTitle, titleAnswers } from "./test-title.ts";
 import { once } from "node:events";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -35,6 +36,7 @@ import {
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
 const behaviours = [
+  ...titleAnswers.map((answer) => "title-" + answer),
   "no-cancel",
   "keeps-queued",
   "no-context",
@@ -118,6 +120,7 @@ appendFileSync(join(process.env.HOME ?? homedir(), startFoldersFile), `${process
 const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
 const namesConversation = resumed !== undefined || argumentValue("--session-id") !== undefined;
+const writingTitle = sdkArguments.includes("--safe-mode");
 const userOnly = started.settingSources.join(",") === "user";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
 const recordPath = join(recordFolder, conversation);
@@ -350,6 +353,27 @@ function userText(message: unknown): string {
     .join("");
 }
 
+async function answerTitle(prompt: string): Promise<void> {
+  const { message } = JSON.parse(prompt) as { message: string };
+  const answer = flags.find((flag) => flag.startsWith("title-"))?.slice(6) ?? "normal";
+  const title = await testTitle(answer, message, {
+    model: currentModel,
+    tools: argumentValue("--tools"),
+    maxTurns: argumentValue("--max-turns"),
+    safeMode: writingTitle,
+    settings: started.settingSources,
+    strict: sdkArguments.includes("--strict-mcp-config"),
+    mcp: argumentValue("--mcp-config") ?? null,
+    persist: !sdkArguments.includes("--no-session-persistence"),
+  });
+  await write({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: answer === "long" ? title : JSON.stringify({ title }),
+  });
+}
+
 const knownEfforts = ["low", "medium", "high", "ultra", "xhigh", "max"];
 
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
@@ -377,7 +401,11 @@ function interrupt(requestId: unknown, cancelQueued: boolean): void {
 function control(requestId: unknown, request: Record<string, unknown>): void {
   if (request.subtype === "initialize") {
     if (flags.includes("mute")) return;
-    if (!namesConversation && !(sdkArguments.includes("--no-session-persistence") && userOnly)) {
+    if (
+      !writingTitle &&
+      !namesConversation &&
+      !(sdkArguments.includes("--no-session-persistence") && userOnly)
+    ) {
       return fail(
         requestId,
         "The stand-in lists its models only with no session persistence and the user's settings",
@@ -476,6 +504,11 @@ input.on("line", (line) => {
   } else if (message.type === "control_response") {
     promptAnswered(message.response?.request_id, message.response ?? {});
   } else if (message.type === "user") {
+    if (writingTitle) {
+      lingering = true;
+      void answerTitle(userText(message.message));
+      return;
+    }
     const incoming: Incoming = {
       text: userText(message.message),
       content: (message.message as { content?: unknown } | undefined)?.content,

@@ -21,6 +21,7 @@ import {
   type Player,
   type Script,
 } from "./fake-scripts.ts";
+import { testTitle } from "./test-title.ts";
 import { FakeTools, toolScripts, type ToolScript } from "./fake-tool-scripts.ts";
 
 /*
@@ -165,6 +166,15 @@ async function play(
 }
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+if (sessionId === "--title") {
+  const [line] = await once(input, "line");
+  const text: unknown = JSON.parse(line);
+  if (typeof text !== "string") process.exit(1);
+  const title = await testTitle(process.argv[3], text, { model: process.argv[4] });
+  await new Promise<void>((resolve) => process.stdout.write(title, () => resolve()));
+  process.exit(0);
+}
+
 input.on("line", (line) => {
   let command: {
     type?: unknown;

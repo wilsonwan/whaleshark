@@ -38,6 +38,7 @@ import {
   runChecks,
   runModeChecks,
   runResumeCheck,
+  runTitleCheck,
   runTrustCheck,
   sdkVersionFrom,
   settingSourcesFromLog,
@@ -391,11 +392,11 @@ describe("the checks of each turn", () => {
   });
 });
 
-const session = (seq: number, state: SessionState): Entity => ({
+const session = (seq: number, state: SessionState, title = ""): Entity => ({
   kind: "session",
   id: "s1",
   seq,
-  data: { project: "p1", agent: "claude-code", title: "", state, created: 0, lastActivity: 0 },
+  data: { project: "p1", agent: "claude-code", title, state, created: 0, lastActivity: 0 },
 });
 
 describe("CheckView", () => {
@@ -1372,4 +1373,28 @@ test("the real usage check rejects cumulative counts or costs recorded on the re
   db.exec("UPDATE usage SET cost_micros=10, input=3 WHERE turn_seq=3");
   expect(checkUsage(db, "s", messages).passed).toBe(false);
   db.close();
+});
+
+test.each([
+  ["Request a one-word reply", true],
+  ["OK", false],
+  ["Reply", false],
+  ["A " + "🐋".repeat(98), true],
+  ["A " + "🐋".repeat(99), false],
+  ["Reply with the single word ok", false],
+])("the title check judges the agent's title %#", async (title, passed) => {
+  const fake = fakeServer(
+    [
+      () => {
+        fake.view.applyEntities([session(3, "working", "Reply with the single word ok")]);
+        setImmediate(() => fake.view.applyEntities([session(4, "done", title)]));
+      },
+    ],
+    undefined,
+    { anyTrust: true },
+  );
+  const checked = await runTitleCheck(fake.client, fake.view, "p1", { timing: fast });
+  expect(checked.passed).toBe(passed);
+  expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "ask" }]);
+  expect(fake.sent).toEqual(["Reply with the single word ok"]);
 });
