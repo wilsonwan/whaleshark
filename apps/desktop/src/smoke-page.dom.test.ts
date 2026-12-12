@@ -1,10 +1,12 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   addButtonIn,
   addProjectButton,
   connectedToMachine,
   dialogTitled,
+  checkDictation,
   dictationModels,
+  transcriptionShown,
   settingsPageButton,
   projectRowShown,
   connectionText,
@@ -301,15 +303,19 @@ test("the smoke check reads the models of the Dictation page, and none elsewhere
     '<span role="radio" aria-labelledby="m2"></span><span id="m2">Qwen3-ASR 1.7B</span></div>';
   const dialog = (title: string, inner: string) =>
     `<div role="dialog" aria-labelledby="d"><h2 id="d">${title}</h2>${inner}</div>`;
-  for (const [html, models] of [
+  const group =
+    '<section><h3>Transcription</h3><div role="radiogroup"><span role="radio"></span></div></section>';
+  for (const [html, models, transcription] of [
+    [dialog("Dictation", group + table), ["Cohere Transcribe 2 Nano", "Qwen3-ASR 1.7B"], true],
     [dialog("Dictation", table), ["Cohere Transcribe 2 Nano", "Qwen3-ASR 1.7B"]],
     [dialog("Dictation", ""), []],
-    [dialog("Projects", table), []],
+    [dialog("Projects", group + table), []],
   ] as const) {
     const root = page(html);
     document.body.append(root);
     try {
       expect(dictationModels(root)).toEqual(models);
+      expect(transcriptionShown(root)).toBe(transcription ?? false);
     } finally {
       root.remove();
     }
@@ -618,5 +624,29 @@ test("the smoke check needs both chips and both hashes in a later reply", () => 
   expect(seen(reply + message)).toBe(false);
   for (const part of ["abc", "def", "dot.png", "hello.txt", "attachments"]) {
     expect(seen((message + reply).replace(part, ""))).toBe(false);
+  }
+});
+
+test("the dictation smoke check waits for Transcription even when models are listed", async () => {
+  const root = page(
+    '<div role="dialog" aria-labelledby="title"><h2 id="title">Dictation</h2>' +
+      '<nav aria-label="Settings pages"><button>Dictation</button></nav>' +
+      '<div role="radiogroup" aria-label="Model"><span role="radio"></span></div></div>',
+  );
+  document.body.append(root);
+  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frame);
+  try {
+    const checking = checkDictation();
+    await Promise.resolve();
+    expect(frame).toHaveBeenCalledOnce();
+    root
+      .querySelector('[role="dialog"]')!
+      .insertAdjacentHTML("beforeend", "<section><h3>Transcription</h3></section>");
+    frame.mock.calls[0]![0](0);
+    await checking;
+  } finally {
+    root.remove();
+    vi.unstubAllGlobals();
   }
 });

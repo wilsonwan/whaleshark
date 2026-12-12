@@ -89,3 +89,32 @@ describe("the mock dictation source", () => {
     expect(source.state()).toMatchObject({ state: { gpu: { state: "available" } } });
   });
 });
+
+test("Custom needs both fields, consent for the current address and a key", async () => {
+  const source = createMockDictationSource({ ticker: clock().ticker });
+  const provider = "custom";
+  const address = "https://example.test/v1";
+  const begin = () => source.begin(() => {});
+  await source.configure({ provider });
+  expect(await begin()).toMatchObject({ failure: { code: "invalid_params" } });
+  await source.configure({ cloudModels: { custom: "model" }, customAddress: address });
+  expect((await source.consent({ provider, address: "old", given: true })).ok).toBe(false);
+  expect(await begin()).toMatchObject({ failure: { code: "cloud_consent_needed" } });
+  await source.consent({ provider, address, given: true });
+  expect(await begin()).toMatchObject({ failure: { code: "cloud_key_missing" } });
+  await source.setKey({ provider, key: "dummy-custom" });
+  expect(JSON.stringify(source.state()).includes("dummy-custom")).toBe(false);
+  expect(await begin()).toMatchObject({ value: { model: "cloud.custom", liveText: false } });
+  await source.configure({ customAddress: address + "/other" });
+  expect(await begin()).toMatchObject({ failure: { code: "cloud_consent_needed" } });
+  expect(source.state()).toMatchObject({
+    state: {
+      dictating: false,
+      cloud: {
+        providers: expect.arrayContaining([
+          expect.objectContaining({ id: provider, keySet: true, consented: false }),
+        ]),
+      },
+    },
+  });
+});
