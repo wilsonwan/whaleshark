@@ -2,14 +2,17 @@ import { createHash } from "node:crypto";
 import type { StopReason, ToolCallStatus } from "@agentclientprotocol/sdk";
 import {
   maxNoticeLength,
+  maxToolNameLength,
+  type ApprovalSubject,
   type FileChange,
   type ItemContent,
   type Tool,
 } from "@whaleshark/protocol";
 import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { readId } from "./acp-answers.ts";
 import { fileChange, ownString } from "./acp-diff.ts";
 import type { AcpHooks, AcpToolCall } from "./acp-hooks.ts";
-import { acpTexts } from "./acp-texts.ts";
+import { acpTexts, markedText } from "./acp-texts.ts";
 import {
   blockText,
   isObject,
@@ -50,6 +53,10 @@ const minUnitsPerCall = 16 * 1024;
 
 const maxIdLength = 256;
 
+export function toolId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= maxIdLength;
+}
+
 type Group = "agent" | "thinking";
 
 interface OpenText {
@@ -61,13 +68,20 @@ interface OpenText {
 
 interface StoredCall {
   call: AcpToolCall;
+  meta: Fields;
   shown?: Tool;
+  denied?: boolean;
+  obscured?: boolean;
   textCut: boolean;
   outputCut: boolean;
   changesOmitted: number;
   changesBytes: number;
   size: number;
 }
+
+type OpenCall = StoredCall & { version: number; timelineId?: string; trustOnly: boolean };
+
+const callKey = (id: string, childSession?: string) => JSON.stringify([childSession, id]);
 
 interface ParsedContent {
   text: string | null;
@@ -106,7 +120,8 @@ export class AcpMapping {
   #open: OpenText | null = null;
   #texts = 0;
   #notices = 0;
-  #tools = new Map<string, StoredCall>();
+  #tools = new Map<string, OpenCall>();
+  #revision = 0;
   #finished = new Set<string>();
   #past = new Set<string>();
   #kept = 0;
@@ -122,7 +137,6 @@ export class AcpMapping {
     this.#session = sessionId;
   }
 
-  /** Call it just before each `session/prompt` is sent. */
   beginTurn(): void {
     this.#logLate();
     this.#turn++;
@@ -130,10 +144,43 @@ export class AcpMapping {
     this.#running = true;
   }
 
+  permission(update: Fields, child: boolean, sessionId?: unknown) {
+    const fields = readToolCall(update);
+    if (!fields || !toolId(fields.id)) return;
+    const childSession = child ? readId(sessionId) : undefined;
+    if (child && !childSession) return;
+    const key = callKey(fields.id, childSession);
+    const existing = this.#tools.get(key);
+    if (this.#finished.has(key) || (!existing && this.#past.has(key))) return;
+    const stored = merge(existing, fields, this.#parseContent(fields, existing));
+    const { call } = stored;
+    if (call.status === "failed" || call.status === "completed") return;
+    const tool = this.#toolOf(stored);
+    return {
+      call,
+      meta: stored.meta,
+      subject: stored.obscured ? undefined : approvalSubject(call, tool),
+    };
+  }
+
+  notePermission(id: string, update: Fields, childSession?: string, trust = false) {
+    this.#toolCall(update, childSession, trust ? "trust" : "tool");
+    return this.#tools.get(callKey(id, childSession))?.version;
+  }
+
+  current(id: string, version: number | undefined, childSession?: string) {
+    return version !== undefined && this.#tools.get(callKey(id, childSession))?.version === version;
+  }
+
+  deny(id: string): void {
+    const stored = this.#tools.get(callKey(id));
+    if (stored) stored.denied = true;
+  }
+
   /** Maps the params of one `session/update`. Never throws. */
-  update(params: unknown): void {
+  update(params: unknown, child = false): void {
     try {
-      this.#update(params);
+      this.#update(params, child);
     } catch {
       this.#sink.drop("an update that could not be mapped");
     }
@@ -156,7 +203,10 @@ export class AcpMapping {
     if (!this.#running) return;
     this.#addWaiting();
     this.#running = false;
-    for (const id of [...this.#finished, ...this.#tools.keys()]) remember(this.#past, id);
+    for (const id of this.#finished) remember(this.#past, id);
+    for (const [id, stored] of this.#tools) {
+      if (!stored.trustOnly) remember(this.#past, id);
+    }
     this.#forgetTurn();
     this.#sink.report({ type: "turn-ended", ...end });
   }
@@ -184,11 +234,21 @@ export class AcpMapping {
     this.#capLogged = false;
   }
 
-  #update(params: unknown): void {
+  #update(params: unknown, child: boolean): void {
     if (!isObject(params)) return this.#sink.drop("a session update that is not an object");
     const { sessionId, update } = params;
     if (typeof sessionId !== "string") return this.#sink.drop("a session update without a session");
-    if (sessionId !== this.#session) return;
+    if (sessionId !== this.#session) {
+      if (
+        child &&
+        this.#running &&
+        readId(sessionId) &&
+        isObject(update) &&
+        (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
+      )
+        this.#toolCall(update, sessionId);
+      return;
+    }
     if (!this.#running) {
       this.#late++;
       return;
@@ -279,18 +339,19 @@ export class AcpMapping {
     });
   }
 
-  #toolCall(update: Fields): void {
+  #toolCall(update: Fields, childSession?: string, permission?: "trust" | "tool"): void {
     const fields = readToolCall(update);
     if (fields === undefined) {
       return this.#sink.drop("a tool call that does not match its schema");
     }
     const { id } = fields;
-    if (id.length === 0 || id.length > maxIdLength) {
+    if (!toolId(id)) {
       return this.#sink.drop("a tool call without a usable id");
     }
-    if (this.#finished.has(id)) return;
-    const existing = this.#tools.get(id);
-    const changesPast = update.sessionUpdate === "tool_call_update" && this.#past.has(id);
+    const key = callKey(id, childSession);
+    if (this.#finished.has(key)) return;
+    const existing = this.#tools.get(key);
+    const changesPast = update.sessionUpdate === "tool_call_update" && this.#past.has(key);
     if (existing === undefined && changesPast) {
       this.#late++;
       return;
@@ -306,22 +367,33 @@ export class AcpMapping {
     }
     const others = this.#kept - (existing?.size ?? 0);
     const room = this.#roomBeside(others);
-    const stored = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
-    this.#tools.set(ownString(id), stored);
-    if (existing === undefined) this.#finishText();
+    const merged = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
+    const same = existing && sameAction(existing, merged);
+    const trustOnly = permission === "trust" && (!existing || existing.trustOnly);
+    if (permission && same && existing.trustOnly === trustOnly) return;
+    const stored: OpenCall = {
+      ...merged,
+      version: same ? existing.version : ++this.#revision,
+      timelineId: childSession === undefined && !trustOnly ? ownString(id) : undefined,
+      trustOnly,
+    };
+    this.#tools.set(key, stored);
+    if (!existing && stored.timelineId) this.#finishText();
     const ended = stored.call.status === "completed" || stored.call.status === "failed";
-    const tool = this.#toolOf(stored);
-    const waiting =
-      stored.shown === undefined &&
-      !ended &&
-      tool.kind === "other" &&
-      detailedKinds.has(stored.call.kind);
-    if (!waiting) this.#showTool(id, stored, tool, room);
+    if (stored.timelineId) {
+      const tool = this.#toolOf(stored);
+      const waiting =
+        stored.shown === undefined &&
+        !ended &&
+        tool.kind === "other" &&
+        detailedKinds.has(stored.call.kind);
+      if (!waiting) this.#showTool(id, stored, tool, room);
+    }
     this.#kept = others + stored.size;
     if (ended) {
-      this.#tools.delete(id);
+      this.#tools.delete(key);
       this.#kept = others;
-      remember(this.#finished, ownString(id));
+      remember(this.#finished, key);
     }
   }
 
@@ -330,13 +402,14 @@ export class AcpMapping {
   }
 
   /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
-  #showTool(id: string, stored: StoredCall, mapped: Tool, room: number): void {
+  #showTool(id: string, stored: StoredCall, mapped: Tool, room: number, final = false): void {
     const { shown } = stored;
     let tool = mapped;
     if (shown !== undefined && shown.kind !== mapped.kind) {
       tool = shown.kind === "other" ? otherTool(stored) : shown;
     }
     const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
+    if (stored.denied && (content.status === "failed" || final)) content.status = "declined";
     stored.shown = content.tool;
     stored.size += jsonBytes(content);
     if (shown === undefined) this.#finishText();
@@ -349,9 +422,15 @@ export class AcpMapping {
 
   #addWaiting(): void {
     if (!this.#running) return;
-    for (const [id, stored] of this.#tools) {
-      if (stored.shown === undefined) {
-        this.#showTool(id, stored, this.#toolOf(stored), this.#roomBeside(this.#kept));
+    for (const stored of this.#tools.values()) {
+      if (stored.timelineId && (stored.shown === undefined || stored.denied)) {
+        this.#showTool(
+          stored.timelineId,
+          stored,
+          this.#toolOf(stored),
+          this.#roomBeside(this.#kept),
+          true,
+        );
       }
     }
   }
@@ -470,6 +549,7 @@ function cutCall(stored: StoredCall, units: number): StoredCall {
   const { input } = call;
   const cut: StoredCall = {
     ...stored,
+    obscured: true,
     call: {
       ...call,
       title: short(call.title),
@@ -497,7 +577,7 @@ function own(text: string): string {
   return ownString(cutString(text, maxOtherStringLength));
 }
 
-function parseInput(raw: unknown): AcpToolCall["input"] {
+function parseInput(raw: unknown) {
   const fields = isObject(raw) ? raw : {};
   const command = fields.command;
   const joined =
@@ -507,11 +587,16 @@ function parseInput(raw: unknown): AcpToolCall["input"] {
         ? command.join(" ")
         : null;
   const query = typeof fields.query === "string" ? fields.query : fields.pattern;
+  const source = raw === null ? null : JSON.stringify(raw);
+  const json = source === null ? null : own(source);
   return {
-    json: json(raw),
-    command: joined === null ? null : own(joined),
-    query: typeof query === "string" ? own(query) : null,
-    url: typeof fields.url === "string" ? own(fields.url) : null,
+    cut: json !== source,
+    input: {
+      json,
+      command: joined === null ? null : own(joined),
+      query: typeof query === "string" ? own(query) : null,
+      url: typeof fields.url === "string" ? own(fields.url) : null,
+    },
   };
 }
 
@@ -525,10 +610,19 @@ function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolea
   return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
 }
 
-function json(value: unknown): string | null {
-  if (value === null) return null;
-  const text = JSON.stringify(value);
-  return text === undefined ? null : own(text);
+function sameAction(before: StoredCall, after: StoredCall): boolean {
+  const a = before.call;
+  const b = after.call;
+  return (
+    !after.obscured &&
+    a.kind === b.kind &&
+    a.name === b.name &&
+    a.title === b.title &&
+    a.input.json === b.input.json &&
+    a.path === b.path &&
+    a.changes === b.changes &&
+    JSON.stringify(before.meta) === JSON.stringify(after.meta)
+  );
 }
 
 function merge(
@@ -537,24 +631,35 @@ function merge(
   content: ParsedContent | undefined,
 ): StoredCall {
   const before = existing?.call;
+  const input = fields.rawInput === undefined ? undefined : parseInput(fields.rawInput);
   const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput);
   const text = (value: string | undefined) => (value === undefined ? undefined : own(value));
   return {
+    meta: { ...existing?.meta, ...fields.meta },
     call: {
       title: text(fields.title) ?? before?.title ?? "",
       name: text(fields.name) ?? before?.name ?? null,
       kind: fields.kind ?? before?.kind ?? null,
       status: fields.status ?? before?.status ?? "pending",
-      input:
-        fields.rawInput === undefined
-          ? (before?.input ?? { json: null, command: null, query: null, url: null })
-          : parseInput(fields.rawInput),
+      input: input?.input ?? before?.input ?? { json: null, command: null, query: null, url: null },
       output: output?.output ?? before?.output ?? { json: null, exitCode: null },
       text: content ? content.text : (before?.text ?? null),
       changes: content?.changes ?? before?.changes ?? [],
       path: fields.path === undefined ? (before?.path ?? null) : fields.path && own(fields.path),
     },
     shown: existing?.shown,
+    denied: existing?.denied,
+    obscured:
+      existing?.obscured ||
+      input?.cut ||
+      (fields.title !== undefined && cutString(fields.title) !== fields.title) ||
+      (fields.path && cutString(fields.path) !== fields.path) ||
+      fields.content?.some(
+        (part) =>
+          isObject(part) &&
+          part.type === "diff" &&
+          (typeof part.path !== "string" || cutString(part.path) !== part.path),
+      ),
     textCut: content?.textCut ?? existing?.textCut ?? false,
     outputCut: output?.cut ?? existing?.outputCut ?? false,
     changesOmitted: content?.omitted ?? existing?.changesOmitted ?? 0,
@@ -571,6 +676,51 @@ function toolContent(tool: Tool, status: ToolCallStatus, budget: number) {
     duration: null,
   } as const;
   return fitContent(content, budget).content as Extract<ItemContent, { kind: "tool" }>;
+}
+
+function quotedArgument(value: string) {
+  return /^[a-zA-Z0-9_./:@%+=,-]+$/u.test(value)
+    ? value
+    : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function approvalSubject(call: AcpToolCall, tool: Tool): ApprovalSubject | undefined {
+  const raw: unknown = call.input.json === null ? null : JSON.parse(call.input.json);
+  const fields = isObject(raw) ? raw : {};
+  if (tool.kind === "command") {
+    if (!tool.command.trim()) return;
+    if (call.input.json && !call.input.command && tool.command === call.title) return;
+    let command = tool.command;
+    if (Array.isArray(fields.command)) {
+      if (!fields.command.every((part) => typeof part === "string")) return;
+      command = fields.command.map(quotedArgument).join(" ");
+    }
+    if (fields.args !== undefined) {
+      if (!Array.isArray(fields.args) || !fields.args.every((arg) => typeof arg === "string"))
+        return;
+      command = [command, ...fields.args.map(quotedArgument)].join(" ");
+    }
+    command = markedText(command);
+    if (cutString(command) !== command) return;
+    return { kind: "command", command };
+  }
+  if (tool.kind === "edit") {
+    if (tool.changesOmitted) return;
+    for (const path of [fields.path, call.path]) {
+      if (path != null && !tool.changes.some((change) => change.path === path)) return;
+    }
+    const changes = tool.changes.map((change) => ({ ...change, path: markedText(change.path) }));
+    if (changes.some(({ path }) => !path.trim() || cutString(path) !== path)) return;
+    return { kind: "edit", changes, changesOmitted: 0 };
+  }
+  const name = markedText(call.name || call.title || call.kind || "");
+  if (!name?.trim() || (!call.title.trim() && !call.name?.trim() && !call.path && !call.input.json))
+    return;
+  const original = call.input.json ?? (call.path ? JSON.stringify({ path: call.path }) : null);
+  const input = original === null ? null : markedText(original);
+  if (input && cutString(input) !== input) return;
+  if (!input && cutString(name, maxToolNameLength) !== name) return;
+  return { kind: "tool", name: cutString(name, maxToolNameLength), input };
 }
 
 function genericTool(stored: StoredCall): Tool {

@@ -440,12 +440,12 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     expect(server.stderr()).not.toContain("asked for a permission");
   });
 
-  test("ask with only allow_always and reject_once: reject_once is chosen, the tool fails, and a notice is added", async () => {
+  test("ask with only allow_always and reject_once: reject_once is chosen, the tool is declined, and a notice is added", async () => {
     const { server, client, session } = await openSession(hooks);
     expect(await turn(client, session, "ask allow_always,reject_once")).toBe("done");
     const items = await itemsOf(client, session);
     expect(kinds(items)).toEqual(["user", "tool:command", "notice", "agent"]);
-    expect(items[1]).toMatchObject({ status: "failed" });
+    expect(items[1]).toMatchObject({ status: "declined" });
     expect(items[2]).toMatchObject({ text: acpTexts.permissionNotGranted(name) });
     expect(agentText(items[3])).toBe(askText("reject_once"));
     expect(server.stderr()).toContain(
@@ -632,13 +632,23 @@ describe("the agent's mode", () => {
     const modes = async (id: string) =>
       (await client.client.call("agents.list", {})).agents.find((agent) => agent.id === id)
         ?.permissionModes;
-    expect(await modes(antigravity.id)).toEqual([]);
+    expect(await modes(antigravity.id)).toEqual([
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "auto", enforcedBy: "agent" },
+    ]);
     expect(await modes(acpTest.id)).toEqual([{ mode: "full-access", enforcedBy: "app" }]);
     expect(server.stderr()).toContain(
       `Stopped offering the mode full-access of the agent ${antigravity.id}`,
     );
     expect(
-      await refusal(client.client.call("sessions.start", { project, agent: antigravity.id })),
+      await refusal(
+        client.client.call("sessions.start", {
+          project,
+          agent: antigravity.id,
+          mode: "full-access",
+        }),
+      ),
     ).toMatchObject({ code: "mode_unavailable" });
   });
 
