@@ -2,6 +2,8 @@ import { Check, CircleAlert, LoaderCircle, Pin, Square } from "lucide-react";
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
+import { cut } from "../ui/cut";
+import { Revealed } from "../ui/Revealed";
 import { requestLabels } from "../requests/model";
 import type { Section, Session } from "./model";
 import { sinceText, untilText } from "./time";
@@ -16,6 +18,15 @@ const stateLabels = {
 
 export const newSessionTitle = "New session";
 
+/** How much of a title the DOM holds. Titles longer than a row can show are cut by its width. */
+export const titleBound = 200;
+const agentNameBound = 100;
+
+/** The isolate keeps a bidirectional control in a title from reordering the rest of its line. */
+export function TitleText({ title }: { title: string }) {
+  return <bdi>{cut(title || newSessionTitle, titleBound)}</bdi>;
+}
+
 /** The state as words, with the request kind for a session that needs the user. */
 export function stateText(session: Session): string {
   return session.state === "needs-you"
@@ -23,11 +34,11 @@ export function stateText(session: Session): string {
     : stateLabels[session.state];
 }
 
-/** The row's accessible name: title, project, state, and unread and pinned when they apply. */
 export function rowName(session: Session, project: string): string {
   return [
     session.title || newSessionTitle,
     project,
+    session.agentName,
     stateText(session),
     session.unread && "unread",
     session.pinnedAt !== null && "pinned",
@@ -112,8 +123,13 @@ function TitleLine({
 function DetailLine({ session, project }: { session: Session; project: string }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <span className="flex min-w-0 flex-1">
-        <Badge>{project}</Badge>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="flex min-w-0">
+          <Badge>{project}</Badge>
+        </span>
+        <span data-agent className="min-w-0 shrink-[1000] truncate text-meta text-subtle">
+          <Revealed text={cut(session.agentName, agentNameBound)} />
+        </span>
       </span>
       <StateDisplay session={session} />
     </span>
@@ -182,7 +198,7 @@ export function SessionRow({
             session.title ? "text-primary" : "text-muted",
           )}
         >
-          {session.title || newSessionTitle}
+          <TitleText title={session.title} />
         </span>
       </TitleLine>
       <DetailLine session={session} project={project} />

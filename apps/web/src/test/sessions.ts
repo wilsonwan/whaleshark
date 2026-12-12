@@ -33,6 +33,7 @@ export function session(
     id,
     project: "p1",
     agent: "sample-ready",
+    agentName: "Sample agent",
     mode: null,
     title: `Session ${id}`,
     state: "idle",

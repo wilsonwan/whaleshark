@@ -17,20 +17,23 @@ export interface SessionMatch {
   badge: "Snoozed" | "Archived" | null;
 }
 
-/** The sessions that match, snoozed and archived ones included, newest activity first. */
+/**
+  The sessions that match, snoozed and archived ones included, newest activity first, at most 10.
+*/
 export function matchingSessions(
   state: SourceState | undefined,
   query: string,
   now: number,
 ): SessionMatch[] {
   if (!state) return [];
-  return byLastActivity(state.sessions)
-    .map((session) => ({ session, project: projectName(state, session.project) }))
-    .filter(({ session, project }) => sessionMatches(session, project, query))
+  const matched = state.sessions.filter((session) =>
+    sessionMatches(session, projectName(state, session.project), query),
+  );
+  return byLastActivity(matched)
     .slice(0, paletteSessionLimit)
-    .map(({ session, project }) => ({
+    .map((session) => ({
       session,
-      project,
+      project: projectName(state, session.project),
       badge:
         session.archivedAt !== null
           ? "Archived"

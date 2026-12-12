@@ -1,6 +1,6 @@
 import type { PermissionMode } from "../permissions/modes";
 import type { QueueEntry } from "./data";
-import { contextLimit, sampleSettings, type ItemDraft, type SampleSet } from "./mock";
+import { contextLimit, sampleAgents, sampleSettings, type ItemDraft, type SampleSet } from "./mock";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import { sampleFolderTree } from "./sample-folders";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
@@ -234,7 +234,48 @@ const drafts: readonly Draft[] = [
     activity: 40 * day,
     archived: 35 * day,
   },
+  ...archivedDrafts(),
 ];
+
+function archivedDrafts(): Draft[] {
+  const titles = [
+    "Bump the Electron version",
+    "Measure cold start time",
+    "Sketch the onboarding flow",
+    "Retry flaky socket tests",
+    "Move the logs to a rotating file",
+    "Check the arm64 release build",
+    "Add a health endpoint",
+    "Paginate the audit log",
+    "Cache the OpenAPI schema",
+    "Translate the error messages",
+    "Drop the old config loader",
+    "Write the upgrade notes",
+    "Spike a plugin interface",
+    "Rename the session store",
+    "Trim the Docker image",
+    "Review the lockfile changes",
+    "Fix the dark mode contrast",
+    "Track down the memory leak",
+    "Shorten the CI matrix",
+    "Wire up the crash reporter",
+    "Tidy the README badges",
+    "Split the reconnect test",
+    "Audit the npm scripts",
+    "Port the build script to TypeScript",
+    "Prune stale feature flags",
+    "Document the socket protocol",
+  ];
+  const states: readonly SessionState[] = ["done", "stopped", "idle", "error"];
+  return titles.map((title, index) => ({
+    id: `s${String(27 + index).padStart(2, "0")}`,
+    project: index % 2 === 0 ? "api-gateway" : "whaleshark",
+    title,
+    state: states[index % states.length]!,
+    activity: (40 + index * 2) * day,
+    archived: (38 + index * 2) * day,
+  }));
+}
 
 interface Figures {
   model: string | null;
@@ -300,6 +341,7 @@ function build(
     id: draft.id,
     project: draft.project,
     agent,
+    agentName: sampleAgents.find((listed) => listed.id === agent)?.name ?? agent,
     mode,
     title: draft.title,
     unread: draft.unread ?? false,
@@ -330,7 +372,10 @@ function build(
   from when the source is made.
 */
 export function sampleSet(start: number): SampleSet {
-  const timelines = sampleTimelines(start);
+  const timelines = {
+    ...Object.fromEntries(drafts.map((draft) => [draft.id, []])),
+    ...sampleTimelines(start),
+  };
   return {
     projects: sampleProjects,
     sessions: drafts.map((draft, index) => build(draft, start, index, timelines[draft.id] ?? [])),

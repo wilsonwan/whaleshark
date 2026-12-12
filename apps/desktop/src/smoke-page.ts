@@ -7,7 +7,9 @@
   view with the model "Fake large" at the thinking level "High", and rejects unless the reply
   names both. It sends `steps`, steers it with "left" and rejects unless a "Steering:" row shows,
   the message and its "Steered: left" reply follow, and the row goes. It follows the session
-  through the default turn, an approval and the mode switch. It sends `slow`, queues `default`
+  through the default turn. It renames the session with F2, pins it, archives it and finds it in
+  the Archived drawer with the count 1, and unarchives it, from the row menu. It follows the
+  session through an approval and the mode switch. It sends `slow`, queues `default`
   with Alt+Enter, stops the reply, and rejects unless the "Follow-up:" row and the waiting line
   show and Send now runs `default`. It opens the context meter, presses Compact and rejects
   unless a "Compacted the conversation" line shows. It opens the Add project dialog from the
@@ -29,11 +31,15 @@ export const smokeProjectName = "smoke-project";
 
 export const smokeSessionName = "smoke-session";
 
+export const smokeAgentName = "Fake agent";
+
+export const smokeTitle = "smoke renamed";
+
 export const approvalCommand = "pnpm install";
 
 const sessionStates = ["Idle", "Working", "Done", "Stopped", "Error"] as const;
 const sessionRowLabel = new RegExp(
-  `^New session, ${smokeSessionName}, (${sessionStates.join("|")})$`,
+  `^(.+), ${smokeSessionName}, ${smokeAgentName}, (${sessionStates.join("|")})(, unread)?(, pinned)?$`,
 );
 
 /** The canvas colour the app must show in each system scheme. */
@@ -172,16 +178,56 @@ export function sessionRowCount(root: ParentNode): number {
   ).length;
 }
 
-export function smokeSessionRow(root: ParentNode): HTMLButtonElement | null {
+export function smokeSessionRow(
+  root: ParentNode,
+  list: "Sessions" | "Archived" = "Sessions",
+): HTMLButtonElement | null {
   const rows = root.querySelectorAll<HTMLButtonElement>(
-    'aside[aria-label="Sidebar"] ul[aria-label="Sessions"] button[aria-label]',
+    `aside[aria-label="Sidebar"] ul[aria-label="${list}"] button[aria-label]`,
   );
   return [...rows].find((row) => sessionRowLabel.test(row.getAttribute("aria-label")!)) ?? null;
 }
 
-export function smokeSessionState(root: ParentNode): string | null {
+function smokeLabelPart(root: ParentNode, part: number): string | null {
   const label = smokeSessionRow(root)?.getAttribute("aria-label");
-  return label ? (sessionRowLabel.exec(label)?.[1] ?? null) : null;
+  return label ? (sessionRowLabel.exec(label)?.[part] ?? null) : null;
+}
+
+export function smokeSessionState(root: ParentNode): string | null {
+  return smokeLabelPart(root, 2);
+}
+
+export function smokeSessionTitle(root: ParentNode): string | null {
+  return smokeLabelPart(root, 1);
+}
+
+export function smokeSessionPinned(root: ParentNode): boolean {
+  return smokeSessionRow(root)?.querySelector("[data-pinned]") != null;
+}
+
+export function drawerButton(root: ParentNode, drawer: "Snoozed" | "Archived") {
+  const buttons = root.querySelectorAll<HTMLButtonElement>('aside[aria-label="Sidebar"] button');
+  return [...buttons].find((button) => button.firstElementChild?.textContent === drawer) ?? null;
+}
+
+export function drawerCount(root: ParentNode, drawer: "Snoozed" | "Archived"): string | null {
+  const count = drawerButton(root, drawer)?.children[1];
+  return count?.tagName === "SPAN" ? count.textContent : null;
+}
+
+export function menuItem(root: ParentNode, text: string): HTMLElement | null {
+  const items = root.querySelectorAll<HTMLElement>('[role="menuitem"]');
+  return [...items].find((item) => item.textContent === text) ?? null;
+}
+
+export function failureNotice(root: ParentNode): string | null {
+  return root.querySelector('aside[aria-label="Sidebar"] [data-notice]')?.textContent ?? null;
+}
+
+export function titleField(root: ParentNode): HTMLInputElement | null {
+  return root.querySelector<HTMLInputElement>(
+    'aside[aria-label="Sidebar"] input[aria-label="Session title"]',
+  );
 }
 
 export function onlySmokeSessionShown(root: ParentNode): boolean {
@@ -407,7 +453,7 @@ function typeInto(field: HTMLInputElement | HTMLTextAreaElement, text: string) {
 }
 
 /** Presses Enter in a field, with Alt held when `alt` is true. */
-function pressEnter(field: HTMLTextAreaElement, alt: boolean) {
+function pressEnter(field: HTMLInputElement | HTMLTextAreaElement, alt: boolean) {
   field.focus();
   field.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Enter", altKey: alt, bubbles: true, cancelable: true }),
@@ -536,9 +582,16 @@ async function checkModelStart() {
 /** Steers `steps` with "left", and checks the row, the message, the reply and the row going. */
 function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: number) {
   return new Promise<void>((resolve, reject) => {
-    const observer = new MutationObserver(() => {
-      if (condition()) finish();
-    });
+    const check = () => {
+      try {
+        if (condition()) finish();
+      } catch (error) {
+        observer.disconnect();
+        clearTimeout(timer);
+        reject(error);
+      }
+    };
+    const observer = new MutationObserver(check);
     const timer = setTimeout(() => {
       observer.disconnect();
       reject(new Error(`Timed out: ${what}`));
@@ -548,8 +601,13 @@ function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: numb
       clearTimeout(timer);
       resolve();
     };
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    if (condition()) finish();
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+    check();
   });
 }
 
@@ -630,6 +688,114 @@ async function checkCompaction() {
   await untilDone("the compaction to end");
 }
 
+function pressKey(element: HTMLElement, key: string, shiftKey = false) {
+  element.focus();
+  element.dispatchEvent(
+    new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }),
+  );
+}
+
+function focusEnters(selector: string, what: string) {
+  return new Promise<void>((resolve, reject) => {
+    const entered = () => document.activeElement?.closest(selector) != null;
+    const onFocus = () => {
+      if (!entered()) return;
+      document.removeEventListener("focusin", onFocus);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      document.removeEventListener("focusin", onFocus);
+      reject(new Error(`Timed out: ${what}`));
+    }, 10_000);
+    document.addEventListener("focusin", onFocus);
+  });
+}
+
+async function chooseFromRowMenu(row: HTMLElement, text: string) {
+  const listed = seenOnAnyChange(
+    () => menuItem(document, text) !== null,
+    `the row menu to offer ${text}`,
+    10_000,
+  );
+  const focused = focusEnters('[role="menu"]', "focus in the row menu");
+  pressKey(row, "F10", true);
+  await listed;
+  await focused;
+  const items = document.querySelectorAll('[role="menuitem"]').length;
+  for (
+    let step = 0;
+    step <= items && !menuItem(document, text)!.hasAttribute("data-highlighted");
+    step++
+  ) {
+    const highlighted = seenOnAnyChange(
+      () => document.querySelector('[role="menuitem"][data-highlighted]') !== null,
+      "a highlighted menu item",
+      10_000,
+    );
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    await highlighted;
+  }
+  if (!menuItem(document, text)!.hasAttribute("data-highlighted")) {
+    throw new Error(`The row menu's ${text} could not be highlighted`);
+  }
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+  );
+}
+
+function rowActionSeen(condition: () => boolean, what: string) {
+  return seenOnAnyChange(
+    () => {
+      const failure = failureNotice(document);
+      if (failure !== null) throw new Error(`Waiting for ${what}, the sidebar said: ${failure}`);
+      return condition();
+    },
+    what,
+    10_000,
+  );
+}
+
+async function checkSessionList() {
+  const editing = seenOnAnyChange(() => titleField(document) !== null, "the title field", 10_000);
+  pressKey(smokeSessionRow(document)!, "F2");
+  await editing;
+  const renamed = rowActionSeen(
+    () => smokeSessionTitle(document) === smokeTitle,
+    `the row's title to become ${smokeTitle}`,
+  );
+  typeInto(titleField(document)!, smokeTitle);
+  pressEnter(titleField(document)!, false);
+  await renamed;
+
+  const pinned = rowActionSeen(() => smokeSessionPinned(document), "the pin icon");
+  await chooseFromRowMenu(smokeSessionRow(document)!, "Pin");
+  await pinned;
+
+  const archived = rowActionSeen(
+    () => smokeSessionRow(document) === null && drawerCount(document, "Archived") === "1",
+    "the session to leave Sessions and the Archived drawer to count 1",
+  );
+  await chooseFromRowMenu(smokeSessionRow(document)!, "Archive");
+  await archived;
+  const inDrawer = seenOnAnyChange(
+    () => smokeSessionRow(document, "Archived") !== null,
+    "the session in the Archived drawer",
+    10_000,
+  );
+  drawerButton(document, "Archived")!.click();
+  await inDrawer;
+
+  const back = rowActionSeen(
+    () => smokeSessionRow(document) !== null,
+    "the session back in Sessions",
+  );
+  await chooseFromRowMenu(smokeSessionRow(document, "Archived")!, "Unarchive");
+  await back;
+}
+
 export async function checkSession() {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
@@ -651,6 +817,7 @@ export async function checkSession() {
     () => `the conversation to show ${defaultTurnMissing(document) ?? "the session done"}`,
     turnTimeoutMs,
   );
+  await checkSessionList();
   await sendFromComposer("approval");
   await answerInPanel("Run a command", "Allow once");
   await until(

@@ -6,7 +6,7 @@ import { useListAgentsWhenShown } from "../new-session/agents";
 import { remember } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
-import { useSource } from "../sessions/data";
+import { useSource, type SessionSource } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 
@@ -32,6 +32,26 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
+function useMarkSeen(source: SessionSource, session: Session) {
+  const { id, unread } = session;
+  const unreadNow = useRef(unread);
+  unreadNow.current = unread;
+  useEffect(() => {
+    const see = () => {
+      if (unreadNow.current && document.hasFocus()) void source.markSeen(id);
+    };
+    window.addEventListener("focus", see);
+    const stop = source.subscribeTimeline(id, { item: see, reload: see });
+    return () => {
+      window.removeEventListener("focus", see);
+      stop();
+    };
+  }, [source, id]);
+  useEffect(() => {
+    if (unread && document.hasFocus()) void source.markSeen(id);
+  }, [source, id, unread]);
+}
+
 /**
   The open session: its timeline, the approvals panel while it needs the user, and the
   composer, in one column.
@@ -39,7 +59,9 @@ function useRequestArrivals(session: Session) {
 export function SessionView({ session }: { session: Session }) {
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
-  useListAgentsWhenShown(useSource(), session.id);
+  const source = useSource();
+  useListAgentsWhenShown(source, session.id);
+  useMarkSeen(source, session);
   useEffect(() => remember({ project: session.project }), [session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
