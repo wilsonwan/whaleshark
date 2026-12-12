@@ -69,14 +69,19 @@ class FakeMachine(
     var agents: JsonObject = defaultAgents(),
 ) : MachineLink {
     companion object {
-        fun project() = buildJsonObject {
-            put("id", "p")
+        fun project(
+            id: String = "p",
+            name: String = "Demo",
+            path: String = "/demo",
+            trust: String? = "ask",
+        ) = buildJsonObject {
+            put("id", id)
             put("seq", 1)
             put("kind", "project")
             putJsonObject("data") {
-                put("name", "Demo")
-                put("path", "/demo")
-                put("trust", "ask")
+                put("name", name)
+                put("path", path)
+                if (trust != null) put("trust", trust)
             }
         }
 
@@ -149,6 +154,11 @@ class FakeMachine(
     val calls = mutableListOf<Request>()
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
+    val folders = mutableMapOf<String?, JsonObject>()
+    var publishProjects = true
+    var cancelledListings = 0
+        private set
+
     private val pendingFiles = mutableMapOf<String, JsonObject>()
 
     suspend fun setQueue(id: String, rows: List<JsonObject>) {
@@ -253,7 +263,12 @@ class FakeMachine(
     }
 
     override suspend fun call(method: String, params: JsonObject) =
-        (peer ?: throw NotConnectedException()).call(method, params)
+        try {
+            (peer ?: throw NotConnectedException()).call(method, params)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (method == "folders.list") cancelledListings++
+            throw e
+        }
 
     suspend fun emit(event: Event) {
         val client = peer ?: return
@@ -374,6 +389,48 @@ class FakeMachine(
                         put("entities", JsonArray(entries.values.toList()))
                     }
                 )
+            "folders.list" ->
+                return folders[params["path"]?.jsonPrimitive?.content]?.let { ok(it) }
+                    ?: refused("not_found")
+            "projects.add",
+            "projects.rename",
+            "projects.setTrust" -> {
+                val entity =
+                    if (call.method == "projects.add") {
+                        val path = params.string("path")
+                        project(
+                            "added-${directorySeq+1}",
+                            path.substringAfterLast('/').ifEmpty { "/" },
+                            path,
+                        )
+                    } else {
+                        val trust = call.method == "projects.setTrust"
+                        val key =
+                            EntityKey("project", params.string(if (trust) "project" else "id"))
+                        val old = entries[key] ?: return refused("not_found")
+                        val field = if (trust) "trust" else "name"
+                        old.updated {
+                            put(
+                                "data",
+                                old.getValue("data").jsonObject.updated {
+                                    put(field, params.string(field))
+                                },
+                            )
+                        }
+                    }
+                if (publishProjects) change(entity)
+                if (call.method == "projects.setTrust") return ok()
+                return ok(
+                    buildJsonObject {
+                        put(
+                            "project",
+                            entity.getValue("data").jsonObject.updated {
+                                put("id", entity.string("id"))
+                            },
+                        )
+                    }
+                )
+            }
             "agents.list" -> return ok(agents)
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")

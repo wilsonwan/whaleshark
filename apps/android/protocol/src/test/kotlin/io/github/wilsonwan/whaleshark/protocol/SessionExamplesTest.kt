@@ -165,6 +165,15 @@ class SessionExamplesTest {
         fun session() = p.str("session")
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
+            "folders.list" ->
+                listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
+            "projects.add" -> addProject(p.str("path"))
+            "projects.rename" -> renameProject(p.str("id"), p.str("name"))
+            "projects.setTrust" ->
+                setProjectTrust(
+                    p.str("project"),
+                    ProjectTrust.entries.single { it.wire == p.str("trust") },
+                )
             "agents.list" -> listAgents()
             "pages.list" -> listPages(session())
             "pages.read" -> readPage(session(), p.str("page"))
@@ -239,8 +248,12 @@ class SessionExamplesTest {
     fun allMethodExamples() {
         val expected =
             setOf(
+                "folders.list",
+                "projects.add",
+                "projects.rename",
                 "agents.list",
                 "agents.models",
+                "projects.setTrust",
                 "sessions.setModel",
                 "sessions.compact",
                 "pages.list",
@@ -279,6 +292,12 @@ class SessionExamplesTest {
                         assertEquals(raw.num("seq"), result.seq)
                         assertEquals(raw.flag("reset"), result.reset)
                         assertEquals(raw.flag("older"), result.older)
+                    }
+                    is FolderListing -> compareFields(raw, result)
+                    is Project -> {
+                        val project = raw.obj("project")
+                        assertEquals(project.str("id"), result.id)
+                        compareFields(project, result.data)
                     }
                     is StartedSession -> compareFields(raw["session"], result)
                     is PageRead -> compareFields(raw, result)
@@ -341,6 +360,9 @@ class SessionExamplesTest {
                 "timeline.fetch",
                 "timeline.subscribe",
                 "sessions.start",
+                "folders.list",
+                "projects.add",
+                "projects.rename",
                 "agents.list",
                 "agents.models",
                 "pages.list",

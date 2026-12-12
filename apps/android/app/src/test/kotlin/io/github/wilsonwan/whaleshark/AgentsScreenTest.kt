@@ -1,0 +1,108 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentsScreenTest : ShellFixture() {
+    private val states =
+        listOf("ready", "missing", "outdated", "signed-out", "unknown", "future", "ready")
+
+    private fun agents(count: Int) = buildJsonObject {
+        putJsonArray("agents") {
+            repeat(count) { index ->
+                addJsonObject {
+                    put("id", "a$index")
+                    put(
+                        "name",
+                        when (index) {
+                            0 -> " \u200B"
+                            1 -> "Test\nname"
+                            else -> "Agent $index"
+                        },
+                    )
+                    put("state", states[index % states.size])
+                    put("version", if (index == 1) "v\t1" else null)
+                    put("message", if (index == 2) "Please\u0000update" else null)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun statesFollowTheWireAndTheListScrollsToTheLastAgent() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        fake.agents = agents(64)
+        val gate = fake.hold("agents.list")
+        tap("menu-office")
+        tap("menu-Agents")
+        awaitTag("agents-loading")
+        testScheduler.runCurrent()
+        tag("agent-fake").assertDoesNotExist()
+        val owner = shell.machines.value!!.single().sessions!!
+        owner.newSession.open(null)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("agents.list").size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        val labels = listOf("Ready", "Not installed", "Needs an update", "Signed out", "Unknown")
+        for ((index, state) in AgentState.entries.withIndex()) {
+            assertEquals(labels[index], state.status().words)
+            assertEquals(
+                if (index == 0) ColorTokens.statusDone else ColorTokens.statusError,
+                state.status().color,
+            )
+        }
+        tag("agent-a0").assertContentDescriptionEquals("a0, Ready")
+        tag("agent-a1").assertContentDescriptionEquals("Test name, Not installed, v 1")
+        for (index in 2..4) tag("agent-a$index")
+            .assertContentDescriptionEquals("Agent $index, ${labels[index]}")
+        tag("agent-a5").assertContentDescriptionEquals("Agent 5, Unknown")
+        tag("agent-a6").assertContentDescriptionEquals("Agent 6, Ready")
+        compose.onNodeWithText("Please update").assertExists()
+        assertControls()
+        tag("agent-list").performScrollToIndex(63)
+        tag("agent-a63").assertIsDisplayed()
+    }
+
+    @Test
+    fun refreshRetryAndReconnectNeverPresentAnOldSuccess() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        tap("menu-office")
+        tap("menu-Agents")
+        awaitTag("agents")
+        testScheduler.runCurrent()
+        tag("agent-fake").assertExists()
+        fake.failNext("agents.list", "later", "Bad\ncheck")
+        tap("agents-refresh")
+        tag("agent-fake").assertDoesNotExist()
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Bad check").assertExists()
+        fake.agents = agents(0)
+        tap("agents-retry")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("No agents on office.").assertExists()
+        fake.agents = agents(2)
+        val gate = fake.hold("agents.list")
+        tap("agents-refresh")
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Connect to office to see its agents.").assertExists()
+        fake.agents = agents(1)
+        fake.connect()
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        tag("agent-a0").assertExists()
+        tag("agent-a1").assertDoesNotExist()
+        tap("back")
+        tag("machine").assertExists()
+    }
+}

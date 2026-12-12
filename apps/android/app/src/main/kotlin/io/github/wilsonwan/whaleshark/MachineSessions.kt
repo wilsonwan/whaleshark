@@ -40,6 +40,7 @@ internal class MachineSessions(
         get() = link.state.value as? Connected
 
     val agents = AgentList(this, clock)
+    val projects = MachineProjects(this)
     val models = ModelLists(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
@@ -83,6 +84,7 @@ internal class MachineSessions(
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
                 agents.observe(id, snapshot, state as? Connected)
+                projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 fun session(key: String) =
                     snapshot.entities[EntityKey("session", key)]?.data as? EntityData.Session
