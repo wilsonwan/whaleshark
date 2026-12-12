@@ -177,7 +177,7 @@ function AgentList({ setups, compact, name }: { setups: Setups; compact: boolean
       )}
       {selection && (
         <SetupDialog
-          key={selection.action}
+          key={selection.run?.summary.id ?? selection.action}
           setups={setups}
           selection={selection}
           machine={name}

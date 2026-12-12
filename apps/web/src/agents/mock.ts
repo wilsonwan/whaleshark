@@ -53,7 +53,12 @@ export function mockSetup(agents: Agent[]): SetupSource {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    setupRuns: async () => ok([...active.values(), ...ended]),
+    setupRuns: async (receive) => {
+      const cutoff = Date.now() - 10 * 60_000;
+      const runs = [...active.values(), ...ended.filter((run) => run.ended! > cutoff)];
+      receive?.(runs);
+      return ok(runs);
+    },
     setupStart: async ({ agent, action }) => {
       const id = crypto.randomUUID();
       const run: SetupRun = {

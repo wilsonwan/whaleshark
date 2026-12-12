@@ -6,7 +6,9 @@ import { SourceProvider, noCapabilities, type Agent } from "../sessions/data";
 import { createMockSource, sampleAgents } from "../sessions/mock";
 import { failed } from "../sessions/project-actions";
 import { renderApp } from "../test/app";
-import { project } from "../test/sessions";
+import { project, session } from "../test/sessions";
+import { listAgents } from "../new-session/agents";
+import { getHistory } from "../history/history";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { AgentsPage } from "./Agents";
 import { sampleSetup } from "./mock";
@@ -539,4 +541,207 @@ test("an install elsewhere disables another install, and a racing start never re
   await act(async () => fake.replyTo("agents.list", result({ agents: [target] })));
   expect(button("Start").disabled).toBe(false);
   expect(fake.waiting()).toEqual([]);
+});
+
+const providerAgent = {
+  ...target,
+  setup: {
+    install: null,
+    signIn: { command: "login <provider>", provider: true, docs: "https://example.org/docs" },
+  },
+};
+test.each(["command", "docs", "provider", "signIn", "connection"])(
+  "approval is discarded after a change to %s",
+  async (change) => {
+    const install = change === "command" || change === "docs";
+    const agent = install ? missing : providerAgent;
+    const { fake, source, user } = await pageWith(agent);
+    await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+    const label = install ? "Install" : "Sign in";
+    await user.click(button(label));
+    if (!install) await user.type(screen.getByLabelText("Provider"), "before");
+    const old = button("Start");
+    expect(old.disabled).toBe(false);
+    const next = install
+      ? {
+          ...agent,
+          setup: {
+            ...sampleSetup,
+            install: {
+              ...sampleSetup.install,
+              [change]: change === "docs" ? "https://example.org/new" : "other",
+            },
+          },
+        }
+      : {
+          ...agent,
+          setup: {
+            install: null,
+            signIn: {
+              ...providerAgent.setup.signIn,
+              provider: change !== "provider",
+              command: change === "signIn" ? "second <provider>" : "login <provider>",
+            },
+          },
+        };
+    if (change === "connection") {
+      act(() => fake.setState(connectedState(2)));
+      await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] }, 2)));
+    } else act(() => listAgents(source));
+    await act(async () =>
+      fake.replyTo("agents.list", result({ agents: [next] }, change === "connection" ? 2 : 1)),
+    );
+    fireEvent.click(old);
+    expect(fake.waiting()).not.toContain("agents.setupStart");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(button(label));
+    if (change === "connection" || change === "signIn") {
+      expect(screen.getByLabelText<HTMLInputElement>("Provider").value).toBe("");
+      expect(button("Start").disabled).toBe(true);
+    }
+  },
+);
+
+test("commands and output mark hidden characters without changing the copied text", async () => {
+  const command = "demo \u202Ehidden\u200B";
+  const { user, run, fake, output } = await pageWith({
+    ...missing,
+    setup: { install: { ...sampleSetup.install, command }, signIn: null },
+  });
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await user.click(button("Install"));
+  const marks = () =>
+    Array.from(document.querySelectorAll("[data-hidden-character]"), (el) =>
+      el.getAttribute("data-hidden-character"),
+    );
+  expect(document.querySelector("pre")?.textContent).toBe(command);
+  expect(marks()).toEqual(["U+202E", "U+200B"]);
+  await user.click(button("Start"));
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  const text = command + "\nline\u001b\t\u0085";
+  output(text);
+  expect(document.querySelector("pre")?.textContent).toBe(text);
+  expect(marks()).toEqual(["U+202E", "U+200B", "U+001B", "U+0009", "U+0085"]);
+});
+
+test("output is plain text and a link never opens itself", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const activate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    const { fake, run, output } = await begin(target);
+    await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+    const markup = "<strong>plain</strong><a href='https://example.org'>text</a>";
+    output(markup);
+    const area = screen.getByRole("region", { name: "Setup output" });
+    expect(area.textContent).toBe(markup);
+    expect(area.querySelector("a,strong")).toBeNull();
+    output("", "https://example.org/auth");
+    expect(screen.getByRole("link", { name: "Open the sign-in page" })).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+  } finally {
+    open.mockRestore();
+    activate.mockRestore();
+  }
+});
+
+test.each(["keyboard back", "keyboard forward", "mouse back", "mouse forward"])(
+  "%s asks before leaving a sign-in",
+  async (how) => {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [session("a", { title: "Alpha" })] },
+      { agents: [target] },
+    );
+    const stop = vi.spyOn(source, "setupStop");
+    const { user } = renderApp({ source });
+    await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
+    const back = how.endsWith("back");
+    if (back) await user.keyboard("{Control>}n{/Control}");
+    else await user.click(button("Go back"));
+    await user.click(await screen.findByRole("button", { name: "Sign in to Future" }));
+    await user.click(button("Start"));
+    await screen.findByLabelText("Type into Future");
+    const before = getHistory();
+    if (how.startsWith("keyboard"))
+      await user.keyboard(back ? "{Alt>}{ArrowLeft}{/Alt}" : "{Alt>}{ArrowRight}{/Alt}");
+    else fireEvent.mouseUp(document.body, { button: back ? 3 : 4 });
+    expect(getHistory()).toBe(before);
+    expect(screen.getByRole("dialog", { name: "Stop signing in?" })).toBeTruthy();
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(button("Keep signing in"));
+    expect(button("Stop").disabled).toBe(false);
+  },
+);
+
+test.each(["invalid_params", "timeout"])(
+  "closing during Stop keeps control and shows the %s error",
+  async (reason) => {
+    const { user, run, fake } = await begin(target);
+    await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+    await user.click(button("Stop"));
+    await user.keyboard("{Escape}");
+    await act(async () =>
+      fake.replyTo(
+        "agents.setupStop",
+        reason === "timeout"
+          ? { outcome: "failure", reason }
+          : { outcome: "error", code: reason, message: "Rejected" },
+      ),
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      reason === "timeout" ? "did not answer in time" : "Rejected",
+    );
+    expect(button("Stop").disabled).toBe(false);
+    expect(screen.getByLabelText("Type into Future")).toBeTruthy();
+  },
+);
+
+test("a disconnect before Start replies still shows the matching stopped sign-in", async () => {
+  const { fake, run, output } = await begin(target);
+  act(() =>
+    fake.emit({ kind: "event", name: "agents.setupChanged", connection: 1, data: { run } }),
+  );
+  output("private", "https://example.org/private");
+  act(() => fake.setState({ ...onLocal, state: "connecting" }));
+  act(() => fake.setState(connectedState(2)));
+  await act(async () => {
+    fake.replyTo(
+      "agents.setupRuns",
+      result({ runs: [{ ...run, state: "stopped", ended: 8, check: "signed-out" }] }, 2),
+    );
+    fake.replyTo("agents.setupStart", result({ run }));
+  });
+  expect(screen.getByText(/connection was lost/)).toBeTruthy();
+  expect(screen.getByText("Command: Stopped")).toBeTruthy();
+  expect(screen.queryByText("private")).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+});
+
+test("replacing the connection cancels approval even for the same install command", async () => {
+  const { fake, user } = await pageWith(missing);
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await user.click(button("Install"));
+  const start = button("Start");
+  act(() => fake.setState(connectedState(2)));
+  await act(async () => {
+    fake.replyTo("agents.setupRuns", result({ runs: [] }, 2));
+    fake.replyTo("agents.list", result({ agents: [missing] }, 2));
+  });
+  fireEvent.click(start);
+  expect(fake.waiting()).not.toContain("agents.setupStart");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("New session follows offers even when familiar names have different actions", async () => {
+  const source = sample([
+    { ...target, name: "Antigravity", id: "antigravity" },
+    { ...target, name: "Claude Code", id: "claudecode", setup: undefined },
+    { ...missing, name: "Codex", id: "codex", setup: { ...sampleSetup, install: null } },
+  ]);
+  renderApp({ source });
+  expect(await screen.findByRole("button", { name: "Sign in to Antigravity" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in to Claude Code" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Install Codex" })).toBeNull();
 });

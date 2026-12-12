@@ -902,9 +902,20 @@ export function createServerSource(server: DesktopServer): ServerSource {
   async function setupCall<
     M extends "agents.setupStart" | "agents.setupInput" | "agents.setupStop" | "agents.setupRuns",
     T,
-  >(method: M, params: Params<M>, read: (result: Result<M>) => T): Promise<Outcome<T>> {
+  >(
+    method: M,
+    params: Params<M>,
+    read: (result: Result<M>) => T,
+    receive?: (value: T) => void,
+  ): Promise<Outcome<T>> {
     const on = connection;
-    const reply = await ask(method, params);
+    const reply = await onMachine<M>(() =>
+      server.request(method, params).then((outcome) => {
+        if (outcome.outcome === "result" && on === connection && outcome.connection === on)
+          receive?.(read(outcome.result));
+        return outcome;
+      }),
+    );
     if (on !== connection || (reply.outcome === "result" && reply.connection !== on))
       return failed(appFailures.connection_lost);
     if (reply.outcome === "error") return failed(reply.message, reply.code);
@@ -1219,7 +1230,7 @@ export function createServerSource(server: DesktopServer): ServerSource {
     setupStart: (params) => setupCall("agents.setupStart", params, ({ run }) => run),
     setupInput: (params) => setupCall("agents.setupInput", params, done),
     setupStop: (params) => setupCall("agents.setupStop", params, done),
-    setupRuns: () => setupCall("agents.setupRuns", {}, ({ runs }) => runs),
+    setupRuns: (receive) => setupCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
     subscribeSetup(listener) {
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);

@@ -1,12 +1,6 @@
-import {
-  errorCode,
-  setupEvents,
-  type Params,
-  type SetupRun,
-  type Result,
-} from "@whaleshark/protocol";
+import { errorCode, setupEvents, type Params, type SetupRun } from "@whaleshark/protocol";
 import { listAgents } from "../new-session/agents";
-import type { SessionSource, SetupEvent } from "../sessions/data";
+import type { SessionSource, SetupEvent, SetupSnapshot } from "../sessions/data";
 import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
 import { append, blocked, type Action, type Output } from "./setup";
 
@@ -22,12 +16,17 @@ export interface Run {
   error?: string;
 }
 
-type Read = {
-  install?: Run;
-  before?: string;
-  changed: Set<string>;
-  output: Map<string, Output>;
-};
+interface Read {
+  active: Run[];
+  ended: Set<string>;
+}
+
+interface PendingStart {
+  agent: string;
+  action: Action;
+  login?: Run;
+  lost: () => void;
+}
 
 function forgetOwner(run: Run) {
   run.owned = false;
@@ -46,7 +45,7 @@ export class Setups {
   #listeners = new Set<() => void>();
   #version = 0;
   #runs = new Map<string, Run>();
-  #starting?: { agent: string };
+  #starting?: PendingStart;
   #early = new Map<string, Output>();
   status: "loading" | "ready" | "offline" | "unsupported" | "failed" = "offline";
   error?: string;
@@ -75,10 +74,16 @@ export class Setups {
     if (next === this.#connection) return;
     this.#connection = next;
     this.#read = undefined;
+    const pending = this.#starting;
     this.#starting = undefined;
+    pending?.lost();
     this.#early.clear();
     for (const run of this.#runs.values()) {
-      if (run.owned && run.summary.action === "signIn" && run.summary.state === "running")
+      if (
+        (run.owned || run === pending?.login) &&
+        run.summary.action === "signIn" &&
+        run.summary.state === "running"
+      )
         run.interrupted = true;
       forgetOwner(run);
     }
@@ -106,6 +111,7 @@ export class Setups {
         this.#unsubscribe?.();
         this.#read = undefined;
         this.#early.clear();
+        this.#starting?.lost();
         this.#starting = undefined;
         for (const run of this.#runs.values())
           if (run.summary.action === "signIn") forgetOwner(run);
@@ -148,18 +154,35 @@ export class Setups {
 
   #write(run: Run, output: Output) {
     const login = run.summary.action === "signIn";
-    if (login && !run.owned && this.#starting?.agent !== run.summary.agent) return;
+    if (login && !run.owned) {
+      if (this.#starting?.action !== "signIn" || this.#starting.agent !== run.summary.agent) return;
+      this.#starting.login = run;
+    }
     run.text = append(run.text, output);
     if (login && output.link) run.link = output.link;
   }
 
   #event = (event: SetupEvent) => {
     if (this.#connection === undefined || this.#current() !== this.#connection) return;
+    const action =
+      event.name === "agents.setupChanged"
+        ? event.data.run.action
+        : this.#runs.get(event.data.run)?.summary.action;
+    if (this.#read && action !== "signIn") {
+      // Desktop events arrive synchronously, replies as promises. Only install history overlaps live output.
+      const on = this.#connection;
+      queueMicrotask(() => {
+        if (on === this.#connection && this.#listeners.size) this.#apply(event);
+      });
+    } else this.#apply(event);
+  };
+
+  #apply(event: SetupEvent) {
     if (event.name === "agents.setupChanged") {
       const { run } = event.data;
-      this.#read?.changed.add(run.id);
       const tracked = this.#track(run);
       if (run.state !== "running") {
+        this.#read?.ended.add(run.id);
         if (this.#starting?.agent !== run.agent && (run.action === "install" || !tracked.owned))
           this.#runs.delete(run.id);
         listAgents(this.source, true);
@@ -170,13 +193,8 @@ export class Setups {
       const output = parsed.data;
       const run = this.#runs.get(output.run);
       if (run?.summary.state === "running") this.#write(run, output);
-      const held =
-        !run && this.#starting
-          ? this.#early
-          : run?.summary.action !== "signIn" && !this.#read?.changed.has(output.run)
-            ? this.#read?.output
-            : undefined;
-      if (held) {
+      if (!run && this.#starting) {
+        const held = this.#early;
         const previous = held.get(output.run);
         held.set(output.run, {
           run: output.run,
@@ -189,55 +207,61 @@ export class Setups {
       }
     }
     this.#notify();
-  };
+  }
 
   refresh = () => {
     if (this.#read || this.#connection === undefined || this.#current() !== this.#connection)
       return;
-    const install = this.active().find((run) => run.summary.action === "install");
-    const read: Read = { install, before: install?.text, changed: new Set(), output: new Map() };
+    const read: Read = { active: this.active(), ended: new Set() };
     this.#read = read;
     this.error = undefined;
     this.status = "loading";
     this.#notify();
-    void this.source.setupRuns().then((result) => {
-      if (read !== this.#read) return;
-      this.#read = undefined;
-      if (!result.ok && result.failure.code !== errorCode.unknownMethod) {
-        this.status = "failed";
-        this.error = result.failure.message;
-      } else {
-        this.status = result.ok ? "ready" : "unsupported";
-        this.#reconcile(read, result.ok ? result.value : []);
-      }
-      this.#notify();
-    });
+    void this.source
+      .setupRuns((snapshot) => {
+        if (this.#read === read) this.#reconcile(read, snapshot);
+      })
+      .then((result) => {
+        if (read !== this.#read) return;
+        this.#read = undefined;
+        if (result.ok) this.status = "ready";
+        else if (result.failure.code === errorCode.unknownMethod) {
+          this.status = "unsupported";
+          this.#reconcile(read, []);
+        } else {
+          this.status = "failed";
+          this.error = result.failure.message;
+        }
+        this.#notify();
+      });
   };
 
-  #reconcile(read: Read, snapshot: Result<"agents.setupRuns">["runs"]) {
+  #reconcile(read: Read, snapshot: SetupSnapshot) {
     let reload = false;
-    for (const run of this.active()) {
-      const id = run.summary.id;
-      if (read.changed.has(id)) continue;
-      const entry = snapshot.find((item) => item.id === id);
-      if (entry?.state === "running") continue;
-      if (entry) run.summary = entry;
-      else {
-        run.missing = true;
-        forgetOwner(run);
-      }
-      this.#runs.delete(id);
+    for (const run of read.active) {
+      if (run.summary.state !== "running" || snapshot.some((item) => item.id === run.summary.id))
+        continue;
+      run.missing = true;
+      forgetOwner(run);
+      this.#runs.delete(run.summary.id);
       reload = true;
     }
     for (const { text, ...entry } of snapshot) {
-      if (entry.state !== "running" || read.changed.has(entry.id)) continue;
-      const run = this.#track(entry);
-      if (entry.action !== "install") continue;
-      const output = read.output.get(entry.id);
-      const history = text ?? "";
-      const unchanged = read.install === run && read.before === history;
-      const included = !unchanged && output?.text && history.endsWith(output.text);
-      run.text = output && !included ? append(history, output) : history;
+      if (read.ended.has(entry.id)) continue;
+      if (entry.state === "running") {
+        const run = this.#track(entry);
+        if (entry.action === "install") run.text = text ?? "";
+      } else {
+        const known = this.#runs.get(entry.id);
+        if (known?.summary.state === "running") reload = true;
+        if (this.#starting?.agent === entry.agent && this.#starting.action === entry.action) {
+          this.#track(entry);
+          reload = true;
+        } else if (known) {
+          known.summary = entry;
+          if (!known.owned || entry.action === "install") this.#runs.delete(entry.id);
+        }
+      }
     }
     if (reload) listAgents(this.source, true);
   }
@@ -263,11 +287,16 @@ export class Setups {
   async start(params: Params<"agents.setupStart">): Promise<Outcome<Run> | null> {
     const reason = this.reason(params.agent, params.action);
     if (reason) return failed(reason);
-    const pending = { agent: params.agent };
+    let lose!: () => void;
+    const lost = new Promise<null>((resolve) => {
+      lose = () => resolve(null);
+    });
+    const pending: PendingStart = { agent: params.agent, action: params.action, lost: lose };
     this.#starting = pending;
     this.#notify();
-    const result = await this.source.setupStart(params);
-    if (this.#starting !== pending) return null;
+    const result = await Promise.race([this.source.setupStart(params), lost]);
+    if (!result || this.#starting !== pending)
+      return pending.login?.interrupted ? ok(pending.login) : null;
     const known = result.ok && this.#runs.has(result.value.id);
     const run = result.ok ? this.#track(result.value) : undefined;
     if (run && !known && run.summary.state !== "running") listAgents(this.source, true);
@@ -285,7 +314,6 @@ export class Setups {
   close(run: Run) {
     if (run.summary.action === "signIn") {
       forgetOwner(run);
-      this.#read?.output.delete(run.summary.id);
     }
     if (run.summary.state !== "running") this.#runs.delete(run.summary.id);
   }

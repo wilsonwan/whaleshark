@@ -98,3 +98,25 @@ test("sample installation and sign-in stream output and update only their source
     vi.useRealTimers();
   }
 });
+
+test("the sample keeps the last eight results for ten minutes", async () => {
+  vi.useFakeTimers();
+  try {
+    const source = createMockSource({ sessions: [], projects: [] });
+    const ids = [];
+    for (let i = 0; i < 9; i++) {
+      const start = await source.setupStart({ agent: "sample-ready", action: "signIn" });
+      if (!start.ok) throw new Error("Start refused");
+      ids.push(start.value.id);
+      await source.setupStop({ run: start.value.id });
+    }
+    vi.advanceTimersByTime(599999);
+    const listed = await source.setupRuns();
+    if (!listed.ok) throw new Error("Listing refused");
+    expect(listed.value.map((run) => run.id)).toEqual(ids.slice(1).reverse());
+    vi.advanceTimersByTime(1);
+    expect(await source.setupRuns()).toEqual(ok([]));
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -210,3 +210,118 @@ test("a repeated write following an unchanged snapshot is still output", async (
   await flush();
   expect(store.active()[0]?.text).toBe("line\nline\n");
 });
+
+test("a reconnect can repeat the last line immediately after the history arrives", async () => {
+  const run = running("installer", "install");
+  const { store, fake } = await follow([{ ...run, text: "step\n" }]);
+  fake.setState(connectedState(2));
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "step\nstep\n" }] }, 2));
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "agents.setupOutput",
+    data: { run: run.id, text: "step\n" },
+  });
+  await flush();
+  expect(store.active()[0]?.text).toBe("step\nstep\nstep\n");
+});
+
+test("only writes after the reply extend its history", async () => {
+  const run = running("installer", "install");
+  const { store, fake, output } = await follow([{ ...run, text: "A" }]);
+  store.refresh();
+  output(run, "B");
+  fake.replyTo("agents.setupRuns", result({ runs: [{ ...run, text: "AB" }] }));
+  output(run, "C");
+  await flush();
+  expect(store.active()[0]?.text).toBe("ABC");
+});
+
+test("a reconnect restores the offline part even if the install ends in the same turn", async () => {
+  const { store, fake, start, output } = await follow();
+  const run = await start(running("installer", "install"));
+  output(run.summary, "before ");
+  fake.setState(connectedState(2));
+  fake.replyTo(
+    "agents.setupRuns",
+    result({ runs: [{ ...run.summary, text: "before offline " }] }, 2),
+  );
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "agents.setupOutput",
+    data: { run: run.summary.id, text: "after" },
+  });
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "agents.setupChanged",
+    data: { run: { ...run.summary, state: "succeeded", check: "ready", ended: 7 } },
+  });
+  await flush();
+  expect(run.summary.state).toBe("succeeded");
+  expect(run.text).toBe("before offline after");
+  expect(store.active()).toEqual([]);
+});
+
+test("a snapshot sent during Start cannot take away the newly acquired control", async () => {
+  const { store, fake, start } = await follow();
+  const pending = start(running("agent"));
+  store.refresh();
+  const run = await pending;
+  fake.replyTo("agents.setupRuns", result({ runs: [] }));
+  await flush();
+  expect(store.active()).toEqual([run]);
+  expect(run.owned).toBe(true);
+});
+
+test("an ended snapshot beats a pending Start reply", async () => {
+  const { store, fake } = await follow();
+  const run = running("agent");
+  const start = store.start({ agent: run.agent, action: run.action });
+  store.refresh();
+  const end = { ...run, state: "stopped", check: "signed-out", ended: 5 };
+  fake.replyTo("agents.setupRuns", result({ runs: [end] }));
+  await flush();
+  fake.replyTo("agents.setupStart", result({ run }));
+  expect(await start).toMatchObject({ ok: true, value: { summary: end } });
+  expect(fake.waiting()).toEqual(["agents.list"]);
+  expect(store.active()).toEqual([]);
+});
+
+test("pending starts and stops cannot queue and a disconnected store refuses Start", async () => {
+  const { store, fake, start } = await follow();
+  const run = running("first");
+  const started = start(run);
+  const duplicate = store.start({ agent: "second", action: "signIn" });
+  expect(fake.waiting()).toEqual([]);
+  expect((await duplicate)?.ok).toBe(false);
+  const item = await started;
+  const stop = store.control(item);
+  void store.control(item);
+  expect(fake.waiting()).toEqual(["agents.setupStop"]);
+  fake.replyTo("agents.setupStop", result({}));
+  await stop;
+  void store.control(item);
+  fake.setState({ state: "connecting", socket: "", machine: "local" });
+  const offline = store.start({ agent: "another", action: "install" });
+  expect(fake.waiting()).toEqual([]);
+  expect(await offline).toMatchObject({
+    ok: false,
+    failure: { message: "Connect to the machine first." },
+  });
+});
+
+test("a pending read cannot hide a sign-in interrupted before Start replies", async () => {
+  const { store, fake, changed, output } = await follow();
+  const run = running("agent");
+  const start = store.start({ agent: run.agent, action: run.action });
+  store.refresh();
+  changed(run);
+  output(run, "private");
+  fake.setState(connectedState(2));
+  expect(await start).toMatchObject({
+    ok: true,
+    value: { interrupted: true, owned: false, text: "", summary: run },
+  });
+});

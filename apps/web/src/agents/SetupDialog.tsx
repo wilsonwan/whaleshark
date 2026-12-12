@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
+import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
 import { useConnection, type Agent } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { Revealed } from "../ui/Revealed";
 import { ScrollArea } from "../ui/ScrollArea";
 import { Switch } from "../ui/Switch";
 import { type Run, type Setups } from "./runs";
@@ -46,7 +48,7 @@ function Output({ text }: { text: string }) {
           ref={content}
           className="p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text"
         >
-          {text}
+          <Revealed text={text} controls />
         </pre>
       </ScrollArea>
     </div>
@@ -157,7 +159,10 @@ function Progress({
               rel="noreferrer"
               className="wrap-anywhere underline select-text"
             >
-              Open the sign-in page<span className="block font-code text-code">{run.link}</span>
+              Open the sign-in page
+              <span className="block font-code text-code">
+                <Revealed text={run.link} />
+              </span>
             </a>
           )}
           {running && owned && (
@@ -201,7 +206,16 @@ export function SetupDialog(props: Props) {
   const cancel = useRef<HTMLButtonElement>(null);
   const current =
     list.status === "listed" ? list.agents.find((item) => item.id === agent.id) : undefined;
-  const before = !run && current ? preview(current, action, provider) : null;
+  const before = !run && current ? preview(agent, action, provider) : null;
+  const offer = !run && preview(agent, action, "");
+  const latest = !run && current && preview(current, action, "");
+  const changed =
+    offer &&
+    list.status === "listed" &&
+    (!latest ||
+      offer.command !== latest.command ||
+      offer.docs !== latest.docs ||
+      offer.required !== latest.required);
   const reason = setups.reason(agent.id, action);
   const controls = run?.owned && run.summary.state === "running";
   const online = setups.status !== "offline";
@@ -216,12 +230,19 @@ export function SetupDialog(props: Props) {
     connection.source === "server" && connection.state.state === "connected"
       ? connection.state.connection
       : null;
+  const [openedOn] = useState(connected);
+  const expired = connected !== openedOn || !!changed;
   useLayoutEffect(() => {
-    setProvider("");
-    setStarting(false);
-    setConfirm(false);
-    setError(undefined);
-  }, [connected]);
+    if (!run && !starting && expired) select(null);
+    if (connected !== openedOn) setProvider("");
+    if (!controls) setConfirm(false);
+  }, [run, starting, expired, connected, openedOn, controls, select]);
+  useLayoutEffect(() => {
+    if (action !== "signIn" || (!starting && !controls)) return;
+    return blockViewChange(() => {
+      if (controls && !run.stopping) setConfirm(true);
+    });
+  }, [action, starting, controls, run]);
   useLayoutEffect(
     () => () => {
       if (run) setups.close(run);
@@ -231,15 +252,16 @@ export function SetupDialog(props: Props) {
 
   function close() {
     if (starting) return;
-    if (controls && action === "signIn" && !run.stopping) setConfirm(true);
-    else select(null);
+    if (controls && action === "signIn") {
+      if (!run.stopping) setConfirm(true);
+    } else select(null);
   }
   async function start() {
-    if (!before?.params || !current || starting || reason) return;
+    if (!before?.params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
     const result = await setups.start(before.params);
-    if (!result) return;
+    if (!result) return select(null);
     setStarting(false);
     setProvider("");
     if (result.ok) select({ agent: current, action, run: result.value });
@@ -248,7 +270,7 @@ export function SetupDialog(props: Props) {
   return (
     <Dialog
       open
-      title={titleFor(run ? agent : (current ?? agent), action)}
+      title={titleFor(agent, action)}
       initialFocus={cancel}
       onOpenChange={(open) => {
         if (!open) close();
@@ -266,7 +288,7 @@ export function SetupDialog(props: Props) {
           {!run && (
             <Button
               variant="primary"
-              disabled={starting || !!reason || !before?.params}
+              disabled={starting || expired || !!reason || !before?.params}
               onClick={() => void start()}
             >
               Start
@@ -294,7 +316,7 @@ export function SetupDialog(props: Props) {
               : `Whaleshark will run ${agent.name}'s own sign-in on ${machine}, as you:`}
           </p>
           <pre className="rounded-md border border-line bg-surface p-3 font-code text-code wrap-anywhere whitespace-pre-wrap select-text">
-            {before.command}
+            <Revealed text={before.command} />
           </pre>
           {before.docs && (
             <a
@@ -303,7 +325,7 @@ export function SetupDialog(props: Props) {
               target="_blank"
               rel="noreferrer"
             >
-              From {before.docs}
+              From <Revealed text={before.docs} />
             </a>
           )}
           {before.required && (

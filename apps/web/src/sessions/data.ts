@@ -151,11 +151,13 @@ export type SetupEvent = Extract<
   KnownEvent,
   { name: "agents.setupChanged" | "agents.setupOutput" }
 >;
+export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
 export interface SetupSource {
   setupStart: (params: Params<"agents.setupStart">) => Promise<Outcome<SetupRun>>;
   setupInput: (params: Params<"agents.setupInput">) => Promise<Outcome<void>>;
   setupStop: (params: Params<"agents.setupStop">) => Promise<Outcome<void>>;
-  setupRuns: () => Promise<Outcome<Result<"agents.setupRuns">["runs"]>>;
+  /** Called on receipt of the snapshot, before the source resolves the returned promise. */
+  setupRuns: (receive?: (runs: SetupSnapshot) => void) => Promise<Outcome<SetupSnapshot>>;
   subscribeSetup: (listener: (event: SetupEvent) => void) => () => void;
 }
 

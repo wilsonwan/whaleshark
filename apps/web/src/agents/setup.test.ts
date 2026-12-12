@@ -130,3 +130,21 @@ test("the tail starts on a UTF-8 boundary and replaces only the unfinished line"
   expect(append("one\n10%", { text: "20%", replace: true })).toBe("one\n20%");
   expect(append("one\n", { text: "two", replace: true })).toBe("one\ntwo");
 });
+
+test.each([
+  ["claudecode", "Claude Code"],
+  ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
+  ["opencode", "OpenCode"],
+  ["pi", "Pi"],
+  ["other", "Other"],
+])("%s has exactly the actions its offer supplies", (id, name) => {
+  const named = { ...agent, name, id };
+  expect(preview({ ...named, setup: sampleSetup }, "signIn", "")?.params).toEqual({
+    agent: named.id,
+    action: "signIn",
+  });
+  expect(preview({ ...named, setup: { install, signIn: null } }, "signIn", "p")).toBeNull();
+  expect(preview({ ...named, setup: { install: null, signIn } }, "install", "")).toBeNull();
+  expect(preview({ ...named, setup: sampleSetup }, "install", "")?.command).toBe(install.command);
+});
