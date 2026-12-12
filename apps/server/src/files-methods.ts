@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import {
   errorCode,
   type FilesFindResult,
@@ -8,13 +9,14 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { Abandoned, FileCall, filesTimeLimitMs } from "./files-call.ts";
+import { Abandoned, FileCall, filesTimeLimitMs, outsideFolder } from "./files-call.ts";
 import { FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
 import { listFolder } from "./files-list.ts";
 import { readFile, readHtmlFile } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
+import { isInside } from "./folders.ts";
 import type { RunGit } from "./git-run.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -24,7 +26,8 @@ export const maxRunningFileCalls = 8;
 export const maxWaitingFileCalls = 64;
 
 export interface FilesOptions {
-  folder: (target: GitTarget) => Promise<string>;
+  dataDir: string;
+  folder: (target: GitTarget) => Promise<{ path: string; worktree: boolean }>;
   runGit: RunGit;
   clock: SessionClock;
   log: (line: string) => void;
@@ -97,7 +100,7 @@ export class Files {
     );
   }
 
-  read(params: ParsedParams<"files.read">): Promise<FilesReadResult> {
+  read(params: ParsedParams<"files.read">, maxBytes?: number): Promise<FilesReadResult> {
     return this.#call(
       "files.read",
       params.target,
@@ -106,7 +109,7 @@ export class Files {
         timedOutMessage: "The file took longer than 10 seconds to read.",
         unloggedCode: errorCode.notFound,
       },
-      (call) => readFile(call, params),
+      (call) => readFile(call, params, maxBytes),
     );
   }
 
@@ -248,7 +251,7 @@ export class Files {
     startedAt: number,
     abandon: { abandoned: boolean },
   ): Promise<FileCall> {
-    const folder = await this.#options.folder(target);
+    const { path: folder, worktree } = await this.#options.folder(target);
     if (abandon.abandoned) throw new Abandoned("The call timed out");
     let root: Buffer;
     try {
@@ -265,8 +268,13 @@ export class Files {
       }
       throw error;
     }
+    const { dataDir } = this.#options;
+    const path = root.toString();
+    if (isInside(path, dataDir) && !(worktree && path === folder && path !== dataDir))
+      throw outsideFolder();
     return new FileCall({
       root,
+      ...(isInside(dataDir, path) ? { dataPath: relative(path, dataDir) } : {}),
       system: this.#system,
       runGit: this.#options.runGit,
       startedAt,

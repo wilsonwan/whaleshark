@@ -1,3 +1,4 @@
+import { ownMcpServers } from "./mcp/claude-code.ts";
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -157,6 +158,8 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   return {
     id: claudeCodeId,
     name: claudeCodeName,
+    ownMcpServers,
+    projectMcpFiles: () => [".mcp.json"],
     capabilities: {
       models: true,
       compact: true,

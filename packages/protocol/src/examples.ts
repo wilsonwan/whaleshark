@@ -16,6 +16,105 @@ const project = (seq: number, id: string, name: string, path: string, trust?: st
   seq,
   data: trust === undefined ? { name, path } : { name, path, trust },
 });
+const mcpCommand = {
+  kind: "command",
+  command: "notes",
+  args: ["--stdio"],
+  env: { LANG: "C" },
+  secretEnv: ["TOKEN"],
+};
+const mcpHttp = {
+  kind: "http",
+  url: "https://example.org/mcp",
+  headers: { Accept: "application/json" },
+  secretHeaders: ["Authorization"],
+  auth: "oauth",
+};
+const notes = { name: "notes", enabled: false, transport: mcpCommand };
+const docs = { name: "docs", enabled: true, transport: mcpHttp };
+const mcpTimes = { createdAt: 1765451400000, updatedAt: 1765451400000 };
+const savedNotes = {
+  ...notes,
+  ...mcpTimes,
+  id: "n1",
+  status: "needs-secret",
+  transport: { ...mcpCommand, secretEnv: [{ name: "TOKEN", set: false }] },
+};
+const savedDocs = {
+  ...docs,
+  ...mcpTimes,
+  id: "d1",
+  status: "needs-sign-in",
+  transport: { ...mcpHttp, secretHeaders: [{ name: "Authorization", set: true }] },
+};
+const mcpSwitches = [
+  { server: "n1", scope: "project", id: apiId, on: true },
+  { server: "d1", scope: "agent", id: "claudecode", on: false },
+];
+const mcpList = {
+  kind: "mcp",
+  id: "machine",
+  seq: 16,
+  data: { servers: [savedNotes, savedDocs], switches: mcpSwitches },
+};
+const mcpSource = { agent: "claudecode", file: ".claude.json" };
+const offered = {
+  name: "notes",
+  transport: { ...mcpCommand, env: {}, secretEnv: [{ name: "TOKEN", set: true }] },
+};
+const mcpExamples = {
+  "mcp.add": {
+    params: [notes, docs],
+    result: [
+      { server: savedNotes },
+      {
+        server: {
+          ...savedDocs,
+          status: "needs-secret",
+          transport: { ...mcpHttp, secretHeaders: [{ name: "Authorization", set: false }] },
+        },
+      },
+    ],
+  },
+  "mcp.update": {
+    params: [{ id: "n1", enabled: true }],
+    result: [{ server: { ...savedNotes, enabled: true } }],
+  },
+  "mcp.remove": { params: [{ id: "d1" }], result: [{}] },
+  "mcp.setSwitch": { params: [...mcpSwitches, { ...mcpSwitches[0], on: null }], result: [{}] },
+  "mcp.setSecret": {
+    params: [
+      { id: "n1", kind: "env", name: "TOKEN", value: null },
+      { id: "d1", kind: "header", name: "Authorization", value: "example" },
+    ],
+    result: [{}],
+  },
+  "mcp.scanImports": {
+    params: [{}],
+    result: [
+      { found: [{ ...mcpSource, ...offered, id: "a1" }] },
+      { found: [{ ...mcpSource, reason: "Cannot read this file." }] },
+    ],
+  },
+  "mcp.importServers": {
+    params: [{ found: ["a1", "a2"] }],
+    result: [
+      {
+        servers: [
+          { id: "a1", server: { ...savedNotes, ...offered, status: "ok" } },
+          { id: "a2", error: "conflict" },
+        ],
+      },
+    ],
+  },
+  "mcp.repoFiles": {
+    params: [{ project: apiId }],
+    result: [
+      { files: [{ file: ".mcp.json", servers: [offered] }] },
+      { files: [{ file: ".mcp.json", reason: "Invalid MCP file." }] },
+    ],
+  },
+};
 const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrust: string) => ({
   kind: "settings",
   id: "machine",
@@ -310,6 +409,7 @@ const directorySubscribe = {
 
 /** Example data of `directory.changed`. */
 const directoryChanged = [
+  { epoch, previous: 15, seq: 16, entities: [mcpList] },
   { epoch, previous: 3, seq: 4, entities: [machine(4, "workstation.lan")] },
   // A project was added.
   { epoch, previous: 4, seq: 5, entities: [project(5, apiId, "api", "/home/ada/code/api")] },
@@ -2608,6 +2708,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     },
   ],
   request: [
+    ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 1500 + index * 10, examples.params),
+    ),
     { type: "request", id: 0, method: "ping", params: {} },
     { type: "request", id: 9007199254740991, method: "ping" },
     ...directorySubscribe.params.map((params, index) => ({
@@ -2669,6 +2772,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
   ],
   reply: [
+    ...Object.values(mcpExamples).flatMap((examples, index) =>
+      replies(1500 + index * 10, examples.result),
+    ),
+    refusal(1590, "conflict", "An MCP server already has this name."),
+    refusal(1591, "limit_reached", "The machine already has 50 MCP servers."),
     { type: "reply", id: 0, result: {} },
     ...directorySubscribe.result.map((result, index) => ({
       type: "reply",
@@ -3497,6 +3605,7 @@ export const methodExamples: Record<
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": settingsUpdate,
+  ...mcpExamples,
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
