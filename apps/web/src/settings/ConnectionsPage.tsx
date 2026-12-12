@@ -173,6 +173,7 @@ type DialogState = { kind: "add" } | { kind: "edit" | "remove"; id: string };
   shows sample data.
 */
 export function ConnectionsPage() {
+  const { localServer } = useDesktop();
   const source = useSource();
   const status = useConnection();
   const store = useMachinesStore();
@@ -212,7 +213,9 @@ export function ConnectionsPage() {
             ? chosenRow
             : { state: machine.state, summary: machineSummary(machine), serverName: null }),
         }))
-      : [{ id: chosen, name: "This computer", active: true, ...chosenRow }];
+      : localServer === false || !chosen
+        ? []
+        : [{ id: chosen, name: "This computer", active: true, ...chosenRow }];
   const entries = machines.filter((machine) => machine.kind === "ssh");
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
@@ -243,7 +246,7 @@ export function ConnectionsPage() {
           />
         ))}
       </SettingsGroup>
-      <PairAndroid />
+      {localServer !== false && <PairAndroid />}
       {dialog?.kind === "add" ? (
         <ConnectionDialog
           otherNames={entries.map((machine) => machine.name)}

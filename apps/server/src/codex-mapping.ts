@@ -7,7 +7,8 @@ import {
   type Tool,
   type ToolStatus,
 } from "@whaleshark/protocol";
-import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
+import { CodexUsage } from "./codex-usage.ts";
+import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
 import { isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
 import { cutString, fitContent } from "./item-size.ts";
@@ -23,6 +24,13 @@ export const maxEarlyLength = 32 * 1024 * 1024;
 
 const maxIdLength = 256;
 const maxSummaryLength = 200;
+
+const usageLimits = new Set<unknown>([
+  "usageLimitExceeded",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
+]);
 
 export interface MappingSink {
   report(event: AdapterEvent): void;
@@ -180,6 +188,11 @@ export class CodexMapping {
   >();
   #earlyLength = 0;
   #error: string | undefined;
+  #limited = false;
+  #usage: CodexUsage;
+  #usageModel: string | null = null;
+  #captured: string | null | undefined;
+  #threadModel: string | null = null;
   #manual = false;
   #used: number | null = null;
   #compaction:
@@ -189,21 +202,29 @@ export class CodexMapping {
   #waitingForReply = false;
   #pendingEnd: ReportedTurnEnd | undefined;
 
-  constructor(sink: MappingSink) {
+  constructor(sink: MappingSink, open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference">) {
+    this.#usage = new CodexUsage(sink, open);
     this.#sink = sink;
   }
 
   threadOpened(id: string, model: unknown): void {
     this.#thread = id;
     this.#model = typeof model === "string" && model !== "" ? ownCopy(cutString(model)) : null;
+    this.#threadModel = this.#usageModel = this.#model;
   }
 
   setModel(model: string): void {
-    this.#model = model;
+    // An applied switch affects subsequent captures, never an already streaming step.
+    const streaming = [...this.#open.values()].some(
+      (item) => item.type === "agentMessage" || item.type === "reasoning",
+    );
+    if (streaming && model !== this.#model) this.#captured = null;
+    this.#usageModel = this.#threadModel = this.#model = model;
   }
 
   turnStarting(manual = false): void {
     this.#manual = manual;
+    this.#usageModel = this.#model = this.#threadModel;
     this.#reset();
     this.#sink.requests?.start(this.#thread);
     this.#waitingForReply = manual;
@@ -233,6 +254,7 @@ export class CodexMapping {
   }
 
   turnRefused(error?: string): void {
+    this.#usage.flush();
     if ((this.#manual || this.#compaction) && this.#turn.state !== "none" && error)
       this.#failedCompaction(error);
     this.#turn = { state: "none" };
@@ -331,6 +353,8 @@ export class CodexMapping {
     this.#early.clear();
     this.#earlyLength = 0;
     this.#error = undefined;
+    this.#limited = false;
+    this.#captured = undefined;
     this.#used = null;
     this.#compaction = undefined;
     this.#finishedCompactions.clear();
@@ -344,8 +368,8 @@ export class CodexMapping {
     return this.#turn.state === "running" && turn === this.#turn.id;
   }
 
-  holdUsage(params: Fields): void {
-    this.#hold("thread/tokenUsage/updated", params);
+  holdTurnUpdate(method: string, params: Fields): void {
+    this.#hold(method, params);
   }
 
   #hold(method: string, params: unknown): void {
@@ -413,6 +437,12 @@ export class CodexMapping {
     if (read === undefined)
       return this.#sink.drop("an item from Codex that does not match its schema");
     if (read === "nothing") return;
+    if ((type === "agentMessage" || type === "reasoning") && !open) {
+      this.#captured =
+        this.#captured === undefined || this.#captured === this.#usageModel
+          ? this.#usageModel
+          : null;
+    }
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
   }
@@ -423,7 +453,8 @@ export class CodexMapping {
     const turn = boundedId(params.turnId);
     if (!thread || !turn || !this.#isCurrent(thread, turn, method, params)) return;
     if (method === "model/rerouted") {
-      const model = shownText(params.toModel)?.replace(/\p{Cc}/gu, " ");
+      this.#usageModel = shownText(params.toModel) ?? null;
+      const model = this.#usageModel?.replace(/\p{Cc}/gu, " ");
       if (model) {
         this.#model = model;
         this.#sink.rerouted?.(model);
@@ -431,6 +462,9 @@ export class CodexMapping {
       return;
     }
     const usage = params.tokenUsage;
+    const model = this.#captured === undefined ? this.#usageModel : this.#captured;
+    if (this.#usage.record(isFields(usage) ? usage.total : undefined, model) !== "duplicate")
+      this.#captured = undefined;
     if (!isFields(usage) || !isFields(usage.last)) return;
     const used = usage.last.totalTokens;
     const limit = usage.modelContextWindow;
@@ -577,6 +611,10 @@ export class CodexMapping {
       return this.#sink.drop("an error from Codex that does not match its schema");
     }
     this.#error = message;
+    this.#limited =
+      params.willRetry === false &&
+      isFields(params.error) &&
+      usageLimits.has(params.error.codexErrorInfo);
   }
 
   #turnCompleted(params: unknown): void {
@@ -608,10 +646,11 @@ export class CodexMapping {
             ? end.error
             : (this.#error ?? "Compaction failed");
         this.#failedCompaction(error);
-        if (this.#manual) end = { outcome: "failed", error };
+        if (this.#manual) end = { ...end, outcome: "failed", error };
       }
     }
     this.#turn = { state: "none" };
+    this.#usage.flush();
     this.#reset();
     this.#sink.report({ type: "turn-ended", ...end });
   }
@@ -623,10 +662,12 @@ export class CodexMapping {
     const error = isFields(turn.error) ? turn.error : {};
     const parts = [shownText(error.message), shownText(error.additionalDetails)];
     const given = parts.filter((part) => part !== undefined).join("\n");
-    const text = given || (this.#error ?? unknownErrorText);
+    const text = cutString(given || (this.#error ?? unknownErrorText));
     if (error.codexErrorInfo === "sandboxError")
       return { outcome: "failed", error: this.#sink.sandboxFailure?.(text) ?? text };
-    return { outcome: "failed", error: text };
+    const limited =
+      usageLimits.has(error.codexErrorInfo) || (error.codexErrorInfo == null && this.#limited);
+    return { outcome: "failed", error: text, ...(limited && { limit: { resetsAt: null } }) };
   }
 }
 

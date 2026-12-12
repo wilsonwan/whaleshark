@@ -26,6 +26,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
+import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
@@ -291,6 +292,7 @@ function serverHandlers(
   const sessions = new Sessions({
     limits,
     limitSettings: () => settings.values,
+    subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
@@ -513,10 +515,10 @@ function serverHandlers(
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
-      sessions.inWorktree(params.session, () => sessions.compact(params)),
+      sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) =>
-      sessions.inWorktree(params.session, () => sessions.send(params), params),
+      sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),
@@ -572,6 +574,7 @@ function serverHandlers(
     },
     "forge.account": (params) => forges.account(params),
     ...forgeReads(forges, parts.db),
+    ...forgeWrites(forges),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),

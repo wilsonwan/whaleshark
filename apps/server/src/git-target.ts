@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type GitTarget } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { gitMessage, type GitCommand, type GitOutput } from "./git-run.ts";
+import { folderOwner } from "./session-store.ts";
 import { MethodError } from "./method-error.ts";
 import { worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
@@ -49,12 +50,13 @@ export class GitTargets {
     let projectId = target.project;
     let worktree: { state: string; folder: string; session_folder: string } | undefined;
     if (projectId === undefined) {
-      await this.#options.removal?.(target.session ?? "");
+      const owner = folderOwner(db, target.session ?? "");
+      await this.#options.removal?.(owner);
       const row = db
         .prepare(
           "SELECT s.project_id, w.state, w.folder, w.session_folder FROM sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id WHERE s.id = ?",
         )
-        .get(target.session ?? "") as
+        .get(owner) as
         | { project_id: string; state: string | null; folder: string; session_folder: string }
         | undefined;
       if (row === undefined) throw new MethodError(errorCode.notFound, "No session has this id.");

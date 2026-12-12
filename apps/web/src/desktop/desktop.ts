@@ -25,6 +25,9 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  platform?: "linux" | "windows";
+  localServer?: boolean;
+  microphoneDenied?: () => Promise<boolean>;
   sshMultiplexing?: boolean;
   instance?: { kind: "default" } | { kind: "other"; label: string };
   app?: { version: string };
@@ -111,12 +114,35 @@ export function readDesktop(source: unknown): Desktop {
   const window = part(readWindow, "window");
   const instance = part(readInstance, "instance");
   const app = part(readVersion, "app");
+  const platform = part(
+    (value) => (value === "linux" || value === "windows" ? value : undefined),
+    "platform",
+  );
+  const localServer = part(
+    (value) => (typeof value === "boolean" ? value : undefined),
+    "localServer",
+  );
+  const denied = part(
+    (value) => (typeof value === "function" ? value : undefined),
+    "microphoneDenied",
+  );
   const carriedServer =
-    instance?.kind === "default" ? part(readVersion, "carriedServer") : undefined;
-  const registry = part(readMachines, "machines");
-  const servers = part((value) => readServers(value, !!carriedServer, registry), "server");
-  const server = servers?.chosen;
-  const machines = registry && { ...registry, server: servers?.server ?? unavailableServer };
+    localServer !== false && instance?.kind === "default"
+      ? part(readVersion, "carriedServer")
+      : undefined;
+  const registry = part((value) => readMachines(value, localServer), "machines");
+  const servers = part(
+    (value) => readServers(value, !!carriedServer, registry, localServer),
+    "server",
+  );
+  const server = servers?.chosen ?? (localServer === false ? unavailableServer(null) : undefined);
+  const machines = registry && {
+    ...registry,
+    server: (id: string) =>
+      localServer === false && id === "local"
+        ? unavailableServer(null)
+        : (servers?.server(id) ?? unavailableServer(id)),
+  };
   const notifications = part(readNotifications, "notifications");
   const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
@@ -125,8 +151,12 @@ export function readDesktop(source: unknown): Desktop {
     (value) => (typeof value === "boolean" ? value : undefined),
     "sshMultiplexing",
   );
-  const pairing = part(readPairing, "pairing");
+  const pairing = localServer === false ? undefined : part(readPairing, "pairing");
   return {
+    ...(platform && { platform }),
+    ...(localServer === undefined ? {} : { localServer }),
+    ...(platform === "windows" &&
+      denied && { microphoneDenied: async () => (await denied()) === true }),
     ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),
     ...(instance ? { instance } : {}),
     ...(app ? { app } : {}),

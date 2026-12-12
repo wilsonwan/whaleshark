@@ -87,6 +87,7 @@ describe("migration 20", () => {
     expect(
       backup.prepare("SELECT id, kind, text, at FROM queue_entries ORDER BY position").all(),
     ).toEqual(entries);
+    for (const migration of migrations.slice(20)) migration.run(db);
     const store = new SessionStore(db);
     expect(store.queueWithTexts("s")).toStrictEqual(entries);
     expect(store.queue("s")).toStrictEqual(entries.map(({ id, kind, at }) => ({ id, kind, at })));
@@ -96,6 +97,7 @@ describe("migration 20", () => {
     const db = databaseAt(20);
     onTestFinished(() => db.close());
     sessions(db);
+    for (const migration of migrations.slice(20)) migration.run(db);
     const store = new SessionStore(db);
     const entries = (["follow-up", "steer", "steer"] as const).map((kind, i) => ({
       id: String(i),

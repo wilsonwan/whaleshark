@@ -4,7 +4,7 @@ import {
   unreadableState,
   validMachine,
   type DesktopServer,
-  type ServerState,
+  type MachineState,
 } from "../desktop/server";
 
 export interface MachineSummary {
@@ -15,7 +15,7 @@ export interface MachineSummary {
   active: boolean;
   route?: number;
   selection?: number;
-  state: ServerState;
+  state: MachineState;
   activity?: "idle" | "busy" | "unknown";
   host?: string;
   user?: string;
@@ -47,7 +47,7 @@ export type MachineView = { user: string; hostname: string; port: number } | { e
 
 export interface DesktopMachines {
   server(id: string): DesktopServer;
-  /** This computer first, then the saved connections in the order saved. */
+  /** This computer first when available, then the saved connections in the order saved. */
   list(): Promise<MachineSummary[]>;
   onChange(listener: (machines: MachineSummary[]) => void): () => void;
   /** A new connection starts immediately and becomes the chosen machine. */
@@ -58,7 +58,7 @@ export interface DesktopMachines {
   retry(id: string): void;
   /** Also connects an inactive machine or retries one that needs a person. */
   choose(id: string): void;
-  chosen(): Promise<string>;
+  chosen(): Promise<string | null>;
   describe(id: string): Promise<MachineView>;
   storeProblem(): Promise<string | null>;
 }
@@ -131,14 +131,14 @@ function readSummary(value: unknown): MachineSummary | undefined {
   return read;
 }
 
-function readList(value: unknown): MachineSummary[] {
+function readList(value: unknown, localServer: boolean): MachineSummary[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const machines: MachineSummary[] = [];
   let saved = 0;
   for (const item of value.slice(0, maxEntries + 1)) {
     const machine = readSummary(item);
-    if (!machine || seen.has(machine.id)) continue;
+    if (!machine || (!localServer && machine.kind === "local") || seen.has(machine.id)) continue;
     if (machine.kind === "ssh" && ++saved > maxEntries) continue;
     seen.add(machine.id);
     machines.push(machine);
@@ -173,7 +173,10 @@ function readView(value: unknown): MachineView {
   return { error: view && isText(view.error) ? cut(view.error) : unreadableResultText };
 }
 
-export function readMachines(value: unknown): Omit<DesktopMachines, "server"> | undefined {
+export function readMachines(
+  value: unknown,
+  localServer = true,
+): Omit<DesktopMachines, "server"> | undefined {
   const source = record(value);
   if (!source) return undefined;
   const raw: Record<string, (...args: unknown[]) => unknown> = {};
@@ -185,7 +188,7 @@ export function readMachines(value: unknown): Omit<DesktopMachines, "server"> | 
   return {
     list: async () => {
       try {
-        return readList(await raw.list!());
+        return readList(await raw.list!(), localServer);
       } catch {
         return [];
       }
@@ -193,7 +196,9 @@ export function readMachines(value: unknown): Omit<DesktopMachines, "server"> | 
     onChange: (listener) => {
       let unsubscribe: unknown;
       try {
-        unsubscribe = raw.onChange!((machines: unknown) => listener(readList(machines)));
+        unsubscribe = raw.onChange!((machines: unknown) =>
+          listener(readList(machines, localServer)),
+        );
       } catch {
         return () => {};
       }
@@ -230,9 +235,10 @@ export function readMachines(value: unknown): Omit<DesktopMachines, "server"> | 
     chosen: async () => {
       try {
         const chosen = await raw.chosen!();
-        return validMachine(chosen) ? chosen : "local";
+        if (validMachine(chosen) && (localServer || chosen !== "local")) return chosen;
+        return localServer ? "local" : null;
       } catch {
-        return "local";
+        return localServer ? "local" : null;
       }
     },
     describe: async (id) => {

@@ -29,15 +29,16 @@ export function MachinePicker({ className }: { className?: string }) {
   if (!store || status.source !== "server") return null;
   const chosenId = status.state.machine;
   const chosen = machines.find((machine) => machine.id === chosenId);
-  if (!chosen) return null;
-  const { text, tone } = pickerSummary(chosen);
+  const summary = chosen && pickerSummary(chosen);
   return (
     <Menu
       open={open}
       onOpenChange={setPickerOpen}
       trigger={
         <Button
-          aria-label={`Machine: ${chosen.name}, ${text}`}
+          aria-label={
+            chosen && summary ? `Machine: ${chosen.name}, ${summary.text}` : "Choose a machine"
+          }
           data-machine-picker=""
           className={cx(
             "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-small text-muted",
@@ -45,8 +46,8 @@ export function MachinePicker({ className }: { className?: string }) {
             className,
           )}
         >
-          <StateDot tone={tone} />
-          <span className="min-w-0 truncate">{chosen.name}</span>
+          {summary && <StateDot tone={summary.tone} />}
+          <span className="min-w-0 truncate">{chosen?.name ?? "Machines"}</span>
           <ChevronDown aria-hidden className="size-3 shrink-0" />
         </Button>
       }
@@ -92,7 +93,7 @@ export function MachinePicker({ className }: { className?: string }) {
           </Fragment>
         );
       })}
-      <MenuSeparator />
+      {machines.length > 0 && <MenuSeparator />}
       <MenuItem
         icon={<Plus />}
         onClick={() => {

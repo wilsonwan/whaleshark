@@ -88,6 +88,26 @@ jobs:
       - name: Allow the Electron sandbox to create user namespaces
         run: node scripts/allow-electron-userns.ts apps/desktop/node_modules/electron/dist/electron
       - run: pnpm smoke
+  package-windows:
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - id: installer
+        run: node scripts/windows-build-id.ts
+      - run: pnpm package --build ${{ steps.installer.outputs.build }}
+      - run: pnpm check:package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: whaleshark-windows-x64
+          path: apps/desktop/dist/package/${{ steps.installer.outputs.name }}
+          retention-days: 7
+          if-no-files-found: error
   package:
     needs: [changes, bundle, bundle-arm64]
     if: needs.changes.outputs.package == 'true'
@@ -209,7 +229,8 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   gate:
-    needs: [changes, lint, test, windows, build, package, bundle, bundle-arm64, android]
+    needs:
+      [changes, lint, test, windows, build, package, package-windows, bundle, bundle-arm64, android]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

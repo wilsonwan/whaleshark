@@ -82,6 +82,14 @@ export function listRuns(
 
 const pageSize = 25;
 
+export function readRunSummary(runner: GhRunner, path: string, id: string, request: ForgeRequest) {
+  return runner.api(request, "readRun", path + "/actions/runs/" + id, (json) => {
+    const value = runSummary(json, path);
+    if (value.id !== id) invalid();
+    return value;
+  });
+}
+
 export async function readRun(
   runner: GhRunner,
   path: string,
@@ -91,11 +99,7 @@ export async function readRun(
 ) {
   if (!validRunId(id)) throw new MethodError(errorCode.invalidParams, "Use a positive run id.");
   const endpoint = path + "/actions/runs/" + id;
-  const summary = await runner.api(request, "readRun", endpoint, (json) => {
-    const value = runSummary(json, path);
-    if (value.id !== id) invalid();
-    return value;
-  });
+  const summary = await readRunSummary(runner, path, id, request);
   const write = await runner.api(
     request,
     "readRun",

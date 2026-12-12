@@ -20,16 +20,18 @@ interface Platform {
   badge(count: number): boolean;
   flash(on: boolean): void;
   linux: boolean;
+  localServer: boolean;
   icon?: string;
   log(field: string): void;
 }
 
-function validKey(key: unknown): key is string {
+function validKey(key: unknown, localServer: boolean): key is string {
   if (typeof key !== "string" || key.length > 13 + 2 * maxEntityIdLength) return false;
   const slash = key.indexOf("/");
+  const machine = key.slice(0, slash);
   return (
     slash > 0 &&
-    /^(?:local|[a-f0-9]{12})$/.test(key.slice(0, slash)) &&
+    (machine === "local" ? localServer : /^[a-f0-9]{12}$/.test(machine)) &&
     entityIdSchema.safeParse(key.slice(slash + 1)).success
   );
 }
@@ -87,7 +89,7 @@ export function installNotifications(
   }
   function show(value: unknown) {
     const { key, title, body, silent, urgency } = (value ?? {}) as Record<string, unknown>;
-    if (!validKey(key)) return platform.log("key");
+    if (!validKey(key, platform.localServer)) return platform.log("key");
     if (!plain(title, 100)) return platform.log("title");
     if (!plain(body, 200)) return platform.log("body");
     if (typeof silent !== "boolean") return platform.log("silent");
@@ -150,7 +152,7 @@ export function installNotifications(
   ipc.handle(channels.show, (event, value: unknown) => (own(event) ? show(value) : undefined));
   ipc.on(channels.close, (event, key: unknown) => {
     if (!own(event)) return;
-    if (!validKey(key)) return platform.log("key");
+    if (!validKey(key, platform.localServer)) return platform.log("key");
     close(key);
   });
   function report() {

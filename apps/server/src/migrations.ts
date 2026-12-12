@@ -381,6 +381,23 @@ export const migrations: readonly Migration[] = [
       `).run(Date.now());
     },
   },
+  {
+    number: 22,
+    name: "record subagent parents and groups of archived sessions",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions (id);
+        CREATE INDEX session_children ON sessions (parent_id, created DESC, id DESC);
+        ALTER TABLE sessions ADD COLUMN archive_group TEXT;
+        ALTER TABLE timeline_items ADD COLUMN child_id TEXT REFERENCES sessions (id);
+        CREATE TABLE pending_subagent_reports (
+          id TEXT PRIMARY KEY,
+          parent_id TEXT NOT NULL REFERENCES sessions (id),
+          notice TEXT NOT NULL
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**

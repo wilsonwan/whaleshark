@@ -31,7 +31,11 @@ export const machinesChannels = {
   storeProblem: "machines:store-problem",
 } as const;
 
+export const microphoneDeniedChannel = "microphone:denied";
+
 export interface Startup {
+  platform?: "linux" | "windows";
+  localServer?: boolean;
   instance: { kind: "default" } | { kind: "other"; label: string };
   app: { version: string };
   carriedServer?: { version: string };

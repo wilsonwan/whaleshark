@@ -13,7 +13,7 @@ export type AgentList =
   | { status: "listed"; agents: readonly Agent[] };
 
 interface AgentStore {
-  machine: string;
+  machine: string | null;
   list: AgentList;
   known: readonly Agent[] | null;
   latest: number;

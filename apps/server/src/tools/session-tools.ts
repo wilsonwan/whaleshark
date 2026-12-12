@@ -30,7 +30,7 @@ import {
   errorCode,
   type ParsedParams,
   type Result,
-  type Session,
+  maxArchivedPageSessions,
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -55,6 +55,8 @@ import {
   type ToolEntry,
 } from "./catalogue.ts";
 import {
+  encode,
+  decode,
   fitText,
   pageFrom,
   readSession,
@@ -91,7 +93,8 @@ function toolMessage(name: string, error: MethodError): string {
   if (
     error instanceof ActionError ||
     error instanceof CopyError ||
-    (error.code === "invalid_input" && (name === "session_wait" || name === "session_search"))
+    (error.code === "invalid_input" &&
+      (name === "session_wait" || name === "session_search" || name === "subagent_read"))
   )
     return error.message;
   switch (error.code) {
@@ -117,7 +120,8 @@ function toolMessage(name: string, error: MethodError): string {
       return "The agent did not respond in time";
     case errorCode.notFound:
       if (name === "session_list") return "No project has that id";
-      if (name === "session_start") return "The project or worktree base was not found";
+      if (name === "session_start" || name === "subagent_start")
+        return "The project or worktree base was not found";
       if (name === "session_unqueue") return "The session or queued message was not found";
       if (name === "session_answer") return "The session or request was not found";
       return "No session has that id";
@@ -143,6 +147,7 @@ function tool<Input, Output>(entry: {
   title: string;
   description: string;
   input: z.ZodType<Input>;
+  area?: "subagents";
   askFirst?: boolean;
   run: (
     server: Conversation,
@@ -155,7 +160,10 @@ function tool<Input, Output>(entry: {
 }): ToolEntry {
   return defineTool({
     ...entry,
-    area: "sessions",
+    area: entry.area ?? "sessions",
+    ...(entry.area === "subagents" && {
+      invalidInput: "invalid_input: The input does not fit this subagent tool",
+    }),
     core: false,
     askFirst: entry.askFirst ?? false,
     needsTurn: false,
@@ -175,8 +183,17 @@ function tool<Input, Output>(entry: {
           typeof input.session === "string"
         ) {
           checkValues(server, session, [input.session]);
-          resolved(server.session(input.session).id);
-          if (entry.askFirst) server.checkMode(session, input.session);
+          const row = server.session(input.session);
+          resolved(row.id);
+          if (entry.area === "subagents" && row.data.parent !== session)
+            throw new ActionError(
+              errorCode.notAllowed,
+              entry.name === "subagent_read"
+                ? "You can read only your own subagents here; session_read reads any session"
+                : "You can act only on your own subagents here",
+            );
+          if (entry.askFirst && entry.name !== "session_send" && entry.name !== "subagent_send")
+            server.checkMode(session, input.session);
         }
         const result = await entry.run(
           server,
@@ -196,11 +213,20 @@ function tool<Input, Output>(entry: {
         const { code, message } = failure(server, session, target, entry.name, error);
         if (
           target ||
+          entry.area === "subagents" ||
           error instanceof CopyError ||
           code === errorCode.limitReached ||
           code === errorCode.tooManySessions
         )
-          logDetail?.(target ? target + " " + message : message);
+          logDetail?.(
+            entry.area === "subagents"
+              ? [target, code, code === errorCode.limitReached ? message : ""]
+                  .filter(Boolean)
+                  .join(" ")
+              : target
+                ? target + " " + message
+                : message,
+          );
         return {
           error: `${code}: ${message}`,
           code:
@@ -297,16 +323,9 @@ function startMode(
   return mode;
 }
 
-function countStart(server: Conversation, caller: string, data: Session["data"]) {
-  let parent = data.startedBy;
-  for (let depth = 1; parent; depth++) {
-    if (depth >= 4)
-      throw new ActionError(
-        errorCode.limitReached,
-        "A session can be started at most 4 levels deep",
-      );
-    parent = server.session(parent).data.startedBy;
-  }
+function countStart(server: Conversation, caller: string) {
+  if (server.depth(caller) >= 4)
+    throw new ActionError(errorCode.limitReached, "A session can be started at most 4 levels deep");
   const now = server.clock.now();
   const since = now - 3_600_000;
   for (const [id, times] of server.starts) {
@@ -379,6 +398,15 @@ async function withFiles<T extends object>(
   }
 }
 
+function refusedStart(code: string) {
+  return (
+    code === errorCode.limitReached ||
+    code === errorCode.tooManySessions ||
+    code === errorCode.gitBusy ||
+    code === "busy"
+  );
+}
+
 async function startSession(
   server: Conversation,
   caller: string,
@@ -386,6 +414,7 @@ async function startSession(
   signal: AbortSignal,
   logDetail: (id: string) => void,
   started: number,
+  child = false,
 ) {
   const from: SentBy = { [sender]: { session: caller, signal, started: logDetail } };
   activeSender(from);
@@ -395,7 +424,7 @@ async function startSession(
   const { model, thinkingLevel, baseBranch, branch } = input;
   checkValues(server, caller, [input.project, input.agent, model, thinkingLevel, input.mode]);
   const settings = server.projects.get(project) && server.projects.worktreeSettings(project);
-  const worktree = input.worktree ?? settings?.worktreeByDefault;
+  const worktree = input.worktree ?? (!child && settings?.worktreeByDefault);
   if (!worktree && (branch !== undefined || baseBranch !== undefined)) {
     throw new ActionError("invalid_input", "A branch or base branch needs a new worktree");
   }
@@ -416,72 +445,110 @@ async function startSession(
     input.title === undefined
       ? undefined
       : cutString(server.scrub(caller, input.title), maxTitleLength);
-  countStart(server, caller, data);
+  if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, "No project has that id");
   server.adapter(agent);
   server.checkMode(caller, caller);
   const mode = startMode(server, agent, ceiling, input.mode);
-  from[sender].check = () => server.checkMessage(caller, { mode });
-  return withFiles(
-    server,
-    from,
-    agent,
-    input.attachments,
-    started,
-    undefined,
-    async (attachments, sending) => {
-      const {
-        session: { id },
-      } = await server.start({
-        project,
+  const ticket = child ? server.reserveChild(caller, signal) : undefined;
+  from[sender].childStart = ticket?.start;
+  if (child) from[sender].ceiling = ceiling;
+  from[sender].check = () => {
+    ticket?.check();
+    if (child)
+      checkValues(server, caller, [
         agent,
-        mode,
         model,
         thinkingLevel,
-        ...from,
-        ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
-      });
-      from[sender].check = () => server.checkMessage(caller, { session: id });
-      let delivery: { sent: true } | { sent: false; code: string; message: string };
-      try {
-        activeSender(from);
-        if (title !== undefined)
-          server.rename({
-            session: id,
-            title: cutString(server.scrub(caller, title), maxTitleLength),
-          });
-        activeSender(from);
-        sending(id);
-        await server.send({
-          session: id,
-          text,
-          attachments,
-          ...from,
-        });
-        delivery = { sent: true };
-      } catch (error) {
-        if (!(error instanceof MethodError) || signal.aborted) throw error;
-        delivery = { sent: false, ...failure(server, caller, id, "session_start", error) };
-        logDetail(id + " " + delivery.code + " " + delivery.message);
-      }
-      const child = server.session(id).data;
-      const clean = (text: string) => scrub(server, caller, id, text);
-      return {
-        session: {
-          id,
-          title: clean(child.title),
+        baseBranch,
+        branch,
+        ...(input.attachments ?? []),
+      ]);
+    server.checkMessage(caller, { mode });
+  };
+  let creating = false;
+  try {
+    return await withFiles(
+      server,
+      from,
+      agent,
+      input.attachments,
+      started,
+      undefined,
+      async (attachments, sending) => {
+        creating = true;
+        const {
+          session: { id },
+        } = await server.start({
           project,
-          agent: clean(agent),
+          agent,
           mode,
-          model: child.model == null ? child.model : clean(child.model),
-          state: child.state,
-          worktree: child.worktree ? clean(child.worktree.branch) : null,
-        },
-        ...delivery,
-        note: "This session belongs to the user. You learn its progress only through session_read and session_wait.",
-      };
-    },
-  );
+          model,
+          thinkingLevel,
+          ...from,
+          ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
+        });
+        from[sender].check = () => {
+          ticket?.check();
+          server.checkMessage(caller, { session: id }, from[sender].ceiling);
+        };
+        let delivery: { sent: true } | { sent: false; code: string; message: string };
+        try {
+          activeSender(from);
+          if (title !== undefined)
+            server.rename({
+              session: id,
+              title: cutString(server.scrub(caller, title), maxTitleLength),
+            });
+          activeSender(from);
+          sending(id);
+          await server.send({
+            session: id,
+            text,
+            attachments,
+            ...from,
+          });
+          delivery = { sent: true };
+        } catch (error) {
+          if (!(error instanceof MethodError) || signal.aborted) throw error;
+          delivery = { sent: false, ...failure(server, caller, id, "session_start", error) };
+          if (!refusedStart(delivery.code)) ticket?.failed();
+          logDetail(
+            child ? id + " " + delivery.code : id + " " + delivery.code + " " + delivery.message,
+          );
+        }
+        const created = server.session(id).data;
+        const clean = (text: string) => scrub(server, caller, id, text);
+        return {
+          session: {
+            id,
+            title: clean(created.title),
+            project,
+            agent: clean(agent),
+            mode,
+            model: created.model == null ? created.model : clean(created.model),
+            state: created.state,
+            worktree: created.worktree ? clean(created.worktree.branch) : null,
+          },
+          ...delivery,
+          note: child
+            ? "A started turn’s result will arrive without waiting or polling."
+            : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
+        };
+      },
+    );
+  } catch (error) {
+    if (
+      creating &&
+      !signal.aborted &&
+      !from[sender].delivery &&
+      !(error instanceof MethodError && refusedStart(error.code))
+    )
+      ticket?.failed();
+    throw error;
+  } finally {
+    ticket?.release();
+  }
 }
 
 const sendInput = z
@@ -502,10 +569,22 @@ async function sendMessage(
   started: number,
 ) {
   const { session, delivery = "queue" } = input;
+  const child = server.session(session).data.parent === caller;
   if (session === caller)
     throw new ActionError("invalid_input", "You cannot send a message to your own session");
   const from: SentBy = {
-    [sender]: { session: caller, signal, check: () => server.checkMessage(caller, { session }) },
+    [sender]: {
+      session: caller,
+      signal,
+      ceiling: child ? server.session(caller).mode : undefined,
+      check: () => {
+        if (child) {
+          checkValues(server, caller, input.attachments ?? []);
+          checkValues(server, session, [session, ...(input.attachments ?? [])]);
+        }
+        server.checkMessage(caller, { session }, from[sender].ceiling);
+      },
+    },
   };
   return withFiles(
     server,
@@ -515,7 +594,7 @@ async function sendMessage(
     started,
     session,
     async (attachments, sending) => {
-      const text = server.forwarded(caller, input.text);
+      const text = server.forwarded(caller, child ? server.scrub(session, input.text) : input.text);
       sending(session);
       await server.send({ session, delivery, text, attachments, ...from });
       return from[sender].delivery!;
@@ -587,7 +666,7 @@ export const sessionTools = [
     name: "agent_list",
     title: "List agents or models",
     description:
-      "List agents on this machine with availability, permission modes and capabilities. Give an agent id to list its models and thinking levels.",
+      "List agents for sessions and subagents on this machine with availability, permission modes and capabilities. Give an agent id to list its models and thinking levels.",
     input: z.strictObject({ agent: agentIdSchema.optional() }),
     async run(server, caller, { agent }) {
       const clean = (value: string) => server.scrub(caller, value);
@@ -875,6 +954,89 @@ export const sessionTools = [
         ...action(server, caller, session, signal),
       });
       return { outcome: answers === null ? "dismissed" : "answered" };
+    },
+  }),
+];
+
+export const subagentTools = [
+  tool({
+    name: "subagent_start",
+    area: "subagents",
+    title: "Start a subagent",
+    description:
+      "Start a subagent in your project with your permissions or less. It shares your folder unless you request a worktree. Its result arrives as a message. See agent_list for agents and models.",
+    askFirst: true,
+    input: startInput.omit({ project: true }),
+    run: (server, caller, input, signal, log, started) =>
+      startSession(server, caller, input, signal, log, started, true),
+  }),
+  tool({
+    name: "subagent_read",
+    area: "subagents",
+    title: "Read your subagents",
+    description:
+      "List your direct subagents including archived ones. Pass next as cursor for more. Give a session to read its timeline. When older is true, pass the first seq as before, or next for an empty page.",
+    input: z
+      .strictObject({
+        session: id.optional(),
+        cursor: id.optional(),
+        before: z.int().positive().optional(),
+        itemChars: z.int().min(200).max(4000).optional(),
+      })
+      .refine(({ session, cursor, before, itemChars }) =>
+        session === undefined
+          ? before === undefined && itemChars === undefined
+          : cursor === undefined,
+      ),
+    run(server, caller, { session, cursor, before, itemChars = 1000 }) {
+      if (session) return readSession(server, caller, session, before, itemChars);
+      const place = cursor === undefined ? undefined : decode(cursor);
+      if (typeof place === "number" || (place && !z.uuid().safeParse(place.id).success))
+        throw new ActionError("invalid_input", "The subagent cursor is invalid");
+      const rows = server.children(caller, place);
+      const sessions = [];
+      let next: string | null = null;
+      for (const row of rows) {
+        const child = server.session(row.id);
+        const found = { ...summary(server, caller, child), archivedAt: child.data.archivedAt };
+        const after = encode(row);
+        if (encodedBytes({ sessions: [...sessions, found], next: after }) > maxResultBytes)
+          return { sessions, next };
+        sessions.push(found);
+        next = after;
+      }
+      return { sessions, next: rows.length === maxArchivedPageSessions ? next : null };
+    },
+  }),
+  tool({
+    name: "subagent_send",
+    area: "subagents",
+    title: "Send a message to a subagent",
+    description:
+      "Start another turn, queue a follow-up or steer one of your direct subagents. Attach up to ten files by absolute path.",
+    askFirst: true,
+    input: sendInput,
+    run: sendMessage,
+  }),
+  tool({
+    name: "subagent_stop",
+    area: "subagents",
+    title: "Stop a subagent",
+    description:
+      "Stop a direct subagent and its running descendants. Returns the sessions stopped and the number omitted.",
+    askFirst: true,
+    input: z.strictObject({ session: id }),
+    async run(server, caller, { session }, signal) {
+      const from = action(server, caller, session, signal);
+      const stopped: string[] = [];
+      from[sender].stopped = stopped;
+      await server.stop({ session, ...from });
+      const sessions = stopped
+        .slice(0, 50)
+        .map((id) => ({ id, state: server.session(id).data.state }));
+      while (encodedBytes({ sessions, omitted: stopped.length - sessions.length }) > maxResultBytes)
+        sessions.pop();
+      return { sessions, omitted: stopped.length - sessions.length };
     },
   }),
 ];
