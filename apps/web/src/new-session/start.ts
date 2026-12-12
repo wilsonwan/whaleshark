@@ -7,6 +7,8 @@ import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import { getMemory, newSessionKey, remember } from "./memory";
 
+export const goneText = "The new session is no longer on the server";
+
 let attempt = 0;
 let stopWaiting = () => {};
 
@@ -51,7 +53,7 @@ export function abandonStart() {
   Starts a session from the New session view. Null when a start is already on its way. The view
   stays starting, with its text, until the source lists the new session, which is then opened
   if the New session view is still shown. A session the source removes before listing it ends
-  the start with the text kept.
+  the start with the text kept and `goneText` on the failure line.
 */
 export async function startNewSession(
   source: SessionSource,
@@ -91,7 +93,10 @@ export async function startNewSession(
       openSession(source, session);
       focusComposer(id);
     },
-    abandonStart,
+    () => {
+      abandonStart();
+      showFailure(newSessionKey, goneText);
+    },
   );
   return outcome;
 }

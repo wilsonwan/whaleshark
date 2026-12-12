@@ -72,6 +72,18 @@ describe("ordering", () => {
     expect(ids(arranged.archived)).toEqual(["archived-late", "archived-early"]);
   });
 
+  test("Archived at the same time is ordered by id, highest first, as the server orders it", () => {
+    const arranged = arrange(
+      [
+        session("a", { archivedAt: T0 }),
+        session("c", { archivedAt: T0 }),
+        session("b", { archivedAt: T0 }),
+      ],
+      T0,
+    );
+    expect(ids(arranged.archived)).toEqual(["c", "b", "a"]);
+  });
+
   test("a change of state does not move a row", () => {
     const list = [
       session("a", { lastActivity: T0 - minute }),

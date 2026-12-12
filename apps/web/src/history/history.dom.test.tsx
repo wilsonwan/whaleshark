@@ -161,6 +161,39 @@ describe("back and forward", () => {
     expect(disabled(forward())).toBe(true);
   });
 
+  test("an archived session the source holds stays in the history, and the source keeps it", async () => {
+    const now = Date.now();
+    const source = createMockSource({
+      projects: [project("p1", "whaleshark")],
+      sessions: [
+        session("a", { title: "Alpha", lastActivity: now }),
+        session("x", { title: "Shelved", archivedAt: now - minute, lastActivity: now - minute }),
+      ],
+    });
+    const retain = vi.spyOn(source, "retain");
+    const { user } = renderApp({ source });
+    expect(retain).toHaveBeenLastCalledWith([]);
+    await user.click(screen.getByRole("button", { name: /^Archived/ }));
+    await user.click(await screen.findByRole("button", { name: /^Shelved,/ }));
+    expect(retain).toHaveBeenLastCalledWith(["x"]);
+    await user.click(row("Alpha"));
+    expect(retain).toHaveBeenLastCalledWith(["x", "a"]);
+    await user.click(back());
+    expect(shown()).toBe("Shelved");
+    await user.click(back());
+    expect(shown()).toBeNull();
+    await user.click(forward());
+    expect(shown()).toBe("Shelved");
+    act(() => source.remove({ sessions: ["x"] }));
+    expect(shown()).toBeNull();
+    expect(retain).toHaveBeenLastCalledWith(["a"]);
+    await user.click(forward());
+    expect(shown()).toBe("Alpha");
+    await user.click(back());
+    expect(shown()).toBeNull();
+    expect(disabled(back())).toBe(true);
+  });
+
   test("the app adds nothing to the browser's history", async () => {
     const { user } = start();
     const length = window.history.length;

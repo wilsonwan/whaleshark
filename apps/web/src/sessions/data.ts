@@ -29,11 +29,38 @@ export type SettingsChange =
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
+export interface ArchivedList {
+  /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
+  sessions: readonly Session[];
+  /** Whether a page has been loaded since the last reset. */
+  loaded: boolean;
+  /** Whether more archived sessions may follow the last one. */
+  more: boolean;
+  /** Whether more may follow but the list is at its most, so no more are loaded. */
+  full: boolean;
+  loading: boolean;
+  /** Why the last load failed, until the next load starts. */
+  failure: Failure | null;
+}
+
+export const noArchived: ArchivedList = {
+  sessions: [],
+  loaded: false,
+  more: true,
+  full: false,
+  loading: false,
+  failure: null,
+};
+
 export interface SourceState {
   projects: readonly Project[];
+  /** Every session that is not archived, and the archived sessions the source holds. */
   sessions: readonly Session[];
   /** Null while the source has none, as from an older server. */
   settings: MachineSettings | null;
+  /** How many archived sessions there are. Null while it is unknown, as from an older server. */
+  archivedCount: number | null;
+  archived: ArchivedList;
 }
 
 /** A change, as whole entities. */
@@ -43,10 +70,25 @@ export interface SourceChange {
   /** Sessions added or changed. */
   sessions: readonly Session[];
   removedProjects: readonly string[];
+  /** Sessions the source no longer holds, or a session it started and can no longer find. */
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */
   settings?: MachineSettings | null;
+  archivedCount?: number | null;
+  archived?: ArchivedList;
 }
+
+/** The row actions, named by the words a failure notice uses. */
+export type RowAction =
+  | "pin"
+  | "unpin"
+  | "rename"
+  | "snooze"
+  | "wake"
+  | "archive"
+  | "unarchive"
+  | "mark as read"
+  | "mark as unread";
 
 /** Where the data comes from, and the state of its connection. */
 export type ConnectionStatus =
@@ -166,16 +208,42 @@ export interface SessionSource {
   /** Asks for a connection attempt now. */
   retryConnection: () => void;
 
-  pin: (id: string) => Promise<void>;
-  unpin: (id: string) => Promise<void>;
-  rename: (id: string, title: string) => Promise<void>;
+  /*
+    The row actions. None changes the source's sessions itself: the change reaches the UI
+    through a change, as every change does.
+  */
+  pin: (id: string) => Promise<Outcome<void>>;
+  unpin: (id: string) => Promise<Outcome<void>>;
+  /** Fails with `titleRule` for a title the server would refuse, without asking it. */
+  rename: (id: string, title: string) => Promise<Outcome<void>>;
   /** Hides the session until the time, in milliseconds since the epoch. */
-  snooze: (id: string, until: number) => Promise<void>;
-  wake: (id: string) => Promise<void>;
-  archive: (id: string) => Promise<void>;
-  unarchive: (id: string) => Promise<void>;
-  markRead: (id: string) => Promise<void>;
-  markUnread: (id: string) => Promise<void>;
+  snooze: (id: string, until: number) => Promise<Outcome<void>>;
+  wake: (id: string) => Promise<Outcome<void>>;
+  archive: (id: string) => Promise<Outcome<void>>;
+  unarchive: (id: string) => Promise<Outcome<void>>;
+  /** Marks the session read, whatever made it unread. */
+  markRead: (id: string) => Promise<Outcome<void>>;
+  markUnread: (id: string) => Promise<Outcome<void>>;
+  /**
+    Marks the session read as far as this window has shown its timeline. Succeeds and does
+    nothing while no timeline listener follows the session. A mark the user made stays.
+  */
+  markSeen: (id: string) => Promise<Outcome<void>>;
+
+  /** Loads the drawer's next page, or its first after a reset. Does nothing while one loads. */
+  loadArchived: () => void;
+  /**
+    Up to 10 archived sessions whose title or project's name holds every word of the text,
+    newest archived first. The source then holds them as it holds retained sessions, until the
+    next search answers. Null when a newer search replaced this one before its answer was used.
+  */
+  searchArchived: (text: string) => Promise<Outcome<readonly Session[]> | null>;
+  /**
+    The sessions the UI may show again: the one open and those in the history of views. The
+    source never lets go of them while it holds them, and reads them again after a reset. Each
+    call replaces the last.
+  */
+  retain: (ids: readonly string[]) => void;
 
   send: (session: string, text: string, delivery: Delivery) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
