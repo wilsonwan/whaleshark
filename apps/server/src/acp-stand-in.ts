@@ -14,6 +14,7 @@ import {
   standInSessionId,
   startScripts,
   startupErrorText,
+  trustPermission,
   writeRequestId,
   type StandInOutcome,
   type StandInPlayer,
@@ -23,7 +24,7 @@ const [version = "0.0.0", signIn = "0", capabilityList = "none", ...hookArgs] =
   process.argv.slice(2);
 const capabilities = new Set(capabilityList.split(","));
 
-if (hookArgs[0] === "--version") {
+if (hookArgs.includes("--version")) {
   process.stdout.write(`${version}\n`);
   if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
   process.exit(0);
@@ -46,12 +47,13 @@ const startScript = named !== undefined && startScripts.has(named) ? named : und
 const modes = [
   { id: "default", name: "Default" },
   { id: "accept-edits", name: "Accept edits" },
+  ...(startScript === "modes-without-auto" ? [] : [{ id: "auto", name: "Auto" }]),
   { id: "plan", name: "Plan" },
 ];
 
 function modeState(): Record<string, unknown> {
   const state: Record<string, unknown> = {
-    modes: { currentModeId: "default", availableModes: modes },
+    modes: { currentModeId: modeSet ?? "default", availableModes: modes },
   };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
@@ -60,7 +62,7 @@ function modeState(): Record<string, unknown> {
         name: "Mode",
         category: "mode",
         type: "select",
-        currentValue: "default",
+        currentValue: modeSet ?? "default",
         options: modes.map(({ id, name }) => ({ value: id, name })),
       },
     ];
@@ -109,22 +111,27 @@ interface Running {
   sessionId: string;
   cancel: AbortController;
   deaf: boolean;
+  script: string;
+  restored?: () => void;
 }
 
 let running: Running | undefined;
 let prompted = false;
 let modeSet: string | undefined;
 let initializeParams: unknown;
+let projectConfig: unknown;
 let counter = 0;
 const requests = new Map<
   unknown,
   { resolve: (result: unknown) => void; reject: (error: unknown) => void }
 >();
 
-function ask(method: string, params: unknown): Promise<unknown> {
+function ask(method: string, params: unknown, withdraw = false): Promise<unknown> {
   const id = method === "fs/write_text_file" ? writeRequestId : `${askRequestId}-${++counter}`;
   const answer = new Promise<unknown>((resolve, reject) => requests.set(id, { resolve, reject }));
   void write({ jsonrpc: "2.0", id, method, params });
+  if (withdraw)
+    void write({ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: id } });
   return answer;
 }
 
@@ -132,7 +139,8 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
   const name = standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
-  running = { sessionId, cancel, deaf };
+  const turn: Running = { sessionId, cancel, deaf, script: name };
+  running = turn;
   const turns = turnsOf(sessionId) ?? 0;
   const signal = deaf ? undefined : cancel.signal;
   const after: (() => Promise<void>)[] = [];
@@ -145,6 +153,15 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
     args: hookArgs,
     environmentNames: Object.keys(process.env).sort(),
     initialize: initializeParams,
+    projectConfig,
+    async changeMode(mode) {
+      modeSet = mode;
+      const confirmed = new Promise<void>((resolve) => {
+        turn.restored = resolve;
+      });
+      await player.update({ sessionUpdate: "current_mode_update", currentModeId: mode });
+      await confirmed;
+    },
     mode: () => modeSet,
     write,
     writeLine,
@@ -174,6 +191,7 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
     if (!(error instanceof Cancelled)) throw error;
     outcome = { stopReason: "cancelled" };
   }
+  if (cancel.signal.aborted) outcome = { stopReason: "cancelled" };
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
   await ("error" in outcome
@@ -209,6 +227,9 @@ async function untilReleased(): Promise<void> {
 
 async function handle(id: unknown, method: string, params: Params): Promise<void> {
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
+  if (method === "session/new" || method === "session/resume" || method === "session/load") {
+    projectConfig = (params?._meta as Params)?.projectConfig;
+  }
   if (method === "initialize") {
     initializeParams = params;
     if (startScript === "startup") {
@@ -235,7 +256,14 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (startScript === "silent") return;
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
-    await respond(id, { sessionId: createSession(), ...modeState() });
+    const sessionId = createSession();
+    if (startScript === "trust-ask") {
+      await ask("session/request_permission", {
+        ...trustPermission(sessionId, process.cwd()),
+        _meta: { requestId: id },
+      });
+    }
+    await respond(id, { sessionId, ...modeState() });
   } else if (method === "session/resume" || method === "session/load") {
     const sessionId = knownSession(params);
     if (startScript === "auth") return fail(id, -32000, authErrorText);
@@ -243,10 +271,29 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (method === "session/load") await replay(sessionId);
     await respond(id, modeState());
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
-    if (knownSession(params) === undefined) return sessionNotFound(id);
+    const sessionId = knownSession(params);
+    if (sessionId === undefined) return sessionNotFound(id);
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
+    if (startScript === "held-switch") await untilReleased();
     modeSet = String(params?.modeId ?? params?.value);
-    await respond(id, method === "session/set_mode" ? {} : { configOptions: [] });
+    const update = (change: object) =>
+      write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
+    if (method === "session/set_mode") {
+      await respond(id, {});
+      await update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
+    } else {
+      const { configOptions } = modeState();
+      await update({ sessionUpdate: "config_option_update", configOptions });
+      await respond(id, { configOptions });
+    }
+    if (running?.script === "slow") {
+      await update({
+        sessionUpdate: "agent_message_chunk",
+        messageId: "mode",
+        content: { type: "text", text: modeSet },
+      });
+    }
+    running?.restored?.();
   } else if (method === "session/prompt") {
     prompted = true;
     const sessionId = knownSession(params);

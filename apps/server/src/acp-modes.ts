@@ -1,0 +1,228 @@
+import { RequestError } from "@agentclientprotocol/sdk";
+import {
+  maxAgentTextLength,
+  permissionModes,
+  type PermissionMode,
+  type OfferedMode,
+} from "@whaleshark/protocol";
+import type { ModeSwitch } from "./adapter.ts";
+import { chooseMode, readId, type ModeTarget } from "./acp-answers.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
+import type { AcpLink } from "./acp-stream.ts";
+import { acpTexts } from "./acp-texts.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
+import { cutString } from "./item-size.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export function offeredModes(hooks: AcpHooks): OfferedMode[] {
+  return permissionModes.flatMap((mode): OfferedMode[] => {
+    const target = (hooks.modes ?? { "full-access": "app" })[mode];
+    if (!readId(target) || (target === "app" && mode !== "full-access")) return [];
+    return [{ mode, enforcedBy: target === "app" ? "app" : "agent" }];
+  });
+}
+
+type Selection = {
+  id: string;
+  mismatch: boolean;
+  observed?: string;
+  wake: () => void;
+};
+
+function current(answer: unknown): string | null | undefined {
+  if (!isObject(answer)) return undefined;
+  const ids: unknown[] = [];
+  if (isObject(answer.modes)) ids.push(answer.modes.currentModeId);
+  if (Array.isArray(answer.configOptions)) {
+    for (const option of answer.configOptions) {
+      if (isObject(option) && option.category === "mode") ids.push(option.currentValue);
+    }
+  }
+  if (!ids.length) return undefined;
+  return ids.every((id) => id === ids[0]) ? (readId(ids[0]) ?? null) : null;
+}
+
+export class AcpModes {
+  readonly #hooks: AcpHooks;
+  readonly #clock: SessionClock;
+  readonly #targets = new Map<string, ModeTarget>();
+  readonly #blocked = new Set<PermissionMode>();
+  #mode: PermissionMode;
+  #initial?: string;
+  #selection?: Selection;
+  #verified = false;
+
+  constructor(hooks: AcpHooks, mode: PermissionMode, clock: SessionClock) {
+    this.#hooks = hooks;
+    this.#mode = mode;
+    this.#clock = clock;
+  }
+
+  get mode() {
+    return this.#mode;
+  }
+  get verified() {
+    return this.#verified;
+  }
+  get advancePermission() {
+    return (
+      this.#mode === "full-access" &&
+      (!this.#hooks.modes || this.#hooks.modes["full-access"] === "app")
+    );
+  }
+
+  #target(mode: PermissionMode) {
+    const target = this.#hooks.modes?.[mode];
+    return mode === "full-access" && (!this.#hooks.modes || target === "app")
+      ? (this.#hooks.fullAccessBase ?? this.#initial)
+      : target;
+  }
+
+  #refused(): ModeSwitch {
+    return { outcome: "refused", text: acpTexts.modeUnavailable(this.#hooks.name) };
+  }
+
+  remember(mode: PermissionMode): ModeSwitch {
+    if (!offeredModes(this.#hooks).some((offer) => offer.mode === mode)) return this.#refused();
+    this.#mode = mode;
+    return { outcome: "switched" };
+  }
+
+  #readPolicy(answer: unknown) {
+    if (!this.#hooks.modeAllowed || !isObject(answer) || !Array.isArray(answer.configOptions))
+      return;
+    this.#blocked.clear();
+    for (const mode of permissionModes) {
+      if (!this.#hooks.modeAllowed(mode, answer.configOptions)) this.#blocked.add(mode);
+    }
+  }
+
+  #readTargets(answer: unknown, configOnly = false) {
+    this.#readPolicy(answer);
+    for (const { mode } of offeredModes(this.#hooks)) {
+      const id = this.#target(mode);
+      if (id === undefined) continue;
+      const choice = chooseMode(answer, id);
+      if (choice) this.#targets.set(id, choice.target);
+      else if (!configOnly || this.#targets.get(id)?.type === "config") this.#targets.delete(id);
+    }
+  }
+
+  open(answer: unknown): ModeSwitch | undefined {
+    const id = current(answer);
+    if (id === null || !offeredModes(this.#hooks).some((offer) => offer.mode === this.#mode))
+      return this.#refused();
+    this.#initial = id === "auto" || id === this.#hooks.modes?.auto ? undefined : id;
+    this.#readTargets(answer);
+    const target = this.#target(this.#mode);
+    if (target === undefined) {
+      if (id !== undefined || !this.advancePermission || this.#hooks.fullAccessBase !== undefined)
+        return this.#refused();
+    } else if (!this.#targets.has(target)) return this.#refused();
+    if (target !== id) return undefined;
+    if (this.#blocked.has(this.#mode)) return this.#refused();
+    this.#verified = true;
+    return { outcome: "switched" };
+  }
+
+  /** True when the session must restore its mode. */
+  update(update: Fields): boolean {
+    let id: string | null | undefined;
+    if (update.sessionUpdate === "current_mode_update") id = readId(update.currentModeId) ?? null;
+    else if (update.sessionUpdate === "config_option_update") {
+      id = current(update);
+      if (id === undefined) {
+        this.#readPolicy(update);
+        if (this.#selection || !this.#blocked.has(this.#mode)) return false;
+        this.#verified = false;
+        return true;
+      }
+      this.#readTargets(update, true);
+    } else return false;
+    const selection = this.#selection;
+    if (selection) {
+      selection.observed = id ?? undefined;
+      selection.mismatch ||= id !== selection.id;
+      selection.wake();
+      return false;
+    }
+    if (
+      id === this.#target(this.#mode) &&
+      id &&
+      this.#targets.has(id) &&
+      !this.#blocked.has(this.#mode)
+    )
+      return false;
+    this.#verified = false;
+    return true;
+  }
+
+  close() {
+    this.#selection?.wake();
+    this.#verified = false;
+  }
+
+  async select(
+    mode: PermissionMode,
+    link: AcpLink,
+    sessionId: string,
+    limit: number,
+  ): Promise<ModeSwitch> {
+    const id = this.#target(mode);
+    if (this.#verified && id === this.#target(this.#mode)) {
+      return this.#blocked.has(mode) ? this.#refused() : this.remember(mode);
+    }
+    if (id === undefined) return this.#refused();
+    const target = this.#targets.get(id);
+    if (!target) return this.#refused();
+    const previous = this.#verified;
+    this.#verified = false;
+    const selection: Selection = { id, mismatch: false, wake: () => {} };
+    const observed = new Promise<void>((resolve) => (selection.wake = resolve));
+    this.#selection = selection;
+    let timer: unknown;
+    const failed = { outcome: "failed", text: acpTexts.didNotAnswer(this.#hooks.name) } as const;
+    try {
+      if (target.type === "config") {
+        const answer = await link.request(
+          "session/set_config_option",
+          { sessionId, configId: target.configId, value: id },
+          limit,
+        );
+        if (current(answer) === undefined) return failed;
+        const choice = chooseMode(answer, id);
+        if (
+          current(answer) !== id ||
+          choice?.target.type !== "config" ||
+          choice.target.configId !== target.configId ||
+          !choice.current
+        )
+          return this.#refused();
+        this.#readTargets(answer, true);
+      } else {
+        timer = this.#clock.setTimeout(selection.wake, limit);
+        const answer = await link.request("session/set_mode", { sessionId, modeId: id }, limit);
+        const state = current(answer);
+        if (state === undefined) await observed;
+        else if (state !== id) return this.#refused();
+        if (!selection.mismatch && !selection.observed && state === undefined) return failed;
+      }
+      await link.settled();
+      if (selection.mismatch || !this.#targets.has(id) || this.#blocked.has(mode))
+        return this.#refused();
+      this.#verified = true;
+      return this.remember(mode);
+    } catch (error) {
+      if (!(error instanceof RequestError)) return failed;
+      if (error.code !== -32602 && error.code !== -32601)
+        return { outcome: "failed", text: acpTexts.unreadableAnswer(this.#hooks.name) };
+      this.#verified =
+        previous && !selection.observed && !selection.mismatch && !this.#blocked.has(this.#mode);
+      const text = cutString(error.message.replace(/\p{Cc}/gu, " ").trim(), maxAgentTextLength);
+      return { outcome: "refused", text: text || acpTexts.modeUnavailable(this.#hooks.name) };
+    } finally {
+      if (timer !== undefined) this.#clock.clearTimeout(timer);
+      this.#selection = undefined;
+    }
+  }
+}

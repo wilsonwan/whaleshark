@@ -49,6 +49,7 @@ export interface AgentProcessOptions {
   onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;
+  onOutputEnd?: () => void;
   /** Called once, when the process has ended and its output has been read. */
   onExit: (exit: ProcessExit) => void;
 }
@@ -146,6 +147,7 @@ export class AgentProcess {
     this.started.catch(() => {});
     child.stdin?.on("error", () => {});
     child.stdout?.setEncoding("utf8").on("data", (text: string) => options.onOutput(text));
+    if (options.onOutputEnd) child.stdout?.once("end", options.onOutputEnd);
     const stderr = new LineSplitter(
       maxStderrLine,
       (line) => {
@@ -200,10 +202,10 @@ export class AgentProcess {
   }
 
   /** Writes text to the process's input. Nothing happens once it has ended. */
-  write(text: string): void {
+  write(text: string, written?: () => void): void {
     const stdin = this.#child.stdin;
-    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded) return;
-    stdin.write(text);
+    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded) return written?.();
+    stdin.write(text, written);
   }
 
   /**
