@@ -1,4 +1,9 @@
 import type {
+  Agent as ProtocolAgent,
+  KnownEvent,
+  Params,
+  Result,
+  SetupRun,
   Attachment,
   Page,
   FilesFindResult,
@@ -142,7 +147,22 @@ export const noCapabilities: AgentCapabilities = {
   files: false,
 };
 
+export type SetupEvent = Extract<
+  KnownEvent,
+  { name: "agents.setupChanged" | "agents.setupOutput" }
+>;
+export type SetupSnapshot = Result<"agents.setupRuns">["runs"];
+export interface SetupSource {
+  setupStart: (params: Params<"agents.setupStart">) => Promise<Outcome<SetupRun>>;
+  setupInput: (params: Params<"agents.setupInput">) => Promise<Outcome<void>>;
+  setupStop: (params: Params<"agents.setupStop">) => Promise<Outcome<void>>;
+  /** Called on receipt of the snapshot, before the source resolves the returned promise. */
+  setupRuns: (receive?: (runs: SetupSnapshot) => void) => Promise<Outcome<SetupSnapshot>>;
+  subscribeSetup: (listener: (event: SetupEvent) => void) => () => void;
+}
+
 export interface Agent {
+  setup?: ProtocolAgent["setup"];
   id: string;
   name: string;
   state: AgentState;
@@ -211,7 +231,7 @@ export type StartOutcome =
   | { outcome: "not-started"; failure: Failure }
   | { outcome: "not-sent"; session: string; failure: Failure };
 
-export interface SessionSource {
+export interface SessionSource extends SetupSource {
   /** The current projects and sessions, or undefined while the source has delivered nothing. */
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
@@ -327,7 +347,7 @@ export interface SessionSource {
     The session start actions. Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
-  listAgents: () => Promise<Outcome<readonly Agent[]>>;
+  listAgents: (fresh?: boolean) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 

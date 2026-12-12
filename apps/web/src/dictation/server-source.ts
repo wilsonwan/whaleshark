@@ -25,7 +25,7 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
-  let connection: number | undefined;
+  let connection: { id: number; machine: string } | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
   type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
   const opening = new Set<{ ended?: Ending }>();
@@ -49,7 +49,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     eventSinceSubscribe = false;
     void server.request("dictation.subscribe", {}).then((outcome) => {
       if (asked !== subscription) return;
-      if (outcome.outcome === "result" && outcome.connection === on) {
+      if (outcome.outcome === "result" && outcome.connection === on.id) {
         if (!eventSinceSubscribe) {
           publish({ status: "available", state: outcome.result });
         }
@@ -66,9 +66,9 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
 
   function applyState(next: ServerState) {
     if (next.state === "connected" && next.features.includes(dictationFeature)) {
-      if (next.connection === connection) return;
+      if (next.connection === connection?.id && next.machine === connection.machine) return;
       active = undefined;
-      connection = next.connection;
+      connection = { id: next.connection, machine: next.machine };
       publish(unavailable("subscribing"));
       subscribe();
       return;
@@ -86,8 +86,9 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       subscribe();
       return;
     }
-    if (event.connection !== connection) return;
+    if (event.connection !== connection.id) return;
     if (
+      event.name === "dictation.notice" ||
       event.name === "dictation.text" ||
       event.name === "dictation.preview" ||
       event.name === "dictation.ended"
@@ -122,6 +123,15 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     params: Params<M>,
   ): Promise<Outcome<Result<M>>> {
     if (status.status !== "available") return failed(appFailures.not_connected);
+    if (
+      !status.state.cloud &&
+      (method === "dictation.setKey" ||
+        method === "dictation.removeKey" ||
+        method === "dictation.consent" ||
+        (method === "dictation.configure" &&
+          Object.keys(params).some((field) => field !== "device" && field !== "model")))
+    )
+      return failed("Cloud dictation is unavailable.");
     const on = connection;
     const outcome = await server.request(method, params);
     if (
@@ -132,9 +142,10 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       return failed(appFailures.connection_lost, "connection_lost");
     }
     if (outcome.outcome === "result")
-      return outcome.connection === on
+      return outcome.connection === on?.id
         ? ok(outcome.result)
         : failed(appFailures.connection_lost, "connection_lost");
+    if (method === "dictation.setKey") return failed("Could not save the key.");
     if (outcome.outcome === "error") return failed(outcome.message, outcome.code);
     return failed(appFailures[outcome.reason]);
   }
@@ -172,11 +183,10 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         listeners.delete(listener);
       };
     },
-    configure: (change) =>
-      call("dictation.configure", {
-        ...(change.model === undefined ? {} : { model: change.model }),
-        ...(change.device === undefined ? {} : { device: change.device }),
-      }),
+    configure: (change) => call("dictation.configure", change),
+    setKey: (params) => call("dictation.setKey", params),
+    removeKey: (params) => call("dictation.removeKey", params),
+    consent: (params) => call("dictation.consent", params),
     download: (model) => call("dictation.download", { model }),
     cancelDownload: (model) => call("dictation.cancelDownload", { model }),
     deleteModel: (model) => call("dictation.deleteModel", { model }),

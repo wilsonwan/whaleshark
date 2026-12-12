@@ -1,0 +1,349 @@
+import { errorCode, setupEvents, type Params, type SetupRun } from "@whaleshark/protocol";
+import { listAgents } from "../new-session/agents";
+import type { SessionSource, SetupEvent, SetupSnapshot } from "../sessions/data";
+import { failed, ok, type Failure, type Outcome } from "../sessions/project-actions";
+import { append, blocked, type Action, type Output } from "./setup";
+
+export interface Run {
+  summary: SetupRun;
+  text: string;
+  link?: string;
+  owned: boolean;
+  interrupted?: boolean;
+  missing?: boolean;
+  sending?: boolean;
+  stopping?: boolean;
+  error?: string;
+}
+
+interface Read {
+  active: Run[];
+  ended: Set<string>;
+}
+
+interface PendingStart {
+  agent: string;
+  action: Action;
+  login?: Run;
+  lost: () => void;
+}
+
+function forgetOwner(run: Run) {
+  run.owned = false;
+  if (run.summary.action === "signIn") {
+    run.text = "";
+    run.link = undefined;
+  }
+}
+
+export class Setups {
+  readonly source: SessionSource;
+  readonly machine: string;
+  #connection?: number;
+  #read?: Read;
+  #unsubscribe?: () => void;
+  #listeners = new Set<() => void>();
+  #version = 0;
+  #runs = new Map<string, Run>();
+  #starting?: PendingStart;
+  #early = new Map<string, Output>();
+  status: "loading" | "ready" | "offline" | "unsupported" | "failed" = "offline";
+  error?: string;
+
+  constructor(source: SessionSource, machine: string) {
+    this.source = source;
+    this.machine = machine;
+  }
+
+  snapshot = () => this.#version;
+  #notify() {
+    this.#version++;
+    for (const listener of this.#listeners) listener();
+  }
+
+  #current() {
+    const status = this.source.getConnection();
+    if (status.source === "sample") return 0;
+    if (status.state.machine === this.machine && status.state.state === "connected")
+      return status.state.connection;
+    return undefined;
+  }
+
+  #connect = () => {
+    const next = this.#current();
+    if (next === this.#connection) return;
+    this.#connection = next;
+    this.#read = undefined;
+    const pending = this.#starting;
+    this.#starting = undefined;
+    pending?.lost();
+    this.#early.clear();
+    for (const run of this.#runs.values()) {
+      if (
+        (run.owned || run === pending?.login) &&
+        run.summary.action === "signIn" &&
+        run.summary.state === "running"
+      )
+        run.interrupted = true;
+      forgetOwner(run);
+    }
+    this.status = "offline";
+    this.error = undefined;
+    if (next !== undefined) this.refresh();
+    else this.#notify();
+  };
+
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    if (this.#listeners.size === 1) {
+      const stopEvents = this.source.subscribeSetup(this.#event);
+      const stopConnection = this.source.subscribeConnection(this.#connect);
+      this.#unsubscribe = () => {
+        stopEvents();
+        stopConnection();
+      };
+    }
+    if (this.#current() !== this.#connection) this.#connect();
+    else if (this.#connection !== undefined) this.refresh();
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#listeners.size === 0) {
+        this.#unsubscribe?.();
+        this.#read = undefined;
+        this.#early.clear();
+        this.#starting?.lost();
+        this.#starting = undefined;
+        for (const run of this.#runs.values())
+          if (run.summary.action === "signIn") forgetOwner(run);
+      }
+    };
+  };
+
+  active() {
+    return [...this.#runs.values()].filter(
+      (run) => run.summary.state === "running" && !run.missing,
+    );
+  }
+
+  reason(agent: string, action: Action) {
+    if (this.#connection === undefined || this.#connection !== this.#current())
+      return "Connect to the machine first.";
+    if (this.status !== "ready") return "Waiting for the list of setups.";
+    if (this.#starting) return "Waiting for setup to start.";
+    return blocked(
+      this.active().map((run) => run.summary),
+      agent,
+      action,
+    );
+  }
+
+  #track(summary: SetupRun) {
+    let run = this.#runs.get(summary.id);
+    if (!run) {
+      run = { summary, text: "", owned: false };
+      this.#runs.set(summary.id, run);
+    }
+    if (run.summary.state === "running") run.summary = summary;
+    const early = this.#early.get(summary.id);
+    if (early) {
+      this.#early.delete(summary.id);
+      this.#write(run, early);
+    }
+    return run;
+  }
+
+  #write(run: Run, output: Output) {
+    const login = run.summary.action === "signIn";
+    if (login && !run.owned) {
+      if (this.#starting?.action !== "signIn" || this.#starting.agent !== run.summary.agent) return;
+      this.#starting.login = run;
+    }
+    run.text = append(run.text, output);
+    if (login && output.link) run.link = output.link;
+  }
+
+  #event = (event: SetupEvent) => {
+    if (this.#connection === undefined || this.#current() !== this.#connection) return;
+    const action =
+      event.name === "agents.setupChanged"
+        ? event.data.run.action
+        : this.#runs.get(event.data.run)?.summary.action;
+    if (this.#read && action !== "signIn") {
+      // Desktop events arrive synchronously, replies as promises. Only install history overlaps live output.
+      const on = this.#connection;
+      queueMicrotask(() => {
+        if (on === this.#connection && this.#listeners.size) this.#apply(event);
+      });
+    } else this.#apply(event);
+  };
+
+  #apply(event: SetupEvent) {
+    if (event.name === "agents.setupChanged") {
+      const { run } = event.data;
+      const tracked = this.#track(run);
+      if (run.state !== "running") {
+        this.#read?.ended.add(run.id);
+        if (this.#starting?.agent !== run.agent && (run.action === "install" || !tracked.owned))
+          this.#runs.delete(run.id);
+        listAgents(this.source, true);
+      }
+    } else {
+      const parsed = setupEvents["agents.setupOutput"].data.safeParse(event.data);
+      if (!parsed.success) return;
+      const output = parsed.data;
+      const run = this.#runs.get(output.run);
+      if (run?.summary.state === "running") this.#write(run, output);
+      if (!run && this.#starting) {
+        const held = this.#early;
+        const previous = held.get(output.run);
+        held.set(output.run, {
+          run: output.run,
+          text: append(previous?.text ?? "", output),
+          link: output.link ?? previous?.link,
+          replace:
+            previous?.replace ||
+            (output.replace && !previous?.text.includes("\n") ? true : undefined),
+        });
+      }
+    }
+    this.#notify();
+  }
+
+  refresh = () => {
+    if (this.#read || this.#connection === undefined || this.#current() !== this.#connection)
+      return;
+    const read: Read = { active: this.active(), ended: new Set() };
+    this.#read = read;
+    this.error = undefined;
+    this.status = "loading";
+    this.#notify();
+    void this.source
+      .setupRuns((snapshot) => {
+        if (this.#read === read) this.#reconcile(read, snapshot);
+      })
+      .then((result) => {
+        if (read !== this.#read) return;
+        this.#read = undefined;
+        if (result.ok) this.status = "ready";
+        else if (result.failure.code === errorCode.unknownMethod) {
+          this.status = "unsupported";
+          this.#reconcile(read, []);
+        } else {
+          this.status = "failed";
+          this.error = result.failure.message;
+        }
+        this.#notify();
+      });
+  };
+
+  #reconcile(read: Read, snapshot: SetupSnapshot) {
+    let reload = false;
+    for (const run of read.active) {
+      if (run.summary.state !== "running" || snapshot.some((item) => item.id === run.summary.id))
+        continue;
+      run.missing = true;
+      forgetOwner(run);
+      this.#runs.delete(run.summary.id);
+      reload = true;
+    }
+    for (const { text, ...entry } of snapshot) {
+      if (read.ended.has(entry.id)) continue;
+      if (entry.state === "running") {
+        const run = this.#track(entry);
+        if (entry.action === "install") run.text = text ?? "";
+      } else {
+        const known = this.#runs.get(entry.id);
+        if (known?.summary.state === "running") reload = true;
+        if (this.#starting?.agent === entry.agent && this.#starting.action === entry.action) {
+          this.#track(entry);
+          reload = true;
+        } else if (known) {
+          known.summary = entry;
+          if (!known.owned || entry.action === "install") this.#runs.delete(entry.id);
+        }
+      }
+    }
+    if (reload) listAgents(this.source, true);
+  }
+
+  #refused(failure: Failure, run?: Run) {
+    switch (failure.code) {
+      case errorCode.notFound:
+      case errorCode.notAllowed:
+        if (run) forgetOwner(run);
+        this.refresh();
+        break;
+      case errorCode.setupBusy:
+        this.refresh();
+        break;
+      case errorCode.invalidParams:
+      case errorCode.unknownAgent:
+      case errorCode.unsupported:
+      case errorCode.agentUnavailable:
+        listAgents(this.source, true);
+    }
+  }
+
+  async start(params: Params<"agents.setupStart">): Promise<Outcome<Run> | null> {
+    const reason = this.reason(params.agent, params.action);
+    if (reason) return failed(reason);
+    let lose!: () => void;
+    const lost = new Promise<null>((resolve) => {
+      lose = () => resolve(null);
+    });
+    const pending: PendingStart = { agent: params.agent, action: params.action, lost: lose };
+    this.#starting = pending;
+    this.#notify();
+    const result = await Promise.race([this.source.setupStart(params), lost]);
+    if (!result || this.#starting !== pending)
+      return pending.login?.interrupted ? ok(pending.login) : null;
+    const known = result.ok && this.#runs.has(result.value.id);
+    const run = result.ok ? this.#track(result.value) : undefined;
+    if (run && !known && run.summary.state !== "running") listAgents(this.source, true);
+    this.#starting = undefined;
+    if (run) run.owned = true;
+    if (!result.ok) this.#refused(result.failure);
+    this.#early.clear();
+    for (const [id, item] of this.#runs) {
+      if (item !== run && item.summary.state !== "running") this.#runs.delete(id);
+    }
+    this.#notify();
+    return result.ok ? ok(run!) : result;
+  }
+
+  close(run: Run) {
+    if (run.summary.action === "signIn") {
+      forgetOwner(run);
+    }
+    if (run.summary.state !== "running") this.#runs.delete(run.summary.id);
+  }
+
+  async control(run: Run, text?: string) {
+    const id = run.summary.id;
+    const sending = text !== undefined;
+    if (
+      !run.owned ||
+      run.summary.state !== "running" ||
+      run.stopping ||
+      (sending && run.sending) ||
+      this.#connection === undefined ||
+      this.#connection !== this.#current()
+    )
+      return;
+    run.error = undefined;
+    if (sending) run.sending = true;
+    else run.stopping = true;
+    this.#notify();
+    const result = await (sending
+      ? this.source.setupInput({ run: id, text })
+      : this.source.setupStop({ run: id }));
+    if (!run.owned || run.summary.state !== "running") return;
+    if (sending) run.sending = false;
+    if (!result.ok) {
+      if (!sending) run.stopping = false;
+      run.error = result.failure.message;
+      this.#refused(result.failure, run);
+    }
+    this.#notify();
+  }
+}
