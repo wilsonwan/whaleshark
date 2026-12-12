@@ -40,6 +40,7 @@ import { maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
+import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
@@ -226,6 +227,13 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const limits = new PlanLimits({
+    adapters: options.adapters,
+    check: (adapter) => checks.get(adapter),
+    environment: () => environments.get(),
+    clock: sessionClock,
+    log: parts.log,
+  });
   const models = new AgentModels({
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
@@ -257,6 +265,8 @@ function serverHandlers(
     clock: sessionClock,
   });
   const sessions = new Sessions({
+    limits,
+    limitSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
@@ -380,12 +390,14 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    const readers = limits.close();
+    checks.close();
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
     sessions.usage.stop();
     terminals.stop();
-    await sessions.close();
+    await Promise.all([readers, sessions.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -449,9 +461,12 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
+    "usage.limits": (params) => limits.list(params.refresh),
+    "usage.spendReset": (params) => limits.spend(params.agent),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
+      if (params.continueAfterLimit === false) sessions.cancelContinues();
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),

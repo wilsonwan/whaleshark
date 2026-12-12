@@ -1,0 +1,50 @@
+import { z } from "zod";
+import { maxAgents } from "./agents.ts";
+import { agentIdSchema } from "./directory.ts";
+import { boundedText, safeCount } from "./messages.ts";
+
+export const maxLimitWindows = 16;
+export const maxLimitText = 100;
+export const maxLimitMessage = 400;
+
+export const limitWindowSchema = z.object({
+  id: z.string().regex(/^[ -~]{1,64}$/u),
+  label: boundedText(maxLimitText),
+  scope: boundedText(maxLimitText).nullable(),
+  percentUsed: z
+    .number()
+    .min(0)
+    .max(100)
+    .refine((value) => Number.isInteger(value * 10))
+    .nullable(),
+  resetsAt: safeCount().nullable(),
+  lengthMs: z
+    .int()
+    .min(60_000)
+    .max(400 * 86_400_000)
+    .nullable(),
+});
+export type LimitWindow = z.output<typeof limitWindowSchema>;
+
+export const limitsSchema = z.object({
+  plan: boundedText(maxLimitText).nullable(),
+  windows: z.array(limitWindowSchema).max(maxLimitWindows),
+  banked: safeCount().max(1000).nullable(),
+});
+export type Limits = z.output<typeof limitsSchema>;
+
+export const agentLimitsSchema = z.object({
+  agent: agentIdSchema,
+  state: z.enum(["ok", "missing", "failed", "waiting"]),
+  limits: limitsSchema.nullable(),
+  readAt: safeCount().nullable(),
+  message: boundedText(maxLimitMessage).nullable(),
+  spendReset: z.boolean(),
+});
+export type AgentLimits = z.output<typeof agentLimitsSchema>;
+
+export const usageLimitsParamsSchema = z.object({ refresh: z.boolean().optional() });
+export const usageLimitsResultSchema = z.object({
+  agents: z.array(agentLimitsSchema).max(maxAgents),
+});
+export const usageSpendResetParamsSchema = z.object({ agent: agentIdSchema });
