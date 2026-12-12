@@ -1,3 +1,4 @@
+import { OriginLine, useOrigin } from "../sessions/Origin";
 import { Pencil, Send, X } from "lucide-react";
 import { useId } from "react";
 import type { QueueEntry } from "../sessions/data";
@@ -9,7 +10,7 @@ import { Tooltip } from "../ui/Tooltip";
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
 
-export const waitingLine = "Queued messages wait. They send after the next reply that finishes.";
+export const waitingLine = "Follow-ups are waiting in the queue.";
 
 const kindLabels: Record<QueueEntry["kind"], string> = {
   steer: "Steering:",
@@ -29,58 +30,66 @@ interface Actions {
 
 function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
   const descriptionId = useId();
+  const sender = useOrigin(entry.from?.session);
   const followUp = entry.kind === "follow-up";
   const busy = actions.pending.has(entry.id);
   return (
-    <li aria-describedby={descriptionId} className="flex min-h-7 items-center gap-2 text-small">
-      <span className="shrink-0 text-muted">{kindLabels[entry.kind]}</span>
-      <Tooltip content={<Revealed text={cut(entry.text, fullTextLimit)} />} side="top">
-        <span className="min-w-0 flex-1 truncate">
-          <Revealed text={cut(entry.text, rowTextLimit)} />
+    <li
+      aria-label={sender ? `Message from ${sender.name}` : undefined}
+      aria-describedby={descriptionId}
+      className="shrink-0 text-small"
+    >
+      {sender && <OriginLine label="From" origin={sender} />}
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="shrink-0 text-muted">{kindLabels[entry.kind]}</span>
+        <Tooltip content={<Revealed text={cut(entry.text, fullTextLimit)} />} side="top">
+          <span className="min-w-0 flex-1 truncate">
+            <Revealed text={cut(entry.text, rowTextLimit)} />
+          </span>
+        </Tooltip>
+        {entry.attachments?.length ? (
+          <span className="shrink-0 text-muted">
+            +{entry.attachments.length}{" "}
+            {entry.attachments.length === 1 ? "attachment" : "attachments"}
+          </span>
+        ) : null}
+        <span id={descriptionId} className="sr-only">
+          <Revealed text={cut(entry.text, fullTextLimit)} />
         </span>
-      </Tooltip>
-      {entry.attachments?.length ? (
-        <span className="shrink-0 text-muted">
-          +{entry.attachments.length}{" "}
-          {entry.attachments.length === 1 ? "attachment" : "attachments"}
-        </span>
-      ) : null}
-      <span id={descriptionId} className="sr-only">
-        <Revealed text={cut(entry.text, fullTextLimit)} />
-      </span>
-      {followUp ? (
-        <span className="flex shrink-0 items-center">
-          <IconButton
-            label="Edit"
-            icon={<Pencil />}
-            tooltip={actions.occupied ? "Empty the field first to edit this message" : undefined}
-            focusableWhenDisabled
-            disabled={actions.occupied || busy}
-            onClick={() => actions.onEdit(entry)}
-          />
-          {actions.turnRuns ? null : (
+        {followUp ? (
+          <span className="flex shrink-0 items-center">
             <IconButton
-              label="Send now"
-              icon={<Send />}
-              tooltip={
-                actions.sendBlocked ??
-                (actions.occupied ? "Empty the field first to send this message now" : undefined)
-              }
+              label="Edit"
+              icon={<Pencil />}
+              tooltip={actions.occupied ? "Empty the field first to edit this message" : undefined}
               focusableWhenDisabled
-              disabled={!!actions.sendBlocked || actions.occupied || busy}
-              onClick={() => actions.onSendNow(entry)}
+              disabled={actions.occupied || busy}
+              onClick={() => actions.onEdit(entry)}
             />
-          )}
-          <IconButton
-            label="Remove"
-            icon={<X />}
-            disabled={busy}
-            onClick={() => actions.onRemove(entry)}
-          />
-        </span>
-      ) : entry.kind === "steer" ? (
-        <span className="shrink-0 text-muted">Waiting for the agent</span>
-      ) : null}
+            {actions.turnRuns ? null : (
+              <IconButton
+                label="Send now"
+                icon={<Send />}
+                tooltip={
+                  actions.sendBlocked ??
+                  (actions.occupied ? "Empty the field first to send this message now" : undefined)
+                }
+                focusableWhenDisabled
+                disabled={!!actions.sendBlocked || actions.occupied || busy}
+                onClick={() => actions.onSendNow(entry)}
+              />
+            )}
+            <IconButton
+              label="Remove"
+              icon={<X />}
+              disabled={busy}
+              onClick={() => actions.onRemove(entry)}
+            />
+          </span>
+        ) : entry.kind === "steer" ? (
+          <span className="shrink-0 text-muted">Waiting for the agent</span>
+        ) : null}
+      </div>
     </li>
   );
 }
