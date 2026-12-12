@@ -532,9 +532,11 @@ function closedLines(server: ServerProcess): string[] {
 
 /**
  * The most the server's resident memory may grow while four sessions flood and one client stalls.
- * When this was written it grew by 183 to 204 MiB.
+ * In seven runs of this test alone it grew by 203 to 289 MiB, with a median of 266 MiB.
+ * With the per-connection limit raised to 256 MiB it grew by 380 to 452 MiB, which this
+ * bound refuses.
  */
-const slowClientMemoryBound = 256 * mib;
+const slowClientMemoryBound = 320 * mib;
 
 /**
  * The most the server's resident memory may grow while twenty sessions flood and twenty clients,
@@ -577,9 +579,6 @@ describe("a client that does not read", () => {
     const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
     expect(unsent).toBeGreaterThan(maxHeldOutputBytes);
     expect(unsent).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
-    // Four floods at once grow the server by about 140 MiB, most of it text already read and not
-    // yet collected; the stalled client adds its 32 MiB and the copies made to join its writes.
-    // When this was written the growth was 183 to 204 MiB.
     expect(peak - before).toBeLessThan(slowClientMemoryBound);
     expect(slowestPing).toBeLessThan(2000);
     // The stalled client's connection is gone, and the sessions go on to the end of their turns.

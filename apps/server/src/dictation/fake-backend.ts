@@ -4,6 +4,7 @@ import type { EngineDevice, EngineSystem, LoadedModel, PreviewText } from "./spe
 
 export type FakeScript =
   | { name: "echo" }
+  | { name: "words"; supported: boolean; fail?: boolean }
   | { name: "stream" }
   /**
    * Every call waits for one byte from the Unix socket at `steps`, after writing the call's name
@@ -89,7 +90,11 @@ class FakeBackend implements EngineBackend {
       name === "stream" ||
       name === "text" ||
       (this.#script.name === "slow" && this.#script.stream === true);
-    return { device: gpu ? "gpu" : "cpu", liveText: streams, wordList: streams };
+    return {
+      device: gpu ? "gpu" : "cpu",
+      liveText: streams,
+      wordList: this.#script.name === "words" ? this.#script.supported : streams,
+    };
   }
 
   async loadVoiceDetection(): Promise<void> {
@@ -125,10 +130,14 @@ class FakeBackend implements EngineBackend {
     this.#peak = 0;
   }
 
-  async transcribe(pcm: Int16Array): Promise<string> {
+  async transcribe(pcm: Int16Array, wordList: readonly string[]): Promise<string> {
     this.#requireModel();
     await this.#step("transcribe");
     const script = this.#script;
+    if (script.name === "words") {
+      if (script.fail && wordList.length) throw new Error(`Could not encode ${wordList[0]}`);
+      return JSON.stringify(wordList);
+    }
     if (script.name === "hang") {
       process.stderr.write("transcribe hangs\n");
       return new Promise<string>(() => {});

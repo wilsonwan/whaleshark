@@ -1,3 +1,5 @@
+import { vocabulary } from "./correction.ts";
+import { WordLists } from "./word-lists.ts";
 import { errorCode, maxDictationEndMessageLength } from "@whaleshark/protocol";
 import { randomUUID } from "node:crypto";
 import { MethodError } from "../method-error.ts";
@@ -20,6 +22,11 @@ export interface DictationHandlerOptions {
 
 export type DictationHandlers = Pick<
   Handlers,
+  | "dictation.wordList"
+  | "dictation.addTerm"
+  | "dictation.updateTerm"
+  | "dictation.removeTerm"
+  | "dictation.addHeardAs"
   | "dictation.subscribe"
   | "dictation.configure"
   | "dictation.setKey"
@@ -46,11 +53,12 @@ function decodePcm(pcm: string): Int16Array {
 const streamOf = (id: string) => `dictation:${id}`;
 
 export function createDictationHandlers(
-  parts: Pick<ServerParts, "dataDir" | "log" | "onStop">,
+  parts: Pick<ServerParts, "db" | "dataDir" | "log" | "onStop">,
   options: DictationHandlerOptions,
 ): { dictation: Dictation; handlers: DictationHandlers; recording: () => Recording | undefined } {
   const dictation = new Dictation({ ...options, dataDir: parts.dataDir, log: parts.log });
   const clock = options.clock ?? systemSessionClock;
+  const lists = new WordLists(parts, clock);
   let current: Recording | undefined;
   parts.onStop(async () => {
     current?.cancel();
@@ -66,6 +74,11 @@ export function createDictationHandlers(
     dictation,
     recording: () => current,
     handlers: {
+      "dictation.wordList": ({ project }, call) => lists.read(project, call),
+      "dictation.addTerm": (params) => lists.write(params),
+      "dictation.updateTerm": (params) => lists.write(params),
+      "dictation.addHeardAs": (params) => lists.write(params),
+      "dictation.removeTerm": ({ id }) => lists.remove(id),
       "dictation.subscribe": (_params, call) => {
         call.subscribe(
           "dictation",
@@ -105,13 +118,14 @@ export function createDictationHandlers(
         dictation.resetGpu();
         return {};
       },
-      "dictation.begin": (_params, call) => {
+      "dictation.begin": ({ project }, call) => {
         if (current !== undefined) {
           throw new MethodError(
             errorCode.dictationBusy,
             "A dictation is already running on this machine",
           );
         }
+        const words = vocabulary(lists.merged(project));
         const next = dictation.nextModel();
         if (!next.present) {
           throw new MethodError(errorCode.modelMissing, `The model ${next.name} is not downloaded`);
@@ -123,13 +137,17 @@ export function createDictationHandlers(
         const recording = new Recording({
           id,
           model: next.offer.id,
-          hold: dictation.open({
-            cancel: () => recording.cancel(),
-            failure: (message) => {
-              providerFailure = cutText(message, maxDictationEndMessageLength);
+          words,
+          hold: dictation.open(
+            {
+              cancel: () => recording.cancel(),
+              failure: (message) => {
+                providerFailure = cutText(message, maxDictationEndMessageLength);
+              },
+              notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
             },
-            notice: (text) => call.sendEvent("dictation.notice", { dictation: id, text }),
-          }),
+            words.wordList,
+          ),
           clock,
           models: options.list.models,
           send: (name, data) => {

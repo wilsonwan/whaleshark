@@ -1,15 +1,25 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
-import { Dictation } from "../apps/server/src/dictation/dictation.ts";
+import { vocabulary } from "../apps/server/src/dictation/correction.ts";
+import { figures, scoreVocabulary } from "../apps/server/src/dictation/vocabulary-score.ts";
+import { frameSamples, PieceCutter } from "../apps/server/src/dictation/pieces.ts";
+import { detectBatchFrames } from "../apps/server/src/dictation/recording.ts";
+import { pieceText } from "../apps/server/src/dictation/piece-text.ts";
+import { Dictation, type DictationHold } from "../apps/server/src/dictation/dictation.ts";
 import { modelList } from "../apps/server/src/dictation/models.ts";
 import { serverArgs } from "../apps/server/src/paths.ts";
 import {
   ClientConnection,
+  dictationWord,
+  wordListEntrySchema,
+  wordListLimit,
+  maxDictationRecordingSamples,
   dictationDevices,
   type DictationDevice,
   type DictationState,
@@ -42,6 +52,7 @@ export interface CheckArgs {
   device: DictationDevice;
   model: string;
   dictate: boolean;
+  vocabulary?: string;
 }
 
 /** Reads the command line, or returns a message for people when it is wrong. */
@@ -54,6 +65,7 @@ export function parseCheckArgs(args: readonly string[]): CheckArgs | string {
         data: { type: "string" },
         device: { type: "string", default: "auto" },
         model: { type: "string", default: modelList.models[0]?.id ?? "" },
+        vocabulary: { type: "string" },
         dictate: { type: "boolean", default: false },
       },
       strict: true,
@@ -68,6 +80,10 @@ export function parseCheckArgs(args: readonly string[]): CheckArgs | string {
   if (!modelList.models.some((entry) => entry.id === values.model)) {
     return `--model is one of ${modelList.models.map((entry) => entry.id).join(", ")}`;
   }
+  if (values.vocabulary !== undefined) {
+    if (!values.data || !values.vocabulary) return "--vocabulary <folder> needs --data";
+    if (values.dictate) return "Choose either --vocabulary or --dictate";
+  }
   if (values.dictate && values.data === undefined) {
     return "--dictate needs --data, the data folder the server runs on";
   }
@@ -76,6 +92,7 @@ export function parseCheckArgs(args: readonly string[]): CheckArgs | string {
     device,
     model: values.model,
     dictate: values.dictate,
+    ...(values.vocabulary ? { vocabulary: resolve(values.vocabulary) } : {}),
   };
 }
 
@@ -129,6 +146,7 @@ export function readWav(bytes: Uint8Array): Int16Array {
       ) {
         throw new Error("The clip is not 16 kHz mono 16-bit PCM");
       }
+      if (size % 2 !== 0 || !size) throw new Error("The clip needs whole PCM samples");
       const samples = new Int16Array(size / 2);
       for (let index = 0; index < samples.length; index++) {
         samples[index] = view.getInt16(body + index * 2, true);
@@ -440,9 +458,84 @@ export async function runDictate(
   }
 }
 
-/**
- * Runs the check on the sample clip and returns the exit code.
- */
+function readInput(path: string, limit: number) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const file = fstatSync(fd);
+    const { size } = file;
+    if (!file.isFile() || !size || size > limit)
+      throw new Error("Expected a nonempty regular file within the size limit");
+    const bytes = Buffer.alloc(size);
+    for (let offset = 0; offset < size;) {
+      const count = readSync(fd, bytes, offset, size - offset, null);
+      if (!count) throw new Error("A vocabulary input ended early");
+      offset += count;
+    }
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function vocabularyInputs(folder: string, read = readInput) {
+  const expected = read(join(folder, "expected.txt"), 64 * 1024)
+    .toString("utf8")
+    .trim();
+  const wordCount = Array.from(expected.matchAll(dictationWord)).length;
+  if (!wordCount || wordCount > 4000) throw new Error("Expected text needs 1 to 4,000 words");
+  let list: unknown;
+  try {
+    list = JSON.parse(read(join(folder, "words.json"), 2 * 1024 * 1024).toString("utf8"));
+  } catch {
+    throw new Error("Cannot read words.json as a JSON array");
+  }
+  if (!Array.isArray(list) || list.length === 0 || list.length > 2 * wordListLimit)
+    throw new Error("Expected 1 to 1,000 terms in words.json");
+  const entries = list.map((value) => {
+    const entry = wordListEntrySchema.safeParse(value);
+    if (!entry.success)
+      throw new Error("Each entry needs a term and a heardAs array of valid spellings");
+    return entry.data;
+  });
+  const pcm = readWav(read(join(folder, "recording.wav"), 44 + 2 * maxDictationRecordingSamples));
+  return { expected, entries, pcm };
+}
+
+export async function checkVocabulary(
+  hold: Pick<DictationHold, "model" | "transcribe" | "detectVoice" | "resetVoice">,
+  { expected, entries, pcm }: ReturnType<typeof vocabularyInputs>,
+  out: (line: string) => void,
+) {
+  const words = vocabulary(entries);
+  const cutter = new PieceCutter();
+  const end = pcm.length - (pcm.length % frameSamples);
+  await hold.resetVoice();
+  const pieces = [];
+  for (let start = 0; start < end; start += detectBatchFrames * frameSamples) {
+    const frames = pcm.subarray(start, Math.min(end, start + detectBatchFrames * frameSamples));
+    const probabilities = await hold.detectVoice(frames);
+    if (probabilities.length * frameSamples !== frames.length)
+      throw new Error("Invalid voice probability count");
+    for (const cut of cutter.push(frames, probabilities)) pieces.push(cut.piece);
+  }
+  pieces.push(cutter.finish(pcm.subarray(end)));
+  const supported = hold.model.wordList ? words.wordList : [];
+  const modes = [
+    { name: "No word list", wordList: [] },
+    { name: "Recogniser only", wordList: supported },
+    { name: "Recogniser and correction", wordList: supported, correct: words.correct },
+  ];
+  for (const { name, wordList, correct } of modes) {
+    const texts: string[] = [];
+    for (const piece of pieces) {
+      if (!piece) continue;
+      const raw = await hold.transcribe(piece, { wordList });
+      texts.push(pieceText(raw, correct));
+    }
+    out(name + "  " + figures(scoreVocabulary(entries, expected, texts.join(" "))));
+  }
+}
+
 export async function runDictationCheck(
   args: readonly string[],
   out: (line: string) => void = (line) => console.log(line),
@@ -470,6 +563,16 @@ export async function runDictationCheck(
     log: (line) => out(`server: ${line}`),
   });
   try {
+    if (parsed.vocabulary) {
+      const inputs = vocabularyInputs(parsed.vocabulary);
+      const hold = await dictation.openLocal(parsed.model, parsed.device);
+      try {
+        await checkVocabulary(hold, inputs, out);
+        return 0;
+      } finally {
+        hold.release();
+      }
+    }
     dictation.configure({ model: parsed.model, device: parsed.device });
     const downloaded = waitForDownload(dictation, parsed.model, out);
     await dictation.download(parsed.model);
