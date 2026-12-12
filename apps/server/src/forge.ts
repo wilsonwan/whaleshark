@@ -4,6 +4,9 @@ import {
   type ParsedParams,
   type Result,
   type ForgeIssue,
+  type ForgePerson,
+  type ForgeLabel,
+  type ForgeMilestone,
   type ForgeIssueFilter,
   type ForgeIssueSummary,
   type ForgePullRequest,
@@ -88,7 +91,80 @@ export interface ForgePage<T> {
 export type UnlinkedPull = Omit<ForgePullRequestSummary, "sessions">;
 export type UnlinkedPullFull = Omit<ForgePullRequest, "sessions">;
 
+export interface ForgeWriteRequest extends ForgeRequest {
+  login: string;
+}
+
+type WriteInput<M extends "forge.createIssue" | "forge.editIssue" | "forge.setIssueState"> = Omit<
+  ParsedParams<M>,
+  "target" | "repository" | "login" | "number"
+>;
+
 export interface Forge {
+  createIssue(
+    repository: ForgeRepository,
+    input: WriteInput<"forge.createIssue">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.createIssue">>;
+  editIssue(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.editIssue">,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeIssueSummary>;
+  setIssueState(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.setIssueState">,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeIssueSummary>;
+  addComment(
+    repository: ForgeRepository,
+    number: number,
+    body: string,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeComment>;
+  setLabels(
+    repository: ForgeRepository,
+    number: number,
+    labels: string[],
+    request: ForgeWriteRequest,
+  ): Promise<ForgeLabel[]>;
+  setAssignees(
+    repository: ForgeRepository,
+    number: number,
+    logins: string[],
+    request: ForgeWriteRequest,
+  ): Promise<ForgePerson[]>;
+  setMilestone(
+    repository: ForgeRepository,
+    number: number,
+    milestone: number | null,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeMilestone | null>;
+  addSubIssue(
+    repository: ForgeRepository,
+    number: number,
+    child: number,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.addSubIssue">["subIssues"]>;
+  removeSubIssue(
+    repository: ForgeRepository,
+    number: number,
+    child: number,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.removeSubIssue">["subIssues"]>;
+  rerunRun(
+    repository: ForgeRepository,
+    runId: string,
+    input: { failedOnly: boolean },
+    request: ForgeWriteRequest,
+  ): Promise<ForgeRunSummary>;
+  cancelRun(
+    repository: ForgeRepository,
+    runId: string,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeRunSummary>;
   readonly cache: ForgeCache;
   runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<string>;
   listRuns(

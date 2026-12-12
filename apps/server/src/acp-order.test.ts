@@ -5,9 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { copilot } from "./copilot.ts";
+import { copilot, copilotPolicy } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
-import { acpTest } from "./test-acp-hooks.ts";
+import { acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
 import type { AgentProcessOptions } from "./agent-process.ts";
@@ -930,3 +930,93 @@ test.each([
   expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
 });
+
+test.each([0, 1, 1024, 1025])("Copilot checks option ids and values of length %i", (length) => {
+  const value = "x".repeat(length);
+  const valid = length === 1 || length === 1024;
+  expect(copilotPolicy([...policy(), { id: value }])).toBe(valid);
+  const [first, second] = policy();
+  expect(
+    copilotPolicy([{ ...first, options: [...first.options, { value, name: "Other" }] }, second]),
+  ).toBe(valid);
+});
+
+test("a partial policy update cannot promote Copilot ask to full access", async () => {
+  const run = await peer(
+    ordinary("interactive", "Interactive", "on"),
+    () => "",
+    "session/new",
+    simulatedCopilot,
+  );
+  await run.session.setMode("ask");
+  await run.session.startTurn("work", []);
+  run.send(policyChange({ configOptions: policy() }) + chunk("partial"));
+  await vi.waitFor(() => expect(JSON.stringify(run.events)).toContain("partial"));
+  const result = await run.session.setMode("full-access");
+  run.send(grant("after"));
+  await vi.waitFor(() =>
+    expect(run.events.some((e) => e.type === "request") || run.sent.some((m) => m.result)).toBe(
+      true,
+    ),
+  );
+  expect(result.outcome).toBe("refused");
+  expect(run.events).toContainEqual(
+    expect.objectContaining({
+      type: "request",
+      details: expect.objectContaining({ kind: "approval" }),
+    }),
+  );
+  expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+  run.send(policyChange(ordinary()) + chunk("complete"));
+  await vi.waitFor(() => expect(JSON.stringify(run.events)).toContain("complete"));
+  expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+  await run.session.close();
+});
+
+test.each(["on", "off"])(
+  "a partially applied Copilot switch must reverify full access with sandbox %s",
+  async (sandbox) => {
+    const state = (current: string, sandbox = "off") => {
+      const [selector, ...policy] = ordinary(current, "Interactive", sandbox).configOptions;
+      return {
+        configOptions: [
+          { ...selector, options: [...selector.options, { value: "assisted", name: "Assisted" }] },
+          ...policy,
+        ],
+      };
+    };
+    const run = await peer(
+      state("interactive"),
+      ({ method, id, params }) => {
+        if (method !== "session/set_config_option") return "";
+        if (params.value === "assisted")
+          return (
+            policyChange(state("assisted")) +
+            line({ id, error: { code: -32603, message: "Switch failed" } })
+          );
+        return grant("during") + response(id, state("interactive", sandbox));
+      },
+      "session/new",
+      simulatedCopilot,
+    );
+    await run.session.startTurn("work", []);
+    expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+    expect(
+      run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
+    ).toEqual(["assisted", "interactive"]);
+    expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+    if (sandbox === "on")
+      expect(run.events).toContainEqual(
+        expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+      );
+    else {
+      run.send(grant("after"));
+      await vi.waitFor(() =>
+        expect(run.sent.at(-1)?.result).toEqual({
+          outcome: { outcome: "selected", optionId: "yes" },
+        }),
+      );
+    }
+    await run.session.close();
+  },
+);
