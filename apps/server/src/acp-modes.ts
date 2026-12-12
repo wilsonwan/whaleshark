@@ -147,13 +147,9 @@ export class AcpModes {
       id = currentMode(update);
       if (id === undefined) {
         this.#readPolicy(update);
-        const target = this.#target(this.#mode);
-        if (
-          target &&
-          this.#targets.get(target)?.type === "config" &&
-          this.#requiresPolicy(this.#mode)
-        )
-          this.#blocked.add(this.#mode);
+        for (const mode of permissionModes) {
+          if (this.#requiresPolicy(mode)) this.#blocked.add(mode);
+        }
         if (this.#selection) {
           this.#recordPolicy(this.#selection);
           return false;

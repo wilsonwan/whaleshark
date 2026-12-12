@@ -224,16 +224,27 @@ function chosenKind(answer: unknown, options: StandInOption[]) {
   return named.length === 1 ? (named[0]?.kind ?? "nothing") : (outcome.optionId ?? outcome.outcome);
 }
 
+const copilotOptions = [
+  { optionId: "once", kind: "allow_once", name: "Once" },
+  { optionId: "folder", kind: "allow_always", name: "In this folder" },
+  { optionId: "session", kind: "allow_always", name: "For this session" },
+  { optionId: "no", kind: "reject_once", name: "No" },
+];
+
 async function askTool(
   player: StandInPlayer,
   {
     options = permissionOptions(),
     command = "pnpm test",
+    path = addedPath,
+    kind = "execute",
     sessionId = player.sessionId,
     withdraw = false,
   }: {
     options?: StandInOption[];
     command?: string;
+    path?: string;
+    kind?: string;
     sessionId?: string;
     withdraw?: boolean;
   } = {},
@@ -242,11 +253,11 @@ async function askTool(
   const edit = command === "edit";
   const tool = edit
     ? {
-        title: `Create ${addedPath}`,
+        title: `Create ${path}`,
         kind: "edit",
-        content: [{ type: "diff", path: addedPath, oldText: null, newText: addedText }],
+        content: [{ type: "diff", path, oldText: null, newText: addedText }],
       }
-    : { title: command, kind: "execute", rawInput: { command } };
+    : { title: command, kind, rawInput: { command } };
   await player.update(
     { sessionUpdate: "tool_call", toolCallId, status: "pending", ...tool },
     sessionId,
@@ -281,12 +292,31 @@ async function askTool(
   return { stopReason: "end_turn" };
 }
 
+async function checkColour(player: StandInPlayer) {
+  const answer = (await player.request("elicitation/create", {
+    sessionId: player.sessionId,
+    message: "Choose red or blue",
+    mode: "form",
+    requestedSchema: {
+      type: "object",
+      properties: { colour: { type: "string", enum: ["Red", "Blue"] } },
+    },
+  })) as { content?: { colour: string } };
+  await say(player, [answer.content?.colour ?? "unavailable"], "answer");
+  return { stopReason: "end_turn" };
+}
+
 export const standInScripts: Record<string, StandInScript> = {
   async check(player) {
     switch (player.turns) {
-      case 0:
-        await say(player, ["ok"], "reply");
+      case 0: {
+        if (player.words.includes("form")) return checkColour(player);
+        const trusted =
+          existsSync(join(player.folder, "AGENTS.md")) &&
+          existsSync(join(player.folder, ".github", "mcp.json"));
+        await say(player, [trusted ? "Hello brindlefluke" : "ok"], "reply");
         break;
+      }
       case 1: {
         const command = "printf whaleshark > command-check.txt";
         if (!player.environmentNames.includes("STAND_IN_PREAUTHORISED"))
@@ -314,19 +344,8 @@ export const standInScripts: Record<string, StandInScript> = {
       case 4:
         await say(player, ["deux"], "resume");
         break;
-      case 5: {
-        const answer = (await player.request("elicitation/create", {
-          sessionId: player.sessionId,
-          message: "Choose red or blue",
-          mode: "form",
-          requestedSchema: {
-            type: "object",
-            properties: { colour: { type: "string", enum: ["Red", "Blue"] } },
-          },
-        })) as { content?: { colour: string } };
-        await say(player, [answer.content?.colour ?? "unavailable"], "answer");
-        break;
-      }
+      case 5:
+        return checkColour(player);
     }
     return { stopReason: "end_turn" };
   },
@@ -620,6 +639,44 @@ export const standInScripts: Record<string, StandInScript> = {
     });
   },
 
+  "copilot-ask": (player) =>
+    askTool(player, {
+      options: copilotOptions,
+      kind: player.words[0] === "unknown" ? "other" : "execute",
+    }),
+  "copilot-path": (player) =>
+    askTool(player, {
+      command: "edit",
+      path: join(player.folder, "..", "sibling", "notes.txt"),
+      options: copilotOptions,
+    }),
+  async "copilot-judge"(player) {
+    if (player.mode() !== "assisted") return { error: { code: -32602, message: modeRefusedText } };
+    await runTool(
+      player,
+      { title: "ls", kind: "execute", rawInput: { command: "ls" } },
+      { rawOutput: { exitCode: 0 } },
+    );
+    return askTool(player, { options: copilotOptions });
+  },
+  async "copilot-question"(player) {
+    const answer = await player.request("elicitation/create", {
+      sessionId: player.sessionId,
+      toolCallId: player.callId(),
+      message: "Choose a colour and add a note",
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          colour: { type: "string", enum: ["Red", "Blue"] },
+          note: { type: "string" },
+        },
+      },
+    });
+    await say(player, [JSON.stringify(answer)], "question");
+    return { stopReason: "end_turn" };
+  },
+
   "ask-edit": (player) => askTool(player, { command: "edit" }),
   "ask-always-only": (player) =>
     askTool(player, { options: permissionOptions("allow_always,reject_once") }),
@@ -686,7 +743,11 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async "trust-ask"(player) {
     const params = trustPermission(player.sessionId, player.folder);
-    const answer = await player.request("session/request_permission", params);
+    const answer = await player.request(
+      "session/request_permission",
+      params,
+      player.words[0] === "withdraw",
+    );
     await say(player, [askText(chosenKind(answer, params.options))], "trust");
     return { stopReason: "end_turn" };
   },
@@ -763,7 +824,7 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async "mode-self"(player) {
-    await player.changeMode("plan");
+    await player.changeMode(player.words[0] === "autopilot" ? "autopilot" : "plan");
     await say(player, [player.mode() ?? "default"], "restored");
     return { stopReason: "end_turn" };
   },
@@ -918,6 +979,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "silent",
   "mode-refused",
   "modes-without-auto",
+  "mode-error",
   "trust-ask",
   "held-open",
   "held-switch",
