@@ -266,8 +266,8 @@ export const entityKinds = {
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
       archivedAt: safeCount().nullable().optional(),
       /**
-       * The worktree it runs in, or null when it runs in its project's folder. Absent from older
-       * servers: read as null.
+       * The session's own worktree, or null when it uses its project's folder or inherits its
+       * parent's folder. Read an absent field from an older server as null.
        */
       worktree: sessionWorktreeSchema.nullable().optional(),
       pullRequest: pullRequestSummarySchema.nullable().optional(),

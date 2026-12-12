@@ -6,6 +6,7 @@ import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { MethodError } from "../method-error.ts";
 import { SessionStore } from "../session-store.ts";
+import { omittedSubagents } from "../subagent-progress.ts";
 import { stopTimeoutMs } from "../sessions.ts";
 import { agentClosedText, cancelledText, endCalls } from "./calls.ts";
 import { encodedBytes, listed } from "./catalogue.ts";
@@ -356,6 +357,7 @@ test.each(["cancel", "revoke", "fail", "stop"] as const)(
       endCalls(token, agentClosedText);
     }
     if (action === "stop") await h.sessions.stop({ session: h.caller });
+    if (action !== "fail") await h.child();
     release();
     expect(await pending).toEqual(
       action === "cancel"
@@ -365,8 +367,8 @@ test.each(["cancel", "revoke", "fail", "stop"] as const)(
           : refusal(action === "stop" ? "busy" : "model_unavailable"),
     );
     await tick();
-    expect(h.sessions.size).toBe(1);
-    await h.child();
+    expect(h.sessions.size).toBe(action === "fail" ? 1 : 2);
+    if (action === "fail") await h.child();
   },
 );
 
@@ -460,13 +462,33 @@ test("64 live adapter and child runs share tracking, overflow still reports and 
   const first = await h.child();
   const omitted = await h.child();
   expect(h.items().at(-1)).toMatchObject({ kind: "notice", text: "1 subagent was omitted." });
+  const second = await h.child();
+  expect(h.items().filter((i) => i.kind === "notice")).toMatchObject([
+    { text: "2 subagents were omitted." },
+  ]);
+  report({ type: "item-added", key: "adapter-overflow", content });
+  expect(h.items().filter((i) => i.kind === "notice")).toMatchObject([
+    { text: "3 subagents were omitted." },
+  ]);
+  report(omittedSubagents(2));
+  expect(h.items().filter((i) => i.kind === "notice")).toMatchObject([
+    { text: "5 subagents were omitted." },
+  ]);
   h.finish(omitted);
+  h.finish(second);
   expect(h.queue()[0]).toMatchObject({ from: { session: omitted } });
   report({ type: "item-changed", key: "0", content: { ...content, status: "done" } });
   await h.child(h.caller, { title: "next" });
   expect(h.items().at(-1)).toMatchObject({ kind: "subagent", name: "next", status: "running" });
   h.finish(first);
-  expect(h.queue()).toHaveLength(2);
+  expect(h.queue()).toHaveLength(3);
+  h.finish(h.caller);
+  await tick();
+  report(omittedSubagents(1));
+  expect(h.items().filter((i) => i.kind === "notice")).toMatchObject([
+    { text: "5 subagents were omitted." },
+    { text: "1 subagent was omitted." },
+  ]);
 });
 
 test("stop crosses idle ancestors, stops deepest first, blocks starts, suppresses pushes and counts only running sessions", async () => {
@@ -1068,5 +1090,192 @@ test.each(["subagent_send", "compact", "push"])(
       });
     await tick();
     expect(after.opened(session).options.mode).toBe("ask");
+  },
+);
+
+function waitingWorktree() {
+  let wait: Promise<boolean> | undefined;
+  const h = scene({ isFolder: async () => wait ?? true });
+  const owner = worktreeOwner(h);
+  function pause() {
+    let release!: () => void;
+    wait = new Promise((resolve) => {
+      release = () => resolve(true);
+    });
+    return release;
+  }
+  async function flushed() {
+    await h.sessions.inWorktree(owner, () => {});
+    await tick();
+  }
+  return { ...h, owner, pause, flushed };
+}
+
+test.each(["raise", "stop"] as const)(
+  "a %s after insertion cannot start a child with a pending first send",
+  async (action) => {
+    const h = waitingWorktree();
+    await h.sessions.setMode({ session: h.owner, mode: "ask" });
+    const release = h.pause();
+    const pending = h.result<Started>("subagent_start", input, h.owner);
+    await tick();
+    const session = h.sessions.conversation().children(h.owner)[0]!.id;
+    if (action === "stop") await h.sessions.stop({ session });
+    else {
+      await h.sessions.setMode({ session: h.owner, mode: "full-access" });
+      await h.sessions.setMode({ session, mode: "full-access" });
+    }
+    release();
+    expect(await pending).toMatchObject({
+      sent: false,
+      code: action === "stop" ? "busy" : "not_allowed",
+    });
+    await h.flushed();
+    expect(h.data(session).state).toBe("idle");
+    expect(h.agent.opened).toHaveLength(0);
+  },
+);
+
+test("a subagent send retains the original queue ceiling while its sender gains permissions", async () => {
+  const h = waitingWorktree();
+  await h.sessions.setMode({ session: h.owner, mode: "ask" });
+  const session = await h.child(h.owner);
+  const release = h.pause();
+  const pending = h.result("subagent_send", { session, ...input }, h.owner);
+  await tick();
+  await h.sessions.setMode({ session: h.owner, mode: "full-access" });
+  release();
+  expect(await pending).toMatchObject({ delivery: "queued" });
+  expect(new SessionStore(h.db).queue(session)).toMatchObject([{ origin: { ceiling: "ask" } }]);
+  await h.sessions.setMode({ session, mode: "full-access" });
+  h.finish(session);
+  await h.flushed();
+  expect(new SessionStore(h.db).queue(session)).toMatchObject([{ kind: "held" }]);
+});
+
+test("a subagent send cannot reach a child raised above the original ceiling", async () => {
+  const h = waitingWorktree();
+  await h.sessions.setMode({ session: h.owner, mode: "ask" });
+  const session = await h.child(h.owner);
+  const release = h.pause();
+  const pending = h.call("subagent_send", { session, ...input }, h.owner);
+  await tick();
+  await h.sessions.setMode({ session: h.owner, mode: "full-access" });
+  await h.sessions.setMode({ session, mode: "full-access" });
+  release();
+  expect(await pending).toEqual(refusal("not_allowed"));
+  expect(h.queue(session)).toEqual([]);
+});
+
+test("a queued result keeps the origin from settlement even if a person starts the next child turn", async () => {
+  const h = waitingWorktree();
+  await h.sessions.setMode({ session: h.owner, mode: "ask" });
+  h.sessions.send({ session: h.owner, ...input });
+  const session = await h.child(h.owner);
+  const release = h.pause();
+  h.finish(session);
+  await tick();
+  h.sessions.send({ session, text: "person" });
+  release();
+  await h.flushed();
+  expect(new SessionStore(h.db).queue(h.owner)).toMatchObject([
+    { origin: { ceiling: "ask", hops: 2 } },
+  ]);
+});
+
+test.each(["send", "compact", "drain"])(
+  "automatic narrowing on %s lowers working grandchildren before the next child turn",
+  async (action) => {
+    const h = scene({ mode: "full-access" });
+    const session = await h.child();
+    const leaf = await h.child(session, { agent: "limited" });
+    const fullOnly = await h.child(session, { agent: "high" });
+    if (action === "drain") h.sessions.send({ session, ...input, delivery: "queue" });
+    else h.finish(session);
+    await tick();
+    h.sessions.conversation().modes.narrow("test", "full-access", "refused");
+    h.limited.manual.switches = true;
+    const id = h.peer.sent.length;
+    if (action === "drain") h.finish(session);
+    else if (action === "compact") h.peer.request(id, "sessions.compact", { session });
+    else h.peer.request(id, "sessions.send", { session, ...input });
+    await tick();
+    expect(h.opened(leaf).switches).toEqual(["auto"]);
+    expect(h.data(session).state).toBe("done");
+    if (action !== "drain") expect(h.peer.sent).not.toContainEqual(expect.objectContaining({ id }));
+    h.limited.pending.shift()!.settle({ outcome: "switched" });
+    await tick();
+    if (action !== "drain")
+      expect(h.peer.sent).toContainEqual(expect.objectContaining({ id, result: {} }));
+    expect(h.data(leaf).mode).toBe("auto");
+    expect(h.data(fullOnly)).toMatchObject({ mode: "auto", state: "stopped" });
+    expect(h.opened(session).options.mode).toBe("auto");
+  },
+);
+
+test.each(["failed", "interrupted", "stop"] as const)(
+  "a result still waiting when the parent ends with %s remains a follow-up",
+  async (outcome) => {
+    const h = waitingWorktree();
+    h.sessions.send({ session: h.owner, ...input });
+    const session = await h.child(h.owner);
+    const release = h.pause();
+    h.finish(session);
+    await tick();
+    const stopping = outcome === "stop" ? h.sessions.stop({ session: h.owner }) : undefined;
+    h.opened(h.owner).options.report({
+      type: "turn-ended",
+      outcome: outcome === "stop" ? "interrupted" : outcome,
+      error: "failed",
+    });
+    await stopping;
+    release();
+    await h.flushed();
+    expect(h.data(h.owner).state).toBe(outcome === "failed" ? "error" : "stopped");
+    expect(h.opened(h.owner).turns).toHaveLength(1);
+    expect(h.queue(h.owner)).toMatchObject([{ kind: "follow-up", from: { session } }]);
+  },
+);
+
+test("a result settled before a crash leaves exactly one notice if delivery was outstanding", async () => {
+  const h = waitingWorktree();
+  const session = await h.child(h.owner);
+  const release = h.pause();
+  h.say(session, "completed");
+  h.finish(session);
+  await tick();
+  expect(h.items(h.owner)).toMatchObject([{ kind: "subagent", status: "done" }]);
+  await h.sessions.close();
+  const after = scene({ db: h.db });
+  after.sessions.recover();
+  release();
+  await h.flushed();
+  expect(after.items(h.owner)).toMatchObject([
+    { kind: "subagent", status: "done" },
+    { kind: "notice", text: expect.stringContaining(session) },
+  ]);
+  expect(after.data(h.owner).state).toBe("idle");
+  expect(after.queue(h.owner)).toHaveLength(0);
+  expect(after.agent.opened).toHaveLength(0);
+});
+
+test.each(["started", "queued", "refused"])(
+  "recovery does not repeat a %s result",
+  async (delivery) => {
+    const h = scene();
+    if (delivery === "queued") h.sessions.send({ session: h.caller, ...input });
+    const session = await h.child(h.caller, delivery === "refused" ? { mode: "ask" } : {});
+    h.finish(session);
+    await tick();
+    await h.sessions.close();
+    const after = scene({ db: h.db });
+    const items = after.items(h.caller);
+    expect(items.filter((item) => item.kind === "notice")).toHaveLength(
+      delivery === "refused" ? 1 : 0,
+    );
+    expect(
+      items.filter((item) => item.kind === "user" && item.from?.session === session),
+    ).toHaveLength(delivery === "started" ? 1 : 0);
+    expect(after.queue(h.caller)).toHaveLength(delivery === "queued" ? 1 : 0);
   },
 );

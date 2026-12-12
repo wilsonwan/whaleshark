@@ -776,6 +776,28 @@ export class SessionStore {
     return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
   }
 
+  saveReport(id: string, parent: string, notice: string) {
+    this.db
+      .prepare("INSERT INTO pending_subagent_reports (id, parent_id, notice) VALUES (?, ?, ?)")
+      .run(id, parent, notice);
+  }
+
+  pendingReports() {
+    return this.db
+      .prepare("SELECT id, parent_id, notice FROM pending_subagent_reports ORDER BY rowid")
+      .all()
+      .map((row) => ({
+        id: String(row.id),
+        parent: String(row.parent_id),
+        notice: String(row.notice),
+      }));
+  }
+
+  finishReport(id?: string) {
+    if (id !== undefined)
+      this.db.prepare("DELETE FROM pending_subagent_reports WHERE id = ?").run(id);
+  }
+
   linkRun(session: string, item: string, child: string) {
     this.db
       .prepare("UPDATE timeline_items SET child_id = ? WHERE session_id = ? AND id = ?")

@@ -543,6 +543,7 @@ test("only a ready merged checkout with a deletable branch reaches removal", asy
       expect.stringContaining(
         "kept its branch 14: its pull request #42 was merged. The folder was left",
       ),
+      "cleanup",
     ],
   ]);
   await cleanup.close();

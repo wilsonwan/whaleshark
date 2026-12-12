@@ -452,6 +452,7 @@ async function startSession(
   const mode = startMode(server, agent, ceiling, input.mode);
   const ticket = child ? server.reserveChild(caller, signal) : undefined;
   from[sender].childStart = ticket?.start;
+  if (child) from[sender].ceiling = ceiling;
   from[sender].check = () => {
     ticket?.check();
     if (child)
@@ -489,7 +490,7 @@ async function startSession(
         });
         from[sender].check = () => {
           ticket?.check();
-          server.checkMessage(caller, { session: id });
+          server.checkMessage(caller, { session: id }, from[sender].ceiling);
         };
         let delivery: { sent: true } | { sent: false; code: string; message: string };
         try {
@@ -575,12 +576,13 @@ async function sendMessage(
     [sender]: {
       session: caller,
       signal,
+      ceiling: child ? server.session(caller).mode : undefined,
       check: () => {
         if (child) {
           checkValues(server, caller, input.attachments ?? []);
           checkValues(server, session, [session, ...(input.attachments ?? [])]);
         }
-        server.checkMessage(caller, { session });
+        server.checkMessage(caller, { session }, from[sender].ceiling);
       },
     },
   };

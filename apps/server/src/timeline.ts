@@ -1,4 +1,4 @@
-import { maxSubagents } from "./subagent-progress.ts";
+import { maxSubagents, omissionNotice } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
 import { itemContentSchema, type Attachment, type ItemContent } from "@whaleshark/protocol";
 import type { ReportedContent } from "./adapter.ts";
@@ -153,6 +153,7 @@ export class Timeline {
   /** The items of the running turn, by the adapter's key. */
   #keys = new Map<string, Entry | typeof finished>();
   #subagents = new Map<string, Entry>();
+  #omission?: { id: string; seq: number; time: number; count: number };
   #childRuns = new Set<string>();
   /** The items with a version to write, in the order of their first report since the last write. */
   #pending = new Set<Entry>();
@@ -314,9 +315,23 @@ export class Timeline {
     return ended !== undefined && this.#subagents.delete(ended[0]);
   }
 
+  beginTurn() {
+    this.#omission = undefined;
+  }
+
+  omitSubagents(time: number, count = 1) {
+    if (this.#omission) {
+      this.#omission.count += count;
+      this.rewrite(this.#omission, omissionNotice(this.#omission.count), time);
+    } else {
+      const { id, seq } = this.addNow(randomUUID(), omissionNotice(count), time);
+      this.#omission = { id, seq, time, count };
+    }
+  }
+
   startChild(child: string, content: ItemContent, time: number) {
     if (!this.#trackable()) {
-      this.addNow(randomUUID(), { kind: "notice", text: "1 subagent was omitted." }, time);
+      this.omitSubagents(time);
       return;
     }
     const { id, seq } = this.addNow(randomUUID(), content, time);
@@ -454,6 +469,7 @@ export class Timeline {
     if (turnEnd !== undefined)
       versions.push(this.#version(this.#entry(undefined, turnEnd, now), now));
     this.#write(versions);
+    this.#omission = undefined;
     this.#keys.clear();
     this.#pending.clear();
     this.#waitingBytes = 0;

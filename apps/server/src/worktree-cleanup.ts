@@ -554,7 +554,11 @@ export class WorktreeCleanup {
         const outcome = await this.#remove(choice, false, window, generation);
         if (outcome.outcome === "removed" && choice.item.why === "merged") {
           removed++;
-          sessions.addNotice(record.session, notice(record, choice.item.evidence, outcome));
+          sessions.addNotice(
+            record.session,
+            notice(record, choice.item.evidence, outcome),
+            "cleanup",
+          );
         } else if (outcome.outcome === "changed") changes++;
         else if (outcome.outcome === "refused") failures++;
       } catch (error) {
