@@ -4,6 +4,8 @@ import { countLines, hunksBetween } from "./line-diff";
 import type {
   DiffRequest,
   GitDiff,
+  LinkedPullRequest,
+  PullRequestReading,
   GitRepository,
   GitStatus,
   GitStatusEntry,
@@ -54,6 +56,9 @@ export interface MockRepositoryInit {
   head?: string | null;
   upstream?: MockUpstream | null;
   remote?: string | null;
+  destination?: PullRequestReading["repository"];
+  suggestedBase?: string | null;
+  pullRequest?: LinkedPullRequest | null;
   unfetched?: number;
   operation?: GitOperation | null;
   files?: readonly MockFile[];
@@ -67,6 +72,9 @@ export interface MockRepository {
   head: string | null;
   upstream: { name: string; ahead: number; behind: number; gone: boolean } | null;
   remote: string | null;
+  destination: PullRequestReading["repository"];
+  suggestedBase: string | null;
+  pullRequest: LinkedPullRequest | null;
   unfetched: number;
   operation: GitOperation | null;
   files: MockFile[];
@@ -93,6 +101,12 @@ export function createRepository(init: MockRepositoryInit): MockRepository {
       gone: upstream.gone ?? false,
     },
     remote: init.remote === undefined ? "origin" : init.remote,
+    destination:
+      init.destination === undefined
+        ? { forge: "github", owner: "sample", name: "whaleshark" }
+        : init.destination,
+    suggestedBase: init.suggestedBase ?? null,
+    pullRequest: copy(init.pullRequest ?? null),
     unfetched: init.unfetched ?? 0,
     operation: init.operation ?? null,
     files: copy([...(init.files ?? [])]),

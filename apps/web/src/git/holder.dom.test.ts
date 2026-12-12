@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { gitStoreFor, retireGitStore } from "./holder";
 import { createMockGitSource } from "./mock-source";
+import { publishMemory } from "./publish-memory";
 import { sampleGitRepositories } from "./sample-repositories";
 
 afterEach(retireGitStore);
@@ -31,6 +32,18 @@ describe("the store of the open session", () => {
     gitStoreFor(source, "s2");
     expect(gitStoreFor(source, "s1")).not.toBe(first);
     expect(gitStoreFor(make(), "s1")).not.toBe(first);
+  });
+
+  test("retains publish state only while there is something to restore", () => {
+    const source = make();
+    const { memory, save } = publishMemory(source, "s1");
+    expect(publishMemory(source, "s1").memory).not.toBe(memory);
+    memory.draft = { title: "Title", body: "", base: "", draft: false, message: "" };
+    save();
+    expect(publishMemory(source, "s1").memory).toBe(memory);
+    memory.draft = null;
+    save();
+    expect(publishMemory(source, "s1").memory).not.toBe(memory);
   });
 
   test("is retired when asked to", () => {

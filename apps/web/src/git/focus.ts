@@ -1,4 +1,4 @@
-export type FocusTarget = "files" | "commit";
+export type FocusTarget = "files" | "commit" | "publish";
 
 const finders = new Map<FocusTarget, () => HTMLElement | null>();
 let pending: FocusTarget | null = null;
