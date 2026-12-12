@@ -138,3 +138,39 @@ test("a mapped result reaching four MiB of escaped JSON loses every hunk", () =>
   expect(result.diff).not.toHaveProperty("hunks");
   expect(methods["forge.fileDiff"].result.parse(result)).toMatchObject({ added: 1, removed: 1 });
 });
+
+test.each([
+  [1, "@@ -1 +40 @@\n-old\n+new"],
+  [2, patch + "\n@@ -10 +20 @@\n-old\n+new"],
+  [2, patch + "\n@@ -10 +9 @@\n-old\n+new"],
+])("unequal unchanged spans hide the entire patch (case %#)", (count, input) => {
+  expect(fileDiff({ ...file, additions: count, deletions: count }, input)).toEqual({
+    shown: "unavailable",
+    added: count,
+    removed: count,
+    diff: { path: "a", change: "modified", binary: true, linesOmitted: 0 },
+  });
+});
+
+test("zero-length ranges account for earlier additions and removals", () => {
+  expect(fileDiff(file, "@@ -0,0 +1 @@\n+first\n@@ -9 +9,0 @@\n-last").shown).toBe(true);
+  expect(fileDiff(file, "@@ -1 +0,0 @@\n-first\n@@ -10,0 +10 @@\n+last").shown).toBe(true);
+});
+
+const marker = "\\ No newline at end of file";
+
+test.each([
+  [1, 2, `@@ -1,2 +1 @@\n-old\n${marker}\n-more\n+new`],
+  [2, 1, `@@ -1 +1,2 @@\n-old\n+new\n${marker}\n+more`],
+  [1, 1, `@@ -1,2 +1,2 @@\n-old\n+new\n${marker}\n context`],
+  [1, 1, `@@ -1,2 +1,2 @@\n context\n${marker}\n-old\n+new`],
+  [2, 2, `${patch}\n${marker}\n@@ -3 +3 @@\n-old\n+new`],
+  [2, 1, `${header}\n-old\n${marker}\n+new\n@@ -3,0 +4 @@\n+next`],
+])("a side cannot continue after its final line (case %#)", (additions, deletions, input) => {
+  expect(fileDiff({ ...file, additions, deletions }, input).shown).toBe("unavailable");
+});
+
+test("a replacement may mark the old and new final lines separately", () => {
+  const input = `${header}\n-old\n${marker}\n+new\n${marker}`;
+  expect(fileDiff(file, input)).toEqual(fileDiff(file, patch));
+});

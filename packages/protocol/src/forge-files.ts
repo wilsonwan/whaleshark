@@ -11,7 +11,9 @@ import { byteLength } from "./worktrees.ts";
 
 export const forgeFilePathSchema = gitPathSchema.refine(
   (path) =>
-    byteLength(path) <= 4096 && !/[\p{Cc}\p{Cs}]|(?:gh[pousr]_|github_pat_)[\w.-]+/iu.test(path),
+    byteLength(path) <= 4096 &&
+    !/[\p{Cc}\p{Cs}]/u.test(path) &&
+    !/(?:gh[pousr]_|github_pat_)[\w.-]+/i.test(path),
 );
 
 export const forgeChangedFileSchema = z

@@ -48,9 +48,15 @@ test("the three reads on detached HEAD share cached answers and leave the sessio
     () => client.call("forge.fileDiff", { ...params, path: "x\0" }),
     () => client.call("forge.fileDiff", { ...params, path: token }),
     () => client.call("forge.startText", { ...params, kind: "issue", number: 0 }),
-    () => client.call("forge.changedFiles", { ...params, cursor: "other" }),
+    () => client.call("forge.changedFiles", { ...params, number: 0 }),
   ])
     expect((await refusal(call())).code).toBe("invalid_params");
+  for (const cursor of ["other", "x".repeat(512), "x".repeat(513), "", "a\0b"]) {
+    expect(await refusal(client.call("forge.changedFiles", { ...params, cursor }))).toEqual({
+      code: "invalid_params",
+      message: "This list changed. Load it again from the start.",
+    });
+  }
   expect(gh.calls()).toEqual([]);
   const files = await client.call("forge.changedFiles", params);
   expect(files).toMatchObject({ items: [{ path }], filesCapped: true, unreadable: 99 });

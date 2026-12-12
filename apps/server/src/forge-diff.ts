@@ -13,6 +13,8 @@ function complete(patch: string, hunks: Hunk[], file: ForgeChangedFile) {
   let removed = 0;
   let oldEnd = 0;
   let newEnd = 0;
+  let oldFinished = false;
+  let newFinished = false;
   for (const hunk of hunks) {
     const match = header.exec(lines[position++]!);
     if (!match) return false;
@@ -21,19 +23,28 @@ function complete(patch: string, hunks: Hunk[], file: ForgeChangedFile) {
     const { oldStart, newStart } = hunk;
     const oldOffset = oldCount ? oldStart - 1 : oldStart;
     const newOffset = newCount ? newStart - 1 : newStart;
-    if (oldOffset < oldEnd || newOffset < newEnd) return false;
+    const gap = oldOffset - oldEnd;
+    if (gap < 0 || gap !== newOffset - newEnd) return false;
+    if (gap > 0 && (oldFinished || newFinished)) return false;
     oldEnd = oldOffset + oldCount;
     newEnd = newOffset + newCount;
     if (!Number.isSafeInteger(oldEnd) || !Number.isSafeInteger(newEnd)) return false;
     let oldLines = 0;
     let newLines = 0;
     for (const line of hunk.lines) {
-      if (line.kind === "added") added++;
+      const inOld = line.kind !== "added";
+      const inNew = line.kind !== "removed";
+      if ((inOld && oldFinished) || (inNew && newFinished)) return false;
+      if (!inOld) added++;
       else oldLines++;
-      if (line.kind === "removed") removed++;
+      if (!inNew) removed++;
       else newLines++;
       position++;
-      if (/^\\ No newline at end of file\r?$/.test(lines[position] ?? "")) position++;
+      if (/^\\ No newline at end of file\r?$/.test(lines[position] ?? "")) {
+        oldFinished ||= inOld;
+        newFinished ||= inNew;
+        position++;
+      }
       line.text = redact(line.text.replace(/(?!\t)\p{Cc}/gu, ""));
     }
     if (

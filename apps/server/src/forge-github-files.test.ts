@@ -2,6 +2,7 @@ import { encodeMessage, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { changedFiles, filesEndpoint } from "./forge-github-files.ts";
 import { detail, issue } from "./forge-read-test-support.ts";
+import { redact } from "./forge-run.ts";
 import { repository, standIn, token } from "./forge-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
 
@@ -20,6 +21,26 @@ const page = Array.from({ length: 100 }, (_, i) => ({ ...row, filename: "f" + i 
 const endpoint = (n: number) => "repos/acme/widget/pulls/42/files?per_page=100&page=" + n;
 const total = (changedFiles: number) =>
   detail({ __typename: "PullRequest", number: 42, changedFiles });
+
+test.each([
+  "ghſ_notes.txt",
+  "ghp_K",
+  "GHs_notes.txt",
+  "github_pat_test",
+  "gho_test",
+  "ghp_example",
+])("file paths follow the forge redactor for %s", (name) => {
+  const clean = redact(name) === name;
+  const result = changedFiles([{ ...row, filename: name, previous_filename: "old/" + name }], 1, 1);
+  expect(result.unreadable).toBe(clean ? 0 : 1);
+  expect(result.items.map(({ path, oldPath }) => [path, oldPath])).toEqual(
+    clean ? [[name, "old/" + name]] : [],
+  );
+  expect(
+    methods["forge.fileDiff"].params.safeParse({ target: { project: "p" }, number: 42, path: name })
+      .success,
+  ).toBe(clean);
+});
 
 test("page positions include unreadable rows, preserve exact paths and ignore patches", async () => {
   const gh = standIn(root);
@@ -184,8 +205,9 @@ test("a diff never requests file 3,001", async () => {
   );
 });
 
-test("the original deadline still applies on page two", async () => {
+test("the original deadline still applies on page two", async ({ onTestFinished }) => {
   const gh = standIn(root);
+  onTestFinished(() => gh.controller.abort());
   gh.answer(
     { json: page },
     {
