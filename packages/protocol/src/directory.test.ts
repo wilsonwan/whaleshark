@@ -81,8 +81,8 @@ describe("entities", () => {
     ...fields,
   });
 
-  test("the kinds are machine, project, session and settings, and kinds are lowercase ASCII words", () => {
-    expect(Object.keys(entityKinds)).toEqual(["machine", "project", "session", "settings"]);
+  test("the kinds are machine, project, session, settings and mcp, and kinds are lowercase ASCII words", () => {
+    expect(Object.keys(entityKinds)).toEqual(["machine", "project", "session", "settings", "mcp"]);
     for (const kind of Object.keys(entityKinds)) expect(kind).toMatch(/^[a-z][a-z0-9]*$/);
   });
 

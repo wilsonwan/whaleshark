@@ -114,7 +114,7 @@ async function runListing(
 ): Promise<GitRun> {
   let output: GitOutput;
   try {
-    output = await call.git(cwd, args, maxStdout, { overflow: "cut" });
+    output = await call.git(cwd, call.excludingData(args), maxStdout, { overflow: "cut" });
   } catch (error) {
     if (
       error instanceof MethodError &&
@@ -239,7 +239,7 @@ async function readFolder(
     const name = decode(entry.name);
     if (name === undefined) continue;
     const path = folder === "" ? name : `${folder}/${name}`;
-    if (!isListable(path)) continue;
+    if (!isListable(path) || call.isDataPath(path)) continue;
     const kind = entry.kind ?? (await kindOf(call, opened.path, name));
     const listed =
       kind === "file" || (kind === "link" && (await linksToFile(call, opened.path, name)));

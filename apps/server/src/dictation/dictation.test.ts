@@ -1,5 +1,7 @@
 import {
+  cloudProviders,
   dictationStateSchema,
+  encodeMessage,
   errorCode,
   maxDownloadMessageLength,
   maxEngineMessageLength,
@@ -29,6 +31,7 @@ import { StepServer } from "./engine-test-support.ts";
 import { EngineClosed, EngineError } from "./speech-engine.ts";
 import {
   TestClock,
+  filePath,
   randomContent,
   serveContent,
   startLocalServer,
@@ -672,9 +675,14 @@ describe("downloads", () => {
 });
 
 describe("the state", () => {
-  test("its largest case, every model failed with the longest message, encodes in under 8 KiB", () => {
+  test("the largest subscription reply and change event fit in one frame each", () => {
     const longest = (length: number) => '"'.repeat(length);
-    const state = {
+    const failure = {
+      state: "failed",
+      code: errorCode.checksumMismatch,
+      message: longest(maxDownloadMessageLength),
+    };
+    const local = {
       models: modelList.models.map((model) => ({
         id: model.id,
         name: model.name,
@@ -683,20 +691,135 @@ describe("the state", () => {
         languages: model.languages,
         wordList: model.wordList,
         liveText: model.liveText,
-        download: {
-          state: "failed",
-          code: errorCode.checksumMismatch,
-          message: longest(maxDownloadMessageLength),
-        },
+        download: failure,
       })),
-      model: "qwen3-asr-1.7b",
+      model: "parakeet-unified-en",
       device: "auto",
       engine: { state: "failed", message: longest(maxEngineMessageLength) },
       using: null,
       gpu: { state: "failed", message: longest(maxEngineMessageLength) },
-      dictating: true,
+      dictating: false,
+    };
+    expect(Buffer.byteLength(JSON.stringify(local))).toBeLessThan(8 * 1024);
+    const prefix = "https://a/";
+    const state = {
+      ...local,
+      cloud: {
+        provider: "openrouter",
+        cloudFallback: false,
+        customAddress: prefix + "\u0001".repeat(2048 - prefix.length),
+        providers: cloudProviders.map((id) => ({
+          id,
+          keySet: false,
+          consented: false,
+          model: "m".repeat(200),
+        })),
+        voiceDetection: failure,
+      },
     };
     expect(dictationStateSchema.parse(state)).toEqual(state);
-    expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThan(8 * 1024);
+    const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: state });
+    const event = encodeMessage({ type: "event", name: "dictation.changed", data: state });
+    expect(reply.byteLength).toBe(22_314);
+    expect(event.byteLength).toBe(22_317);
   });
 });
+
+test.each([true, false])(
+  "cloud setup downloads only the detector and checks its digest (valid %s)",
+  async (valid) => {
+    const server = await startLocalServer();
+    try {
+      const path = filePath(list.voiceDetection);
+      server.route(path, (req, res) =>
+        serveContent(valid ? contents.voice : Buffer.alloc(contents.voice.length), req, res),
+      );
+      const { dictation, states, logs, dataDir } = setup({
+        downloaded: false,
+        source: server.source,
+      });
+      dictation.configure({ provider: "groq" });
+      dictation.consent({ provider: "groq", given: true });
+      dictation.setKey("groq", "example-only");
+      if (valid) {
+        const hold = await dictation.open();
+        expect(await hold.detectVoice(new Int16Array(512))).toHaveLength(1);
+        expect(hold.model).toEqual({ id: "cloud.groq", liveText: false, wordList: true });
+        hold.release();
+        expect(dictation.state().cloud?.voiceDetection.state).toBe("ready");
+        expect(dictation.state().using).toBe("cpu");
+      } else {
+        await expect(dictation.open()).rejects.toMatchObject({ code: "checksum_mismatch" });
+        expect(dictation.state().cloud?.voiceDetection).toMatchObject({
+          state: "failed",
+          code: "checksum_mismatch",
+        });
+        expect(existsSync(join(modelsFolder(dataDir), list.voiceDetection.file))).toBe(false);
+      }
+      expect(states.some((state) => state.cloud?.voiceDetection.state === "downloading")).toBe(
+        true,
+      );
+      expect(server.requests.map((request) => request.path)).toEqual([path]);
+      expect(logs.some((line) => line.includes("Loaded the speech model"))).toBe(false);
+    } finally {
+      await server.close();
+    }
+  },
+);
+
+test("a cloud begin cannot start a second download of the detector", async () => {
+  const server = await startLocalServer();
+  try {
+    server.route(filePath(list.voiceDetection), (req, res) =>
+      serveContent(contents.voice, req, res, { holdAfter: 100 }),
+    );
+    const { dictation } = setup({ downloaded: false, source: server.source });
+    await dictation.download("first");
+    dictation.configure({ provider: "openai" });
+    dictation.consent({ provider: "openai", given: true });
+    dictation.setKey("openai", "example-only");
+    await expect(dictation.open()).rejects.toMatchObject({ code: "download_busy" });
+    dictation.cancelDownload("first");
+    await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("absent"));
+  } finally {
+    await server.close();
+  }
+});
+
+test.each(["download", "verify"])(
+  "a successful detector %s clears a previous checksum failure",
+  async (recovery) => {
+    const server = await startLocalServer();
+    try {
+      const path = filePath(list.voiceDetection);
+      server.route(path, (req, res) => serveContent(Buffer.alloc(contents.voice.length), req, res));
+      const { dictation, dataDir, states } = setup({ downloaded: false, source: server.source });
+      dictation.configure({ provider: "groq" });
+      dictation.consent({ provider: "groq", given: true });
+      dictation.setKey("groq", "example-only");
+      await expect(dictation.open()).rejects.toMatchObject({ code: "checksum_mismatch" });
+      expect(dictation.state().cloud?.voiceDetection.state).toBe("failed");
+      if (recovery === "download") {
+        server.route(path, (req, res) => serveContent(contents.voice, req, res));
+        let detectorAtModelRequest: string | undefined;
+        server.route(filePath(list.models[0]!), (req, res) => {
+          detectorAtModelRequest = states.at(-1)?.cloud?.voiceDetection.state;
+          return serveContent(contents.first, req, res);
+        });
+        await dictation.download("first");
+        await vi.waitFor(() => expect(dictation.state().models[0]?.download.state).toBe("ready"));
+        expect(detectorAtModelRequest).toBe("ready");
+        expect(states.at(-1)?.cloud?.voiceDetection).toEqual({ state: "ready" });
+      } else {
+        writeFileSync(join(modelsFolder(dataDir), list.voiceDetection.file), contents.voice);
+      }
+      const hold = await dictation.open();
+      expect(await hold.detectVoice(new Int16Array(512))).toHaveLength(1);
+      expect(dictation.state().cloud?.voiceDetection).toEqual({ state: "ready" });
+      expect(states.at(-1)?.cloud?.voiceDetection).toEqual({ state: "ready" });
+      hold.release();
+    } finally {
+      await server.close();
+    }
+  },
+);

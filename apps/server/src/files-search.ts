@@ -79,7 +79,7 @@ async function grepFolder(
   const output = await runGit(
     call,
     cwd,
-    grepArguments(params, gitPrefix !== undefined),
+    call.excludingData(grepArguments(params, gitPrefix !== undefined), folder.toString()),
     maxSearchOutputBytes,
     "cut",
     signal,

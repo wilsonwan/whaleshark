@@ -30,6 +30,8 @@ async function run(backend: EngineBackend, request: EngineRequest): Promise<unkn
   switch (request.op) {
     case "load":
       return backend.load(request.model, request.device);
+    case "loadVoiceDetection":
+      return backend.loadVoiceDetection(request.path);
     case "detectVoice":
       return backend.detectVoice(request.pcm);
     case "resetVoice":

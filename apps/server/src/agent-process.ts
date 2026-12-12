@@ -246,18 +246,26 @@ export class AgentProcess {
 }
 
 /**
- * Splits text into lines at line feeds. A line longer than `max` code units is left out whole,
- * and `onOverflow` is called once for it, so that what it holds stays bounded.
+ * Splits text into lines at line feeds. A line longer than `max`, in code units unless `measure`
+ * says otherwise, is left out whole, and `onOverflow` is called once for it, so that what it holds
+ * stays bounded.
  */
 export class LineSplitter {
   #max: number;
   #onLine: (line: string) => void;
   #onOverflow: () => void;
+  #measure: (piece: string) => number;
   #pieces: string[] = [];
   #length = 0;
   #skipping = false;
 
-  constructor(max: number, onLine: (line: string) => void, onOverflow: () => void) {
+  constructor(
+    max: number,
+    onLine: (line: string) => void,
+    onOverflow: () => void,
+    measure = (piece: string) => piece.length,
+  ) {
+    this.#measure = measure;
     this.#max = max;
     this.#onLine = onLine;
     this.#onOverflow = onOverflow;
@@ -286,14 +294,15 @@ export class LineSplitter {
 
   #append(piece: string): void {
     if (this.#skipping || piece === "") return;
-    if (this.#length + piece.length > this.#max) {
+    const length = this.#measure(piece);
+    if (this.#length + length > this.#max) {
       this.#take();
       this.#skipping = true;
       this.#onOverflow();
       return;
     }
     this.#pieces.push(piece);
-    this.#length += piece.length;
+    this.#length += length;
   }
 
   #take(): string {

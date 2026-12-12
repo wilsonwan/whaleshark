@@ -63,17 +63,17 @@ const serverStopMs = 30_000;
 const controlTypes = new Set(["control_response", "control_request", "keep_alive"]);
 const mappedBlockTypes = new Set(["text", "thinking", "redacted_thinking", "tool_use"]);
 
-type Fields = Readonly<Record<string, unknown>>;
+export type Fields = Readonly<Record<string, unknown>>;
 
-function isFields(value: unknown): value is Fields {
+export function isFields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function cut(text: string, limit: number): string {
+export function cut(text: string, limit: number): string {
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
 }
 
-function oneLine(text: string, limit = maxReasonLength): string {
+export function oneLine(text: string, limit = maxReasonLength): string {
   return cut(text.split("\n")[0]?.trim() ?? "", limit);
 }
 
@@ -142,7 +142,7 @@ export interface DroppedTally {
   unreadable: Map<string, number>;
 }
 
-function bump(counts: Map<string, number>, name: string, by = 1): void {
+export function bump(counts: Map<string, number>, name: string, by = 1): void {
   const key = counts.has(name) || counts.size < maxKinds ? cut(name, maxKindLength) : "(other)";
   counts.set(key, (counts.get(key) ?? 0) + by);
 }
@@ -819,7 +819,7 @@ export interface RunOptions {
 
 const settledStates: readonly SessionState[] = ["done", "stopped", "error"];
 
-function turnTools(
+export function turnTools(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
   sessionId: string,
@@ -905,16 +905,17 @@ function turnTools(
   return { settledAfter, begin, recover, failed, plain, driven };
 }
 
-async function openSession(
+export async function openSession(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
   project: string,
   mode: PermissionMode,
   timing: Timing,
+  agent: string = claudeCodeAgent,
 ): Promise<string> {
   const { session } = await client.call("sessions.start", {
     project,
-    agent: claudeCodeAgent,
+    agent,
     mode,
   });
   view.watch(session.id);
@@ -1141,7 +1142,7 @@ export interface Report {
   notes: readonly string[];
 }
 
-function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
+export function countLines(title: string, counts: ReadonlyMap<string, number>): string[] {
   const rows = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   return [title, ...(rows.length === 0 ? ["  none"] : rows.map(([name, n]) => `  ${name}: ${n}`))];
 }
@@ -1187,7 +1188,7 @@ const sdkPackagePath = new URL(
   import.meta.url,
 );
 
-async function readOptional(path: string | URL): Promise<string | undefined> {
+export async function readOptional(path: string | URL): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
   } catch {
@@ -1195,7 +1196,7 @@ async function readOptional(path: string | URL): Promise<string | undefined> {
   }
 }
 
-async function fileExists(path: string): Promise<boolean> {
+export async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -1204,7 +1205,7 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
-function addCounts(into: Map<string, number>, from: ReadonlyMap<string, number>): void {
+export function addCounts(into: Map<string, number>, from: ReadonlyMap<string, number>): void {
   for (const [name, count] of from) bump(into, name, count);
 }
 
@@ -1227,20 +1228,24 @@ export interface CheckOptions {
   timing?: Timing;
 }
 
-const stopSignals = ["SIGINT", "SIGTERM"] as const;
+export const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
-interface ServerExit {
+export interface ServerExit {
   code: number | null;
   signal: NodeJS.Signals | null;
 }
 
-interface RunningServer {
+export interface RunningServer {
   child: ChildProcess;
   exited: Promise<ServerExit>;
   readonly running: boolean;
 }
 
-function startServer(dataDir: string, env: NodeJS.ProcessEnv, log: ServerLog): RunningServer {
+export function startServer(
+  dataDir: string,
+  env: NodeJS.ProcessEnv,
+  log: ServerLog,
+): RunningServer {
   const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -1269,7 +1274,7 @@ function startServer(dataDir: string, env: NodeJS.ProcessEnv, log: ServerLog): R
   };
 }
 
-function waitUntilListening(
+export function waitUntilListening(
   server: RunningServer,
   log: ServerLog,
   interrupted: () => boolean,
@@ -1291,7 +1296,7 @@ function waitUntilListening(
   });
 }
 
-async function stopServer(server: RunningServer, name: string): Promise<CheckResult> {
+export async function stopServer(server: RunningServer, name: string): Promise<CheckResult> {
   server.child.kill("SIGTERM");
   const timer = setTimeout(() => server.child.kill("SIGKILL"), serverStopMs);
   const { code, signal } = await server.exited;
@@ -1465,13 +1470,14 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
   }
 }
 
-async function connectToServer(
+export async function connectToServer(
   socketPath: string,
   view: CheckView,
+  appName = "whaleshark-claude-code-check",
 ): Promise<{ client: ClientConnection; close: () => void }> {
   const socket = connect(socketPath);
   const client = new ClientConnection({
-    app: { name: "whaleshark-claude-code-check", version: "0.0.0" },
+    app: { name: appName, version: "0.0.0" },
     write: (bytes) => {
       if (!socket.destroyed) socket.write(bytes);
     },

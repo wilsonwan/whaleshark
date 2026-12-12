@@ -213,8 +213,16 @@ export class Timeline {
     return undefined;
   }
 
-  /** The whole new content of an item. Returns why it was dropped, if it was. */
-  change(key: string, reported: ReportedContent, now: number): string | undefined {
+  /**
+   * The whole new content of an item, apart from a tool's output when `keepOutput` says to keep the
+   * one it has. Returns why it was dropped, if it was.
+   */
+  change(
+    key: string,
+    reported: ReportedContent,
+    now: number,
+    keepOutput = false,
+  ): string | undefined {
     const entry = this.#keys.get(key);
     if (entry === undefined) return "a change for a key it does not know";
     if (entry === finished || !entry.open) {
@@ -231,6 +239,16 @@ export class Timeline {
         content.tool.kind !== current.tool.kind)
     ) {
       return "a change to another kind of item";
+    }
+    if (
+      keepOutput &&
+      content.kind === "tool" &&
+      current.kind === "tool" &&
+      "output" in content.tool &&
+      "output" in current.tool
+    ) {
+      const { output, outputTruncated } = current.tool;
+      content = this.#scrubbed({ ...content, tool: { ...content.tool, output, outputTruncated } });
     }
     if ((content.kind === "agent" || content.kind === "thinking") && entry.textBefore > 0) {
       // The text before went to earlier items, which are finished.

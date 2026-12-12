@@ -1,3 +1,4 @@
+import { mcpMethods } from "./mcp.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -19,6 +20,10 @@ import {
   dictationChangedSchema,
   dictationConfigureParamsSchema,
   dictationConfigureResultSchema,
+  dictationConsentParamsSchema,
+  dictationNoticeSchema,
+  dictationRemoveKeyParamsSchema,
+  dictationSetKeyParamsSchema,
   dictationDeleteModelParamsSchema,
   dictationDeleteModelResultSchema,
   dictationDownloadParamsSchema,
@@ -167,6 +172,7 @@ export interface MethodSpec {
  * entry here and a handler in the server. Objects drop the fields they do not know.
  */
 export const methods = {
+  ...mcpMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
   /** Lists the agents the server offers, and whether each can start a session now. */
@@ -300,6 +306,9 @@ export const methods = {
     params: dictationConfigureParamsSchema,
     result: dictationConfigureResultSchema,
   },
+  "dictation.setKey": { params: dictationSetKeyParamsSchema, result: z.object({}) },
+  "dictation.removeKey": { params: dictationRemoveKeyParamsSchema, result: z.object({}) },
+  "dictation.consent": { params: dictationConsentParamsSchema, result: z.object({}) },
   /** Starts downloading a model, and the voice detection file with the first one. */
   "dictation.download": {
     params: dictationDownloadParamsSchema,
@@ -418,6 +427,7 @@ export const events = {
   "dictation.text": { data: dictationTextSchema },
   /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
   "dictation.preview": { data: dictationPreviewSchema },
+  "dictation.notice": { data: dictationNoticeSchema },
   /** The last event of a dictation. */
   "dictation.ended": { data: dictationEndedSchema },
   /** A terminal's new state, sent to a connection that listed terminals with `watch`. */

@@ -27,6 +27,7 @@ import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import type { Machine } from "./machine.ts";
+import { createMcpHandlers } from "./mcp/handlers.ts";
 import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { Projects } from "./projects.ts";
@@ -285,7 +286,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     log: parts.log,
   });
   const files = new Files({
-    folder: (target) => gitTargets.folder(target),
+    dataDir: parts.dataDir,
+    folder: (target) => gitTargets.workingFolder(target),
     runGit,
     clock: sessionClock,
     log: parts.log,
@@ -329,11 +331,14 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     await sessions.close();
     rawLog.close();
   });
+  const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
+  parts.directory.beforeSubscribe = mcp.refresh;
   const dictation = createDictationHandlers(parts, options.dictation);
   return {
     ...directoryHandlers(parts.directory),
     ...notifications,
     ...handlers,
+    ...mcp.handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
     "agents.list": async () => ({ agents: await checks.list() }),

@@ -49,11 +49,7 @@ class RealBackend implements EngineBackend {
         paths.model,
         target ? { device: target } : cpu ? { device: cpu } : { backend: "cpu" },
       );
-      this.#voiceModel = await TranscribeModel.load(
-        paths.voiceDetection,
-        cpu ? { device: cpu } : { backend: "cpu" },
-      );
-      this.#voice = this.#voiceModel.createVadSession();
+      await this.#loadVoice(paths.voiceDetection);
     } catch (error) {
       this.#dispose();
       throw error;
@@ -63,6 +59,22 @@ class RealBackend implements EngineBackend {
       liveText: this.#model.capabilities.supportsStreaming,
       wordList: this.#model.supports("vocabulary"),
     };
+  }
+
+  async loadVoiceDetection(path: string): Promise<void> {
+    this.#dispose();
+    try {
+      await this.#loadVoice(path);
+    } catch (error) {
+      this.#dispose();
+      throw error;
+    }
+  }
+
+  async #loadVoice(path: string): Promise<void> {
+    const cpu = this.#devices.find((candidate) => candidate.kind === "cpu");
+    this.#voiceModel = await TranscribeModel.load(path, cpu ? { device: cpu } : { backend: "cpu" });
+    this.#voice = this.#voiceModel.createVadSession();
   }
 
   async detectVoice(pcm: Int16Array): Promise<Float32Array> {
@@ -100,6 +112,7 @@ class RealBackend implements EngineBackend {
   }
 
   async endPreview(): Promise<void> {
+    this.#loadedModel();
     this.#endPreview();
   }
 
