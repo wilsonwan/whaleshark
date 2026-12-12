@@ -22,7 +22,7 @@ private const val MAX_ADDRESS_KEY_LENGTH = 512
 /**
  * The host keys the app trusts, by connection id and address, in one file in [folder]. A file over
  * [MAX_KNOWN_HOSTS_BYTES], or that cannot be read as this store wrote it, is renamed to `.bad`
- * (replacing an earlier one) and the store starts empty.
+ * (replacing an earlier one) and the store starts empty. Every call blocks on that file.
  */
 class KnownHosts(private val folder: File) {
     private val lock = Any()
@@ -31,15 +31,30 @@ class KnownHosts(private val folder: File) {
     fun find(connectionId: String, address: Address): HostKey? =
         synchronized(lock) { load()[connectionId]?.get(key(address)) }
 
+    /** Replaces the key known for [address]. */
     fun trust(connectionId: String, address: Address, key: HostKey) {
+        synchronized(lock) { store(load(), connectionId, address, key) }
+    }
+
+    /** Stores [key] only when none is known for [address], and returns the one known afterwards. */
+    fun trustIfUnknown(connectionId: String, address: Address, key: HostKey): HostKey =
+        synchronized(lock) {
+            val hosts = load()
+            hosts[connectionId]?.get(key(address))
+                ?: key.also { store(hosts, connectionId, address, it) }
+        }
+
+    private fun store(
+        hosts: MutableMap<String, MutableMap<String, HostKey>>,
+        connectionId: String,
+        address: Address,
+        key: HostKey,
+    ) {
         require(connectionId.length in 1..MAX_ID_LENGTH) {
             "An id is 1 to $MAX_ID_LENGTH characters"
         }
-        synchronized(lock) {
-            val hosts = load()
-            hosts.getOrPut(connectionId) { linkedMapOf() }[key(address)] = key
-            save(hosts)
-        }
+        hosts.getOrPut(connectionId) { linkedMapOf() }[key(address)] = key
+        save(hosts)
     }
 
     fun forget(connectionId: String, address: Address) {

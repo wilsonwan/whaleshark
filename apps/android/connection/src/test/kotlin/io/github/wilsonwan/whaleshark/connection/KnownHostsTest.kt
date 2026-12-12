@@ -5,6 +5,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.util.Base64
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -280,5 +282,22 @@ class KnownHostsTest {
         assertEquals(before, fileText())
         assertTrue(JsonObject(emptyMap()).isEmpty())
         assertEquals(JsonPrimitive(1), Json.parseToJsonElement(before).jsonObject["version"])
+    }
+
+    @Test
+    fun ofManyFirstUsesAtOnceOneKeyIsTrusted() {
+        val hosts = hosts()
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val offered = List(64) { HostKey("ssh-ed25519", byteArrayOf(it.toByte())) }
+            val known =
+                pool
+                    .invokeAll(offered.map { Callable { hosts.trustIfUnknown("c", address, it) } })
+                    .map { it.get() }
+            assertEquals(1, known.toSet().size)
+            assertEquals(known.first(), hosts.find("c", address))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

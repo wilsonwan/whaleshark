@@ -59,10 +59,12 @@ class Attacher(
                     is Opened.UnknownHostKey -> {
                         if (!trusts(first.offered)) return hostKeyUnknown()
                         note("the person trusted the host key")
-                        withContext(Dispatchers.IO) {
-                            knownHosts.trust(entry.id, address, first.offered)
-                        }
-                        open(first.offered)
+                        val known =
+                            withContext(Dispatchers.IO) {
+                                knownHosts.trustIfUnknown(entry.id, address, first.offered)
+                            }
+                        if (known == first.offered) open(known)
+                        else hostKeyChanged(known, first.offered)
                     }
                     else -> first
                 }
@@ -120,17 +122,19 @@ class Attacher(
             when {
                 refused == null -> failed("$address sent a host key this app cannot use.")
                 stored == null -> Opened.UnknownHostKey(refused)
-                else ->
-                    Opened.Failed(
-                        AttachResult.NeedsPerson(
-                            NeedsPersonReason.HostKeyChanged(
-                                address,
-                                stored.fingerprint,
-                                refused.fingerprint,
-                            )
-                        )
-                    )
+                else -> hostKeyChanged(stored, refused)
             }
+
+        private fun hostKeyChanged(stored: HostKey, offered: HostKey) =
+            Opened.Failed(
+                AttachResult.NeedsPerson(
+                    NeedsPersonReason.HostKeyChanged(
+                        address,
+                        stored.fingerprint,
+                        offered.fingerprint,
+                    )
+                )
+            )
 
         private fun failed(message: String) =
             Opened.Failed(AttachResult.Failed(cutMessage(message)))

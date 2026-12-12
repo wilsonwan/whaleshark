@@ -139,6 +139,35 @@ class AttachHostKeyTest {
             assertEquals(server.hostKey, stored())
         }
 
+    @Test
+    fun aPinSavedWhileThePersonDecidesIsKept() =
+        runBlocking<Unit> {
+            val saved = hostKeyOf(ed25519Pair())
+            phone.prompts.onHostKey = {
+                phone.knownHosts.trust("machine-1", server.address, saved)
+                true
+            }
+            assertEquals(
+                AttachResult.NeedsPerson(
+                    HostKeyChanged(server.address, saved.fingerprint, server.hostKey.fingerprint)
+                ),
+                phone.attach(server.address, person = true),
+            )
+            assertEquals(saved, stored())
+            assertNothingSentAfterTheKey(server)
+        }
+
+    @Test
+    fun theOfferedKeySavedWhileThePersonDecidesConnects() =
+        runBlocking<Unit> {
+            phone.prompts.onHostKey = {
+                phone.pin(server)
+                true
+            }
+            phone.carrier(server.address, person = true).apply { close() }.awaitEnd()
+            assertEquals(server.hostKey, stored())
+        }
+
     private suspend fun trustThenMeet(other: TestSshServer, result: (Address) -> AttachResult) {
         LoopbackRelay(server.address).use { relay ->
             phone.prompts.onHostKey = {
