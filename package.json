@@ -13,6 +13,7 @@
     "check:bundle": "node scripts/check-server-bundle.ts",
     "lint": "vp check --deny-warnings",
     "test": "vp test run",
+    "test:windows": "node scripts/test-windows.ts",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",
     "server": "node --disable-sigusr1 apps/server/src/main.ts",
