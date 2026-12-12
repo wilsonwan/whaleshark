@@ -34,6 +34,7 @@ interface Request {
   timer: unknown;
   stream?: RelayWriter;
   releaseId?: () => void;
+  replying?: boolean;
 }
 
 interface Options {
@@ -77,12 +78,17 @@ export class RelayLink {
       this.close();
     });
     if (options.http) {
-      this.#checks(Object.values(options.http.credentials));
+      const credentials = Object.values(options.http.credentials);
+      this.#checks(credentials);
       this.#http = new HttpTransport(options.http, {
         clock: options.clock,
         buffers: this.#buffers,
         name: options.name,
         version: () => this.#version,
+        session: (id) => {
+          this.#fromServer = options.secrets.messageChecks([...credentials, id]);
+        },
+        accepted: (hash) => this.#finish(this.#server, hash),
         close: (reason) => this.close(reason),
         receive: (bytes, source, json) => {
           const decoded = decodeMessage(bytes, this.#fromServer?.());
@@ -194,6 +200,7 @@ export class RelayLink {
     ) {
       return res.writeHead(400).end();
     }
+    let replyTo: string | undefined;
     if (message.kind === "request") {
       const { id, method } = message;
       if (this.#seenClient.has(key(id))) return res.writeHead(400).end();
@@ -221,17 +228,22 @@ export class RelayLink {
         this.#flush(stream);
       }
     } else if (message.kind === "response") {
-      const target = this.#server.get(key(message.id));
-      if (!target || !validResult(target.method, message.result)) return res.writeHead(400).end();
-      this.#finish(this.#server, key(message.id));
+      replyTo = key(message.id);
+      const target = this.#server.get(replyTo);
+      if (!target || target.replying || !validResult(target.method, message.result))
+        return res.writeHead(400).end();
+      target.replying = true;
     } else if (message.method === "notifications/cancelled") {
       if (this.#cancel(this.#client, message)) return res.writeHead(202).end();
     }
-    if (!this.#write(compact, message.kind === "request" ? message.id : undefined, res)) {
+    if (!this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo)) {
       if (!res.headersSent) res.writeHead(503).end();
       return;
     }
-    if (!this.#http && message.kind !== "request") res.writeHead(202).end();
+    if (!this.#http && message.kind !== "request") {
+      if (replyTo) this.#finish(this.#server, replyTo);
+      res.writeHead(202).end();
+    }
   }
 
   #remember(seen: Set<string>, id: Id) {
@@ -265,7 +277,7 @@ export class RelayLink {
     return stream;
   }
 
-  #write(text: string, id?: Id, res?: ServerResponse) {
+  #write(text: string, id?: Id, res?: ServerResponse, replyTo?: string) {
     const request = id === undefined ? undefined : key(id);
     if (this.#http) {
       const release = this.#buffers.hold(Buffer.byteLength(text));
@@ -273,6 +285,7 @@ export class RelayLink {
       this.#http.send({
         method: "POST",
         payload: { text, release, request },
+        replyTo,
         id,
         res: id === undefined ? res : undefined,
       });
@@ -305,9 +318,10 @@ export class RelayLink {
     if (map === this.#client) {
       target.stream?.clear();
       target.stream?.stream.end();
-      this.#http?.cancel(hash);
+      this.#http?.cancel(hash, "request");
       return this.#stdio?.discard(hash);
     }
+    if (target.replying) this.#http?.cancel(hash, "reply");
     const queued = this.#waiting.findIndex((item) => item.request === hash);
     if (queued !== -1) {
       this.#waiting.splice(queued, 1)[0]!.release();

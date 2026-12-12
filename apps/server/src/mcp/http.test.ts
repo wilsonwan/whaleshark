@@ -1,3 +1,4 @@
+import { mcpDefinitionSchema } from "@whaleshark/protocol";
 import { isIP } from "node:net";
 import { expect, test, vi } from "vite-plus/test";
 import { destination, requestHeaders, type Http } from "./http.ts";
@@ -12,6 +13,7 @@ const literal = (ip: string, protocol = "https") =>
 
 test("each connection checks all answers and pins the address, original host and port", async () => {
   const addresses = Array.from({ length: 64 }, () => publicIp);
+  addresses[63] = answer("1.1.1.1");
   const resolve = vi.fn(async () => addresses);
   const options = await destination(url, listener, resolve);
   expect(options).toMatchObject({
@@ -23,9 +25,11 @@ test("each connection checks all answers and pins the address, original host and
     rejectUnauthorized: true,
     maxHeaderSize: 16384,
   });
-  expect(
-    options.checkServerIdentity!("other.example", { subjectaltname: "DNS:other.example" } as never),
-  ).toBeInstanceOf(Error);
+  const verify = (subjectaltname: string) =>
+    options.checkServerIdentity!(publicIp.address, { subjectaltname } as never);
+  expect(verify("DNS:docs.example")).toBeUndefined();
+  expect(verify("DNS:other.example")).toBeInstanceOf(Error);
+  expect(verify("IP Address:" + publicIp.address)).toBeInstanceOf(Error);
   expect(resolve).toHaveBeenCalledExactlyOnceWith(url.hostname);
   addresses.push(publicIp);
   await expect(destination(url, listener, resolve)).rejects.toThrow();
@@ -111,6 +115,11 @@ test("transport headers prevail, secret names cannot override them and all field
     "Host",
     "Origin",
     "coNNection",
+    "Keep-Alive",
+    "Proxy-Connection",
+    "Forwarded",
+    "X-HTTP-Method-Override",
+    "X-Method-Override",
     "Transfer-Encoding",
     "Content-Length",
     "MCP-Session-ID",
@@ -143,4 +152,16 @@ test("transport headers prevail, secret names cannot override them and all field
   const fits = "x".repeat(65536 - fixed);
   expect(build({ x: fits }).x?.length).toBe(fits.length);
   expect(() => build({ x: fits + "x" })).toThrow();
+});
+
+test("the saved canonical URL can use exactly 2048 characters after escaping", () => {
+  const parse = (url: string) =>
+    mcpDefinitionSchema.safeParse({ name: "docs", enabled: true, transport: { ...saved, url } });
+  const raw = "https://docs.example/a b".padEnd(2046, "x");
+  const canonical = new URL(raw).href;
+  expect(canonical).toHaveLength(2048);
+  expect(parse(raw).data?.transport).toMatchObject({ url: canonical });
+  expect(parse(canonical).success).toBe(true);
+  expect(parse(raw + "x").success).toBe(false);
+  expect(parse(canonical + "x").success).toBe(false);
 });

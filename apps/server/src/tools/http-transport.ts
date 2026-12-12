@@ -41,6 +41,8 @@ interface Receiver {
   buffers: LinkBuffers;
   name: string;
   version: () => string | undefined;
+  session: (id: string) => void;
+  accepted: (hash: string) => void;
   receive: (bytes: Buffer, source: Id | undefined, json: boolean) => boolean;
   close: (reason?: string) => void;
 }
@@ -48,7 +50,7 @@ interface Receiver {
 type Exchange =
   | { method: "GET"; res: ServerResponse; open: () => void; end: () => void }
   | { method: "DELETE"; res: ServerResponse }
-  | { method: "POST"; payload: Payload; id?: Id; res?: ServerResponse };
+  | { method: "POST"; payload: Payload; id?: Id; res?: ServerResponse; replyTo?: string };
 
 export class HttpTransport {
   #options: HttpOptions;
@@ -71,9 +73,12 @@ export class HttpTransport {
     for (const controller of this.#active.keys()) controller.abort();
   }
 
-  cancel(hash: string) {
+  cancel(hash: string, direction: "request" | "reply") {
     for (const [controller, operation] of this.#active)
-      if (operation.method === "POST" && operation.payload.request === hash) {
+      if (
+        operation.method === "POST" &&
+        (direction === "request" ? operation.payload.request : operation.replyTo) === hash
+      ) {
         this.#active.delete(controller);
         controller.abort();
       }
@@ -182,6 +187,7 @@ export class HttpTransport {
         if (method === "POST" && code !== 202) throw new Error();
         for await (const chunk of response) if (chunk.length) throw new Error();
         signal.throwIfAborted();
+        if (method === "POST" && operation.replyTo) this.#receiver.accepted(operation.replyTo);
         res?.writeHead(method === "POST" ? 202 : 200).end();
         return;
       }
@@ -194,6 +200,7 @@ export class HttpTransport {
         const ids = response.headersDistinct["mcp-session-id"];
         if (ids && (ids.length !== 1 || !/^[!-~]{1,1024}$/u.test(ids[0]!))) throw new Error();
         this.#session = ids?.[0];
+        if (this.#session) this.#receiver.session(this.#session);
       }
       deadline(events ? replyMs : undefined);
       if (method === "GET") operation.open();

@@ -55,3 +55,18 @@ test.each([true, false])(
     expect(budget.take(maxPending)).toBe(true);
   },
 );
+
+test.each(["\r", "\n", "\r\n"])(
+  "a complete %j event is delivered before another read",
+  async (newline) => {
+    const receive = vi.fn(() => true);
+    async function* input() {
+      yield Buffer.from("data: result" + newline + newline);
+      throw new Error("Read beyond the complete event");
+    }
+    expect(
+      await readFrames(input(), new LinkBuffers(new RelayBudget(), vi.fn()), true, receive),
+    ).toBe(true);
+    expect(receive).toHaveBeenCalledExactlyOnceWith(Buffer.from("result"));
+  },
+);

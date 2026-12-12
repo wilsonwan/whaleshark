@@ -35,6 +35,7 @@ export async function readFrames(
       let from = 0;
       for (let i = 0; i < chunk.length; i++) {
         const byte = chunk[i];
+        const previousCR: boolean = cr;
         if (cr) {
           cr = false;
           if (complete) {
@@ -49,7 +50,7 @@ export async function readFrames(
           line = true;
           continue;
         }
-        cr = byte === 13;
+        cr = byte === 13 && !previousCR;
         complete = !line;
         line = false;
         if (complete) {

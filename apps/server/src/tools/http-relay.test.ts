@@ -1,6 +1,6 @@
 import { request as https } from "node:https";
 import { randomUUID } from "node:crypto";
-import { request, type ServerResponse } from "node:http";
+import { IncomingMessage, request, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -423,7 +423,8 @@ test("bodies cannot carry their presented bearer, including escaped keys", async
 
 test("four concurrent starts reserve their places and eviction aborts only the oldest link's reads", async () => {
   const held: ServerResponse[] = [];
-  docs.handle = (_, res) => {
+  docs.handle = (req, res) => {
+    if (held.length === 4) return serveDocs(req, res);
     held.push(res);
   };
   const starts: Promise<Response>[] = [];
@@ -455,29 +456,31 @@ test("four concurrent starts reserve their places and eviction aborts only the o
         "content-length": Buffer.byteLength(JSON.stringify(info)),
       },
     });
-    req.write("{");
-    const response = new Promise<number | undefined>((resolve, reject) => {
-      req.once("response", (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      });
-      req.once("error", reject);
+    let status: number | undefined;
+    req.once("response", (res) => {
+      res.resume();
+      status = res.statusCode;
     });
-    return { req, response };
+    req.once("error", () => {
+      status = 0;
+    });
+    req.write("{");
+    return { req, status: () => status };
   };
   const first = partial(links[0]!),
     second = partial(links[1]!);
   try {
     await vi.waitFor(() => expect(clock.pending).toBe(2));
     await open();
-    expect(await first.response).toBe(404);
+    await vi.waitFor(() => expect(first.status()).toBe(404));
     second.req.end(JSON.stringify(info).slice(1));
-    expect(await second.response).toBe(202);
+    await vi.waitFor(() => expect(second.status()).toBe(202));
     for (const method of ["GET", "POST", "DELETE"])
       expect((await send(info, links[0], method)).status).toBe(404);
   } finally {
     first.req.destroy();
     second.req.destroy();
+    clock.advance(10000);
   }
 });
 
@@ -498,9 +501,7 @@ test("the catalogue, another address and another grant cannot borrow an HTTP ses
 test.each(["release", "stop", "rotate", "edit", "timeout"])(
   "a late lookup after %s cannot connect",
   async (kind) => {
-    rotate(null);
-    reconnect({ url: docs.url.replace("127.0.0.1", "localhost") });
-    rotate(secret);
+    useLocalhost();
     const lookup = deferred<Awaited<ReturnType<Resolve>>>();
     const entered = deferred<void>();
     resolve = () => {
@@ -531,8 +532,8 @@ test.each(["release", "stop", "rotate", "edit", "timeout"])(
   },
 );
 
-test.each(["headers", "ack", "delete", "get", "progress"])(
-  "the fake clock ends stalled %s work",
+test.each(["headers", "ack", "delete"])(
+  "the 30 second deadline includes completion of %s",
   async (kind) => {
     docs.handle = (req, res) => {
       res.setHeader("mcp-session-id", "private");
@@ -540,47 +541,132 @@ test.each(["headers", "ack", "delete", "get", "progress"])(
     };
     const link = await open();
     const arrived = deferred<ServerResponse>();
-    docs.handle = (_, res) => {
-      if (kind === "ack" || kind === "delete")
-        res.writeHead(kind === "ack" ? 202 : 200).flushHeaders();
-      if (kind === "get") res.writeHead(200, stream).write(":\n\ndata:\n\n");
-      if (kind === "progress")
-        res.writeHead(200, stream).write(
-          event({
-            jsonrpc: "2.0",
-            method: "notifications/progress",
-            params: { progressToken: "a", progress: 1 },
-          }),
+    const read = vi.spyOn(IncomingMessage.prototype, Symbol.asyncIterator);
+    try {
+      docs.handle = (_, res) => arrived.resolve(res);
+      const response = send(
+        kind === "ack" ? info : call(1, "wait"),
+        link,
+        kind === "delete" ? "DELETE" : "POST",
+      );
+      const upstream = await arrived.promise;
+      clock.advance(1000);
+      if (kind !== "headers") {
+        upstream.writeHead(kind === "ack" ? 202 : 200).flushHeaders();
+        await vi.waitFor(() =>
+          expect(
+            read.mock.contexts.some(
+              (message) => message instanceof IncomingMessage && message.statusCode !== undefined,
+            ),
+          ).toBe(true),
         );
+      }
+      clock.advance(28999);
+      expect(clock.pending).toBeGreaterThan(0);
+      clock.advance(1);
+      expect(clock.pending).toBe(0);
+      const result = await response;
+      if (kind === "headers") expect(await result.text()).toContain("connection ended");
+      else expect(result.status).toBe(502);
+      await vi.waitFor(() => expect(upstream.destroyed).toBe(true));
+      expect((await send(info, link)).status).toBe(404);
+    } finally {
+      read.mockRestore();
+    }
+  },
+);
+
+test.each(["GET", "progress"])(
+  "a complete message resets only the idle clock on %s",
+  async (kind) => {
+    const link = await open();
+    const get = kind === "GET";
+    const progress = {
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken: "a", progress: 1 },
+    };
+    const arrived = deferred<ServerResponse>();
+    docs.handle = (_, res) => {
+      res.writeHead(200, stream).write(event(info));
       arrived.resolve(res);
     };
-    const method = kind === "delete" ? "DELETE" : kind === "get" ? "GET" : "POST";
-    const response = send(
-      kind === "ack" ? info : { ...call(1, "wait"), params: { _meta: { progressToken: "a" } } },
+    const response = await send(
+      { ...call(1, "wait"), params: { _meta: { progressToken: "a" } } },
       link,
-      method,
+      get ? "GET" : "POST",
     );
     const upstream = await arrived.promise;
-    const streaming = kind === "progress" || kind === "get";
-    if (streaming) await response;
-    clock.advance(streaming ? 299999 : 29999);
-    expect(upstream.destroyed).toBe(false);
-    if (kind === "get") upstream.write(": keep alive\n\n");
+    const reader = response.body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await next()).toContain("notifications/info");
+    clock.advance(299999);
+    upstream.write(event(progress));
+    expect(await next()).toContain("notifications/progress");
     clock.advance(1);
-    const result = await response;
-    if (kind === "ack" || kind === "delete") expect(result.status).toBe(502);
-    else if (kind !== "get") expect(await result.text()).toContain("connection ended");
-    await vi.waitFor(() => expect(upstream.destroyed).toBe(true));
+    if (get) {
+      expect(clock.pending).toBe(1);
+      clock.advance(299998);
+      const take = vi.spyOn(RelayBudget.prototype, "take");
+      try {
+        const priming = "id: 123\ndata:\n\n";
+        upstream.write(": keep alive\n\n" + priming);
+        await vi.waitFor(() => expect(take).toHaveBeenCalledWith(priming.length));
+      } finally {
+        take.mockRestore();
+      }
+      expect(clock.pending).toBe(1);
+      clock.advance(1);
+    }
     expect(clock.pending).toBe(0);
+    if (!get) expect(await next()).toContain("connection ended");
+    await vi.waitFor(() => expect(upstream.destroyed).toBe(true));
     expect((await send(info, link)).status).toBe(404);
   },
 );
+
+test("the initialization deadline starts before the local body is complete", async () => {
+  const text = JSON.stringify(init);
+  const req = request(tools.servers[0]!.url, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + tools.token,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(text),
+    },
+  });
+  let reply = "";
+  req.on("response", (res) =>
+    res.on("data", (part) => {
+      reply += part;
+    }),
+  );
+  req.on("error", () => {
+    reply = "closed";
+  });
+  docs.handle = () => {};
+  try {
+    req.write(text.slice(0, -1));
+    await vi.waitFor(() => expect(clock.pending).toBe(1));
+    clock.advance(9999);
+    req.end("}");
+    await vi.waitFor(() => expect(docs.received).toHaveLength(1));
+    clock.advance(20000);
+    expect(clock.pending).toBe(2);
+    clock.advance(1);
+    expect(clock.pending).toBe(0);
+    await vi.waitFor(() => expect(reply).toContain("within 30 seconds"));
+  } finally {
+    req.destroy();
+  }
+});
 
 test("sixteen pending POSTs, cancellation and a local disconnect never replay a call", async () => {
   const link = await open();
   const held = new Map<unknown, ServerResponse>();
   docs.handle = (req, res) => {
-    if (req.body?.method === "wait") {
+    if (req.body?.method === "wait" && held.size < 16) {
       held.set(req.body.id, res);
       res.writeHead(200, stream).write(event(info));
     } else serveDocs(req, res);
@@ -611,14 +697,31 @@ test.each(["compressed", "invalid", "duplicate", "huge", "comment", "headers", "
     docs.handle = (req, res) => {
       if (kind === "compressed") res.setHeader("Content-Encoding", "gzip");
       if (kind === "headers") res.setHeader("x-extra", "a".repeat(16384));
-      if (kind === "invalid") return res.writeHead(200, stream).end(Buffer.from([255, 10, 10]));
+      if (kind === "invalid")
+        return res
+          .writeHead(200, stream)
+          .end(
+            Buffer.concat([
+              Buffer.from('data: {"jsonrpc":"2.0","id":1,"result":{"tools":[],"value":"'),
+              Buffer.from([255]),
+              Buffer.from('"}}\n\n'),
+            ]),
+          );
       if (kind === "duplicate")
         return reply(res, 1, { tools: [...listing.tools, ...listing.tools] });
       if (kind === "huge")
         return res
           .writeHead(200, { "Content-Type": "application/json" })
           .end(" ".repeat(maxPayload + 1));
-      if (kind === "comment") return res.writeHead(200, stream).write(":" + "a".repeat(maxPayload));
+      if (kind === "comment")
+        return res
+          .writeHead(200, stream)
+          .end(
+            ":" +
+              "a".repeat(maxPayload) +
+              "\n\n" +
+              event({ jsonrpc: "2.0", id: 1, result: listing }),
+          );
       if (kind === "truncated") return res.writeHead(200, stream).end(event(info).slice(0, -1));
       serveDocs(req, res);
     };
@@ -735,23 +838,175 @@ test("a GET can end or disconnect and reconnect without a replay", async () => {
 test("the seventeenth server request gets one refusal on its own POST", async () => {
   const link = await open();
   const questions = Array.from({ length: 17 }, (_, i) => call(i, "ping"));
-  let waiting: ServerResponse;
   docs.handle = (req, res) => {
     if (req.body?.method) {
-      waiting = res;
-      res.writeHead(200, stream).write(questions.map(event).join(""));
-    } else {
-      res.writeHead(202).end();
-      waiting.end(event({ jsonrpc: "2.0", id: 1, result: {} }));
-    }
+      res
+        .writeHead(200, stream)
+        .end(questions.map(event).join("") + event({ jsonrpc: "2.0", id: 1, result: {} }));
+    } else res.writeHead(202).end();
   };
   const messages = await events(await send(call(1, "wait"), link));
   expect(messages.slice(0, -1)).toEqual(questions.slice(0, 16));
+  await vi.waitFor(() => expect(docs.received.at(-1)?.body?.id).toBe(16));
   expect(docs.received.at(-1)?.body).toEqual({
     jsonrpc: "2.0",
     id: 16,
     error: { code: -32000, message: "Too many unanswered MCP requests." },
   });
   clock.advance(300000);
+  expect((await send(info, link)).status).toBe(404);
+});
+
+const localAnswer = { address: "127.0.0.1", family: 4 };
+function useLocalhost() {
+  rotate(null);
+  reconnect({ url: docs.url.replace("127.0.0.1", "localhost") });
+  rotate(secret);
+}
+
+test.each(["deadline", "capacity"])(
+  "a pending reply keeps its server request's %s until accepted",
+  async (kind) => {
+    useLocalhost();
+    const link = await open();
+    const questions = Array.from({ length: 16 }, (_, id) => call(id, "ping"));
+    docs.handle = (req, res) => {
+      if (req.method === "GET")
+        return res.writeHead(200, stream).end(questions.map(event).join(""));
+      if (req.body?.method === "more")
+        return res
+          .writeHead(200, stream)
+          .end(event(call(16, "ping")) + event({ jsonrpc: "2.0", id: 1, result: {} }));
+      serveDocs(req, res);
+    };
+    if (kind === "deadline") questions.length = 1;
+    expect(await events(await send(null, link, "GET"))).toEqual(questions);
+    clock.advance(299999);
+    const lookup = deferred<Awaited<ReturnType<Resolve>>>();
+    const entered = deferred<void>();
+    resolve = () => {
+      entered.resolve();
+      return lookup.promise;
+    };
+    const answer = { jsonrpc: "2.0", id: 0, result: {} };
+    const pending = send(answer, link);
+    await entered.promise;
+    resolve = async () => [localAnswer];
+    expect((await send(answer, link)).status).toBe(400);
+    if (kind === "deadline") {
+      clock.advance(1);
+      lookup.resolve([localAnswer]);
+      expect((await pending).status).toBe(502);
+      expect(docs.received.some((req) => req.body?.id === 0)).toBe(false);
+      expect((await send(info, link)).status).toBe(404);
+    } else {
+      const messages = await events(await send(call(1, "more"), link));
+      lookup.resolve([localAnswer]);
+      expect((await pending).status).toBe(202);
+      await vi.waitFor(() => expect(clock.pending).toBe(15));
+      expect(messages).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
+      await vi.waitFor(() => expect(docs.received.some((req) => req.body?.id === 16)).toBe(true));
+      expect((await send(answer, link)).status).toBe(400);
+    }
+  },
+);
+
+test("the server request deadline still applies while awaiting acceptance", async () => {
+  const link = await open();
+  const arrived = deferred<ServerResponse>();
+  docs.handle = (req, res) => {
+    if (req.method === "GET") return res.writeHead(200, stream).end(event(call(7, "ping")));
+    if (req.body?.id === 7) return arrived.resolve(res);
+    serveDocs(req, res);
+  };
+  expect(await events(await send(null, link, "GET"))).toEqual([call(7, "ping")]);
+  clock.advance(299999);
+  const pending = send({ jsonrpc: "2.0", id: 7, result: {} }, link);
+  const upstream = await arrived.promise;
+  clock.advance(1);
+  expect(clock.pending).toBe(0);
+  upstream.writeHead(202).end();
+  expect((await pending).status).toBe(502);
+  expect((await send(info, link)).status).toBe(404);
+});
+
+test("cancelling a pending reply leaves the opposite request with the same id active", async () => {
+  useLocalhost();
+  const link = await open();
+  const arrived = deferred<ServerResponse>();
+  docs.handle = (req, res) => {
+    if (req.body?.method !== "wait") return serveDocs(req, res);
+    res.writeHead(200, stream).write(event(call(7, "ping")));
+    arrived.resolve(res);
+  };
+  const response = await send(call(7, "wait"), link);
+  const upstream = await arrived.promise;
+  const lookup = deferred<Awaited<ReturnType<Resolve>>>();
+  const entered = deferred<void>();
+  resolve = () => {
+    entered.resolve();
+    return lookup.promise;
+  };
+  const answer = { jsonrpc: "2.0", id: 7, result: {} };
+  const pending = send(answer, link);
+  await entered.promise;
+  const cancel = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } };
+  upstream.end(event(cancel) + event(answer));
+  expect(await events(response)).toEqual([call(7, "ping"), cancel, answer]);
+  lookup.resolve([localAnswer]);
+  expect((await pending).status).toBe(502);
+  expect(docs.received).toHaveLength(3);
+  expect((await send(info, link)).status).toBe(202);
+});
+
+test.each(["initialize", "later", "split"])(
+  "the upstream session stays private in a %s message",
+  async (kind) => {
+    const session = randomUUID();
+    docs.handle = (req, res) => {
+      if (req.body?.method === "initialize") {
+        res.setHeader("Mcp-Session-Id", session);
+        if (kind === "initialize") return reply(res, "0", { ...initialized, extra: session });
+      }
+      if (req.body?.method === "read") {
+        if (kind === "split")
+          return res
+            .writeHead(200, stream)
+            .end(
+              event({ ...info, params: { data: session.slice(0, 10) } }) +
+                event({ jsonrpc: "2.0", id: 1, result: { [session.slice(10)]: true } }),
+            );
+        return reply(res, 1, { extra: session });
+      }
+      serveDocs(req, res);
+    };
+    const result =
+      kind === "initialize" ? await send(init) : await send(call(1, "read"), await open());
+    const text = await result.text();
+    expect(text.includes(session.slice(10))).toBe(false);
+    expect(text).toContain("connection ended");
+    expect(JSON.stringify(logs).includes(session)).toBe(false);
+  },
+);
+
+test("a live link checks each dispatch against fresh lookup answers", async () => {
+  useLocalhost();
+  const lookup = vi.fn(async () => [localAnswer]);
+  resolve = lookup;
+  const link = await open();
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect((await send(info, link)).status).toBe(202);
+  expect(lookup).toHaveBeenCalledTimes(3);
+  lookup.mockResolvedValue([localAnswer, { address: "192.168.1.1", family: 4 }]);
+  expect((await send(null, link, "GET")).status).toBe(502);
+  expect(lookup).toHaveBeenCalledTimes(4);
+  expect(docs.received).toHaveLength(3);
+});
+
+test("a truncated GET event ends the link without passing partial data", async () => {
+  const link = await open();
+  docs.handle = (_, res) => res.writeHead(200, stream).end(event(info).slice(0, -1));
+  expect(await (await send(null, link, "GET")).text()).toBe("");
+  docs.handle = serveDocs;
   expect((await send(info, link)).status).toBe(404);
 });
