@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vite-plus/test";
 import type { Handlers } from "../methods.ts";
-import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import type { Dictation } from "./dictation.ts";
 import { TestClock } from "./engine-test-support.ts";
 import type { FakeScript } from "./fake-backend.ts";
@@ -75,8 +75,9 @@ export function setup(options: SetupOptions = {}) {
   const clock = new TestClock();
   const logs: string[] = [];
   const stops: (() => Promise<void>)[] = [];
+  const db = memoryDatabase();
   const made = createDictationHandlers(
-    { dataDir, log: (line) => logs.push(line), onStop: (close) => stops.push(close) },
+    { db, dataDir, log: (line) => logs.push(line), onStop: (close) => stops.push(close) },
     testDictation(() => scripts[Math.min(starts++, scripts.length - 1)] as FakeScript, clock),
   );
   dictations.push(made.dictation);
@@ -86,9 +87,10 @@ export function setup(options: SetupOptions = {}) {
       ...(options.device === undefined ? {} : { device: options.device }),
     });
   }
-  const handlers: Handlers = { ...setupHandlers({ dataDir }), ...made.handlers };
+  const handlers: Handlers = { ...setupHandlers({ db, dataDir }), ...made.handlers };
   return {
     ...made,
+    db,
     dataDir,
     clock,
     logs,
@@ -124,8 +126,8 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-export function begin(client: Client) {
-  const reply = client.call("dictation.begin");
+export function begin(client: Client, project?: string) {
+  const reply = client.call("dictation.begin", { project });
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);
   const result = reply.result as { dictation: string; model: string; liveText: boolean };
   const id = result.dictation;

@@ -417,7 +417,7 @@ describe("building the whole bundle", () => {
     };
   }
 
-  test("holds exactly the Node, its licence, lib, the kept packages, package.json and the manifest", async () => {
+  test("holds exactly Node, the licences, lib, the kept packages, package.json and the manifest", async () => {
     const cacheDir = join(root, "cache");
     const outDir = join(root, "dist", "bundle", "linux-x64");
     const node = runtimeIn(cacheDir);
@@ -431,6 +431,7 @@ describe("building the whole bundle", () => {
     });
     expect(result.version).toMatch(/^\d+\.\d+\.\d+\+abc123$/);
     expect(readdirSync(outDir).sort()).toEqual([
+      "DOUBLE-METAPHONE-LICENSE",
       "NODE-LICENSE",
       "bundle.json",
       "lib",
@@ -441,6 +442,9 @@ describe("building the whole bundle", () => {
     const tarball = `whaleshark-server-${result.version}-linux-x64.tar.gz`;
     expect(result.tarball).toBe(join(root, "dist", "bundle", tarball));
     expect(readdirSync(join(root, "dist", "bundle")).sort()).toEqual(["linux-x64", tarball]);
+    expect(readFileSync(join(outDir, "DOUBLE-METAPHONE-LICENSE"))).toEqual(
+      readFileSync(join(checkoutRoot, "apps/server/node_modules/double-metaphone/license")),
+    );
     expect(statSync(join(outDir, "node")).mode & 0o777).toBe(0o755);
     expect(statSync(join(outDir, "NODE-LICENSE")).mode & 0o777).toBe(0o644);
     expect(readFileSync(join(outDir, "NODE-LICENSE"), "utf8")).toBe("The licence");

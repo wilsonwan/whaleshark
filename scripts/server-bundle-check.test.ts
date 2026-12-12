@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -54,10 +55,16 @@ function put(base: string, files: Record<string, string | Buffer>): void {
 async function standInBundle(
   printed: string,
   extra: Record<string, string | Buffer> = {},
+  includeLicence = true,
 ): Promise<BundleManifest> {
   put(bundle, {
     node: `#!/bin/sh\necho "$@" >> '${mark}'\nif [ "$1" = --version ]; then echo ${printed}; exit 0; fi\necho "stand-in failure" >&2\nexit 3\n`,
     "NODE-LICENSE": "licence",
+    ...(includeLicence && {
+      "DOUBLE-METAPHONE-LICENSE": readFileSync(
+        new URL("../apps/server/node_modules/double-metaphone/license", import.meta.url),
+      ),
+    }),
     "package.json": "{}",
     "lib/main.js": "export {};",
     "lib/engine-program.js": "export {};",
@@ -87,6 +94,18 @@ const check = (maxBytes?: number) => {
 };
 
 const leftovers = () => readdirSync(root).filter((name) => name.startsWith("wsb-"));
+
+test("a missing Double Metaphone licence fails before any bundle program runs", async () => {
+  await standInBundle("v26.15.0", {}, false);
+  await expect(check().done).rejects.toThrow("Double Metaphone licence");
+  expect(readdirSync(root)).not.toContain("mark");
+});
+
+test("a partial Double Metaphone licence fails before any bundle program runs", async () => {
+  await standInBundle("v26.15.0", { "DOUBLE-METAPHONE-LICENSE": "MIT" });
+  await expect(check().done).rejects.toThrow("Double Metaphone licence");
+  expect(readdirSync(root)).not.toContain("mark");
+});
 
 test("a bundle for another CPU fails before any program of the bundle runs", async () => {
   await standInBundle("v26.15.0");

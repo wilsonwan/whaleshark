@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,8 @@ import { placeTestModels } from "../apps/server/src/dictation/test-dictation.ts"
 import { isolatedEnvironment, removeIsolatedEnvironment } from "../apps/server/src/test-support.ts";
 import {
   dictateAudio,
+  checkVocabulary,
+  vocabularyInputs,
   dictateRequiredWords,
   judgeDictation,
   matchedWords,
@@ -242,4 +244,98 @@ describe("a dictation to a server", () => {
     expect(lines.some((line) => /^Matched \d+ of 44 words; 30 are needed$/.test(line))).toBe(true);
     expect(lines).toContain("server: Stopped");
   });
+});
+
+describe("the vocabulary mode", () => {
+  const entry = { term: "Whaleshark", heardAs: ["well shark"] };
+  const expected = "Try Whaleshark today.";
+  const folder = "/voice";
+  test("requires a data folder and cannot also run the sample", () => {
+    expect(parseCheckArgs(["--vocabulary", folder])).toContain("--data");
+    const args = ["--data", "/data", "--vocabulary", folder, "--model", "parakeet-tdt-v2"];
+    expect(parseCheckArgs(args)).toMatchObject({ vocabulary: folder, model: "parakeet-tdt-v2" });
+    expect(parseCheckArgs([...args, "--dictate"])).toContain("either");
+  });
+
+  test("checks file sizes before reading the inputs", () => {
+    const root = mkdtempSync(join(tmpdir(), "ws-voc-"));
+    try {
+      const path = join(root, "expected.txt");
+      for (const text of ["", "a".repeat(65537)]) {
+        writeFileSync(path, text);
+        expect(() => vocabularyInputs(root)).toThrow(/size limit/);
+      }
+      writeFileSync(path, expected.padEnd(65536));
+      writeFileSync(join(root, "words.json"), JSON.stringify([entry]).padEnd(2097152));
+      expect(() => vocabularyInputs(root)).toThrow(/recording.wav/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("each file has a read limit, with room for a ten minute recording", () => {
+    const clip = Buffer.from(wav([1, 2, 3]));
+    const read = vi.fn((path: string) =>
+      path.endsWith(".wav")
+        ? clip
+        : Buffer.from(path.endsWith(".txt") ? expected : JSON.stringify([entry])),
+    );
+    const inputs = vocabularyInputs(folder, read);
+    expect(inputs).toEqual({ expected, entries: [entry], pcm: Int16Array.of(1, 2, 3) });
+    expect(read.mock.calls).toEqual([
+      ["/voice/expected.txt", 65536],
+      ["/voice/words.json", 2097152],
+      ["/voice/recording.wav", 19200044],
+    ]);
+    const broken = Buffer.from(wav([0]));
+    broken.writeUInt32LE(1, 40);
+    expect(() => readWav(broken)).toThrow(/whole/);
+  });
+
+  test("checks the expected text and the structure and size of the word list", () => {
+    function parse(text: string, json: string) {
+      return vocabularyInputs(folder, (path) =>
+        path.endsWith(".wav")
+          ? Buffer.from(wav([1]))
+          : Buffer.from(path.endsWith(".txt") ? text : json),
+      );
+    }
+    const full = JSON.stringify(
+      Array.from({ length: 1000 }, (_, i) => ({ ...entry, term: "entry" + i, heardAs: [] })),
+    );
+    expect(parse("a ".repeat(4000), full).entries).toHaveLength(1000);
+    for (const input of ["!", "a ".repeat(4001)]) expect(() => parse(input, full)).toThrow(/words/);
+    for (const json of ["[", "{}", "[]", "[{}]", JSON.stringify(Array(1001).fill(entry))])
+      expect(() => parse(expected, json)).toThrow();
+  });
+
+  test.each([false, true])(
+    "reports three measurements with word list support %s",
+    async (supported) => {
+      const lines: string[] = [];
+      const sent: (readonly string[])[] = [];
+      const hold = {
+        model: { id: "test", wordList: supported, liveText: false },
+        resetVoice: async () => {},
+        detectVoice: async (pcm: Int16Array) => new Float32Array(pcm.length / 512).fill(1),
+        transcribe: async (_pcm: Int16Array, options: { wordList: readonly string[] }) => {
+          sent.push(options.wordList);
+          return options.wordList.length ? "Try well shark today." : "Try well shark tonight.";
+        },
+      };
+      const inputs = { expected, entries: [entry], pcm: speech(1500) };
+      await checkVocabulary(hold, inputs, (line) => lines.push(line));
+      const words = supported ? ["Whaleshark"] : [];
+      expect(sent).toEqual([[], words, words]);
+      expect(lines).toEqual([
+        "No word list  Term recall 0/1 (0.00%), false replacements 1/2 (50.00%)",
+        "Recogniser only  Term recall 0/1 (0.00%), false replacements " +
+          (supported ? "0/2 (0.00%)" : "1/2 (50.00%)"),
+        "Recogniser and correction  Term recall 1/1 (100.00%), false replacements " +
+          (supported ? "0/2 (0.00%)" : "1/2 (50.00%)"),
+      ]);
+      await expect(
+        checkVocabulary({ ...hold, detectVoice: async () => new Float32Array() }, inputs, () => {}),
+      ).rejects.toThrow(/count/);
+    },
+  );
 });
