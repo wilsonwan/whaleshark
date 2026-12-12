@@ -1257,8 +1257,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Opens the adapter session if none is open, then starts the turn. What the adapter throws
-   * settles the turn as failed; what the settling throws, such as a database error, is escalated.
+   * Opens the adapter session if none is open, in a worktree only once it was found present again,
+   * then starts the turn. What the adapter throws, or a missing worktree, settles the turn as failed; what the settling throws, such as a database error, is escalated.
    */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
@@ -1273,6 +1273,13 @@ export class Sessions implements ToolSessions {
         if (this.#closed || generation !== live.generation) return;
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
+        const { worktree } = live.record;
+        if (worktree !== null) {
+          const present = await this.#presence.present(worktree);
+          if (this.#closed || generation !== live.generation) return;
+          this.#markPresence(live, present);
+          this.#refuseWorktree(live);
+        }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
         const granted = adapter.tools === undefined ? undefined : this.#options.tools?.grant(id);

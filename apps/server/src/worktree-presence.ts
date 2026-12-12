@@ -65,7 +65,8 @@ export interface MadeWorktree {
 
 /**
  * The folder Git keeps its record of a worktree in, when the worktree at `folder` is a linked
- * worktree of `repository` marked with `id`; otherwise null, also when it cannot be read.
+ * worktree of `repository` marked with `id`, and the record names `folder` in turn; otherwise null,
+ * also when it cannot be read.
  */
 export async function linkedRecord(
   worktree: MadeWorktree,
@@ -78,6 +79,10 @@ export async function linkedRecord(
     if (named === undefined) return null;
     const record = await files.realPath(resolve(worktree.folder, named));
     if (dirname(record) !== join(worktree.repository, "worktrees")) return null;
+    const back = await files.readStart(join(record, "gitdir"), maxLinkFileBytes);
+    if (resolve(record, back.toString("utf8").trim()) !== join(worktree.folder, ".git")) {
+      return null;
+    }
     const mark = await files.readStart(join(record, markFile), maxMarkBytes);
     return mark.toString("utf8") === worktree.id ? record : null;
   } catch (error) {
@@ -94,7 +99,8 @@ export interface PresenceOptions {
 
 /**
  * Whether a worktree's folder is still the linked worktree the server made, by the file system
- * alone, as `linkedRecord` reads it. A check that takes longer than 2 seconds counts the worktree
+ * alone, as `linkedRecord` reads it, and its session folder is a folder reached through no link. A
+ * check that takes longer than 2 seconds counts the worktree
  * as present, and is logged.
  */
 export class WorktreePresence {
@@ -106,13 +112,13 @@ export class WorktreePresence {
     this.#files = options.files ?? systemPresenceFiles;
   }
 
-  async present(worktree: MadeWorktree): Promise<boolean> {
+  async present(worktree: MadeWorktree & { sessionFolder: string }): Promise<boolean> {
     const { clock, log } = this.#options;
     let timer: unknown;
     const late = new Promise<"late">((settle) => {
       timer = clock.setTimeout(() => settle("late"), presenceLimitMs);
     });
-    const probe = linkedRecord(worktree, this.#files).then((record) => record !== null);
+    const probe = this.#probe(worktree);
     try {
       const outcome = await Promise.race([probe, late]);
       if (outcome !== "late") return outcome;
@@ -123,6 +129,20 @@ export class WorktreePresence {
       return true;
     } finally {
       clock.clearTimeout(timer);
+    }
+  }
+
+  async #probe(worktree: MadeWorktree & { sessionFolder: string }): Promise<boolean> {
+    if ((await linkedRecord(worktree, this.#files)) === null) return false;
+    const { sessionFolder } = worktree;
+    try {
+      return (
+        (await this.#files.realPath(sessionFolder)) === sessionFolder &&
+        (await this.#files.isFolder(sessionFolder))
+      );
+    } catch (error) {
+      if (isSystemError(error)) return false;
+      throw error;
     }
   }
 }

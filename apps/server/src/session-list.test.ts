@@ -49,7 +49,13 @@ const approval = {
 } as const;
 
 function setup(
-  options: { db?: DatabaseSync; clock?: TestClock; limit?: number; maxQueued?: number } = {},
+  options: {
+    db?: DatabaseSync;
+    clock?: TestClock;
+    limit?: number;
+    maxQueued?: number;
+    presence?: { present: () => Promise<boolean> };
+  } = {},
 ) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
@@ -101,6 +107,7 @@ function setup(
       log,
     }),
     clock,
+    ...(options.presence && { presence: options.presence }),
     archivedCount: (count) => machine.setArchivedSessions(count),
     closeTerminals: (id) => {
       closedTerminals.push(id);
@@ -1144,7 +1151,7 @@ describe("the worktree of a session", () => {
   }
 
   test("a session held working, working on a turn or asking the user keeps its worktree", async () => {
-    const scene = setup();
+    const scene = setup({ presence: { present: async () => true } });
     const { sessions, clock, report } = scene;
     const id = inWorktree(scene);
     const removals: string[] = [];
@@ -1228,7 +1235,7 @@ describe("the worktree of a session", () => {
   });
 
   test("the terminals close once the agent's process has ended", async () => {
-    const scene = setup();
+    const scene = setup({ presence: { present: async () => true } });
     const id = inWorktree(scene);
     scene.sessions.send({ session: id, text: "go" });
     await tick();

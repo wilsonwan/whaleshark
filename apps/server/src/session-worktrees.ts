@@ -134,7 +134,7 @@ export class SessionWorktrees {
       return { removed: false, check: result.check };
     }
     this.#options.files.forget(worktree.folder);
-    return { removed: true };
+    return { removed: true, ...(result.folderLeft && { folderLeft: true }) };
   }
 
   async #start(

@@ -31,7 +31,7 @@ import {
 let root: string;
 let env: GitEnvironment;
 let repo: string;
-let worktree: { id: string; folder: string; repository: string };
+let worktree: { id: string; folder: string; sessionFolder: string; repository: string };
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
@@ -42,7 +42,7 @@ beforeEach(() => {
   commitAll(env, repo, "first");
   const folder = join(root, "worktrees", "linked");
   git(env, repo, "worktree", "add", "-q", "-b", "linked", folder);
-  worktree = { id: "w1", folder, repository: join(repo, ".git") };
+  worktree = { id: "w1", folder, sessionFolder: folder, repository: join(repo, ".git") };
   writeFileSync(join(worktree.repository, "worktrees", "linked", markFile), worktree.id);
 });
 
@@ -76,6 +76,30 @@ describe("whether a worktree is present", () => {
     expect(await check.present(worktree)).toBe(false);
     writeFileSync(mark, "w1");
     expect(await check.present(worktree)).toBe(true);
+  });
+
+  test("one moved with Git, with its old .git file in a new folder at the old path, is not", async () => {
+    const { presence: check } = presence();
+    const link = readFileSync(join(worktree.folder, ".git"));
+    git(env, repo, "worktree", "move", worktree.folder, join(root, "moved"));
+    write(worktree.folder, ".git", link);
+    expect(await check.present(worktree)).toBe(false);
+  });
+
+  test("one whose session folder is gone, is a file, or is reached through a link, is not", async () => {
+    const { presence: check } = presence();
+    write(worktree.folder, "app/web/main.ts", "export {};\n");
+    const app = join(worktree.folder, "app");
+    const inApp = { ...worktree, sessionFolder: join(app, "web") };
+    expect(await check.present(inApp)).toBe(true);
+    const away = join(root, "away");
+    renameSync(app, away);
+    expect(await check.present(inApp)).toBe(false);
+    symlinkSync(away, app);
+    expect(await check.present(inApp)).toBe(false);
+    rmSync(app);
+    write(app, "web", "a file\n");
+    expect(await check.present(inApp)).toBe(false);
   });
 
   test("one deleted, moved, or removed with Git outside the server is not", async () => {

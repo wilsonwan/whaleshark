@@ -2235,7 +2235,11 @@ const worktreesRemove = {
     { session: sessionId, fingerprint: cleanCheck.fingerprint },
     { session: sessionId, fingerprint: lossyCheck.fingerprint, deleteUnpushedBranch: true },
   ],
-  result: [{ removed: true }, { removed: false, check: lossyCheck }],
+  result: [
+    { removed: true },
+    { removed: true, folderLeft: true },
+    { removed: false, check: lossyCheck },
+  ],
 };
 
 const worktreeRefusals = [

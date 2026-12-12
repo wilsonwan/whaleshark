@@ -915,6 +915,30 @@ describe("worktrees at start-up", () => {
 });
 
 describe("sending to a session whose worktree is missing", () => {
+  test("a session folder that became a link to another session's is missing, and no agent opens there", async () => {
+    write(repo, "app/main.ts", "export {};\n");
+    commitAll(env, repo, "app");
+    const scene = await open();
+    const app = await scene.add(join(repo, "app"));
+    const id = await scene.start({ hint: "Linked" }, app);
+    const other = await scene.start({ hint: "Other" }, app);
+    const { folder, sessionFolder } = await scene.details(id);
+    rmSync(sessionFolder, { recursive: true });
+    symlinkSync((await scene.details(other)).sessionFolder, sessionFolder);
+    for (const call of [
+      scene.call("sessions.send", { session: id, text: "go" }),
+      scene.call("sessions.compact", { session: id }),
+    ]) {
+      expect(await failure(call)).toEqual({
+        code: errorCode.worktreeMissing,
+        message: `This session's worktree is gone: ${folder}. Remove it to clear Git's record of it, or start a new session`,
+      });
+    }
+    expect((await scene.data(id)).worktree?.state).toBe("missing");
+    expect(scene.agent.opened).toEqual([]);
+    await scene.turnDone(other);
+  });
+
   test("each delivery fails and changes nothing", async () => {
     const scene = await open();
     const id = await scene.start({ hint: "Deliveries" });
@@ -992,6 +1016,7 @@ describe("sending to a session whose worktree is missing", () => {
     await vi.waitFor(() => expect(slow.asked).toBe(true));
     clock.advance(presenceLimitMs - 1);
     expect(scene.agent.opened).toEqual([]);
+    slow.on = false;
     clock.advance(1);
     await sending;
     expect(scene.logs).toContain(
@@ -1137,13 +1162,26 @@ describe("checking and removing a session's worktree", () => {
       await failure(scene.call("sessions.send", { session: older, text: "go" })),
     ).toMatchObject(missing);
     expect((await scene.data(older)).worktree?.state).toBe("missing");
-    expect(await scene.checkThenRemove(older, true)).toEqual({ removed: true });
+    expect(await scene.checkThenRemove(older, true)).toEqual({ removed: true, folderLeft: true });
     expect((await scene.data(older)).worktree?.state).toBe("removed");
     expect(readFileSync(join(cleaned.folder, "mine.txt"), "utf8")).toBe("mine\n");
     expect(branches()).toEqual(["main", cleaned.branch, made.branch]);
     expect(existsSync(made.folder)).toBe(true);
     await scene.turnDone(newer);
     expect((await scene.data(newer)).worktree?.state).toBe("ready");
+  });
+
+  test("a removal leaves a branch that another session's record holds", async () => {
+    const scene = await open();
+    const older = await scene.start({ hint: "Older" });
+    const newer = await scene.start({ hint: "Newer" });
+    const { branch } = await scene.details(older);
+    git(env, (await scene.details(older)).folder, "checkout", "-q", "--detach");
+    scene.db.exec("DROP INDEX worktrees_branch");
+    scene.db.prepare("UPDATE worktrees SET branch = ? WHERE session_id = ?").run(branch, newer);
+    expect((await scene.call("worktrees.check", { session: older })).branch.delete).toBe(false);
+    expect(await scene.checkThenRemove(older, true)).toEqual({ removed: true });
+    expect(branches()).toContain(branch);
   });
 
   test("a worktree whose .git file is damaged can be checked and removed, and its files stay", async () => {
@@ -1154,7 +1192,7 @@ describe("checking and removing a session's worktree", () => {
     expect((await failure(scene.call("sessions.send", { session: id, text: "go" }))).code).toBe(
       errorCode.worktreeMissing,
     );
-    expect(await scene.checkThenRemove(id)).toEqual({ removed: true });
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true, folderLeft: true });
     expect(worktreeList()).toEqual([repo]);
     expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("one\n");
   });
@@ -1351,7 +1389,7 @@ describe("the fingerprints a removal takes", () => {
             throw new Error("The module was asked with an old fingerprint");
           }
           removed.push(worktree.folder);
-          return { removed: true, branchDeleted: true };
+          return { removed: true, branchDeleted: true, folderLeft: false };
         },
       },
     });
@@ -1488,6 +1526,27 @@ describe("what happens while a presence check runs", () => {
     presence.hold(false);
     return { scene, id, presence };
   }
+
+  test("an agent is not opened in a worktree that went away after the message was taken", async () => {
+    const presence = heldPresence();
+    const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+    const id = await scene.start({ hint: "Opening" });
+    const { folder } = await scene.details(id);
+    presence.hold(true);
+    const sending = scene.call("sessions.send", { session: id, text: "go" });
+    for (const path of ["the worktree's folder", "the session's folder"]) {
+      await vi.waitFor(() => expect(presence.waiting(), path).toBe(1));
+      presence.release();
+    }
+    await sending;
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    rmSync(folder, { recursive: true });
+    presence.release();
+    await vi.waitFor(async () => expect((await scene.data(id)).state).toBe("error"));
+    expect((await scene.data(id)).worktree?.state).toBe("missing");
+    expect(scene.agent.opened).toEqual([]);
+  });
 
   test("a queued message waits for a turn that started while its worktree was checked", async () => {
     const { scene, id, presence } = await queuedScene();

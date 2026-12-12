@@ -260,7 +260,10 @@ export const worktreeCheckSchema = z.object({
     name: worktreeBranchSchema,
     /** Null when the branch no longer exists. */
     tip: gitCommitIdSchema.nullable(),
-    /** Whether a removal deletes it: when it exists and nothing is unpushed. */
+    /**
+     * Whether a removal deletes it: when it exists, nothing is unpushed, and no other session or
+     * worktree uses it.
+     */
     delete: z.boolean(),
   }),
   head: gitCommitIdSchema.nullable(),
@@ -300,6 +303,10 @@ export const worktreesRemoveParamsSchema = z.object({
 
 /** When the worktree changed since the fingerprint's check, nothing is removed and `check` is a newer one. */
 export const worktreesRemoveResultSchema = z.discriminatedUnion("removed", [
-  z.object({ removed: z.literal(true) }),
+  z.object({
+    removed: z.literal(true),
+    /** True when files are still at the worktree's path; they were not the server's to remove. */
+    folderLeft: z.boolean().optional(),
+  }),
   z.object({ removed: z.literal(false), check: worktreeCheckSchema }),
 ]);

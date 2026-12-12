@@ -110,7 +110,7 @@ function open(options: SceneOptions = {}) {
     worktreeFolder: null,
     branchPrefix: "ws/",
   };
-  const held = { folders: new Set<string>(), branches: new Set<string>() };
+  const held = { folders: new Set<string>(), branches: new Map<string, string>() };
   const worktrees = new Worktrees({
     runGit,
     clock,
@@ -121,7 +121,10 @@ function open(options: SceneOptions = {}) {
     settings: () => settings,
     held: {
       folder: (folder) => held.folders.has(folder),
-      branch: (repository, branch) => held.branches.has(`${repository}:${branch}`),
+      branch: (repository, branch, except) => {
+        const holder = held.branches.get(`${repository}:${branch}`);
+        return holder !== undefined && holder !== except;
+      },
     },
     dataDir,
     log: (line) => logs.push(line),
@@ -193,6 +196,19 @@ function commitToRemote(remote: string, branch = "main"): string {
   commitAll(env, other, "other");
   git(env, other, "push", "-q", "origin", "HEAD");
   return head(other);
+}
+
+/** Shell that puts another worktree, with a file of its own, in the place of `made`. */
+function replacing(made: CreatedWorktree): string {
+  return `"$real" -C '${repo}' worktree remove --force '${made.folder}' >/dev/null 2>&1
+"$real" -C '${repo}' worktree add -q '${made.folder}' '${made.branch}' >/dev/null 2>&1
+echo mine > '${made.folder}/mine.txt'`;
+}
+
+function expectReplacement(made: CreatedWorktree): void {
+  expect(readFileSync(join(made.folder, "mine.txt"), "utf8")).toBe("mine\n");
+  expect(worktreeList()).toEqual([repo, made.folder]);
+  expect(branches()).toEqual(["main", made.branch]);
 }
 
 describe("which repository a project is in", () => {
@@ -335,7 +351,7 @@ describe("branch and folder names", () => {
   test("a branch or folder a record holds is not used again, though neither exists", async () => {
     const scene = open();
     const place = join(dataDir, "worktrees", "repo");
-    scene.held.branches.add(`${join(repo, ".git")}:ws/held`);
+    scene.held.branches.set(`${join(repo, ".git")}:ws/held`, randomUUID());
     scene.held.folders.add(join(place, "ws-held-2"));
     const made = await create(scene, { hint: "held" });
     expect(made.branch).toBe("ws/held-2");
@@ -996,7 +1012,7 @@ describe("removing a worktree", () => {
         fingerprint,
         deleteUnpushed: false,
       }),
-    ).toEqual({ removed: true, branchDeleted: true });
+    ).toEqual({ removed: true, branchDeleted: true, folderLeft: false });
     expect(existsSync(made.folder)).toBe(false);
     expect(worktreeList()).toEqual([repo]);
     expect(branches()).toEqual(["main"]);
@@ -1015,7 +1031,7 @@ describe("removing a worktree", () => {
       const { fingerprint } = await checked(scene, made);
       expect(
         await scene.worktrees.remove(scene.project, record(made), { fingerprint, deleteUnpushed }),
-      ).toEqual({ removed: true, branchDeleted: deleteUnpushed });
+      ).toEqual({ removed: true, branchDeleted: deleteUnpushed, folderLeft: false });
       expect(existsSync(made.folder)).toBe(false);
       expect(branches().includes(made.branch)).toBe(!deleteUnpushed);
       if (!deleteUnpushed) expect(head(repo, made.branch)).toBe(tip);
@@ -1094,7 +1110,7 @@ describe("removing a worktree", () => {
         fingerprint,
         deleteUnpushed: false,
       }),
-    ).toEqual({ removed: true, branchDeleted: true });
+    ).toEqual({ removed: true, branchDeleted: true, folderLeft: false });
     expect(existsSync(made.folder)).toBe(false);
     expect(readdirSync(outside)).toEqual(["keep.txt"]);
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep\n");
@@ -1118,7 +1134,7 @@ describe("removing a worktree", () => {
         fingerprint: check.fingerprint,
         deleteUnpushed: false,
       }),
-    ).toEqual({ removed: true, branchDeleted: true });
+    ).toEqual({ removed: true, branchDeleted: true, folderLeft: false });
     expect(worktreeList()).toEqual([repo]);
     expect(existsSync(join(repo, ".git", "worktrees"))).toBe(false);
     expect(branches()).toEqual(["main"]);
@@ -1147,7 +1163,7 @@ describe("removing a worktree", () => {
           fingerprint: check.fingerprint,
           deleteUnpushed: false,
         }),
-      ).toEqual({ removed: true, branchDeleted: true });
+      ).toEqual({ removed: true, branchDeleted: true, folderLeft: true });
       expect(readFileSync(join(made.folder, "work.txt"), "utf8")).toBe("work\n");
       expect(readFileSync(join(made.folder, "a.txt"), "utf8")).toBe("one\n");
       expect(worktreeList()).toEqual([repo, beside.folder]);
@@ -1193,11 +1209,92 @@ describe("removing a worktree", () => {
         fingerprint: check.fingerprint,
         deleteUnpushed: true,
       }),
-    ).toEqual({ removed: true, branchDeleted: false });
+    ).toEqual({ removed: true, branchDeleted: false, folderLeft: true });
     await scene.worktrees.rollBack(scene.project, { ...record(made), commit: made.commit });
     expect(readFileSync(join(made.folder, "mine.txt"), "utf8")).toBe("mine\n");
     expect(worktreeList()).toEqual([repo, made.folder]);
     expect(branches()).toEqual(["main", made.branch]);
+  });
+
+  test.each([
+    { when: "after the last check", command: "log", dirty: false },
+    { when: "after Git refused to remove it unforced", command: "worktree remove", dirty: true },
+  ])(
+    "a worktree replaced $when is left, with its files and its branch",
+    async ({ command, dirty }) => {
+      const made = await create(open(), { hint: "replaced" });
+      if (dirty) write(made.folder, "own.txt", "own\n");
+      const before = open();
+      const { fingerprint } = await before.worktrees.check(before.project, record(made));
+      const bin = join(root, "bin");
+      writeGitWrapper(
+        bin,
+        env,
+        "",
+        `"$real" "$@"
+code=$?
+case " $* " in *" ${command} "*) if mkdir '${join(root, "replaced")}' 2>/dev/null; then
+${replacing(made)}
+fi;;
+esac
+exit $code`,
+      );
+      const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+      expect(
+        await scene.worktrees.remove(scene.project, record(made), {
+          fingerprint,
+          deleteUnpushed: true,
+        }),
+      ).toMatchObject({ removed: false, check: { present: false } });
+      expect(existsSync(join(root, "replaced"))).toBe(true);
+      expectReplacement(made);
+    },
+  );
+
+  test("a folder that appears once Git removed the worktree stays, and the result says so", async () => {
+    const made = await create(open(), { hint: "appeared" });
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      "",
+      `"$real" "$@"
+code=$?
+case " $* " in *" worktree remove "*) mkdir '${made.folder}' && echo mine > '${made.folder}/mine.txt';; esac
+exit $code`,
+    );
+    const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const { fingerprint } = await checked(scene, made);
+    expect(
+      await scene.worktrees.remove(scene.project, record(made), {
+        fingerprint,
+        deleteUnpushed: false,
+      }),
+    ).toEqual({ removed: true, branchDeleted: true, folderLeft: true });
+    expect(readFileSync(join(made.folder, "mine.txt"), "utf8")).toBe("mine\n");
+    expect(worktreeList()).toEqual([repo]);
+  });
+
+  test("a branch another worktree has checked out, or another record holds, stays, as the check says", async () => {
+    const scene = open();
+    for (const use of ["it is checked out in another worktree", "another session holds it"]) {
+      const made = await create(scene, { hint: "used" });
+      expect((await checked(scene, made)).branch.delete).toBe(true);
+      git(env, made.folder, "checkout", "-q", "--detach");
+      const other = join(root, "other-worktree");
+      if (use.includes("worktree")) git(env, repo, "worktree", "add", "-q", other, made.branch);
+      else scene.held.branches.set(`${made.repository}:${made.branch}`, randomUUID());
+      const check = await checked(scene, made);
+      expect(check.branch).toEqual({ name: made.branch, tip: made.commit, delete: false });
+      expect(
+        await scene.worktrees.remove(scene.project, record(made), {
+          fingerprint: check.fingerprint,
+          deleteUnpushed: true,
+        }),
+      ).toEqual({ removed: true, branchDeleted: false, folderLeft: false });
+      expect(head(repo, made.branch)).toBe(made.commit);
+      expect(scene.logs).toContain(`Kept the branch of the worktree ${made.id}: ${use}`);
+    }
   });
 
   test("what uses the worktree is closed only once nothing refuses the removal, and what it leaves behind is checked", async () => {
@@ -1230,7 +1327,11 @@ describe("removing a worktree", () => {
     });
     expect(existsSync(join(made.folder, "last.txt"))).toBe(true);
     if (refused.removed) throw new Error("The worktree was removed");
-    expect(await remove(refused.check.fingerprint)).toEqual({ removed: true, branchDeleted: true });
+    expect(await remove(refused.check.fingerprint)).toEqual({
+      removed: true,
+      branchDeleted: true,
+      folderLeft: false,
+    });
   });
 
   test("a folder that is not a linked worktree of the repository is never removed", async () => {
@@ -1246,7 +1347,7 @@ describe("removing a worktree", () => {
         fingerprint: check.fingerprint,
         deleteUnpushed: true,
       }),
-    ).toEqual({ removed: true, branchDeleted: false });
+    ).toEqual({ removed: true, branchDeleted: false, folderLeft: true });
     expect(readFileSync(join(other, "keep.txt"), "utf8")).toBe("keep\n");
     expect(branches()).toContain("ws/real");
   });
@@ -1363,7 +1464,7 @@ esac`,
           fingerprint: check.fingerprint,
           deleteUnpushed: true,
         }),
-      ).toEqual({ removed: true, branchDeleted: false });
+      ).toEqual({ removed: true, branchDeleted: false, folderLeft: true });
     }
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
     expect(readFileSync(join(otherWorktree, "o.txt"), "utf8")).toBe("o\n");
@@ -1393,7 +1494,7 @@ esac`,
       } else {
         clock.advance(299_999);
         steps.open("worktree remove");
-        expect(await removing).toEqual({ removed: true, branchDeleted: true });
+        expect(await removing).toEqual({ removed: true, branchDeleted: true, folderLeft: false });
       }
     }
   });
@@ -1429,6 +1530,41 @@ describe("the plan before worktree add", () => {
       },
     ]);
     expect(made.sessionFolder).toBe(join(made.folder, "app"));
+  });
+
+  test("a branch made by hand before the worktree's own stays, and the creation fails with branch_exists", async () => {
+    const scene = open();
+    const undone = vi.fn();
+    expect(
+      await failure(
+        scene.worktrees.create({
+          id: randomUUID(),
+          project: scene.project,
+          base: { kind: "current" },
+          hint: "by hand",
+          planned: (plan) => void git(env, repo, "branch", plan.branch, plan.commit),
+          undone,
+        }),
+      ),
+    ).toEqual({
+      code: errorCode.branchExists,
+      message: "A branch is already named ws/by-hand.",
+    });
+    expect(undone).toHaveBeenCalledTimes(1);
+    expect(branches()).toEqual(["main", "ws/by-hand"]);
+    expect(worktreeList()).toEqual([repo]);
+    expect(readdirSync(join(dataDir, "worktrees", "repo"))).toEqual([]);
+  });
+
+  test("a branch Git refuses to make fails the creation with Git's reason", async () => {
+    const scene = open();
+    git(env, repo, "branch", "taken");
+    expect(await failure(create(scene, { branch: "taken/under" }))).toMatchObject({
+      code: errorCode.gitFailed,
+      message: expect.stringContaining("taken"),
+    });
+    expect(branches()).toEqual(["main", "taken"]);
+    expect(worktreeList()).toEqual([repo]);
   });
 
   test("a plan that throws fails the creation with its error, and nothing is made", async () => {
@@ -1489,6 +1625,50 @@ describe("rolling back a planned worktree", () => {
     expect(readFileSync(join(made.folder, "a.txt"), "utf8")).toBe("one\n");
   });
 
+  test("a branch another record holds is kept, and one this record holds goes", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "held" });
+    const key = `${made.repository}:${made.branch}`;
+    scene.held.branches.set(key, randomUUID());
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(existsSync(made.folder)).toBe(false);
+    expect(branches()).toEqual(["main", made.branch]);
+    expect(scene.logs).toContain(
+      `Kept the branch of the worktree ${made.id}: another session holds it`,
+    );
+    scene.held.branches.set(key, made.id);
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(branches()).toEqual(["main"]);
+  });
+
+  test("a worktree Git does not remove is removed all the same, but not one made in its place meanwhile", async () => {
+    for (const replaced of [false, true]) {
+      const made = await create(open(), { hint: `refused ${replaced}` });
+      const bin = join(root, `bin-${replaced}`);
+      writeGitWrapper(
+        bin,
+        env,
+        `case " $* " in *" worktree remove "*)
+${replaced ? replacing(made) : ""}
+exit 128;;
+esac`,
+      );
+      const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+      const rolling = scene.worktrees.rollBack(scene.project, planOf(made));
+      if (replaced) {
+        expect((await failure(rolling)).message).toBe(
+          "The worktree's folder could not be removed.",
+        );
+        expectReplacement(made);
+      } else {
+        await rolling;
+        expect(existsSync(made.folder)).toBe(false);
+        expect(worktreeList()).toEqual([repo]);
+        expect(branches()).toEqual(["main"]);
+      }
+    }
+  });
+
   test("a branch checked out in another worktree is kept", async () => {
     const scene = open();
     const made = await create(scene, { hint: "shared" });
@@ -1499,6 +1679,9 @@ describe("rolling back a planned worktree", () => {
     expect(existsSync(made.folder)).toBe(false);
     expect(head(other)).toBe(made.commit);
     expect(branches()).toEqual(["main", made.branch]);
+    expect(scene.logs).toContain(
+      `Kept the branch of the worktree ${made.id}: it is checked out in another worktree`,
+    );
   });
 
   test("a branch that moved on is kept, and the folder still goes", async () => {
@@ -1510,6 +1693,7 @@ describe("rolling back a planned worktree", () => {
     await scene.worktrees.rollBack(scene.project, planOf(made));
     expect(existsSync(made.folder)).toBe(false);
     expect(head(repo, "ws/moved")).toBe(moved);
+    expect(scene.logs).toContain(`Kept the branch of the worktree ${made.id}: it moved on`);
   });
 
   test("a folder that is not a worktree of the repository is left as it is", async () => {
@@ -1693,7 +1877,8 @@ describe("turns", () => {
     expect(scene.logs).toContain("The clean-up after a failed worktree add ended with timed_out");
     steps.open("worktree add");
     steps.open("update-ref");
-    expect(branches()).toEqual(["main"]);
+    expect(branches()).toEqual(["main", "ws/first"]);
+    expect(worktreeList()).toEqual([repo]);
   });
 });
 
@@ -1812,7 +1997,7 @@ fi
     await scene.writer.commit({ target: { project: keptProject }, message: "Yes" });
     expect(git(env, kept.folder, "log", "-1", "--format=%s").trim()).toBe("Yes");
     steps.open("worktree remove");
-    expect(await removing).toEqual({ removed: true, branchDeleted: true });
+    expect(await removing).toEqual({ removed: true, branchDeleted: true, folderLeft: false });
   });
 });
 
