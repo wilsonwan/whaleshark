@@ -39,6 +39,9 @@ import type {
   AgentAdapter,
   ModeSwitch,
 } from "./adapter.ts";
+import type { AgentChecks } from "./agent-checks.ts";
+import { buildHandover, handoverOpening } from "./handover.ts";
+import { isStorageError } from "./database.ts";
 import type { AgentModels } from "./agent-models.ts";
 import type { SessionAttachments } from "./attachments/attachments.ts";
 import { publicAttachment, type StoredAttachment } from "./attachments/store.ts";
@@ -276,6 +279,7 @@ interface Switch {
 
 /** A running turn. */
 interface Turn {
+  handover?: number;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   firstChildTurn: boolean;
@@ -284,6 +288,24 @@ interface Turn {
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   startedIn?: AdapterSession;
+}
+
+function changeInProgress() {
+  return new MethodError(errorCode.sessionBusy, "Another change to this session is in progress.");
+}
+
+function busySubagents() {
+  return new MethodError(
+    errorCode.sessionBusy,
+    "Wait for subagents to finish, or stop them, before switching.",
+  );
+}
+
+function switchFailed() {
+  return new MethodError(
+    errorCode.agentUnavailable,
+    "Whaleshark could not switch the agent. Try again.",
+  );
 }
 
 const trustChangedReason = "the trust of its project changed";
@@ -414,6 +436,7 @@ export class Sessions implements ToolSessions {
     const check = () => {
       if (start.stopped || this.#stopping.has(parent))
         throw new ActionError("busy", "The session is being stopped");
+      this.#refuseSwitch(parent);
       const live = this.#get(parent);
       this.#parentMode(live);
       if (live.record.archivedAt !== null)
@@ -446,15 +469,19 @@ export class Sessions implements ToolSessions {
     this.#failures.set(parent, (this.#failures.get(parent) ?? 0) + 1);
   }
 
-  #lateModes = new WeakMap<AdapterSession, number>();
+  #lateSwitches = {
+    mode: new WeakMap<AdapterSession, number>(),
+    model: new WeakMap<AdapterSession, number>(),
+  };
 
   #mode(live: Live) {
-    if (live.switching.has("mode") || (live.adapter && this.#lateModes.has(live.adapter)))
+    if (live.switching.has("mode") || (live.adapter && this.#lateSwitches.mode.has(live.adapter)))
       throw new ActionError(errorCode.sessionBusy, "The permission mode is changing");
     return live.record.mode;
   }
 
   #ceiling(caller: string, mode: PermissionMode, original?: PermissionMode) {
+    this.#refuseSwitch(caller);
     const current = this.#mode(this.#get(caller));
     const ceiling = original && higher(current, original) ? original : current;
     if (higher(mode, ceiling))
@@ -868,6 +895,7 @@ export class Sessions implements ToolSessions {
    * switch of a session runs at a time.
    */
   async setMode(params: ParsedParams<"sessions.setMode">): Promise<Result<"sessions.setMode">> {
+    this.#refuseSwitch(params.session);
     const live = this.#get(params.session);
     const { agent } = live.record;
     const ceiling = this.#parentMode(live);
@@ -897,6 +925,7 @@ export class Sessions implements ToolSessions {
     const ceilings = new Map([[live.record.id, target]]);
     const changes = [];
     for (const id of this.#store.descendants(live.record.id)) {
+      if (this.#agentSwitches.has(id)) throw changeInProgress();
       const child = this.#get(id);
       const current = this.#mode(child);
       const limit = ceilings.get(child.record.parent!)!;
@@ -980,6 +1009,7 @@ export class Sessions implements ToolSessions {
   }
 
   #deliveryMode(live: Live) {
+    this.#refuseSwitch(live.record.id);
     const current = this.#mode(live);
     if (live.turn || !live.record.parent) return current;
     const limit = this.#parentMode(live)!;
@@ -1035,6 +1065,7 @@ export class Sessions implements ToolSessions {
    * beside a mode switch.
    */
   async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
+    this.#refuseSwitch(params.session);
     const live = this.#get(params.session);
     const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
@@ -1071,9 +1102,15 @@ export class Sessions implements ToolSessions {
    * before the reply. The turn then runs and ends as any turn does.
    */
   compact(params: ParsedParams<"sessions.compact">): TurnStart {
+    this.#refuseSwitch(params.session);
     const live = this.#get(params.session);
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
+    if (live.record.pendingHandover !== undefined)
+      throw new MethodError(
+        errorCode.invalidParams,
+        "There is nothing to compact with this agent yet.",
+      );
     if (!adapter.capabilities.compact) {
       throw new MethodError(
         errorCode.unsupported,
@@ -1122,6 +1159,7 @@ export class Sessions implements ToolSessions {
    * with `session_busy`, and a `queue` or `steer` adds an entry to the queue.
    */
   send(params: ParsedParams<"sessions.send">): TurnStart {
+    this.#refuseSwitch(params.session);
     const live = this.#get(params.session);
     const source = activeSender(params);
     const waiting =
@@ -1322,6 +1360,7 @@ export class Sessions implements ToolSessions {
    * session's then the machine's, before the terminals close.
    */
   async archive(params: ParsedParams<"sessions.archive">): Promise<Result<"sessions.archive">> {
+    this.#refuseSwitch(params.session);
     const root = this.#get(params.session);
     const source = activeSender(params);
     const { archived } = params;
@@ -1329,6 +1368,7 @@ export class Sessions implements ToolSessions {
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
     for (const id of this.#tree(params.session)) {
+      this.#refuseSwitch(id);
       const live = this.#get(id);
       if (
         archived
@@ -1452,6 +1492,7 @@ export class Sessions implements ToolSessions {
     const root = this.#get(params.session);
     const source = activeSender(params);
     const tree = [...this.#tree(params.session)];
+    for (const id of tree) this.#refuseSwitch(id);
     if (source) {
       if (tree.includes(source.session))
         throw new ActionError("invalid_input", "Finish your own turn to stop it");
@@ -1655,6 +1696,7 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    for (const claim of this.#agentSwitches.values()) claim.cancel();
     this.#continues.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [this.#titles.close()];
@@ -1804,36 +1846,45 @@ export class Sessions implements ToolSessions {
     this.#continues.schedule();
   }
 
-  #continue(id: string, at: number) {
-    return this.inWorktree(id, () => {
-      if (this.#closed) return;
-      const live = this.#get(id);
-      const now = this.#clock.now();
-      if (live.record.continueAt !== at || now < at) return;
-      const adapter = this.#adapters.get(live.record.agent);
-      const reason = dropReason(live.record, now);
-      if (reason || !adapter) {
-        const text =
-          "Whaleshark did not continue this session because " +
-          (reason ?? "the agent is unavailable") +
-          ".";
-        const next = { ...live.record, continueAt: null };
-        live.timeline.commit(() => {
-          live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
-          next.seq = live.timeline.seq;
-          this.#store.updateSession(next);
-        });
-        live.record = next;
-        this.#put(live);
-        return;
+  async #continue(id: string, at: number) {
+    while (!this.#closed) {
+      const claim = this.#agentSwitches.get(id);
+      if (claim) {
+        await claim.done;
+        continue;
       }
-      this.#startTurn(
-        live,
-        adapter,
-        { kind: "message", text: continueText, automatic: "limit-reset", attachments: [] },
-        { lastActivity: now, snoozedUntil: null },
-      );
-    });
+      const retry = await this.inWorktree(id, () => {
+        if (this.#closed) return;
+        if (this.#agentSwitches.has(id)) return true;
+        const live = this.#get(id);
+        const now = this.#clock.now();
+        if (live.record.continueAt !== at || now < at) return;
+        const adapter = this.#adapters.get(live.record.agent);
+        const reason = dropReason(live.record, now);
+        if (reason || !adapter) {
+          const text =
+            "Whaleshark did not continue this session because " +
+            (reason ?? "the agent is unavailable") +
+            ".";
+          const next = { ...live.record, continueAt: null };
+          live.timeline.commit(() => {
+            live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
+            next.seq = live.timeline.seq;
+            this.#store.updateSession(next);
+          });
+          live.record = next;
+          this.#put(live);
+          return;
+        }
+        this.#startTurn(
+          live,
+          adapter,
+          { kind: "message", text: continueText, automatic: "limit-reset", attachments: [] },
+          { lastActivity: now, snoozedUntil: null },
+        );
+      });
+      if (!retry) return;
+    }
   }
 
   #scheduleWake(): void {
@@ -1910,6 +1961,233 @@ export class Sessions implements ToolSessions {
     return mode;
   }
 
+  #agentSwitches = new Map<string, { done: Promise<void>; cancel: () => void }>();
+  #closing = new Map<string, Promise<void>>();
+
+  #refuseSwitch(id: string) {
+    if (!this.#agentSwitches.size) return;
+    let at: string | null | undefined = id;
+    for (let depth = 0; at && depth <= 8; depth++) {
+      if (this.#agentSwitches.has(at)) throw changeInProgress();
+      at = this.#get(at).record.parent;
+    }
+  }
+
+  #checkSwitch(id: string) {
+    const live = this.#get(id);
+    if (live.turn?.requests.size)
+      throw new MethodError(errorCode.sessionBusy, "Answer the open request before switching.");
+    if (live.turn)
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "Wait for the agent to finish, or stop it, before switching.",
+      );
+    if (live.hold)
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "An agent holds this session working. Stop it before switching.",
+      );
+    if (this.#removals.has(this.#owner(id).record.id)) throw changeInProgress();
+    const tree = new Set(this.#tree(id));
+    for (const key of tree) {
+      const member = this.#find(key);
+      if (
+        this.#stopping.has(key) ||
+        this.#closing.has(key) ||
+        (member?.adapter &&
+          (this.#lateSwitches.mode.has(member.adapter) ||
+            this.#lateSwitches.model.has(member.adapter))) ||
+        (member?.opening && !member.turn) ||
+        member?.switching.size ||
+        (key !== id && this.#agentSwitches.has(key))
+      )
+        throw changeInProgress();
+    }
+    if (live.record.parent) {
+      this.#refuseSwitch(live.record.parent);
+      try {
+        this.#parentMode(live);
+      } catch (error) {
+        if (error instanceof ActionError) throw changeInProgress();
+        throw error;
+      }
+    }
+    for (const key of tree) {
+      const member = this.#find(key);
+      if (
+        member &&
+        (member.turn ||
+          member.hold ||
+          member.timeline.hasRunningSubagent() ||
+          member.stoppingSubagents.size)
+      )
+        throw busySubagents();
+    }
+    for (const start of this.#starting) {
+      if (tree.has(start.parent) || start.child === id) throw busySubagents();
+    }
+    if (live.queue.length || this.#store.queueLength(id))
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "Send or remove the queued messages before switching.",
+      );
+    return live;
+  }
+
+  #switchAgentMode(live: Live, adapter: AgentAdapter) {
+    const parent = this.#parentMode(live);
+    const ceiling = parent && higher(live.record.mode, parent) ? parent : live.record.mode;
+    const offered = this.#options.modes
+      .offered(adapter.id)
+      .map((offer) => offer.mode)
+      .filter((mode) => !higher(mode, ceiling));
+    const mode = chooseMode(offered, ceiling);
+    if (!mode)
+      throw new MethodError(
+        errorCode.modeUnavailable,
+        cutString(adapter.name, maxAgentTextLength) +
+          " offers no mode with this session's permissions or fewer. Change the session's mode first.",
+      );
+    return mode;
+  }
+
+  async switchAgent(
+    { session, agent }: ParsedParams<"sessions.switchAgent">,
+    checks: Pick<AgentChecks, "get">,
+  ): Promise<Result<"sessions.switchAgent">> {
+    const until = this.#clock.now() + 30_000;
+    const old = this.#get(session).record.agent;
+    if (this.#agentSwitches.has(session)) throw changeInProgress();
+    if (this.#agentSwitches.size >= 4)
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "Four agent switches are in progress. Try again shortly.",
+      );
+    const adapter = this.adapter(agent);
+    if (old === agent)
+      throw new MethodError(errorCode.invalidParams, "The session already runs this agent.");
+    this.#checkSwitch(session);
+    let release!: () => void;
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reject!: (error: MethodError) => void;
+    const timeout = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    const expired = new MethodError(
+      errorCode.timedOut,
+      "The agent switch took too long. Try again.",
+    );
+    const claim = { done, cancel: () => reject(expired) };
+    this.#agentSwitches.set(session, claim);
+    const timer = this.#clock.setTimeout(claim.cancel, Math.max(0, until - this.#clock.now()));
+    const active = () => {
+      if (this.#closed || this.#clock.now() >= until || this.#agentSwitches.get(session) !== claim)
+        throw expired;
+    };
+    const current = () => {
+      active();
+      const live = this.#checkSwitch(session);
+      this.#refuseWorktree(live);
+      return live;
+    };
+    try {
+      active();
+      await Promise.race([this.inWorktree(session, active, undefined, active), timeout]);
+      current();
+      active();
+      const check = await Promise.race([checks.get(adapter), timeout]);
+      const live = current();
+      if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+      this.#switchAgentMode(live, adapter);
+      const seq = live.timeline.seq;
+      const from = {
+        id: old,
+        name: cutString(this.#adapters.get(old)?.name ?? old, maxAgentTextLength),
+      };
+      const to = { id: agent, name: cutString(adapter.name, maxAgentTextLength) };
+      let record;
+      try {
+        active();
+        if (live.secrets.contains(from.name) || live.secrets.contains(to.name))
+          throw switchFailed();
+        record = buildHandover(this.#store, session, live.secrets);
+      } catch (error) {
+        active();
+        if (isStorageError(error)) throw error;
+        throw switchFailed();
+      }
+      active();
+      if (live.adapter) {
+        const deadline = this.#deadline();
+        try {
+          const closed = await Promise.race([
+            this.#closeAgent(live, "its agent is changing"),
+            deadline.expired,
+            timeout,
+          ]);
+          if (closed === "timed-out") throw switchFailed();
+        } catch {
+          active();
+          throw switchFailed();
+        } finally {
+          deadline.cancel();
+        }
+      }
+      const latest = current();
+      if (latest.timeline.seq !== seq) throw changeInProgress();
+      const mode = this.#switchAgentMode(latest, adapter);
+      const changes = this.#modeChanges(latest, mode);
+      const { handover, leftOut, kept } = record;
+      active();
+      latest.timeline.commit(() => {
+        const item = latest.timeline.addNow(
+          randomUUID(),
+          { kind: "agent-switch", from, to, handover, leftOut },
+          this.#clock.now(),
+        );
+        this.#store.switchAgent(session, agent, mode, item.seq);
+        for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
+      });
+      latest.record = {
+        ...latest.record,
+        agent,
+        mode,
+        seq: latest.timeline.seq,
+        pendingHandover: latest.timeline.seq,
+        reference: undefined,
+        model: null,
+        thinkingLevel: null,
+        context: null,
+        limit: undefined,
+        continueAt: null,
+        continueCount: 0,
+      };
+      if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
+      latest.unwrittenContext = undefined;
+      latest.usageTurn = undefined;
+      latest.pendingResult = undefined;
+      this.#commands.clearWhere((id) => id === session);
+      this.#continues.schedule();
+      for (const change of changes.reverse()) {
+        const child = this.#get(change.id);
+        child.record = { ...child.record, mode: change.mode ?? change.limit };
+        void this.#closeAgent(child, "its parent’s permission mode changed");
+        this.#put(child);
+      }
+      this.#put(latest);
+      this.#options.log(
+        `Switched session ${session} from ${old} to ${agent}, kept ${kept} entries, left out ${leftOut}, ${characters(handover)} characters`,
+      );
+      return {};
+    } finally {
+      this.#clock.clearTimeout(timer);
+      this.#agentSwitches.delete(session);
+      release();
+    }
+  }
+
   #deadline(): { expired: Promise<"timed-out">; cancel: () => void } {
     let timer: unknown;
     const expired = new Promise<"timed-out">((resolve) => {
@@ -1928,6 +2206,7 @@ export class Sessions implements ToolSessions {
   }
 
   #claimSwitch(live: Live, kind: SwitchKind): void {
+    this.#refuseSwitch(live.record.id);
     if (live.switching.has(kind)) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -1999,13 +2278,12 @@ export class Sessions implements ToolSessions {
     change: Switch,
     byAgent: boolean,
   ): void {
-    if (change.kind === "mode")
-      this.#lateModes.set(adapter, (this.#lateModes.get(adapter) ?? 0) + 1);
+    const pending = this.#lateSwitches[change.kind];
+    pending.set(adapter, (pending.get(adapter) ?? 0) + 1);
     const finished = () => {
-      if (change.kind !== "mode") return;
-      const remaining = (this.#lateModes.get(adapter) ?? 1) - 1;
-      if (remaining) this.#lateModes.set(adapter, remaining);
-      else this.#lateModes.delete(adapter);
+      const remaining = (pending.get(adapter) ?? 1) - 1;
+      if (remaining) pending.set(adapter, remaining);
+      else pending.delete(adapter);
     };
     switching.then(
       (late) => {
@@ -2068,6 +2346,15 @@ export class Sessions implements ToolSessions {
    * then starts the turn. What the adapter throws, or a missing worktree, settles the turn as failed; what the settling throws, such as a database error, is escalated.
    */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
+    if (live.opening) {
+      await live.opening;
+      if (this.#closed || live.turn !== turn) return;
+    }
+    const closing = this.#closing.get(live.record.id);
+    if (closing) {
+      await closing.catch(() => {});
+      if (this.#closed || live.turn !== turn) return;
+    }
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
     let outcome: TurnOutcome | undefined;
     try {
@@ -2128,8 +2415,13 @@ export class Sessions implements ToolSessions {
             drop: (reason) => {
               if (!this.#closed && generation === live.generation) this.#drop(live, reason);
             },
-            rawLog: (line) => this.#options.rawLog.write(id, live.secrets.scrub(line)),
-            log: (line) => this.#options.log(live.secrets.scrub(line)),
+            rawLog: (line) => {
+              if (!line.includes(handoverOpening))
+                this.#options.rawLog.write(id, live.secrets.scrub(line));
+            },
+            log: (line) => {
+              if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
+            },
             env,
             processes: this.#options.processes,
           })
@@ -2153,9 +2445,9 @@ export class Sessions implements ToolSessions {
         } finally {
           live.opening = undefined;
         }
-        if (this.#closed || generation !== live.generation) {
-          // The server stops, or the turn was settled and its agent closed meanwhile.
-          void opened.close();
+        if (this.#closed) return;
+        if (generation !== live.generation) {
+          await this.#trackClose(id, opened.close());
           return;
         }
         live.adapter = opened;
@@ -2164,7 +2456,15 @@ export class Sessions implements ToolSessions {
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact") await opened.compact();
       else {
-        await opened.startTurn(input.text, this.#handed(input.attachments));
+        let prompt = input.text;
+        const { pendingHandover, id, agent } = live.record;
+        if (pendingHandover !== undefined) {
+          const handover = this.#store.handover(id, pendingHandover, agent);
+          if (!handover) throw new Error("Whaleshark could not read the handover for this agent.");
+          prompt = handover + "\n\n" + input.text;
+          turn.handover = pendingHandover;
+        }
+        await opened.startTurn(prompt, this.#handed(input.attachments));
         if (live.turn !== turn) return;
         turn.startedIn = opened;
         for (const entry of live.queue) {
@@ -2288,7 +2588,15 @@ export class Sessions implements ToolSessions {
         if (turn) {
           this.#settle(
             live,
-            turn.stop ? { kind: "stopped" } : { kind: "failed", error: conversationGoneText },
+            turn.stop
+              ? { kind: "stopped" }
+              : {
+                  kind: "failed",
+                  error:
+                    live.record.pendingHandover === undefined
+                      ? conversationGoneText
+                      : "The agent's earlier conversation could not be found. The next message will still carry the handover.",
+                },
           );
         }
         return;
@@ -2588,7 +2896,7 @@ export class Sessions implements ToolSessions {
    */
   #drop(live: Live, reason: string): void {
     live.drops++;
-    if (live.drops <= loggedDrops) {
+    if (live.drops <= loggedDrops && !reason.includes(handoverOpening)) {
       this.#options.log(`Dropped an event of session ${live.record.id}: ${reason}`);
     }
   }
@@ -2661,12 +2969,29 @@ export class Sessions implements ToolSessions {
     this.#settle(live, { kind: "stopped" });
   }
 
-  #closeWithLastItems(live: Live): Promise<void> {
+  async #closeWithLastItems(live: Live): Promise<void> {
+    const { id } = live.record;
+    const adapter = live.adapter;
+    if (!adapter) {
+      this.#forgetAdapter(live);
+      return this.#closing.get(id);
+    }
     live.takesOnlyItems = true;
-    const closing = live.adapter?.close();
-    live.takesOnlyItems = false;
-    this.#forgetAdapter(live);
-    return closing ?? Promise.resolve();
+    try {
+      return this.#trackClose(id, adapter.close());
+    } finally {
+      live.takesOnlyItems = false;
+      this.#forgetAdapter(live);
+    }
+  }
+
+  async #trackClose(id: string, closing: Promise<void>) {
+    this.#closing.set(id, closing);
+    try {
+      await closing;
+    } finally {
+      this.#closing.delete(id);
+    }
   }
 
   #forgetAdapter(live: Live): void {
@@ -2714,6 +3039,14 @@ export class Sessions implements ToolSessions {
       }
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
+      if (
+        outcome.kind === "done" &&
+        turn.handover !== undefined &&
+        turn.handover === next.pendingHandover
+      ) {
+        this.#store.consumeHandover(next.id, turn.handover);
+        next.pendingHandover = undefined;
+      }
       if (parent) {
         const message = this.#store.lastAgentMessage(next.id);
         const report =
@@ -2903,6 +3236,7 @@ export class Sessions implements ToolSessions {
     entry?: string,
   ): void {
     const now = this.#clock.now();
+    this.#refuseSwitch(live.record.id);
     let firstSeq = live.timeline.seq + 1;
     if (this.#stopping.has(live.record.id))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
@@ -3012,6 +3346,7 @@ export class Sessions implements ToolSessions {
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
+      this.#refuseSwitch(live.record.id);
       const pending = this.#prepareChild(live, () => {
         if (!live.turn && live.record.archivedAt === null) this.#drain(live);
       });
@@ -3344,6 +3679,7 @@ export class Sessions implements ToolSessions {
   ): Promise<T> {
     const { project, worktree } = this.worktreeOf(sessionId, "refused");
     const users = [...this.#store.worktreeUsers(sessionId)];
+    for (const id of users) this.#refuseSwitch(id);
     if (users.some((id) => turnRuns(this.#data(this.#get(id)).state))) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -3390,17 +3726,28 @@ export class Sessions implements ToolSessions {
    * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
    * is missing or removed.
    */
-  inWorktree<T>(sessionId: string, work: () => T | Promise<T>, params?: object): T | Promise<T> {
+  inWorktree<T>(
+    sessionId: string,
+    work: () => T | Promise<T>,
+    params?: object,
+    active?: () => void,
+  ): T | Promise<T> {
+    if (!active) this.#refuseSwitch(sessionId);
     const owner = this.#owner(sessionId);
     if (owner.record.worktree === null) return work();
-    return this.#inWorktree(owner.record.id, work, params);
+    return this.#inWorktree(owner.record.id, work, params, active);
   }
 
-  async #inWorktree<T>(sessionId: string, work: () => T | Promise<T>, params?: object): Promise<T> {
+  async #inWorktree<T>(
+    sessionId: string,
+    work: () => T | Promise<T>,
+    params?: object,
+    active?: () => void,
+  ): Promise<T> {
     const before = this.#worktreeWork.get(sessionId);
     const own = (async () => {
       await before?.catch(() => {});
-      return this.#whenPresent(sessionId, work, params);
+      return this.#whenPresent(sessionId, work, params, active);
     })();
     this.#worktreeWork.set(sessionId, own);
     try {
@@ -3414,13 +3761,17 @@ export class Sessions implements ToolSessions {
     sessionId: string,
     work: () => T | Promise<T>,
     params?: object,
+    active?: () => void,
   ): Promise<T> {
     for (;;) {
+      active?.();
       await this.whenRemoved(sessionId);
+      active?.();
       if (params) activeSender(params);
       const worktree = this.#get(sessionId).record.worktree;
       if (worktree === null) return work();
       const present = await this.#presence.present(worktree);
+      active?.();
       if (this.#removals.has(sessionId)) continue;
       if (params) activeSender(params);
       this.#markPresence(this.#get(sessionId), present);
