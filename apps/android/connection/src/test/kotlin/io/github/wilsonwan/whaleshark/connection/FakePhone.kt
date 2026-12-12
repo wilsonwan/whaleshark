@@ -88,7 +88,7 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
             running++
             try {
                 attempts.send(attempt)
-                attempt.outcome.await()()
+                Attachment(attempt.outcome.await()())
             } finally {
                 runsHere = false
                 running--

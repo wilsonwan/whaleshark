@@ -30,18 +30,41 @@ class Attacher(
 
     /** Calls [PersonPrompts] only with [person]. Cancelling closes what it opened. */
     suspend fun attachTo(entry: MachineEntry, address: Address, person: Boolean): AttachResult =
-        oneAtATime.withLock {
-            val attempt = Attempt(entry, address, person)
-            attempt.note(if (person) "connecting for the person" else "connecting")
-            val result =
-                try {
-                    attempt.run()
-                } catch (_: IOException) {
-                    AttachResult.Failed("This phone's stored host keys cannot be read or written.")
-                }
-            attempt.note(result.classification())
-            result
+        attachVerified(entry, address, person).result
+
+    internal suspend fun attachVerified(
+        entry: MachineEntry,
+        address: Address,
+        person: Boolean,
+    ): Attachment = oneAtATime.withLock {
+        when (val login = signIn(entry, address, person)) {
+            is Login.Refused -> Attachment(login.failure)
+            is Login.Ready -> {
+                val attempt = Attempt(entry, address, person)
+                val result = attempt.attach(login.connection)
+                attempt.note(result.classification())
+                Attachment(result, login.key)
+            }
         }
+    }
+
+    internal suspend fun signIn(
+        entry: MachineEntry,
+        address: Address,
+        person: Boolean,
+        required: HostKey? = null,
+    ): Login {
+        val attempt = Attempt(entry, address, person)
+        attempt.note(if (person) "connecting for the person" else "connecting")
+        val login =
+            try {
+                attempt.run(required)
+            } catch (_: IOException) {
+                Login.Refused(hostStoreFailure())
+            }
+        if (login is Login.Refused) attempt.note(login.failure.classification())
+        return login
+    }
 
     private inner class Attempt(
         private val entry: MachineEntry,
@@ -52,12 +75,17 @@ class Attacher(
             log.note(appVersion, entry, address, what)
         }
 
-        suspend fun run(): AttachResult {
+        suspend fun run(required: HostKey?): Login {
             val stored = withContext(Dispatchers.IO) { knownHosts.find(entry.id, address) }
+            if (required != null && required != stored) {
+                return Login.Refused(
+                    AttachResult.NeedsPerson(pinMismatch(address, required, stored))
+                )
+            }
             val opened =
                 when (val first = open(stored)) {
                     is Opened.UnknownHostKey -> {
-                        if (!trusts(first.offered)) return hostKeyUnknown()
+                        if (!trusts(first.offered)) return Login.Refused(hostKeyUnknown())
                         note("the person trusted the host key")
                         val known =
                             withContext(Dispatchers.IO) {
@@ -69,9 +97,27 @@ class Attacher(
                     else -> first
                 }
             return when (opened) {
-                is Opened.UnknownHostKey -> hostKeyUnknown()
-                is Opened.Failed -> opened.failure
-                is Opened.Connected -> useConnection(opened.connection)
+                is Opened.UnknownHostKey -> Login.Refused(hostKeyUnknown())
+                is Opened.Failed -> Login.Refused(opened.failure)
+                is Opened.Connected -> authenticate(opened)
+            }
+        }
+
+        private suspend fun authenticate(opened: Opened.Connected): Login {
+            var signedIn = false
+            try {
+                val failure =
+                    SignIn(entry, address, person, keys, prompts, limits).run(opened.connection)
+                if (failure != null) return Login.Refused(failure)
+                note("signed in")
+                signedIn = true
+                return Login.Ready(opened.connection, opened.key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return Login.Refused(failure("Signing in to ${entry.name} failed."))
+            } finally {
+                if (!signedIn) withContext(NonCancellable) { opened.connection.close() }
             }
         }
 
@@ -86,13 +132,14 @@ class Attacher(
             AttachResult.NeedsPerson(NeedsPersonReason.HostKeyUnknown(address))
 
         private suspend fun open(stored: HostKey?): Opened {
-            var refused: HostKey? = null
+            var exchanged: HostKey? = null
             var result: SshConnectResult? = null
             try {
                 withTimeoutOrNull(limits.connect) {
                     result =
                         client.connect(address, stored?.type) { offered ->
-                            (offered == stored).also { trusted -> if (!trusted) refused = offered }
+                            exchanged = offered
+                            offered == stored
                         }
                 }
             } catch (e: CancellationException) {
@@ -103,8 +150,14 @@ class Attacher(
             }
             return when (val settled = result) {
                 null -> Opened.Failed(AttachResult.Unreachable(address, UnreachableKind.TimeOut))
-                is SshConnectResult.Connected -> Opened.Connected(settled.connection)
-                SshConnectResult.HostKeyRefused -> refusedHostKey(stored, refused)
+                is SshConnectResult.Connected -> {
+                    val key = exchanged
+                    if (key == null || key != stored) {
+                        withContext(NonCancellable) { settled.connection.close() }
+                        failed("The SSH connection to $address failed.")
+                    } else Opened.Connected(settled.connection, key)
+                }
+                SshConnectResult.HostKeyRefused -> refusedHostKey(stored, exchanged)
                 is SshConnectResult.Unreachable ->
                     Opened.Failed(AttachResult.Unreachable(address, settled.kind))
                 SshConnectResult.NoHostKeyOfType ->
@@ -139,14 +192,10 @@ class Attacher(
         private fun failed(message: String) =
             Opened.Failed(AttachResult.Failed(cutMessage(message)))
 
-        private suspend fun useConnection(connection: SshConnection): AttachResult {
+        suspend fun attach(connection: SshConnection): AttachResult {
             var carrier: AttachCarrier? = null
             var attached = false
             try {
-                SignIn(entry, address, person, keys, prompts, limits).run(connection)?.let {
-                    return it
-                }
-                note("signed in")
                 val asked = time.markNow()
                 val line =
                     try {
@@ -241,13 +290,28 @@ class Attacher(
     }
 
     private sealed interface Opened {
-        class Connected(val connection: SshConnection) : Opened
+        class Connected(val connection: SshConnection, val key: HostKey) : Opened
 
         class UnknownHostKey(val offered: HostKey) : Opened
 
         class Failed(val failure: AttachResult.Failure) : Opened
     }
 }
+
+internal class Attachment(val result: AttachResult, val key: HostKey? = null)
+
+internal sealed interface Login {
+    class Ready(val connection: SshConnection, val key: HostKey) : Login
+
+    class Refused(val failure: AttachResult.Failure) : Login
+}
+
+internal fun hostStoreFailure() =
+    AttachResult.Failed("This phone's stored host keys cannot be read or written.")
+
+internal fun pinMismatch(address: Address, expected: HostKey, actual: HostKey?) =
+    if (actual == null) NeedsPersonReason.HostKeyUnknown(address)
+    else NeedsPersonReason.HostKeyChanged(address, expected.fingerprint, actual.fingerprint)
 
 /** A server without the `attach` command fails its start with this status. */
 private const val OLD_SERVER_EXIT_STATUS = 2

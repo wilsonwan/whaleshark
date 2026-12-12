@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -57,13 +58,31 @@ internal constructor(
     val entry: MachineEntry,
     private val parts: ConnectionParts,
     private val scope: CoroutineScope,
-    private val attach: suspend (address: Address, person: Boolean) -> AttachResult,
+    attach: (suspend (address: Address, person: Boolean) -> Attachment)?,
 ) {
     constructor(
         entry: MachineEntry,
         parts: ConnectionParts,
         scope: CoroutineScope,
-    ) : this(entry, parts, scope, attacherOf(entry, parts, scope))
+    ) : this(entry, parts, scope, null)
+
+    private val attacher =
+        Attacher(
+            scope,
+            parts.client,
+            parts.keys,
+            parts.knownHosts,
+            parts.prompts,
+            parts.log,
+            parts.appVersion,
+            parts.limits,
+        )
+
+    private val attach: suspend (Address, Boolean) -> Attachment =
+        attach
+            ?: { address, person ->
+                attacher.attachVerified(entry, address, person)
+            }
 
     private enum class Command {
         Connect,
@@ -81,19 +100,22 @@ internal constructor(
             val wait: Duration = Duration.INFINITE,
             val endsOnNetworkChange: Boolean = false,
             val waitsForPerson: Boolean = false,
+            val target: VerifiedTarget? = null,
         ) : Step
     }
 
     private sealed interface Outcome {
-        class Refused(val failure: AttachResult.Failure) : Outcome
+        class Refused(val failure: AttachResult.Failure, val target: VerifiedTarget? = null) :
+            Outcome
 
-        class Ended(val end: SessionEnd, val lasted: Boolean) : Outcome
+        class Ended(val end: SessionEnd, val lasted: Boolean, val target: VerifiedTarget?) : Outcome
     }
 
     private class Connected(
         val session: ProtocolSession,
         val address: Address,
         val state: MachineState.Connected,
+        val target: VerifiedTarget?,
     )
 
     private val commands = Channel<Command>(Channel.UNLIMITED)
@@ -101,9 +123,25 @@ internal constructor(
     private val mutableEvents = MutableSharedFlow<Event>()
     private val backOff = BackOff(parts.random)
     private var nextConnection = 0L
-    private var lastGood: Address? = null
+    @Volatile private var lastGood: Address? = null
     private var reader: Job? = null
     @Volatile private var session: ProtocolSession? = null
+
+    private val identity = Any()
+    @Volatile private var evidence: VerifiedAttach? = null
+
+    /** Compare by reference at launch. Equal state fields can come from different attempts. */
+    val currentAttach: VerifiedAttach?
+        get() = evidence?.takeIf {
+            scope.isActive &&
+                state.value === it.state &&
+                (it.state !is MachineState.Connected || session?.isOpen == true)
+        }
+
+    private fun publish(state: MachineState, target: VerifiedTarget? = null) {
+        evidence = target?.let { VerifiedAttach(state, it) }
+        mutableState.value = state
+    }
 
     val state: StateFlow<MachineState> = mutableState.asStateFlow()
 
@@ -184,12 +222,12 @@ internal constructor(
         } finally {
             commands.cancel()
             session = null
-            mutableState.value = MachineState.Idle
+            publish(MachineState.Idle)
         }
     }
 
     private suspend fun rest(rest: Step.Rest): Step = coroutineScope {
-        mutableState.value = rest.state
+        publish(rest.state, rest.target)
         val wait = launch { delay(rest.wait) }
         var next: Step? = null
         while (next == null) {
@@ -208,12 +246,13 @@ internal constructor(
                 wait.onJoin { Step.Attempt(person = false) }
             }
         }
+        evidence = null
         wait.cancel()
         next
     }
 
     private suspend fun attempt(person: Boolean): Step = coroutineScope {
-        mutableState.value = MachineState.Connecting(person)
+        publish(MachineState.Connecting(person))
         val connected = CompletableDeferred<Connected>()
         val life = async { live(person, connected) }
         var networkChanged = false
@@ -233,7 +272,7 @@ internal constructor(
                         session = it.session
                         if (networkChanged) it.session.check()
                         networkChanged = false
-                        mutableState.value = it.state.copy(connectionNumber = nextConnection++)
+                        publish(it.state.copy(connectionNumber = nextConnection++), it.target)
                         null
                     }
                 }
@@ -290,6 +329,7 @@ internal constructor(
                                 timeAfter(NOT_INSTALLED_CHECK),
                             ),
                             NOT_INSTALLED_CHECK,
+                            target = outcome.target,
                         )
                     AttachResult.NotRunning -> retry { MachineState.NotRunning(it) }
                     is AttachResult.Unreachable ->
@@ -303,6 +343,7 @@ internal constructor(
                         Step.Rest(
                             MachineState.Incompatible(end.server.app, end.server.protocol),
                             waitsForPerson = true,
+                            target = outcome.target,
                         )
                     is SessionEnd.PingUnanswered -> Step.Attempt(person = false)
                     is SessionEnd.Ended -> retry { MachineState.Reconnecting(it, end.message) }
@@ -324,21 +365,25 @@ internal constructor(
         else Outcome.Refused(AttachResult.NeedsPerson(refused))
     }
 
+    private fun addresses() = (listOfNotNull(lastGood) + entry.addresses).distinct()
+
     private suspend fun tryAddresses(
         person: Boolean,
         changed: MutableList<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
     ): Outcome {
-        val addresses = (listOfNotNull(lastGood) + entry.addresses).distinct()
         var last: AttachResult.Failure? = null
-        for (address in addresses) {
-            when (val result = attach(address, person)) {
+        for (address in addresses()) {
+            val attachment = attach(address, person)
+            val target = attachment.key?.let { VerifiedTarget(identity, entry, address, it) }
+            when (val result = attachment.result) {
                 is AttachResult.Attached ->
-                    return converse(result, address, changed.toList(), connected)
+                    return converse(result, address, target, changed.toList(), connected)
                 is AttachResult.Unreachable -> last = result
                 is AttachResult.Failure -> {
                     val reason = (result as? AttachResult.NeedsPerson)?.reason
-                    if (reason !is NeedsPersonReason.HostKeyChanged) return Outcome.Refused(result)
+                    if (reason !is NeedsPersonReason.HostKeyChanged)
+                        return Outcome.Refused(result, target)
                     changed.add(reason)
                     last = result
                 }
@@ -350,6 +395,7 @@ internal constructor(
     private suspend fun converse(
         attached: AttachResult.Attached,
         address: Address,
+        target: VerifiedTarget?,
         changed: List<NeedsPersonReason.HostKeyChanged>,
         connected: CompletableDeferred<Connected>,
     ): Outcome {
@@ -369,7 +415,7 @@ internal constructor(
                         val end = session.awaitEnd()
                         note(address, end.classification())
                         when (end) {
-                            is SessionEnd.Incompatible -> Outcome.Ended(end, lasted = false)
+                            is SessionEnd.Incompatible -> Outcome.Ended(end, lasted = false, target)
                             else -> Outcome.Refused(AttachResult.Failed(end.message))
                         }
                     } else {
@@ -385,11 +431,12 @@ internal constructor(
                                     open.features,
                                     changed,
                                 ),
+                                target,
                             )
                         )
                         val end = session.awaitEnd()
                         note(address, end.classification())
-                        Outcome.Ended(end, lasting.isCompleted)
+                        Outcome.Ended(end, lasting.isCompleted, target)
                     }
                 coroutineContext.cancelChildren()
                 outcome
@@ -411,22 +458,3 @@ private fun SessionEnd.classification() =
         is SessionEnd.PingUnanswered -> "a ping got no reply"
         is SessionEnd.Ended -> "the protocol ended"
     }
-
-private fun attacherOf(
-    entry: MachineEntry,
-    parts: ConnectionParts,
-    scope: CoroutineScope,
-): suspend (Address, Boolean) -> AttachResult {
-    val attacher =
-        Attacher(
-            scope,
-            parts.client,
-            parts.keys,
-            parts.knownHosts,
-            parts.prompts,
-            parts.log,
-            parts.appVersion,
-            parts.limits,
-        )
-    return { address, person -> attacher.attachTo(entry, address, person) }
-}
