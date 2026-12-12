@@ -6,11 +6,13 @@ if (
   (args.length === 1 &&
     args[0] !== "conversation" &&
     args[0] !== "approvals" &&
+    args[0] !== "usage" &&
     args[0] !== "tools")
 )
-  throw new Error("Use check-codex.ts [conversation|approvals|tools]");
+  throw new Error("Use check-codex.ts [conversation|approvals|tools|usage]");
 process.exitCode = await runCodexCheck({
   conversation: args[0] === "conversation",
+  usage: args[0] === "usage",
   tools: args[0] === "tools",
   approvals: args[0] === "approvals",
 });
