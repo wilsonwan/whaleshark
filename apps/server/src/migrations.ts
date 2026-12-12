@@ -413,7 +413,7 @@ export const migrations: readonly Migration[] = [
           next_due_at INTEGER,
           updated_at INTEGER NOT NULL,
           disabled_reason TEXT
-        ) STRICT;
+        ) STRICT, WITHOUT ROWID;
         CREATE INDEX schedules_due ON schedules (next_due_at) WHERE next_due_at IS NOT NULL;
         CREATE TABLE schedule_runs (
           sequence INTEGER PRIMARY KEY,
