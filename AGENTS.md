@@ -77,6 +77,7 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - `gate` is the only required status check. Keep its name, and make it depend on every other job.
 - A new workflow step calls a script. Do not put new logic inline.
 - Workflows run on GitHub-hosted runners with a read-only token, on `pull_request` and on `push` to `main`. Never use a self-hosted runner, `pull_request_target` or secrets.
+- One exception applies. `android-release.yml` runs only by `workflow_call` and `workflow_dispatch`, and only its signing job, in the `release` environment, reads the four signing secrets, which a workflow that calls it passes by name, never with `secrets: inherit`. Every other rule here holds for it.
 - An action is either defined in this repository or published by GitHub and pinned to a full commit SHA.
 
 ## Changing this file

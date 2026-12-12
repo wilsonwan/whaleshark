@@ -1,0 +1,3 @@
+import { runPiCheck } from "./pi-check.ts";
+
+process.exitCode = await runPiCheck();
