@@ -57,6 +57,7 @@ describe("command palette", () => {
       "Use light mode",
       "Use dark mode",
       "Open dictation settings",
+      "Open agent settings",
       "Go to file",
     ]);
     const option = screen.getByRole("option", { name: /Toggle tools pane/ });

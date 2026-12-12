@@ -1,3 +1,4 @@
+import { mockSetup, sampleSetup } from "../agents/mock";
 import {
   describeIssue,
   errorCode,
@@ -211,6 +212,7 @@ export const sampleSettings: MachineSettings = {
 export const sampleAgents: readonly Agent[] = [
   {
     id: "sample-ready",
+    setup: sampleSetup,
     name: "Sample agent",
     state: "ready",
     version: "1.0.0",
@@ -246,6 +248,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-missing",
+    setup: sampleSetup,
     name: "Sample agent, not installed",
     state: "missing",
     version: null,
@@ -255,6 +258,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-outdated",
+    setup: sampleSetup,
     name: "Sample agent, out of date",
     state: "outdated",
     version: "0.1.0",
@@ -264,6 +268,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-signed-out",
+    setup: sampleSetup,
     name: "Sample agent, signed out",
     state: "signed-out",
     version: "1.0.0",
@@ -273,6 +278,10 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-unknown",
+    setup: {
+      ...sampleSetup,
+      signIn: { command: "sample login <provider>", docs: null, provider: true },
+    },
     name: "Sample agent, state unknown",
     state: "unknown",
     version: null,
@@ -336,7 +345,7 @@ interface Player {
 
 export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
   const agent = options.agent ?? mockAgent;
-  const agents = options.agents ?? sampleAgents;
+  const agents = [...(options.agents ?? sampleAgents)];
   const models = options.models ?? sampleModels;
   const nameOf = (id: string) => agents.find((candidate) => candidate.id === id)?.name ?? id;
   const named = (session: Session): Session =>
@@ -1352,7 +1361,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     setProjectTrust,
     updateSettings,
-    listAgents: () => Promise.resolve(ok(agents)),
+    ...mockSetup(agents),
+    listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
     setPullRequest(id, pullRequest) {
       const session = findAny(id);

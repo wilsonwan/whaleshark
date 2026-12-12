@@ -236,6 +236,13 @@ export const commands: readonly Command[] = [
     run: () => openSettings("dictation"),
   },
   {
+    id: "settings.agents",
+    title: "Open agent settings",
+    words: ["install", "update", "sign in", "workspace"],
+    available: always,
+    run: () => openSettings("agents"),
+  },
+  {
     id: "files.show",
     title: "Show files",
     shortcut: "Ctrl+Shift+E",
