@@ -51,6 +51,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private var heldOverflowed = false
 
     private var busy = false
+    private var hasBaseline = false
     private var current = false
     private var revision = 0L
     private var missing: Cursor? = null
@@ -161,7 +162,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         when {
             generation < applied -> revision++
             result == null || next == null -> invalidate()
-            !result.reset && (requested == null || requested.epoch != next.epoch) -> invalidate()
+            !result.reset && before != null && requested?.epoch != next.epoch -> invalidate()
             before != null && before.epoch == next.epoch && next.seq < before.seq -> invalidate()
             !heldOverflowed && gap != null && gap.epoch == next.epoch && next.seq < gap.seq ->
                 invalidate()
@@ -171,7 +172,8 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 if (before != next && held.none { it.epoch == next.epoch && it.seq == next.seq })
                     revision++
                 if (!heldOverflowed) missing = null
-                current = true
+                if (result.reset) hasBaseline = true
+                current = hasBaseline
                 apply(next, result.entities, result.reset)?.let {
                     return it
                 }

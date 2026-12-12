@@ -53,15 +53,16 @@ internal class IdleChecks(private val machine: MachineConnection) {
             reading.attempt === machine.currentAttach
     }
 
+    private suspend fun fullReply(): Long? =
+        try {
+            withTimeoutOrNull(10.seconds) { directory.refresh() }
+        } catch (_: CallException) {
+            null
+        }
+
     suspend fun refresh(reading: IdleReading): Long? {
         if (!current(reading)) return null
-        val subscription =
-            try {
-                withTimeoutOrNull(10.seconds) { directory.refresh() }
-            } catch (_: CallException) {
-                null
-            }
-        return subscription?.takeIf { current(reading, it) }
+        return fullReply()?.takeIf { current(reading, it) }
     }
 
     suspend fun await(target: VerifiedTarget, wake: MutableStateFlow<IdleReading?>): IdleReading? {
@@ -75,9 +76,24 @@ internal class IdleChecks(private val machine: MachineConnection) {
                 Unit
             }
         fun changedTarget() = machine.currentAttach?.let { !target.sameTarget(it.target) } == true
+        fun needsBaseline(): Boolean {
+            val activity = directory.activity.value
+            return !activity.current &&
+                !activity.pending &&
+                machine.appVisibility.value.visible &&
+                machine.currentAttach?.state is MachineState.Connected
+        }
         while (true) {
-            signals.first { changedTarget() || read(target, true) != null }
+            signals.first { changedTarget() || needsBaseline() || read(target, true) != null }
             if (changedTarget()) return null
+            if (needsBaseline()) {
+                if (fullReply() == null) {
+                    withTimeoutOrNull(60.seconds) {
+                        signals.first { changedTarget() || !needsBaseline() }
+                    }
+                }
+                continue
+            }
             val start = read(target, true) ?: continue
             val requested = wake.value
             if (requested != null && wake.compareAndSet(requested, null) && requested == start)

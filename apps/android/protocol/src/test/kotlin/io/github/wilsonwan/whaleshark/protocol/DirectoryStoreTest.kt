@@ -409,4 +409,21 @@ class DirectoryStoreTest {
         next.await().getOrThrow()
         assertTrue(store.activity.value.current)
     }
+
+    @Test
+    fun anIncrementWithoutABaselineCanBeDisplayedButCannotProveIdle() = runTest {
+        val store = store()
+        val initial = subscribing(store)
+        server.send(reply(0, 3, false, machine(3)))
+        initial.await().getOrThrow()
+        assertEquals("box", machineName(store))
+        assertTrue(!store.activity.value.current)
+        val more = subscribing(store)
+        server.send(reply(1, 4, false, machine(4, "new")))
+        more.await().getOrThrow()
+        assertEquals("new", machineName(store))
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 4)
+        assertTrue(store.activity.value.current)
+    }
 }

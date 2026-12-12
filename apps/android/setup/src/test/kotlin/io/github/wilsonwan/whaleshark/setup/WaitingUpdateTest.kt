@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.setup
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -374,5 +375,28 @@ class WaitingUpdateTest : SetupFixture() {
             testScheduler.runCurrent()
             assertTrue(waiting.isCompleted)
         }
+    }
+
+    @Test
+    fun aFailedFullCheckNeedsANewBaselineBeforeAnotherWait() = loopback {
+        live()
+        assertEquals(Outcome.Waiting, setup.update(false))
+        val original = peer.answer
+        val recovered = CompletableDeferred<Unit>()
+        peer.answer = { request ->
+            peer.answer = {
+                recovered.complete(Unit)
+                original(it)
+            }
+            Reply.Failure(request.id, ReplyError("internal", "no directory"))
+        }
+        setup.update(true)
+        recovered.await()
+        machine.directory.activity.first { it.current && !it.pending }
+        assertFalse("install" in scripts.calls)
+        assertTrue(setup.progress.value.canCancel)
+        assertEquals(Outcome.Waiting, setup.update(true))
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "stage" })
     }
 }
