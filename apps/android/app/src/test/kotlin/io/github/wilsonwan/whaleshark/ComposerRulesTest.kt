@@ -656,4 +656,54 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         assertEquals(JsonPrimitive("ask"), machine.params("sessions.setMode").single()["mode"])
     }
+
+    @Test
+    fun anAgentSigningOutBeforeDispatchStopsTheStart() = runTest {
+        open()
+        val form = owner.newSession
+        form.open(null)
+        testScheduler.runCurrent()
+        form.edit("first")
+        val snapshot = machine.directory.snapshot.value
+        val choices = form.choices(snapshot, snapshot.sessionList(null))
+        worker.paused = true
+        form.start(connection, choices)
+        testScheduler.runCurrent()
+        assertNotNull(form.pending)
+        form.updateAgents(listOf(choices.agent!!.copy(state = AgentState.SIGNED_OUT)))
+        worker.resume()
+        testScheduler.runCurrent()
+        assertNull(form.pending)
+        assertTrue(machine.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun aProjectRemovedBeforeDispatchStopsTheStartEvenBeforeTheFormUpdates() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val empty = FakeMachine(backgroundScope, emptyList())
+        empty.connect()
+        var visible = fake
+        val link =
+            object : MachineLink by fake {
+                override val directory
+                    get() = visible.directory
+            }
+        worker = PausableWorker(StandardTestDispatcher(testScheduler))
+        owner = MachineSessions(link, "test", backgroundScope, MutableStateFlow(null), worker)
+        val form = owner.newSession
+        form.open(null)
+        testScheduler.runCurrent()
+        form.edit("first")
+        val snapshot = fake.directory.snapshot.value
+        worker.paused = true
+        form.start(connection, form.choices(snapshot, snapshot.sessionList(null)))
+        testScheduler.runCurrent()
+        assertNotNull(form.pending)
+        visible = empty
+        worker.resume()
+        testScheduler.runCurrent()
+        assertNull(form.pending)
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
 }

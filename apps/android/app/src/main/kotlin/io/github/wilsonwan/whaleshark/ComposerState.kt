@@ -33,6 +33,25 @@ internal class Draft(val text: String = "", val attempted: Int? = null) {
 internal class Drafts {
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     private val empty = Draft()
+    private val starts = mutableSetOf<Start>()
+
+    inner class Start(private val source: DraftKey) : AutoCloseable {
+        @Volatile private var destination: DraftKey? = null
+
+        init {
+            starts.add(this)
+        }
+
+        fun created(id: String) {
+            destination = DraftKey(source.machine, id)
+        }
+
+        fun protects(key: DraftKey) = key == source || key == destination
+
+        override fun close() {
+            starts.remove(this)
+        }
+    }
 
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
@@ -41,7 +60,13 @@ internal class Drafts {
         entries =
             when {
                 draft.text.isEmpty() && draft.attempted == null -> next
-                next.size == 32 -> next - next.keys.first() + (key to draft)
+                next.size == 32 -> {
+                    val oldest =
+                        next.keys.firstOrNull { candidate ->
+                            starts.none { it.protects(candidate) }
+                        } ?: return
+                    next - oldest + (key to draft)
+                }
                 else -> next + (key to draft)
             }
     }
@@ -57,7 +82,10 @@ internal fun Agent.offers() =
         .sortedBy { it.mode }
 
 internal val Agent.displayName
-    get() = name.oneLine().ifBlank { id }
+    get() =
+        name.oneLine().takeUnless { text ->
+            text.all { it.isWhitespace() || it in hiddenCharacters }
+        } ?: id
 
 internal enum class Operation {
     SEND,

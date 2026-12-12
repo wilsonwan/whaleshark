@@ -56,6 +56,7 @@ class SessionActions(
         text: String,
         mode: PermissionMode? = null,
         connection: Connected? = client.online,
+        onCreated: (String) -> Unit = {},
         eligible: () -> Boolean = { true },
     ): StartResult =
         withContext(dispatcher) {
@@ -78,6 +79,7 @@ class SessionActions(
                         else StartResult.Refused(result)
                     is Success -> {
                         val id = result.value.id
+                        onCreated(id)
                         val sent =
                             if (connection === client.online) Writes(connection).send(id, text)
                             else client.disconnected()

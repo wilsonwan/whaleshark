@@ -300,7 +300,7 @@ class NewSessionPaneTest : ShellFixture() {
                         agentEntry("b", "signed-out", "Please sign in"),
                         agentEntry("a", "future"),
                         agentEntry("newer", modes = listOf("auto")),
-                        agentEntry("older"),
+                        JsonObject(agentEntry("older") - "permissionModes"),
                     ),
             )
         fake.connect()
@@ -348,5 +348,30 @@ class NewSessionPaneTest : ShellFixture() {
         tap("back")
         tag("project").assertTextEquals("Project: Demo (1)")
         tag("session-s").assertExists()
+    }
+
+    @Test
+    fun aLateStartLeavesTheReopenedFormInPlace() = runTest {
+        val fake = openList()
+        val start = fake.hold("sessions.start")
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("message").performTextReplacement("first")
+        tap("start")
+        testScheduler.runCurrent()
+        tap("back")
+        tap("new-session")
+        tag("message").assertIsNotEnabled().assertTextContains("first")
+        start.complete(Unit)
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("new-session-pane").assertIsDisplayed()
+        tag("message").assertIsEnabled().assertTextContains("")
+        tag("message").performTextReplacement("another")
+        tag("start").assertIsEnabled()
+        assertTrue(fake.timelineCalls().isEmpty())
+        assertEquals(1, fake.params("sessions.start").size)
+        assertEquals(1, fake.params("sessions.send").size)
     }
 }

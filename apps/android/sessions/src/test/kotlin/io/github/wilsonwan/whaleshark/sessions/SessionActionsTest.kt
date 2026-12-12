@@ -273,4 +273,38 @@ class SessionActionsTest {
         assertFalse(read.await() === caller)
         assertFalse(listThread === caller)
     }
+
+    @Test
+    fun theFirstMessageCannotFollowAReconnectAfterCreation() = runTest {
+        val machine = fake()
+        val link =
+            object : MachineLink by machine {
+                override suspend fun callOn(
+                    connection: MachineState.Connected,
+                    method: String,
+                    params: JsonObject,
+                ): JsonObject {
+                    val reply = machine.callOn(connection, method, params)
+                    if (method == "sessions.start") {
+                        machine.drop()
+                        machine.connect()
+                    }
+                    return reply
+                }
+            }
+        val result = testActions(link).start("p", "fake", "hello") as StartResult.Started
+        assertTrue(machine.state.value is MachineState.Connected)
+        assertEquals(Failure("Not connected to Demo."), result.sendFailure)
+        assertEquals(1, machine.calls("sessions.start").size)
+        assertTrue(machine.calls("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aNullStartingModeIsOmitted() = runTest {
+        val machine = fake()
+        val result =
+            testActions(machine).start("p", "fake", "hello", mode = null) as StartResult.Started
+        assertNull(result.sendFailure)
+        assertFalse("mode" in machine.calls("sessions.start").single())
+    }
 }

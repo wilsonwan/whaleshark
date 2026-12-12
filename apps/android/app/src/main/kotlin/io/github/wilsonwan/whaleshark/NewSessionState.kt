@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.StartResult
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -53,7 +54,6 @@ internal class NewSessionState(private val machine: MachineSessions) {
             updateProjects(list.projects)
             agentId = lastAgent
             chosenMode = null
-            updateAgents(agents.cached)
         }
         machine.connection?.let(agents::refresh)
     }
@@ -68,9 +68,12 @@ internal class NewSessionState(private val machine: MachineSessions) {
             updateProjects(snapshot.sessionList(null).projects)
     }
 
+    private fun readyAgent(list: List<Agent>) =
+        list.find { it.id == agentId && it.state == AgentState.READY }
+            ?: list.firstOrNull { it.state == AgentState.READY }
+
     fun updateAgents(list: List<Agent>) {
-        val ready = list.filter { it.state == AgentState.READY }
-        val agent = ready.find { it.id == agentId } ?: ready.firstOrNull()
+        val agent = readyAgent(list)
         if (agent?.id != agentId || agent?.offers().orEmpty().none { it.mode == chosenMode })
             chosenMode = null
         agentId = agent?.id
@@ -91,11 +94,12 @@ internal class NewSessionState(private val machine: MachineSessions) {
     fun chooseMode(agent: Agent, mode: PermissionMode) {
         if (
             pending == null &&
-                agent.id == agentId &&
-                agent in agents.cached &&
+                agent == readyAgent(agents.cached) &&
                 agent.offers().any { it.mode == mode }
-        )
+        ) {
+            agentId = agent.id
             chosenMode = mode
+        }
     }
 
     fun edit(text: String) {
@@ -115,7 +119,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         pending?.let {
             return it
         }
-        val agent = agents.cached.find { it.id == agentId && it.state == AgentState.READY }
+        val agent = readyAgent(agents.cached)
         val project = list.projects.find { it.id != null && it.id == projectId }
         return StartChoices(project, agent, mode(agent, snapshot), machine.drafts[key])
     }
@@ -145,7 +149,8 @@ internal class NewSessionState(private val machine: MachineSessions) {
         lastAgent = agent.id
         pending = sent
         failure = null
-        machine.scope.launch {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val start = machine.drafts.Start(key)
             try {
                 val result =
                     machine.actions.start(
@@ -154,6 +159,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                         sent.draft.text,
                         sent.mode,
                         connection,
+                        start::created,
                         ::eligible,
                     )
                 when (result) {
@@ -167,6 +173,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                     is StartResult.Started -> finish(result, connection, sent.draft, origin)
                 }
             } finally {
+                start.close()
                 pending = null
             }
         }
@@ -185,7 +192,6 @@ internal class NewSessionState(private val machine: MachineSessions) {
         }
         val snapshot = directory
         if (session !in snapshot.entities) {
-            machine.drafts[key] = draft
             failure = "The new session is missing from the session list."
             return
         }
@@ -198,15 +204,14 @@ internal class NewSessionState(private val machine: MachineSessions) {
                     "The message may have arrived. Check the conversation before sending again."
                 else error.message
             if (composer.draft.text.isNotEmpty() || composer.draft.attempted != null) {
-                machine.drafts[key] = draft
                 failure =
                     "$message The session already has a draft. Your first message is still in New session."
                 composer.failure = failure
                 return
             }
+            machine.drafts[key] = Draft()
             composer.draft = draft
             composer.failure = message
-        }
-        machine.drafts[key] = Draft()
+        } else machine.drafts[key] = Draft()
     }
 }
