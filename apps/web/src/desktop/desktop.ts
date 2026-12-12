@@ -24,6 +24,7 @@ export interface Desktop {
   /** Speaks to the chosen machine's server. */
   server?: DesktopServer;
   machines?: DesktopMachines;
+  prompts?: DesktopPrompts;
 }
 
 const windowMethods = [
@@ -78,10 +79,12 @@ export function readDesktop(source: unknown): Desktop {
   };
   const window = part(readWindow, "window");
   const server = part(readServer, "server");
+  const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   return {
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
+    ...(prompts ? { prompts } : {}),
     ...(machines ? { machines } : {}),
   };
 }
@@ -90,3 +93,88 @@ export function readDesktop(source: unknown): Desktop {
 export const startupDesktop: Desktop = readDesktop(
   (globalThis as { whaleshark?: unknown }).whaleshark,
 );
+
+export type Prompt = { id: string; machine: string; text: string } & (
+  | { kind: "password" | "passphrase" | "question" | "information" | "confirm" }
+  | { kind: "host-key"; keyType: string; fingerprint: string }
+  | { kind: "tailscale"; address: string }
+);
+
+export interface DesktopPrompts {
+  onPrompt(listener: (prompt: Prompt | null) => void): () => void;
+  answer(machine: string, id: string, value: string): void;
+  cancel(machine: string, id: string): void;
+  openInBrowser(machine: string, id: string): void;
+}
+
+function readPrompt(value: unknown): Prompt | null {
+  const source = record(value);
+  if (!source) return null;
+  const { id, machine, kind, text, fingerprint, keyType, address } = source;
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{32}$/.test(id) ||
+    typeof machine !== "string" ||
+    !/^[a-f0-9]{12}$/.test(machine) ||
+    typeof text !== "string" ||
+    !text ||
+    new TextEncoder().encode(text).length > 4096
+  )
+    return null;
+  const base = { id, machine, text };
+  switch (kind) {
+    case "password":
+    case "passphrase":
+    case "question":
+    case "information":
+    case "confirm":
+      return { ...base, kind };
+    case "host-key":
+      if (
+        typeof fingerprint !== "string" ||
+        !/^(?:SHA256:[A-Za-z0-9+/]{43}|MD5:(?:[a-f0-9]{2}:){15}[a-f0-9]{2})$/.test(fingerprint) ||
+        typeof keyType !== "string" ||
+        !keyType ||
+        (!text.includes(`${keyType} key fingerprint is ${fingerprint}`) &&
+          !text.includes(`${keyType} key fingerprint is: ${fingerprint}`))
+      )
+        return null;
+      return { ...base, kind, fingerprint, keyType };
+    case "tailscale":
+      if (
+        typeof address !== "string" ||
+        address !== text ||
+        new TextEncoder().encode(address).length > 512 ||
+        !/^https:\/\/login\.tailscale\.com(?:[/?#]|$)/.test(address) ||
+        /[\\\p{Cc}\s]/u.test(address)
+      )
+        return null;
+      return { ...base, kind, address };
+    default:
+      return null;
+  }
+}
+
+function readPrompts(value: unknown): DesktopPrompts | undefined {
+  const source = record(value);
+  if (!source) return;
+  const { onPrompt, answer, cancel, openInBrowser } = source;
+  if (
+    typeof onPrompt !== "function" ||
+    typeof answer !== "function" ||
+    typeof cancel !== "function" ||
+    typeof openInBrowser !== "function"
+  )
+    return;
+  return {
+    onPrompt(listener) {
+      const off: unknown = onPrompt((value: unknown) => listener(readPrompt(value)));
+      return () => {
+        if (typeof off === "function") off();
+      };
+    },
+    answer: (machine, id, value) => answer(machine, id, value),
+    cancel: (machine, id) => cancel(machine, id),
+    openInBrowser: (machine, id) => openInBrowser(machine, id),
+  };
+}
