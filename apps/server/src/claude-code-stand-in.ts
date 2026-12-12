@@ -1,3 +1,4 @@
+import { testTitle, titleAnswers } from "./test-title.ts";
 import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-agent-sdk";
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
@@ -37,6 +38,8 @@ import {
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
 const behaviours = [
+  ...titleAnswers.map((answer) => "title-" + answer),
+  "title-retry",
   "no-cancel",
   "keeps-queued",
   "no-limits",
@@ -132,6 +135,8 @@ const isolated =
   sdkArguments.includes("--strict-mcp-config") &&
   argumentValue("--tools") === "" &&
   argumentValue("--settings")?.includes('"disableAllHooks":true');
+const writingTitle = sdkArguments.includes("--safe-mode");
+let titleInstructions: unknown;
 const userOnly = started.settingSources.join(",") === "user";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
 const recordPath = join(recordFolder, conversation);
@@ -388,6 +393,38 @@ function userText(message: unknown): string {
     .join("");
 }
 
+async function answerTitle(prompt: string): Promise<void> {
+  const { message } = JSON.parse(prompt) as { message: string };
+  const answer = flags.find((flag) => flag.startsWith("title-"))?.slice(6) ?? "normal";
+  const title = await testTitle(answer, message, {
+    instructions: titleInstructions,
+    model: currentModel,
+    tools: argumentValue("--tools"),
+    maxTurns: argumentValue("--max-turns"),
+    safeMode: writingTitle,
+    settings: started.settingSources,
+    strict: sdkArguments.includes("--strict-mcp-config"),
+    mcp: argumentValue("--mcp-config") ?? null,
+    persist: !sdkArguments.includes("--no-session-persistence"),
+  });
+  if (answer === "retry") {
+    await write({
+      type: "system",
+      subtype: "api_retry",
+      attempt: 1,
+      max_retries: 2,
+      retry_delay_ms: 1000,
+      error_status: 429,
+    });
+  }
+  await write({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: answer === "long" ? title : JSON.stringify({ title }),
+  });
+}
+
 const knownEfforts = ["low", "medium", "high", "ultra", "xhigh", "max"];
 
 const switchableModes = ["default", "acceptEdits", "auto", "bypassPermissions"];
@@ -414,8 +451,10 @@ function interrupt(requestId: unknown, cancelQueued: boolean): void {
 
 function control(requestId: unknown, request: Record<string, unknown>): void {
   if (request.subtype === "initialize") {
+    if (writingTitle) titleInstructions = request.systemPrompt;
     if (flags.includes("mute")) return;
     if (
+      !writingTitle &&
       !namesConversation &&
       !(sdkArguments.includes("--no-session-persistence") && (userOnly || isolated))
     ) {
@@ -567,6 +606,11 @@ input.on("line", (line) => {
   } else if (message.type === "control_response") {
     promptAnswered(message.response?.request_id, message.response ?? {});
   } else if (message.type === "user") {
+    if (writingTitle) {
+      lingering = true;
+      void answerTitle(userText(message.message));
+      return;
+    }
     const incoming: Incoming = {
       text: userText(message.message),
       content: (message.message as { content?: unknown } | undefined)?.content,

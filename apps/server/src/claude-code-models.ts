@@ -12,10 +12,9 @@ import {
 } from "@whaleshark/protocol";
 import type { ReportedModel } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { LineSplitter, spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { UserMessages } from "./claude-code-input.ts";
-import { maxLine, SdkProcess } from "./claude-code-process.ts";
+import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { cutString } from "./item-size.ts";
 
 /** The value of the row Claude Code runs when no model is chosen. */
@@ -90,7 +89,7 @@ export async function isolatedQuery<T>(
   signal.throwIfAborted();
   const folder = await mkdtemp(join(options.parent ?? tmpdir(), "whaleshark-models-"));
   const input = new UserMessages();
-  let agent: AgentProcess | undefined;
+  const child = isolatedClaudeProcess(program, { env, folder, processes: options.processes });
   let stop: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     stop = () => reject(signal.reason);
@@ -115,36 +114,7 @@ export async function isolatedQuery<T>(
           settings: { disableAllHooks: true },
         }),
         persistSession: false,
-        spawnClaudeCodeProcess: (spawn) => {
-          let sdkProcess: SdkProcess | undefined;
-          const lines = new LineSplitter(
-            maxLine,
-            (line) => sdkProcess?.writeLine(line),
-            () => {},
-          );
-          const started = spawnAgentProcess({
-            command: program.command,
-            args: [...program.args, ...spawn.args],
-            env,
-            folder,
-            sessionId: kind === "models" ? "the model listing" : "the plan limits reading",
-            log: () => {},
-            rawLog: () => {},
-            processes: options.processes,
-            onOutput: (text) => lines.push(text),
-            onExit: (exit) => {
-              lines.end();
-              sdkProcess?.end(exit);
-            },
-          });
-          sdkProcess = new SdkProcess(started);
-          const spawned = sdkProcess;
-          started.started.catch((error: unknown) =>
-            spawned.failToStart(error instanceof Error ? error : new Error(String(error))),
-          );
-          agent = started;
-          return spawned;
-        },
+        spawnClaudeCodeProcess: child.spawn,
       },
     });
     return await Promise.race([read(listing), aborted]);
@@ -152,7 +122,7 @@ export async function isolatedQuery<T>(
     if (stop !== undefined) signal.removeEventListener("abort", stop);
     input.end();
     listing?.close();
-    await (agent as AgentProcess | undefined)?.close();
+    await child.close();
     await rm(folder, { recursive: true, force: true });
   }
 }

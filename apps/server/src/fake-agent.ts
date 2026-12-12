@@ -7,8 +7,10 @@ import type {
   ModeSwitch,
   ModelSwitch,
   ReportedModel,
+  TitleOptions,
 } from "./adapter.ts";
 import { LineSplitter, startAgentProcess } from "./agent-process.ts";
+import type { TitleAnswer } from "./test-title.ts";
 import { fakeLimits, fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
 
 /** The fake agent's program, which its adapter starts as a child process. */
@@ -33,8 +35,49 @@ const eventTypes = new Set([
   "commands",
 ]);
 
+async function fakeTitle(
+  { text, folder, signal, processes, env }: TitleOptions,
+  answer: TitleAnswer,
+): Promise<string> {
+  signal.throwIfAborted();
+  const chunks: string[] = [];
+  let bytes = 0;
+  let finish: (code: number | null) => void;
+  const exited = new Promise<number | null>((resolve) => {
+    finish = resolve;
+  });
+  const agent = await startAgentProcess({
+    command: process.execPath,
+    args: ["--disable-sigusr1", fakeProgramPath, "--title", answer, fakeModels[0].id],
+    env,
+    folder,
+    processes,
+    sessionId: "a title",
+    log: () => {},
+    rawLog: () => {},
+    onOutput: (part) => {
+      bytes += Buffer.byteLength(part);
+      if (bytes <= 64 * 1024) chunks.push(part);
+    },
+    onExit: ({ code }) => finish(code),
+  });
+  const abort = () => void agent.close();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    signal.throwIfAborted();
+    agent.stdin.end(JSON.stringify(text) + "\n");
+    if ((await exited) !== 0 || bytes > 64 * 1024)
+      throw new Error("The fake agent could not write a title");
+    return chunks.join("");
+  } finally {
+    signal.removeEventListener("abort", abort);
+    await agent.close();
+  }
+}
+
 export interface FakeOptions {
   limits?: "limits" | "limits-fail" | "limits-slow" | "spend-reset";
+  titleAnswer?: TitleAnswer;
   /** The models it lists. The fake's own two when absent. */
   models?: readonly ReportedModel[];
   /** Runs before each listing returns, to make it slow or make it fail. */
@@ -65,6 +108,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       commands: true,
     },
     tools: "http",
+    title: (request) => fakeTitle(request, options.titleAnswer ?? "normal"),
     check: async () => ({ state: "ready", version: null }),
     async readLimits({ signal }) {
       if (options.limits === "limits-fail")
