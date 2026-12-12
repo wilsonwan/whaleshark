@@ -280,11 +280,22 @@ function launchSession(options: Record<string, unknown>): ToolScript {
   };
 }
 
+function launchSubagent(text: string, worktree?: boolean): ToolScript {
+  return async (player, tools) => {
+    await tools.call("find_tools", { query: "subagent_start" });
+    await tools.call("subagent_start", { text, worktree, title: "Check the folder" });
+    await player.emit(done);
+  };
+}
+
 export const toolScripts: Record<string, ToolScript> = {
   async "tools-relay"(player, tools) {
     await say(player, (await tools.relayed()).join("\n"));
     await player.emit(done);
   },
+  "tools-subagent": launchSubagent("folder"),
+  "tools-own-subagent": launchSubagent("folder", true),
+  "tools-slow-subagent": launchSubagent("slow"),
   "tools-launch": launchSession({}),
   async "tools-launch-question"(player, tools) {
     await tools.call("find_tools", {
@@ -348,10 +359,16 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_list session_search session_read session_wait session_start",
       "session_send session_stop session_update session_set_model",
       "session_queue session_unqueue session_answer",
+      "subagent_start subagent_read subagent_send subagent_stop",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
-      if (name === "agent_list" || name === "project_list" || name.startsWith("session_"))
+      if (
+        name === "agent_list" ||
+        name === "project_list" ||
+        name.startsWith("session_") ||
+        name.startsWith("subagent_")
+      )
         await tools.call(name, {});
     }
     await tools.call("find_tools", { query: "terminal" });
