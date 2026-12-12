@@ -143,6 +143,10 @@ internal constructor(
     private val mutable = MutableStateFlow(TimelineSnapshot())
     val snapshot = mutable.asStateFlow()
     private var mode = Mode.FOLLOWING
+    private var viewingPage = false
+    private val following
+        get() = mode == Mode.FOLLOWING || (mode == Mode.DETACHED && viewingPage)
+
     private var connection: MachineState.Connected? = null
     private var subscription: Job? = null
     private var page: Job? = null
@@ -153,13 +157,27 @@ internal constructor(
     private var heldBytes = 0
     private var overflow = false
 
+    fun setViewingPage(open: Boolean) {
+        owner.scope.launch {
+            viewingPage = open
+            if (mode != Mode.DETACHED) return@launch
+            if (open) {
+                if (connection != null) subscribe()
+            } else {
+                unsubscribe()
+                cancelSubscription()
+                mutable.value = mutable.value.copy(problem = mutable.value.pageFailure)
+            }
+        }
+    }
+
     internal fun connect(next: MachineState.Connected?) {
         if (connection === next || mode == Mode.CLOSED) return
         cancelWork()
         connection = next
         subscribed = false
         mutable.value = mutable.value.copy(current = false, loadingOlder = false)
-        if (next != null && mode == Mode.FOLLOWING) subscribe()
+        if (next != null && following) subscribe()
     }
 
     private fun clearEvents() {
@@ -244,7 +262,7 @@ internal constructor(
                             if (caughtUp) {
                                 mutable.value =
                                     mutable.value.copy(
-                                        current = true,
+                                        current = mode == Mode.FOLLOWING,
                                         problem = mutable.value.pageFailure,
                                     )
                                 subscription = null
@@ -258,20 +276,18 @@ internal constructor(
     }
 
     private fun applyReply(reply: TimelineSubscription) {
-        if (reply.reset) {
+        val resetHistory = reply.reset && mode != Mode.DETACHED
+        if (resetHistory) {
             page?.cancel()
             page = null
             pageBoundary = reply.items.firstOrNull()?.seq
         }
-        val base = if (reply.reset) TimelineSnapshot(older = reply.older) else mutable.value
+        val base = if (resetHistory) TimelineSnapshot(older = reply.older) else mutable.value
         merge(reply.items, Cursor(reply.epoch, reply.seq), base)
     }
 
     internal fun receive(change: TimelineChange, event: Event) {
-        if (
-            mode != Mode.FOLLOWING || connection == null || connection !== client.online || overflow
-        )
-            return
+        if (!following || connection == null || connection !== client.online || overflow) return
         if (subscription != null) {
             val bytes = event.encodedBytes
             if (held.size >= MAX_EVENTS || heldBytes + bytes > MAX_BYTES) {
@@ -299,6 +315,11 @@ internal constructor(
         previous: TimelineSnapshot = mutable.value,
         olderPage: Boolean? = null,
     ) {
+        val pagesOnly = mode == Mode.DETACHED && olderPage == null
+        if (pagesOnly && incoming.none { it.content is ItemContent.Page }) {
+            mutable.value = previous.copy(cursor = cursor)
+            return
+        }
         val pages = previous.pages.toMutableMap()
         val byId = previous.items.associateByTo(HashMap()) { it.id }
         for (item in incoming) {
@@ -309,6 +330,7 @@ internal constructor(
                     pages.remove(pages.keys.first())
             }
             val old = byId[item.id]
+            if (pagesOnly && (old == null || content !is ItemContent.Page)) continue
             if (old == null || item.rev > old.rev) byId[item.id] = item
         }
         val sorted = byId.values.sortedBy { it.seq }
@@ -316,7 +338,9 @@ internal constructor(
         var start = 0
         var end = sorted.size
         while (end - start > MAX_ITEMS || bytes > MAX_BYTES) {
-            val removed = if (olderPage == null && page == null) sorted[start++] else sorted[--end]
+            val removed =
+                if (mode == Mode.FOLLOWING && olderPage == null && page == null) sorted[start++]
+                else sorted[--end]
             bytes -= removed.encodedBytes
         }
         val items = Collections.unmodifiableList(ArrayList(sorted.subList(start, end)))
@@ -331,13 +355,15 @@ internal constructor(
             }
         val last = previous.items.lastOrNull()?.seq
         val appended =
-            if (olderPage != null || previous.cursor == null) 0
+            if (pagesOnly || olderPage != null || previous.cursor == null) 0
             else incoming.count { last == null || it.seq > last }
         val detach = end < sorted.size
         if (detach && mode == Mode.FOLLOWING) {
             mode = Mode.DETACHED
-            unsubscribe()
-            cancelSubscription()
+            if (!viewingPage) {
+                unsubscribe()
+                cancelSubscription()
+            }
         }
         mutable.value =
             previous.copy(

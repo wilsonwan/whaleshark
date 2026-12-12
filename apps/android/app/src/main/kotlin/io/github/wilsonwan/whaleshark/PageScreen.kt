@@ -79,8 +79,7 @@ private fun PagesMenu(machine: MachineSessions, viewer: PageViewer, connection: 
             val timeline by viewer.store.snapshot.collectAsState()
             LaunchedEffect(timeline.pages, viewer.state) {
                 result = null
-                val reply = machine.actions.pages(connection, viewer.store.session)
-                if (machine.page === viewer && machine.connection === connection) result = reply
+                result = viewer.pages(connection)
             }
             DropdownMenu(expanded = true, onDismissRequest = { open = false }) {
                 when (val list = result) {
@@ -98,7 +97,7 @@ private fun PagesMenu(machine: MachineSessions, viewer: PageViewer, connection: 
                             modifier = Modifier.testTag("page-${page.id}"),
                             onClick = {
                                 open = false
-                                if (machine.page === viewer && machine.connection === connection)
+                                if (viewer.acceptsMenu(connection))
                                     machine.openPage(viewer.store, page.id, page.title)
                             },
                         )

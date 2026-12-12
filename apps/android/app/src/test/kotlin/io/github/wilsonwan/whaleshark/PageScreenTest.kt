@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
@@ -144,6 +145,137 @@ class PageScreenTest : ConversationFixture() {
         settle()
         text("Restored").assertIsDisplayed()
         assertEquals("three", view().body())
+    }
+
+    @Test
+    fun pageFollowsRevisionsWhileOlderHistoryKeepsItsPlace() = runTest {
+        val fake =
+            open(0) {
+                showPage("s", "chart", "Chart", "one")
+                publish("s", *(2..1011).map { row(it) }.toTypedArray())
+            }
+        await(hasText("message 1011"))
+        val store = sessions.timeline.value!!
+        repeat(20) {
+            store.loadOlder()
+            testScheduler.runCurrent()
+        }
+        assertTrue(store.snapshot.value.detached)
+        assertEquals(1, fake.params("timeline.unsubscribe").size)
+        await(hasText("Jump to latest"))
+        timeline.performScrollToKey("item-1")
+        tap("open-page-chart")
+        val first = view()
+        assertEquals("one", first.body())
+        fake.showPage("s", "chart", "Chart", "two")
+        settle()
+        assertEquals(2, fake.params("pages.read").size)
+        assertTrue(shadowOf(first).wasDestroyCalled())
+        val second = view()
+        assertEquals("two", second.body())
+        fake.showPage("s", "chart", "Chart", null)
+        settle()
+        assertTrue(shadowOf(second).wasDestroyCalled())
+        text(PAGE_REMOVED).assertIsDisplayed()
+        val subscriptions = fake.params("timeline.subscribe")
+        assertEquals(2, subscriptions.size)
+        val cursor = subscriptions.last().getValue("cursor").jsonObject
+        assertEquals(1011L, cursor.getValue("seq").jsonPrimitive.long)
+        tap("page-back")
+        assertSame(store, sessions.timeline.value)
+        assertTrue(store.snapshot.value.detached)
+        assertEquals((1L..1000L).toList(), store.snapshot.value.items.map { it.seq })
+        assertEquals(2, fake.params("timeline.unsubscribe").size)
+        await(hasText("Jump to latest"))
+        timeline.performScrollToKey("item-1")
+        await(hasText(PAGE_REMOVED))
+        tag("open-page-chart").assertDoesNotExist()
+    }
+
+    @Test
+    fun restoredMenuEntryOpensBeforeTimelineReconnectFinishes() = runTest {
+        val fake =
+            open(0) {
+                showPage("s", "old", "Former", null)
+                showPage("s", "chart", "Chart", "one")
+            }
+        await(hasTestTag("open-page-chart"))
+        tap("open-page-chart")
+        fake.drop()
+        settle()
+        fake.showPage("s", "old", "Restored", "two")
+        val timelineReply = fake.hold("timeline.subscribe")
+        fake.connect()
+        settle()
+        tap("pages")
+        tag("page-old").assertIsEnabled()
+        val read = fake.hold("pages.read")
+        tap("page-old")
+        text("Restored").assertIsDisplayed()
+        tag("page-loading").assertIsDisplayed()
+        read.complete(Unit)
+        settle()
+        assertEquals("two", view().body())
+        timelineReply.complete(Unit)
+        settle()
+        text("Restored").assertIsDisplayed()
+    }
+
+    @Test
+    fun readForAnotherPageDoesNotReplaceTheRequestedPage() = runTest {
+        val fake = start()
+        fake.showPage("s", "other", "Other", "two")
+        settle()
+        fake.nextPageRead = "other"
+        tap("open-page-chart")
+        text("The server returned a different page.").assertIsDisplayed()
+        tag("page-content").assertDoesNotExist()
+        text("Chart").assertIsDisplayed()
+        tap("page-retry")
+        assertEquals("one", view().body())
+    }
+
+    @Test
+    fun lateListsAreDiscardedAfterReopeningOrReconnecting() = runTest {
+        val fake = start()
+        tap("open-page-chart")
+        for (reconnect in listOf(false, true)) {
+            val viewer = sessions.page!!
+            val connection = sessions.connection!!
+            val gate = fake.hold("pages.list")
+            val result = async { viewer.pages(connection) }
+            testScheduler.runCurrent()
+            if (reconnect) {
+                fake.drop()
+                fake.connect()
+                settle()
+                assertSame(viewer, sessions.page)
+            } else {
+                tap("page-back")
+                await(hasTestTag("open-page-chart"))
+                tap("open-page-chart")
+                assertSame(connection, sessions.connection)
+            }
+            gate.complete(Unit)
+            assertNull(result.await())
+        }
+    }
+
+    @Test
+    fun lateMenuCannotReplaceTheListForANewerRevision() = runTest {
+        val fake = start()
+        tap("open-page-chart")
+        val late = fake.hold("pages.list")
+        tap("pages")
+        text("Loading…").assertIsDisplayed()
+        fake.showPage("s", "other", "New entry", "two")
+        settle()
+        tag("page-other").assertIsEnabled()
+        late.complete(Unit)
+        settle()
+        assertEquals(2, fake.params("pages.list").size)
+        tap("page-other")
+        assertEquals("two", view().body())
     }
 
     @Test

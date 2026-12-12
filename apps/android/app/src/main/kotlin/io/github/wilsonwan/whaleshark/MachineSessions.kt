@@ -54,11 +54,13 @@ internal class MachineSessions(
 
     fun openPage(store: TimelineStore, id: String, title: String) {
         if (opened.value !== store || selected.value != store.session) return
-        closePage()
+        if (page == null) store.setViewingPage(true)
+        page?.release()
         page = PageViewer(this, store, id, title).also { it.observe() }
     }
 
     fun closePage() {
+        page?.store?.setViewingPage(false)
         page?.release()
         page = null
     }

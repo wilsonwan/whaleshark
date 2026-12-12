@@ -41,7 +41,7 @@ internal class PageViewer(
     var dismissed by mutableStateOf(false)
     val epoch = machine.link.directory.cursor?.epoch
     private var source: Connected? = null
-    private var revision = -1L
+    private var revision = store.snapshot.value.pages[id]?.rev ?: -1L
     private var read: Job? = null
     private var frame: PageFrame? = null
 
@@ -51,6 +51,11 @@ internal class PageViewer(
             machine.timeline.value === store &&
             machine.scope.isActive &&
             machine.link.directory.cursor?.epoch == epoch
+
+    fun acceptsMenu(connection: Connected) = machine.page === this && current(connection)
+
+    suspend fun pages(connection: Connected) =
+        machine.actions.pages(connection, store.session).takeIf { acceptsMenu(connection) }
 
     fun release() {
         read?.cancel()

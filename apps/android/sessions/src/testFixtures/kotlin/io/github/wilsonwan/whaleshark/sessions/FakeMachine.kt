@@ -236,6 +236,7 @@ class FakeMachine(
 
     private fun itemBytes(item: JsonObject) = item.toString().encodeToByteArray().size + 1
 
+    var nextPageRead: String? = null
     private val documents = mutableMapOf<Pair<String, String>, String>()
 
     suspend fun showPage(session: String, id: String, title: String, html: String?) {
@@ -362,7 +363,8 @@ class FakeMachine(
         when (call.method) {
             "pages.list" -> return ok(buildJsonObject { put("pages", JsonArray(records(id))) })
             "pages.read" -> {
-                val key = params.string("page")
+                val key = nextPageRead ?: params.string("page")
+                nextPageRead = null
                 val record =
                     records(id).find { it.string("id") == key } ?: return refused("not_found")
                 if (record.getValue("removed").jsonPrimitive.boolean) return refused("page_removed")
