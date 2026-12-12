@@ -1,3 +1,4 @@
+import { timelineItemSchema } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { deferred } from "../test/agents";
 import { createMachinesStore } from "../machines/store";
@@ -126,6 +127,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     setModel: ["model", null],
     compact: [],
     stop: [],
+    stopSubagent: ["local/run"],
     answer: ["request", { kind: "secret", value: "test-only" }],
     requestDetails: ["request"],
     setMode: ["default"],
@@ -473,6 +475,24 @@ test("search waits for loads, limits by code point, returns the ten newest and i
   expect(b.waiting()).toEqual([]);
 });
 
+test("a bound source stops only its own copy of the same session and item", async () => {
+  const { source, a, b } = await live();
+  const item = "local/run";
+  const localSource = source.forMachine("local");
+  const remoteSource = source.forMachine(forgeId);
+  expect(await localSource.stopSubagent(key, item)).toEqual(failed(missingMachine));
+  const remoteStop = remoteSource.stopSubagent(key, item);
+  const method = "sessions.stopSubagent";
+  expect(a.requests).toHaveLength(0);
+  expect(b.requests).toMatchObject([{ method, params: { session: raw, item } }]);
+  const localStop = localSource.stopSubagent("local/" + raw, item);
+  expect(a.requests).toMatchObject([{ method, params: { session: raw, item } }]);
+  a.replyTo(method, result({}));
+  b.replyTo(method, { outcome: "error", code: "session_busy", message: "Busy" });
+  expect(await localStop).toEqual(ok(undefined));
+  expect(await remoteStop).toEqual(failed("Busy", "session_busy"));
+});
+
 test("translate timeline references but keep the server's item ids and unknown items", async () => {
   const { source, b, a } = await live();
   const listener = { item: vi.fn(), reload: vi.fn() };
@@ -487,7 +507,10 @@ test("translate timeline references but keep the server's item ids and unknown i
     time: 1,
     from: { session: "source/1" },
   };
-  const items = [user, { id: "j", kind: "subagent", seq: 2, rev: 2, time: 2 }];
+  const items = [
+    user,
+    timelineItemSchema.parse({ id: "j", kind: "subagent", seq: 2, rev: 2, time: 2 }),
+  ];
   expect(b.requests.find((r) => r.method === "timeline.fetch")?.params).toEqual({
     session: raw,
     before: 4,
