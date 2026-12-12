@@ -304,6 +304,7 @@ export type AdapterEvent =
    * `limit` tokens. Only an adapter whose capabilities have `contextUsage` reports it.
    */
   | { type: "context"; used: number; limit: number }
+  | { type: "message-pending"; key: string; pending: boolean }
   | { type: "message-taken"; key: string }
   /**
    * The agent's whole list of slash commands: each report replaces the one before. Only an adapter

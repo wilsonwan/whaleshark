@@ -1,3 +1,10 @@
+import { redPng } from "./claude-code-conversation-check.ts";
+import { loginShellReader } from "../apps/server/src/agent-environment.ts";
+import { installedOpenCode } from "../apps/server/src/opencode.ts";
+import { startOpenCode } from "../apps/server/src/opencode-process.ts";
+import { OpenCodeModels } from "../apps/server/src/opencode-models.ts";
+import { fields, type OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
+import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { createInterface } from "node:readline/promises";
 import { answerSchema } from "../packages/protocol/src/index.ts";
 import { spawn } from "node:child_process";
@@ -314,7 +321,284 @@ async function runTurn(
   );
 }
 
-export async function runOpenCodeCheck(manual = false): Promise<number> {
+type CheckResult = (name: string, success: boolean) => void;
+
+export function capabilityReport(features: Record<string, boolean>) {
+  const missing = Object.keys(features).filter((key) => !features[key]);
+  return (
+    "Capabilities " + JSON.stringify(features) + "\nOmissions " + (missing.join(", ") || "none")
+  );
+}
+
+async function inspectHistory<T>(folder: string, check: (http: OpenCodeHttp) => Promise<T>) {
+  const env = await loginShellReader();
+  const program = installedOpenCode(env);
+  if (!program) throw new Error("OpenCode is missing.");
+  const controller = new AbortController();
+  const server = await startOpenCode(
+    program,
+    {
+      folder,
+      sessionId: "OpenCode history check",
+      env: {
+        ...env,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          plugins: [],
+          policies: [{ action: "mcp.use", effect: "deny", resource: "*" }],
+        }),
+      },
+      processes: { add: () => {}, remove: () => {} },
+      log: console.log,
+      rawLog: () => {},
+      drop: () => {},
+      report: () => {},
+    },
+    systemSessionClock,
+    () => controller.abort(),
+    controller.signal,
+  );
+  try {
+    return await check(server.http);
+  } finally {
+    server.http.close();
+    await server.process.close();
+  }
+}
+
+async function inspectListing(connection: ProtocolClient, folder: string, result: CheckResult) {
+  return inspectHistory(folder, async (http) => {
+    const latest = async () => {
+      const reply = await http.get("/session?limit=1");
+      if (!fields(reply) || !Array.isArray(reply.data))
+        throw new Error("Could not check OpenCode history.");
+      return reply.data[0]?.id;
+    };
+    const before = await latest();
+    const { models } = await connection.client.call("agents.models", { agent: "opencode" });
+    result(
+      "models listed without a new history entry",
+      models.length > 0 && before === (await latest()),
+    );
+    const catalogue = await new OpenCodeModels(http, systemSessionClock).list();
+    const vision = models.find((model) =>
+      catalogue.some((row) => row.images && row.model.id === model.id),
+    );
+    const second =
+      models.find((model) => model.thinkingLevels.length && model.id === vision?.id) ??
+      models.find((model) => model.thinkingLevels.length);
+    const first = models.find((model) => model.id !== second?.id);
+    if (!first || !second || !vision)
+      throw new Error("This check needs two models, a thinking level and image input.");
+    return { first, second, vision };
+  });
+}
+
+async function snapshot(folder: string) {
+  return inspectHistory(folder, async (http) => {
+    const reply = await http.get("/session?limit=1&directory=" + encodeURIComponent(folder));
+    const id = fields(reply) && Array.isArray(reply.data) ? reply.data[0]?.id : undefined;
+    if (typeof id !== "string" || !/^ses_[a-zA-Z0-9_-]{1,1020}$/.test(id))
+      throw new Error("Could not find the check session.");
+    const history = await http.get("/session/" + id + "/message?type=assistant&order=desc&limit=1");
+    const model =
+      fields(history) && Array.isArray(history.data) ? history.data[0]?.model : undefined;
+    if (!fields(model)) throw new Error("Could not verify the selected model.");
+    const usage = await http.get("/experimental/session/" + id + "/context/usage");
+    const data =
+      fields(usage) && fields(usage.data) && usage.data.sessionID === id ? usage.data : undefined;
+    return { id, model, seq: data?.throughSeq, window: data?.window };
+  });
+}
+
+export function modelMatches(
+  items: TimelineItem[],
+  model: Record<string, unknown>,
+  choice: string,
+  level?: string,
+) {
+  return (
+    model.providerID === choice.slice(0, choice.indexOf("/")) &&
+    model.id === choice.slice(choice.indexOf("/") + 1) &&
+    (level === undefined || model.variant === level) &&
+    items.some((item) => item.kind === "agent" && item.model === model.id)
+  );
+}
+
+export function freshContext(before: unknown, after: unknown, window: unknown, context: unknown) {
+  return (
+    typeof before === "number" &&
+    Number.isSafeInteger(before) &&
+    typeof after === "number" &&
+    Number.isSafeInteger(after) &&
+    after > before &&
+    fields(window) &&
+    fields(context) &&
+    typeof context.limit === "number" &&
+    context.limit > 0 &&
+    typeof context.used === "number" &&
+    context.used >= 0 &&
+    window.limit === context.limit &&
+    window.measured === context.used
+  );
+}
+
+async function conversationCheck(
+  connection: ProtocolClient,
+  project: string,
+  result: CheckResult,
+  resume?: string,
+) {
+  const { client, events } = connection;
+  async function run(
+    session: string,
+    text?: string,
+    attachments?: string[],
+    steer?: string,
+    stop = false,
+  ) {
+    const since = (await client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0;
+    events.length = 0;
+    if (text === undefined) await client.call("sessions.compact", { session });
+    else await client.call("sessions.send", { session, text, attachments });
+    const settled = () =>
+      events.some(
+        (event) =>
+          event.name === "directory.changed" &&
+          event.data.entities.some(
+            (entity) =>
+              entity.kind === "session" &&
+              entity.id === session &&
+              ["done", "error", "stopped"].includes(entity.data.state),
+          ),
+      );
+    if (steer) {
+      await connection.waitForEvent(
+        (event) =>
+          settled() ||
+          (event.name === "timeline.changed" &&
+            event.data.items.some((item) => item.kind === "tool" && item.status === "running")),
+        180000,
+      );
+      if (settled()) throw new Error("The tool ended before the steer.");
+      await client.call("sessions.send", { session, text: steer, delivery: "steer" });
+      if (stop) await client.call("sessions.stop", { session });
+    }
+    await respond(connection, session, settled);
+    await connection.waitForEvent(settled, 180000);
+    const items = (await client.call("timeline.fetch", { session })).items.filter(
+      (i) => i.seq > since,
+    );
+    if (items.some((i) => i.kind === "turn-end" && i.outcome === "failed"))
+      throw new Error("OpenCode failed a conversation check turn.");
+    return items;
+  }
+  const reply = (items: TimelineItem[]) =>
+    items
+      .map((i) => (i.kind === "agent" ? i.text : ""))
+      .join("")
+      .toLowerCase()
+      .trim();
+  const ok = "Reply only with ok.";
+  if (resume) {
+    await client.call("timeline.subscribe", { session: resume });
+    const items = await run(resume, ok);
+    result(
+      "stopped steer absent after restart",
+      reply(items) === "ok" && items.filter((i) => i.kind === "user").length === 1,
+    );
+    return resume;
+  }
+  const agent = (await client.call("agents.list", {})).agents.find((a) => a.id === "opencode");
+  if (!agent?.capabilities || agent.state !== "ready") throw new Error("OpenCode is not ready.");
+  console.log(capabilityReport(agent.capabilities));
+  const { first, second, vision } = await inspectListing(connection, project, result);
+  await writeFile(
+    join(project, "opencode.json"),
+    JSON.stringify({ commands: { whale: { template: "Reply only with the word tide." } } }),
+  );
+  const { project: added } = await client.call("projects.add", { path: project });
+  await client.call("projects.setTrust", { project: added.id, trust: "trusted" });
+  const {
+    session: { id: session },
+  } = await client.call("sessions.start", {
+    agent: "opencode",
+    project: added.id,
+    mode: "full-access",
+    model: first.id,
+  });
+  await client.call("timeline.subscribe", { session });
+  const initial = await run(session, ok);
+  const firstSnapshot = await snapshot(project);
+  result(
+    "initial model",
+    reply(initial) === "ok" && modelMatches(initial, firstSnapshot.model, first.id),
+  );
+  const level = second.thinkingLevels[0].id;
+  await client.call("sessions.setModel", { session, model: second.id, thinkingLevel: level });
+  const switched = await run(session, ok);
+  const secondSnapshot = await snapshot(project);
+  result(
+    "model and level " + second.id + " " + level,
+    secondSnapshot.id === firstSnapshot.id &&
+      modelMatches(switched, secondSnapshot.model, second.id, level),
+  );
+  const { commands } = await client.call("sessions.commands", { session });
+  result(
+    "listed command",
+    commands.some((c) => c.name === "whale") && reply(await run(session, "/whale")) === "tide",
+  );
+  const before = await snapshot(project);
+  const compact = await run(session);
+  const after = await snapshot(project);
+  const directory = await client.call("directory.subscribe", {});
+  result(
+    "compaction and context",
+    compact.some((i) => i.kind === "compaction" && i.status === "done" && i.trigger === "manual") &&
+      before.id === firstSnapshot.id &&
+      after.id === firstSnapshot.id &&
+      directory.entities.some(
+        (e) =>
+          e.kind === "session" &&
+          e.id === session &&
+          freshContext(before.seq, after.seq, after.window, e.data.context),
+      ),
+  );
+  await client.call("sessions.setModel", { session, model: vision.id, thinkingLevel: null });
+  const png = await client.upload({ name: "colour.png", bytes: redPng() });
+  const file = await client.upload({ name: "word.txt", bytes: Buffer.from("urchin\n") });
+  const seen = reply(
+    await run(
+      session,
+      "Give the image colour, the word in the attached file and the second line of @notes.txt.",
+      [png.attachment.id, file.attachment.id],
+    ),
+  );
+  result(
+    "image, file and mention",
+    ["red", "urchin", "two"].every((word) => seen.includes(word)),
+  );
+  const prompt = "Run sleep 8 in the shell and then reply ok.";
+  const joined = await run(session, prompt, undefined, "Reply blue instead.");
+  result(
+    "steer during a tool",
+    joined.filter((i) => i.kind === "user").length === 2 && reply(joined).includes("blue"),
+  );
+  const pending = "Reply orange instead.";
+  const stopped = await run(session, prompt, undefined, pending, true);
+  const { entries } = await client.call("sessions.queue", { session });
+  result(
+    "stop before delivery",
+    stopped.some((i) => i.kind === "turn-end" && i.outcome === "stopped") &&
+      entries.length === 1 &&
+      entries[0].text === pending &&
+      entries[0].kind === "follow-up",
+  );
+  if (entries.length === 1)
+    await client.call("sessions.unqueue", { session, entry: entries[0].id });
+  return session;
+}
+
+export async function runOpenCodeCheck(manual = false, conversation = false): Promise<number> {
   const before = await services("/proc");
   const digest = await configDigest(homedir());
   const root = await temporaryFolder();
@@ -366,6 +650,10 @@ export async function runOpenCodeCheck(manual = false): Promise<number> {
         connection = await connectProtocolClient(socketPathFor(dataDir));
         const { client } = connection;
         await client.call("directory.subscribe", {});
+        if (conversation) {
+          session = await conversationCheck(connection, project, result, session);
+          continue;
+        }
         if (manual) {
           await approvals(connection, project, join(root.path, "plugin-loaded"), result);
           break;

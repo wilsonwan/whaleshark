@@ -7,6 +7,7 @@ export interface MachineSummary {
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
   state: ServerState;
+  activity?: "idle" | "busy" | "unknown";
   host?: string;
   user?: string;
   port?: number;
@@ -89,6 +90,8 @@ function readSummary(value: unknown): MachineSummary | undefined {
   if (kind !== "local" && kind !== "ssh") return undefined;
   const state = { ...(readState(summary.state) ?? unreadableState), machine: id };
   const read: MachineSummary = { id, name, kind, active, state };
+  if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
+    read.activity = summary.activity;
   if (kind === "local") return read;
   if (!isText(summary.host)) return undefined;
   read.host = summary.host;

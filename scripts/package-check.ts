@@ -1,8 +1,24 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { bundleDir } from "./server-bundle.ts";
+import { describeFile } from "./server-release.ts";
+import {
+  parseServerRelease,
+  releaseListFileName,
+  maxReleaseListBytes,
+} from "../apps/server/src/bundle/release.ts";
+import { readBounded } from "../apps/desktop/src/bounded-file.ts";
 import { desktopSmoke } from "../apps/desktop/src/desktop-smoke.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
@@ -51,7 +67,31 @@ function checkLayout(app: string) {
   if (readdirSync(join(app, "locales")).join() !== "en-US.pak")
     throw new Error("Expected only en-US");
   checkEntry(readFileSync(join(app, "whaleshark.desktop"), "utf8"));
-  return checkExtractedServer(join(resources, "server"));
+  const server = checkExtractedServer(join(resources, "server"));
+  checkRelease(
+    resources,
+    server.version,
+    dirname(bundleDir("linux-x64")),
+    !!process.env.WHALESHARK_RELEASE_LIST,
+  );
+  return server;
+}
+
+export function checkRelease(
+  resources: string,
+  version: string,
+  folder: string,
+  required: boolean,
+) {
+  const path = join(resources, releaseListFileName);
+  if (!required && !existsSync(path)) return;
+  const release = parseServerRelease(readBounded(path, maxReleaseListBytes));
+  if (release.version !== version)
+    throw new Error("The release version differs from the bundled server");
+  const file = release.files["linux-x64"];
+  const actual = describeFile({ folder, version, name: file.name });
+  if (file.size !== actual.size || file.sha256 !== actual.sha256)
+    throw new Error("The x64 release differs from the bundled tarball");
 }
 
 export function checkExtractedServer(folder: string) {

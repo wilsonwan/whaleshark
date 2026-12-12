@@ -24,7 +24,10 @@ const failed = "OpenCode's server could not start.";
 
 export async function startOpenCode(
   program: OpenCodeProgram,
-  open: AdapterOpenOptions,
+  open: Pick<
+    AdapterOpenOptions,
+    "env" | "folder" | "sessionId" | "processes" | "log" | "rawLog" | "drop" | "report"
+  >,
   clock: SessionClock,
   onExit: (exit: ProcessExit) => void,
   signal: AbortSignal,

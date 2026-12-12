@@ -109,7 +109,7 @@ export interface ArchivedRow {
   projectName: string;
 }
 
-export type QueueKind = "follow-up" | "steer";
+export type QueueKind = "follow-up" | "steer" | "pending" | "held";
 
 export interface QueuedEntry {
   id: string;
@@ -621,6 +621,14 @@ export class SessionStore {
     return typeof text === "string" ? text : undefined;
   }
 
+  setSteerPending(sessionId: string, id: string, pending: boolean) {
+    this.db
+      .prepare(
+        "UPDATE queue_entries SET kind = ? WHERE session_id = ? AND id = ? AND kind IN ('steer', 'pending')",
+      )
+      .run(pending ? "pending" : "steer", sessionId, id);
+  }
+
   /** Adds an entry at the end of a session's queue, and grows its queue version. */
   appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
     this.#insertEntry.run(sessionId, entry.id, sessionId, entry.kind, entry.text, entry.at);
@@ -634,17 +642,19 @@ export class SessionStore {
   }
 
   /**
-   * Turns every `steer` entry of a session's queue into a `follow-up` at its front, in the order
+   * Returns steers to the front as follow-ups, holding those still awaiting a receipt, in the order
    * they were sent, and grows its queue version. It returns their ids, and changes nothing when
    * there are none.
    */
   steersToFront(sessionId: string): string[] {
     const queue = this.queue(sessionId);
-    const steers = queue.filter((entry) => entry.kind === "steer");
+    const steering = (entry: QueuedEntry) => entry.kind === "steer" || entry.kind === "pending";
+    const steers = queue.filter(steering);
     if (steers.length === 0) return [];
-    const order = [...steers, ...queue.filter((entry) => entry.kind !== "steer")];
+    const order = [...steers, ...queue.filter((entry) => !steering(entry))];
     order.forEach((entry, index) => {
-      const kind = entry.kind === "steer" ? "follow-up" : entry.kind;
+      const kind =
+        entry.kind === "steer" ? "follow-up" : entry.kind === "pending" ? "held" : entry.kind;
       this.#placeEntry.run(index + 1, kind, sessionId, entry.id);
     });
     this.#bumpQueue.run(sessionId);
