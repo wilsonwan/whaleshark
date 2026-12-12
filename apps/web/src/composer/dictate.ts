@@ -70,7 +70,7 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
     void source.cancelDownload(id).then((reply) => {
       const current = draft.read().dictation;
       if (!reply.ok && current?.kind === "downloading" && current.cancel === cancel) {
-        failure = reply.failure.message;
+        failure = dictationMessage(reply.failure.message);
         draft.update({ dictation: { ...current, failure } });
       }
     });

@@ -977,3 +977,17 @@ test("an old notice and timer cannot affect a new recording or outlive disconnec
   expect(announced()).not.toContain("Second");
   expect(announced()).toContain("Lost the connection");
 });
+
+test("an older server records with the local model and sends no cloud settings", async () => {
+  const { dictation, tick } = await setup();
+  const configure = vi.spyOn(dictation, "configure");
+  const consent = vi.spyOn(dictation, "consent");
+  act(() => dictation.update({ cloud: undefined }));
+  await click("Dictate");
+  expect(bar().textContent).toContain("Cohere Transcribe 2 Nano");
+  await tick();
+  expect(field().value).toBe("Hello");
+  await click("Cancel");
+  expect(configure).not.toHaveBeenCalled();
+  expect(consent).not.toHaveBeenCalled();
+});
