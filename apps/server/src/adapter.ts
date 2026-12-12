@@ -309,7 +309,7 @@ export type AdapterEvent =
    */
   | { type: "conversation-gone" }
   /** `details` is checked against the protocol's schema. `key` is unique within the session. */
-  | { type: "request"; key: string; details: ReportedContent }
+  | { type: "request"; key: string; personOnly?: true; details: ReportedContent }
   | { type: "request-withdrawn"; key: string }
   /**
    * The agent refused a mode during the session, with a text for people. The server stops

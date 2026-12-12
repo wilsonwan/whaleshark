@@ -104,6 +104,26 @@ abstract class ConversationFixture {
 
 class ConversationHistoryTest : ConversationFixture() {
     @Test
+    fun noticesAndTheTopBarUseTheCurrentAgentName() = runTest {
+        val machine =
+            open(
+                1,
+                {
+                    example(61).changed {
+                        put("seq", 1)
+                        put("rev", 1)
+                    }
+                },
+            )
+        text("Fake agent").assertIsDisplayed()
+        await(hasContentDescription("Message from Fake agent"))
+        machine.change(FakeMachine.session("s", agent = "other"))
+        settle()
+        text("other").assertIsDisplayed()
+        await(hasContentDescription("Message from other"))
+    }
+
+    @Test
     fun loadingEmptyOfflineResumeAndMissingSession() = runTest {
         lateinit var gate: kotlinx.coroutines.CompletableDeferred<Unit>
         val machine = open(0) { gate = hold("timeline.subscribe") }

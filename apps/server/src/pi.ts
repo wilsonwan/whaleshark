@@ -145,7 +145,6 @@ async function startPi(
     controller.abort();
     conversation.close();
     process.extraPipe?.destroy();
-    process.stdin.end();
     const timer = setTimeout(() => {
       if (process.pid !== undefined) killProcessGroup(process.pid);
     }, killGraceMs);
@@ -158,7 +157,7 @@ async function startPi(
     startTurn: (text, attachments) => conversation.start(text, attachments),
     interrupt: () => conversation.interrupt(),
     steer: (key, text, attachments) => conversation.steer(key, text, attachments),
-    answer() {},
+    answer: (key, answer) => conversation.answer(key, answer),
     compact: () => conversation.compact(),
     setMode: async () => ({ outcome: "switched" }),
     setModel: (model, level) => conversation.setModel(model, level),
