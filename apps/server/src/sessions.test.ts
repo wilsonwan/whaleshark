@@ -962,6 +962,19 @@ describe("the directory's snapshot", () => {
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
     const mcp = largestMcp(uuid, max);
+    const needsUser = {
+      state: "needs-you",
+      request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
+      limitWait: null,
+    };
+    const waitingForReset = {
+      state: "working",
+      request: null,
+      limitWait: { resetsAt: max, action: "continue" },
+    };
+    expect(Buffer.byteLength(JSON.stringify(waitingForReset))).toBeLessThan(
+      Buffer.byteLength(JSON.stringify(needsUser)),
+    );
     const pullRequest = {
       number: max,
       state: "merged",
@@ -990,10 +1003,9 @@ describe("the directory's snapshot", () => {
             project: uuid(index % maxProjects),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
-            state: "needs-you",
+            ...needsUser,
             created: max,
             lastActivity: max,
-            request: { id: "r".repeat(64), kind: "question", at: max, seq: max },
             mode: "m".repeat(maxModeIdLength),
             model: "m".repeat(maxModelIdLength),
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
@@ -1002,7 +1014,6 @@ describe("the directory's snapshot", () => {
             hold: { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
             unread: true,
             pinnedAt: max,
-            limitWait: { resetsAt: max, action: "continue" },
             snoozedUntil: max,
             archivedAt: max,
             pullRequest,

@@ -427,7 +427,7 @@ describe("settings.update with the worktree settings", () => {
     await client.client.call("settings.update", { branchPrefix: "ada/" });
     await client.client.call("settings.update", { defaultProjectTrust: "trusted" });
     expect(await settings(client)).toEqual({
-      defaultPermissionMode: "full-access",
+      ...newSettings,
       defaultProjectTrust: "trusted",
       worktreeFolder: null,
       branchPrefix: "ada/",
