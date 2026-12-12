@@ -539,6 +539,16 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
     expect(await failure(run, "default")).toBe(acpTexts.didNotStart(name));
   });
 
+  test("a crash during an edit that has no diff yet adds the edit before the exit", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("crash edit", []);
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(run.events.slice(-2)).toMatchObject([
+      { type: "item-added", content: { tool: { kind: "other" }, status: "running" } },
+      { type: "exited" },
+    ]);
+  });
+
   test("updates after the turn's end are not shown, and one line counts them", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("late marked", []);

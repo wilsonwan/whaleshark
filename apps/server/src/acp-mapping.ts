@@ -47,6 +47,7 @@ interface OpenText {
 
 interface StoredCall {
   call: AcpToolCall;
+  shown?: Tool;
   textCut: boolean;
   changesOmitted: number;
 }
@@ -79,6 +80,8 @@ const silentTypes = new Set([
   "session_message_chunk",
   "user_message_chunk",
 ]);
+
+const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
 
 const statuses = new Set<string>(["pending", "in_progress", "completed", "failed"]);
 
@@ -133,16 +136,20 @@ export class AcpMapping {
   }
 
   /**
-   * Does nothing when no turn runs. The server finishes the turn's items itself, so none is reported.
+   * Does nothing when no turn runs. Adds the tool calls that still waited for their details. The
+   * server finishes the turn's items itself, so no item's end is reported.
    */
   endTurn(end: ReportedTurnEnd): void {
     if (!this.#running) return;
+    this.#addWaiting();
     this.#running = false;
     this.#forgetTurn();
     this.#sink.report({ type: "turn-ended", ...end });
   }
 
+  /** Adds the tool calls that still waited for their details. Call it before the exit is reported. */
   close(): void {
+    this.#addWaiting();
     this.#logLate();
   }
 
@@ -275,14 +282,40 @@ export class AcpMapping {
     const stored = merge(existing, fields);
     this.#tools.set(id, stored);
     if (existing === undefined) this.#finishText();
-    this.#sink.report({
-      type: existing === undefined ? "item-added" : "item-changed",
-      key: `${this.#turn}/tool/${id}`,
-      content: this.#toolContent(stored),
-    });
-    if (stored.call.status === "completed" || stored.call.status === "failed") {
+    const ended = stored.call.status === "completed" || stored.call.status === "failed";
+    const tool = this.#toolOf(stored);
+    const waiting =
+      stored.shown === undefined &&
+      !ended &&
+      tool.kind === "other" &&
+      detailedKinds.has(stored.call.kind);
+    if (!waiting) this.#showTool(id, stored, tool);
+    if (ended) {
       this.#tools.delete(id);
       this.#remember(ownString(id));
+    }
+  }
+
+  /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
+  #showTool(id: string, stored: StoredCall, mapped: Tool): void {
+    const { shown } = stored;
+    let tool = mapped;
+    if (shown !== undefined && shown.kind !== mapped.kind) {
+      tool = shown.kind === "other" ? otherTool(stored.call, stored.textCut) : shown;
+    }
+    stored.shown = tool;
+    if (shown === undefined) this.#finishText();
+    this.#sink.report({
+      type: shown === undefined ? "item-added" : "item-changed",
+      key: `${this.#turn}/tool/${id}`,
+      content: toolContent(tool, stored.call.status),
+    });
+  }
+
+  #addWaiting(): void {
+    if (!this.#running) return;
+    for (const [id, stored] of this.#tools) {
+      if (stored.shown === undefined) this.#showTool(id, stored, this.#toolOf(stored));
     }
   }
 
@@ -294,21 +327,14 @@ export class AcpMapping {
     this.#finished.add(id);
   }
 
-  #toolContent(stored: StoredCall) {
-    let tool = genericTool(stored);
+  #toolOf(stored: StoredCall): Tool {
+    const tool = genericTool(stored);
     try {
-      tool = this.#hooks.tool?.(stored.call, tool) ?? tool;
+      return this.#hooks.tool?.(stored.call, tool) ?? tool;
     } catch {
       this.#sink.drop("a tool hook that failed");
+      return tool;
     }
-    const status = stored.call.status;
-    const content = {
-      kind: "tool",
-      tool,
-      status: status === "completed" ? "done" : status === "failed" ? "failed" : "running",
-      duration: null,
-    } as const;
-    return fitContent(content).content;
   }
 
   #parseTool(update: Fields, existing: StoredCall | undefined): ToolFields | undefined {
@@ -469,9 +495,19 @@ function merge(existing: StoredCall | undefined, fields: ToolFields): StoredCall
   };
   return {
     call,
+    shown: existing?.shown,
     textCut: content ? content.textCut : (existing?.textCut ?? false),
     changesOmitted: content ? content.omitted : (existing?.changesOmitted ?? 0),
   };
+}
+
+function toolContent(tool: Tool, status: ToolCallStatus) {
+  return fitContent({
+    kind: "tool",
+    tool,
+    status: status === "completed" ? "done" : status === "failed" ? "failed" : "running",
+    duration: null,
+  }).content;
 }
 
 function genericTool({ call, textCut, changesOmitted }: StoredCall): Tool {

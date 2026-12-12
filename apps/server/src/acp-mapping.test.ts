@@ -48,6 +48,7 @@ function start(hooks: Pick<AcpHooks, "name" | "tool">, options: { turn?: boolean
   const logs: string[] = [];
   const violations: string[] = [];
   const added = new Set<string>();
+  const toolKinds = new Map<string, string>();
   const finished = new Set<string>();
   const mapping = new AcpMapping(hooks, {
     report(event) {
@@ -57,6 +58,13 @@ function start(hooks: Pick<AcpHooks, "name" | "tool">, options: { turn?: boolean
           violations.push(`${event.key} does not match its schema`);
         }
         const { content } = event;
+        if (content.kind === "tool") {
+          const { kind } = content.tool as Tool;
+          if ((toolKinds.get(event.key) ?? kind) !== kind) {
+            violations.push(`${event.key} changed its tool kind, which the server drops`);
+          }
+          toolKinds.set(event.key, kind);
+        }
         const done =
           content.kind === "tool"
             ? content.status !== "running"
@@ -340,9 +348,9 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       ],
       [
         "a read without a location, which is an other",
-        { kind: "read", title: "Read a file" },
+        { kind: "read", title: "Read a file", status: "completed" },
         other({ name: "Read a file" }),
-        "running",
+        "done",
       ],
       [
         "a search with a query, a location and output",
@@ -382,9 +390,9 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       ],
       [
         "a fetch without a url, which is an other",
-        { kind: "fetch", title: "Fetch it" },
+        { kind: "fetch", title: "Fetch it", status: "completed" },
         other({ name: "Fetch it" }),
-        "running",
+        "done",
       ],
       ["a think", { kind: "think", title: "Pondering" }, other({ name: "Pondering" }), "running"],
       [
@@ -427,9 +435,9 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       ["a tool call of a kind that is not known", { kind: "future" }, other(), "running"],
       [
         "an edit without a diff",
-        { kind: "edit", title: "Edit a file", content: [output("done")] },
+        { kind: "edit", title: "Edit a file", content: [output("done")], status: "completed" },
         other({ name: "Edit a file", output: "done" }),
-        "running",
+        "done",
       ],
     ];
 
@@ -588,6 +596,129 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         const last = run.events.at(-1);
         const tool = toolOf(last);
         expect(tool?.kind === "edit" && tool.changes[0]?.change).toBe("deleted");
+      });
+    });
+
+    describe("a call whose details come later", () => {
+      const path = "/a.txt";
+      const edit = (status: string) =>
+        toolItem(
+          {
+            kind: "edit",
+            changes: [
+              {
+                path,
+                change: "modified",
+                hunks: [
+                  {
+                    oldStart: 1,
+                    newStart: 1,
+                    lines: [
+                      { kind: "removed", text: "a" },
+                      { kind: "added", text: "b" },
+                    ],
+                  },
+                ],
+              },
+            ],
+            changesOmitted: 0,
+          } as unknown as Tool,
+          status,
+        );
+
+      test.each([
+        ["edit", { content: [diff(path, "a\n", "b\n")] }, edit("done")],
+        [
+          "read",
+          { locations: [{ path }] },
+          toolItem({ kind: "read", path, lines: null } as Tool, "done"),
+        ],
+        [
+          "fetch",
+          { rawInput: { url: "https://example.org/" } },
+          toolItem({ kind: "fetch", url: "https://example.org/", ...noOutput }, "done"),
+        ],
+      ])("the details of %s that come only with its end give one item", (kind, details, item) => {
+        const run = start(hooks);
+        run.feed(toolCall("t1", { kind, status: "in_progress" }));
+        expect(run.events).toEqual([]);
+        run.feed(toolUpdate("t1", { status: "completed", ...details }));
+        expect(run.events).toMatchObject([added("1/tool/t1", item)]);
+      });
+
+      test("an edit whose diff comes while it runs is added then, and changes to its end", () => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t1", { kind: "edit" }),
+          toolUpdate("t1", { content: [diff(path, "a\n", "b\n")] }),
+          toolUpdate("t1", { status: "completed" }),
+        );
+        expect(run.events).toMatchObject([
+          added("1/tool/t1", edit("running")),
+          changed("1/tool/t1", edit("done")),
+        ]);
+      });
+
+      test("an edit that fails without a diff is an other with the agent's text", () => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t1", { kind: "edit" }),
+          toolUpdate("t1", { status: "failed", content: [output("no such file")] }),
+        );
+        expect(run.events).toEqual([
+          added("1/tool/t1", toolItem(other({ output: "no such file" }), "failed")),
+        ]);
+      });
+
+      test("a call still without its details when the turn ends is added before the end", () => {
+        const run = start(hooks);
+        run.feed(toolCall("t1", { kind: "edit" }));
+        run.mapping.endTurn({ outcome: "interrupted" });
+        expect(run.events).toEqual([
+          added("1/tool/t1", toolItem(other())),
+          { type: "turn-ended", outcome: "interrupted" },
+        ]);
+      });
+
+      test("text goes on in a new item after the call starts, and ends when the call is added", () => {
+        const run = start(hooks);
+        run.feed(
+          message("a", "m1"),
+          toolCall("t1", { kind: "edit" }),
+          message("b", "m1"),
+          toolUpdate("t1", { status: "failed" }),
+        );
+        expect(run.events).toEqual([
+          added("1/text/0", agentItem(name, "a", true)),
+          changed("1/text/0", agentItem(name, "a", false)),
+          added("1/text/1", agentItem(name, "b", true)),
+          changed("1/text/1", agentItem(name, "b", false)),
+          added("1/tool/t1", toolItem(other(), "failed")),
+        ]);
+      });
+
+      test("an edit keeps its changes when its last content holds no diff", () => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t1", { kind: "edit", content: [diff(path, "a\n", "b\n")] }),
+          toolUpdate("t1", { status: "completed", content: [output("Made 1 replacement")] }),
+        );
+        expect(run.events).toMatchObject([
+          added("1/tool/t1", edit("running")),
+          changed("1/tool/t1", edit("done")),
+        ]);
+      });
+
+      test("a call of no kind that gets one later stays an other, with its output", () => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t1"),
+          toolUpdate("t1", { kind: "execute", status: "completed", content: [output("out")] }),
+        );
+        expect(run.events).toEqual([
+          added("1/tool/t1", toolItem(other())),
+          changed("1/tool/t1", toolItem(other({ output: "out" }), "done")),
+        ]);
       });
     });
 
@@ -759,13 +890,13 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
     });
 
     describe("the tool hook", () => {
-      const hooked: Tool = other({ name: "hooked", summary: "by the hook" });
+      const hooked = other({ name: "hooked", summary: "by the hook" });
 
       test("a hook that returns another tool is applied, and sees the merged call and the generic tool", () => {
         const seen: [AcpToolCall, Tool][] = [];
         const tool: AcpToolHook = (call, mapped) => {
           seen.push([call, mapped]);
-          return call.status === "completed" ? hooked : undefined;
+          return { ...hooked, output: call.text };
         };
         const run = start({ name, tool });
         run.feed(
@@ -773,11 +904,8 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
           toolUpdate("t1", { content: [output("out")], status: "completed" }),
         );
         expect(run.events).toEqual([
-          added(
-            "1/tool/t1",
-            toolItem({ kind: "command", command: "ls", ...noOutput, exitCode: null }),
-          ),
-          changed("1/tool/t1", toolItem(hooked, "done")),
+          added("1/tool/t1", toolItem(hooked)),
+          changed("1/tool/t1", toolItem({ ...hooked, output: "out" } as Tool, "done")),
         ]);
         expect(seen[1]?.[0]).toMatchObject({
           title: "A tool",

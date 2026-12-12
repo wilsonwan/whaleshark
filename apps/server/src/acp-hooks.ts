@@ -27,7 +27,10 @@ export interface AcpToolCall {
   readonly path: string | null;
 }
 
-/** Returns a tool within the item model, or undefined to keep `mapped`. It holds no state. */
+/**
+ * Returns a tool within the item model, or undefined to keep `mapped`. It holds no state. An item
+ * keeps the tool kind it was added with, so a later call of the hook cannot change it.
+ */
 export type AcpToolHook = (call: AcpToolCall, mapped: Tool) => Tool | undefined;
 
 /** Run without a shell. `signedIn` and `signedOut` are exit codes. */

@@ -196,9 +196,10 @@ export const standInScripts: Record<string, StandInScript> = {
         title: `Edit ${modifiedPath}`,
         kind: "edit",
         locations: [{ path: modifiedPath }],
+      },
+      {
         content: [{ type: "diff", path: modifiedPath, oldText: modifiedOld, newText: modifiedNew }],
       },
-      {},
     );
     await runTool(
       player,
@@ -369,6 +370,15 @@ export const standInScripts: Record<string, StandInScript> = {
       status: "in_progress",
       rawInput: { command: "pnpm build" },
     });
+    if (player.words[0] === "edit") {
+      await player.update({
+        sessionUpdate: "tool_call",
+        toolCallId: player.callId(),
+        title: modifiedPath,
+        kind: "edit",
+        status: "in_progress",
+      });
+    }
     return player.exit(1);
   },
 

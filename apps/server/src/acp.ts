@@ -552,6 +552,7 @@ class AcpSession implements AdapterSession {
   #reportExited(): void {
     if (this.#exitReported) return;
     this.#exitReported = true;
+    this.#mapping.close();
     this.#open.report({
       type: "exited",
       code: this.#exit?.code ?? null,
