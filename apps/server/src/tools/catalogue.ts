@@ -77,10 +77,9 @@ export interface ToolEntry<Input = unknown> {
   /** Every string has a maximum length and every array a maximum count; at most 4 KiB as JSON Schema. */
   input: z.ZodType<Input>;
   invalidInput?: string;
-  invalidInputCode?: ToolErrorCode;
   /** Listed from the start. */
   core: boolean;
-  /** True for a tool that changes something; false for one that only shows, reads or asks the person. */
+  /** True for tools that change something. The adapter's mode decides whether to ask the user. Full access does not ask. */
   askFirst: boolean;
   /** Runs only while the session has a running turn. */
   needsTurn: boolean;

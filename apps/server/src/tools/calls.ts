@@ -39,7 +39,14 @@ export function invalidInputText(issues: readonly { path: readonly PropertyKey[]
   return `The input does not fit the tool's schema at: ${paths.join(", ")}.`;
 }
 
-type Ending = "ok" | "error" | "refused";
+const cancellationCodes = new Map([
+  [agentClosedText, "agent_closed"],
+  [stoppingText, "server_stopping"],
+  [turnStoppedText, "turn_stopped"],
+  [turnEndedText, "turn_ended"],
+]);
+
+type Ending = ["ok"] | ["error" | "refused", string];
 
 export type CallResult = ToolOutcome | { unknownTool: string };
 
@@ -73,28 +80,33 @@ export class ToolCalls {
     const { catalogue, clock, sessions } = this.#options;
     const started = clock.now();
     const entry = catalogue.entries.get(request.name);
-    const end = (result: CallResult, ending: Ending, detail?: string): CallResult => {
+    const end = (result: CallResult, ...[ending, detail]: Ending): CallResult => {
       this.#options.log(
         `Tool call in session ${grant.session}: ${entry?.name ?? "an unknown tool"}, ${ending} in ${clock.now() - started} ms${detail === undefined ? "" : `: ${detail}`}`,
       );
       return result;
     };
-    if (grant.revoked) return end({ error: agentClosedText }, "refused");
+    if (grant.revoked) return end({ error: agentClosedText }, "refused", "agent_closed");
     const wait = grant.bucket.take(started);
-    if (wait > 0) return end({ error: waitText(wait) }, "refused");
-    if (grant.running.size >= maxRunningCalls) return end({ error: tooManyRunningText }, "refused");
+    if (wait > 0) return end({ error: waitText(wait) }, "refused", "rate_limited");
+    if (grant.running.size >= maxRunningCalls)
+      return end({ error: tooManyRunningText }, "refused", "too_many_running");
     if (entry === undefined) {
-      return end({ unknownTool: cutString(request.name, maxUnknownNameLength) }, "refused");
+      return end(
+        { unknownTool: cutString(request.name, maxUnknownNameLength) },
+        "refused",
+        "unknown_tool",
+      );
     }
     const parsed = entry.input.safeParse(request.args ?? {});
     if (!parsed.success)
       return end(
         { error: entry.invalidInput ?? invalidInputText(parsed.error.issues) },
         "refused",
-        entry.invalidInputCode,
+        "invalid_params",
       );
     if (entry.needsTurn && !sessions().turnRunning(grant.session)) {
-      return end({ error: needsTurnText }, "refused");
+      return end({ error: needsTurnText }, "refused", "needs_turn");
     }
     const running: RunningCall = {
       controller: new AbortController(),
@@ -128,21 +140,22 @@ export class ToolCalls {
         return end(
           { error: running.reason ?? cancelledText },
           "error",
-          running.reason === undefined ? "cancelled" : undefined,
+          cancellationCodes.get(running.reason ?? cancelledText) ?? "cancelled",
         );
       }
-      if ("error" in outcome) return end({ error: outcome.error }, "error", outcome.code);
+      if ("error" in outcome)
+        return end({ error: outcome.error }, "error", outcome.code ?? "tool_error");
       const bytes = Buffer.byteLength(outcome.text);
       if (bytes > maxResultBytes) {
         return end(
           { error: tooLargeText },
           "error",
-          `its result was ${bytes} bytes, over ${maxResultBytes}`,
+          `result_too_large: its result was ${bytes} bytes, over ${maxResultBytes}`,
         );
       }
       return end(outcome, "ok");
     } catch {
-      return end({ error: failedText }, "error", "its handler threw");
+      return end({ error: failedText }, "error", "handler_failed");
     } finally {
       grant.running.delete(running);
       request.signal.removeEventListener("abort", dropped);

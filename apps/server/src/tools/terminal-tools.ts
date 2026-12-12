@@ -33,22 +33,26 @@ function failure(code: ToolErrorCode, message: string): ToolOutcome {
 
 function terminalTool<Input>(
   entry: Pick<ToolEntry<Input>, "name" | "title" | "description" | "input" | "askFirst"> & {
-    run: (terminals: Terminals, call: ToolCall<Input>) => Promise<ToolOutcome> | ToolOutcome;
+    run: (
+      terminals: Terminals,
+      call: ToolCall<Input>,
+      started: number,
+    ) => Promise<ToolOutcome> | ToolOutcome;
   },
 ): ToolEntry {
   return defineTool<Input>({
     ...entry,
     area: "terminals",
-    invalidInputCode: errorCode.invalidParams,
     core: false,
     needsTurn: false,
     async run(call) {
+      const started = call.now();
       const { terminals } = call;
       if (terminals === undefined) return failure(errorCode.terminalsUnavailable, unavailable);
       try {
         await terminals.settled();
         call.signal.throwIfAborted();
-        return await entry.run(terminals, call);
+        return await entry.run(terminals, call, started);
       } catch (error) {
         if (error instanceof MethodError) {
           switch (error.code) {
@@ -106,7 +110,7 @@ const create = terminalTool({
     const target = { session };
     for (;;) {
       try {
-        return json(summary(await terminals.create(target, input, "agent")));
+        return json(summary(await terminals.create(target, input, "agent", signal)));
       } catch (error) {
         if (!(error instanceof MethodError && error.code === errorCode.tooManyTerminals))
           throw error;
@@ -197,6 +201,8 @@ const read = terminalTool({
   },
 });
 
+const maxWaitMs = 60_000;
+
 const waitInput = z
   .strictObject({
     terminal: terminalIdSchema,
@@ -204,7 +210,7 @@ const waitInput = z
     after: safeCount().optional(),
     text: textInput(maxWaitTextLength).optional(),
     quietMs: z.int().min(200).max(10_000).optional(),
-    timeoutMs: z.int().min(100).max(60_000).default(30_000),
+    timeoutMs: z.int().min(100).max(maxWaitMs).default(30_000),
     lines: z.int().min(0).max(200).default(30),
   })
   .refine((input) => (input.for === "text") === (input.text !== undefined), { path: ["text"] })
@@ -227,22 +233,35 @@ const wait = terminalTool({
   name: "terminal_wait",
   title: "Wait on a terminal",
   description:
-    "Pass the offset from terminal_send as after to wait for command output. Otherwise start at the current offset. Wait for output, literal case-sensitive text, quiet for quietMs (default 1000) or shell exit. Use quiet when the command has no known end marker. Returns outcome, offset, exit status on exit and the last lines of screen text. Set lines to 0 to omit text.",
+    "Pass the offset from terminal_send as after to wait for command output. Otherwise start at the current offset. Wait for output, literal case-sensitive text, quiet for quietMs (default 1000) or shell exit. Use quiet when the command has no known end marker. Returns outcome, offset, exit status on exit and the last lines of screen text. Set lines to 0 to omit text. Text is empty if the 60-second deadline leaves no time to read the screen.",
   input: waitInput,
   askFirst: false,
-  async run(terminals, { session, input, signal }) {
+  async run(terminals, { session, input, signal, now }, started) {
+    const deadline = started + maxWaitMs;
     const { id, offset } = find(terminals, session, input.terminal);
     const after = input.after ?? offset;
     if (after > offset) {
       return { error: invalidInputText([{ path: ["after"] }]), code: errorCode.invalidParams };
     }
-    const result = await terminals.waitFor(id, condition(input, after), input.timeoutMs, signal);
+    const timeout = Math.min(input.timeoutMs, Math.max(0, deadline - now()));
+    const result = await terminals.waitFor(id, condition(input, after), timeout, signal);
     if (result.kind === "closed") return failure(errorCode.notFound, notFound);
     const outcome = result.kind === "text" ? "matched" : result.kind;
     const exit = outcome === "exited" ? find(terminals, session, id).exit : undefined;
-    const lines =
-      outcome === "lost" || input.lines === 0 ? [] : (await terminals.read(id, input.lines)).lines;
-    return screenResult(lines, { outcome, offset: result.offset, exit });
+    const fields = { outcome, offset: result.offset, exit };
+    if (outcome === "lost" || input.lines === 0) return json({ ...fields, text: "" });
+    try {
+      const screen = await terminals.read(id, input.lines, deadline);
+      return screenResult(screen.lines, fields);
+    } catch (error) {
+      if (error instanceof MethodError && error.code === errorCode.timedOut) {
+        return json({ ...fields, text: "" });
+      }
+      if (find(terminals, session, id).state === "lost") {
+        return json({ outcome: "lost", offset: result.offset, text: "" });
+      }
+      throw error;
+    }
   },
 });
 

@@ -468,7 +468,7 @@ async function closeSessionTerminals(
   session: string,
   log: (line: string) => void,
 ): Promise<void> {
-  await terminals.settled();
+  await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
     await terminals.close(terminal.id).catch((error: unknown) => {
       log(

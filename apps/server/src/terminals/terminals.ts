@@ -118,6 +118,7 @@ export class Terminals {
   #watchers = new Set<EventSender>();
   #waits: OutputWaits;
   #creating: Promise<unknown> = Promise.resolve();
+  #sessionCreates = new Map<string, Promise<unknown>>();
   #behindTimer: unknown;
 
   constructor(options: TerminalsOptions) {
@@ -153,9 +154,27 @@ export class Terminals {
     return () => this.#watchers.delete(send);
   }
 
-  create(target: Target, size: TerminalSize, startedBy: TerminalStartedBy): Promise<Terminal> {
-    const created = this.#creating.then(() => this.#create(target, size, startedBy));
-    this.#creating = created.catch(() => {});
+  async settleSession(session: string): Promise<void> {
+    await this.settled();
+    await this.#sessionCreates.get(session);
+  }
+
+  create(
+    target: Target,
+    size: TerminalSize,
+    startedBy: TerminalStartedBy,
+    signal?: AbortSignal,
+  ): Promise<Terminal> {
+    const created = this.#creating.then(() => this.#create(target, size, startedBy, signal));
+    const done = created.catch(() => {});
+    this.#creating = done;
+    const { session } = target;
+    if (session !== undefined) {
+      this.#sessionCreates.set(session, done);
+      void done.then(() => {
+        if (this.#sessionCreates.get(session) === done) this.#sessionCreates.delete(session);
+      });
+    }
     return created;
   }
 
@@ -193,14 +212,14 @@ export class Terminals {
   }
 
   /** The last `lines` lines of a terminal's scrollback and screen, as text. */
-  async read(id: string, lines: number): Promise<ReadResult> {
+  async read(id: string, lines: number, deadline?: number): Promise<ReadResult> {
     if (!Number.isInteger(lines) || lines < 1 || lines > maxReadLines) {
       throw new MethodError(errorCode.invalidParams, `Read 1 to ${maxReadLines} lines.`);
     }
     const entry = this.#get(id);
     if (entry.number === undefined) throw lost();
     const result = parseReadResult(
-      await this.#connection().request({ op: "read", terminal: id, lines }),
+      await this.#connection().request({ op: "read", terminal: id, lines }, undefined, deadline),
     );
     if (result === undefined) throw unavailable("The terminal host sent an invalid reply.");
     return result;
@@ -326,12 +345,16 @@ export class Terminals {
     target: Target,
     size: TerminalSize,
     startedBy: TerminalStartedBy,
+    signal?: AbortSignal,
   ): Promise<Terminal> {
+    signal?.throwIfAborted();
     await this.settled();
     if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
     const folder = await this.#options.folder(target);
     const env = { ...(await this.#options.environment()) };
+    signal?.throwIfAborted();
     const connection = await this.#ensureHost();
+    signal?.throwIfAborted();
     const entries = [...this.#entries.values()];
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
     if (entries.length >= maxTerminals) {
@@ -367,6 +390,10 @@ export class Terminals {
       },
     );
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
+    if (signal?.aborted) {
+      await this.close(entry.terminal.id);
+      throw signal.reason;
+    }
     this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);
     this.#broadcast(entry);
     return { ...entry.terminal };

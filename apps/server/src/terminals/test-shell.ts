@@ -30,7 +30,7 @@ while :; do
     combining)
       printf 'x'
       i=0
-      while [ "$i" -lt 5000 ]; do printf '\314\201'; i=$((i + 1)); done
+      while [ "$i" -lt 2500 ]; do printf '\360\235\205\247'; i=$((i + 1)); done
       ;;
     flood) while :; do printf '%s\n' "$chunk"; done ;;
     exit) exit "$2" ;;
