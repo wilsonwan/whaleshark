@@ -21,6 +21,7 @@ export interface DictationSettings {
   cloudModels: Partial<Record<CloudProvider, string>>;
   customAddress: string | null;
   cloudFallback: boolean;
+  cleanUp: boolean;
 }
 
 export interface GpuFailure {
@@ -41,6 +42,7 @@ export function defaultSettings(list: ModelList): DictationSettings {
     cloudModels: {},
     customAddress: null,
     cloudFallback: false,
+    cleanUp: false,
   };
 }
 
@@ -91,6 +93,7 @@ export function readSettings(
     cloudModels,
     customAddress,
     cloudFallback: value.cloudFallback === true,
+    cleanUp: value.cleanUp === true,
   };
 }
 

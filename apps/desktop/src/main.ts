@@ -1,6 +1,7 @@
 import { registerPageScheme } from "./page-view";
 import { installPages } from "./pages";
-import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
+import { installNotifications } from "./notifications";
+import { app, BrowserWindow, Notification, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -41,6 +42,7 @@ startInstance(
   () => BrowserWindow.getAllWindows()[0],
   (code) => process.exit(code),
 );
+if (app.isPackaged && process.platform === "linux") app.setDesktopName("whaleshark.desktop");
 const socketPath = socketPathFor(dataDir);
 const shownSocket = displayPath(socketPath, home);
 const log = (line: string) => console.error(line);
@@ -135,6 +137,17 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
+  installNotifications(ipcMain, window, {
+    supported: () => !smoke && Notification.isSupported(),
+    create: (options) => new Notification(options),
+    flash: (on) => {
+      if (!smoke) window.flashFrame(on);
+    },
+    badge: (count) => !smoke && app.setBadgeCount(count),
+    linux: process.platform === "linux",
+    ...(app.isPackaged && { icon }),
+    log,
+  });
   app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installSetupBridge(ipcMain, window, setup);

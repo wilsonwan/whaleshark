@@ -20,8 +20,13 @@ test("only the app's own files count as local requests", () => {
   expect(isLocalRequest("data:font/woff2;base64,AAAA")).toBe(false);
 });
 
-test("only the main frame of the live smoke window can use the smoke channels", () => {
-  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, focus: vi.fn() });
+test("only the main frame of the live smoke window can use the smoke channels", async () => {
+  const executeJavaScript = vi.fn<() => Promise<unknown>>().mockResolvedValue(false);
+  const sender = Object.assign(new EventEmitter(), {
+    mainFrame: {},
+    focus: vi.fn(),
+    executeJavaScript,
+  });
   const own = { sender, senderFrame: sender.mainFrame };
   let destroyed = false;
   const window = { webContents: sender, isDestroyed: () => destroyed } as unknown as BrowserWindow;
@@ -41,15 +46,29 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(send({ ...own, senderFrame: {} })).toBeUndefined();
   destroyed = true;
   expect(send(own)).toBeUndefined();
+  expect(executeJavaScript).not.toHaveBeenCalled();
   expect(pass).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
   expect(nativeTheme.themeSource).toBe("system");
   destroyed = false;
   expect(send(own)).toBe("project");
   expect(nativeTheme.themeSource).toBe("dark");
+  expect(executeJavaScript).toHaveBeenCalledExactlyOnceWith(
+    "window.whaleshark.notifications.supported()",
+  );
+  await Promise.resolve();
   expect(pass).toHaveBeenCalledOnce();
   expect(fail.mock.calls).toEqual([
     ["CSP violation: script-src file"],
     ["Smoke check failed: error"],
+  ]);
+  executeJavaScript.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("missing"));
+  ipc.emit("smoke-passed", own, "test");
+  ipc.emit("smoke-passed", own, "test");
+  await Promise.resolve();
+  expect(pass).toHaveBeenCalledOnce();
+  expect(fail.mock.calls.slice(2)).toEqual([
+    ["No notification support answer"],
+    ["Could not check the notifications interface"],
   ]);
 });
