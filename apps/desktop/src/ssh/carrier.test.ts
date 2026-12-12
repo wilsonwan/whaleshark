@@ -45,6 +45,7 @@ function setup(overrides: Partial<SshCarrierDeps> = {}) {
   });
   const record = {
     connected: 0,
+    drained: 0,
     failures: [] as ConnectFailure[],
     data: [] as Buffer[],
     closed: 0,
@@ -52,6 +53,7 @@ function setup(overrides: Partial<SshCarrierDeps> = {}) {
   };
   const start = () =>
     open({
+      drained: () => record.drained++,
       connected: () => {
         record.connected++;
         record.order.push("connected");
@@ -790,4 +792,15 @@ describe("a failed ssh is the failure of that attempt only", () => {
     expect(record.failures).toEqual([]);
     expect(record.closed).toBe(1);
   });
+});
+
+test("reports the bytes waiting on the pipe and when it drains", async () => {
+  const { run, record } = setup();
+  const { carrier, child } = await run();
+  child.out(okLine);
+  Object.assign(child.stdin, { writableLength: 1_234 });
+  expect(carrier.unsentBytes()).toBe(1_234);
+  child.stdin.emit("drain");
+  expect(record.drained).toBe(1);
+  carrier.close();
 });

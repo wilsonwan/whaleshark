@@ -1,4 +1,12 @@
-import { errorCode, maxSnoozeMs } from "@whaleshark/protocol";
+import {
+  describeIssue,
+  errorCode,
+  filesFindParamsSchema,
+  maxMessageAttachments,
+  maxSnoozeMs,
+  sessionsSendParamsSchema,
+  type Attachment,
+} from "@whaleshark/protocol";
 import {
   pageSize,
   type TimelineItem,
@@ -48,6 +56,7 @@ import {
   type ReplyContext,
 } from "./mock-agent";
 import { folder, maxProjects, mockFolders, projectNameFor, type FolderTree } from "./mock-folders";
+import { mockUploads, sampleCommands, sampleMatches } from "./mock-inputs";
 import type { ContextFigure, Project, Session, SessionState } from "./model";
 import {
   alreadySentText,
@@ -208,7 +217,15 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "auto", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "agent" },
     ],
-    capabilities: { steer: true, models: true, compact: true, contextUsage: true },
+    capabilities: {
+      steer: true,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      commands: true,
+      images: true,
+      files: true,
+    },
   },
   {
     id: "sample-careful",
@@ -347,6 +364,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   /** The script each session plays. */
   const players = new Map<string, Player>();
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
+  const uploads = mockUploads(maxSessions * maxMessageAttachments);
+  for (const queue of queues.values()) {
+    for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
+  }
   const compacting = new Map<string, number | null>();
   let queued = 0;
   /** The number of messages sent so far, which keeps the ids of replies apart. */
@@ -477,7 +498,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     };
     const [oldest, ...rest] = entries;
     if (ended.state === "done" && oldest?.kind === "follow-up") {
-      beginTurn(withQueue(session, rest), oldest.text, {});
+      beginTurn(withQueue(session, rest), oldest.text, {}, oldest.attachments);
     } else {
       publish({ sessions: [untaken.length === 0 ? session : withQueue(session, entries)] });
     }
@@ -502,6 +523,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         id: `${context.prefix}message`,
         kind: "user",
         text: steer.text,
+        ...(steer.attachments && { attachments: steer.attachments }),
         time: Date.now(),
       });
       return steeredReply(steer.text, context);
@@ -518,6 +540,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function write(session: string, draft: ItemDraft): TimelineItem {
+    if (draft.kind === "user" && draft.attachments) uploads.mark(draft.attachments, "sent");
     const stored = timeline(session);
     const rev = ++stored.last;
     const position = stored.index.get(draft.id);
@@ -668,26 +691,71 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const noSuchSession = <T>(session: string) =>
     refusal<T>(`No session has the id ${JSON.stringify(session)}`, errorCode.notFound);
 
-  function beginTurn(entry: Session, text: string, fields: Partial<Session>) {
+  function beginTurn(
+    entry: Session,
+    text: string,
+    fields: Partial<Session>,
+    attachments?: readonly Attachment[],
+  ) {
     const context = replyContext(entry.id);
     write(entry.id, {
       id: `${context.prefix}message`,
       kind: "user",
       text,
+      ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
     publish({ sessions: [{ ...entry, state: "working", ...fields } as Session] });
     play({ session: entry.id, steps: agent.reply(text, context) });
   }
 
-  function send(session: string, text: string, delivery: Delivery): Promise<Outcome<void>> {
+  const listCommands: SessionSource["listCommands"] = async (session) => {
     const entry = findAny(session);
     if (!entry) return noSuchSession(session);
+    if (!capabilitiesOf(entry).commands) return failed(unsupportedText, errorCode.unsupported);
+    const known = entry.state !== "idle";
+    return ok({ known, commands: known ? sampleCommands : [] });
+  };
+
+  const findFiles: SessionSource["findFiles"] = async (target, query) => {
+    const parsed = filesFindParamsSchema.safeParse({ target, query });
+    if (!parsed.success)
+      return failed(describeIssue(parsed.error, "params"), errorCode.invalidParams);
+    if (target.session !== undefined && !findAny(target.session))
+      return noSuchSession(target.session);
+    if (
+      target.project !== undefined &&
+      !state.projects.some((project) => project.id === target.project)
+    ) {
+      return failed(`No project has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
+    }
+    return ok({ paths: sampleMatches(query), complete: true });
+  };
+
+  function send(
+    session: string,
+    text: string,
+    delivery: Delivery,
+    ids: string[] = [],
+  ): Promise<Outcome<void>> {
+    const parsed = sessionsSendParamsSchema.safeParse({
+      session,
+      text,
+      delivery,
+      attachments: ids,
+    });
+    if (!parsed.success)
+      return refusal(describeIssue(parsed.error, "params"), errorCode.invalidParams);
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    const checked = uploads.check(ids, capabilitiesOf(entry));
+    if (!checked.ok) return Promise.resolve(checked);
+    const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
     const now = Date.now();
     const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
     if (entry.state !== "working" && entry.state !== "needs-you") {
-      beginTurn(entry, text, fresh);
+      beginTurn(entry, text, fresh, attachments);
       return done;
     }
     if (delivery === "start") {
@@ -706,7 +774,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       kind: delivery === "steer" ? "steer" : "follow-up",
       text,
       at: now,
+      ...(attachments.length && { attachments }),
     };
+    uploads.mark(attachments, "queued");
     publish({ sessions: [{ ...withQueue(entry, [...held, added]), ...fresh } as Session] });
     return done;
   }
@@ -873,6 +943,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const target = held.find((candidate) => candidate.id === entry);
     if (!target) return refusal(alreadySentText, errorCode.notFound);
     if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
+    uploads.mark(target.attachments ?? [], "pending");
     publish({
       sessions: [
         withQueue(
@@ -965,6 +1036,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     project,
     agent: agentId,
     text,
+    attachments,
     mode: wanted,
     model,
     thinkingLevel,
@@ -1019,8 +1091,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         },
       ],
     });
-    void send(id, text, "start");
-    return Promise.resolve({ outcome: "started", session: id });
+    return send(id, text, "start", attachments).then((sent) =>
+      sent.ok
+        ? { outcome: "started", session: id }
+        : { outcome: "not-sent", session: id, failure: sent.failure },
+    );
   }
 
   function stop(session: string): Promise<Outcome<void>> {
@@ -1179,6 +1254,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     loadArchived,
     searchArchived,
     retain: () => {},
+    listCommands,
+    findFiles,
+    upload: uploads.upload,
     send,
     queue: readQueue,
     unqueue,

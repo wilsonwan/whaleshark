@@ -20,8 +20,12 @@ data class DirectorySnapshot(val cursor: Cursor?, val entities: Map<EntityKey, E
  * cursor. Events that arrive while a subscribe is in flight are held, and judged once the reply is
  * applied. A gap or another epoch subscribes again, in [scope], from the cursor held.
  */
-class DirectoryStore(private val connection: ClientConnection, private val scope: CoroutineScope) {
+class DirectoryStore(private val scope: CoroutineScope) {
+    private class Started(val generation: Long, val connection: ClientConnection)
+
     private val lock = Any()
+    private var connection: ClientConnection? = null
+    private var staleUpTo = 0L
     private val mutableSnapshot = MutableStateFlow(DirectorySnapshot(null, emptyMap()))
     private var inFlight = 0
     private var issued = 0L
@@ -34,33 +38,57 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
     val cursor: Cursor?
         get() = snapshot.value.cursor
 
-    init {
+    constructor(
+        connection: ClientConnection,
+        scope: CoroutineScope,
+    ) : this(scope) {
+        follow(connection)
+    }
+
+    /**
+     * From now on changes are read from [connection] only, and [subscribe] calls it. The entities
+     * and the cursor are kept. Events held for an earlier connection are dropped, and so is the
+     * reply of a subscribe still waiting on it.
+     */
+    fun follow(connection: ClientConnection) {
+        synchronized(lock) {
+            this.connection = connection
+            staleUpTo = issued
+            inFlight = 0
+            held.clear()
+            heldOverflowed = false
+        }
         connection.addEventListener { event ->
-            if (event is KnownEvent.DirectoryChanged) receive(event.change)
+            if (event is KnownEvent.DirectoryChanged) receive(connection, event.change)
         }
     }
 
-    /** Calls `directory.subscribe` and applies its reply. Throws the call's [CallException]. */
+    /**
+     * Calls `directory.subscribe` and applies its reply. Throws the call's [CallException], and an
+     * [IllegalStateException] when no connection is followed.
+     */
     suspend fun subscribe(cursor: Cursor? = this.cursor) {
-        val generation = synchronized(lock) { start() }
-        run(generation, cursor)
+        val started = synchronized(lock) { start() }
+        run(started, cursor)
     }
 
-    private fun start(): Long {
+    private fun start(): Started {
+        val connection = checkNotNull(connection) { "No connection is followed" }
         inFlight++
-        return ++issued
+        return Started(++issued, connection)
     }
 
-    private suspend fun run(generation: Long, cursor: Cursor?) {
+    private suspend fun run(started: Started, cursor: Cursor?) {
         var result: DirectorySubscribeResult? = null
         try {
-            result = connection.subscribeDirectory(cursor)
+            result = started.connection.subscribeDirectory(cursor)
         } finally {
-            synchronized(lock) { complete(generation, result) }?.invoke()
+            synchronized(lock) { complete(started.generation, result) }?.invoke()
         }
     }
 
     private fun complete(generation: Long, result: DirectorySubscribeResult?): OutsideLock? {
+        if (generation <= staleUpTo) return null
         inFlight--
         if (result != null && generation > applied) {
             applied = generation
@@ -71,10 +99,11 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
         return if (inFlight == 0) judgeHeld() else null
     }
 
-    private fun receive(change: DirectoryChange) {
+    private fun receive(source: ClientConnection, change: DirectoryChange) {
         val effect =
             synchronized(lock) {
                 when {
+                    source !== connection -> null
                     inFlight > 0 -> {
                         hold(change)
                         null
@@ -121,11 +150,11 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
     }
 
     private fun resubscribe(cursor: Cursor?): OutsideLock {
-        val generation = start()
+        val started = start()
         return {
             scope.launch {
                 try {
-                    run(generation, cursor)
+                    run(started, cursor)
                 } catch (_: CallException) {}
             }
         }
@@ -135,8 +164,9 @@ class DirectoryStore(private val connection: ClientConnection, private val scope
         val next = if (reset) HashMap() else HashMap(snapshot.value.entities)
         for (entity in entities) next[entity.key] = entity
         if (next.size > MAX_ENTITIES) {
+            val owner = checkNotNull(connection)
             return {
-                connection.protocolError("the directory holds more than $MAX_ENTITIES entities")
+                owner.protocolError("the directory holds more than $MAX_ENTITIES entities")
             }
         }
         mutableSnapshot.value = DirectorySnapshot(cursor, Collections.unmodifiableMap(next))

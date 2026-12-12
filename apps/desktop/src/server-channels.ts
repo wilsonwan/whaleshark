@@ -4,6 +4,8 @@ export const serverChannels = {
   getState: "server:get-state",
   /** Invoke: the page sends a request, with a method name, a params object and its options. */
   request: "server:request",
+  upload: "server:upload",
+  dropUpload: "server:drop-upload",
   /** Message: the page asks for an attempt now. */
   retry: "server:retry",
   /** Message: the preload acknowledges a count of events it has passed to the page. */

@@ -1,3 +1,9 @@
+import type {
+  Attachment,
+  FilesFindResult,
+  GitTarget,
+  SessionsCommandsResult,
+} from "@whaleshark/protocol";
 import {
   createContext,
   createElement,
@@ -120,6 +126,9 @@ export interface AgentCapabilities {
   models: boolean;
   compact: boolean;
   contextUsage: boolean;
+  commands: boolean;
+  images: boolean;
+  files: boolean;
 }
 
 export const noCapabilities: AgentCapabilities = {
@@ -127,6 +136,9 @@ export const noCapabilities: AgentCapabilities = {
   models: false,
   compact: false,
   contextUsage: false,
+  commands: false,
+  images: false,
+  files: false,
 };
 
 export interface Agent {
@@ -156,6 +168,7 @@ export interface QueueEntry {
   id: string;
   kind: "steer" | "follow-up" | "unknown";
   text: string;
+  attachments?: readonly Attachment[];
   /** When the user sent it, in milliseconds since the epoch. */
   at: number;
 }
@@ -179,6 +192,7 @@ export interface StartRequest {
   agent: string;
   /** The first message, already trimmed. */
   text: string;
+  attachments?: string[];
   /** Null to let the source choose, as for an agent that offers no modes. */
   mode: PermissionMode | null;
   /** Null for the agent's default. */
@@ -245,7 +259,15 @@ export interface SessionSource {
   */
   retain: (ids: readonly string[]) => void;
 
-  send: (session: string, text: string, delivery: Delivery) => Promise<Outcome<void>>;
+  listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
+  findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
+  upload: (name: string, bytes: Uint8Array, signal: AbortSignal) => Promise<Outcome<Attachment>>;
+  send: (
+    session: string,
+    text: string,
+    delivery: Delivery,
+    attachments?: string[],
+  ) => Promise<Outcome<void>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
   unqueue: (session: string, entry: string) => Promise<Outcome<void>>;

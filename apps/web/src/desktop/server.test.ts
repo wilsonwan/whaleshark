@@ -1,3 +1,4 @@
+import { maxFileBytes } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "./desktop";
 import { maxErrorTextLength, readServer, unreadableState, type ServerEventMessage } from "./server";
@@ -11,6 +12,8 @@ function rawServer() {
   const raw = {
     getState: vi.fn(async (): Promise<unknown> => ({ state: "connecting", socket })),
     request: vi.fn(async (_method: unknown, _params: unknown): Promise<unknown> => undefined),
+    upload: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+    dropUpload: vi.fn(),
     retry: vi.fn(),
     onStateChange: vi.fn((listener: (value: unknown) => void) => {
       stateListener = listener;
@@ -42,7 +45,15 @@ describe("reading the server part", () => {
   test("is left out when it is missing or malformed", () => {
     expect(readDesktop({}).server).toBeUndefined();
     expect(readDesktop({ server: "server" }).server).toBeUndefined();
-    for (const name of ["getState", "request", "retry", "onStateChange", "onEvent"]) {
+    for (const name of [
+      "getState",
+      "request",
+      "upload",
+      "dropUpload",
+      "retry",
+      "onStateChange",
+      "onEvent",
+    ]) {
       const { raw } = rawServer();
       expect(readDesktop({ server: { ...raw, [name]: 42 } }).server).toBeUndefined();
     }
@@ -417,5 +428,68 @@ describe("the chosen machine", () => {
       outcome: "failure",
       reason: "invalid",
     });
+  });
+});
+
+describe("uploading through the preload", () => {
+  const params = { name: "n", size: 1 };
+  const attachment = { ...params, id: "a1", kind: "file", mediaType: null };
+  const answer = { outcome: "result", machine: forge, connection: 2, result: { attachment } };
+  const lost = { outcome: "failure", reason: "connection_lost" };
+  const bytes = new Uint8Array([1]);
+  const invalid = { outcome: "failure", reason: "invalid" };
+
+  test("forwards only the bytes in the view and validates the result", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState(connecting(forge));
+    const signal = new AbortController().signal;
+    raw.upload.mockResolvedValueOnce(answer);
+    expect(await server.upload(params, Buffer.from([3, 1, 4]).subarray(1, 2), signal)).toEqual({
+      outcome: "result",
+      connection: 2,
+      result: { attachment },
+    });
+    expect(raw.upload).toHaveBeenCalledWith(params, bytes.buffer, 1, forge);
+    raw.upload.mockResolvedValueOnce({ ...answer, result: {} });
+    expect(await server.upload(params, bytes, signal)).toEqual(invalid);
+    raw.upload.mockRejectedValueOnce(new Error("bridge"));
+    expect(await server.upload(params, bytes, signal)).toEqual(invalid);
+    raw.upload.mockResolvedValueOnce({ ...answer, machine: anvil });
+    expect(await server.upload(params, bytes, signal)).toEqual(lost);
+  });
+
+  test("ties a cancellation to one call and drops replies after switching away and back", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState(connecting(forge));
+    const cancelled = new AbortController();
+    const switched = new AbortController();
+    raw.upload.mockResolvedValue(answer);
+    const first = server.upload(params, bytes, cancelled.signal);
+    const second = server.upload(params, bytes, switched.signal);
+    cancelled.abort();
+    expect(raw.dropUpload.mock.calls).toEqual([[1, forge]]);
+    expect(await first).toEqual(lost);
+    expect(await second).toMatchObject({ outcome: "result" });
+    switched.abort();
+    expect(raw.dropUpload).toHaveBeenCalledOnce();
+    const late = server.upload(params, bytes, new AbortController().signal);
+    pushState(connecting(anvil));
+    pushState(connecting(forge));
+    expect(await late).toEqual(lost);
+  });
+
+  test("refuses a missing machine, pre-cancelled call, oversized file or changed size before the bridge", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    const signal = new AbortController().signal;
+    expect(await server.upload(params, bytes, signal)).toMatchObject({ outcome: "failure" });
+    pushState(connecting(forge));
+    expect(await server.upload(params, bytes, AbortSignal.abort())).toEqual(lost);
+    const size = maxFileBytes + 1;
+    expect(await server.upload({ ...params, size }, new Uint8Array(size), signal)).toEqual(invalid);
+    expect(await server.upload({ ...params, size: 0 }, bytes, signal)).toEqual(invalid);
+    expect(raw.upload).not.toHaveBeenCalled();
   });
 });

@@ -13,6 +13,10 @@ robolectric-androidAll = "17-robolectric-16653203-i7"
 ktfmt = "0.64"
 kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
+sshlib = "0.6.11"
+tink = "1.24.0"
+sshd = "2.20.1"
+bouncycastle = "1.87"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -26,6 +30,10 @@ ktfmt = { module = "com.facebook:ktfmt", version.ref = "ktfmt" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
+sshlib = { module = "org.connectbot.sshlib:sshlib", version.ref = "sshlib" }
+tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
+sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd" }
+bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "android-gradle-plugin" }

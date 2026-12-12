@@ -650,12 +650,15 @@ describe("the sample set", () => {
   const sample = sampleSet(T0);
   const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
 
-  test("the ready agent has all four capabilities, and every other sample agent has none", () => {
+  test("the ready agent has all seven capabilities, and every other sample agent has none", () => {
     expect(ready.capabilities).toEqual({
       steer: true,
       models: true,
       compact: true,
       contextUsage: true,
+      commands: true,
+      images: true,
+      files: true,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
       expect(agent.capabilities).toEqual(noCapabilities);
