@@ -1,5 +1,6 @@
 import { connect } from "node:net";
 import { isAbsolute } from "node:path";
+import { questionExpired, questionTimeoutMs } from "./ssh/askpass-protocol.ts";
 
 function fail(): never {
   process.exit(1);
@@ -28,7 +29,12 @@ function ask() {
   if (Buffer.byteLength(line) > 8192) fail();
 
   const socket = connect(path);
-  const timer = setTimeout(fail, 600_000);
+  const timer = setTimeout(() => {
+    socket.removeAllListeners("data");
+    socket.end(questionExpired, fail);
+    socket.unref();
+    process.exitCode = 1;
+  }, questionTimeoutMs);
   socket.on("error", fail);
   socket.on("end", fail);
   socket.once("connect", () => socket.write(line));

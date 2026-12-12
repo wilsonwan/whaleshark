@@ -1,6 +1,16 @@
+import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { connect, type Socket } from "node:net";
-import { statSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  renameSync,
+  unlinkSync,
+  statSync,
+  symlinkSync,
+  readFileSync,
+  existsSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ConnectFailure } from "../server-state";
@@ -826,11 +836,11 @@ test("a sign-in address is a complete word on a bounded line", () => {
     url.padEnd(513, "x"),
     "x".repeat(1025 - url.length - 1) + " " + url,
   ])
-    expect(reader.push(Buffer.from(invalid + "\n"))).toBeUndefined();
-  expect(reader.push(Buffer.from("Go to https://login."))).toBeUndefined();
-  expect(reader.push(Buffer.from("tailscale.com/a/example\r\n"))).toBe(url);
+    expect([...reader.push(Buffer.from(invalid + "\n"))]).toEqual([]);
+  expect([...reader.push(Buffer.from("Go to https://login."))]).toEqual([]);
+  expect([...reader.push(Buffer.from("tailscale.com/a/example\r\n"))]).toEqual([url]);
   const largest = url.padEnd(512, "x");
-  expect(reader.push(Buffer.from(" ".repeat(512) + largest + "\n"))).toBe(largest);
+  expect([...reader.push(Buffer.from(" ".repeat(512) + largest + "\n"))]).toEqual([largest]);
 });
 
 test("a background sign-in banner stops the ssh immediately", async () => {
@@ -925,15 +935,116 @@ describe("the private askpass listener", () => {
       `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '${process.execPath}' '${helper}' "$@"\n`,
     );
     expect(await (await send("wrong\n")).closed).toBe("");
-    for (const unsafe of ["/a'b", "/a\nb", "/a\rb", "relative"]) {
-      expect(await other.listen(join(folder, "new"), unsafe, helper)).toBe(false);
-      expect(await other.listen(join(folder, "new"), process.execPath, unsafe)).toBe(false);
+    for (const name of ["a'b", "a\nb", "a\rb", "a b"]) {
+      const executable = join(folder, name);
+      const script = executable + ".ts";
+      symlinkSync(process.execPath, executable);
+      symlinkSync(helper, script);
+      expect(await other.listen(join(folder, "new"), executable, helper)).toBe(name === "a b");
+      other.close();
+      expect(await other.listen(join(folder, "new"), process.execPath, script)).toBe(
+        name === "a b",
+      );
+      other.close();
     }
+    expect(await other.listen(join(folder, "new"), "relative", helper)).toBe(false);
     expect(await other.listen(folder.padEnd(78, "x"), process.execPath, helper)).toBe(false);
     expect(await other.listen(join(folder, "new"), process.execPath, join(folder, "missing"))).toBe(
       false,
     );
     other.close();
+  });
+
+  test("only an abandoned socket can be replaced", async () => {
+    prompts.close();
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        'require("node:net").createServer().listen(process.argv[1], () => process.exit(0))',
+        path,
+      ],
+      { env: { HOME: folder } },
+    );
+    expect((await once(child, "exit"))[0]).toBe(0);
+    expect(statSync(path).isSocket()).toBe(true);
+    chmodSync(folder, 0o300);
+    try {
+      expect(await prompts.listen(folder, process.execPath, helper)).toBe(false);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    const pending = prompts.listen(folder, process.execPath, helper);
+    const backup = join(folder, "original");
+    renameSync(path, backup);
+    writeFileSync(path, "replacement");
+    expect(await pending).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("replacement");
+    unlinkSync(path);
+    renameSync(backup, path);
+    const results = await Promise.all(
+      [prompts, new AskpassServer()].map(async (listener) => {
+        const listening = await listener.listen(folder, process.execPath, helper);
+        return { listener, listening };
+      }),
+    );
+    try {
+      expect(results.filter((r) => r.listening)).toHaveLength(1);
+      expect(await (await send("wrong\n")).closed).toBe("");
+    } finally {
+      for (const { listener } of results) listener.close();
+    }
+    writeFileSync(path, "keep");
+    expect(await prompts.listen(folder, process.execPath, helper)).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("keep");
+  });
+
+  test("neither page can act while a replaced page's attempt is cancelling", () => {
+    const cancel = vi.fn();
+    const attempt = prompts.begin(entry, vi.fn(), cancel)!;
+    attempt.banner(url);
+    const id = visible!.id;
+    const next = { ...page };
+    prompts.attach(next);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("Cancelled");
+    prompts.respond(page, "open", entry.id, id);
+    prompts.respond(next, "open", entry.id, id);
+    expect(page.open).not.toHaveBeenCalled();
+    attempt.end();
+  });
+
+  test.each(["person", "background"] as const)(
+    "a %s attempt still has a deadline when pipes stay open after exit",
+    async (kind) => {
+      const t = setup({ prompts });
+      const { child } = await t.run(kind);
+      await vi.advanceTimersByTimeAsync(12_000);
+      if (kind === "person") {
+        const token = t.spawned[0].options.env!.WHALESHARK_ASKPASS_TOKEN;
+        await send(JSON.stringify({ token, prompt: "Password:" }) + "\n");
+        await received();
+        await vi.advanceTimersByTimeAsync(5000);
+      }
+      child.exitCode = 255;
+      child.emit("exit", 255);
+      expect(visible).toBeNull();
+      await vi.advanceTimersByTimeAsync(17_999);
+      expect(t.record.failures).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(t.record.failures[0]?.outcome).toEqual({
+        state: "unavailable",
+        message: "Build box did not answer within 30 seconds",
+      });
+      child.emit("close", 255);
+      expect(t.record.failures).toHaveLength(1);
+    },
+  );
+
+  test("a question is shown as plain text with its line breaks", async () => {
+    const t = await start();
+    await send(t.line("<b>Code</b>\t\n\x1b[31m?"));
+    expect((await received()).text).toBe("<b>Code</b>?\n?[31m?");
+    t.carrier.close();
   });
 
   test("refuses missing, malformed, unknown and expired requests with no reply", async () => {
@@ -1061,6 +1172,65 @@ describe("the private askpass listener", () => {
     expect(visible).toBeNull();
   });
 
+  test.each(["password", "information"])(
+    "the helper reaches its ten minutes just before the listener for %s",
+    async (kind) => {
+      const t = await start();
+      const clock = `import {mock} from "node:test";
+      mock.timers.enable({apis:["setTimeout"]});
+      process.on("message",ms=>{mock.timers.tick(ms); process.send("advanced")});`;
+      const child = spawn(
+        process.execPath,
+        [
+          "--import",
+          "data:text/javascript," + encodeURIComponent(clock),
+          helper,
+          kind === "password" ? "Password:" : "Touch the key",
+        ],
+        {
+          env: {
+            HOME: folder,
+            WHALESHARK_ASKPASS_TOKEN: t.token,
+            WHALESHARK_ASKPASS_SOCKET: path,
+            SSH_ASKPASS_PROMPT: kind === "information" ? "none" : undefined,
+          },
+          stdio: ["ignore", "pipe", "pipe", "ipc"],
+        },
+      );
+      const exited = once(child, "close");
+      try {
+        expect((await received()).kind).toBe(kind);
+        child.send(599_999);
+        await once(child, "message");
+        await vi.advanceTimersByTimeAsync(599_999);
+        expect(visible?.kind).toBe(kind);
+        child.send(1);
+        expect((await exited)[0]).toBe(1);
+        await (
+          await send("bad\n")
+        ).closed;
+        expect(visible).toBeNull();
+        expect(t.record.failures[0]?.outcome).toEqual({
+          state: "needs-person",
+          reason: "auth",
+          message: "The question timed out",
+        });
+      } finally {
+        child.kill();
+        t.carrier.close();
+      }
+    },
+  );
+
+  test("unexpected helper data after a question is not an expiry", async () => {
+    const t = await start();
+    const { socket } = await send(t.line("Password:"));
+    await received();
+    socket.write("!");
+    await once(t.child, "exit");
+    expect(t.record.failures[0].outcome).toMatchObject({ message: "Cancelled" });
+  });
+
   test("losing an unanswered helper cancels its attempt", async () => {
     const t = await start();
     const { socket } = await send(t.line("Question?"));
@@ -1091,7 +1261,7 @@ describe("the private askpass listener", () => {
     },
   );
 
-  test.each(["short", "ambiguous", "missing ending"])(
+  test.each(["short", "ambiguous", "missing ending", "tab in place of punctuation"])(
     "refuses a %s host key question even with a confirmation hint",
     async (bad) => {
       const t = await start();
@@ -1101,12 +1271,56 @@ describe("the private askpass listener", () => {
         (bad === "ambiguous" ? fingerprint + "\n" : "") +
         (bad === "missing ending"
           ? ""
-          : "Are you sure you want to continue connecting (yes/no/[fingerprint])? ");
-      expect(await (await send(t.line(text, "confirm"))).closed).toBe("");
+          : "Are you sure you want to continue connecting (yes/no/[fingerprint])" +
+            (bad.startsWith("tab") ? "\t" : "? "));
+      const request = await send(t.line(text, "confirm"));
+      await (
+        await send("bad\n")
+      ).closed;
       expect(visible).toBeNull();
+      expect(await request.closed).toBe("");
       expect(t.record.failures[0].outcome).toMatchObject({ state: "needs-person" });
     },
   );
+
+  test("a code question replaces the browser dialog and revokes its Open action", async () => {
+    const t = await start();
+    t.child.err(url + "\n");
+    const banner = await received();
+    const code = await send(t.line("One-time code?"));
+    await (
+      await send("bad\n")
+    ).closed;
+    const next = await received();
+    prompts.respond(page, "open", entry.id, banner.id);
+    expect(page.open).not.toHaveBeenCalled();
+    expect(next.kind).toBe("question");
+    prompts.respond(page, "answer", entry.id, next.id, "123");
+    expect(await code.closed).toBe('{"answer":"123"}\n');
+    expect(visible).toBeNull();
+    t.child.out(okLine);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(t.record.connected).toBe(1);
+    expect(t.record.failures).toEqual([]);
+    t.carrier.close();
+  });
+
+  test("a different browser address replaces the first without extending its deadline", async () => {
+    const t = await start();
+    t.child.err(url + "\n");
+    const first = await received();
+    await vi.advanceTimersByTimeAsync(299_999);
+    const later = url + "2";
+    t.child.err(url + "\n" + later + "\n");
+    const second = await received();
+    expect(second.text).toBe(later);
+    prompts.respond(page, "open", entry.id, first.id);
+    prompts.respond(page, "open", entry.id, second.id);
+    expect(page.open).toHaveBeenCalledExactlyOnceWith(later);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(visible).toBeNull();
+    expect(t.record.failures[0].outcome).toMatchObject({ message: "Sign-in timed out" });
+  });
 
   test.each(["timeout", "status", "cancel"])("browser sign-in ends on %s", async (how) => {
     const t = await start();

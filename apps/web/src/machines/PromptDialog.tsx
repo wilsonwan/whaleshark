@@ -57,7 +57,7 @@ function Question({
   const submit = () => {
     const value = input.current?.value;
     clear();
-    if (value === undefined) return;
+    if (invalid || value === undefined) return;
     const encoder = new TextEncoder();
     if (
       /[\0\r\n]|\p{Cs}/u.test(value) ||
@@ -122,6 +122,14 @@ function Question({
           autoComplete="off"
           spellCheck={false}
           aria-label={`Answer for ${name}`}
+          onInput={() => setInvalid(false)}
+          onPaste={(event) => {
+            if (/[\0\r\n]/.test(event.clipboardData.getData("text/plain"))) {
+              event.preventDefault();
+              clear();
+              setInvalid(true);
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();

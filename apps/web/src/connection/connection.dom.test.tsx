@@ -269,11 +269,20 @@ describe("a machine reached over SSH", () => {
     return { ...rendered, fake, machines };
   }
 
+  const fingerprint = "SHA256:" + "A".repeat(43);
+  const changed = [
+    "The host key of forge.example has changed. Someone may be intercepting the connection, or the machine was reinstalled. Whaleshark will not connect to it.",
+    fingerprint,
+    "If you know why it changed, check the host and port and remove the old key from your known_hosts file in a terminal, then try again.",
+  ].join("\n");
   const needsPerson = (reason: "auth" | "host-key-unknown" | "host-key-changed") =>
     sshState(forge, {
       state: "needs-person",
       reason,
-      message: "ada@forge: Permission denied (publickey).\nTry another key.",
+      message:
+        reason === "host-key-changed"
+          ? changed
+          : "ada@forge: Permission denied (publickey).\nTry another key.",
     });
 
   test.each<[string, ServerState, string, string]>([
@@ -326,7 +335,7 @@ describe("a machine reached over SSH", () => {
       "needs-person host-key-changed",
       needsPerson("host-key-changed"),
       "The host key of Forge has changed.",
-      /The host key of Forge has changed/,
+      /remove the old key from your known_hosts file/,
     ],
   ])(
     "the notice for %s names the machine, quotes the message and tells what to do",
@@ -334,9 +343,13 @@ describe("a machine reached over SSH", () => {
       const { machines, user } = await renderOnMachine(state);
       const area = within(listArea());
       expect(area.getByText(title)).toBeTruthy();
-      expect(area.getByText(/Permission denied \(publickey\)\./).textContent).toBe(
-        "ada@forge: Permission denied (publickey).\nTry another key.",
-      );
+      if (state.state === "needs-person" && state.reason === "host-key-changed") {
+        expect(area.getByText(/SHA256:/).textContent).toBe(changed);
+        expect(area.queryByRole("button", { name: /trust|accept|replace|remove/i })).toBeNull();
+      } else
+        expect(area.getByText(/Permission denied \(publickey\)\./).textContent).toBe(
+          "ada@forge: Permission denied (publickey).\nTry another key.",
+        );
       expect(area.getByText(advice)).toBeTruthy();
       expect(area.queryByText("No sessions yet")).toBeNull();
       await user.click(area.getByRole("button", { name: "Connect" }));

@@ -82,7 +82,7 @@ export class BannerReader {
   #line = Buffer.alloc(1024);
   #length = 0;
 
-  push(chunk: Buffer): string | undefined {
+  *push(chunk: Buffer): Generator<string> {
     for (const byte of chunk) {
       if (byte !== 10) {
         if (this.#length < this.#line.length) this.#line[this.#length] = byte;
@@ -100,7 +100,7 @@ export class BannerReader {
           !/[\\\p{Cc}\s\uFFFD]/u.test(word) &&
           URL.canParse(word)
         )
-          return word;
+          yield word;
       }
     }
   }
@@ -153,7 +153,7 @@ class SshRun implements Carrier {
   #signIn?: SignIn;
   #remaining = statusDeadlineMs;
   #startedAt = 0;
-  #browser = false;
+  #browser?: string;
   #stderr: Buffer = Buffer.alloc(0);
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #killTimer: ReturnType<typeof setTimeout> | undefined;
@@ -228,16 +228,16 @@ class SshRun implements Carrier {
     child.stdout?.on("data", (chunk: Buffer) => this.#onOutput(chunk));
     child.stderr?.on("data", (chunk: Buffer) => {
       if (this.#phase !== "status" || this.#closed) return;
-      if (!this.#browser) {
-        const address = this.#banner.push(chunk);
-        if (address) {
-          if (!this.#signIn)
-            return this.#needsPerson("Tailscale asks you to sign in. Press Connect.");
-          this.#browser = true;
+      for (const address of this.#banner.push(chunk)) {
+        if (address === this.#browser) continue;
+        if (!this.#signIn)
+          return this.#needsPerson("Tailscale asks you to sign in. Press Connect.");
+        if (!this.#browser) {
           clearTimeout(this.#deadline);
           this.#deadline = setTimeout(() => this.#needsPerson("Sign-in timed out"), 300_000);
-          this.#signIn.banner(address);
         }
+        this.#browser = address;
+        this.#signIn.banner(address);
       }
       this.#stderr = Buffer.concat([this.#stderr, chunk]);
       if (this.#stderr.length > maxStderrBytes) {
@@ -256,7 +256,7 @@ class SshRun implements Carrier {
       });
     });
     child.once("exit", () => {
-      this.#endSignIn();
+      this.#revokeSignIn();
       running.delete(child);
       removeSocket(control.path);
       clearTimeout(this.#killTimer);
@@ -288,9 +288,13 @@ class SshRun implements Carrier {
     } else if (!paused && this.#deadline === undefined) this.#resume();
   }
 
-  #endSignIn(): void {
+  #revokeSignIn(): void {
     this.#signIn?.end();
     this.#signIn = undefined;
+  }
+
+  #endSignIn(): void {
+    this.#revokeSignIn();
     clearTimeout(this.#deadline);
   }
 

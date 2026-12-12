@@ -560,6 +560,7 @@ describe("connect, disconnect and Try again", () => {
     await settle();
     expect(t.gate.refresh).toHaveBeenCalledOnce();
     expect(t.count(id(1))).toBe(2);
+    expect(t.attempts).toEqual(["background", "background"]);
   });
 
   test("a machine removed while the check runs gets no attempt", async () => {

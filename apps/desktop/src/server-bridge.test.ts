@@ -300,6 +300,9 @@ test.each(["did-navigate", "render-process-gone", "closed"])(
         { sender: webContents, senderFrame: webContents.mainFrame },
         ...args,
       );
+      expect(open).toHaveBeenCalledOnce();
+      attempt.banner(address + "2");
+      expect(webContents.send).toHaveBeenCalledOnce();
       (event === "closed" ? window : webContents).emit(event);
       expect(cancel).toHaveBeenCalledExactlyOnceWith("Cancelled");
       ipc.emit(promptChannels.open, own, ...args);

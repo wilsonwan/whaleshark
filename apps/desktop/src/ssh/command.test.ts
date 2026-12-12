@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { endsWithApp, forcedOptions, remoteCommand, sshArguments, sshEnvironment } from "./command";
 import { entry, helper, temporaryFolder } from "./test-support";
 
@@ -235,9 +235,19 @@ describe("the standalone askpass helper", () => {
   };
   test("requires the private environment, a safe socket path and a single bounded question", async () => {
     const { path, remove } = await temporaryFolder();
+    const socket = join(path, "sock");
+    const long = socket.padEnd(91, "s");
+    const accepted = vi.fn();
+    const listeners = [socket, long].map((address) =>
+      createServer((peer) => {
+        accepted();
+        peer.on("error", () => {});
+        peer.once("data", () => peer.end('{"answer":""}\n'));
+      }).listen(address),
+    );
     try {
+      await Promise.all(listeners.map((listener) => once(listener, "listening")));
       const token = randomBytes(32).toString("hex");
-      const socket = join(path, "sock");
       const env = {
         HOME: path,
         WHALESHARK_ASKPASS_TOKEN: token,
@@ -247,11 +257,13 @@ describe("the standalone askpass helper", () => {
         { HOME: path },
         { ...env, WHALESHARK_ASKPASS_TOKEN: "A".repeat(64) },
         { ...env, WHALESHARK_ASKPASS_SOCKET: "relative" },
-        { ...env, WHALESHARK_ASKPASS_SOCKET: socket.padEnd(91, "s") },
+        { ...env, WHALESHARK_ASKPASS_SOCKET: long },
         { ...env, SSH_ASKPASS_PROMPT: "maybe" },
       ])
         expect(await run(invalid)).toEqual({ code: 1, stdout: "", stderr: "" });
+      expect(accepted).not.toHaveBeenCalled();
     } finally {
+      for (const listener of listeners) listener.close();
       await remove();
     }
   });
@@ -262,7 +274,7 @@ describe("the standalone askpass helper", () => {
     const token = randomBytes(32).toString("hex");
     const env = { HOME: path, WHALESHARK_ASKPASS_TOKEN: token, WHALESHARK_ASKPASS_SOCKET: socket };
     const requests: string[] = [];
-    let reply = "";
+    let reply: string | Buffer = "";
     const listener = createServer((peer) => {
       let line = "";
       peer.on("error", () => {});
@@ -298,6 +310,7 @@ describe("the standalone askpass helper", () => {
       for (const bad of [
         "",
         "bad\n",
+        Buffer.concat([Buffer.from('{"answer":"'), Buffer.from([0xff]), Buffer.from('"}\n')]),
         '{"cancel":true}\n',
         '{"answer":"x","cancel":true}\n',
         '{"answer":1}\n',

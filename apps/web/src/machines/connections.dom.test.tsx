@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
@@ -390,18 +390,35 @@ describe("SSH questions", () => {
     },
   );
 
+  test.each(["\r\n", "\r", "\n", "\0"])(
+    "refuses a paste containing %j before the input changes it",
+    async (separator) => {
+      const app = await setup();
+      app.show({ ...base, kind: "password" });
+      const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
+      await app.user.click(input);
+      await app.user.paste("one" + separator + "two");
+      await app.user.click(screen.getByRole("button", { name: "Continue" }));
+      expect(app.answer.mock.calls.length).toBe(0);
+      expect(input.value).toBe("");
+      expect(screen.getByRole("alert")).toBeTruthy();
+      await app.user.type(input, "retry{Enter}");
+      expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "retry");
+    },
+  );
+
   test("Continue refuses oversized answers without clipping", async () => {
     const app = await setup();
     app.show({ ...base, kind: "question" });
     const input = (await screen.findByLabelText("Answer for Forge")) as HTMLInputElement;
     for (const value of ["é".repeat(511) + "x", "\0", "\u0001".repeat(681)]) {
-      input.value = value;
+      fireEvent.input(input, { target: { value } });
       await app.user.click(screen.getByRole("button", { name: "Continue" }));
       expect(input.value).toBe("");
       expect(app.answer).not.toHaveBeenCalled();
       expect(screen.getByRole("alert")).toBeTruthy();
     }
-    input.value = "é".repeat(511);
+    fireEvent.input(input, { target: { value: "é".repeat(511) } });
     await app.user.click(screen.getByRole("button", { name: "Continue" }));
     expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "é".repeat(511));
   });

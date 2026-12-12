@@ -1,7 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { accessSync, constants, statSync, chmodSync, renameSync, writeFileSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  unlinkSync,
+  statSync,
+  chmodSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
+import { questionExpired, questionTimeoutMs } from "./askpass-protocol";
 import type { Askpass } from "./command";
 import { maxEntries, type MachineEntry } from "./entry";
 import { ensurePrivateFolder, maxControlPathBytes } from "./private-folder";
@@ -87,10 +97,32 @@ function parseLine(bytes: Buffer) {
       Object.keys(data).length !== (kind === undefined ? 2 : 3)
     )
       return;
-    return { token, text: plainText(prompt), kind };
+    return { token, text: prompt, kind };
   } catch {
     return;
   }
+}
+
+async function prepareSocket(folder: string, path: string, uid: number): Promise<boolean> {
+  const original = lstatSync(path, { throwIfNoEntry: false });
+  if (!original) return true;
+  if (!original.isSocket() || original.uid !== uid) return false;
+  const abandoned = await new Promise<boolean>((resolve) => {
+    const probe = connect(path);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(false);
+    });
+    probe.once("error", (error: NodeJS.ErrnoException) => resolve(error.code === "ECONNREFUSED"));
+  });
+  if (!abandoned) return false;
+  const directory = lstatSync(folder);
+  if (!directory.isDirectory() || directory.uid !== uid || (directory.mode & 0o777) !== 0o700)
+    return false;
+  const current = lstatSync(path);
+  if (current.dev !== original.dev || current.ino !== original.ino) return false;
+  unlinkSync(path);
+  return true;
 }
 
 export class AskpassServer {
@@ -102,19 +134,20 @@ export class AskpassServer {
   #page?: PromptPage;
 
   async listen(folder: string, executable: string, helper: string): Promise<boolean> {
+    const uid = process.getuid?.() ?? 0;
     const socket = join(folder, "askpass.sock");
     const program = join(folder, "askpass");
     if (
       !isAbsolute(socket) ||
       Buffer.byteLength(socket) > maxControlPathBytes ||
       [executable, helper].some((path) => !isAbsolute(path) || /['\r\n]/.test(path)) ||
-      !ensurePrivateFolder(folder, process.getuid?.() ?? 0).ok
+      !ensurePrivateFolder(folder, uid).ok
     )
       return false;
     try {
       accessSync(executable, constants.X_OK);
       accessSync(helper, constants.R_OK);
-      if (!statSync(helper).isFile()) return false;
+      if (!statSync(helper).isFile() || !(await prepareSocket(folder, socket, uid))) return false;
       await new Promise<void>((resolve, reject) => {
         this.#server.once("error", reject);
         this.#server.listen(socket, () => {
@@ -191,8 +224,8 @@ export class AskpassServer {
     };
     socket.once("close", done);
     let bytes: Buffer = Buffer.alloc(0);
-    socket.on("data", (chunk: Buffer) => {
-      if (!this.#reading.has(socket) || bytes.length + chunk.length > 8192) return socket.destroy();
+    const read = (chunk: Buffer) => {
+      if (bytes.length + chunk.length > 8192) return socket.destroy();
       bytes = Buffer.concat([bytes, chunk]);
       const newline = bytes.indexOf(10);
       if (newline < 0) {
@@ -200,6 +233,7 @@ export class AskpassServer {
         return;
       }
       done();
+      socket.off("data", read);
       if (newline !== bytes.length - 1) return socket.destroy();
       const data = parseLine(bytes);
       bytes = Buffer.alloc(0);
@@ -211,13 +245,16 @@ export class AskpassServer {
         socket.destroy();
         return attempt.cancel("The host key question was incomplete or ambiguous.");
       }
-      this.#enqueue(attempt, shape, data.text, socket);
-    });
+      this.#enqueue(attempt, shape, plainText(data.text), socket);
+    };
+    socket.on("data", read);
   }
 
   #enqueue(attempt: Attempt, shape: Question, text: string, socket?: Socket): void {
     for (const previous of this.#queue.filter(
-      (item) => item.attempt === attempt && item.prompt.kind === "information",
+      (item) =>
+        item.attempt === attempt &&
+        (item.prompt.kind === "information" || item.prompt.kind === "tailscale"),
     )) {
       this.#remove(previous);
     }
@@ -231,12 +268,17 @@ export class AskpassServer {
       machine: attempt.entry.id,
       text,
     };
+    const expire = () => attempt.cancel("The question timed out");
     const item: Pending = {
       prompt,
       attempt,
       socket,
-      timer: setTimeout(() => attempt.cancel("The question timed out"), 600_000),
+      timer: setTimeout(expire, questionTimeoutMs),
     };
+    socket?.once("data", (chunk: Buffer) => {
+      if (chunk.equals(questionExpired) && this.#queue.includes(item)) expire();
+      else socket.destroy();
+    });
     socket?.once("close", () => {
       if (!this.#queue.includes(item)) return;
       if (shape.kind === "information") this.#remove(item);
