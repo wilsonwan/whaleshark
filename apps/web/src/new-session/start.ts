@@ -91,6 +91,9 @@ export async function startNewSession(
     id,
     (session) => {
       stopWaiting = () => {};
+      if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null)) {
+        draftFor(id, machine).update({ copied: outcome.copied });
+      }
       if (failure !== null) {
         const destination = draftFor(id, machine);
         if (destination.occupied) {

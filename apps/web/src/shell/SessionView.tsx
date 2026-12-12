@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer } from "../composer/Composer";
 import { composerColumn } from "../composer/MessageField";
 import { AgentLine } from "../agent-line/AgentLine";
@@ -76,6 +77,7 @@ export function SessionView({ session }: { session: Session }) {
         ) : null}
         <div data-column className={`${composerColumn} pb-4`}>
           <Fragment key={session.id}>
+            <CopyNotice session={session.id} />
             <Composer session={session} onSent={() => timeline.current?.followEnd()} />
             <AgentLine session={session} />
           </Fragment>

@@ -18,6 +18,8 @@ import { useAgentList, useListAgentsWhenShown, type AgentList } from "./agents";
 import { canRun, startingAgent, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
 import { useModelList } from "./models";
+import type { StartRequest } from "../sessions/data";
+import { useWorktreeChoice } from "./WorktreeChoice";
 import { startNewSession } from "./start";
 
 function Shortcut({ commandId }: { commandId: string }) {
@@ -127,7 +129,32 @@ export function NewSessionView() {
   const message = messageText(draft);
   const { draft: inputs, machine, chips } = useDraft(newSessionKey);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
+  const tree = useWorktreeChoice(project, starting);
+  const [retry, setRetry] = useState<{
+    request: StartRequest;
+    inputs: string;
+    connection: typeof tree.connection;
+    choice: typeof tree.choice;
+  } | null>(null);
+  const signature = JSON.stringify([
+    draft,
+    project,
+    agent,
+    mode,
+    model,
+    level,
+    tree.worktree,
+    chips.map((chip) => chip.file),
+  ]);
+  if (
+    retry &&
+    (retry.inputs !== signature ||
+      retry.connection !== tree.connection ||
+      retry.choice !== tree.choice)
+  )
+    setRetry(null);
   const canStart =
+    tree.ready &&
     !reason &&
     (message !== "" || chips.length > 0) &&
     project !== null &&
@@ -135,10 +162,12 @@ export function NewSessionView() {
     !starting;
   const unavailable = list.status === "listed" ? agents[0]?.message : undefined;
 
-  const send = () => {
+  const send = (again?: StartRequest) => {
     if (!canStart) return;
     inputs.update({ failure: null });
-    void startNewSession(source, {
+    setRetry(null);
+    const request = again ?? {
+      ...(tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
       text: message,
@@ -146,8 +175,27 @@ export function NewSessionView() {
       mode,
       model,
       thinkingLevel: level,
-    }).then((outcome) => {
-      if (outcome?.outcome === "not-started") reload();
+    };
+    void startNewSession(source, request).then((outcome) => {
+      if (outcome?.outcome !== "not-started" || tree.connection !== source.getConnection()) return;
+      const { code } = outcome.failure;
+      const { worktree } = request;
+      if (
+        code === "fetch_failed" &&
+        worktree?.base.kind === "remote" &&
+        worktree.base.fetch !== false
+      ) {
+        setRetry({
+          request: {
+            ...request,
+            worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
+          },
+          inputs: signature,
+          connection: tree.connection,
+          choice: tree.choice,
+        });
+      } else if (code === "branch_exists" || code === "invalid_branch") tree.field.current?.focus();
+      else reload();
     });
   };
 
@@ -156,7 +204,7 @@ export function NewSessionView() {
       <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4">
         <StartContent />
       </div>
-      <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
+      <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div data-column className={`${composerColumn} flex flex-col gap-2 pb-4`}>
           <MessageField
             key={machine}
@@ -173,10 +221,15 @@ export function NewSessionView() {
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
             readOnly={starting}
-            action={<SendButton onClick={send} disabled={!canStart} reason={reason} />}
+            action={<SendButton onClick={() => send()} disabled={!canStart} reason={reason} />}
           />
           <div role="status" className="px-3 text-small text-muted empty:hidden">
-            {starting ? "Starting the session" : null}
+            {starting ? (tree.worktree ? "Creating the worktree…" : "Starting the session") : null}
+            {retry && (
+              <Button disabled={!canStart} onClick={() => send(retry.request)}>
+                Start without fetching
+              </Button>
+            )}
           </div>
           {unavailable && agent === null ? (
             <p className="px-3 text-small text-muted">{unavailable}</p>
@@ -193,10 +246,12 @@ export function NewSessionView() {
                   aria-label="Project"
                   icon={<Folder aria-hidden />}
                   items={projects.map((entry) => ({ value: entry.id, label: entry.name }))}
+                  disabled={starting}
                   value={project}
                   onValueChange={(id) => remember({ project: id })}
                 />
               </div>
+              {tree.controls}
               <AgentPicker
                 list={list}
                 chosen={agent}

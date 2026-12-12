@@ -1,0 +1,234 @@
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { draftFor, uploaded } from "../composer/drafts";
+import type { Bases, StartOutcome } from "../sessions/data";
+import { createMockSource } from "../sessions/mock";
+import { sampleBases } from "../sessions/mock-worktrees";
+import { failed, ok, type Outcome } from "../sessions/project-actions";
+import { renderApp } from "../test/app";
+import { project, session } from "../test/sessions";
+import { newSessionKey } from "./memory";
+
+function setup(bases = sampleBases()) {
+  const source = createMockSource({
+    projects: [project("p1"), project("p2")],
+    sessions: [],
+    bases: { p1: bases },
+  });
+  return source;
+}
+const message = () => screen.getByRole("textbox", { name: "Message" });
+const send = () => screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+const checkbox = (name = "Worktree") => screen.getByRole("checkbox", { name });
+const picker = (name = "Base") => screen.getByRole("combobox", { name });
+const branch = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Branch" });
+function enabled() {
+  const bases = sampleBases();
+  bases.defaults.worktreeByDefault = true;
+  return bases;
+}
+test("the project default, tab order, saved remote fetch choice and grouped bases", async () => {
+  const bases = enabled();
+  bases.default = { kind: "remote", remote: "elsewhere", branch: "old", fetch: false };
+  bases.truncated = true;
+  bases.omitted = 2;
+  const source = setup(bases);
+  const { user } = renderApp({ source });
+  await screen.findByPlaceholderText("Named from your message");
+  expect(checkbox().getAttribute("aria-checked")).toBe("true");
+  expect(picker().textContent).toContain("elsewhere/old");
+  expect(checkbox("Fetch first").getAttribute("aria-checked")).toBe("false");
+  picker("Project").focus();
+  for (const element of [checkbox(), picker(), checkbox("Fetch first"), branch()]) {
+    await user.tab();
+    expect(document.activeElement).toBe(element);
+  }
+  await user.click(picker());
+  for (const name of ["Current", "Local branches", "Remote branches"])
+    expect(await screen.findByRole("group", { name })).toBeTruthy();
+  expect(screen.getByText(/More branches not shown.*2 names/)).toBeTruthy();
+  expect(await screen.findByRole("option", { name: "Current · main" })).toBeTruthy();
+  await user.click(await screen.findByRole("option", { name: "main" }));
+  expect(screen.queryByRole("checkbox", { name: "Fetch first" })).toBeNull();
+  const start = vi.spyOn(source, "startSession").mockResolvedValue({
+    outcome: "not-started",
+    failure: { code: "not_found", message: "No subfolder" },
+  });
+  await user.type(message(), "hello{Enter}");
+  expect(start.mock.calls[0]?.[0].worktree).toEqual({ base: { kind: "local", branch: "main" } });
+  expect(await screen.findByText("No subfolder")).toBeTruthy();
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+  await user.click(picker("Project"));
+  await user.click(await screen.findByRole("option", { name: "p2" }));
+  await waitFor(() => expect(checkbox().getAttribute("aria-checked")).toBe("false"));
+});
+test("loading blocks Send and late bases cannot change a different project", async () => {
+  const source = setup();
+  let answer!: (value: Outcome<Bases>) => void;
+  vi.spyOn(source, "listBases").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const { user } = renderApp({ source });
+  await user.type(message(), "hello{Enter}");
+  expect(send().disabled).toBe(true);
+  expect(screen.getByText(/Loading worktree/)).toBeTruthy();
+  await user.click(picker("Project"));
+  await user.click(await screen.findByRole("option", { name: "p2" }));
+  await waitFor(() => expect(send().disabled).toBe(false));
+  await act(async () => answer(ok(enabled())));
+  expect(checkbox().getAttribute("aria-checked")).toBe("false");
+});
+test.each([
+  ["git_unavailable", "Git 2.34.0 is required"],
+  ["not_a_repository", "This project's folder is not in a Git repository"],
+  ["unknown_method", "Update the server to use worktrees."],
+])("a %s failure explains the disabled choice and can be retried", async (code, reason) => {
+  const source = setup();
+  vi.spyOn(source, "listBases").mockResolvedValueOnce(failed("Git 2.34.0 is required", code));
+  const { user } = renderApp({ source });
+  expect((await screen.findByText(reason)).tabIndex).toBe(0);
+  expect(checkbox().hasAttribute("data-disabled")).toBe(true);
+  await user.type(message(), "plain");
+  expect(send().disabled).toBe(false);
+  await user.click(screen.getByText("Try again"));
+  await user.click(checkbox());
+  expect(branch()).toBeTruthy();
+});
+test("unborn Current blocks a worktree until a usable base is chosen", async () => {
+  const bases = enabled();
+  bases.current.commit = null;
+  bases.default = { kind: "current" };
+  bases.remote = [];
+  const { user } = renderApp({ source: setup(bases) });
+  await user.type(message(), "test");
+  expect(screen.getByText("Current has no commit yet.")).toBeTruthy();
+  expect(send().disabled).toBe(true);
+  await user.click(picker());
+  expect(screen.queryByText("Remote branches")).toBeNull();
+  expect(
+    (await screen.findByRole("option", { name: /Current/ })).getAttribute("aria-disabled"),
+  ).toBe("true");
+  await user.click(await screen.findByRole("option", { name: "release" }));
+  expect(send().disabled).toBe(false);
+});
+test("detached Current, Unicode branch length and branch errors", async () => {
+  const bases = enabled();
+  bases.current = { branch: null, commit: "abcdef0" };
+  bases.default = { kind: "current" };
+  const source = setup(bases);
+  const { user } = renderApp({ source });
+  await user.type(message(), "hello");
+  expect(picker().textContent).toContain("Detached at abcdef0");
+  fireEvent.change(branch(), { target: { value: "😀".repeat(201) } });
+  expect(send().disabled).toBe(true);
+  expect(branch().value).toBe("😀".repeat(201));
+  fireEvent.change(branch(), { target: { value: "😀".repeat(200) } });
+  expect(send().disabled).toBe(false);
+  const start = vi.spyOn(source, "startSession");
+  for (const code of ["invalid_branch", "branch_exists"]) {
+    start.mockResolvedValueOnce({ outcome: "not-started", failure: { code, message: code } });
+    await user.click(send());
+    expect(await screen.findByText(code)).toBeTruthy();
+    expect(document.activeElement).toBe(branch());
+  }
+});
+test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
+  const source = setup(enabled());
+  const start = vi.spyOn(source, "startSession").mockResolvedValue({
+    outcome: "not-started",
+    failure: { message: "Sign in first", code: "fetch_failed" },
+  });
+  const { user } = renderApp({ source });
+  await user.type(message(), "hello");
+  await user.type(branch(), " topic ");
+  act(() =>
+    draftFor(newSessionKey, "local").update({
+      chips: uploaded([{ id: "upload", name: "note", size: 1, kind: "file", mediaType: null }]),
+    }),
+  );
+  await user.click(send());
+  expect(start).toHaveBeenCalledTimes(1);
+  const original = start.mock.calls[0]![0];
+  const base = { kind: "remote", remote: "origin", branch: "main", fetch: true };
+  expect(original.worktree).toEqual({ base, branch: "topic" });
+  expect(original.attachments).toEqual(["upload"]);
+  expect(screen.getByText("Sign in first")).toBeTruthy();
+  await user.click(await screen.findByText("Start without fetching"));
+  expect(start.mock.calls[1]?.[0]).toEqual({
+    ...original,
+    worktree: { base: { ...base, fetch: false }, branch: "topic" },
+  });
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+  await user.click(send());
+  await screen.findByText("Start without fetching");
+  await user.type(branch(), "2");
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+});
+test.each([
+  ["files", "1,000 files"],
+  ["bytes", "100 MiB"],
+  ["time", "30 seconds"],
+  ["future", "future"],
+  [null, null],
+])("copy limit %s with no skipped paths", async (limit, label) => {
+  const source = setup(enabled());
+  let finish!: (result: StartOutcome) => void;
+  vi.spyOn(source, "startSession").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { user } = renderApp({ source });
+  await user.type(message(), "test");
+  await user.click(checkbox("Fetch first"));
+  await user.click(send());
+  expect(screen.getByText("Creating the worktree…")).toBeTruthy();
+  await act(async () => {
+    source.put({ sessions: [session("new")] });
+    finish({
+      outcome: "started",
+      session: "new",
+      copied: { files: 2, bytes: 1, limit, skipped: [], skippedCount: 0 },
+    });
+  });
+  await screen.findByPlaceholderText("Send a message");
+  if (label) {
+    expect(
+      screen
+        .getByText("Copy limit reached (" + label + ").")
+        .closest("[aria-live]")
+        ?.getAttribute("aria-live"),
+    ).toBe("polite");
+    await user.click(screen.getByText("Dismiss"));
+  }
+  expect(screen.queryByText(/files copied/)).toBeNull();
+});
+test("a first send failure shows the copy notice with only five paths and the total remaining", async () => {
+  const source = setup(enabled());
+  vi.spyOn(source, "startSession").mockImplementation(async () => {
+    source.put({ sessions: [session("new")] });
+    return {
+      outcome: "not-sent",
+      session: "new",
+      failure: { code: "fetch_failed", message: "Send failed" },
+      copied: {
+        files: 3,
+        bytes: 1,
+        limit: null,
+        skippedCount: 25,
+        skipped: Array.from({ length: 20 }, (_, i) => ({ path: "file" + i, reason: "unfamiliar" })),
+      },
+    };
+  });
+  const { user } = renderApp({ source });
+  await user.type(message(), "test{Enter}");
+  expect(await screen.findByText("Send failed")).toBeTruthy();
+  expect(screen.getByText(/3 files copied/)).toBeTruthy();
+  expect(screen.getAllByText(/unfamiliar/)).toHaveLength(5);
+  expect(screen.getByText("20 more skipped")).toBeTruthy();
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+});
