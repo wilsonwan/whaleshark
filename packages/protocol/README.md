@@ -80,6 +80,8 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `terminal_busy`          | A `terminals.input` when the terminal already holds 1 MiB of input it has not taken, or a wait on a terminal when the server holds 16.                                                                                                                                                                                                                                                                                                                         |
 | `terminal_exited`        | A `terminals.input` or `terminals.resize` for a terminal that is not running, or a `terminals.attach` for a lost one.                                                                                                                                                                                                                                                                                                                                          |
 | `superseded`             | A newer `files.search` on the same connection replaced this one.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `worktree_missing`       | A send, a compaction, or a Git, file or terminal method on a session whose worktree is gone. See [Sessions in worktrees](#sessions-in-worktrees).                                                                                                                                                                                                                                                                                                              |
+| `worktree_removed`       | The same, and a `worktrees.check` or `worktrees.remove`, on a session whose worktree was removed.                                                                                                                                                                                                                                                                                                                                                              |
 | `too_many_uploads`       | An `attachments.upload` when the connection already has 4 uploads open or the server has 16.                                                                                                                                                                                                                                                                                                                                                                   |
 | `storage_full`           | An `attachments.upload` when the attachments would take more than 2 GiB on the machine and none can be removed to make room, or when the disk is full.                                                                                                                                                                                                                                                                                                         |
 
@@ -183,6 +185,8 @@ The directory is the latest state of each entity the server owns. A client subsc
 
 The `session` kind also carries `unread`, a boolean, see [Read marks](#read-marks), and `pinnedAt`, `snoozedUntil` and `archivedAt`, each a time in milliseconds since the epoch or `null`, see [Pins](#pins), [Snoozes](#snoozes) and [Archiving](#archiving). The server always sends all four; a client reads a missing one, from an older server, as `false` or `null`.
 
+The `session` kind also carries `worktree`: `null` for a session in its project's folder, or the session's worktree as `branch`, 1 to 255 bytes with no control character, and `state`, `ready`, `missing` or `removed`; see [Sessions in worktrees](#sessions-in-worktrees). An older server leaves it out, and a client reads that as `null`. A `state` a client does not know reads as `missing`.
+
 ### Epoch, sequence numbers and cursors
 
 - The directory has an **epoch**: a random string of 1 to 100 characters, with at least 128 bits of randomness, made fresh each time the server starts. A client compares epochs only for equality.
@@ -217,6 +221,40 @@ The server sends events whether or not a client reads them. When a connection's 
 - A client ignores fields of `data` it does not know, as for every message.
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
+
+## Session notifications
+
+`notifications.subscribe` takes no params. The reply holds the directory's `epoch` and an array called `notifications`, oldest first. Each later `notifications.sent` event holds the same `epoch` and one `notification`. A second subscription on the same connection replaces the first. Closing the connection ends it.
+
+The server makes a notification when an unread session changes as follows.
+
+| Change                                                                              | `cause`     |
+| ----------------------------------------------------------------------------------- | ----------- |
+| The session becomes `needs-you`, or stays there with a different oldest request id. | `needs-you` |
+| The session goes from `working` or `needs-you` to `done`.                           | `finished`  |
+| The session goes from `working` or `needs-you` to `error`.                          | `failed`    |
+
+The server skips first versions, stops and changes whose new version is already read. It also skips a `needs-you` without an open request. It skips changes if either version is archived or the previous version was snoozed past the server's current time. The previous version matters because a turn's end clears a snooze. A hold keeps the state at `working`. Its release can give another finish or failure even if the hold began after the turn ended.
+
+A notification has five fields.
+
+| Field     | Value                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | A fresh UUID. Readers accept 1 to 64 ASCII letters, digits and hyphens.                                                                                                                                              |
+| `session` | The session id, 1 to 200 characters.                                                                                                                                                                                 |
+| `cause`   | Lowercase ASCII words joined by hyphens, 1 to 64 characters in all. Ignore a notification with an unknown cause.                                                                                                     |
+| `request` | For `needs-you`, the oldest open request's `id` and `kind` as in the directory, each 1 to 64 characters. The kind can be new. The server sends `null` for other causes. Readers accept either form for those causes. |
+| `at`      | When the server made the notification, in milliseconds since the epoch.                                                                                                                                              |
+
+A notification never includes a title, project or machine name, path, message, command, question, label, reason or secret value. A secret request carries only its id and the kind `secret`. Use the directory and connection for names and the timeline for request details.
+
+The server sends the event after the corresponding `directory.changed` on connections that follow both. The subscription starts with the reply, with no gap. `ClientConnection` can deliver the next event before the code awaiting the reply runs. Buffer events while the call is in flight and process them after the reply's list.
+
+When you subscribe again on the same connection, an event already in flight from the earlier subscription can also appear in the new snapshot. Remove duplicates across the snapshot and buffered events using the pair of `epoch` and notification `id`.
+
+The reply includes only notifications that still stand. Reading, snoozing or archiving the session ends one permanently. A `needs-you` also ends when its request is no longer the oldest open request. A new notification replaces the session's previous one. Starting another turn alone leaves the previous finish or failure in place. Follow the directory to dismiss notifications. There is no withdrawal event or acknowledgement.
+
+The server keeps the latest 100 standing notifications in memory. The 101st displaces the oldest. On reconnect within the same `epoch`, compare the ids with those already handled to find missed notifications. A new `epoch` starts empty and includes only changes since the restart. One notification fits in 3 KiB of JSON, an event in 4 KiB and a reply in 300 KiB. The usual 32 MiB limit on unsent output applies.
 
 ## Paths a client sends
 
@@ -814,10 +852,11 @@ Every Git method takes `target`, the working folder it acts on:
 | `target`              | The working folder                                                          |
 | --------------------- | --------------------------------------------------------------------------- |
 | `{ "project": <id> }` | The project's folder, its real path as stored.                              |
-| `{ "session": <id> }` | The session's working folder. In this version that is its project's folder. |
+| `{ "session": <id> }` | The session folder in its worktree, if it has one, or its project's folder. |
 
 - Exactly one of `project` and `session` is given, each an entity id. Anything else fails with `invalid_params`.
 - A project or session that does not exist fails with `not_found`. So does a folder that no longer exists. A folder the server cannot enter fails with `permission_denied`. Neither message names the path or anything the client sent.
+- A session whose worktree is gone fails with `worktree_missing`, whose message names the worktree's folder, and one whose worktree was removed fails with `worktree_removed`. A session's worktree folder that a link replaced fails with `not_found`. While a session's worktree is being removed, the method waits for the removal to end.
 - The status and the diffs cover the whole repository the folder is in, even when the folder is a subfolder of it. Every path in these methods is relative to the repository's top-level folder, with `/` between parts, as Git prints it.
 - A folder that is not inside a Git working tree, such as a bare repository or a folder inside a `.git` folder, is not an error for `git.status`: its `repository` is `null`. `git.diff` on it fails with `not_a_repository`.
 
@@ -1028,6 +1067,32 @@ A project folder that is not in a Git working tree, or is in a bare repository, 
 Only the files Git ignores in the project's repository are copied into a new worktree, never through a link, at most 1,000 files and 100 MiB. The settings are kept out of the directory. An unknown project fails with `not_found`, and invalid params with `invalid_params`, changing nothing.
 
 `projects.add` refuses a folder that is the worktree folder or inside it with `not_allowed`, "This folder is a worktree Whaleshark made for a session".
+
+### Sessions in worktrees
+
+| Method              | Params                                                          | Result                                                                     |
+| ------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `sessions.worktree` | `session`: a session's id.                                      | `folder`, `sessionFolder`, `branch`, `base`, `state` and `created`. Below. |
+| `worktrees.check`   | `session`: a session's id.                                      | What a removal would lose, and a `fingerprint`. Below.                     |
+| `worktrees.remove`  | `session`, `fingerprint`, and `deleteUnpushedBranch`, optional. | `removed`: `true`, or `false` with a new `check`. Below.                   |
+
+`sessions.start` with `worktree` makes a new worktree first and starts the session in it. `worktree` has `base`, a base as above, and optionally `branch`, a branch name used as it is, or `hint`, words the branch name is formed from, each at most 500 characters. The session then works in the worktree: its agent, its Git and file methods and its terminals run in `sessionFolder`, the worktree's folder for the project. The result adds `copied`: the `files` and `bytes` copied of the project's `copyIgnored` files, up to 20 `skipped` files each with a `reason`, `skippedCount`, and `limit`, the limit that stopped the copy, or `null`.
+
+- The checks of a plain start run first. A failed creation fails with its own error, such as `not_a_repository`, `branch_exists`, `invalid_branch` or `fetch_failed`, and leaves no session, worktree, folder or branch behind.
+- A worktree belongs to one session. Its folder and its branch are not given to another until it is `removed`, also while it is `missing`: a formed name gets the next suffix, and a given one fails with `branch_exists`, "The branch <name> belongs to another session's worktree."
+- A base that does not have the project's folder fails with `not_found`, "The chosen base does not have the project's folder, so a session cannot start there."
+- At most 4 starts with a worktree run at once on the server. A fifth fails with `git_busy`, "Four worktrees are being made already. Try again when one is ready." Each running start holds a place under the limit on sessions, so a start, an unarchive or a send to an archived session fails with `too_many_sessions` when those places fill it.
+- A worktree that a stopped or crashed server left half made is removed when the server next starts, with its branch unless the branch moved or is checked out in another worktree. A start with a worktree waits until that is done.
+
+A session's worktree is `ready`, `missing` when its folder is gone or is no longer the linked worktree the server made, or its `sessionFolder` is gone or reached through a link, or `removed`. The server marks each worktree it makes in Git's record of it, so one made again by hand at the same path stays `missing`. The server checks each worktree when it starts, and a session's worktree before each send, compaction and queued message, and again before it opens an agent there. A turn whose worktree is found missing then ends as failed, with the message below. A check that takes more than 2 seconds counts the worktree as present. A send or a compaction to a session whose worktree is missing fails with `worktree_missing`, "This session's worktree is gone: <folder>. Remove it to clear Git's record of it, or start a new session", and changes nothing, and its queued messages wait. A worktree found again is `ready` again. Sends and compactions of one session are taken in the order they came in.
+
+`sessions.worktree` gives the worktree of a session, archived or not: `folder`, the worktree's top folder, `sessionFolder`, `branch`, the branch it was made on, `base`, the base as `given` and the `commit` it started from, `state`, and `created`.
+
+`worktrees.check` reports what removing the session's worktree would lose: `present`; `changed`, `untracked` and `ignoredChanged`, each a `count` and up to 20 `paths`; `unpushed`, the branch's commits found on no other branch and no remote, as a `count`, `more` and up to 10 `commits`; `operation`, a merge or the like in progress, or `null`; `locked`, Git's lock and its `reason`, or `null`; `submodules`; `branch`, its `name`, `tip` and `delete`, whether a removal deletes it: not when it holds commits found nowhere else, another session holds it, or another worktree has it checked out; `head`; and `fingerprint`, which stands for all of it.
+
+`worktrees.remove` takes a `fingerprint` that a `worktrees.check` of the same session gave within the last 10 minutes, among the latest 100 the server gave. Any other fails with `invalid_params`, "Check the worktree again before removing it". It fails with `session_busy` while the session is `working` or `needs-you`, or while its worktree is being removed. It checks again, and once nothing refuses the removal it closes the session's agent, then its terminals, and checks once more. When the worktree changed, or another one took its place before Git removes it, nothing is removed, and the result is `removed` `false` with the new `check`, whose fingerprint a removal then takes. Otherwise the worktree's folder and Git's record of it go, and its branch too unless the branch holds commits found nowhere else; `deleteUnpushedBranch` `true` deletes it then as well. A branch that another session holds or another worktree has checked out stays. Of a `missing` worktree only Git's record goes, if there is one, and the branch as above: files still in its folder stay. When something is still at the worktree's path afterwards, the result has `folderLeft` `true`. A refusal, such as `not_allowed` for a worktree with submodules, leaves the worktree and its record as they were. While a removal runs, a send to the session and its Git, file and terminal methods wait for it.
+
+A removed worktree stays `removed`. The session keeps its timeline, title, pin, archive and queue, and a send, a compaction, a check or a removal fails with `worktree_removed`, "This session's worktree was removed. Start a new session to keep working". For a session without a worktree, these three methods fail with `not_found`, "This session has no worktree".
 
 ## Files
 

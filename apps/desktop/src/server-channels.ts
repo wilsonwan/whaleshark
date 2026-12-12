@@ -13,3 +13,17 @@ export const serverChannels = {
   /** To the page: an event from the server. */
   event: "server:event",
 } as const;
+
+export const machinesChannels = {
+  list: "machines:list",
+  changed: "machines:changed",
+  save: "machines:save",
+  remove: "machines:remove",
+  connect: "machines:connect",
+  disconnect: "machines:disconnect",
+  retry: "machines:retry",
+  choose: "machines:choose",
+  chosen: "machines:chosen",
+  describe: "machines:describe",
+  storeProblem: "machines:store-problem",
+} as const;

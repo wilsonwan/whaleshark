@@ -115,6 +115,35 @@ export const sessionHoldSchema = z.object({
 
 export type SessionHold = z.output<typeof sessionHoldSchema>;
 
+/** The longest branch a session's worktree names, in UTF-8 bytes. */
+export const maxWorktreeBranchBytes = 255;
+
+/** The branch a worktree was made on: 1 to 255 bytes of UTF-8, with no control character. */
+export const worktreeBranchSchema = z.string().refine((branch) => {
+  const bytes = new TextEncoder().encode(branch).length;
+  return bytes >= 1 && bytes <= maxWorktreeBranchBytes && !/\p{Cc}/u.test(branch);
+}, `expected 1 to ${maxWorktreeBranchBytes} bytes with no control character`);
+
+/**
+ * The states of a session's worktree this version knows: `missing` when its folder is gone or is no
+ * longer a linked worktree of its repository, and `removed` once the server removed it.
+ */
+export const worktreeStates = ["ready", "missing", "removed"] as const;
+export type WorktreeState = (typeof worktreeStates)[number];
+
+/** A worktree's state as a client reads it. A state this version does not know is read as `missing`. */
+export const worktreeStateSchema = z
+  .string()
+  .transform((state): WorktreeState =>
+    (worktreeStates as readonly string[]).includes(state) ? (state as WorktreeState) : "missing",
+  );
+
+export const sessionWorktreeSchema = z.object({
+  /** Not changed when another branch is checked out in the worktree. */
+  branch: worktreeBranchSchema,
+  state: worktreeStateSchema,
+});
+
 /**
  * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
  * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
@@ -179,6 +208,11 @@ export const entityKinds = {
       snoozedUntil: safeCount().nullable().optional(),
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
       archivedAt: safeCount().nullable().optional(),
+      /**
+       * The worktree it runs in, or null when it runs in its project's folder. Absent from older
+       * servers: read as null.
+       */
+      worktree: sessionWorktreeSchema.nullable().optional(),
     }),
   },
   /** The machine's default settings. There is exactly one, with the id `machine`. */

@@ -25,6 +25,7 @@ import {
   type SessionContext,
   type SessionHold,
   type SessionState,
+  type WorktreeState,
 } from "@whaleshark/protocol";
 import type {
   AdapterAttachment,
@@ -65,6 +66,7 @@ import {
   type QueuedEntry,
   type QueueKind,
   type SessionRecord,
+  type SessionWorktree,
   type StoredItem,
   type Unread,
 } from "./session-store.ts";
@@ -87,6 +89,7 @@ import {
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
+import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -196,6 +199,7 @@ export interface SessionsOptions {
   archivedCount?: (count: number) => void;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string) => Promise<void>;
+  presence?: Pick<WorktreePresence, "present">;
 }
 
 type TurnInput =
@@ -310,12 +314,18 @@ export class Sessions implements ToolSessions {
   });
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
+  #reserved = 0;
+  #removals = new Map<string, Promise<void>>();
+  #worktreeWork = new Map<string, Promise<unknown>>();
+  #presence: Pick<WorktreePresence, "present">;
 
   constructor(options: SessionsOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
     this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
+    this.#presence =
+      options.presence ?? new WorktreePresence({ clock: this.#clock, log: options.log });
   }
 
   /** The number of sessions that are not archived. */
@@ -419,8 +429,15 @@ export class Sessions implements ToolSessions {
     return { adapter, mode };
   }
 
-  /** Starts a session in a project with an agent. It starts no process. */
-  start(params: ParsedParams<"sessions.start">): Result<"sessions.start"> {
+  /**
+   * Starts a session in a project with an agent. It starts no process. Given `worktree`, whose
+   * record a start wrote as `creating`, the session runs in that worktree, and the record becomes
+   * `ready` in the transaction that inserts the session.
+   */
+  start(
+    params: ParsedParams<"sessions.start">,
+    worktree?: SessionWorktree,
+  ): Result<"sessions.start"> {
     const { mode } = this.checkStart(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
@@ -443,8 +460,12 @@ export class Sessions implements ToolSessions {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
-    inTransaction(this.#options.db, () => this.#store.insertSession(record));
+    inTransaction(this.#options.db, () => {
+      this.#store.insertSession(record);
+      if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
+    });
     const live = this.#live(record);
     this.#sessions.set(record.id, live);
     // The directory changes before the reply, so a subscriber receives the change first.
@@ -525,6 +546,7 @@ export class Sessions implements ToolSessions {
    */
   compact(params: ParsedParams<"sessions.compact">): Result<"sessions.compact"> {
     const live = this.#get(params.session);
+    this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     if (!adapter.capabilities.compact) {
       throw new MethodError(
@@ -573,6 +595,7 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
+    this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
       params.attachments ?? [],
@@ -725,7 +748,7 @@ export class Sessions implements ToolSessions {
     this.#holdArchived(live);
     this.#countArchived(1);
     this.#options.log(`Archived session ${id}`);
-    this.#closeAgent(live, "its session was archived");
+    void this.#closeAgent(live, "its session was archived");
     await this.#options.closeTerminals?.(id);
     return {};
   }
@@ -894,7 +917,7 @@ export class Sessions implements ToolSessions {
     for (const live of this.#sessions.values()) {
       if (live.record.project !== projectId) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      if (live.turn === undefined) this.#closeAgent(live, trustChangedReason);
+      if (live.turn === undefined) void this.#closeAgent(live, trustChangedReason);
       else live.closeAfterTurn = true;
     }
   }
@@ -1021,7 +1044,7 @@ export class Sessions implements ToolSessions {
 
   #checkCap(): void {
     const { limit } = this.#options;
-    if (this.#sessions.size >= limit) {
+    if (this.#sessions.size + this.#reserved >= limit) {
       throw new MethodError(
         errorCode.tooManySessions,
         `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
@@ -1203,7 +1226,7 @@ export class Sessions implements ToolSessions {
 
   #closeSwitched(live: Live, adapter: AdapterSession, kind: SwitchKind): void {
     if (this.#closed || live.adapter !== adapter) return;
-    this.#closeAgent(live, lateSwitch[kind].reason);
+    void this.#closeAgent(live, lateSwitch[kind].reason);
     this.#settle(live, { kind: "failed", error: lateSwitch[kind].text });
   }
 
@@ -1234,8 +1257,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Opens the adapter session if none is open, then starts the turn. What the adapter throws
-   * settles the turn as failed; what the settling throws, such as a database error, is escalated.
+   * Opens the adapter session if none is open, in a worktree only once it was found present again,
+   * then starts the turn. What the adapter throws, or a missing worktree, settles the turn as failed; what the settling throws, such as a database error, is escalated.
    */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
@@ -1250,6 +1273,13 @@ export class Sessions implements ToolSessions {
         if (this.#closed || generation !== live.generation) return;
         if (!(await this.#decided(live, turn))) return;
         if (this.#closed || generation !== live.generation) return;
+        const { worktree } = live.record;
+        if (worktree !== null) {
+          const present = await this.#presence.present(worktree);
+          if (this.#closed || generation !== live.generation) return;
+          this.#markPresence(live, present);
+          this.#refuseWorktree(live);
+        }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
         const granted = adapter.tools === undefined ? undefined : this.#options.tools?.grant(id);
@@ -1260,7 +1290,7 @@ export class Sessions implements ToolSessions {
         const opening = adapter
           .open({
             sessionId: id,
-            folder: project.path,
+            folder: live.record.worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
             model: live.record.model,
             thinkingLevel: live.record.thinkingLevel,
@@ -1721,7 +1751,7 @@ export class Sessions implements ToolSessions {
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
     live.idleTimer = this.#clock.setTimeout(
-      () => this.#guard(() => this.#closeAgent(live, "it was idle after its turn ended")),
+      () => this.#guard(() => void this.#closeAgent(live, "it was idle after its turn ended")),
       this.#options.idleCloseMs,
     );
   }
@@ -1732,14 +1762,15 @@ export class Sessions implements ToolSessions {
     live.idleTimer = undefined;
   }
 
-  #closeAgent(live: Live, reason: string): void {
+  /** Resolves once the agent's process has ended. */
+  async #closeAgent(live: Live, reason: string): Promise<void> {
     this.#cancelIdle(live);
     const adapter = live.adapter;
     if (this.#closed || adapter === undefined) return;
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
     live.adapter = undefined;
     live.generation++;
-    void adapter.close();
+    await adapter.close();
   }
 
   #stopTimedOut(live: Live, turn: Turn): void {
@@ -1807,7 +1838,7 @@ export class Sessions implements ToolSessions {
     const closeForTrust = live.closeAfterTurn;
     live.closeAfterTurn = false;
     if (live.adapter !== undefined && !this.#closed) {
-      if (closeForTrust) this.#closeAgent(live, trustChangedReason);
+      if (closeForTrust) void this.#closeAgent(live, trustChangedReason);
       else if (live.hold === undefined) this.#startIdle(live);
     }
     turn.stop?.resolve();
@@ -1846,6 +1877,36 @@ export class Sessions implements ToolSessions {
   }
 
   #drain(live: Live): void {
+    if (live.record.worktree === null) return this.#drainNow(live);
+    this.#drainInWorktree(live).catch(this.#escalate);
+  }
+
+  async #drainInWorktree(live: Live): Promise<void> {
+    for (;;) {
+      await this.whenRemoved(live.record.id);
+      const worktree = live.record.worktree;
+      if (
+        worktree?.state !== "ready" ||
+        !live.queue.some((queued) => queued.kind === "follow-up")
+      ) {
+        return;
+      }
+      const present = await this.#presence.present(worktree);
+      if (this.#closed) return;
+      if (this.#removals.has(live.record.id)) continue;
+      this.#markPresence(live, present);
+      if (
+        live.turn !== undefined ||
+        live.record.archivedAt !== null ||
+        live.record.worktree?.state !== "ready"
+      ) {
+        return;
+      }
+      return this.#drainNow(live);
+    }
+  }
+
+  #drainNow(live: Live): void {
     const entry = live.queue.find((queued) => queued.kind === "follow-up");
     if (entry === undefined) return;
     const text = this.#text(live, entry);
@@ -2006,6 +2067,162 @@ export class Sessions implements ToolSessions {
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
   }
 
+  /**
+   * Holds a place under the limit on sessions that are not archived, or fails with
+   * `too_many_sessions`. The returned function lets the place go.
+   */
+  reserve(): () => void {
+    this.#checkCap();
+    this.#reserved++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#reserved--;
+    };
+  }
+
+  async whenRemoved(sessionId: string): Promise<void> {
+    while (this.#removals.has(sessionId)) await this.#removals.get(sessionId);
+  }
+
+  /**
+   * A session's worktree and project, archived or not. It fails with `not_found` for a session
+   * without one, and with `worktree_removed` when it was removed and `removed` is not allowed.
+   */
+  worktreeOf(
+    sessionId: string,
+    removed: "allowed" | "refused",
+  ): { project: string; worktree: SessionWorktree } {
+    const { record } = this.#get(sessionId);
+    if (record.worktree === null) {
+      throw new MethodError(errorCode.notFound, "This session has no worktree");
+    }
+    if (removed === "refused" && record.worktree.state === "removed") throw worktreeRemoved();
+    return { project: record.project, worktree: record.worktree };
+  }
+
+  /**
+   * Removes a session's worktree with `remove`, once the session runs no turn and is not held
+   * working. While it runs, sends, draining and the session's working folder wait for it. `remove`
+   * calls `close` once nothing refuses the removal: the agent's process ends, then the session's
+   * terminals close. When `remove` reports the worktree removed, it is marked so; when it fails,
+   * the worktree's state stays.
+   */
+  async removeWorktree<T extends { removed: boolean }>(
+    sessionId: string,
+    remove: (project: string, worktree: SessionWorktree, close: () => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const live = this.#get(sessionId);
+    const { project, worktree } = this.worktreeOf(sessionId, "refused");
+    if (turnRuns(this.#data(live).state)) {
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The session is working on a turn, so its worktree cannot be removed until the turn ends",
+      );
+    }
+    if (this.#removals.has(sessionId)) {
+      throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
+    }
+    let finished = () => {};
+    this.#removals.set(sessionId, new Promise<void>((settle) => (finished = settle)));
+    try {
+      const result = await remove(project, worktree, async () => {
+        await this.#closeAgent(live, "its worktree is being removed");
+        await this.#options.closeTerminals?.(sessionId);
+      });
+      if (result.removed) {
+        this.#setWorktreeState(this.#get(sessionId), "removed");
+        await this.#options.closeTerminals?.(sessionId);
+      }
+      return result;
+    } finally {
+      this.#removals.delete(sessionId);
+      finished();
+    }
+  }
+
+  async checkWorktrees(): Promise<void> {
+    for (const stored of this.#store.worktreesIn(["ready", "missing"])) {
+      if (stored.session === null || this.#closed) continue;
+      const present = await this.#presence.present(stored);
+      if (this.#closed || this.#removals.has(stored.session)) continue;
+      if (present !== (stored.state === "ready")) {
+        this.#markPresence(this.#get(stored.session), present);
+      }
+    }
+  }
+
+  /**
+   * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
+   * worktree, it runs after the session's work that came before it, once no removal of the worktree
+   * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
+   * is missing or removed.
+   */
+  inWorktree<T>(sessionId: string, work: () => T): T | Promise<T> {
+    if (this.#get(sessionId).record.worktree === null) return work();
+    return this.#inWorktree(sessionId, work);
+  }
+
+  async #inWorktree<T>(sessionId: string, work: () => T): Promise<T> {
+    const before = this.#worktreeWork.get(sessionId);
+    const own = (async () => {
+      await before?.catch(() => {});
+      return this.#whenPresent(sessionId, work);
+    })();
+    this.#worktreeWork.set(sessionId, own);
+    try {
+      return await own;
+    } finally {
+      if (this.#worktreeWork.get(sessionId) === own) this.#worktreeWork.delete(sessionId);
+    }
+  }
+
+  async #whenPresent<T>(sessionId: string, work: () => T): Promise<T> {
+    for (;;) {
+      await this.whenRemoved(sessionId);
+      const worktree = this.#get(sessionId).record.worktree;
+      if (worktree === null) return work();
+      const present = await this.#presence.present(worktree);
+      if (this.#removals.has(sessionId)) continue;
+      this.#markPresence(this.#get(sessionId), present);
+      return work();
+    }
+  }
+
+  #refuseWorktree(live: Live): void {
+    const worktree = live.record.worktree;
+    if (worktree?.state === "removed") throw worktreeRemoved();
+    if (worktree !== null && worktree.state !== "ready") throw worktreeMissing(worktree.folder);
+  }
+
+  #markPresence(live: Live, present: boolean): void {
+    const state = live.record.worktree?.state;
+    if (state === "ready" && !present) this.#setWorktreeState(live, "missing");
+    if (state === "missing" && present) this.#setWorktreeState(live, "ready");
+  }
+
+  #setWorktreeState(live: Live, state: WorktreeState): void {
+    const worktree = live.record.worktree;
+    if (worktree === null) return;
+    inTransaction(this.#options.db, () =>
+      this.#store.setWorktreeState(
+        worktree.id,
+        state,
+        state === "removed" ? this.#clock.now() : null,
+      ),
+    );
+    live.record = { ...live.record, worktree: { ...worktree, state } };
+    this.#put(live);
+    this.#options.log(
+      state === "ready"
+        ? `The worktree of session ${live.record.id} is back`
+        : state === "missing"
+          ? `The worktree of session ${live.record.id} is gone`
+          : `Removed the worktree of session ${live.record.id}`,
+    );
+  }
+
   /** Ordered after every version still waiting in a running turn. */
   addNotice(sessionId: string, text: string): void {
     const live = this.#get(sessionId);
@@ -2107,7 +2324,7 @@ export class Sessions implements ToolSessions {
     if (hold === undefined) return;
     this.#clock.clearTimeout(hold.timer);
     live.hold = undefined;
-    this.#closeAgent(live, "the user stopped it while it was held");
+    void this.#closeAgent(live, "the user stopped it while it was held");
     const next: SessionRecord = { ...live.record, state: "stopped" };
     inTransaction(this.#options.db, () => this.#store.updateSession(next));
     live.record = next;
@@ -2160,6 +2377,10 @@ function session(
       pinnedAt: record.pinnedAt,
       snoozedUntil: record.snoozedUntil,
       archivedAt: record.archivedAt,
+      worktree:
+        record.worktree === null
+          ? null
+          : { branch: record.worktree.branch, state: record.worktree.state },
     },
   };
 }

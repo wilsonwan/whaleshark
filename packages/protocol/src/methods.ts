@@ -38,6 +38,7 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import { notificationsSubscribeResultSchema, notificationsSentSchema } from "./notifications.ts";
 import {
   filesListParamsSchema,
   filesListResultSchema,
@@ -112,8 +113,14 @@ import { settingsUpdateParamsSchema, settingsUpdateResultSchema } from "./settin
 import {
   projectsSetWorktreeSettingsParamsSchema,
   projectsSetWorktreeSettingsResultSchema,
+  sessionsWorktreeParamsSchema,
+  sessionsWorktreeResultSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
+  worktreesCheckParamsSchema,
+  worktreesCheckResultSchema,
+  worktreesRemoveParamsSchema,
+  worktreesRemoveResultSchema,
 } from "./worktrees.ts";
 import {
   terminalsAttachParamsSchema,
@@ -168,6 +175,7 @@ export const methods = {
     params: directorySubscribeParamsSchema,
     result: directorySubscribeResultSchema,
   },
+  "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   /** Lists the folders inside one folder of the server's machine, for the folder browser. */
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   /** Adds a folder as a project. */
@@ -333,6 +341,14 @@ export const methods = {
     params: projectsSetWorktreeSettingsParamsSchema,
     result: projectsSetWorktreeSettingsResultSchema,
   },
+  "sessions.worktree": {
+    params: sessionsWorktreeParamsSchema,
+    result: sessionsWorktreeResultSchema,
+  },
+  /** Checks what removing a session's worktree would lose, with a fingerprint for the removal. */
+  "worktrees.check": { params: worktreesCheckParamsSchema, result: worktreesCheckResultSchema },
+  /** Removes a session's worktree when it is as a recent check found it. The session stays. */
+  "worktrees.remove": { params: worktreesRemoveParamsSchema, result: worktreesRemoveResultSchema },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
   /** Starts a terminal for a project or a session. */
@@ -385,6 +401,7 @@ export interface EventSpec {
 export const events = {
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
+  "notifications.sent": { data: notificationsSentSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */
