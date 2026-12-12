@@ -1,4 +1,4 @@
-import type { PullRequestSummary, SessionHold } from "@whaleshark/protocol";
+import type { PullRequestSummary, SessionHold, WorktreeState } from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
@@ -60,6 +60,7 @@ interface SessionFields {
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
   hold: SessionHold | null;
+  worktree: { branch: string; state: WorktreeState } | null;
   pullRequest: PullRequestSummary | null;
 }
 

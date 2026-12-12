@@ -37,7 +37,7 @@ test("runs the check against a listening server, stops it and removes the folder
     expect(project).toBe(join(home, smokeProjectName));
     expect(session).toBe(join(home, smokeSessionName));
     expect(readdirSync(home).sort()).toEqual([smokeProjectName, smokeSessionName]);
-    expect(readdirSync(session)).toEqual(["notes.txt"]);
+    expect(readdirSync(session).sort()).toEqual([".git", "notes.txt"]);
     expect(statSync(join(session, "notes.txt")).isFile()).toBe(true);
     expect(statSync(project).isDirectory()).toBe(true);
     expect(readdirSync(project)).toEqual([]);
@@ -66,6 +66,9 @@ test("adds the smoke-session folder as a project that asks first, and starts no 
     const { entities } = await client.client.call("directory.subscribe", {});
     const projects = entities.filter((entity) => entity.kind === "project");
     expect(projects).toHaveLength(1);
+    const bases = await client.client.call("worktrees.bases", { project: projects[0]!.id });
+    expect(bases.current).toEqual({ branch: "main", commit: expect.stringMatching(/^[a-f0-9]+$/) });
+    expect(bases.default).toEqual({ kind: "current" });
     expect(projects[0]).toMatchObject({ data: { name: smokeSessionName, trust: "ask" } });
     expect(entities.filter((entity) => entity.kind === "session")).toEqual([]);
     expect(session.endsWith(`/${smokeSessionName}`)).toBe(true);

@@ -197,6 +197,7 @@ input.on("line", (line) => {
     model?: unknown;
     thinkingLevel?: unknown;
     url?: unknown;
+    servers?: { name: string; url: string }[];
     token?: unknown;
     attachments?: unknown;
   };
@@ -211,7 +212,11 @@ input.on("line", (line) => {
     typeof command.token === "string" &&
     tools === undefined
   ) {
-    tools = FakeTools.received({ url: command.url, token: command.token });
+    tools = FakeTools.received({
+      url: command.url,
+      token: command.token,
+      servers: command.servers,
+    });
     process.once("SIGTERM", exitAfterToolCalls);
   } else if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
     const [first = ""] = command.text.trim().split(/\s+/u);

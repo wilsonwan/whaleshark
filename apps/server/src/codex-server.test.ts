@@ -1198,6 +1198,7 @@ describe("agents.list", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: false,
       steer: true,
       images: true,
       files: true,

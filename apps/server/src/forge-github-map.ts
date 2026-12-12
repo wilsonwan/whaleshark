@@ -1,0 +1,398 @@
+import {
+  errorCode,
+  type ForgeComment,
+  type ForgeIssue,
+  type ForgeIssueSummary,
+  type ForgeLabel,
+  type ForgeMilestone,
+  type ForgePerson,
+  type ForgeThread,
+} from "@whaleshark/protocol";
+import type { ForgeRepository, UnlinkedPull, UnlinkedPullFull } from "./forge.ts";
+import { address, loginSchema, pullRequest, record, text } from "./forge-github-fields.ts";
+import { redact } from "./forge-run.ts";
+import { MethodError } from "./method-error.ts";
+
+type Node = Record<string, unknown>;
+
+export function invalid(): never {
+  throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
+}
+
+export function missing(): never {
+  throw new MethodError(
+    errorCode.notFound,
+    "GitHub has no such issue or pull request, or this sign-in cannot see it.",
+  );
+}
+
+export function sameRepository(repo: ForgeRepository, value: unknown) {
+  const name = record(value).nameWithOwner;
+  return (
+    typeof name === "string" && name.toLowerCase() === (repo.owner + "/" + repo.name).toLowerCase()
+  );
+}
+
+export function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : invalid();
+}
+
+function number(value: unknown) {
+  const n = count(value);
+  return n > 0 && n < 2 ** 31 ? n : invalid();
+}
+
+function flag(value: unknown) {
+  return typeof value === "boolean" ? value : invalid();
+}
+
+function time(value: unknown) {
+  return typeof value === "string" ? count(Date.parse(value)) : invalid();
+}
+
+function nullable<T>(value: unknown, parse: (value: unknown) => T) {
+  if (value == null) return null;
+  try {
+    return parse(value);
+  } catch (error) {
+    if (error instanceof MethodError) return null;
+    throw error;
+  }
+}
+
+export function nodes(value: unknown, limit: number): Node[] {
+  const list: unknown = record(value).nodes;
+  if (!Array.isArray(list) || list.length > limit) invalid();
+  return list.map(record);
+}
+
+export function next(value: unknown) {
+  const page = record(record(value).pageInfo);
+  if (!flag(page.hasNextPage)) return null;
+  const cursor = page.endCursor;
+  if (typeof cursor !== "string" || !cursor || cursor.length > 512 || redact(cursor) !== cursor)
+    invalid();
+  return cursor;
+}
+
+export function person(value: unknown): ForgePerson {
+  const login = loginSchema.safeParse(record(value).login);
+  return login.success ? { login: login.data } : invalid();
+}
+
+export function label(value: Node): ForgeLabel {
+  const { name, color, description } = value;
+  return {
+    name: text(name, 100),
+    color: typeof color === "string" && /^[a-f0-9]{6}$/i.test(color) ? color : null,
+    description: typeof description === "string" ? text(description, 200) : null,
+  };
+}
+
+function state(value: unknown): "open" | "closed" {
+  if (value === "OPEN") return "open";
+  if (value === "CLOSED") return "closed";
+  return invalid();
+}
+
+export function milestone(value: unknown): ForgeMilestone {
+  const data = record(value);
+  return {
+    number: number(data.number),
+    title: text(data.title, 255),
+    state: state(data.state),
+    dueOn: nullable(data.dueOn, time),
+  };
+}
+
+function common(data: Node) {
+  const labels = nodes(data.labels, 20).map(label);
+  const assignees = nodes(data.assignees, 10).map(person);
+  return {
+    number: number(data.number),
+    author: nullable(data.author, person),
+    labels,
+    assignees,
+    labelsMore: count(record(data.labels).totalCount) > labels.length,
+    assigneesMore: count(record(data.assignees).totalCount) > assignees.length,
+    milestone: nullable(data.milestone, milestone),
+    comments: count(record(data.comments).totalCount),
+    createdAt: time(data.createdAt),
+    updatedAt: time(data.updatedAt),
+  };
+}
+
+function related(value: unknown) {
+  const data = record(value);
+  return { number: number(data.number), title: text(data.title, 300), state: state(data.state) };
+}
+
+export function issueSummary(data: Node): ForgeIssueSummary {
+  const reason = data.stateReason;
+  return {
+    ...common(data),
+    ...related(data),
+    url: address(data.url),
+    stateReason:
+      reason === "COMPLETED"
+        ? "completed"
+        : reason === "NOT_PLANNED"
+          ? "not-planned"
+          : reason === "DUPLICATE"
+            ? "duplicate"
+            : reason === "REOPENED"
+              ? "reopened"
+              : null,
+    subIssues: nullable(data.subIssuesSummary, (value) => {
+      const { total, completed } = record(value);
+      return { total: count(total), completed: count(completed) };
+    }),
+  };
+}
+
+export function issueDetail(data: Node, write: boolean): ForgeIssue {
+  const subIssueItems = nodes(data.subIssues, 50).map(related);
+  const locked = flag(data.locked);
+  return {
+    ...issueSummary(data),
+    ...body(data.body),
+    locked,
+    parent: nullable(data.parent, related),
+    subIssueItems,
+    subIssuesMore: count(record(data.subIssues).totalCount) > subIssueItems.length,
+    viewer: { canEdit: flag(data.viewerCanUpdate), canComment: !locked || write },
+    commentPage: conversation(data.comments),
+  };
+}
+
+function checkBucket(state: string) {
+  if (state === "SUCCESS") return "passed";
+  if (state === "NEUTRAL" || state === "SKIPPED") return "skipped";
+  if (["PENDING", "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "EXPECTED"].includes(state))
+    return "pending";
+  if (
+    [
+      "ERROR",
+      "FAILURE",
+      "ACTION_REQUIRED",
+      "CANCELLED",
+      "STALE",
+      "STARTUP_FAILURE",
+      "TIMED_OUT",
+    ].includes(state)
+  )
+    return "failed";
+  invalid();
+}
+
+function checkCounts(data: Node): UnlinkedPull["checks"] {
+  const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
+  const last = nodes(data.commits, 1)[0];
+  if (!last) invalid();
+  const rollup = record(last.commit).statusCheckRollup;
+  if (rollup !== null) {
+    const contexts = record(record(rollup).contexts);
+    for (const group of [contexts.checkRunCountsByState, contexts.statusContextCountsByState]) {
+      if (group === null) continue;
+      if (!Array.isArray(group)) invalid();
+      for (const item of group) {
+        const { state, count: amount } = record(item);
+        if (typeof state !== "string") invalid();
+        const bucket = checkBucket(state);
+        counts[bucket] = count(counts[bucket] + count(amount));
+      }
+    }
+  }
+  return {
+    counts,
+    summary: counts.failed
+      ? "failed"
+      : counts.pending
+        ? "pending"
+        : counts.passed || counts.skipped
+          ? "passed"
+          : "none",
+  };
+}
+
+function pullFields(data: Node) {
+  const merged = data.state === "MERGED";
+  const pull = pullRequest({
+    ...data,
+    state: merged ? "closed" : state(data.state),
+    draft: data.isDraft,
+    merged_at: merged ? "merged" : null,
+    html_url: data.url,
+    head: { ref: data.headRefName, sha: data.headRefOid },
+    base: { ref: data.baseRefName },
+  });
+  const decision = data.reviewDecision;
+  if (data.autoMergeRequest !== null) record(data.autoMergeRequest);
+  const mergeState = data.mergeStateStatus;
+  const review: UnlinkedPull["review"] =
+    decision === "APPROVED"
+      ? "approved"
+      : decision === "CHANGES_REQUESTED"
+        ? "changes-requested"
+        : decision === "REVIEW_REQUIRED"
+          ? "required"
+          : null;
+  const mergeable: UnlinkedPull["mergeable"] =
+    mergeState === "DIRTY"
+      ? "conflicting"
+      : mergeState === "CLEAN"
+        ? "clean"
+        : mergeState === "BEHIND"
+          ? "behind"
+          : mergeState === "BLOCKED"
+            ? "blocked"
+            : mergeState === "UNSTABLE"
+              ? "unstable"
+              : mergeState === "DRAFT"
+                ? "draft"
+                : "unknown";
+  return {
+    ...pull,
+    ...common(data),
+    review,
+    mergeable,
+    autoMerge: data.autoMergeRequest !== null,
+    additions: count(data.additions),
+    deletions: count(data.deletions),
+    changedFiles: count(data.changedFiles),
+  };
+}
+
+export function pullSummary(data: Node): UnlinkedPull {
+  return { ...pullFields(data), checks: checkCounts(data) };
+}
+
+export function pullDetail(
+  data: Node,
+  repo: Node,
+  write: boolean,
+): Omit<UnlinkedPullFull, "checks"> {
+  const pull = pullFields(data);
+  const locked = flag(data.locked);
+  const mergeMethods: UnlinkedPullFull["mergeMethods"] = [];
+  if (flag(repo.mergeCommitAllowed)) mergeMethods.push("merge");
+  if (flag(repo.squashMergeAllowed)) mergeMethods.push("squash");
+  if (flag(repo.rebaseMergeAllowed)) mergeMethods.push("rebase");
+  const commits = nodes(data.commits, 100).map(({ commit }) => {
+    const { oid, messageHeadline, author, committedDate } = record(commit);
+    if (typeof oid !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(oid)) invalid();
+    return {
+      id: oid,
+      headline: text(messageHeadline, 300),
+      author: nullable(author, (a) => person(record(a).user)),
+      committedAt: time(committedDate),
+    };
+  });
+  const reviews: UnlinkedPullFull["reviews"] = nodes(data.latestReviews, 50).map((review) => ({
+    author: nullable(review.author, person),
+    submittedAt: time(review.submittedAt),
+    state:
+      review.state === "APPROVED"
+        ? "approved"
+        : review.state === "CHANGES_REQUESTED"
+          ? "changes-requested"
+          : review.state === "COMMENTED"
+            ? "commented"
+            : review.state === "DISMISSED"
+              ? "dismissed"
+              : invalid(),
+  }));
+  const requestedReviewers = nodes(data.reviewRequests, 100)
+    .flatMap(({ requestedReviewer }) => {
+      const user = nullable(requestedReviewer, person);
+      return user ? [user] : [];
+    })
+    .slice(0, 20);
+  return {
+    ...pull,
+    ...body(data.body),
+    locked,
+    mergeMethods,
+    commits,
+    commitsTotal: count(record(data.commits).totalCount),
+    reviews,
+    requestedReviewers,
+    threads: [],
+    threadsMore: false,
+    commentPage: conversation(data.comments),
+    viewer: {
+      canEdit: flag(data.viewerCanUpdate),
+      canMerge: write && pull.state === "open",
+      canReview:
+        !flag(data.viewerDidAuthor) &&
+        (!locked || write) &&
+        (pull.state === "open" || pull.state === "draft"),
+    },
+  };
+}
+
+export function body(value: unknown) {
+  if (typeof value !== "string") invalid();
+  const cleaned = redact(value.replace(/(?![\r\n\t])\p{Cc}/gu, ""));
+  let end = 0;
+  let length = 0;
+  for (const point of cleaned) {
+    if (++length > 65536) break;
+    end += point.length;
+  }
+  return { body: cleaned.slice(0, end), cut: end < cleaned.length };
+}
+
+function id(value: unknown) {
+  return typeof value === "string" &&
+    /^[a-zA-Z0-9_=-]{1,200}$/.test(value) &&
+    redact(value) === value
+    ? value
+    : invalid();
+}
+
+export function comment(data: Node): ForgeComment {
+  return {
+    id: id(data.id),
+    author: nullable(data.author, person),
+    editable: flag(data.viewerCanUpdate),
+    createdAt: time(data.createdAt),
+    updatedAt: time(data.updatedAt),
+    body: "",
+    cut: true,
+  };
+}
+
+export function conversation(value: unknown) {
+  return { items: nodes(value, 50).map(comment), next: next(value) };
+}
+
+function line(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export function thread(data: Node): ForgeThread {
+  const path = data.path;
+  if (
+    typeof path !== "string" ||
+    Buffer.byteLength(path) > 4096 ||
+    /\p{Cc}/u.test(path) ||
+    redact(path) !== path
+  )
+    invalid();
+  const comments = nodes(data.comments, 10).map(comment);
+  const resolved = flag(data.isResolved);
+  return {
+    id: id(data.id),
+    path,
+    line: line(data.line),
+    startLine: line(data.startLine),
+    side: data.diffSide === "LEFT" ? "old" : data.diffSide === "RIGHT" ? "new" : invalid(),
+    resolved,
+    outdated: flag(data.isOutdated),
+    comments,
+    commentsMore: count(record(data.comments).totalCount) > comments.length,
+    canResolve: flag(resolved ? data.viewerCanUnresolve : data.viewerCanResolve),
+    canReply: flag(data.viewerCanReply),
+  };
+}

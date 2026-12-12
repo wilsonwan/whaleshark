@@ -48,6 +48,8 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
 
     const started = await source.startSession({
@@ -145,6 +147,8 @@ describe("approvals and permissions through a real server", () => {
     expect(source.getState()?.settings).toEqual({
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
+      worktreeFolder: null,
+      branchPrefix: "ws/",
     });
   }, 60_000);
 });

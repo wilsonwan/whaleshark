@@ -58,6 +58,18 @@ test("the held session shows the reason and local end, including while asking fo
   expect(screen.getByRole("button", { name: /Session a, .*Done/ })).toBeTruthy();
 });
 
+test("a held worktree keeps both the background name and branch description", async () => {
+  const worktree = { state: "ready", branch: "check-login" } as const;
+  startApp({ sessions: [{ ...working(), worktree }] });
+  await openSession();
+  const row = screen.getByRole("button", {
+    name: /working in the background: Build/,
+    description: "Worktree · check-login",
+  });
+  expect(row.textContent).toContain("In the background: " + hold.reason);
+  expect(stop()).toBeTruthy();
+});
+
 test("a new hold uses the local day at render time after a clock jump", async () => {
   useFakeClock();
   const { source } = startApp({ sessions: [session("a")] });

@@ -47,6 +47,7 @@ export function session(
     thinkingLevel: null,
     context: null,
     hold: null,
+    worktree: null,
     pullRequest: null,
     ...fields,
   } as Session;

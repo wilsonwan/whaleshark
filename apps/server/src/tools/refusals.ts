@@ -8,6 +8,7 @@ export type RefusalReason =
   | "token"
   | "session"
   | "type"
+  | "budget"
   | "size";
 
 const reasonTexts: Record<RefusalReason, string> = {
@@ -18,6 +19,7 @@ const reasonTexts: Record<RefusalReason, string> = {
   token: "a token that is not live",
   session: "an MCP session of another token",
   type: "a body that is not JSON",
+  budget: "pending relay payloads over 64 MiB",
   size: "a body over 256 KiB",
 };
 

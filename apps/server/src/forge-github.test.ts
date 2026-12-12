@@ -15,7 +15,12 @@ afterEach(() => {
       /^gh (version|account|defaultBranch|readPullRequest|findPullRequest|createPullRequest|checks|statuses) ended with (ok|forge_failed) after 0 ms$/,
     );
   for (const { args, input } of gh.api()) {
-    expect(args.slice(2)).toEqual(["--hostname", "github.com", ...(input ? ["--input", "-"] : [])]);
+    expect(args.slice(2)).toEqual([
+      "--hostname",
+      "github.com",
+      "--include",
+      ...(input ? ["--input", "-"] : []),
+    ]);
     expect(args[1]).toMatch(/^(user|repos\/acme\/widget(?:\/|$))/);
   }
 });
@@ -267,7 +272,15 @@ test("only standard input carries a trimmed 256-character title, the full body, 
     existing: false,
   });
   const [call] = gh.api();
-  expect(call!.args).toEqual(["api", pulls, "--hostname", "github.com", "--input", "-"]);
+  expect(call!.args).toEqual([
+    "api",
+    pulls,
+    "--hostname",
+    "github.com",
+    "--include",
+    "--input",
+    "-",
+  ]);
   expect(JSON.parse(call!.input)).toEqual({ ...input, title, body, draft: true });
 });
 
@@ -301,11 +314,13 @@ test("a duplicate is read for that base only, and another 422 returns GitHub's r
     },
   };
   gh.answer(none, {
-    [pulls]: duplicate,
+    [pulls]: { ...duplicate, status: 422, stderr: "gh: Validation failed" },
     [open + "&base=main"]: {
       json: [{ ...pull, number: 2, base: { ref: "other" } }, { ...fork, number: 3 }, pull],
     },
   });
+  expect(await create()).toMatchObject({ number: 1, existing: true });
+  gh.answer(none, { [pulls]: duplicate, [open + "&base=main"]: { json: [pull] } });
   expect(await create()).toMatchObject({ number: 1, existing: true });
   gh.answer(none, { [pulls]: duplicate, [open + "&base=main"]: { json: [] } });
   await expect(create()).rejects.toMatchObject({ code: "forge_failed" });

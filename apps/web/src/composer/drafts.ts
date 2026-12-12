@@ -2,7 +2,12 @@ import type { Bar } from "./dictate";
 import type { Attachment, AttachmentKind } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { newSessionKey } from "../new-session/memory";
-import { useConnection, type ConnectionStatus, type SessionSource } from "../sessions/data";
+import {
+  useConnection,
+  type Copied,
+  type ConnectionStatus,
+  type SessionSource,
+} from "../sessions/data";
 import { appFailures, expiredAttachmentText, type Failure } from "../sessions/project-actions";
 
 export type Chip =
@@ -30,6 +35,7 @@ export function readyFiles(chips: readonly Chip[]) {
 }
 
 interface DraftState {
+  copied?: Copied;
   dictation?: Bar;
   insertion?: { original: string; start: number; end: number; caret: number; scroll: number };
   text: string;

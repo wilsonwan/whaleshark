@@ -109,6 +109,7 @@ describe("sessions", () => {
       thinkingLevel: null,
       context: null,
       hold: null,
+      worktree: null,
       pullRequest: null,
     };
     expect(source.getState()?.sessions).toEqual([expected]);

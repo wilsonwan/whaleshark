@@ -323,6 +323,8 @@ describe("requests, modes, trust and settings", () => {
   test("the sample set has settings, varied trust, and modes that each session's agent offers", () => {
     const set = sampleSet(T0);
     expect(set.settings).toEqual({
+      worktreeFolder: null,
+      branchPrefix: "ws/",
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
     });
@@ -481,11 +483,15 @@ describe("requests, modes, trust and settings", () => {
     source.subscribe((change) => changes.push(change));
     await source.updateSettings({ defaultPermissionMode: "ask" });
     expect(source.getState()!.settings).toEqual({
+      worktreeFolder: null,
+      branchPrefix: "ws/",
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
     await source.updateSettings({ defaultProjectTrust: "trusted" });
     expect(changes.at(-1)!.settings).toEqual({
+      worktreeFolder: null,
+      branchPrefix: "ws/",
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

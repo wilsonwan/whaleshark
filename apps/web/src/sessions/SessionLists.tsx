@@ -18,7 +18,8 @@ import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
-import { ActionNotice, useRowActions } from "./ActionNotice";
+import { useSessionActions } from "../worktrees/SessionWorktree";
+import { ActionNotice } from "./ActionNotice";
 import { noArchived, useSource, useSourceState, type ArchivedList } from "./data";
 import { arrange, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
@@ -236,7 +237,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const archivedList = useRef<HTMLUListElement>(null);
   useArchivedPages(loadArchived, archived, shownDrawer === "archived", archivedList);
 
-  const { notice, busy, run, dismiss } = useRowActions();
+  const { notice, busy, run, dismiss } = useSessionActions().rows;
   const sectionNow = useCallback((id: string): Section | null => {
     const session = latest.current.sessions.get(id);
     return session ? sectionOf(session, latest.current.now) : null;
@@ -486,6 +487,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             section={menu.section}
             source={source}
             busy={busy.has(menuSession.id)}
+            invoker={() => focusTarget(menu.id, menu.index)}
             run={(action, call) => void run(menuSession, action, call)}
             onRename={() => {
               setMenu({ ...menu, open: false, renaming: true });

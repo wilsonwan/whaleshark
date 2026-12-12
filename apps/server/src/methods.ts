@@ -26,6 +26,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
+import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -424,6 +425,15 @@ function serverHandlers(
   });
   parts.onStop(async () => setups.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
+  sessionTools.relay?.({
+    list: mcp.list,
+    folder: (session) => gitTargets.workingFolder({ session }),
+    trusted: (project) => projects.get(project)?.trust === "trusted",
+    notice: (session, text) => sessions.addNotice(session, text),
+    processes: parts.processes,
+    log: parts.log,
+    clock: sessionClock,
+  });
   parts.directory.beforeSubscribe = mcp.refresh;
   const dictation = createDictationHandlers(parts, options.dictation);
   return {
@@ -521,6 +531,7 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
+    ...forgeReads(forges, parts.db),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),

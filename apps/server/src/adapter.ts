@@ -170,6 +170,9 @@ export interface AdapterTools {
   token: string;
   /** The catalogue's tools that change nothing: an agent that can pre-allow tools pre-allows them. */
   preAllowed: readonly string[];
+  servers: readonly { name: string; url: string }[];
+  /** Confirms a selection once. Later calls can only withdraw servers. */
+  confirmServers?: (names: readonly string[]) => void;
   /** Ends this grant early if the agent cannot take the tools. */
   release?: () => void;
 }

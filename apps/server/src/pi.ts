@@ -36,6 +36,7 @@ export function piAdapter(
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: true,
       steer: true,
       images: true,
       files: true,
@@ -118,7 +119,19 @@ async function startPi(
       output: output!,
       release: tools.release,
       handover: process.extraPipe
-        ? giveTools(process.extraPipe, tools, clock)
+        ? giveTools(process.extraPipe, tools, clock, (name) =>
+            open.report({
+              type: "item-added",
+              key: "mcp-" + name,
+              content: {
+                kind: "notice",
+                text:
+                  "Pi could not register the MCP server " +
+                  name +
+                  ". The name may already be in use.",
+              },
+            }),
+          )
         : Promise.resolve(false),
     },
   );
