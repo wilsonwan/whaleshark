@@ -9,7 +9,7 @@ import { shortCredential } from "../mcp/secrets.ts";
 import type { McpList } from "../mcp/list.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { Grant } from "./tokens.ts";
-import { HttpSlots, type HttpOptions } from "./http-transport.ts";
+import type { HttpOptions } from "./http-transport.ts";
 import { RelayBudget, maxMcpSessionsPerToken } from "./relay-buffers.ts";
 import { RelayLink, refuse, startMs } from "./relay-link.ts";
 import type { decodeMessage } from "./relay-message.ts";
@@ -55,10 +55,12 @@ export class CommandRelay {
   #grants = new Map<Grant, Map<string, Route>>();
   #groups = new Map<string, Map<string, Promise<void>>>();
   #count = 0;
-  #slots = new HttpSlots();
+  #slots: HttpOptions["slots"];
 
   constructor(options: RelayOptions) {
     this.#options = options;
+    this.#slots = options.list.oauth.http.slots;
+    options.list.oauth.http.resolve = options.resolve;
     options.list.changed = (credential) => this.#refresh(credential);
   }
 
@@ -145,6 +147,16 @@ export class CommandRelay {
           route.reading.abort();
           route.reading = new AbortController();
           for (const link of route.links) link.close();
+        } else if (
+          route.transport.kind === "http" &&
+          route.transport.auth === "oauth" &&
+          route.links.size
+        ) {
+          const token = this.#options.list.oauth.current(route.id, route.transport);
+          for (const link of route.links) {
+            if (!token) link.close();
+            else link.bearer(token.access);
+          }
         }
       }
     }
@@ -212,7 +224,6 @@ export class CommandRelay {
       log("Refused MCP work for " + route.id + " in session " + session + ": " + limit);
     const transport = route.transport;
     if (transport.kind === "http") {
-      if (this.#slots.full) return res.writeHead(503).end();
       const { list, resolve } = this.#options;
       const credentials = list.values(route.id);
       if (!credentials) return refuse(res, id, "The MCP server " + name + " needs a secret.");
@@ -224,8 +235,10 @@ export class CommandRelay {
         short();
         return refuse(res, id, "The MCP server connection ended.");
       }
-      if (transport.auth === "oauth")
-        return refuse(res, id, "Sign in to " + name + " in Whaleshark.");
+      const oauth = transport.auth === "oauth" ? list.oauth : undefined;
+      const token = oauth?.available(route.id, transport, true);
+      if (oauth && !token) return refuse(res, id, "Sign in to " + name + " in Whaleshark.");
+      if (this.#slots.full) return res.writeHead(503).end();
       if (route.links.size >= maxMcpSessionsPerToken) {
         const oldest = [...route.links].find((link) => !link.starting);
         if (!oldest) return res.writeHead(503).end();
@@ -244,6 +257,15 @@ export class CommandRelay {
         ended: () => route.links.delete(link),
         http: {
           transport,
+          ...(oauth &&
+            token && {
+              oauth: {
+                before: () => oauth.before(route.id, transport),
+                current: () => oauth.current(route.id, transport),
+                response: (generation: string, status: number) =>
+                  oauth.response(route.id, transport, generation, status),
+              },
+            }),
           listener: route.listener,
           slots: this.#slots,
           resolve,
@@ -258,6 +280,7 @@ export class CommandRelay {
             log("MCP server " + route.id + " in session " + session + ": HTTP " + code),
         },
       });
+      if (token) link.bearer(token.access);
       route.links.add(link);
       link.handle(res, method, version, body, elapsed);
       return;

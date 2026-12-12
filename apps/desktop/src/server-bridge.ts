@@ -48,7 +48,11 @@ export function installServerBridge(
   );
   ipc.handle(serverChannels.getState, (event) => (own(event) ? connection.state : undefined));
   ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
-    own(event) && method !== "pages.read"
+    own(event) &&
+    method !== "pages.read" &&
+    method !== "mcp.signInStart" &&
+    method !== "mcp.signInFinish" &&
+    method !== "mcp.signInCancel"
       ? connection.request(method, params, options, machine)
       : undefined,
   );
