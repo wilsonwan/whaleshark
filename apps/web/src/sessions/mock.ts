@@ -5,6 +5,7 @@ import {
   describeIssue,
   errorCode,
   filesFindParamsSchema,
+  maxFindPaths,
   maxMessageAttachments,
   maxPagesPerSession,
   maxSnoozeMs,
@@ -160,6 +161,7 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  filePaths?: readonly string[];
   /** The agent that answers messages. The scripted mock agent unless a test gives its own. */
   agent?: MockAgent;
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
@@ -755,7 +757,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ) {
       return failed(`No project has the id ${JSON.stringify(target.project)}`, errorCode.notFound);
     }
-    return ok({ paths: sampleMatches(query), complete: true });
+    return ok({
+      paths: sampleMatches(query, options.filePaths).slice(0, maxFindPaths),
+      complete: true,
+    });
   };
 
   function send(
