@@ -85,6 +85,23 @@ class RemoteCommand(
         channel.session.close(true)
     }
 
+    fun sendEof() {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_EOF)
+        packet.putUInt(channel.recipient)
+        session.writePacket(packet)
+    }
+
+    fun sendStatus(status: Int) {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST)
+        packet.putUInt(channel.recipient)
+        packet.putString("exit-status")
+        packet.putBoolean(false)
+        packet.putUInt(status.toLong())
+        session.writePacket(packet)
+    }
+
     fun exitBySignal() {
         val session = channel.session
         val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST)

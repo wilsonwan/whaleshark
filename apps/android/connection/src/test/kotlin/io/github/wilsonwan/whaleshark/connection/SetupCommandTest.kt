@@ -56,6 +56,7 @@ class SetupCommandTest {
         Stdout,
         Stderr,
         Status,
+        Close,
     }
 
     private class Link(
@@ -115,6 +116,8 @@ class SetupCommandTest {
         }
 
         override suspend fun probe() = error("No keep-alives")
+
+        override suspend fun awaitClose() = at(Stage.Close)
 
         override fun release() {
             releases++

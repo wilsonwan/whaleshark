@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
@@ -243,7 +244,7 @@ private class SshlibConnection(
             session.close()
             return null
         }
-        return SshlibCommand(session)
+        return SshlibCommand(session, client)
     }
 
     override suspend fun close() {
@@ -286,7 +287,10 @@ private fun blobType(blob: ByteArray): String {
     return String(blob, Int.SIZE_BYTES, length, Charsets.US_ASCII)
 }
 
-private class SshlibCommand(private val session: SshSession) : SshCommand {
+private class SshlibCommand(
+    private val session: SshSession,
+    private val client: LibraryClient,
+) : SshCommand {
     override val stdout: ReceiveChannel<ByteArray> = session.stdout
     override val stderr: ReceiveChannel<ByteArray> = session.stderr
 
@@ -295,6 +299,13 @@ private class SshlibCommand(private val session: SshSession) : SshCommand {
     }
 
     override suspend fun finishInput() = session.sendEof()
+
+    override suspend fun awaitClose() {
+        // sshlib 0.6.11 ends both streams at EOF. It exposes CLOSE only through isOpen,
+        // and on disconnect closes the transport before marking the channels closed.
+        while (session.isOpen) delay(10)
+        if (!client.isAuthenticated) throw IOException()
+    }
 
     override fun release() = session.close()
 

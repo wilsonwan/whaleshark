@@ -72,6 +72,8 @@ class AttachLimitsTest {
 
         override suspend fun finishInput(): Unit = error("Unexpected EOF")
 
+        override suspend fun awaitClose(): Unit = error("Unexpected channel close")
+
         override fun release(): Unit = error("Unexpected channel release")
 
         override suspend fun probe(): Unit = stop()

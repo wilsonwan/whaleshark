@@ -65,6 +65,54 @@ class SetupSshTest {
     private suspend fun SetupConnection.step(check: () -> Unit = {}) =
         run(byteArrayOf(1), WAIT_SECONDS.seconds, check, {}, {})
 
+    @Test fun disconnectAfterStatusInterruptsTheCommand() = lostOutput(false)
+
+    @Test fun losingFlushedOutputAfterStatusInterruptsTheCommand() = lostOutput(true)
+
+    private fun lostOutput(holdTail: Boolean) = sshTest {
+        val server = server()
+        val command = CompletableDeferred<RemoteCommand>()
+        server.setup = {
+            check(it.stdin.readBytes().size == 1)
+            it.sendStatus(0)
+            it.write("part")
+            command.complete(it)
+            it.awaitExit()
+        }
+        (if (holdTail) LoopbackRelay(server.address) else null).use { relay ->
+            val entry = phone.entry(relay?.address ?: server.address)
+            if (relay != null) phone.knownHosts.trust(entry.id, relay.address, server.hostKey)
+            val machine = MachineConnection(entry, phone.parts(), phone.scope)
+            val received = StringBuilder()
+            val consumed = CompletableDeferred<Unit>()
+            val result = async {
+                machine.withSetup(false) { setup ->
+                    setup.run(
+                        byteArrayOf(1),
+                        WAIT_SECONDS.seconds,
+                        {},
+                        {
+                            received.append(it.decodeToString())
+                            if (received.length >= 4) consumed.complete(Unit)
+                        },
+                        {},
+                    )
+                }
+            }
+            consumed.await()
+            val remote = command.await()
+            if (relay == null) remote.disconnect()
+            else {
+                relay.pause()
+                remote.write("tail")
+                relay.awaitHeldReply()
+                relay.cutConnections()
+            }
+            assertEquals(SetupResult.Completed(CommandResult.Interrupted(true)), result.await())
+            assertEquals("part", received.toString())
+        }
+    }
+
     @Test
     fun anExitSignalWithoutAStatusIsInterrupted() = sshTest {
         val server = server()

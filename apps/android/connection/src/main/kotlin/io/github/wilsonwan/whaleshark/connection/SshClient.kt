@@ -122,6 +122,9 @@ interface SshCommand {
     /** Ends input once, leaving both streams and the exit status readable. */
     suspend fun finishInput()
 
+    /** Waits for the peer to close this channel. Throws if the connection ends first. */
+    suspend fun awaitClose()
+
     /** Releases just this channel. Unread output can be lost. */
     fun release()
 

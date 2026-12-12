@@ -8,6 +8,7 @@ import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.CompletableDeferred
 
 class LoopbackRelay(@Volatile var target: Address) : Closeable {
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
@@ -15,6 +16,7 @@ class LoopbackRelay(@Volatile var target: Address) : Closeable {
     private val lock = ReentrantLock()
     private val resumed = lock.newCondition()
     private var paused = false
+    private val heldReply = CompletableDeferred<Unit>()
 
     val address: Address
         get() = Address("127.0.0.1", server.localPort)
@@ -26,7 +28,7 @@ class LoopbackRelay(@Volatile var target: Address) : Closeable {
                 val upstream = Socket(InetAddress.getLoopbackAddress(), target.port)
                 sockets += listOf(client, upstream)
                 start("test-relay-up") { pump(client, upstream) }
-                start("test-relay-down") { pump(upstream, client) }
+                start("test-relay-down") { pump(upstream, client, heldReply) }
             }
         }
     }
@@ -42,20 +44,31 @@ class LoopbackRelay(@Volatile var target: Address) : Closeable {
         }
     }
 
-    override fun close() {
-        resume()
-        server.close()
+    suspend fun awaitHeldReply() = heldReply.await()
+
+    fun cutConnections() {
         sockets.forEach { it.close() }
     }
 
-    private fun pump(from: Socket, to: Socket) {
+    override fun close() {
+        server.close()
+        cutConnections()
+        resume()
+    }
+
+    private fun pump(from: Socket, to: Socket, held: CompletableDeferred<Unit>? = null) {
         val buffer = ByteArray(16 * 1024)
         from.use {
             to.use {
                 while (true) {
                     val read = from.getInputStream().read(buffer)
                     if (read < 0) return
-                    lock.withLock { while (paused) resumed.await() }
+                    lock.withLock {
+                        while (paused) {
+                            held?.complete(Unit)
+                            resumed.await()
+                        }
+                    }
                     to.getOutputStream().write(buffer, 0, read)
                 }
             }

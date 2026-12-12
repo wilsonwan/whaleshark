@@ -147,6 +147,7 @@ internal constructor(
                         val code = status.await()
                         out.await()
                         err.await()
+                        opened.awaitClose()
                         CommandResult.Exited(code)
                     }
                 } ?: CommandResult.TimedOut(launched)
