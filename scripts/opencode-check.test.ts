@@ -5,6 +5,7 @@ import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
+  capabilityReport,
   trustFixture,
   configDigest,
   observations,
@@ -203,4 +204,11 @@ test("the approval check requires the requested decision, edit, question and tru
   } finally {
     await root.remove();
   }
+});
+
+test("the conversation check names every omission", () => {
+  expect(capabilityReport({ images: true, files: false, steer: false })).toContain(
+    "Omissions files, steer",
+  );
+  expect(capabilityReport({ images: true })).toContain("Omissions none");
 });

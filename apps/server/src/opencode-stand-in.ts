@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Rule } from "./opencode-permissions.ts";
 import { OpenCodeScripts } from "./opencode-stand-in-scripts.ts";
 
@@ -34,6 +35,8 @@ interface Session {
   agent: string;
   location: { directory: string };
   permissions: Rule[];
+  model?: { providerID: string; id: string; variant: string };
+  inbox?: { id: string; sessionID: string; type: string }[];
 }
 
 async function serve() {
@@ -49,6 +52,27 @@ async function serve() {
   let origin = "";
   let finishSwitch: (() => void) | undefined;
 
+  const models = [
+    {
+      id: "example",
+      name: "Example",
+      providerID: "test",
+      type: "chat",
+      variants: [{ id: "high" }, { id: "low" }, { id: "refused" }],
+      capabilities: { input: ["text", "image"] },
+    },
+    {
+      id: "plain",
+      name: "Plain",
+      providerID: "test",
+      type: "chat",
+      variants: [],
+      capabilities: { input: ["text"] },
+    },
+  ];
+  let commands = [{ name: "review", description: "Review changes" }];
+  let finishSteer: (() => void) | undefined;
+  let usage = 0;
   const server = createServer(async (req, res) => {
     function json(value: unknown, status = 200) {
       res.writeHead(status, { "content-type": "application/json" });
@@ -72,6 +96,31 @@ async function serve() {
       return;
     }
 
+    if (pathname === "/api/model" || pathname === "/api/model/default") {
+      if (process.env.OPENCODE_CONFIG_CONTENT && pathname === "/api/model") {
+        writeFileSync(
+          join(homedir(), "listing"),
+          JSON.stringify({
+            pid: process.pid,
+            folder: process.cwd(),
+            config: process.env.OPENCODE_CONFIG_CONTENT,
+          }) + "\n",
+          { flag: "a" },
+        );
+        if (scenario === "models-hang") return;
+        if (scenario === "models-fail") return json({}, 503);
+      }
+      return json({ data: pathname.endsWith("default") ? models[0] : models });
+    }
+    if (pathname === "/api/command") return json({ data: commands });
+    if (pathname === `/api/experimental/session/${session?.id}/context/usage`)
+      return json({
+        data: {
+          sessionID: session?.id,
+          throughSeq: ++usage,
+          window: { measured: 321, limit: 4096 },
+        },
+      });
     if (req.method === "GET" && pathname === "/api/config") {
       const config = [];
       for (const file of [
@@ -89,7 +138,17 @@ async function serve() {
     const body = JSON.parse(read.bytes.toString("utf8") || "{}") as Pick<
       Session,
       "agent" | "location" | "permissions"
-    > & { id: string; text: string; decision: string; answer: unknown };
+    > & {
+      id: string;
+      text: string;
+      decision: string;
+      answer: unknown;
+      name: string;
+      model: NonNullable<Session["model"]>;
+      delivery: string;
+      resume: boolean;
+      files?: { uri: string; name: string }[];
+    };
     if (req.method === "POST" && pathname === "/api/session") {
       if (scenario === "refuse") return json({}, 400);
       mkdirSync(store, { recursive: true });
@@ -108,8 +167,13 @@ async function serve() {
     if (req.method === "GET" && route === "") {
       if (!existsSync(join(store, id))) return json({ message: "Unknown session" }, 404);
       session = JSON.parse(readFileSync(join(store, id), "utf8")) as Session;
-      resumed = true;
-      return json({ data: session });
+      resumed = !scripts;
+      return json({
+        data: {
+          ...session,
+          time: { created: 1, updated: 1, busy: scripts?.script ? Date.now() : undefined },
+        },
+      });
     }
     if (!session || session.id !== id) return json({}, 404);
     if (req.method === "PATCH" && route === "") {
@@ -128,10 +192,39 @@ async function serve() {
     }
     if (req.method === "POST" && route === "/agent" && body.agent === "build") {
       session.agent = body.agent;
+      writeFileSync(join(store, id), JSON.stringify(session));
       res.writeHead(204).end();
       return;
     }
-    if (req.method === "POST" && route === "/prompt") {
+    if (req.method === "POST" && route === "/model") {
+      if (
+        body.model.variant === "refused" ||
+        (scenario === "refuse-default" && body.model.id === "example")
+      )
+        return json({}, 400);
+      session.model = body.model;
+      if (scenario === "partial") session.model.variant = "wrong";
+      writeFileSync(join(store, id), JSON.stringify(session));
+      return res.writeHead(204).end();
+    }
+    if (route === "/inbox") return json({ data: session.inbox ?? [] });
+    if (req.method === "DELETE" && route.startsWith("/inbox/")) {
+      session.inbox = session.inbox?.filter((entry) => entry.id !== route.slice(7));
+      writeFileSync(join(store, id), JSON.stringify(session));
+      return res.writeHead(204).end();
+    }
+    if (route.startsWith("/message/")) return json({}, 404);
+    if (req.method === "POST" && route === "/compact" && events) {
+      scripts ??= new OpenCodeScripts(id, () => session?.permissions ?? []);
+      scripts.stream = events;
+      json({ data: { id: body.id, sessionID: id, type: "compaction", delivery: "steer" } });
+      return scripts.compact(body.id);
+    }
+    if (req.method === "POST" && (route === "/prompt" || route === "/command")) {
+      if (route === "/command") {
+        if (!commands.some((c) => c.name === body.name) || body.id) return json({}, 400);
+        body.id = "msg_" + randomUUID();
+      }
       if (
         !events ||
         session.agent === "plan" ||
@@ -157,7 +250,22 @@ async function serve() {
         delivery: "steer",
         time: { created: 1 },
       };
-      if (script === "malformed")
+      if (body.resume === false && scripts) {
+        if (body.delivery !== "steer") return json({}, 400);
+        if (body.text === "refuse-steer") return json({}, 400);
+        if (scripts.script === "steer-keep" || body.text === "pending") {
+          (session.inbox ??= []).push(item);
+          writeFileSync(join(store, id), JSON.stringify(session));
+          if (body.text === "pending")
+            await new Promise<void>((resolve) => {
+              finishSteer = resolve;
+            });
+        } else await scripts.steer(body.id, body.text, body.files);
+        return json({ data: item });
+      }
+      if (session.inbox?.length) return json({ message: "An uncleared steer ran." }, 400);
+      if (route === "/command") res.writeHead(204).end();
+      else if (script === "malformed")
         res.writeHead(200, { "content-type": "application/json" }).end("{");
       else if (script === "shape") json({ data: { id: 5 } });
       else json({ data: item });
@@ -167,10 +275,18 @@ async function serve() {
       const trusted = existsSync(trustFile)
         ? readFileSync(trustFile, "utf8") === process.cwd()
         : undefined;
+      if (script === "commands") commands = [{ name: "check", description: "Check changes" }];
       await scripts.play(
         item,
         {
           ...session,
+          command: route === "/command" ? body.name : undefined,
+          files: body.files?.map((file) => ({
+            name: file.name,
+            value: file.uri.startsWith("file:")
+              ? readFileSync(fileURLToPath(file.uri), "utf8")
+              : file.uri,
+          })),
           trusted,
           folder: process.cwd(),
           args,
@@ -189,6 +305,7 @@ async function serve() {
     }
     if (req.method === "POST" && route === "/interrupt" && searchParams.get("resume") === "false") {
       finishSwitch?.();
+      finishSteer?.();
       json({ interrupted: true });
       await scripts.interrupt();
       return;

@@ -423,9 +423,14 @@ export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
   };
 }
 
-function onlyOpenCode(scenario = "normal", version = "2.5.1"): ServerSetup {
+function onlyOpenCode(
+  scenario = "normal",
+  version = "2.5.1",
+  omit?: (keyof AgentAdapter["capabilities"])[],
+): ServerSetup {
   return withAdapters([
     openCodeAdapter({
+      omit,
       locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
     }),
   ]);
@@ -816,6 +821,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
+  "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
+  "opencode-models-hang": onlyOpenCode("models-hang"),
   "opencode-old": onlyOpenCode("normal", "1.9.0"),
   "opencode-unknown": onlyOpenCode("normal", "unreadable"),
   "opencode-missing": onlyOpenCode("missing"),

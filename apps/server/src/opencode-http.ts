@@ -42,14 +42,19 @@ export class OpenCodeHttp {
   readonly #origin: string;
   readonly #authorization: string;
   readonly #clock: SessionClock;
-  readonly #open: AdapterOpenOptions;
+  readonly #open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report">;
   readonly #closed = new AbortController();
   readonly scrub: (value: string) => string;
   #pending = 0;
   readonly #secrets = new GivenSecrets();
   readonly #tails = new Map<string, string>();
 
-  constructor(origin: string, password: string, open: AdapterOpenOptions, clock: SessionClock) {
+  constructor(
+    origin: string,
+    password: string,
+    open: Pick<AdapterOpenOptions, "rawLog" | "drop" | "report">,
+    clock: SessionClock,
+  ) {
     this.#origin = origin;
     this.#open = open;
     this.#clock = clock;
@@ -161,6 +166,12 @@ export class OpenCodeHttp {
     const signal = AbortSignal.any([controller.signal, this.#closed.signal]);
     const timer = this.#clock.setTimeout(() => controller.abort(), requestMs);
     const privateBody =
+      path.startsWith("/model") ||
+      path.endsWith("/model") ||
+      path.includes("/context/usage") ||
+      path.endsWith("/inbox") ||
+      path.includes("/message/msg_ws_") ||
+      (fields(body) && Array.isArray(body.files)) ||
       path === "/config" ||
       (path === "/session" && kind === "POST") ||
       /^\/session\/[\w-]+$/.test(path) ||

@@ -34,6 +34,8 @@ export class OpenCodeScripts {
   #sessionID: string;
   #seq = 0;
   #message = "";
+  #model: unknown = model;
+  #received = 0;
   #permissions = new Map<string, Fields & { resources: string[] }>();
   #forms = new Map<string, Fields>();
   #rules: () => Rule[];
@@ -54,7 +56,7 @@ export class OpenCodeScripts {
     return this.#write(
       JSON.stringify({
         id: `evt_${seq}`,
-        created: seq,
+        created: Date.now(),
         type,
         data: { sessionID: this.#sessionID, ...data },
       }),
@@ -66,7 +68,7 @@ export class OpenCodeScripts {
     await this.#send("session.step.started", {
       assistantMessageID: this.#message,
       agent: "build",
-      model,
+      model: this.#model,
       started: 1,
     });
   }
@@ -266,6 +268,48 @@ export class OpenCodeScripts {
       await this.#send("session.execution.interrupted", { reason: "user" });
   }
 
+  async steer(id: string, text: string, files: unknown) {
+    await this.#send("session.inbox.enqueued", { inboxID: id });
+    if (text === "reconnect") {
+      this.#messages.unshift({ type: "idle", outcome: "succeeded" }, { type: "user", id, text });
+      this.stream?.end();
+      return;
+    }
+    await this.#send("session.inbox.delivered", { inboxID: id });
+    await this.#send("session.inbox.delivered", { inboxID: id });
+    if (this.script !== "steer") return;
+    if (files) {
+      await this.#step();
+      await this.#text(JSON.stringify(files));
+    }
+    if (++this.#received === 2 || text === "finish")
+      await this.#send("session.execution.succeeded");
+  }
+
+  async compact(id: string) {
+    const reason = "manual";
+    await this.#send("session.inbox.enqueued", { inboxID: id });
+    await this.#send("session.execution.started");
+    await this.#send("session.compaction.started", { reason, inputID: id });
+    if (this.script === "compact-hold") return;
+    if (this.script === "compact-replay") {
+      this.#messages = [
+        { type: "idle", outcome: "succeeded" },
+        { type: "compaction", id, status: "completed", reason },
+      ];
+      this.stream?.end();
+      return;
+    }
+    if (this.script === "compact-fail")
+      await this.#send("session.compaction.failed", {
+        reason,
+        inputID: id,
+        error: { type: "model", message: "Could not compact." },
+      });
+    else await this.#send("session.compaction.ended", { reason, text: "Summary" });
+    await this.#send("session.execution.succeeded");
+  }
+
   async play(
     item: { id: string; payload: { text: string } },
     environment: Fields,
@@ -273,6 +317,9 @@ export class OpenCodeScripts {
   ) {
     const [script, arg] = item.payload.text.split(" ");
     this.script = script;
+    this.#model = environment.model ?? model;
+    this.#received = 0;
+    this.#messages = [{ type: "user", id: item.id, text: item.payload.text, time }];
     this.#permissions.clear();
     this.#forms.clear();
     if (script === "drop-requests") {
@@ -295,7 +342,37 @@ export class OpenCodeScripts {
     if (script === "idle-only") return this.#send("session.idle");
     await this.#send("session.execution.started");
     await this.#step();
+    if (environment.command) {
+      await this.#text(
+        JSON.stringify({
+          name: environment.command,
+          text: item.payload.text,
+          files: environment.files,
+        }),
+      );
+      return this.#send("session.execution.succeeded");
+    }
     switch (script) {
+      case "steer":
+      case "steer-keep":
+        await this.#text("Working");
+        return;
+      case "models":
+        await this.#text(JSON.stringify(this.#model));
+        break;
+      case "look":
+        await this.#text(JSON.stringify({ text: item.payload.text, files: environment.files }));
+        break;
+      case "commands":
+        await this.#send("command.updated");
+        break;
+      case "compact":
+        await this.#send("session.compaction.started", { reason: "auto" });
+        await this.#send("session.compaction.ended", { reason: "auto", text: "Summary" });
+        break;
+      case "usage":
+        await this.#send("session.usage.updated", { tokens: { input: 9999 } });
+        break;
       case "late-mode":
       case "slow":
       case "deaf":

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { AgentModels } from "./agent-models.ts";
+import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
@@ -106,10 +107,10 @@ test("discards a greeting over 4096 bytes and accepts the next address", async (
     expect(drops).toEqual(["an OpenCode startup line over 4 KiB"]);
     expect(raw.join("")).not.toContain("server listening");
     expect(await session.setMode("full-access")).toEqual({ outcome: "switched" });
-    expect(await session.setModel(null, null)).toMatchObject({ outcome: "refused" });
+    expect(await session.setModel(null, null)).toMatchObject({ outcome: "switched" });
     expect(
       await adapter.listModels({ env: options.env, signal: new AbortController().signal }),
-    ).toEqual([]);
+    ).toHaveLength(2);
   } finally {
     await session.close();
   }
@@ -157,7 +158,7 @@ test.each(["ask", "accept-edits", "full-access"] as const)(
     const turn = session.startTurn("silent", []);
     await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
     clock.advance(29_999);
-    expect(events.at(-1)?.type).toBe("reference");
+    expect(events.at(-1)?.type).toBe("commands");
     clock.advance(1);
     await turn;
     await session.close();
@@ -306,4 +307,117 @@ test("a body over the stand-in limit fails without refusing the stored mode", as
   } finally {
     await session.close();
   }
+});
+
+test.each(["models-hang", "models-fail"])("listing cleanup on %s", async (scenario) => {
+  const { adapter, clock, options } = setup(scenario);
+  const listing = new AgentModels({
+    clock,
+    environment: async () => options.env,
+    log: vi.fn(),
+    check: async () => ({ state: "ready", version: "2.5.1" }),
+  });
+  const result = listing.list(adapter).catch((error: unknown) => error);
+  const record = await vi.waitFor(
+    () =>
+      JSON.parse(readFileSync(join(home, "listing"), "utf8")) as { folder: string; pid: number },
+    { timeout: 10000 },
+  );
+  if (scenario === "models-hang") {
+    expect(statSync(record.folder).mode & 0o777).toBe(0o700);
+    clock.advance(30000);
+  }
+  expect(await result).toMatchObject({
+    code: scenario === "models-hang" ? "timed_out" : "agent_unavailable",
+  });
+  await waitUntilGone(record.pid);
+  await vi.waitFor(() => expect(existsSync(record.folder)).toBe(false));
+});
+
+test.each(["partial", "refuse-default"])("a %s switch never reports success", async (scenario) => {
+  const { adapter, options, events } = setup(scenario);
+  const session = await adapter.open(options);
+  try {
+    await session.startTurn("slow", []);
+    await vi.waitFor(() => expect(events.some((e) => e.type === "text-appended")).toBe(true));
+    const result = await session.setModel(null, null);
+    expect(result).toMatchObject({ outcome: scenario === "partial" ? "failed" : "refused" });
+    if (scenario === "partial")
+      await vi.waitFor(() =>
+        expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" })),
+      );
+    else session.interrupt();
+  } finally {
+    await session.close();
+  }
+});
+
+test("a refused stored level never reaches the prompt", async () => {
+  const { adapter, options, events, raw } = setup();
+  const session = await adapter.open({
+    ...options,
+    model: "test/example",
+    thinkingLevel: "refused",
+  });
+  await session.startTurn("do not send", []);
+  await session.close();
+  expect(raw.join(" ")).not.toContain("/prompt");
+  expect(events).toContainEqual(expect.objectContaining({ outcome: "failed" }));
+});
+
+test("an image steer waits for a switch and cannot reach a text-only model", async () => {
+  const { adapter, options, events, raw, logs } = setup();
+  const path = join(folder, "image");
+  writeFileSync(path, "x");
+  const image = { kind: "image", mediaType: "image/png", size: 1, name: "x", path } as const;
+  const session = await adapter.open(options);
+  try {
+    await session.startTurn("steer", []);
+    const change = session.setModel("test/plain", null);
+    session.steer("key", "", [image]);
+    expect(await change).toEqual({ outcome: "switched" });
+    await vi.waitFor(() => expect(logs.join(" ")).toContain("does not take images"));
+    expect(raw.filter((line) => line.includes("/prompt"))).toHaveLength(1);
+    expect(events.some((event) => event.type === "message-taken")).toBe(false);
+    session.interrupt();
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  } finally {
+    await session.close();
+  }
+});
+
+test("a steer with attachments preserves order, and oversized messages are never submitted", async () => {
+  const { adapter, options, events, raw, logs } = setup();
+  const path = join(folder, "a file");
+  writeFileSync(path, "x");
+  const image = { kind: "image", mediaType: "image/png", size: 1, name: "x", path } as const;
+  const file = { ...image, kind: "file", mediaType: null } as const;
+  const large = [5, 5, 2].map((mb) => ({ ...image, size: mb * 1024 * 1024 }));
+  const session = await adapter.open(options);
+  try {
+    await session.startTurn("steer", []);
+    session.steer("too-large", "", large);
+    session.steer("ok", "finish", [image, file]);
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), {
+      timeout: 5000,
+    });
+    expect(logs).toContain(
+      "These images are too large to send together. Try fewer or smaller images.",
+    );
+    expect(events.filter((e) => e.type === "message-taken")).toEqual([
+      { type: "message-taken", key: "ok" },
+    ]);
+    expect(events.at(-2)).toMatchObject({
+      content: { text: expect.stringMatching(/data:image\/png;base64,eA==.*file:.*a%20file/) },
+    });
+    await session.startTurn("", large);
+  } finally {
+    await session.close();
+  }
+  expect(events).toContainEqual({
+    type: "turn-ended",
+    outcome: "failed",
+    error: "These images are too large to send together. Try fewer or smaller images.",
+  });
+  expect(raw.filter((line) => line.includes("/prompt"))).toHaveLength(2);
 });
