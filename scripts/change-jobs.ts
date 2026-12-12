@@ -8,6 +8,7 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
       bundle: true,
       package: true,
       android: true,
+      release: true,
     };
   const jobs = {
     windows: false,
@@ -16,8 +17,10 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
     build: false,
     bundle: false,
     android: false,
+    release: false,
   };
   for (const path of paths) {
+    jobs.release ||= affectsRelease(path);
     if (path.startsWith("apps/android/")) {
       jobs.android = true;
       jobs.test ||= path === "apps/android/version.txt";
@@ -36,10 +39,39 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
   return { ...jobs, package: jobs.build };
 }
 
+function releaseInput(path: string) {
+  return (
+    /^(?:package\.json|pnpm-(?:workspace|lock)\.yaml|\.node-version|\.npmrc)$/.test(path) ||
+    /^apps\/(desktop|server)\/package\.json$/.test(path) ||
+    /^\.github\/workflows\/(check|release|release-build|android-release)\.yml$/.test(path) ||
+    path.startsWith(".github/actions/install/") ||
+    /^scripts\/.*(release|set-version|signing|apk|android-setup|android-bounded-read)/.test(path) ||
+    path.startsWith("packages/server-release/") ||
+    path === "packages/protocol/src/server-version.ts"
+  );
+}
+
+function affectsRelease(path: string) {
+  return (
+    releaseInput(path) ||
+    /^scripts\/.*(package|bundle|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
+      path,
+    ) ||
+    /^apps\/android\/(version\.txt|signing-certificate\.txt|gradle\/.*|gradlew(?:\.bat)?|.*(?:\.gradle\.kts|gradle\.properties|\.pro)$)/.test(
+      path,
+    ) ||
+    /^apps\/desktop\/(release-key\.pub|assets\/|src\/(update\/|packager|bounded-file|setup\/release))/.test(
+      path,
+    ) ||
+    /^apps\/server\/(node-runtime\.json|src\/bundle\/)/.test(path) ||
+    /^(?:apps\/(?:desktop|server|web)\/)?(?:vite\.config\.ts|tsconfig[^/]*\.json|package\.json)$/.test(
+      path,
+    ) ||
+    /^packages\/(?:protocol|server-release)\/package\.json$/.test(path)
+  );
+}
+
 const androidScripts = new Set([
-  "scripts/verify-apk.ts",
-  "scripts/apk-certificate.ts",
-  "scripts/release-version.ts",
   "scripts/check-gradle-wrapper.ts",
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
@@ -48,12 +80,8 @@ const androidScripts = new Set([
 function affectsAndroid(path: string) {
   return (
     path.startsWith("packages/protocol/src/") ||
-    path.startsWith("packages/server-release/src/") ||
+    releaseInput(path) ||
     path === "apps/web/src/theme/tokens.css" ||
-    path === ".node-version" ||
-    path === ".github/workflows/check.yml" ||
-    path === ".github/workflows/android-release.yml" ||
-    path.startsWith(".github/actions/install/") ||
     path.startsWith("scripts/android-") ||
     androidScripts.has(path)
   );
