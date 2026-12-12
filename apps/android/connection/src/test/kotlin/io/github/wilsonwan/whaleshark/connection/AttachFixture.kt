@@ -74,6 +74,20 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
     fun attacher(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
         Attacher(scope, client, keys, knownHosts, prompts, log, APP_VERSION, limits)
 
+    /** Waits are as short as they can be. */
+    fun parts(limits: AttachLimits = AttachLimits()) =
+        ConnectionParts(
+            SshlibClient(),
+            keys,
+            knownHosts,
+            prompts,
+            { false },
+            log,
+            APP_VERSION,
+            limits,
+            random = { 1.0 },
+        )
+
     fun pin(server: TestSshServer) {
         knownHosts.trust("machine-1", server.address, server.hostKey)
     }

@@ -203,6 +203,9 @@ class TestSshServer(
 
     fun openSessionCount() = openSessions.get()
 
+    /** Cuts every connection without a word. */
+    fun cutConnections() = server.activeSessions.forEach { it.close(true) }
+
     fun awaitNoSessions() {
         openSessions.await("MINA to see every session closed") { it == 0 }
     }
