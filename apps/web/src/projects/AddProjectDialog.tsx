@@ -1,8 +1,9 @@
-import { entryPath } from "@whaleshark/protocol";
 import { ArrowUp, Folder, House, Link2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { PathText } from "../git/PathText";
+import { plainText } from "../git/paths";
 import { useSource } from "../sessions/data";
-import type { FolderEntry, FolderListing } from "../sessions/project-actions";
+import { entryPath, type FolderEntry, type FolderListing } from "../sessions/project-actions";
 import {
   closeAddProject,
   focusAfterClose,
@@ -43,7 +44,7 @@ export function typedParent(path: string): string | null {
 /** The accessible name of a row: its name and the marks that apply. */
 export function rowName(entry: FolderEntry): string {
   return [
-    entry.name,
+    plainText(entry.name),
     entry.link && "link",
     entry.git && "Git repository",
     entry.project !== undefined && "already added",
@@ -85,10 +86,18 @@ export function AddProjectDialog() {
     setWasOpen(open);
     if (open) setOpening(opening + 1);
   }
-  return <AddProject key={opening} open={open} />;
+  return <FolderDialog key={opening} open={open} onClose={closeAddProject} />;
 }
 
-function AddProject({ open }: { open: boolean }) {
+export function FolderDialog({
+  open,
+  onClose,
+  worktree = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  worktree?: boolean;
+}) {
   const source = useSource();
   const listId = useId();
   const fieldId = useId();
@@ -253,6 +262,14 @@ function AddProject({ open }: { open: boolean }) {
 
   async function add() {
     setAdding(true);
+    if (worktree) {
+      const result = await source.updateSettings({ worktreeFolder: field });
+      if (!mounted.current) return;
+      setAdding(false);
+      if (result.ok) onClose();
+      else setAddFailure(result.failure.message);
+      return;
+    }
     const outcome = await source.addProject(field);
     if (!mounted.current || getOverlays().addProject === null) return;
     setAdding(false);
@@ -268,15 +285,15 @@ function AddProject({ open }: { open: boolean }) {
 
   return (
     <Dialog
-      title="Add project"
+      title={worktree ? "Worktree folder" : "Add project"}
       size="large"
       open={open}
       onOpenChange={(next) => {
         // While an add is on its way the dialog stays open, so its outcome is always shown.
-        if (!next && !adding) closeAddProject();
+        if (!next && !adding) onClose();
       }}
       initialFocus={list}
-      finalFocus={focusAfterClose}
+      finalFocus={worktree ? undefined : focusAfterClose}
       footer={
         <>
           <DialogClose>
@@ -284,10 +301,10 @@ function AddProject({ open }: { open: boolean }) {
           </DialogClose>
           <Button
             variant="primary"
-            disabled={field === "" || adding || fieldIsProject}
+            disabled={field === "" || adding || (!worktree && fieldIsProject)}
             onClick={() => void add()}
           >
-            Add project
+            {worktree ? "Choose folder" : "Add project"}
           </Button>
         </>
       }
@@ -315,13 +332,16 @@ function AddProject({ open }: { open: boolean }) {
           role="alert"
           className="text-small text-error [overflow-wrap:anywhere] empty:hidden"
         >
-          {addFailure}
+          {addFailure && <PathText text={addFailure} />}
         </p>
       </div>
       <div className="flex flex-col overflow-hidden rounded-lg border border-line">
         <div className="flex items-center gap-1.5 border-b border-line bg-surface px-2.5 py-1.5">
-          <span className="min-w-0 flex-1 truncate font-code text-code text-muted" title={location}>
-            {location}
+          <span
+            className="min-w-0 flex-1 truncate font-code text-code text-muted"
+            title={plainText(location)}
+          >
+            <PathText text={location} />
           </span>
           <Button icon={<ArrowUp />} disabled={up === null} onClick={goUp}>
             Up
@@ -341,7 +361,7 @@ function AddProject({ open }: { open: boolean }) {
             ref={list}
             role="listbox"
             tabIndex={0}
-            aria-label={`Folders in ${location}`}
+            aria-label={`Folders in ${plainText(location)}`}
             aria-activedescendant={selectedIndex === -1 ? undefined : optionId(selectedIndex)}
             aria-busy={loading}
             onKeyDown={onListKey}
@@ -370,7 +390,9 @@ function AddProject({ open }: { open: boolean }) {
                 )}
               >
                 <Folder className="text-subtle" />
-                <span className="min-w-0 truncate">{entry.name}</span>
+                <span className="min-w-0 truncate">
+                  <PathText text={entry.name} />
+                </span>
                 {entry.link ? <Link2 aria-hidden className="text-subtle" /> : null}
                 <span className="flex-1" />
                 {entry.git ? <Badge>Git</Badge> : null}
@@ -386,7 +408,7 @@ function AddProject({ open }: { open: boolean }) {
                 failure === null ? "text-muted" : "text-error",
               )}
             >
-              {message}
+              <PathText text={message} />
             </p>
           ) : null}
           <p

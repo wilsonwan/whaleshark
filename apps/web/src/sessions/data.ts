@@ -35,9 +35,20 @@ export interface MachineSettings {
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
+  worktreeFolder?: string | null;
+  branchPrefix?: string;
 }
 
+export type Bases = Result<"worktrees.bases">;
+export type Base = Bases["default"];
+export type WorktreeDefaults = Bases["defaults"];
+export type WorktreeDetails = Result<"sessions.worktree">;
+export type WorktreeCheck = Result<"worktrees.check">;
+export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
+
 export type SettingsChange =
+  | { worktreeFolder: string | null }
+  | { branchPrefix: string }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust };
 
@@ -209,6 +220,7 @@ export interface Model {
 }
 
 export interface StartRequest {
+  worktree?: { base: Base; branch?: string };
   project: string;
   agent: string;
   /** The first message, already trimmed. */
@@ -227,11 +239,23 @@ export interface StartRequest {
   first message was not sent.
 */
 export type StartOutcome =
-  | { outcome: "started"; session: string }
+  | { outcome: "started"; session: string; copied?: Copied }
   | { outcome: "not-started"; failure: Failure }
-  | { outcome: "not-sent"; session: string; failure: Failure };
+  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
 export interface SessionSource extends SetupSource {
+  listBases: (project: string) => Promise<Outcome<Bases>>;
+  setWorktreeSettings: (
+    project: string,
+    change: Partial<WorktreeDefaults>,
+  ) => Promise<Outcome<void>>;
+  worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  checkWorktree: (session: string) => Promise<Outcome<WorktreeCheck>>;
+  removeWorktree: (
+    session: string,
+    fingerprint: string,
+    deleteUnpushedBranch: boolean,
+  ) => Promise<Outcome<Result<"worktrees.remove">>>;
   /** The current projects and sessions, or undefined while the source has delivered nothing. */
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */

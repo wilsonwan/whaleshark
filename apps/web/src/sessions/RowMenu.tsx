@@ -9,6 +9,7 @@ import {
   PinOff,
   Sun,
 } from "lucide-react";
+import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSubmenu } from "../ui/Menu";
 import type { RowAction, SessionSource } from "./data";
 import type { Section, Session } from "./model";
@@ -34,6 +35,7 @@ export function RowMenuItems({
   busy,
   run,
   onRename,
+  invoker,
 }: {
   session: Session;
   section: Section;
@@ -41,6 +43,7 @@ export function RowMenuItems({
   busy: boolean;
   run: RunAction;
   onRename: () => void;
+  invoker: () => HTMLElement | null;
 }) {
   const { id } = session;
   const listed = section === "needs-you" || section === "sessions";
@@ -73,6 +76,7 @@ export function RowMenuItems({
           Mark as unread
         </MenuItem>
       )}
+      <WorktreeItems session={session} invoker={invoker} />
       {section === "sessions" ? (
         <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
