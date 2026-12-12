@@ -178,6 +178,14 @@ class ScriptsTest : SetupFixture() {
             shell.env["REDIRECT"] = "http://invalid"
             shell.expect("stage")
             assertTrue(stage(Cpu.X64) {}.failure().message.contains("Only HTTPS"))
+            val padding = 8192 - "Location: http://invalid\n".length - 1
+            shell.env["HEADER"] = padding.toString()
+            shell.expect("stage")
+            assertTrue(stage(Cpu.X64) {}.failure().message.contains("Only HTTPS"))
+            shell.env["HEADER"] = (padding + 1).toString()
+            shell.expect("stage")
+            assertFalse(stage(Cpu.X64) {}.failure().message.contains("Only HTTPS"))
+            shell.env.remove("HEADER")
             shell.env["REDIRECT"] = fixtureRelease.x64.url
             val before = shell.calls.size
             shell.expect("stage")

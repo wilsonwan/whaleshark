@@ -99,7 +99,11 @@ internal class ShellFixture(private val root: File, private val server: TestSshS
             [ "$*" = "-q -T 60 -O - --https-only --max-redirect=0 --server-response -i -" ] || exit 91
             read -r url
             [ "$url" = "$URL" ] || exit 92
-            if [ -n "$REDIRECT" ]; then echo "Location: $REDIRECT" >&2; exit 8; fi
+            if [ -n "$REDIRECT" ]; then
+                if [ -n "$HEADER" ]; then printf '%*s\n' "$HEADER" x >&2; fi
+                echo "Location: $REDIRECT" >&2
+                exit 8
+            fi
             $$download
         """,
         )
