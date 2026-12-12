@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
+import { latestVersion, migrations } from "../migrations.ts";
 import {
   connect,
   addProject,
@@ -26,7 +27,7 @@ test("migration 15 backs up version 14 and starts with an empty usage history", 
   backup.close();
   const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
   try {
-    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(latestVersion(migrations));
     expect(db.prepare("SELECT * FROM usage").all()).toEqual([]);
     const client = await connect();
     const session = await startSession(client);

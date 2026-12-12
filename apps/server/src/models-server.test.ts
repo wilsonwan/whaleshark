@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type KnownItem, type SessionEntity } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import {
   compactionError,
   contextLimit,
@@ -584,7 +585,9 @@ describe("migration 8", () => {
     const data: SessionEntity["data"] = await sessionData(client, session);
     expect(data).toMatchObject({ state: "done", model: null, thinkingLevel: null, context: null });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     migrated.close();
   });
 });

@@ -22,6 +22,7 @@ interface ItemFields {
 export interface UserMessage extends ItemFields {
   kind: "user";
   text: string;
+  from?: { session: string };
   attachments?: readonly Attachment[];
 }
 

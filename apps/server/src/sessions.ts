@@ -322,6 +322,35 @@ const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
   readonly usage: UsageHistory;
+  #waiting = new Set<(id: string) => void>();
+  #starts = new Map<string, number[]>();
+
+  conversation() {
+    return {
+      clock: this.#clock,
+      modes: this.#options.modes,
+      adapter: (agent: string) => this.adapter(agent),
+      starts: this.#starts,
+      waiting: this.#waiting,
+      fail: this.#escalate,
+      session: (id: string) => {
+        const live = this.#get(id);
+        return { id, data: this.#data(live), mode: live.record.mode };
+      },
+      active: () =>
+        Array.from(this.#sessions, ([id, live]) => ({ id, data: this.#data(live) })).sort(
+          (a, b) => b.data.lastActivity - a.data.lastActivity,
+        ),
+      scrub: (id: string, text: string) => this.#find(id)?.secrets.scrub(text) ?? text,
+      lastMessage: (id: string) => this.#store.lastAgentMessage(id),
+      fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
+      archived: (query: string, before: ArchivedPlace | undefined) =>
+        this.archivedPage({ query, before }),
+      matches: (title: string, project: string, query: string) =>
+        matchesWords({ record: { title }, projectName: project }, queryWords(query)),
+    };
+  }
+
   #options: SessionsOptions;
   #store: SessionStore;
   #titles: TitleQueue;
@@ -493,10 +522,12 @@ export class Sessions implements ToolSessions {
     worktree?: SessionWorktree,
   ): Result<"sessions.start"> {
     const { mode } = this.checkStart(params);
+    const source = activeSender(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
       project: params.project,
+      startedBy: source?.session ?? null,
       agent: params.agent,
       title: "",
       state: "idle",
@@ -521,6 +552,7 @@ export class Sessions implements ToolSessions {
       this.#store.insertSession(record);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
     });
+    source?.started?.(record.id);
     const live = this.#live(record);
     this.#sessions.set(record.id, live);
     // The directory changes before the reply, so a subscriber receives the change first.
@@ -650,6 +682,12 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
+    return live.timeline.withSender(activeSender(params)?.session ?? null, () =>
+      this.#send(live, params),
+    );
+  }
+
+  #send(live: Live, params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
@@ -2238,6 +2276,9 @@ export class Sessions implements ToolSessions {
 
   #put(live: Live): void {
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
+    if (this.#waiting.size && this.#data(live).state !== "working") {
+      for (const notify of this.#waiting) notify(live.record.id);
+    }
   }
 
   /**
@@ -2520,6 +2561,18 @@ export class Sessions implements ToolSessions {
   }
 }
 
+export const sender = Symbol("sending session");
+
+export interface SentBy {
+  [sender]: { session: string; signal: AbortSignal; started?: (id: string) => void };
+}
+
+export function activeSender(params: object) {
+  const source = (params as Partial<SentBy>)[sender];
+  if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
+  return source;
+}
+
 function ids(attachments: readonly StoredAttachment[]): string[] {
   return attachments.map((attachment) => attachment.id);
 }
@@ -2548,6 +2601,7 @@ function session(
       project: record.project,
       agent: record.agent,
       title: record.title,
+      startedBy: record.startedBy ?? null,
       state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,
       lastActivity: record.lastActivity,
@@ -2591,6 +2645,13 @@ function queryWords(query: string): string[] {
 }
 
 function matches(row: ArchivedRow, words: readonly string[]): boolean {
+  return matchesWords(row, words);
+}
+
+function matchesWords(
+  row: { record: { title: string }; projectName: string },
+  words: readonly string[],
+): boolean {
   const title = row.record.title.toLowerCase();
   const project = row.projectName.toLowerCase();
   return words.every((word) => title.includes(word) || project.includes(word));

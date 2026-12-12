@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { QueueEntry, SessionQueue, SessionState, TimelineItem } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import { fakeAuthor } from "./fake-scripts.ts";
 import { fewQueued } from "./test-setups.ts";
 import {
@@ -509,7 +510,9 @@ describe("migration 7", () => {
     expect((await entityData(client, "session", session)).queue).toEqual({ count: 0, version: 0 });
     expect(await queueOf(client, session)).toEqual([]);
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(migrated.prepare("SELECT count(*) AS count FROM queue_entries").get()?.count).toBe(0);
     migrated.close();
   });

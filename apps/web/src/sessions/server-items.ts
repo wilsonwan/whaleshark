@@ -16,6 +16,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...fields,
         kind: "user",
         text: item.text,
+        ...(item.from && { from: item.from }),
         ...(item.attachments && { attachments: item.attachments }),
       };
     case "agent":
