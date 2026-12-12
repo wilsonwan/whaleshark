@@ -1,0 +1,118 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorToken
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+
+@Composable
+internal fun ConversationDiff(edit: Tool.Edit) {
+    var full by rememberSaveable { mutableStateOf(false) }
+    var left = 200
+    var more = false
+    for (change in edit.changes) {
+        if (left == 0 && change.hunks.orEmpty().any { it.lines.isNotEmpty() }) {
+            more = true
+            break
+        }
+        FileHeading(change)
+        for (hunk in change.hunks.orEmpty()) {
+            val count = minOf(left, hunk.lines.size)
+            Column(Modifier.horizontalScroll(rememberScrollState())) {
+                repeat(count) { DiffText(hunk.lines[it]) }
+            }
+            left -= count
+            if (count < hunk.lines.size) {
+                more = true
+                break
+            }
+        }
+        Omitted(change)
+        if (more) break
+    }
+    MoreFiles(edit)
+    if (more) Action("Show the whole diff", "show-diff") { full = true }
+    if (full)
+        Dialog({ full = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding()) {
+                    Header("Diff", { full = false })
+                    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
+                        LazyColumn(Modifier.testTag("full-diff")) {
+                            for (change in edit.changes) {
+                                item { FileHeading(change) }
+                                for (hunk in change.hunks.orEmpty()) items(hunk.lines) {
+                                    DiffText(it)
+                                }
+                                item { Omitted(change) }
+                            }
+                            item { MoreFiles(edit) }
+                        }
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+private fun FileHeading(change: FileChange) {
+    Revealed(
+        "${change.change.name.lowercase().replaceFirstChar(Char::uppercase)} ${change.subject}"
+    )
+    if (change.binary) Text("Binary file")
+}
+
+@Composable
+private fun Omitted(change: FileChange) {
+    if (change.linesOmitted > 0) Text("${change.linesOmitted} lines not shown")
+}
+
+@Composable
+private fun MoreFiles(edit: Tool.Edit) {
+    if (edit.changesOmitted > 0) Text("${edit.changesOmitted} more files not shown")
+}
+
+@Composable
+private fun DiffText(line: DiffLine) {
+    val colors = LocalWhalesharkColors.current
+    val (prefix, word, background, foreground) =
+        when (line.kind) {
+            LineKind.ADDED -> LineStyle("+", "added", ColorTokens.diffAddBg, ColorTokens.diffAddFg)
+            LineKind.REMOVED ->
+                LineStyle("-", "removed", ColorTokens.diffDelBg, ColorTokens.diffDelFg)
+            LineKind.CONTEXT ->
+                LineStyle(" ", "unchanged", ColorTokens.bgSurface, ColorTokens.textPrimary)
+        }
+    val body = remember(line) { revealHidden(line.text) }
+    Text(
+        AnnotatedString(prefix) + body,
+        Modifier.background(colors[background]).semantics {
+            contentDescription = "$word ${body.text}"
+        },
+        color = colors[foreground],
+        fontFamily = FontFamily.Monospace,
+        softWrap = false,
+        inlineContent = marks,
+    )
+}
+
+private data class LineStyle(
+    val prefix: String,
+    val word: String,
+    val background: ColorToken,
+    val foreground: ColorToken,
+)

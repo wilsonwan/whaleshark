@@ -29,15 +29,15 @@ internal class MachineSessions(
 
     private val opened = MutableStateFlow<TimelineStore?>(null)
     val timeline = opened.asStateFlow()
-    private val reopen = MutableStateFlow<TimelineStore?>(null)
+    private val retryStore = MutableStateFlow<TimelineStore?>(null)
 
     fun reopen(store: TimelineStore) {
-        if (store === opened.value) reopen.value = store
+        if (store === opened.value) retryStore.value = store
     }
 
     init {
         scope.launch {
-            combine(selected, link.directory.snapshot, reopen, ::Triple).collect {
+            combine(selected, link.directory.snapshot, retryStore, ::Triple).collect {
                 (id, directory, retry) ->
                 val filter = project.value
                 if (
@@ -49,7 +49,7 @@ internal class MachineSessions(
                 }
                 val store = opened.value
                 if (store?.session == id && (store == null || retry !== store)) return@collect
-                reopen.compareAndSet(retry, null)
+                retryStore.compareAndSet(retry, null)
                 opened.value = null
                 store?.close()
                 opened.value =

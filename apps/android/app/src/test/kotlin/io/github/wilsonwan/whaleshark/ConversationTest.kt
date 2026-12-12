@@ -1,0 +1,424 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
+class ConversationTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun show(content: @Composable () -> Unit) {
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme { Box(Modifier.safeDrawingPadding()) { content() } }
+            }
+        }
+    }
+
+    private val examples by lazy {
+        val source =
+            checkNotNull(javaClass.getResourceAsStream("/protocol-examples.json"))
+                .bufferedReader()
+                .use { it.readText() }
+        val rows = Json.parseToJsonElement(source).jsonObject.getValue("items").jsonArray
+        readTimelineChange(
+                buildJsonObject {
+                    put("session", "s")
+                    put("epoch", "e")
+                    put("previous", 0)
+                    put("seq", 100)
+                    put("items", rows)
+                }
+            )
+            .items
+    }
+
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private fun text(value: String) = compose.onNodeWithText(value)
+
+    private fun await(matcher: SemanticsMatcher) {
+        compose.waitUntil(10000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun copied() =
+        compose.activity
+            .getSystemService(ClipboardManager::class.java)
+            .primaryClip!!
+            .getItemAt(0)
+            .text
+            .toString()
+
+    private fun render(item: TimelineItem) {
+        val row = conversationRows(listOf(item)).single()
+        show { ConversationItem(row, "fake", remember { MarkdownCache() }) }
+    }
+
+    @Test
+    fun exportedItemsHaveSpokenNamesAndRecordsShowOutcomes() {
+        val index = mutableIntStateOf(0)
+        val labels =
+            mapOf(
+                1 to "You:",
+                2 to "Thinking",
+                3 to "Fake agent: scripted",
+                5 to "Fake agent:",
+                6 to "Ran pnpm test, done, 1.0s",
+                7 to "Ran yes, cancelled, 1m 01s",
+                10 to "Read src/folders.ts lines 10–42",
+                13 to "Reading README.md, running",
+                14 to "Searched FolderEntry in src, done, 2 results",
+                16 to "Searched unused, done, No results",
+                18 to "Fetched https://example.com/docs",
+                20 to "lookup_issue Look up issue 36, failed",
+                22 to "noop, cancelled",
+                24 to "Edited 5 files",
+                26 to "Edited data/large.json",
+                28 to "Stopped",
+                29 to "Interrupted",
+                31 to "Failed\nThe agent stopped unexpectedly with exit code 1",
+                32 to "Run a command\nWaiting for you",
+                33 to "Run a command\nAllowed: Allow once",
+                35 to "Run a command\nDenied: Deny",
+                37 to "Edit 2 files\nAllowed: Allow for this session",
+                39 to "Use lookup_issue\nWaiting for you",
+                42 to "Use lookup_issue\nCancelled",
+                52 to "Ran rm -rf build, declined",
+                54 to "Trust /home/ada/code/api?\nWaiting for you",
+                55 to "Trust /home/ada/code/api?\nTrusted",
+                57 to "Trust /home/ada/code/api?\nNot trusted",
+                59 to "Trust /home/ada/code/api?\nCancelled",
+                61 to "Message from fake",
+            )
+        val questions =
+            mapOf(
+                44 to "Waiting for you",
+                45 to "Unit\nEnd to end\nAlso the smoke check",
+                47 to "Dismissed",
+                49 to "Cancelled",
+            )
+        val rows = examples.map { conversationRows(listOf(it)).single() }
+        show {
+            key(index.intValue) {
+                ConversationItem(rows[index.intValue], "fake", remember { MarkdownCache() })
+            }
+        }
+        for ((i, item) in examples.withIndex()) {
+            compose.runOnIdle { index.intValue = i }
+            val id = item.seq.toInt()
+            val question = questions[id]
+            val expected =
+                if (question == null) labels[id] ?: "This item needs a newer version of the app."
+                else "The agent asked"
+            val node =
+                compose
+                    .onNodeWithContentDescription(expected, substring = true)
+                    .fetchSemanticsNode()
+            val name = node.config[SemanticsProperties.ContentDescription].first()
+            assertTrue(name, name.startsWith(expected))
+            if (question != null) {
+                assertTrue(name.contains("Which test runner"))
+                assertTrue(name.endsWith(question))
+                if (id == 45) assertTrue(name.contains("Vitest"))
+            }
+            if (id == 61) await(hasText("The build finished with 2 warnings."))
+            if (id == 5) tag("streaming-caret").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun disclosuresUseTheRecordAndToolPayload() {
+        val details =
+            mapOf(
+                2 to "The browser lists folders.",
+                6 to "✓ 12 tests passed",
+                7 to "Output cut by the server",
+                10 to "src/folders.ts lines 10–42",
+                14 to "src/folders.ts:30\nsrc/client.ts:12",
+                18 to "# Docs",
+                20 to "{\"state\":\"open\"}",
+                24 to "Binary file",
+                26 to "24999 lines not shown",
+                32 to "pnpm test",
+                37 to "Binary file",
+                39 to "{\"number\":36}",
+            )
+        val current = mutableStateOf(examples.first())
+        show {
+            key(current.value.id) {
+                ConversationItem(
+                    conversationRows(listOf(current.value)).single(),
+                    "fake",
+                    remember { MarkdownCache() },
+                )
+            }
+        }
+        for ((seq, detail) in details) {
+            compose.runOnIdle { current.value = examples.first { it.seq == seq.toLong() } }
+            tag("disclosure").performClick()
+            await(hasText(detail))
+            if (seq == 24) {
+                text("+export const answer = 42;").assertExists()
+                text("-old();").assertExists()
+                text(" function list() {").assertExists()
+                for (heading in
+                    listOf(
+                        "Added src/new.ts",
+                        "Modified src/folders.ts",
+                        "Deleted src/old.ts",
+                        "Renamed src/before.ts → src/after.ts",
+                    )) text(heading).assertExists()
+                for (name in
+                    listOf(
+                        "added export const answer = 42;",
+                        "removed old();",
+                        "unchanged function list() {",
+                    )) compose.onNodeWithContentDescription(name).assertExists()
+            }
+            if (seq == 26) text("2 more files not shown").assertExists()
+            if (seq == 20) text("{\"number\":36}").assertExists()
+            tag("disclosure").performClick()
+            text(detail).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun foldsAfterTwelveLinesAndCopiesOriginalText() {
+        val value = (1..13).joinToString("\n") + hiddenCharacters.joinToString("")
+        render(examples.first().copy(content = ItemContent.User(value)))
+        fun lineCount(): Int {
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            text(value).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(results))
+            }
+            return results.single().lineCount
+        }
+        assertEquals(12, lineCount())
+        text("Show more").performClick()
+        assertEquals(13, lineCount())
+        text(value).performTouchInput { longClick() }
+        text("Copy text").performClick()
+        assertEquals(value, copied())
+    }
+
+    @Test
+    fun codeAndLinksUseTheOriginalSourceAndRequireConfirmation() {
+        val url = "https://example.org/a" + hiddenCharacters.joinToString("") + "b"
+        val source = "Body of the message.\n\n[visit]($url)\n\n```kotlin\n  a  \n\tb\n```"
+        render(examples.first().copy(content = ItemContent.Agent("Agent", null, source, false)))
+        await(hasText("kotlin"))
+        text("Body of the message.").performTouchInput { longClick() }
+        text("Copy as Markdown").performClick()
+        assertEquals(source, copied())
+        text("Copy").performClick()
+        assertEquals("  a  \n\tb", copied())
+        val activity = shadowOf(compose.activity)
+        fun link() {
+            text("visit").performTouchInput { click() }
+            text(revealHidden(url).text).assertExists()
+            assertNull(activity.nextStartedActivity)
+        }
+        link()
+        text("Cancel").performClick()
+        link()
+        text("Open").performClick()
+        val intent = activity.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(url, intent.dataString)
+    }
+
+    @Test
+    fun wholeDiffStartsAfterTwoHundredInlineLinesAcrossFiles() {
+        fun file(n: Int) =
+            FileChange(
+                ChangeKind.ADDED,
+                "file$n",
+                null,
+                false,
+                listOf(Hunk(1, 1, (1..101).map { DiffLine(LineKind.ADDED, "$n-$it") })),
+                0,
+            )
+        show {
+            androidx.compose.foundation.layout.Column(
+                Modifier.verticalScroll(rememberScrollState())
+            ) {
+                ConversationDiff(Tool.Edit(listOf(file(1), file(2)), 0))
+            }
+        }
+        compose.onNodeWithContentDescription("added 2-99").assertExists()
+        compose.onNodeWithContentDescription("added 2-100").assertDoesNotExist()
+        text("Show the whole diff").performScrollTo().performClick()
+        tag("full-diff").performScrollToNode(hasContentDescription("added 2-101"))
+        compose.onNodeWithContentDescription("added 2-101").assertIsDisplayed()
+    }
+
+    @Test
+    fun hiddenCharactersAreMarkedOnlyInToolAndApprovalFieldsAndCopyKeepsTheOriginal() {
+        val hidden = hiddenCharacters.joinToString("")
+        val spoken = hiddenCharacters.joinToString("") { "hidden character U+%04X".format(it.code) }
+        val output = ToolOutput("output$hidden", false)
+        val change =
+            FileChange(
+                ChangeKind.RENAMED,
+                "new$hidden",
+                "old$hidden",
+                false,
+                listOf(Hunk(1, 1, listOf(DiffLine(LineKind.REMOVED, "line$hidden")))),
+                0,
+            )
+        fun run(tool: Tool) = ItemContent.ToolRun(tool, ToolStatus.DONE, 1)
+        fun request(details: RequestDetails) =
+            ItemContent.Request("r", details, RequestOutcome.OPEN, null, null, null)
+        fun approval(subject: ApprovalSubject) =
+            request(RequestDetails.Approval("Allow?", null, subject, emptyList()))
+        val edit = Tool.Edit(listOf(change), 0)
+        val cases =
+            listOf(
+                run(Tool.Command("cmd$hidden", output, 5)) to "cmd",
+                run(Tool.Read("read$hidden", null)) to "read",
+                run(Tool.Search("query$hidden", "path$hidden", null, output)) to "query",
+                run(Tool.Fetch("url$hidden", output)) to "url",
+                run(Tool.Other("name$hidden", null, "input$hidden", output)) to "name",
+                run(edit) to "old",
+                approval(ApprovalSubject.Command("cmd$hidden")) to "cmd",
+                approval(ApprovalSubject.ToolCall("name$hidden", "input$hidden")) to "name",
+                approval(edit) to "old",
+                request(RequestDetails.Trust("folder$hidden", null)) to "folder",
+            )
+        val index = mutableIntStateOf(0)
+        val base = examples.first()
+        show {
+            key(index.intValue) {
+                val item = base.copy(content = cases[index.intValue].first)
+                ConversationItem(ConversationRow(item), "fake", remember { MarkdownCache() })
+            }
+        }
+        for ((i, pair) in cases.withIndex()) {
+            compose.runOnIdle { index.intValue = i }
+            val (content, field) = pair
+            val trust = field == "folder"
+            if (content is ItemContent.ToolRun || trust) {
+                compose
+                    .onNodeWithContentDescription("$field$spoken", substring = true)
+                    .assertExists()
+            }
+            if (!trust) tag("disclosure").performClick()
+            assertTrue(
+                compose
+                    .onAllNodesWithText("$field$spoken", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            )
+            when (field) {
+                "query" ->
+                    compose
+                        .onNodeWithContentDescription("path$spoken", substring = true)
+                        .assertExists()
+                "name" -> text("input$spoken").assertExists()
+                "old" -> {
+                    compose.onNodeWithContentDescription("removed line$spoken").assertExists()
+                    compose
+                        .onAllNodesWithText("Renamed old$spoken → new$spoken")
+                        .assertCountEquals(if (content is ItemContent.ToolRun) 2 else 1)
+                }
+                "cmd" ->
+                    if (content is ItemContent.ToolRun) {
+                        await(hasText("output$spoken"))
+                        text("Exit 5").assertExists()
+                        compose
+                            .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+                            .performSemanticsAction(SemanticsActions.OnLongClick)
+                        text("Copy text").performClick()
+                        assertEquals("output$hidden", copied())
+                    }
+            }
+        }
+    }
+
+    @Test
+    fun wideTableScrollsWithoutMakingTheMessageScrollSideways() {
+        val header = (1..30).joinToString("|") { "col$it" }
+        val body = "$header\n" + List(30) { "---" }.joinToString("|") + "\n$header"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, body, false)))
+        await(hasTestTag("markdown-table"))
+        val axis =
+            tag("markdown-table")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(axis.maxValue() > 0)
+        compose
+            .onAllNodesWithText("col30", substring = true)[0]
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun oneMegabyteLineStartsAtTheLeftAndScrollsToTheEnd() {
+        val output = "begin" + "x".repeat(1024 * 1024 - 256) + "end"
+        val tool = Tool.Command("test", ToolOutput(output, false), 0)
+        render(examples.first().copy(content = ItemContent.ToolRun(tool, ToolStatus.DONE, 1)))
+        tag("disclosure").performClick()
+        await(hasTestTag("wide-line"))
+        val first = compose.onNodeWithText("begin", substring = true)
+        first.assertIsDisplayed()
+        assertTrue(
+            first.getUnclippedBoundsInRoot().right >
+                tag("wide-line").getUnclippedBoundsInRoot().right
+        )
+        tag("wide-line").performScrollToIndex(lineChunks(output).lastIndex)
+        compose.onNodeWithText("end", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun plainMessagesAndQuestionsKeepTheOriginalCharacters() {
+        val value = "before" + hiddenCharacters.joinToString("") + "after"
+        val question =
+            RequestDetails.Questions(listOf(Question(value, null, emptyList(), false, true)))
+        val parts =
+            listOf(
+                ItemContent.User(value),
+                ItemContent.Agent("A", null, value, false),
+                ItemContent.Notice(value),
+                ItemContent.Request("r", question, RequestOutcome.OPEN, null, null, null),
+            )
+        val rows = parts.mapIndexed { i, c ->
+            conversationRows(listOf(examples.first().copy(id = "$i", content = c))).single()
+        }
+        show {
+            Column {
+                val cache = remember { MarkdownCache() }
+                for (row in rows) ConversationItem(row, "fake", cache)
+            }
+        }
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().size == 4
+        }
+        compose.onNodeWithText("hidden character", substring = true).assertDoesNotExist()
+    }
+}
