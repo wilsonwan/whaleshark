@@ -164,6 +164,9 @@ export function useSuggestions(
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const afterPick = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!target) setCaret(null);
+  }, [target]);
   const word = caret !== null && target ? wordAt(value, caret, allowCommands) : null;
   const command = word?.kind === "Commands";
   const query = word?.kind === "Files" ? word.query : undefined;

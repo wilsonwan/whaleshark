@@ -1,3 +1,5 @@
+import { dictationShortcut } from "../dictation/display";
+import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { canCompact } from "../agent-line/compact";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -39,6 +41,7 @@ export interface Command {
   /** Whether the command can run now. */
   available: () => boolean;
   run: () => void;
+  press?: () => void;
   focusAfter?: () => HTMLElement | null;
 }
 
@@ -203,6 +206,15 @@ export const commands: readonly Command[] = [
     },
   },
   {
+    id: "session.dictate",
+    title: "Dictate",
+    words: ["voice", "microphone", "speech"],
+    shortcut: dictationShortcut,
+    available: canDictate,
+    run: toggleDictation,
+    press: pressDictation,
+  },
+  {
     id: "settings.dictation",
     title: "Open dictation settings",
     words: ["settings", "voice", "speech", "transcription"],
@@ -271,9 +283,10 @@ export function runCommand(command: Command): boolean {
 
 /** The command a key press is the shortcut of, if any. */
 export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Command | undefined {
-  return commands.find(
+  const command = commands.find(
     (command) => command.shortcut !== undefined && matchesShortcut(event, command.shortcut),
   );
+  return command?.press ? { ...command, run: command.press } : command;
 }
 
 /** True when every word typed appears in the command's title or words, ignoring case. */
