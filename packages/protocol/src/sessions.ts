@@ -92,6 +92,13 @@ export const sessionsStartResultSchema = z.object({
   copied: copyResultSchema.optional(),
 });
 
+export const sessionsSwitchAgentParamsSchema = z.object({
+  session: entityIdSchema,
+  agent: agentIdSchema,
+});
+
+export const sessionsSwitchAgentResultSchema = z.object({});
+
 export const sessionsSetModeParamsSchema = z.object({
   session: entityIdSchema,
   mode: permissionModeSchema,

@@ -273,6 +273,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "agents.setupRuns": noAgents,
     "agents.models": noAgents,
     "sessions.start": noSessions,
+    "sessions.switchAgent": noSessions,
     "sessions.setMode": noSessions,
     "sessions.setModel": noSessions,
     "sessions.compact": noSessions,
@@ -875,6 +876,12 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
+  "switch-agent": withAdapters([
+    fakeAdapter,
+    { ...fakeAdapterWith({}), id: "other", name: "Other agent" },
+    piAdapter(() => piStandIn()),
+    openCodeAdapter({ locate: () => openCodeStandIn() }),
+  ]),
   "files-only": withAdapters([fakeAdapter, filesOnlyAdapter]),
   idle: {
     migrations,
