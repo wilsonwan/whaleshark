@@ -33,6 +33,50 @@ internal val FakeMachine.unsubscribes
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimelineStoreTest {
     @Test
+    fun pagingSurvivesLiveEditsAndCountsOnlyNewRows() = runTest {
+        val machine = fake(rows = (1..60).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        val gate = machine.hold("timeline.fetch")
+        machine.failNext("timeline.fetch", "busy", "busy")
+        store.loadOlder()
+        settle()
+        assertTrue(store.view.loadingOlder)
+        machine.publish("s", row(60, 61), row(62))
+        settle()
+        assertTrue(store.view.loadingOlder)
+        gate.complete(Unit)
+        settle()
+        assertFalse(store.view.loadingOlder)
+        machine.publish("s", row(1, 63))
+        settle()
+        assertEquals(TimelineRetry.PAGE, store.view.problem?.retry)
+        store.loadOlder()
+        settle()
+        assertNull(store.view.problem)
+        assertEquals(61, store.view.items.size)
+        assertEquals(1L, store.view.appended)
+        machine.emit(change(63, 64))
+        settle()
+        assertEquals(1L, store.view.appended)
+    }
+
+    @Test
+    fun retryDuringBackoffMakesJustOneCall() = runTest {
+        val machine = fake()
+        machine.failNext("timeline.subscribe", "busy", "busy")
+        val store = testActions(machine).open("s")
+        settle()
+        assertEquals(TimelineRetry.SUBSCRIBE, store.view.problem?.retry)
+        store.retrySubscription()
+        store.retrySubscription()
+        settle()
+        assertTrue(store.view.current)
+        advanceTimeBy(60000)
+        assertEquals(2, machine.subscribes.size)
+    }
+
+    @Test
     fun changesBeforeLoadedHistoryDoNotSkipUnseenRowsAndFetchesCannotRace() = runTest {
         val machine = fake(rows = (1..120).map { row(it) })
         val store = testActions(machine).open("s")

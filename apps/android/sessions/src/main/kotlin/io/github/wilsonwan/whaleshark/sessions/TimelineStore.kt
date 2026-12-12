@@ -34,14 +34,27 @@ private const val MAX_ITEMS = 1000
 private const val MAX_EVENTS = 1000
 private const val MAX_BYTES = 16 * 1024 * 1024
 
+enum class TimelineRetry {
+    PAGE,
+    SUBSCRIBE,
+    REOPEN,
+}
+
+data class TimelineFailure(val message: String, val retry: TimelineRetry)
+
 data class TimelineSnapshot(
     val items: List<TimelineItem> = emptyList(),
     val older: Boolean = false,
     val current: Boolean = false,
     val detached: Boolean = false,
-    val failure: String? = null,
+    val problem: TimelineFailure? = null,
+    val loadingOlder: Boolean = false,
+    val appended: Long = 0,
     val cursor: Cursor? = null,
-)
+) {
+    val failure
+        get() = problem?.message
+}
 
 internal class Timelines(
     val client: SessionClient,
@@ -140,7 +153,7 @@ internal constructor(
         cancelWork()
         connection = next
         subscribed = false
-        mutable.value = mutable.value.copy(current = false)
+        mutable.value = mutable.value.copy(current = false, loadingOlder = false)
         if (next != null && mode == Mode.FOLLOWING) subscribe()
     }
 
@@ -163,6 +176,23 @@ internal constructor(
         page = null
     }
 
+    private val TimelineSnapshot.pageFailure
+        get() = problem?.takeIf { it.retry == TimelineRetry.PAGE }
+
+    suspend fun retrySubscription() =
+        withContext(owner.dispatcher) {
+            if (
+                mutable.value.problem?.retry != TimelineRetry.SUBSCRIBE ||
+                    awaitingReply ||
+                    connection == null ||
+                    mode != Mode.FOLLOWING
+            )
+                return@withContext
+            cancelSubscription()
+            mutable.value = mutable.value.copy(problem = null)
+            subscribe()
+        }
+
     private fun subscribe() {
         if (subscription != null) return
         if (owner.cancelRelease(session) === connection) subscribed = true
@@ -178,15 +208,25 @@ internal constructor(
                     when (reply) {
                         is Failure -> {
                             clearEvents()
-                            mutable.value = mutable.value.copy(failure = reply.message)
                             if (
                                 reply.code == ErrorCodes.NOT_FOUND ||
                                     reply.code == ErrorCodes.TOO_MANY_SUBSCRIPTIONS
                             ) {
                                 mode = Mode.STOPPED
                                 page?.cancel()
+                                mutable.value =
+                                    mutable.value.copy(
+                                        problem =
+                                            TimelineFailure(reply.message, TimelineRetry.REOPEN),
+                                        loadingOlder = false,
+                                    )
                                 return@launch
                             }
+                            mutable.value =
+                                mutable.value.copy(
+                                    problem =
+                                        TimelineFailure(reply.message, TimelineRetry.SUBSCRIBE)
+                                )
                             delay(backOff.nextWait())
                         }
                         is Success -> {
@@ -197,7 +237,11 @@ internal constructor(
                             val caughtUp = !overflow && held.all { applyChange(it) && isActive }
                             clearEvents()
                             if (caughtUp) {
-                                mutable.value = mutable.value.copy(current = true, failure = null)
+                                mutable.value =
+                                    mutable.value.copy(
+                                        current = true,
+                                        problem = mutable.value.pageFailure,
+                                    )
                                 subscription = null
                                 return@launch
                             }
@@ -273,6 +317,10 @@ internal constructor(
                 start > 0 && first != null && first > boundary -> first
                 else -> boundary
             }
+        val last = previous.items.lastOrNull()?.seq
+        val appended =
+            if (olderPage != null || previous.cursor == null) 0
+            else incoming.count { last == null || it.seq > last }
         val detach = end < sorted.size
         if (detach && mode == Mode.FOLLOWING) {
             mode = Mode.DETACHED
@@ -286,7 +334,9 @@ internal constructor(
                 older = start > 0 || (olderPage ?: previous.older),
                 current = previous.current && !detach,
                 detached = mode == Mode.DETACHED,
-                failure = null,
+                appended = previous.appended + appended,
+                loadingOlder = page != null,
+                problem = if (olderPage == null) previous.problem else null,
             )
     }
 
@@ -299,13 +349,19 @@ internal constructor(
             val source = client.online ?: return@withContext
             if (source !== connection || state.cursor?.epoch != client.link.directory.cursor?.epoch)
                 return@withContext
+            mutable.value = state.copy(loadingOlder = true, problem = null)
             page =
                 owner.scope.launch(start = CoroutineStart.LAZY) {
                     val result = client.call(fetchTimeline(session, boundary))
                     if (!isActive || source !== client.online) return@launch
                     page = null
                     when (result) {
-                        is Failure -> mutable.value = mutable.value.copy(failure = result.message)
+                        is Failure ->
+                            mutable.value =
+                                mutable.value.copy(
+                                    loadingOlder = false,
+                                    problem = TimelineFailure(result.message, TimelineRetry.PAGE),
+                                )
                         is Success -> {
                             merge(
                                 result.value.items,
@@ -323,7 +379,13 @@ internal constructor(
             if (mode != Mode.DETACHED) return@withContext
             cancelWork()
             mode = Mode.FOLLOWING
-            mutable.value = mutable.value.copy(cursor = null, detached = false)
+            mutable.value =
+                mutable.value.copy(
+                    cursor = null,
+                    detached = false,
+                    loadingOlder = false,
+                    problem = null,
+                )
             if (connection != null && connection === client.online) subscribe()
         }
 

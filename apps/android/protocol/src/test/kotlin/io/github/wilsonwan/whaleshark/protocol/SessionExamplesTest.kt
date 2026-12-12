@@ -41,7 +41,17 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("notice", "compaction", "page", "secret", "subagent")
+    private val deferred = setOf("compaction", "page", "secret", "subagent")
+
+    @Test
+    fun noticesCountUnicodeCodePoints() {
+        val notice = itemExamples.first { it.str("kind") == "notice" }
+        for (size in listOf(0, 1, 4000, 4001)) {
+            val text = "🐋".repeat(size)
+            val expected = if (size in 1..4000) ItemContent.Notice(text) else ItemContent.Unknown
+            assertEquals(expected, notice.with("text", text).item().content)
+        }
+    }
 
     private fun compareItem(raw: JsonObject, item: TimelineItem) {
         assertEquals(raw.str("id"), item.id)
@@ -54,6 +64,7 @@ class SessionExamplesTest {
         assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
+            is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 assertEquals(raw.str("text"), c.text)
