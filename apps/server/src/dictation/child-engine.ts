@@ -139,6 +139,11 @@ export class ChildEngine implements SpeechEngine {
     return loaded;
   }
 
+  async loadVoiceDetection(path: string): Promise<void> {
+    await this.describe();
+    await this.#call({ op: "loadVoiceDetection", path }, () => loadCpuLimitMs);
+  }
+
   detectVoice(pcm: Int16Array): Promise<Float32Array> {
     return this.#call({ op: "detectVoice", pcm: pcm }, () => callLimitMs);
   }
