@@ -135,7 +135,8 @@ function readPrompt(value: unknown): Prompt | null {
         !/^(?:SHA256:[A-Za-z0-9+/]{43}|MD5:(?:[a-f0-9]{2}:){15}[a-f0-9]{2})$/.test(fingerprint) ||
         typeof keyType !== "string" ||
         !keyType ||
-        !text.includes(`${keyType} key fingerprint is ${fingerprint}`)
+        (!text.includes(`${keyType} key fingerprint is ${fingerprint}`) &&
+          !text.includes(`${keyType} key fingerprint is: ${fingerprint}`))
       )
         return null;
       return { ...base, kind, fingerprint, keyType };

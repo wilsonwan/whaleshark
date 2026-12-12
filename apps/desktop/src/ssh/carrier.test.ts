@@ -1071,6 +1071,26 @@ describe("the private askpass listener", () => {
     expect(visible).toBeNull();
   });
 
+  test.each(["is:", "is"])(
+    "recognises a complete host-key fingerprint after “%s”",
+    async (prefix) => {
+      const t = await start();
+      const fingerprint = "SHA256:" + "A".repeat(43);
+      const text = [
+        "The authenticity of host '[127.0.0.1]:1234 ([127.0.0.1]:1234)' can't be established.",
+        `ED25519 key fingerprint ${prefix} ${fingerprint}${prefix === "is" ? "." : ""}`,
+        "This key is not known by any other names.",
+        "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+      ].join("\n");
+      const { closed } = await send(t.line(text));
+      const shown = await received();
+      expect(shown).toMatchObject({ kind: "host-key", keyType: "ED25519", fingerprint, text });
+      prompts.respond(page, "answer", entry.id, shown.id, "yes");
+      expect(await closed).toBe('{"answer":"yes"}\n');
+      t.carrier.close();
+    },
+  );
+
   test.each(["short", "ambiguous", "missing ending"])(
     "refuses a %s host key question even with a confirmation hint",
     async (bad) => {

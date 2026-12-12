@@ -47,7 +47,7 @@ function question(text: string, hint: unknown): Question | undefined {
     )
   ) {
     const key =
-      /^([\w-]+) key fingerprint is (SHA256:[A-Za-z0-9+/]{43}|MD5:(?:[a-f0-9]{2}:){15}[a-f0-9]{2})\.?$/m.exec(
+      /^([\w-]+) key fingerprint is:? (SHA256:[A-Za-z0-9+/]{43}|MD5:(?:[a-f0-9]{2}:){15}[a-f0-9]{2})\.?$/m.exec(
         text,
       );
     if (

@@ -406,21 +406,30 @@ describe("SSH questions", () => {
     expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "é".repeat(511));
   });
 
-  test("trust shows the whole text and a separate fingerprint over Settings", async () => {
-    const app = await setup();
-    await openPage(app.user);
-    const fingerprint = "SHA256:" + "x".repeat(43);
-    const text = base.text + " ED25519 key fingerprint is " + fingerprint;
-    app.show({ ...base, kind: "host-key", text, fingerprint, keyType: "ED25519" });
-    const dialog = within(await screen.findByRole("dialog", { name: "New host key for Forge" }));
-    expect(dialog.getByText(text)).toBeTruthy();
-    expect(dialog.getByText(fingerprint)).toBeTruthy();
-    expect(dialog.getByText(/Check that this fingerprint/)).toBeTruthy();
-    await app.user.click(dialog.getByRole("button", { name: "Trust and connect" }));
-    expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "yes");
-    app.show({ ...base, kind: "host-key", text, fingerprint: "SHA256:short", keyType: "ED25519" });
-    expect(screen.queryByText("Trust and connect")).toBeNull();
-  });
+  test.each(["is", "is:"])(
+    "trust shows the whole text and a separate fingerprint after “%s” over Settings",
+    async (prefix) => {
+      const app = await setup();
+      await openPage(app.user);
+      const fingerprint = "SHA256:" + "x".repeat(43);
+      const text = `${base.text} ED25519 key fingerprint ${prefix} ${fingerprint}`;
+      app.show({ ...base, kind: "host-key", text, fingerprint, keyType: "ED25519" });
+      const dialog = within(await screen.findByRole("dialog", { name: "New host key for Forge" }));
+      expect(dialog.getByText(text)).toBeTruthy();
+      expect(dialog.getByText(fingerprint)).toBeTruthy();
+      expect(dialog.getByText(/Check that this fingerprint/)).toBeTruthy();
+      await app.user.click(dialog.getByRole("button", { name: "Trust and connect" }));
+      expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "yes");
+      app.show({
+        ...base,
+        kind: "host-key",
+        text,
+        fingerprint: "SHA256:short",
+        keyType: "ED25519",
+      });
+      expect(screen.queryByText("Trust and connect")).toBeNull();
+    },
+  );
 
   test.each(["Allow", "Deny"])("%s is a button, not a typed answer", async (action) => {
     const app = await setup();
