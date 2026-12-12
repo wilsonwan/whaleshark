@@ -25,6 +25,7 @@ export function windowOptions(
     show: !smoke,
     webPreferences: {
       preload,
+      ...(smoke && { backgroundThrottling: false }),
       additionalArguments: [
         ...(smoke ? ["--smoke"] : []),
         ...(startup ? [startupSwitch + JSON.stringify(startup)] : []),

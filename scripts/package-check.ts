@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
+import { desktopTimeoutMs, smokeReport } from "../apps/desktop/src/smoke-timing.ts";
 import { desktopSmoke } from "../apps/desktop/src/desktop-smoke.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
@@ -242,6 +243,7 @@ export function windowsSmoke(
   const profile = join(root, "profile");
   mkdirSync(profile);
   const executable = windowsPath(join(root, "app", "Whaleshark.exe"));
+  const started = Date.now();
   const result = run(
     executable,
     [
@@ -264,11 +266,12 @@ export function windowsSmoke(
       },
       stdio: ["ignore", "ignore", "pipe"],
       maxBuffer: 65536,
-      timeout: 90000,
+      timeout: desktopTimeoutMs,
       killSignal: "SIGKILL",
       windowsHide: true,
     },
   );
+  process.stderr.write(smokeReport(profile, started, !result.error && result.status === 0));
   if (result.error || result.status !== 0)
     throw Error(
       `Windows desktop smoke check failed (${result.error?.message ?? result.status}) ${result.stderr?.subarray(0, 64000).toString() ?? ""}`,

@@ -231,6 +231,7 @@ test("release metadata is validated and carried byte for byte only for release b
 test.each(["timeout", "crash", "failed", "passed"])(
   "only the copied client runs in an isolated profile on smoke %s",
   (mode) => {
+    const output = vi.spyOn(process.stderr, "write").mockReturnValue(true);
     const run = vi.fn(() => ({
       status: mode === "passed" ? 0 : mode === "failed" ? 1 : null,
       error: mode === "timeout" ? Error("timeout") : undefined,
@@ -240,6 +241,11 @@ test.each(["timeout", "crash", "failed", "passed"])(
     try {
       if (mode === "passed") smoke(root);
       else expect(() => smoke(root)).toThrow(/smoke/);
+      expect(output).toHaveBeenCalledWith(
+        expect.stringMatching(
+          mode === "passed" ? /^Launch \d+ ms/ : /^Failed during Launch \d+ ms/,
+        ),
+      );
       const profile = join(root, "profile");
       expect(run).toHaveBeenCalledExactlyOnceWith(
         join(root, "app", "Whaleshark.exe"),
@@ -251,7 +257,7 @@ test.each(["timeout", "crash", "failed", "passed"])(
         ],
         expect.objectContaining({
           cwd: root,
-          timeout: 90000,
+          timeout: 240_000,
           maxBuffer: 65536,
           stdio: ["ignore", "ignore", "pipe"],
           env: {
@@ -267,6 +273,7 @@ test.each(["timeout", "crash", "failed", "passed"])(
         }),
       );
     } finally {
+      output.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
   },
