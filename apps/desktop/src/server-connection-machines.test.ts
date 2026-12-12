@@ -37,7 +37,11 @@ function setup(
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);
       sockets.push(socket);
-      return { write: (bytes) => socket.write(bytes), close: () => void (socket.closed = true) };
+      return {
+        unsentBytes: () => 0,
+        write: (bytes) => socket.write(bytes),
+        close: () => void (socket.closed = true),
+      };
     },
   });
   connection.attachPage({

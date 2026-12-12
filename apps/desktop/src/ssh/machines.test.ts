@@ -70,7 +70,11 @@ function setup(options: Options = {}) {
       openCarrier: (events) => {
         const fake = new FakeSocket(events);
         sockets.set(machineId, [...(sockets.get(machineId) ?? []), fake]);
-        return { write: (bytes) => fake.write(bytes), close: () => void (fake.closed = true) };
+        return {
+          unsentBytes: () => 0,
+          write: (bytes) => fake.write(bytes),
+          close: () => void (fake.closed = true),
+        };
       },
     });
   const gate = { refresh: vi.fn(async () => ({ ok: true as const })) };
@@ -719,4 +723,23 @@ describe("closing", () => {
     await vi.advanceTimersByTimeAsync(onlinePollMs * 3);
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+test("uploads only to the chosen machine and drops the call when it changes", async () => {
+  const t = setup({ entries: [machine(1)] });
+  await connected(t, "local");
+  await connected(t, id(1));
+  const upload = (machine: string) =>
+    t.server.upload({ name: "n", size: 1 }, new ArrayBuffer(1), 1, machine);
+  expect(await upload(id(1))).toMatchObject({ outcome: "failure", reason: "not_connected" });
+  expect(t.last("local").requests()).toHaveLength(0);
+  expect(t.last(id(1)).requests()).toHaveLength(0);
+  const pending = upload("local");
+  expect(t.last("local").requests()).toHaveLength(1);
+  t.machines.choose(id(1));
+  expect(await pending).toMatchObject({ outcome: "failure", reason: "connection_lost" });
+  const other = upload(id(1));
+  expect(t.last(id(1)).requests()).toHaveLength(1);
+  t.server.dropUpload(1, id(1));
+  expect(await other).toMatchObject({ outcome: "failure" });
 });

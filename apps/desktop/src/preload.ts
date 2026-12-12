@@ -1,3 +1,4 @@
+import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import { machinesChannels, serverChannels } from "./server-channels";
 import { checkShell } from "./smoke-page";
@@ -67,6 +68,12 @@ contextBridge.exposeInMainWorld("whaleshark", {
     getState: () => ipcRenderer.invoke(serverChannels.getState),
     request: (method: unknown, params: unknown, options: unknown, machine: unknown) =>
       ipcRenderer.invoke(serverChannels.request, method, params, options, machine),
+    upload: (params: unknown, bytes: unknown, id: unknown, machine: unknown) =>
+      bytes instanceof ArrayBuffer && bytes.byteLength <= maxFileBytes
+        ? ipcRenderer.invoke(serverChannels.upload, params, bytes, id, machine)
+        : undefined,
+    dropUpload: (id: unknown, machine: unknown) =>
+      ipcRenderer.send(serverChannels.dropUpload, id, machine),
     retry: () => ipcRenderer.send(serverChannels.retry),
     onStateChange: (listener: unknown) => listen(serverChannels.stateChanged, listener),
     onEvent: (listener: unknown) => {

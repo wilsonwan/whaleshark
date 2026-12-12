@@ -1,4 +1,11 @@
-import { preamble, protocolMajor } from "@whaleshark/protocol";
+import {
+  attachmentsUploadParamsSchema,
+  maxFileBytes,
+  maxUploadUnsentBytes,
+  preamble,
+  protocolMajor,
+  uploadTimeLimitMs,
+} from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   backoffWait,
@@ -32,6 +39,7 @@ function setup({ random = () => 0 }: { random?: () => number } = {}) {
       sockets.push(socket);
       return {
         write: (bytes) => socket.write(bytes),
+        unsentBytes: () => socket.unsent,
         close: () => {
           socket.closed = true;
         },
@@ -581,5 +589,123 @@ describe("a slow page", () => {
     last().send(changed(2));
     connection.pageReset();
     expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
+  });
+});
+
+describe("uploads", () => {
+  const params = { name: "notes.txt", size: 1 };
+
+  async function start() {
+    const { connection, last } = setup();
+    const socket = last();
+    socket.hello();
+    await settle();
+    return { connection, socket };
+  }
+
+  test("the largest allowed file travels in order on the transfer named in the request", async () => {
+    const { connection, socket } = await start();
+    const bytes = new Uint8Array(maxFileBytes);
+    bytes[0] = 1;
+    bytes[maxFileBytes - 1] = 2;
+    const file = { ...params, size: bytes.length };
+    const reply = connection.upload(file, bytes.buffer, 1, "local");
+    const request = socket.requests()[0]!;
+    const { transfer } = attachmentsUploadParamsSchema.parse(request.params);
+    expect(request).toMatchObject({ method: "attachments.upload", params: { ...file, transfer } });
+    expect(transfer).toBeGreaterThan(0);
+    expect(transfer).toBeLessThan(2 ** 31);
+    expect(socket.frames.every((frame) => frame.transfer === transfer)).toBe(true);
+    expect(Buffer.concat(socket.frames.map(({ data }) => data)).equals(bytes)).toBe(true);
+    const attachment = { ...file, id: "a1", kind: "file", mediaType: null };
+    socket.send({ type: "reply", id: request.id, result: { attachment } });
+    expect(await reply).toEqual({
+      outcome: "result",
+      machine: "local",
+      connection: 1,
+      result: { attachment },
+    });
+  });
+
+  test("a fifth upload sends nothing until one finishes", async () => {
+    const { connection, socket } = await start();
+    const upload = (id: number) => connection.upload(params, new ArrayBuffer(1), id, "local");
+    const replies = [1, 2, 3, 4].map(upload);
+    expect(await upload(5)).toMatchObject({ outcome: "error", code: "too_many_uploads" });
+    expect(socket.requests()).toHaveLength(4);
+    expect(socket.frames).toHaveLength(4);
+    socket.send({
+      type: "reply",
+      id: socket.requests()[0]!.id,
+      error: { code: "storage_full", message: "No room" },
+    });
+    expect(await replies[0]).toMatchObject({
+      outcome: "error",
+      code: "storage_full",
+      message: "No room",
+    });
+    replies.push(upload(6));
+    expect(socket.requests()).toHaveLength(5);
+    connection.close();
+    expect((await Promise.all(replies)).slice(1)).toEqual(
+      Array(4).fill({ outcome: "failure", machine: "local", reason: "connection_lost" }),
+    );
+  });
+
+  test("an upload waits for the carrier to drain and dropping it stops further frames", async () => {
+    const { connection, socket } = await start();
+    socket.unsent = maxUploadUnsentBytes;
+    const upload = (id: number) =>
+      connection.upload(params, new Uint8Array([id]).buffer, id, "local");
+    const first = upload(1);
+    const second = upload(2);
+    expect(socket.requests()).toHaveLength(2);
+    expect(socket.frames).toHaveLength(0);
+    connection.dropUpload(1, "local");
+    connection.dropUpload(2, "other");
+    expect(await first).toMatchObject({ outcome: "failure" });
+    socket.unsent = 0;
+    socket.events.drained!();
+    await settle();
+    expect(socket.frames.map(({ data }) => [...data])).toEqual([[2]]);
+    connection.pageReset();
+    expect(await second).toMatchObject({ outcome: "failure" });
+  });
+
+  test("a stalled upload times out and cannot resume on drain", async () => {
+    const { connection, socket } = await start();
+    socket.unsent = maxUploadUnsentBytes;
+    const reply = connection.upload(params, new ArrayBuffer(1), 1, "local");
+    await vi.advanceTimersByTimeAsync(uploadTimeLimitMs);
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "timeout" });
+    socket.unsent = 0;
+    socket.events.drained!();
+    await settle();
+    expect(socket.frames).toHaveLength(0);
+  });
+
+  test("rejects bad metadata, mismatched bytes, oversized files and duplicate calls before writing", async () => {
+    const { connection, socket } = await start();
+    const bytes = new ArrayBuffer(1);
+    const reply = connection.upload(params, bytes, 1, "local");
+    const tooBig = maxFileBytes + 1;
+    for (const refused of [
+      connection.upload(params, bytes, 1, "local"),
+      connection.upload(params, bytes, {}, "local"),
+      connection.upload(params, bytes, 1.5, "local"),
+      connection.upload({ ...params, name: false }, bytes, 2, "local"),
+      connection.upload(params, new ArrayBuffer(2), 2, "local"),
+      connection.upload(params, { byteLength: 1 }, 2, "local"),
+      connection.upload({ ...params, size: tooBig }, new ArrayBuffer(tooBig), 2, "local"),
+    ])
+      expect(await refused).toMatchObject({ outcome: "error", code: "invalid_params" });
+    expect(socket.requests()).toHaveLength(1);
+    expect(socket.frames).toHaveLength(1);
+    socket.end();
+    expect(await reply).toMatchObject({ outcome: "failure", reason: "connection_lost" });
+    expect(await connection.upload(params, bytes, 2, "local")).toMatchObject({
+      outcome: "failure",
+      reason: "not_connected",
+    });
   });
 });

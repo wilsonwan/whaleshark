@@ -12,7 +12,11 @@ export class FakeSocket {
   readonly openedAt = Date.now();
   readonly received: Message[] = [];
   closed = false;
-  #reader = new MessageReader();
+  readonly frames: { transfer: number; data: Uint8Array }[] = [];
+  unsent = 0;
+  #reader = new MessageReader({
+    onData: (transfer, data) => this.frames.push({ transfer, data }),
+  });
 
   constructor(events: CarrierEvents) {
     this.events = events;
