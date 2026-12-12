@@ -378,6 +378,7 @@ describe("Send now", () => {
     await screen.findByRole("list", { name: "Queued messages" });
     await user.click(rowButton(rows()[0]!, "Send now")!);
     expect(await screen.findByText("That message was already sent to the agent.")).toBeTruthy();
+    expect(field().readOnly).toBe(false);
     expect(source.send).not.toHaveBeenCalled();
   });
 

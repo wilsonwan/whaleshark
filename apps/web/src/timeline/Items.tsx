@@ -1,3 +1,5 @@
+import { AttachmentChips } from "../composer/AttachmentChips";
+import { uploaded } from "../composer/drafts";
 import { CircleAlert, CirclePause, CircleStop, Info, LoaderCircle } from "lucide-react";
 import { memo, type ReactNode } from "react";
 import { Markdown } from "../markdown/Markdown";
@@ -43,7 +45,8 @@ function UserMessageView({ item }: { item: UserMessage }) {
   return (
     <article aria-label="You" className="flex justify-end">
       <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
-        <Markdown text={item.text} breaks />
+        {item.text && <Markdown text={item.text} breaks />}
+        <AttachmentChips chips={uploaded(item.attachments)} />
       </div>
     </article>
   );

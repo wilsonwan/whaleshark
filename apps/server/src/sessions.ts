@@ -90,6 +90,7 @@ import {
 } from "./tools/ask-for-secret.ts";
 import type { ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
@@ -285,18 +286,27 @@ interface Live {
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
   turn?: Turn;
+  usageTurn?: UsageTurn;
+  pendingResult?: UsageTurn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
   switching: Set<SwitchKind>;
   closeAfterTurn: boolean;
+  takesOnlyItems: boolean;
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };
   secrets: GivenSecrets;
   pageCalls: Map<unknown, number>;
 }
+
+const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
+  "item-added",
+  "item-changed",
+  "text-appended",
+]);
 
 /**
  * The sessions: each belongs to one project and one agent, is stored in the database and is put
@@ -308,6 +318,7 @@ interface Live {
  */
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
+  readonly usage: UsageHistory;
   #waiting = new Set<(id: string) => void>();
   #starts = new Map<string, number[]>();
 
@@ -365,6 +376,7 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
+    this.usage = new UsageHistory(options.db, this.#clock, options.fail);
     this.pages = new Pages({
       ...options.pages,
       store: this.#store,
@@ -399,6 +411,7 @@ export class Sessions implements ToolSessions {
       const compactions: string[] = [];
       let returned: string[] = [];
       inTransaction(this.#options.db, () => {
+        this.usage.settle(record.id, now);
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
           const closedItem = closeStored(item, ++seq);
@@ -1004,6 +1017,7 @@ export class Sessions implements ToolSessions {
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
+      closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -1012,10 +1026,7 @@ export class Sessions implements ToolSessions {
       this.#endDrops(live);
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
       live.hold = undefined;
-      live.generation++;
-      if (live.adapter) closing.push(live.adapter.close());
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
-      live.adapter = undefined;
     }
     await Promise.all(closing);
   }
@@ -1047,6 +1058,7 @@ export class Sessions implements ToolSessions {
       referenceReported: false,
       switching: new Set(),
       closeAfterTurn: false,
+      takesOnlyItems: false,
       queue: [],
       secrets,
       pageCalls: new Map(),
@@ -1352,6 +1364,7 @@ export class Sessions implements ToolSessions {
         const opening = adapter
           .open({
             sessionId: id,
+            usageSoFar: this.usage.soFar(id),
             folder: live.record.worktree?.sessionFolder ?? project.path,
             mode: live.record.mode,
             model: live.record.model,
@@ -1431,7 +1444,8 @@ export class Sessions implements ToolSessions {
    * such as a database error, is escalated, and never thrown back into the adapter.
    */
   #report(live: Live, generation: number, event: AdapterEvent): void {
-    if (this.#closed || generation !== live.generation) return;
+    if (generation !== live.generation) return;
+    if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
     this.#guard(() => this.#apply(live, event));
   }
 
@@ -1453,6 +1467,7 @@ export class Sessions implements ToolSessions {
       }
       case "turn-ended": {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
+        if (event.usagePending) live.pendingResult = live.usageTurn;
         if (turn.stop) return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
@@ -1471,6 +1486,16 @@ export class Sessions implements ToolSessions {
         return this.#withdraw(live, event.key);
       case "message-taken":
         return this.#taken(live, event.key);
+      case "usage": {
+        const usageTurn = event.late ? (live.pendingResult ?? live.usageTurn) : live.usageTurn;
+        if (!usageTurn) return this.#drop(live, "usage before the first turn");
+        if (event.late && !event.more) live.pendingResult = undefined;
+        const model =
+          typeof event.model === "string" ? live.secrets.scrub(event.model) : event.model;
+        const reason = this.usage.record(live.record, usageTurn, { ...event, model });
+        if (reason) this.#drop(live, reason);
+        return;
+      }
       case "context":
         return this.#reportContext(live, event.used, event.limit);
       case "commands": {
@@ -1844,11 +1869,17 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Closed the agent of session ${live.record.id}: it did not end its turn within ${stopTimeoutMs / 1000} seconds of the stop`,
     );
-    const adapter = live.adapter;
+    void this.#closeWithLastItems(live);
+    this.#settle(live, { kind: "stopped" });
+  }
+
+  #closeWithLastItems(live: Live): Promise<void> {
+    live.takesOnlyItems = true;
+    const closing = live.adapter?.close();
+    live.takesOnlyItems = false;
     live.adapter = undefined;
     live.generation++;
-    void adapter?.close();
-    this.#settle(live, { kind: "stopped" });
+    return closing ?? Promise.resolve();
   }
 
   /**
@@ -1873,6 +1904,18 @@ export class Sessions implements ToolSessions {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
       ended = live.timeline.settle(now, turnEnd);
+      const used = this.usage.settle(live.record.id, now);
+      if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {
+        const content = {
+          kind: "compaction",
+          trigger: "manual",
+          status: "done",
+          tokensBefore: null,
+          tokensAfter: null,
+        } as const;
+        live.timeline.addNow(randomUUID(), content, now);
+        ended.push(content);
+      }
       next.seq = live.timeline.seq;
       next.unread = afterActivity(next.unread, next.seq);
       next.snoozedUntil = null;
@@ -1884,6 +1927,7 @@ export class Sessions implements ToolSessions {
       this.#clock.clearTimeout(context.timer);
       live.unwrittenContext = undefined;
     }
+    if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
@@ -1915,6 +1959,7 @@ export class Sessions implements ToolSessions {
     entry?: string,
   ): void {
     const now = this.#clock.now();
+    const firstSeq = live.timeline.seq + 1;
     const next: SessionRecord = { ...live.record, ...from, state: "working" };
     this.#cancelIdle(live);
     live.timeline.commit(() => {
@@ -1932,6 +1977,7 @@ export class Sessions implements ToolSessions {
     const turn: Turn = { requests: new Map(), requestKeys: new Set() };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     live.turn = turn;
+    live.usageTurn = { seq: firstSeq, at: null };
     this.#put(live);
     queueMicrotask(() => {
       this.#begin(live, turn, adapter, input).catch(this.#escalate);

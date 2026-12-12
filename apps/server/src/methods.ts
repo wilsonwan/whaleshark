@@ -22,6 +22,8 @@ import { createDictationHandlers, type DictationHandlerOptions } from "./dictati
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import { Forges } from "./forge.ts";
+import { GitHub } from "./forge-github.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -36,6 +38,7 @@ import { maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
+import { usageReport } from "./usage/report.ts";
 import { systemFiles } from "./files-system.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
@@ -285,6 +288,15 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
+  const forges = new Forges({
+    forges: [
+      new GitHub({ environment: () => environments.get(), clock: sessionClock, log: parts.log }),
+    ],
+    notOnForge: "This repository's remote is not on GitHub.",
+    targets: gitTargets,
+    runGit,
+    clock: sessionClock,
+  });
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -349,10 +361,13 @@ function serverHandlers(
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
+  sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    forges.stop();
     attachments.stop();
     sessions.pages.stop();
+    sessions.usage.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -404,6 +419,7 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
+    "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
       settings.update(params);
       return {};
@@ -435,6 +451,7 @@ function serverHandlers(
       call.unsubscribe(timelineStream(params.session));
       return {};
     },
+    "forge.account": (params) => forges.account(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),

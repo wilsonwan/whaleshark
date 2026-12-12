@@ -1132,7 +1132,15 @@ describe("the queue, models, compaction and the session's new fields", () => {
             ...base,
             id: "a",
             name: "A",
-            capabilities: { steer: true, models: true, compact: true, contextUsage: true },
+            capabilities: {
+              steer: true,
+              models: true,
+              compact: true,
+              contextUsage: true,
+              commands: true,
+              images: true,
+              files: true,
+            },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
           { ...base, id: "c", name: "C" },
@@ -1141,8 +1149,24 @@ describe("the queue, models, compaction and the session's new fields", () => {
     );
     const listed = await result;
     expect(listed.ok && listed.value.map((agent) => agent.capabilities)).toEqual([
-      { steer: true, models: true, compact: true, contextUsage: true },
-      { steer: true, models: false, compact: false, contextUsage: false },
+      {
+        steer: true,
+        models: true,
+        compact: true,
+        contextUsage: true,
+        commands: true,
+        images: true,
+        files: true,
+      },
+      {
+        steer: true,
+        models: false,
+        compact: false,
+        contextUsage: false,
+        commands: false,
+        images: false,
+        files: false,
+      },
       noCapabilities,
     ]);
   });

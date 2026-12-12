@@ -1,0 +1,599 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { maxItemBytes } from "@whaleshark/protocol";
+
+export const standInSessionId = (number: number) => `stand-in-session-${number}`;
+
+export type StandInOutcome = { stopReason: string } | { error: { code: number; message: string } };
+
+export interface StandInPlayer {
+  readonly sessionId: string;
+  readonly turns: number;
+  readonly words: readonly string[];
+  readonly folder: string;
+  readonly args: readonly string[];
+  readonly environmentNames: readonly string[];
+  readonly initialize: unknown;
+  mode(): string | undefined;
+  write(message: unknown): Promise<void>;
+  writeLine(line: string): Promise<void>;
+  update(update: Record<string, unknown>, sessionId?: string): Promise<void>;
+  /** Rejects when the turn is cancelled, unless the script ignores cancels. */
+  sleep(ms: number): Promise<void>;
+  request(method: string, params: unknown): Promise<unknown>;
+  callId(): string;
+  after(run: () => Promise<void>): void;
+  exit(code: number): Promise<never>;
+}
+
+export type StandInScript = (player: StandInPlayer) => Promise<StandInOutcome | undefined>;
+
+export const thoughtPieces = [
+  "Reading the request. ",
+  "The user asked for the default script, ",
+  "so I will show every kind of tool.",
+];
+
+export const defaultText = [
+  "Here is the plan:\n\n",
+  "1. Run the tests.\n",
+  "2. Read the names module.\n\n",
+  "```ts\n",
+  "export const answer = 42;\n",
+  "```\n",
+];
+
+export const closingText = "All done: every kind of tool is in the timeline.";
+
+export const commandOutput = "✓ 10 tests passed\n";
+export const readText = "export function names() {}";
+export const searchText = "src/a.ts:3:// TODO one\nsrc/a.ts:9:// TODO two";
+export const fetchText = "Example Domain. This domain is for use in examples.";
+export const thinkText = "Weighing the order of the changes.";
+export const otherText = "Found one note about the stand-in.";
+export const addedPath = "src/new.ts";
+export const addedText = "export const created = true;\n";
+export const modifiedPath = "src/names.ts";
+export const modifiedOld = "export function names(listing) {\n  return listing;\n}\n";
+export const modifiedNew = "export function names(listing) {\n  return listing.map(trim);\n}\n";
+
+export const firstMessage = ["First message, ", "told apart by its id."];
+export const secondMessage = ["Second message, ", "told apart by its id."];
+export const beforeToolText = "Before the tool.";
+export const afterToolText = "After the tool.";
+
+export const failedCommandOutput = "error: the build failed\n";
+export const failedOtherText = "The note service refused the lookup.";
+export const finalToolText = "The tool was reported once, already done.";
+export const neverAddedTitle = "A tool call nobody announced";
+export const neverAddedText = "Output of a tool call nobody announced.";
+
+export const noticeTitle = "Heads up";
+export const noticeDescription = "The notice has a second line.";
+
+export const subagentSession = "stand-in-subagent";
+export const subagentText = "Text only the subagent should say.";
+
+export const promptErrorText = "The stand-in failed on purpose";
+export const startupErrorText = "The stand-in cannot start: it was told to fail";
+export const authErrorText = "Authentication required";
+export const modeRefusedText = "This agent refuses to change its mode.";
+export const modeRefusedPromptText = "The mode was never changed.";
+
+export const crashText = "Starting the build";
+export const exitText = "Done for now.";
+export const lateText = ["Late chunk one. ", "Late chunk two."];
+export const lateMarker = "late updates are done";
+export const malformedText = "Only this message is valid.";
+export const malformedWriteText = (code: string | number) =>
+  `The file write was answered with ${code}.`;
+export const slowStart = "Working";
+export const slowPiece = " and working";
+export const slowPieces = 600;
+const slowMs = 60_000;
+export const waitingKinds = ["edit", "delete", "move", "read", "fetch"] as const;
+export const waitingTitle = (kind: string) => `Waiting for the details of ${kind}`;
+
+export const misleadinglyNamedOptions = {
+  allow_once: { optionId: "option-c", name: "Reject always" },
+  allow_always: { optionId: "option-a", name: "Allow once" },
+  reject_once: { optionId: "option-d", name: "Allow always" },
+  reject_always: { optionId: "option-b", name: "Reject once" },
+} as const;
+export const sharedOptionId = "option-shared";
+export const askText = (outcome: string) => `The permission was answered with ${outcome}.`;
+export const historyText = (turns: number) => `Earlier turns in this session: ${turns}.`;
+
+export const askRequestId = "ask";
+export const writeRequestId = "write-1";
+
+export const floodBytes = 64 * 1024 * 1024;
+const floodPieceChars = 16 * 1024;
+export const malformedLineChars = 17 * 1024 * 1024;
+export const floodDiffChars = 2 * 1024 * 1024;
+
+export function floodOutput(): string {
+  const lines: string[] = [];
+  let total = 0;
+  for (let number = 1; total < 2 * maxItemBytes; number++) {
+    const line = `Line ${String(number).padStart(6, "0")}: the output goes on.\n`;
+    lines.push(line);
+    total += line.length;
+  }
+  return lines.join("");
+}
+
+export function floodDiffText(prefix: string): string {
+  const lines: string[] = [];
+  let total = 0;
+  for (let number = 1; total < floodDiffChars; number++) {
+    const line = `${prefix} ${String(number).padStart(7, "0")}\n`;
+    lines.push(line);
+    total += line.length;
+  }
+  return lines.join("");
+}
+
+const text = (value: string) => ({ type: "text", text: value });
+const contentOf = (value: string) => [{ type: "content", content: text(value) }];
+
+function chunk(
+  kind: "agent_message_chunk" | "agent_thought_chunk",
+  value: string,
+  messageId?: string,
+) {
+  return {
+    sessionUpdate: kind,
+    content: text(value),
+    ...(messageId === undefined ? {} : { messageId }),
+  };
+}
+
+async function say(player: StandInPlayer, pieces: readonly string[], messageId: string) {
+  for (const piece of pieces) await player.update(chunk("agent_message_chunk", piece, messageId));
+}
+
+async function untilReleased(player: StandInPlayer) {
+  while (!existsSync(join(player.folder, "release"))) await player.sleep(20);
+}
+
+interface ToolFields extends Record<string, unknown> {
+  title: string;
+  kind: string;
+}
+
+async function runTool(
+  player: StandInPlayer,
+  start: ToolFields,
+  done: Record<string, unknown>,
+  id = player.callId(),
+): Promise<string> {
+  await player.update({
+    sessionUpdate: "tool_call",
+    toolCallId: id,
+    status: "in_progress",
+    ...start,
+  });
+  await player.update({
+    sessionUpdate: "tool_call_update",
+    toolCallId: id,
+    status: "completed",
+    ...done,
+  });
+  return id;
+}
+
+export const standInScripts: Record<string, StandInScript> = {
+  async default(player) {
+    await player.update(chunk("agent_thought_chunk", thoughtPieces[0] as string, "thought_1"));
+    for (const piece of thoughtPieces.slice(1)) {
+      await player.update(chunk("agent_thought_chunk", piece, "thought_1"));
+    }
+    await say(player, defaultText, "message_1");
+    await runTool(
+      player,
+      { title: "pnpm test", kind: "execute", rawInput: { command: "pnpm test" } },
+      { content: contentOf(commandOutput), rawOutput: { exitCode: 0 } },
+    );
+    await runTool(
+      player,
+      {
+        title: `Create ${addedPath}`,
+        kind: "edit",
+        locations: [{ path: addedPath }],
+        content: [{ type: "diff", path: addedPath, oldText: null, newText: addedText }],
+      },
+      {},
+    );
+    await runTool(
+      player,
+      {
+        title: `Edit ${modifiedPath}`,
+        kind: "edit",
+        locations: [{ path: modifiedPath }],
+      },
+      {
+        content: [{ type: "diff", path: modifiedPath, oldText: modifiedOld, newText: modifiedNew }],
+      },
+    );
+    await runTool(
+      player,
+      {
+        title: `Read ${modifiedPath}`,
+        kind: "read",
+        locations: [{ path: modifiedPath, line: 10 }],
+      },
+      { content: contentOf(readText) },
+    );
+    await runTool(
+      player,
+      { title: "Search for TODO", kind: "search", rawInput: { pattern: "TODO" } },
+      { content: contentOf(searchText) },
+    );
+    await runTool(
+      player,
+      { title: "Fetch the docs", kind: "fetch", rawInput: { url: "https://example.com/docs" } },
+      { content: contentOf(fetchText) },
+    );
+    await runTool(
+      player,
+      { title: "Think about the order", kind: "think" },
+      { content: contentOf(thinkText) },
+    );
+    await runTool(
+      player,
+      { title: "Look a note up", kind: "other", name: "lookup", rawInput: { query: "stand-in" } },
+      { rawOutput: { text: otherText } },
+    );
+    await say(player, [closingText], "message_2");
+    return { stopReason: "end_turn" };
+  },
+
+  async messages(player) {
+    await say(player, firstMessage, "message_1");
+    await say(player, secondMessage, "message_2");
+    await say(player, [beforeToolText], "message_3");
+    await runTool(
+      player,
+      { title: "pnpm test", kind: "execute", rawInput: { command: "pnpm test" } },
+      { content: contentOf(commandOutput), rawOutput: { exitCode: 0 } },
+    );
+    await say(player, [afterToolText], "message_3");
+    return { stopReason: "end_turn" };
+  },
+
+  async errors(player) {
+    const command = player.callId();
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: command,
+      title: "pnpm build",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "pnpm build" },
+    });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: command,
+      status: "failed",
+      content: contentOf(failedCommandOutput),
+      rawOutput: { exitCode: 1 },
+    });
+    const other = player.callId();
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: other,
+      title: "Look a note up",
+      kind: "other",
+      name: "lookup",
+      status: "in_progress",
+    });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: other,
+      status: "failed",
+      content: contentOf(failedOtherText),
+    });
+    return { stopReason: "end_turn" };
+  },
+
+  async nodelta(player) {
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: player.callId(),
+      title: "pnpm test",
+      kind: "execute",
+      status: "completed",
+      rawInput: { command: "pnpm test" },
+      content: contentOf(commandOutput),
+      rawOutput: { exitCode: 0 },
+    });
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: player.callId(),
+      title: `Read ${modifiedPath}`,
+      kind: "read",
+      status: "completed",
+      locations: [{ path: modifiedPath }],
+      content: contentOf(finalToolText),
+    });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_never_added",
+      title: neverAddedTitle,
+      kind: "other",
+      status: "completed",
+      content: contentOf(neverAddedText),
+    });
+    return { stopReason: "end_turn" };
+  },
+
+  async notice(player) {
+    await player.update({
+      sessionUpdate: "notice",
+      severity: "info",
+      title: noticeTitle,
+      description: noticeDescription,
+    });
+    return { stopReason: "end_turn" };
+  },
+
+  async subagent(player) {
+    await player.update(chunk("agent_message_chunk", subagentText), subagentSession);
+    await player.update(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_subagent",
+        title: "A subagent's command",
+        kind: "execute",
+        status: "in_progress",
+      },
+      subagentSession,
+    );
+    return { stopReason: "end_turn" };
+  },
+
+  async reasons(player) {
+    return { stopReason: player.words[0] ?? "end_turn" };
+  },
+
+  async "prompt-error"(player) {
+    const signedOut = player.words[0] === "auth";
+    return {
+      error: signedOut
+        ? { code: -32000, message: authErrorText }
+        : { code: -32603, message: promptErrorText },
+    };
+  },
+
+  async slow(player) {
+    await say(player, [slowStart], "message_1");
+    for (let piece = 0; piece < slowPieces; piece++) {
+      await player.sleep(100);
+      await say(player, [slowPiece], "message_1");
+    }
+    return { stopReason: "end_turn" };
+  },
+
+  async crash(player) {
+    await say(player, [crashText], "message_1");
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: player.callId(),
+      title: "pnpm build",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "pnpm build" },
+    });
+    if (player.words[0] === "edit") {
+      await player.update({
+        sessionUpdate: "tool_call",
+        toolCallId: player.callId(),
+        title: modifiedPath,
+        kind: "edit",
+        status: "in_progress",
+      });
+    }
+    return player.exit(1);
+  },
+
+  async exit(player) {
+    await say(player, [exitText], "message_1");
+    player.after(() => player.exit(0));
+    return { stopReason: "end_turn" };
+  },
+
+  async late(player) {
+    await say(player, ["The turn is over."], "message_1");
+    if (player.words.includes("held")) await untilReleased(player);
+    player.after(async () => {
+      await say(player, lateText, "message_2");
+      if (player.words.includes("marked")) await player.writeLine(lateMarker);
+    });
+    return { stopReason: "end_turn" };
+  },
+
+  async ask(player) {
+    const kinds = (player.words[0] ?? "allow_once,reject_once").split(",");
+    const id = player.callId();
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      title: "pnpm test",
+      kind: "execute",
+      status: "pending",
+      rawInput: { command: "pnpm test" },
+    });
+    const options = kinds.map((entry) => {
+      const [kind = "", flag] = entry.split(":");
+      const { optionId, name } =
+        misleadinglyNamedOptions[kind as keyof typeof misleadinglyNamedOptions];
+      const ids: Record<string, string> = { long: "o".repeat(2000), shared: sharedOptionId };
+      return { optionId: ids[flag ?? ""] ?? optionId, name, kind };
+    });
+    const answer = (await player.request("session/request_permission", {
+      sessionId: player.words[1] === "elsewhere" ? subagentSession : player.sessionId,
+      toolCall: { toolCallId: id, title: "pnpm test", kind: "execute" },
+      options,
+    })) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
+    const chosenId = answer?.outcome?.optionId;
+    const named = options.filter(({ optionId }) => optionId === chosenId);
+    const chosen =
+      named.length === 1 ? named[0]?.kind : (chosenId ?? answer?.outcome?.outcome ?? "nothing");
+    const allowed = chosen === "allow_once";
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: id,
+      status: allowed ? "completed" : "failed",
+      content: contentOf(allowed ? commandOutput : failedCommandOutput),
+      rawOutput: { exitCode: allowed ? 0 : 1 },
+    });
+    await say(player, [askText(chosen ?? "nothing")], "message_1");
+    return { stopReason: "end_turn" };
+  },
+
+  async "ask-after-stop"(player) {
+    await say(player, [slowStart], "message_1");
+    await untilReleased(player);
+    await standInScripts.ask?.(player);
+    return { stopReason: "cancelled" };
+  },
+
+  async "ask-after-answer"(player) {
+    player.after(async () => {
+      await standInScripts.ask?.(player);
+    });
+    await say(player, [slowStart], "message_1");
+    await player.sleep(slowMs);
+    return { stopReason: "end_turn" };
+  },
+
+  async waiting(player) {
+    for (const kind of waitingKinds) {
+      await player.update({
+        sessionUpdate: "tool_call",
+        toolCallId: player.callId(),
+        title: waitingTitle(kind),
+        kind,
+        status: "in_progress",
+      });
+    }
+    await say(player, [slowStart], "message_1");
+    await player.sleep(slowMs);
+    return { stopReason: "end_turn" };
+  },
+
+  async malformed(player) {
+    const notification = (params: unknown) => ({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params,
+    });
+    await player.writeLine("this line is not JSON");
+    await player.write(
+      notification({ sessionId: player.sessionId, update: { sessionUpdate: "no_such_update" } }),
+    );
+    await player.write(
+      notification({
+        sessionId: player.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: 5 } },
+      }),
+    );
+    await player.write(
+      notification({
+        sessionId: player.sessionId,
+        update: { sessionUpdate: "tool_call_update", toolCallId: "call_unknown", status: "failed" },
+      }),
+    );
+    await player.write({ jsonrpc: "2.0", id: 99_999, result: {} });
+    const written = player.request("fs/write_text_file", {
+      sessionId: player.sessionId,
+      path: "/tmp/never.txt",
+      content: "never",
+    });
+    const code = await written.then(
+      () => "no error",
+      (error: unknown) => {
+        const { code: reported } = error as { code?: unknown };
+        return typeof reported === "number" ? reported : "no code";
+      },
+    );
+    await player.writeLine("x".repeat(malformedLineChars));
+    await say(player, [malformedText], "message_1");
+    await say(player, [malformedWriteText(code)], "message_2");
+    return { stopReason: "end_turn" };
+  },
+
+  async flood(player) {
+    const piece = "y".repeat(floodPieceChars);
+    for (let written = 0; written < floodBytes; written += piece.length) {
+      await player.update(chunk("agent_message_chunk", piece, "message_1"));
+    }
+    const output = floodOutput();
+    await runTool(
+      player,
+      { title: "pnpm test", kind: "execute", rawInput: { command: "pnpm test" } },
+      { content: contentOf(output), rawOutput: { exitCode: 0 } },
+    );
+    await runTool(
+      player,
+      {
+        title: "Rewrite the big file",
+        kind: "edit",
+        locations: [{ path: "src/big.ts" }],
+        content: [
+          {
+            type: "diff",
+            path: "src/big.ts",
+            oldText: floodDiffText("before"),
+            newText: floodDiffText("after"),
+          },
+        ],
+      },
+      {},
+    );
+    return { stopReason: "end_turn" };
+  },
+
+  async env(player) {
+    const lines = [
+      ...player.environmentNames,
+      `cwd: ${player.folder}`,
+      `args: ${player.args.join(" ")}`,
+      `initialize: ${JSON.stringify(player.initialize)}`,
+      `mode: ${player.mode() ?? "none"}`,
+    ];
+    await say(player, [lines.join("\n")], "message_1");
+    return { stopReason: "end_turn" };
+  },
+
+  async history(player) {
+    await say(player, [historyText(player.turns)], "message_1");
+    return { stopReason: "end_turn" };
+  },
+
+  async "mode-refused"(player) {
+    await say(player, [modeRefusedPromptText], "message_1");
+    return { stopReason: "end_turn" };
+  },
+};
+
+standInScripts.deaf = standInScripts.slow as StandInScript;
+standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
+
+export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
+
+export const startScripts: ReadonlySet<string> = new Set([
+  "startup",
+  "version2",
+  "auth",
+  "silent",
+  "mode-refused",
+  "held-open",
+  "mute-later",
+]);
+
+export function standInScriptName(message: string): string {
+  const [first = ""] = message.trim().split(/\s+/u);
+  return Object.hasOwn(standInScripts, first) ? first : "default";
+}

@@ -1042,6 +1042,20 @@ No message holds a path, a URL or anything the client sent beyond the names stat
 
 A client that calls a Git method on a server that does not have it gets `unknown_method`.
 
+## Forge
+
+`forge.account` reads the machine's sign-in for `{ "forge": "github" }`. The server uses the agent environment's GitHub CLI (`gh` 2.45.0 or later). It keeps the result for 60 seconds. Pass `refresh: true` to skip a stored result. Concurrent calls share a reading in progress.
+
+| `state`       | Other fields                                                                  |
+| ------------- | ----------------------------------------------------------------------------- |
+| `signed-in`   | `login`, at most 39 characters.                                               |
+| `signed-out`  | `message` tells the user to run `gh auth login` in a terminal on the machine. |
+| `unavailable` | `message` explains how to install or update `gh`.                             |
+
+Messages have at most 500 code points. A network or other API failure gives `forge_failed` and clears the reading. Four calls can run at once. When 32 more are waiting, another fails with `forge_busy`. The 30-second limit includes waiting (`timed_out`). Output over 4 MiB gives `too_large`.
+
+Other forge operations use `forge_unavailable` and `forge_signed_out` when the program or sign-in is missing. A push remote outside the supported forge gives `not_on_forge`.
+
 ## Worktrees
 
 A project's new worktrees start from a base, on a new branch, in a folder of the worktree folder named after the repository and the branch. `worktrees.bases` lists the bases, and `projects.setWorktreeSettings` changes a project's worktree settings. Neither changes the repository.
@@ -1509,3 +1523,18 @@ A client therefore holds the `directory.changed` events that arrive while a `dir
 - An event whose `seq` is not above the held `seq` is already in what the client holds. It is dropped.
 - An event whose `previous` is the held `seq` follows on. It is applied, and the client then holds its `seq`.
 - Any other event, or an event of another epoch, means something was missed. The client subscribes again with its cursor.
+
+### Usage reports
+
+`usage.report` includes turns that ended at or after `since` and before `until`,
+in milliseconds. The range can span up to 400 days. Filter by `project` or
+`agent` and group `by` `model`, `project` or `session`. Pass `next` as `offset`
+for another page. Totals cover the whole range and count a turn once across models.
+
+Costs are millionths of a US dollar. Integer amounts larger than the largest
+safe JSON integer use decimal strings. `reportedCostMicros` comes from agents.
+`estimatedCostMicros` uses the current prices and rounds once per agent and model
+within each group. `unpricedTokens` counts tokens with neither a reported cost
+nor a price. A group with more than one source, including unpriced usage, has
+`priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
+distinct prices. Missing or empty overrides use the shipped table.

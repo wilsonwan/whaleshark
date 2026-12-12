@@ -256,6 +256,33 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
+    number: 15,
+    name: "record usage by turn and model",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN usage_so_far TEXT;
+        CREATE TABLE usage (
+          id INTEGER PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          project_id TEXT NOT NULL REFERENCES projects (id),
+          agent TEXT NOT NULL,
+          turn_seq INTEGER NOT NULL,
+          at INTEGER,
+          model TEXT,
+          input ANY NOT NULL,
+          output ANY NOT NULL,
+          cache_read ANY NOT NULL,
+          cache_write ANY NOT NULL,
+          reasoning ANY,
+          cost_micros ANY
+        ) STRICT;
+        CREATE UNIQUE INDEX usage_turn ON usage (session_id, turn_seq, ifnull(model, ''));
+        CREATE INDEX usage_at ON usage (at, id);
+        CREATE INDEX usage_pending ON usage (session_id) WHERE at IS NULL;
+      `);
+    },
+  },
+  {
     number: 16,
     name: "record which session started a session",
     run(db) {

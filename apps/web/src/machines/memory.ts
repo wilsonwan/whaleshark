@@ -1,3 +1,4 @@
+import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
 import type { SessionSource } from "../sessions/data";
@@ -24,6 +25,7 @@ export function keepConversations(source: SessionSource): () => void {
   const follow = () => {
     const current = machineOf();
     if (current !== machine) {
+      if (machine !== undefined) dropMachineUploads(machine);
       abandonStart();
       reopen = current === undefined ? undefined : lastOpen.get(current);
       machine = current;

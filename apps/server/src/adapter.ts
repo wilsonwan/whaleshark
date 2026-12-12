@@ -65,7 +65,33 @@ export type AgentCheck =
   | { state: "ready"; version: string | null }
   | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
+export interface Usage<T, Cost = T> {
+  input: T;
+  output: T;
+  cacheRead: T;
+  cacheWrite: T;
+  reasoning: T | null;
+  cost: Cost | null;
+}
+
+/** Cumulative costs are the SDK's decimal dollars before rounding or allocation. */
+export interface UsageSoFar {
+  models: (Usage<number, string> & { key: string })[];
+  cost: string;
+}
+
+/** Cost is in millionths of a dollar. A result's consecutive events end with its totals. */
+export type UsageEvent = Usage<number> & {
+  type: "usage";
+  model: string | null;
+  more?: true;
+  totals?: UsageSoFar;
+  totalsOnly?: true;
+  late?: boolean;
+};
+
 export interface AdapterOpenOptions {
+  usageSoFar?: UsageSoFar;
   /** The session's id. */
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
@@ -172,7 +198,8 @@ export interface AdapterSession {
   setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
-   * more than once, never fails, and resolves once the process has ended.
+   * more than once, never fails, and resolves once the process has ended. Items it
+   * reports before it first waits may still count, and nothing else it reports does.
    */
   close(): Promise<void>;
 }
@@ -223,6 +250,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
+  | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
   /**
@@ -232,7 +260,7 @@ export type AdapterEvent =
   | { type: "item-changed"; key: string; content: ReportedContent; keepOutput?: boolean }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
-  | ({ type: "turn-ended" } & ReportedTurnEnd)
+  | ({ type: "turn-ended"; usagePending?: true } & ReportedTurnEnd)
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
    * 1,024 characters, reported at most once per adapter session, and only once the agent has

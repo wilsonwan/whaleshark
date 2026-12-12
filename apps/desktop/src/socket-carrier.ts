@@ -22,7 +22,7 @@ export function socketCarrier(path: string, displayPath = path): OpenCarrier {
           message: `The socket path ${displayPath} is too long: ${length} bytes, over the system's limit of ${maxSocketPathBytes}`,
         });
       });
-      return { write: () => {}, close: () => void (closed = true) };
+      return { write: () => {}, unsentBytes: () => 0, close: () => void (closed = true) };
     }
     let connected = false;
     const socket = connect(path);
@@ -30,6 +30,7 @@ export function socketCarrier(path: string, displayPath = path): OpenCarrier {
       connected = true;
       events.connected();
     });
+    socket.on("drain", () => events.drained?.());
     socket.on("data", (chunk: Buffer) => events.data(chunk));
     socket.on("error", (error: NodeJS.ErrnoException) => {
       // After connecting, `close` follows and reports the end.
@@ -49,6 +50,7 @@ export function socketCarrier(path: string, displayPath = path): OpenCarrier {
       if (connected) events.closed();
     });
     return {
+      unsentBytes: () => socket.writableLength,
       write: (bytes) => {
         if (!socket.destroyed) socket.write(bytes);
       },

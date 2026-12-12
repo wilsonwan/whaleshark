@@ -51,6 +51,38 @@ function printableId(max: number) {
 export const modelIdSchema = printableId(maxModelIdLength);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
+const price = z
+  .number()
+  .min(0)
+  .max(10_000)
+  .refine((n) => Number(n.toFixed(6)) === n);
+const priceRowSchema = z.strictObject({
+  agent: agentIdSchema.nullable(),
+  model: modelIdSchema,
+  input: price,
+  output: price,
+  cacheRead: price,
+  cacheWrite: price,
+});
+export type PriceRow = z.output<typeof priceRowSchema>;
+
+export function priceRowsSchema(limit: number) {
+  return z.custom<PriceRow[]>((rows) => {
+    if (!Array.isArray(rows) || rows.length > limit) return false;
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const parsed = priceRowSchema.safeParse(row);
+      if (!parsed.success) return false;
+      const key = `${parsed.data.agent ?? ""}:${parsed.data.model.toLowerCase()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+    }
+    return true;
+  }, `Expected up to ${limit} distinct model prices from 0 to 10,000 with at most six decimal places.`);
+}
+
+export const priceOverridesSchema = priceRowsSchema(200);
+
 /**
  * The states of a session this version knows. A later version adds a state by growth. `needs-you`:
  * a turn runs and waits on at least one open request.
@@ -227,6 +259,7 @@ export const entityKinds = {
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
+      priceOverrides: priceOverridesSchema.optional(),
     }),
   },
   mcp: { data: mcpDirectorySchema },

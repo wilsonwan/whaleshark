@@ -1,0 +1,424 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
+import io.github.wilsonwan.whaleshark.protocol.Event
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+
+private val NOT_INSTALLED_CHECK = 5.minutes
+private val LASTING_CONNECTION = 60.seconds
+
+class NotConnectedException : Exception("Not connected")
+
+class ConnectionEndedException(override val message: String) : Exception(message)
+
+class ConnectionParts(
+    val client: SshClient,
+    val keys: PhoneKeys,
+    val knownHosts: KnownHosts,
+    val prompts: PersonPrompts,
+    val vpn: Vpn,
+    val log: ConnectionLog,
+    val appVersion: String,
+    val limits: AttachLimits = AttachLimits(),
+    /** Milliseconds since the epoch, for the times in [MachineState]. */
+    val now: () -> Long = System::currentTimeMillis,
+    /** A number from 0 to 1, which shortens a wait by up to a fifth. */
+    val random: () -> Double = Math::random,
+)
+
+/**
+ * The controls return at once and are carried out in the order they are called. Cancelling the
+ * given scope closes the connection for good.
+ */
+class MachineConnection
+internal constructor(
+    val entry: MachineEntry,
+    private val parts: ConnectionParts,
+    private val scope: CoroutineScope,
+    private val attach: suspend (address: Address, person: Boolean) -> AttachResult,
+) {
+    constructor(
+        entry: MachineEntry,
+        parts: ConnectionParts,
+        scope: CoroutineScope,
+    ) : this(entry, parts, scope, attacherOf(entry, parts, scope))
+
+    private enum class Command {
+        Connect,
+        Start,
+        Close,
+        NetworkChanged,
+        Foreground,
+    }
+
+    private sealed interface Step {
+        class Attempt(val person: Boolean) : Step
+
+        class Rest(
+            val state: MachineState,
+            val wait: Duration = Duration.INFINITE,
+            val endsOnNetworkChange: Boolean = false,
+            val waitsForPerson: Boolean = false,
+        ) : Step
+    }
+
+    private sealed interface Outcome {
+        class Refused(val failure: AttachResult.Failure) : Outcome
+
+        class Ended(val end: SessionEnd, val lasted: Boolean) : Outcome
+    }
+
+    private class Connected(
+        val session: ProtocolSession,
+        val address: Address,
+        val state: MachineState.Connected,
+    )
+
+    private val commands = Channel<Command>(Channel.UNLIMITED)
+    private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
+    private val mutableEvents = MutableSharedFlow<Event>()
+    private val backOff = BackOff(parts.random)
+    private var lastGood: Address? = null
+    private var reader: Job? = null
+    @Volatile private var session: ProtocolSession? = null
+
+    val state: StateFlow<MachineState> = mutableState.asStateFlow()
+
+    /**
+     * Kept across connections. It is current while [state] is [MachineState.Connected], and
+     * otherwise holds what it last was.
+     */
+    val directory = DirectoryStore(scope)
+
+    /**
+     * Every event the connection receives, in the order read; `directory.changed` events after
+     * [directory] saw them. While a collector is behind, nothing more is read from the server,
+     * replies included, so a collector must not wait for a [call].
+     */
+    val events: Flow<Event> = mutableEvents.asSharedFlow()
+
+    init {
+        scope.launch { own() }
+    }
+
+    /**
+     * Starts an attempt that may ask the person, in place of one that runs in the background. Does
+     * nothing while connected or while an earlier one of the person runs.
+     */
+    fun connect() = tell(Command.Connect)
+
+    /** Starts an attempt in the background when [state] is [MachineState.Idle]. */
+    fun start() = tell(Command.Start)
+
+    /**
+     * Ends the connection or the attempt, and tries no more. [directory] is kept, and so is a
+     * [state] that only [connect] ends.
+     */
+    fun close() = tell(Command.Close)
+
+    /**
+     * Tells that the phone's default network changed: a connection is checked as by [foreground],
+     * and a wait to reconnect ends.
+     */
+    fun networkChanged() = tell(Command.NetworkChanged)
+
+    /**
+     * Tells that the app came back to the foreground. A connection whose server then leaves a
+     * `ping` without a reply for 10 seconds is replaced at once.
+     */
+    fun foreground() = tell(Command.Foreground)
+
+    private fun tell(command: Command) {
+        commands.trySend(command)
+    }
+
+    /**
+     * Sends a request on the current connection and returns the reply's result. Throws a
+     * [NotConnectedException] at once when there is none, a [ConnectionEndedException] when it ends
+     * first, and the protocol's `CallException` for an error the server replies with or, at once,
+     * when [MAX_CALLS] calls already wait.
+     */
+    suspend fun call(method: String, params: JsonObject): JsonObject =
+        (session ?: throw NotConnectedException()).call(method, params)
+
+    private suspend fun own() {
+        try {
+            var step: Step = Step.Rest(MachineState.Idle)
+            while (true) {
+                step =
+                    when (val current = step) {
+                        is Step.Attempt -> attempt(current.person)
+                        is Step.Rest -> rest(current)
+                    }
+            }
+        } finally {
+            commands.cancel()
+            session = null
+            mutableState.value = MachineState.Idle
+        }
+    }
+
+    private suspend fun rest(rest: Step.Rest): Step = coroutineScope {
+        mutableState.value = rest.state
+        val wait = launch { delay(rest.wait) }
+        var next: Step? = null
+        while (next == null) {
+            next = select {
+                commands.onReceive { command ->
+                    when (command) {
+                        Command.Connect -> personAttempt()
+                        Command.Start ->
+                            Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
+                        Command.Close -> idle().takeUnless { rest.waitsForPerson }
+                        Command.NetworkChanged ->
+                            Step.Attempt(person = false).takeIf { rest.endsOnNetworkChange }
+                        Command.Foreground -> null
+                    }
+                }
+                wait.onJoin { Step.Attempt(person = false) }
+            }
+        }
+        wait.cancel()
+        next
+    }
+
+    private suspend fun attempt(person: Boolean): Step = coroutineScope {
+        mutableState.value = MachineState.Connecting(person)
+        val connected = CompletableDeferred<Connected>()
+        val life = async { live(person, connected) }
+        var networkChanged = false
+        var next: Step? = null
+
+        fun stopFor(step: Step): Step {
+            session = null
+            life.cancel()
+            return step
+        }
+
+        while (next == null) {
+            next = select {
+                if (session == null) {
+                    connected.onAwait {
+                        lastGood = it.address
+                        session = it.session
+                        if (networkChanged) it.session.check()
+                        networkChanged = false
+                        mutableState.value = it.state
+                        null
+                    }
+                }
+                commands.onReceive { command ->
+                    when (command) {
+                        Command.Connect ->
+                            if (person || session != null) null else stopFor(personAttempt())
+                        Command.Start -> null
+                        Command.Close -> stopFor(idle())
+                        Command.NetworkChanged -> {
+                            session?.check() ?: run { networkChanged = true }
+                            null
+                        }
+                        Command.Foreground -> {
+                            session?.check()
+                            null
+                        }
+                    }
+                }
+                life.onAwait { outcome ->
+                    session = null
+                    after(outcome, retryAtOnce = networkChanged)
+                }
+            }
+        }
+        next
+    }
+
+    private fun personAttempt(): Step {
+        backOff.reset()
+        return Step.Attempt(person = true)
+    }
+
+    private fun idle(): Step {
+        backOff.reset()
+        return Step.Rest(MachineState.Idle)
+    }
+
+    private fun after(outcome: Outcome, retryAtOnce: Boolean): Step {
+        fun retry(state: (nextAttemptAt: Long) -> MachineState): Step {
+            val wait = backOff.nextWait()
+            return if (retryAtOnce) Step.Attempt(person = false)
+            else Step.Rest(state(timeAfter(wait)), wait, endsOnNetworkChange = true)
+        }
+        return when (outcome) {
+            is Outcome.Refused ->
+                when (val failure = outcome.failure) {
+                    is AttachResult.NeedsPerson ->
+                        Step.Rest(MachineState.NeedsPerson(failure.reason), waitsForPerson = true)
+                    is AttachResult.NotInstalled ->
+                        Step.Rest(
+                            MachineState.NotInstalled(
+                                failure.reason,
+                                timeAfter(NOT_INSTALLED_CHECK),
+                            ),
+                            NOT_INSTALLED_CHECK,
+                        )
+                    AttachResult.NotRunning -> retry { MachineState.NotRunning(it) }
+                    is AttachResult.Unreachable ->
+                        retry { MachineState.Failed(unreachableMessage(failure, parts.vpn), it) }
+                    is AttachResult.Failed -> retry { MachineState.Failed(failure.message, it) }
+                }
+            is Outcome.Ended -> {
+                if (outcome.lasted) backOff.reset()
+                when (val end = outcome.end) {
+                    is SessionEnd.Incompatible ->
+                        Step.Rest(
+                            MachineState.Incompatible(end.server.app, end.server.protocol),
+                            waitsForPerson = true,
+                        )
+                    is SessionEnd.PingUnanswered -> Step.Attempt(person = false)
+                    is SessionEnd.Ended -> retry { MachineState.Reconnecting(it, end.message) }
+                }
+            }
+        }
+    }
+
+    private fun timeAfter(wait: Duration) = parts.now() + wait.inWholeMilliseconds
+
+    private suspend fun live(
+        person: Boolean,
+        connected: CompletableDeferred<Connected>,
+    ): Outcome {
+        val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
+        val outcome = tryAddresses(person, changed, connected)
+        val refused = changed.firstOrNull()
+        return if (refused == null || connected.isCompleted) outcome
+        else Outcome.Refused(AttachResult.NeedsPerson(refused))
+    }
+
+    private suspend fun tryAddresses(
+        person: Boolean,
+        changed: MutableList<NeedsPersonReason.HostKeyChanged>,
+        connected: CompletableDeferred<Connected>,
+    ): Outcome {
+        val addresses = (listOfNotNull(lastGood) + entry.addresses).distinct()
+        var last: AttachResult.Failure? = null
+        for (address in addresses) {
+            when (val result = attach(address, person)) {
+                is AttachResult.Attached ->
+                    return converse(result, address, changed.toList(), connected)
+                is AttachResult.Unreachable -> last = result
+                is AttachResult.Failure -> {
+                    val reason = (result as? AttachResult.NeedsPerson)?.reason
+                    if (reason !is NeedsPersonReason.HostKeyChanged) return Outcome.Refused(result)
+                    changed.add(reason)
+                    last = result
+                }
+            }
+        }
+        return Outcome.Refused(checkNotNull(last))
+    }
+
+    private suspend fun converse(
+        attached: AttachResult.Attached,
+        address: Address,
+        changed: List<NeedsPersonReason.HostKeyChanged>,
+        connected: CompletableDeferred<Connected>,
+    ): Outcome {
+        val carrier = attached.carrier
+        val session = ProtocolSession(carrier, entry.name, parts.appVersion)
+        try {
+            return coroutineScope {
+                launch { session.watchCarrier() }
+                launch {
+                    reader?.join()
+                    reader = scope.launch { session.read(mutableEvents) }
+                }
+                val open = withTimeoutOrNull(attached.timeLeft) { session.start(directory) }
+                val outcome =
+                    if (open == null) {
+                        session.end(SessionEnd.Ended(parts.limits.unansweredMessage(entry.name)))
+                        val end = session.awaitEnd()
+                        note(address, end.classification())
+                        when (end) {
+                            is SessionEnd.Incompatible -> Outcome.Ended(end, lasted = false)
+                            else -> Outcome.Refused(AttachResult.Failed(end.message))
+                        }
+                    } else {
+                        val lasting = launch { delay(LASTING_CONNECTION) }
+                        launch { session.answerChecks() }
+                        note(address, "connected")
+                        connected.complete(
+                            Connected(
+                                session,
+                                address,
+                                MachineState.Connected(
+                                    open.serverHello.app,
+                                    open.features,
+                                    changed,
+                                ),
+                            )
+                        )
+                        val end = session.awaitEnd()
+                        note(address, end.classification())
+                        Outcome.Ended(end, lasting.isCompleted)
+                    }
+                coroutineContext.cancelChildren()
+                outcome
+            }
+        } finally {
+            session.end(SessionEnd.Ended(cutMessage("The connection to ${entry.name} was closed.")))
+            carrier.close()
+            withContext(NonCancellable) { carrier.awaitEnd() }
+        }
+    }
+
+    private fun note(address: Address, what: String) =
+        parts.log.note(parts.appVersion, entry, address, what)
+}
+
+private fun SessionEnd.classification() =
+    when (this) {
+        is SessionEnd.Incompatible -> "the server speaks another version of the protocol"
+        is SessionEnd.PingUnanswered -> "a ping got no reply"
+        is SessionEnd.Ended -> "the protocol ended"
+    }
+
+private fun attacherOf(
+    entry: MachineEntry,
+    parts: ConnectionParts,
+    scope: CoroutineScope,
+): suspend (Address, Boolean) -> AttachResult {
+    val attacher =
+        Attacher(
+            scope,
+            parts.client,
+            parts.keys,
+            parts.knownHosts,
+            parts.prompts,
+            parts.log,
+            parts.appVersion,
+            parts.limits,
+        )
+    return { address, person -> attacher.attachTo(entry, address, person) }
+}
