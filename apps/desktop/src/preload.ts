@@ -130,6 +130,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
 });
 
 if (process.argv.includes("--smoke")) {
+  contextBridge.exposeInMainWorld("smokeMicrophone", true);
   // Install the listener before the parser reaches the document's scripts.
   document.addEventListener("securitypolicyviolation", (event) => {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);

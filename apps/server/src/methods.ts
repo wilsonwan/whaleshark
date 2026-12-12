@@ -222,6 +222,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    terminals: () => terminals,
     sessions: () => sessions,
     clock: sessionClock,
   });
@@ -485,7 +486,7 @@ async function closeSessionTerminals(
   session: string,
   log: (line: string) => void,
 ): Promise<void> {
-  await terminals.settled();
+  await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
     await terminals.close(terminal.id).catch((error: unknown) => {
       log(

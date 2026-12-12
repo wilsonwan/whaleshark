@@ -3,6 +3,7 @@ import { installPages } from "./pages";
 import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
 import { instanceFor, startInstance } from "./instance";
@@ -17,11 +18,12 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { windowOptions } from "./window";
+import { installPermissions, windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
 registerPageScheme();
 const smoke = process.argv.includes("--smoke");
+if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 const home = homedir();
 const dataDir = dataDirOrQuit();
 const instance = instanceFor(dataDir, home);
@@ -124,12 +126,18 @@ async function openWindow() {
     });
   }
   const port = app.commandLine.getSwitchValue("web-dev-port");
-  if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port))
-    await window.loadURL(`http://127.0.0.1:${port}/`);
-  else
-    await window.loadFile(
-      join(__dirname, app.isPackaged ? "../web/index.html" : "../../web/dist/index.html"),
+  if (!app.isPackaged && !smoke && /^\d{1,5}$/.test(port)) {
+    const page = `http://127.0.0.1:${port}/`;
+    installPermissions(window.webContents, page);
+    await window.loadURL(page);
+  } else {
+    const file = join(
+      __dirname,
+      app.isPackaged ? "../web/index.html" : "../../web/dist/index.html",
     );
+    installPermissions(window.webContents, pathToFileURL(file).href);
+    await window.loadFile(file);
+  }
 }
 app.whenReady().then(openWindow).catch(fail);
 app.on("window-all-closed", () => (smoke ? app.exit(1) : app.quit()));

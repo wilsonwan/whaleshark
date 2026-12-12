@@ -1,4 +1,4 @@
-import type { BrowserWindowConstructorOptions } from "electron";
+import type { BrowserWindowConstructorOptions, WebContents } from "electron";
 import { startupSwitch, type Startup } from "./server-channels";
 
 export const defaultSize = { width: 1440, height: 900 } as const;
@@ -34,4 +34,37 @@ export function windowOptions(
       sandbox: true,
     },
   };
+}
+
+export function allowPermission(
+  permission: string,
+  page: string,
+  request: { requestingUrl?: string; isMainFrame?: boolean; mediaTypes?: readonly string[] },
+) {
+  if (permission === "display-capture") return false;
+  if (permission !== "media") return true;
+  return (
+    request.isMainFrame === true &&
+    request.requestingUrl === page &&
+    request.mediaTypes?.length === 1 &&
+    request.mediaTypes[0] === "audio"
+  );
+}
+
+export function installPermissions(contents: WebContents, page: string) {
+  contents.session.setPermissionRequestHandler((sender, permission, answer, details) => {
+    answer(
+      allowPermission(permission, page, {
+        ...details,
+        isMainFrame: sender === contents && details.isMainFrame,
+      }),
+    );
+  });
+  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
+    allowPermission(permission, page, {
+      requestingUrl: details.requestingUrl,
+      isMainFrame: sender === contents && details.isMainFrame,
+      mediaTypes: details.mediaType ? [details.mediaType] : [],
+    }),
+  );
 }

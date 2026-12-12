@@ -1,10 +1,12 @@
-import type { DictationState, MethodName, Params } from "@whaleshark/protocol";
+import type { MethodName, Params, Result } from "@whaleshark/protocol";
+import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
 import type {
+  DictationEvent,
+  DictationListener,
   DictationSource,
   DictationStatus,
-  MachineDictation,
   UnavailableReason,
 } from "./source";
 
@@ -16,14 +18,6 @@ export interface DictationServerSource extends DictationSource {
   close: () => void;
 }
 
-function machineDictation(state: DictationState): MachineDictation {
-  const dictating = (state as { dictating?: unknown }).dictating;
-  return {
-    ...state,
-    dictating: dictating !== undefined && dictating !== null && dictating !== false,
-  };
-}
-
 const unavailable = (reason: UnavailableReason): DictationStatus => ({
   status: "unavailable",
   reason,
@@ -32,6 +26,9 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
   let connection: number | undefined;
+  let active: { id: string; listener: DictationListener } | undefined;
+  type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
+  const opening = new Set<{ ended?: Ending }>();
   let subscription = 0;
   let eventSinceSubscribe = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +51,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       if (asked !== subscription) return;
       if (outcome.outcome === "result" && outcome.connection === on) {
         if (!eventSinceSubscribe) {
-          publish({ status: "available", state: machineDictation(outcome.result) });
+          publish({ status: "available", state: outcome.result });
         }
         return;
       }
@@ -70,11 +67,13 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
   function applyState(next: ServerState) {
     if (next.state === "connected" && next.features.includes(dictationFeature)) {
       if (next.connection === connection) return;
+      active = undefined;
       connection = next.connection;
       publish(unavailable("subscribing"));
       subscribe();
       return;
     }
+    active = undefined;
     connection = undefined;
     subscription++;
     clearTimeout(retryTimer);
@@ -87,9 +86,26 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       subscribe();
       return;
     }
-    if (event.connection !== connection || event.name !== "dictation.changed") return;
+    if (event.connection !== connection) return;
+    if (
+      event.name === "dictation.text" ||
+      event.name === "dictation.preview" ||
+      event.name === "dictation.ended"
+    ) {
+      if (event.data.dictation !== active?.id) {
+        if (event.name === "dictation.ended") {
+          for (const pending of opening) pending.ended = event;
+        }
+        return;
+      }
+      const { listener } = active;
+      if (event.name === "dictation.ended") active = undefined;
+      listener(event);
+      return;
+    }
+    if (event.name !== "dictation.changed") return;
     eventSinceSubscribe = true;
-    publish({ status: "available", state: machineDictation(event.data) });
+    publish({ status: "available", state: event.data });
   }
 
   const stopStates = server.onStateChange((next) => {
@@ -101,16 +117,54 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     if (!stateSeen) applyState(first);
   });
 
-  async function call<M extends MethodName>(method: M, params: Params<M>): Promise<Outcome<void>> {
+  async function request<M extends MethodName>(
+    method: M,
+    params: Params<M>,
+  ): Promise<Outcome<Result<M>>> {
     if (status.status !== "available") return failed(appFailures.not_connected);
+    const on = connection;
     const outcome = await server.request(method, params);
-    if (outcome.outcome === "result") return ok(undefined);
+    if (
+      on !== connection ||
+      (outcome.outcome === "failure" &&
+        (outcome.reason === "connection_lost" || outcome.reason === "not_connected"))
+    ) {
+      return failed(appFailures.connection_lost, "connection_lost");
+    }
+    if (outcome.outcome === "result")
+      return outcome.connection === on
+        ? ok(outcome.result)
+        : failed(appFailures.connection_lost, "connection_lost");
     if (outcome.outcome === "error") return failed(outcome.message, outcome.code);
     return failed(appFailures[outcome.reason]);
   }
 
+  async function call<M extends MethodName>(method: M, params: Params<M>): Promise<Outcome<void>> {
+    const reply = await request(method, params);
+    return reply.ok ? ok(undefined) : reply;
+  }
+
   return {
+    async begin(listener) {
+      const pending: { ended?: Ending } = {};
+      opening.add(pending);
+      const reply = await request("dictation.begin", {});
+      opening.delete(pending);
+      if (reply.ok) {
+        const id = reply.value.dictation;
+        if (pending.ended?.data.dictation === id) listener(pending.ended);
+        else active = { id, listener };
+      }
+      return reply;
+    },
+    audio: (chunk) => call("dictation.audio", chunk),
+    finish: (dictation) => call("dictation.finish", { dictation }),
+    cancel: (dictation) => {
+      if (active?.id === dictation) active = undefined;
+      return call("dictation.cancel", { dictation });
+    },
     sample: false,
+    microphone: browserMicrophone,
     state: () => status,
     subscribe: (listener) => {
       listeners.add(listener);
