@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import {
   branchPrefixSchema,
@@ -15,6 +16,8 @@ import type { Directory } from "./directory.ts";
 import { inTransaction } from "./session-store.ts";
 
 export const defaultSettings: SettingsValues = {
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   worktreeFolder: null,
@@ -31,6 +34,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
   priceOverrides: priceOverridesSchema,
+  continueAfterLimit: z.boolean(),
+  snoozeUntilLimit: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -95,6 +100,10 @@ export class Settings {
       return value === undefined ? [] : [[name, value] as const];
     });
     inTransaction(this.#options.db, () => {
+      if (params.continueAfterLimit === false)
+        this.#options.db.exec(
+          "UPDATE sessions SET continue_at = NULL WHERE continue_at IS NOT NULL",
+        );
       const upsert = this.#options.db.prepare(
         "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
       );
