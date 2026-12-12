@@ -41,7 +41,7 @@ const eventTypes = new Set([
 async function fakeTitle(
   { text, folder, signal, processes, env }: TitleOptions,
   answer: TitleAnswer,
-  operation: "--title" | "--pull-request",
+  operation: "--title" | "--pull-request" | "--clean-up",
 ): Promise<string> {
   signal.throwIfAborted();
   const chunks: string[] = [];
@@ -117,6 +117,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
     },
     tools: "http",
     title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title"),
+    cleanUp: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--clean-up"),
     pullRequestText: (request) =>
       fakeTitle(request, options.titleAnswer ?? "normal", "--pull-request"),
     check: async () => ({ state: "ready", version: null }),

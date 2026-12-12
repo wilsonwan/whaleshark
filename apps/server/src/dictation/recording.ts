@@ -9,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
+import { CleanUp, type CleanUpOptions } from "./clean-up.ts";
 import type { vocabulary } from "./correction.ts";
 import type { DictationHold } from "./dictation.ts";
 import { messageText } from "./message-text.ts";
@@ -37,6 +38,8 @@ type Phase =
       name: "finishing";
       reason: "finished" | "limit";
       flushed: boolean;
+      transcribed: boolean;
+      deadline: number;
       timer: unknown;
     }
   | { name: "ended" };
@@ -52,13 +55,18 @@ interface Preview {
   shown: boolean;
 }
 
-type DictationEventName = "dictation.text" | "dictation.preview" | "dictation.ended";
+type DictationEventName =
+  | "dictation.revised"
+  | "dictation.text"
+  | "dictation.preview"
+  | "dictation.ended";
 
 export interface RecordingOptions {
   id: string;
   model: string;
   hold: Promise<DictationHold>;
   words?: ReturnType<typeof vocabulary>;
+  cleanUp?: CleanUpOptions;
   clock: SessionClock;
   models: readonly ModelEntry[];
   send: <N extends DictationEventName>(name: N, data: EventData<N>) => void;
@@ -85,6 +93,7 @@ export class Recording {
   #ready: Ready[] = [];
   #transcribing = 0;
   #nextPiece = 0;
+  #cleanUp: CleanUp | undefined;
   #preview: Preview = { mode: "idle", fedTo: 0, shown: false };
   #previewOpen = false;
   #hold: DictationHold | undefined;
@@ -92,6 +101,7 @@ export class Recording {
 
   constructor(options: RecordingOptions) {
     this.id = options.id;
+    if (options.cleanUp) this.#cleanUp = new CleanUp(options.cleanUp);
     this.#options = options;
     options.hold.then(
       (hold) => this.#acquired(hold),
@@ -145,16 +155,34 @@ export class Recording {
   #finish(reason: "finished" | "limit"): void {
     if (this.#phase.name !== "recording") return;
     if (this.#received === 0) return this.#end({ reason: "finished" });
-    const timer = this.#options.clock.setTimeout(
-      () =>
-        this.#end({
-          reason: "failed",
-          message: `The dictation did not finish within ${finishLimitMs / 1000} seconds`,
-        }),
-      finishLimitMs,
-    );
-    this.#phase = { name: "finishing", reason, flushed: false, timer };
+    const { clock } = this.#options;
+    const deadline = clock.now() + finishLimitMs;
+    const timer = clock.setTimeout(() => this.#finishExpired(), finishLimitMs);
+    this.#phase = {
+      name: "finishing",
+      reason,
+      flushed: false,
+      transcribed: false,
+      timer,
+      deadline,
+    };
     this.#signal();
+  }
+
+  #finishExpired(): void {
+    if (this.#phase.name !== "finishing") return;
+    if (this.#phase.transcribed) this.#finished(this.#phase.reason);
+    else
+      this.#end({
+        reason: "failed",
+        message: `The dictation did not finish within ${finishLimitMs / 1000} seconds`,
+      });
+  }
+
+  #finished(reason: "finished" | "limit") {
+    this.#end(
+      reason === "limit" ? { reason, message: "Dictation stops after 10 minutes" } : { reason },
+    );
   }
 
   #acquired(hold: DictationHold): void {
@@ -195,17 +223,35 @@ export class Recording {
       words && hold.model.wordList && !hold.model.id.startsWith("cloud.") ? words.wordList : [];
     const text = pieceText(await hold.transcribe(piece.pcm, { wordList }), words?.correct);
     if (this.#over()) return true;
-    this.#transcribing = 0;
-    if (text !== "") {
-      this.#options.send("dictation.text", {
-        dictation: this.id,
-        piece: this.#nextPiece++,
-        text,
-      });
-    } else if (piece.previewed) {
-      this.#clearPreview();
+    if (this.#phase.name === "finishing" && this.#options.clock.now() >= this.#phase.deadline) {
+      this.#finishExpired();
+      return true;
     }
+    this.#transcribing = 0;
+    if (text !== "") this.#sendText(text);
+    else if (piece.previewed) this.#clearPreview();
     return true;
+  }
+
+  #sendText(text: string): void {
+    const { clock, send } = this.#options;
+    const piece = this.#nextPiece++;
+    const sent = clock.now();
+    send("dictation.text", { dictation: this.id, piece, text });
+    if (!this.#cleanUp || this.#over()) return;
+    this.#cleanUp.submit(
+      text,
+      sent,
+      (deadline) => {
+        const now = clock.now();
+        return now < deadline && (this.#phase.name !== "finishing" || now < this.#phase.deadline);
+      },
+      (revision) => {
+        if (this.#over()) return;
+        if (revision) send("dictation.revised", { dictation: this.id, piece, text: revision });
+        if (this.#phase.name === "finishing" && this.#phase.transcribed) this.#signal();
+      },
+    );
   }
 
   async #detectNext(hold: DictationHold): Promise<boolean> {
@@ -266,11 +312,9 @@ export class Recording {
     const phase = this.#phase;
     if (phase.name !== "finishing") return false;
     if (phase.flushed) {
-      this.#end(
-        phase.reason === "limit"
-          ? { reason: "limit", message: "Dictation stops after 10 minutes" }
-          : { reason: "finished" },
-      );
+      phase.transcribed = true;
+      if (this.#cleanUp?.pending && this.#options.clock.now() < phase.deadline) return false;
+      this.#finished(phase.reason);
       return true;
     }
     phase.flushed = true;
@@ -316,6 +360,7 @@ export class Recording {
     if (phase.name === "ended") return;
     if (phase.name === "finishing") this.#options.clock.clearTimeout(phase.timer);
     this.#phase = { name: "ended" };
+    const cleanUp = this.#cleanUp?.end(this.#options.log) ?? null;
     this.#queue.clear();
     this.#cutter.dispose();
     this.#ready = [];
@@ -335,8 +380,8 @@ export class Recording {
     onEnd();
     const ended: EventData<"dictation.ended"> =
       "message" in ending
-        ? { dictation: this.id, reason: ending.reason, message: ending.message }
-        : { dictation: this.id, reason: ending.reason, message: null };
+        ? { dictation: this.id, cleanUp, reason: ending.reason, message: ending.message }
+        : { dictation: this.id, cleanUp, reason: ending.reason, message: null };
     queueMicrotask(() => send("dictation.ended", ended));
   }
 

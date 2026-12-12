@@ -4,6 +4,10 @@ import {
   dictationStateSchema,
   encodeMessage,
   errorCode,
+  maxDictationModels,
+  maxDictationModelIdLength,
+  maxDictationModelTextLength,
+  maxDownloadCodeLength,
   maxDownloadMessageLength,
   maxEngineMessageLength,
   type DictationDevice,
@@ -512,6 +516,40 @@ describe("the settings", () => {
     expect(again.dictation.state()).toMatchObject({ model: "second", device: "cpu" });
   });
 
+  test("clean-up is opt-in, survives restart and preserves cloud consent and a loaded engine", async () => {
+    const { dictation, dataDir, pids, states } = setup();
+    expect(dictation.state().cleanUp).toBe(false);
+    dictation.configure({
+      model: "second",
+      device: "cpu",
+      cloudModels: { groq: "speech" },
+      cloudFallback: true,
+      cleanUp: true,
+    });
+    dictation.consent({ provider: "groq", given: true });
+    (await dictation.open()).release();
+    const before = dictation.state();
+    expect(before.cloud?.providers.find(({ id }) => id === "groq")?.consented).toBe(true);
+    dictation.configure({ cleanUp: false });
+    expect(states.at(-1)).toEqual({ ...before, cleanUp: false });
+    (await dictation.open()).release();
+    expect(pids()).toHaveLength(1);
+    dictation.configure({ cleanUp: true });
+    expect(setup({ dataDir, downloaded: false }).dictation.state()).toMatchObject({
+      cleanUp: true,
+      model: "second",
+      device: "cpu",
+      cloud: { cloudFallback: true },
+    });
+    for (const cleanUp of [undefined, "true", 1, null]) {
+      writeFileSync(
+        settingsFile(dataDir),
+        JSON.stringify({ model: "second", device: "cpu", cleanUp }),
+      );
+      expect(setup({ dataDir, downloaded: false }).dictation.state().cleanUp).toBe(false);
+    }
+  });
+
   test("an unknown model is invalid params", () => {
     const { dictation } = setup({ downloaded: false });
     const error = (() => {
@@ -710,6 +748,7 @@ describe("the state", () => {
     const prefix = "https://a/";
     const state = {
       ...local,
+      cleanUp: false,
       cloud: {
         provider: "openrouter",
         cloudFallback: false,
@@ -726,8 +765,42 @@ describe("the state", () => {
     expect(dictationStateSchema.parse(state)).toEqual(state);
     const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: state });
     const event = encodeMessage({ type: "event", name: "dictation.changed", data: state });
-    expect(reply.byteLength).toBe(22_314);
-    expect(event.byteLength).toBe(22_317);
+    expect(reply.byteLength).toBe(22_330);
+    expect(event.byteLength).toBe(22_333);
+    const escaped = (length: number) => "\u0001".repeat(length);
+    const download = {
+      state: "failed",
+      code: escaped(maxDownloadCodeLength),
+      message: escaped(maxDownloadMessageLength),
+    };
+    const id = "m".repeat(maxDictationModelIdLength);
+    const name = escaped(maxDictationModelTextLength);
+    const failed = { state: "failed", message: escaped(maxEngineMessageLength) };
+    const largest = dictationStateSchema.parse({
+      ...state,
+      model: id,
+      engine: failed,
+      gpu: failed,
+      using: "cpu",
+      models: Array.from({ length: maxDictationModels }, () => ({
+        id,
+        name,
+        licence: name,
+        languages: name,
+        bytes: Number.MAX_SAFE_INTEGER,
+        wordList: false,
+        liveText: false,
+        download,
+      })),
+      cloud: { ...state.cloud, customAddress: escaped(2048), voiceDetection: download },
+    });
+    expect(largest.models).toHaveLength(64);
+    expect(largest.cloud?.providers).toHaveLength(5);
+    for (const frame of [
+      encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: largest }),
+      encodeMessage({ type: "event", name: "dictation.changed", data: largest }),
+    ])
+      expect(frame.byteLength).toBeLessThan(512 * 1024);
   });
 });
 

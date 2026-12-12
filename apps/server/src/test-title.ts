@@ -12,6 +12,11 @@ export const titleAnswers = [
   "failure",
   "hang",
   "held",
+  "swap",
+  "number",
+  "negation",
+  "added",
+  "reply",
 ] as const;
 export type TitleAnswer = (typeof titleAnswers)[number];
 
@@ -19,7 +24,7 @@ export async function testTitle(
   answer: string,
   text: string,
   options: Record<string, unknown>,
-  pullRequest = false,
+  operation: "--title" | "--pull-request" | "--clean-up",
 ): Promise<string> {
   const folder = process.cwd();
   const report = {
@@ -33,7 +38,33 @@ export async function testTitle(
   if (answer === "held") {
     while (!existsSync(join(homedir(), "release-title"))) await delay(20);
   }
-  if (pullRequest) {
+  if (operation === "--clean-up") {
+    switch (answer) {
+      case "swap":
+      case "held":
+      case "retry":
+        return text.replace("vight", "Vite");
+      case "number":
+        return text.replace("two", "three");
+      case "negation":
+        return text.replace("not ", "");
+      case "added":
+        return text + " please";
+      case "reply":
+        return "Sure, here's the corrected text: " + text;
+      case "long":
+        return "x".repeat(20_000);
+      case "failure":
+        process.stderr.write("private-failure-marker\n");
+        break;
+      case "empty":
+      case "hang":
+        break;
+      default:
+        return text;
+    }
+  }
+  if (operation === "--pull-request") {
     const title = "Title: Update " + text.split("\nBranch\n")[1]?.split("\n")[0] + ".";
     const description = "Review @alice and @org/team.";
     if (answer === "retry") process.stderr.write("private-stderr-marker\n");

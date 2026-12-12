@@ -411,13 +411,16 @@ function userText(message: unknown): string {
 async function answerTitle(prompt: string): Promise<void> {
   const { message } = JSON.parse(prompt) as { message: string };
   const answer = flags.find((flag) => flag.startsWith("title-"))?.slice(6) ?? "normal";
+  const cleanUp =
+    Array.isArray(titleInstructions) &&
+    titleInstructions[0]?.startsWith("Correct likely misheard terms ");
   const pullRequest =
     Array.isArray(titleInstructions) && titleInstructions[0]?.startsWith("Write a pull request ");
   const title = await testTitle(
     answer,
     message,
     {
-      instructions: titleInstructions,
+      ...(cleanUp ? {} : { instructions: titleInstructions }),
       model: currentModel,
       tools: argumentValue("--tools"),
       maxTurns: argumentValue("--max-turns"),
@@ -429,7 +432,7 @@ async function answerTitle(prompt: string): Promise<void> {
       mcp: argumentValue("--mcp-config") ?? null,
       persist: !sdkArguments.includes("--no-session-persistence"),
     },
-    pullRequest,
+    cleanUp ? "--clean-up" : pullRequest ? "--pull-request" : "--title",
   );
   if (answer === "retry") {
     await write({
@@ -445,7 +448,7 @@ async function answerTitle(prompt: string): Promise<void> {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: pullRequest || answer === "long" ? title : JSON.stringify({ title }),
+    result: cleanUp || pullRequest || answer === "long" ? title : JSON.stringify({ title }),
   });
 }
 

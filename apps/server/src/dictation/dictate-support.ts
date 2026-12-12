@@ -126,8 +126,8 @@ export function connect(handlers: Handlers) {
   return { ...connection, call, events };
 }
 
-export function begin(client: Client, project?: string) {
-  const reply = client.call("dictation.begin", { project });
+export function begin(client: Client, project?: string, agent?: string) {
+  const reply = client.call("dictation.begin", { project, agent });
   if (reply.result === undefined) throw new Error(`begin failed: ${JSON.stringify(reply.error)}`);
   const result = reply.result as { dictation: string; model: string; liveText: boolean };
   const id = result.dictation;
@@ -148,6 +148,7 @@ export function begin(client: Client, project?: string) {
     finish: () => client.call("dictation.finish", { dictation: id }),
     cancel: () => client.call("dictation.cancel", { dictation: id }),
     texts: () => client.events("dictation.text").filter((text) => text.dictation === id),
+    revisions: () => client.events("dictation.revised").filter((text) => text.dictation === id),
     previews: () => client.events("dictation.preview").filter((text) => text.dictation === id),
     ended: () => client.events("dictation.ended").filter((ended) => ended.dictation === id),
     pieces: () => dictation.texts().map((text) => text.text),

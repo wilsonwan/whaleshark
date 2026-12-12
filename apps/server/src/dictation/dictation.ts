@@ -140,6 +140,10 @@ export class Dictation {
     });
   }
 
+  get cleanUp(): boolean {
+    return this.#settings.cleanUp;
+  }
+
   state(): DictationState {
     return {
       models: this.#options.list.models.map((entry) => ({
@@ -158,6 +162,7 @@ export class Dictation {
       using: this.#loaded?.device ?? null,
       gpu: this.#gpuState(),
       dictating: this.#dictating,
+      cleanUp: this.#settings.cleanUp,
       cloud: this.#cloud.state(
         this.#settings,
         this.#downloads.get(voiceId) ?? {
@@ -234,6 +239,7 @@ export class Dictation {
       customAddress:
         change.customAddress === undefined ? this.#settings.customAddress : change.customAddress,
       cloudFallback: change.cloudFallback ?? this.#settings.cloudFallback,
+      cleanUp: change.cleanUp ?? this.#settings.cleanUp,
     };
     const changed =
       next.model !== this.#settings.model ||

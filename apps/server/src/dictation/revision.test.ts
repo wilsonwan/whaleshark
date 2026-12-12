@@ -1,0 +1,142 @@
+import { expect, test } from "vite-plus/test";
+import { boundedAnswer, checkRevision } from "./revision.ts";
+
+function check(text: string, answer: string, ...terms: string[]) {
+  const bounded = boundedAnswer(answer);
+  return bounded === undefined
+    ? "too_long"
+    : checkRevision(
+        text,
+        terms.map((term) => ({ term })),
+        bounded,
+      );
+}
+
+test("a wrapper around a complete answer is optional and never strips the speaker's marks", () => {
+  for (const [a, b] of [
+    ['"', '"'],
+    ["'", "'"],
+    ["“", "”"],
+    ["‘", "’"],
+    ["`", "`"],
+    ["```\n", "\n```"],
+    ["```text\r\n", "\r\n```"],
+  ]) {
+    expect(check("a b", "  " + a + "a\t b" + b + "  ")).toBe("unchanged");
+    expect(check("pie test", a + "pytest" + b, "pytest")).toEqual({ revised: "pytest" });
+  }
+  expect(check('"pie test"', '"pytest"', "pytest")).toEqual({ revised: '"pytest"' });
+  expect(check('"pie test"', '""pytest""', "pytest")).toEqual({ revised: '"pytest"' });
+  expect(check("pie test", "\"'pytest'\"", "pytest")).toBe("not_a_term");
+  expect(check("pie test", "  \t ")).toBe("empty");
+  for (const bad of ["\ud800", "\udfff", "\u0000", "\f", "\u009f", "\u007f"])
+    expect(check("hello", bad + "hello")).toBe("invalid");
+  for (const br of ["\r", "\n", "\r\n", "\u2028", "\u2029"])
+    expect(check("a b", "a" + br + "b")).toBe("reply");
+});
+
+test("overflow never validates a prefix, even if the rest would trim away", () => {
+  const piece = "🐋".repeat(4000);
+  expect(check(piece, piece + " ".repeat(4000))).toBe("unchanged");
+  expect(check(piece, piece + " ".repeat(4001))).toBe("too_long");
+  expect(check(piece, piece + "a")).toBe("too_long");
+  expect(check(piece, piece + "\u0000".repeat(4001))).toBe("too_long");
+  const start = "🐋".repeat(3998);
+  expect(check(start + "a", start + "Ab", "Ab")).toEqual({ revised: start + "Ab" });
+  expect(check(start + "a", start + "Abc", "Abc")).toBe("too_long");
+});
+
+test("new reply openers and questions are rejected before alignment", () => {
+  for (const opener of [
+    "sure",
+    "certainly",
+    "of course",
+    "okay",
+    "ok,",
+    "here is",
+    "here's",
+    "here are",
+    "I've",
+    "I have",
+    "I'll",
+    "I can",
+    "corrected",
+    "the corrected",
+    "as requested",
+    "note:",
+  ]) {
+    const answer = opener.toUpperCase() + " pytest";
+    expect(check("pie test", answer, "pytest")).toBe("reply");
+    expect(check(opener + " pie test", opener + " pytest", "pytest")).toEqual({
+      revised: opener + " pytest",
+    });
+  }
+  expect(check("pie test", "pytest?", "pytest")).toBe("reply");
+  expect(check("pie test?", "pytest?", "pytest")).toEqual({ revised: "pytest?" });
+});
+
+test("every number word and negation is protected on either side, including joined components", () => {
+  const numbers =
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion trillion first second third fourth fifth sixth seventh eighth ninth tenth half dozen 0 ４ ٢ 𝟜 api9".split(
+      " ",
+    );
+  const negations =
+    "not no never none nothing nobody nowhere neither nor without cannot isn't don't wouldn't".split(
+      " ",
+    );
+  for (const [words, reason] of [
+    [numbers, "number"],
+    [negations, "negation"],
+  ] as const) {
+    for (const word of words) {
+      for (const value of [
+        word.toUpperCase(),
+        "abc-" + word,
+        word + "/abc",
+        "abc_" + word + ".xyz",
+      ]) {
+        expect(check(value, "safe", "safe")).toBe(reason);
+        expect(check("safe", value, value)).toBe(reason);
+      }
+    }
+  }
+  expect(check("we can’t go", "we won’t go", "won")).toBe("negation");
+  expect(check("we can’t go", "we can’d go", "d")).toBe("negation");
+  expect(check("we can’d go", "we can’t go", "t")).toBe("negation");
+  expect(check("two point five", "two dot five", "dot")).toBe("number");
+  expect(check("1 dot 𝟜", "1 point 𝟜", "point")).toBe("number");
+  expect(check("point here", "Point here", "Point")).toEqual({ revised: "Point here" });
+  expect(check("do not use pie test", "do not use pytest", "pytest")).toEqual({
+    revised: "do not use pytest",
+  });
+});
+
+test("every differing span must be one exact term and all spacing and punctuation must survive", () => {
+  expect(check("a b c d", "Term", "Term")).toEqual({ revised: "Term" });
+  expect(check("a b c d e", "Term", "Term")).toBe("adds_words");
+  expect(check("a", "Base UI", "Base UI")).toBe("adds_words");
+  expect(check("a", "a b", "b")).toBe("adds_words");
+  expect(check("a.", "a")).toBe("removes_words");
+  expect(check("do not go", "do go")).toBe("removes_words");
+  expect(check("a, pie test", "a,pytest", "pytest")).toBe("not_a_term");
+  expect(check("a, b", "a , b")).toBe("not_a_term");
+  expect(check("a, b", "c. b", "c.")).toBe("not_a_term");
+  expect(check("foo-bar", "foo.bar", "foo.bar")).toBe("not_a_term");
+  expect(check("foo-bar baz", "Foo bar-baz", "Foo bar-baz")).toBe("not_a_term");
+  expect(check("foo-bar", "Foo-bar", "Foo-bar")).toEqual({ revised: "Foo-bar" });
+  expect(check("well shark fix", "Whaleshark fixes", "Whaleshark")).toBe("not_a_term");
+  expect(
+    check("fix well shark and pie test", "fix Whaleshark and pytest", "Whaleshark", "pytest"),
+  ).toEqual({ revised: "fix Whaleshark and pytest" });
+  expect(
+    check("fix well shark and pie test", "fix Whaleshark and Pytest", "Whaleshark", "pytest"),
+  ).toBe("not_a_term");
+  expect(check("base youeye", "Base UI", "Base UI")).toEqual({ revised: "Base UI" });
+  expect(check("Base UI", "Bass UI", "Base UI", "Bass UI", "Bass")).toBe("not_a_term");
+  expect(check("Use pytest", "Use PyTest", "pytest", "PyTest")).toBe("not_a_term");
+  expect(check("a b c", "a b C", "a b", "b c", "C")).toBe("not_a_term");
+  const entries = [{ term: "Whaleshark", heardAs: ["well shark"] }];
+  expect(checkRevision("wild sharky", entries, "well shark")).toBe("not_a_term");
+  expect(check("a b a b", "a X a Y", "X", "Y")).toEqual({ revised: "a X a Y" });
+  expect(check("🐋".repeat(4000), "🐬".repeat(4000))).toBe("not_a_term");
+});

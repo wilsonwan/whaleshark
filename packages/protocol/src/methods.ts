@@ -464,6 +464,7 @@ export const events = {
   "dictation.changed": { data: dictationChangedSchema },
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
   "dictation.text": { data: dictationTextSchema },
+  "dictation.revised": { data: dictationTextSchema },
   /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
   "dictation.preview": { data: dictationPreviewSchema },
   "dictation.notice": { data: dictationNoticeSchema },
