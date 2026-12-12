@@ -9,6 +9,7 @@ export * from "./files.ts";
 export * from "./folders.ts";
 export * from "./frame.ts";
 export * from "./git.ts";
+export * from "./mcp.ts";
 export * from "./messages.ts";
 export * from "./methods.ts";
 export * from "./notifications.ts";

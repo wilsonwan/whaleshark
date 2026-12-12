@@ -80,6 +80,8 @@ describe("examples", () => {
       "internal",
       "too_large",
       "not_found",
+      "conflict",
+      "limit_reached",
       "not_a_folder",
       "permission_denied",
       "not_allowed",

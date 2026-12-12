@@ -308,9 +308,15 @@ describe("the pool's total", () => {
     const { pool, directory, logs, connect } = setupPool(64 * 1024);
     const sockets = await Promise.all(Array.from({ length: 200 }, connect));
     let id = 1;
+    const cursor = { epoch: directory.epoch, seq: directory.seq };
     for (const socket of sockets)
       socket.receive(
-        encodeMessage({ type: "request", id: id++, method: "directory.subscribe", params: {} }),
+        encodeMessage({
+          type: "request",
+          id: id++,
+          method: "directory.subscribe",
+          params: { cursor },
+        }),
       );
     await settle();
     for (const socket of sockets) socket.send();

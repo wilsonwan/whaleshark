@@ -232,6 +232,29 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 14,
+    name: "store the machine's MCP servers and switches",
+    run(db) {
+      db.exec(`
+        CREATE TABLE mcp_servers (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          enabled INTEGER NOT NULL,
+          transport TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE mcp_switches (
+          server TEXT NOT NULL REFERENCES mcp_servers (id) ON DELETE CASCADE,
+          scope TEXT NOT NULL,
+          id TEXT NOT NULL,
+          switched_on INTEGER NOT NULL,
+          PRIMARY KEY (server, scope, id)
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**
