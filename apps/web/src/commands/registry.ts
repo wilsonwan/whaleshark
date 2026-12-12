@@ -1,6 +1,7 @@
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { canCompact } from "../agent-line/compact";
+import { stopAgent } from "../composer/StopDialog";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
@@ -181,15 +182,7 @@ export const commands: readonly Command[] = [
       const opened = openedSession();
       return opened !== null && agentRunning(opened.session);
     },
-    run: () => {
-      const opened = openedSession();
-      if (!opened) return;
-      const { id } = opened.session;
-      const draft = sessionDraft(opened.source, id);
-      void opened.source.stop(id).then((outcome) => {
-        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
-      });
-    },
+    run: stopAgent,
   },
   {
     id: "session.compact",

@@ -17,6 +17,7 @@ import { machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
+import { StopDialog } from "./StopDialog";
 import { QueueList } from "./QueueList";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
@@ -205,6 +206,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
 
   return (
     <div className="flex flex-col gap-2">
+      {session.hold ? (
+        <StopDialog
+          key={JSON.stringify([machine, id, session.hold.reason, session.hold.until])}
+          session={id}
+          machine={machine}
+          hold={session.hold}
+        />
+      ) : null}
       <QueueList
         entries={entries}
         failure={queueFailure}

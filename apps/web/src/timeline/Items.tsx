@@ -1,3 +1,5 @@
+import type { SessionHold } from "@whaleshark/protocol";
+import { Revealed } from "../ui/Revealed";
 import { PageCard } from "../pages/PageCard";
 import { AttachmentChips } from "../composer/AttachmentChips";
 import { uploaded } from "../composer/drafts";
@@ -191,11 +193,17 @@ export const TimelineEntry = memo(function TimelineEntry({
 });
 
 /** Shown below the last item while the session is working. */
-export function WorkingIndicator({ className }: { className?: string }) {
+export function WorkingIndicator({ hold, now }: { hold: SessionHold | null; now: number }) {
   return (
-    <p className={cx("flex items-center gap-1.5 text-meta text-muted", className)}>
+    <p className="flex items-center gap-1.5 text-meta text-muted wrap-anywhere">
       <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin text-working" />
-      Working
+      {hold ? (
+        <span>
+          In the background: <Revealed text={hold.reason} /> until {messageTime(hold.until, now)}
+        </span>
+      ) : (
+        "Working"
+      )}
     </p>
   );
 }
