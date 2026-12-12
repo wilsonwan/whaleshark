@@ -1,10 +1,21 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { Entity } from "@whaleshark/protocol";
-import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
-import type { TimelineListener } from "./data";
+import {
+  agent,
+  archivedEntity,
+  connectedState,
+  fakeServer,
+  flush,
+  liveSource,
+  machine,
+  onLocal,
+  result,
+  sessionEntity,
+  type FakeServer,
+} from "../test/server";
+import { noArchived, type TimelineListener } from "./data";
+import { appFailures } from "./project-actions";
 import { createServerSource } from "./server-source";
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const project = (id: string, name: string, seq: number): Entity =>
   ({ kind: "project", id, seq, data: { name, path: `/code/${id}` } }) as Entity;
@@ -92,6 +103,8 @@ describe("a change of machine", () => {
       projects: [{ id: "p2", name: "Two", path: "/code/p2", trust: null }],
       sessions: [],
       settings: null,
+      archivedCount: null,
+      archived: noArchived,
     });
     expect(source.getConnection()).toMatchObject({ machine: "forge", live: true });
     expect(source.cursor).toEqual({ epoch: "e9", seq: 1 });
@@ -109,7 +122,7 @@ describe("a change of machine", () => {
     fake.setState(needsPerson);
     expect(source.getState()).toBeUndefined();
     expect(source.getConnection()).toMatchObject({ source: "server", state: needsPerson });
-    expect(fake.requests).toHaveLength(0);
+    expect(subscriptions(fake)).toHaveLength(0);
   });
 
   test("ignores the reply to a subscription made for the old machine", async () => {
@@ -183,5 +196,150 @@ describe("a change of machine", () => {
     source.subscribe(listener);
     fake.setState(onForge(1));
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  const counting = (name: string, archivedSessions: number): Entity => ({
+    kind: "machine",
+    id: name,
+    seq: 1,
+    data: { name, archivedSessions },
+  });
+  const count = (fake: FakeServer, method: string) =>
+    fake.waiting().filter((waiting) => waiting === method).length;
+
+  test("empties the Archived drawer and its count, and takes the new machine's", async () => {
+    const { fake, source } = await liveSource({ entities: [counting("machine-1", 1)] });
+    source.loadArchived();
+    fake.replyTo(
+      "sessions.archived",
+      result({ epoch: "e1", sessions: [archivedEntity("s1", 1, 5)], next: null }),
+    );
+    await flush();
+    expect(source.getState()).toMatchObject({ archivedCount: 1, archived: { loaded: true } });
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.setState(onForge(2));
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      projects: [],
+      sessions: [],
+      removedProjects: [],
+      removedSessions: ["s1"],
+      archivedCount: null,
+      archived: noArchived,
+    });
+    fake.subscribed(2, { epoch: "e9", seq: 1, reset: true, entities: [counting("forge", 1)] });
+    await flush();
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ archivedCount: 1 }));
+    expect(source.getState()).toMatchObject({
+      sessions: [],
+      archivedCount: 1,
+      archived: noArchived,
+    });
+  });
+
+  test("ends the old machine's unanswered requests as lost, and waits for none of them", async () => {
+    const { fake, source } = await liveSource();
+    const pin = source.pin("s1");
+    source.loadArchived();
+    await flush();
+    expect(count(fake, "sessions.archived")).toBe(1);
+    fake.setState(onForge(2));
+    expect(await pin).toEqual({
+      ok: false,
+      failure: { message: appFailures.connection_lost },
+    });
+    fake.subscribed(2, { epoch: "e9", seq: 1, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+    source.loadArchived();
+    await flush();
+    expect(count(fake, "sessions.archived")).toBe(2);
+    fake.replyTo(
+      "sessions.archived",
+      result({ epoch: "e9", sessions: [archivedEntity("old", 1, 5)], next: null }),
+    );
+    await flush();
+    expect(source.getState()).toMatchObject({ sessions: [], archived: { loading: true } });
+  });
+
+  test("asks the new machine for no session that was started on the old one", async () => {
+    const { fake, source } = await liveSource();
+    const start = source.startSession({
+      project: "p1",
+      agent: "fake",
+      text: "Hello",
+      mode: null,
+      model: null,
+      thinkingLevel: null,
+    });
+    fake.replyTo("sessions.start", result({ session: sessionEntity("s1", 2) }));
+    await flush();
+    fake.setState(onForge(2));
+    expect(await start).toMatchObject({ outcome: "not-sent", session: "s1" });
+    fake.subscribed(2, { epoch: "e9", seq: 1, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+    expect(count(fake, "sessions.get")).toBe(0);
+  });
+
+  test("keeps no session of the old machine, not even one it was told to retain", async () => {
+    const { fake, source } = await liveSource({ entities: [sessionEntity("s1", 1)] });
+    source.retain(["s1"]);
+    fake.setState(onForge(2));
+    fake.subscribed(2, { epoch: "e9", seq: 1, reset: true, entities: [machine("forge", 1)] });
+    await flush();
+    expect(source.getState()?.sessions).toEqual([]);
+    expect(count(fake, "sessions.get")).toBe(0);
+  });
+
+  test("sends the new machine no read mark of the old one", async () => {
+    const { fake, source } = await liveSource({ entities: [sessionEntity("s1", 1)] });
+    source.subscribeTimeline("s1", { item: vi.fn(), reload: vi.fn() });
+    fake.replyTo(
+      "timeline.subscribe",
+      result({ epoch: "t1", seq: 7, reset: true, older: false, items: [] }),
+    );
+    await flush();
+    void source.markSeen("s1");
+    fake.emit({
+      kind: "event",
+      connection: 1,
+      name: "timeline.changed",
+      data: { session: "s1", epoch: "t1", previous: 7, seq: 8, items: [] },
+    });
+    void source.markSeen("s1");
+    expect(count(fake, "sessions.markRead")).toBe(1);
+    fake.setState(onForge(2));
+    await flush();
+    expect(count(fake, "sessions.markRead")).toBe(1);
+  });
+
+  test("names an agent by its id until the new machine has listed its agents", async () => {
+    const { fake, source } = await liveSource({ entities: [sessionEntity("s1", 1)] });
+    const name = () => source.getState()!.sessions[0]!.agentName;
+    expect(name()).toBe("Fake agent");
+    fake.setState(onForge(2));
+    fake.subscribed(2, {
+      epoch: "e9",
+      seq: 1,
+      reset: true,
+      entities: [machine("forge", 1), sessionEntity("s2", 1)],
+    });
+    await flush();
+    expect(name()).toBe("fake");
+    fake.replyTo("agents.list", result({ agents: [agent("fake", "Forge's agent")] }));
+    await flush();
+    expect(name()).toBe("Forge's agent");
+  });
+
+  test("leaves a closed source as it is", async () => {
+    const { fake, source } = await liveSource({ entities: [sessionEntity("s1", 1)] });
+    const listener = vi.fn();
+    source.subscribe(listener);
+    source.close();
+    const requests = fake.requests.length;
+    fake.setState(onForge(2));
+    await flush();
+    expect(listener).not.toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(requests);
+    expect(source.getState()?.sessions).toHaveLength(1);
   });
 });

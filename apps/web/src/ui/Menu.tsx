@@ -157,15 +157,17 @@ export function MenuSeparator() {
 export function MenuSubmenu({
   label,
   icon,
+  disabled,
   children,
 }: {
   label: string;
   icon?: ReactNode;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <BaseMenu.SubmenuRoot>
-      <BaseMenu.SubmenuTrigger className={cx(item, "data-popup-open:bg-hover")}>
+      <BaseMenu.SubmenuTrigger disabled={disabled} className={cx(item, "data-popup-open:bg-hover")}>
         <ItemBody lead={icon}>{label}</ItemBody>
         <ChevronRight className="text-muted" />
       </BaseMenu.SubmenuTrigger>

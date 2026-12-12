@@ -1,7 +1,11 @@
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
+import { abandonStart } from "../new-session/start";
 import type { SessionSource } from "../sessions/data";
 
-/** Reopens the conversation last open on a machine when the source returns to that machine. */
+/**
+  Reopens the conversation last open on a machine when the source returns to that machine. A
+  start still on its way when the machine changes is given up.
+*/
 export function keepConversations(source: SessionSource): () => void {
   const lastOpen = new Map<string, string>();
   let machine: string | undefined;
@@ -20,6 +24,7 @@ export function keepConversations(source: SessionSource): () => void {
   const follow = () => {
     const current = machineOf();
     if (current !== machine) {
+      abandonStart();
       reopen = current === undefined ? undefined : lastOpen.get(current);
       machine = current;
     }

@@ -1,4 +1,4 @@
-import type { Entity, MethodName, Params } from "@whaleshark/protocol";
+import type { Entity, MethodName, Params, SessionEntity } from "@whaleshark/protocol";
 import { vi } from "vite-plus/test";
 import type {
   DesktopServer,
@@ -7,6 +7,7 @@ import type {
   ServerEventMessage,
   ServerState,
 } from "../desktop/server";
+import { createServerSource } from "../sessions/server-source";
 
 export const socket = "~/.whaleshark/server.sock";
 
@@ -32,6 +33,29 @@ export function connectedState(
 export function machine(name: string, seq: number, id = "machine-1"): Entity {
   return { kind: "machine", id, seq, data: { name } };
 }
+
+export const result = (value: object, connection = 1) =>
+  ({ outcome: "result", connection, result: value }) as never as RequestOutcome<never>;
+
+export function sessionEntity(id: string, seq: number, data: object = {}): SessionEntity {
+  return {
+    kind: "session",
+    id,
+    seq,
+    data: {
+      project: "p1",
+      agent: "fake",
+      title: `Title ${id}`,
+      state: "idle",
+      created: 1,
+      lastActivity: 1,
+      ...data,
+    },
+  } as SessionEntity;
+}
+
+export const archivedEntity = (id: string, seq: number, at: number, data: object = {}) =>
+  sessionEntity(id, seq, { state: "done", archivedAt: at, ...data });
 
 interface PendingRequest {
   method: MethodName;
@@ -122,3 +146,52 @@ export function fakeServer(initial: ServerState = { state: "connecting", ...onLo
 }
 
 export type FakeServer = ReturnType<typeof fakeServer>;
+
+/** Lets the replies and events given so far reach the source. */
+export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export const agent = (id: string, name: string) => ({
+  id,
+  name,
+  state: "ready",
+  version: null,
+  message: null,
+});
+
+/** The app's server source on connection 1, after its first agents and directory. */
+export async function liveSource({
+  entities = [] as Entity[],
+  agents = [agent("fake", "Fake agent")],
+  seq = 1,
+} = {}) {
+  const fake = fakeServer(connectedState(1));
+  const source = createServerSource(fake.server);
+  await flush();
+  fake.replyTo("agents.list", result({ agents }));
+  await flush();
+  fake.subscribed(1, {
+    epoch: "e1",
+    seq,
+    reset: true,
+    entities: [machine("forge", 1), ...entities],
+  });
+  await flush();
+  return { fake, source };
+}
+
+/** Connects again to a server that started over, whose directory is a reset. */
+export async function restart(
+  fake: FakeServer,
+  entities: Entity[] = [],
+  epoch = "e2",
+  connection = 2,
+) {
+  fake.setState(connectedState(connection));
+  fake.subscribed(connection, {
+    epoch,
+    seq: 1,
+    reset: true,
+    entities: [machine("forge", 1), ...entities],
+  });
+  await flush();
+}

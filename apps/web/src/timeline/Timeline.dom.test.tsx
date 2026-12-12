@@ -365,14 +365,22 @@ describe("the server's items", () => {
 describe("a reload", () => {
   async function openReloadable(items: ItemDraft[]) {
     const { source } = setUp({ items });
-    const listeners: TimelineListener[] = [];
+    const listeners = new Set<TimelineListener>();
     const subscribe = source.subscribeTimeline;
     vi.spyOn(source, "subscribeTimeline").mockImplementation((id, listener) => {
-      listeners.push(listener);
-      return subscribe(id, listener);
+      listeners.add(listener);
+      const stop = subscribe(id, listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
     });
     const region = await open();
-    return { source, region, listener: () => listeners.at(-1)! };
+    const listener = (): TimelineListener => ({
+      item: (item) => listeners.forEach((one) => one.item(item)),
+      reload: (page) => listeners.forEach((one) => one.reload(page)),
+    });
+    return { source, region, listener };
   }
 
   test("replaces the items with its page, goes to the end and follows, and says nothing", async () => {

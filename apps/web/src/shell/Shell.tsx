@@ -31,7 +31,7 @@ import {
 } from "../layout/layout";
 import { NewSessionView } from "../new-session/NewSessionView";
 import { projectName, useSourceState } from "../sessions/data";
-import { newSessionTitle } from "../sessions/SessionRow";
+import { TitleText } from "../sessions/SessionRow";
 import { SessionLists } from "../sessions/SessionLists";
 import { switchShownScheme, useShowsDark } from "../theme/scheme";
 import { cx } from "../ui/classes";
@@ -285,7 +285,9 @@ function SessionTitle({ project, title }: { project: string; title: string }) {
       <span aria-hidden className="text-subtle">
         /
       </span>
-      <span className="min-w-0 truncate font-semibold">{title || newSessionTitle}</span>
+      <span className="min-w-0 truncate font-semibold">
+        <TitleText title={title} />
+      </span>
     </div>
   );
 }

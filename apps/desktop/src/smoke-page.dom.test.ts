@@ -18,6 +18,13 @@ import {
   shellRendered,
   smokeSessionRow,
   smokeSessionState,
+  smokeSessionTitle,
+  smokeSessionPinned,
+  drawerButton,
+  drawerCount,
+  menuItem,
+  titleField,
+  failureNotice,
   stopButton,
   stoppedShown,
   messageField,
@@ -89,7 +96,7 @@ test("the smoke check reads the Connections button, and waits for a machine's na
 const rowOf = (label: string) => `<li><button aria-label="${label}">${label}</button></li>`;
 const sessionsList = (...labels: string[]) =>
   `<ul aria-label="Sessions">${labels.map(rowOf).join("")}</ul>`;
-const smokeLabel = (state: string) => `New session, smoke-session, ${state}`;
+const smokeLabel = (state: string) => `New session, smoke-session, Fake agent, ${state}`;
 
 test("the smoke check finds the smoke session's row and its state", () => {
   expect(smokeSessionRow(page(sidebar("<p>No sessions yet</p>")))).toBeNull();
@@ -101,10 +108,47 @@ test("the smoke check finds the smoke session's row and its state", () => {
   }
   expect(smokeSessionState(page(sidebar(sessionsList(smokeLabel("Asleep")))))).toBeNull();
   expect(smokeSessionRow(page(sidebar(sessionsList("Fix, smoke-session, Idle"))))).toBeNull();
+  expect(
+    smokeSessionRow(page(sidebar(sessionsList("Fix, smoke-session, Other agent, Idle")))),
+  ).toBeNull();
   expect(smokeSessionRow(page(sessionsList(smokeLabel("Idle"))))).toBeNull();
-  expect(smokeSessionRow(page(sidebar(sessionsList(`Re: ${smokeLabel("Idle")}`))))).toBeNull();
+  expect(smokeSessionRow(page(sidebar(sessionsList(`${smokeLabel("Idle")}, extra`))))).toBeNull();
   const needsYou = `<ul aria-label="Needs you">${rowOf(smokeLabel("Idle"))}</ul>`;
   expect(smokeSessionRow(page(sidebar(needsYou)))).toBeNull();
+});
+
+test("the smoke check reads the smoke session's title, marks and pin, in Sessions or Archived", () => {
+  const label = "smoke renamed, smoke-session, Fake agent, Done, unread, pinned";
+  const pinned = `<li><button aria-label="${label}"><svg data-pinned></svg></button></li>`;
+  const root = page(sidebar(`<ul aria-label="Sessions">${pinned}</ul>`));
+  expect(smokeSessionTitle(root)).toBe("smoke renamed");
+  expect(smokeSessionState(root)).toBe("Done");
+  expect(smokeSessionPinned(root)).toBe(true);
+  expect(smokeSessionPinned(page(sidebar(sessionsList(smokeLabel("Done")))))).toBe(false);
+  const archived = page(sidebar(`<ul aria-label="Archived">${rowOf(smokeLabel("Done"))}</ul>`));
+  expect(smokeSessionRow(archived)).toBeNull();
+  expect(smokeSessionRow(archived, "Archived")).not.toBeNull();
+});
+
+test("the smoke check finds a drawer's button and its count, menu items and the title field", () => {
+  const trigger = (count: string) =>
+    `<button><span>Snoozed</span></button><button><span>Archived</span>${count}<svg></svg></button>`;
+  const counted = page(sidebar(trigger("<span>1</span>")));
+  expect(drawerButton(counted, "Archived")?.textContent).toBe("Archived1");
+  expect(drawerCount(counted, "Archived")).toBe("1");
+  expect(drawerCount(page(sidebar(trigger(""))), "Archived")).toBeNull();
+  expect(drawerButton(page(trigger("")), "Archived")).toBeNull();
+  const menu = page(
+    '<div role="menu"><div role="menuitem">Pin</div><div role="menuitem">Rename</div></div>',
+  );
+  expect(menuItem(menu, "Pin")?.textContent).toBe("Pin");
+  expect(menuItem(menu, "Archive")).toBeNull();
+  expect(titleField(page(sidebar('<input aria-label="Session title">')))).not.toBeNull();
+  expect(titleField(page('<input aria-label="Session title">'))).toBeNull();
+  expect(failureNotice(page(sidebar("<div data-notice>Could not pin</div>")))).toBe(
+    "Could not pin",
+  );
+  expect(failureNotice(page(sidebar("")))).toBeNull();
 });
 
 test("the smoke check wants exactly the smoke session's row, and none from the sample set", () => {

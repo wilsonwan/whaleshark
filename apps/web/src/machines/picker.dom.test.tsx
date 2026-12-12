@@ -8,6 +8,8 @@ import type { ServerState } from "../desktop/server";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { currentView, getHistory, showView } from "../history/history";
 import { getLayout, toggleSidebar } from "../layout/layout";
+import { getMemory, remember, resetNewSession } from "../new-session/memory";
+import { startNewSession } from "../new-session/start";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
 import { resetOverlays } from "../shell/overlays";
@@ -21,7 +23,7 @@ import {
   sshState,
   sshSummary,
 } from "../test/machines";
-import { fakeServer, machine as machineEntity } from "../test/server";
+import { fakeServer, machine as machineEntity, result } from "../test/server";
 import { setPickerOpen } from "./picker";
 import type { MachineSummary } from "./interface";
 
@@ -53,6 +55,7 @@ beforeEach(() => {
   resetOverlays();
   resetDrafts();
   resetCommitDrafts();
+  resetNewSession();
   setPickerOpen(false);
 });
 
@@ -362,6 +365,33 @@ describe("choosing a machine", () => {
     expect([getDraft("s1"), getCommitDraft("s1")]).toEqual(["half a message", "half a commit"]);
     expect([getDraft("s2"), getCommitDraft("s2")]).toEqual(["", ""]);
   });
+
+  test.each(["sent", "not sent yet"])(
+    "gives up a start whose message is %s, and keeps its text",
+    async (message) => {
+      const { fake, source } = await renderDesktop();
+      remember({ draft: "Hello" });
+      let start!: ReturnType<typeof startNewSession>;
+      act(() => {
+        start = startNewSession(source, {
+          project: "p1",
+          agent: "fake",
+          text: "Hello",
+          mode: null,
+          model: null,
+          thinkingLevel: null,
+        });
+      });
+      await act(async () => fake.replyTo("sessions.start", result({ session: sessionOf("s9") })));
+      if (message === "sent") {
+        await act(async () => fake.replyTo("sessions.send", result({})));
+      }
+      expect(getMemory()).toMatchObject({ starting: true });
+      act(() => fake.setState(hostKeyChanged));
+      await act(() => start);
+      expect(getMemory()).toMatchObject({ starting: false, draft: "Hello" });
+    },
+  );
 
   test("opens no conversation when the machine was left with none open", async () => {
     const harness = await renderDesktop({ sessions: ["s1"] });
