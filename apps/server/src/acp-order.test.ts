@@ -729,3 +729,33 @@ test("the agent's opening error is limited to 2,000 characters", async () => {
   expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
 });
+
+test("only a person can answer forms at open, on the prompt, in the session or from a verified child", async () => {
+  const run = await peer(config("default"), ({ method, id }) => {
+    if (method === "session/new") return question("opening", { requestId: id });
+    if (method !== "session/prompt") return "";
+    return (
+      question("prompt", { requestId: id }) +
+      question("session", { sessionId: "a1" }) +
+      line({
+        method: "session/update",
+        params: {
+          sessionId: "a1",
+          update: { sessionUpdate: "subagent_update", sessionId: "child" },
+        },
+      }) +
+      question("child", { sessionId: "child" }) +
+      grant("approval")
+    );
+  });
+  await run.session.setMode("ask");
+  await run.session.startTurn("ask", []);
+  await vi.waitFor(() => expect(run.events.filter((e) => e.type === "request")).toHaveLength(5));
+  const requests = run.events.filter((e) => e.type === "request");
+  expect(requests.slice(0, 4)).toMatchObject(
+    Array(4).fill({ personOnly: true, details: { kind: "question" } }),
+  );
+  expect(requests[4]).toMatchObject({ details: { kind: "approval" } });
+  expect(requests[4]).not.toHaveProperty("personOnly");
+  await run.session.close();
+});

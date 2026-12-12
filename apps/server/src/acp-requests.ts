@@ -278,7 +278,12 @@ export class AcpRequests {
       return;
     }
     this.#pending.set(id, pending);
-    this.#sink.report({ type: "request", key: pending.key, details: content.details });
+    this.#sink.report({
+      type: "request",
+      key: pending.key,
+      details: content.details,
+      ...(pending.kind === "question" && { personOnly: true }),
+    });
   }
 
   answer(key: string, answer: Answer) {
