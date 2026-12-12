@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,42 @@ internal fun DraftField(
             isError = draft.attempted != null,
         )
     }
+}
+
+@Composable
+internal fun DraftField(
+    input: MessageInput,
+    modifier: Modifier,
+    enabled: Boolean,
+    placeholder: String,
+) {
+    DisposableEffect(input) { onDispose { input.focus(false) } }
+    SideEffect { input.validate() }
+    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
+        OutlinedTextField(
+            value = input.value,
+            onValueChange = input::change,
+            enabled = enabled,
+            modifier =
+                modifier
+                    .testTag("message")
+                    .onFocusChanged { input.focus(it.isFocused) }
+                    .onPreviewKeyEvent { event ->
+                        val list = input.suggestions ?: return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionUp -> list.move(-1)
+                            Key.DirectionDown -> list.move(1)
+                            else -> false
+                        }
+                    },
+            label = { Text("Message") },
+            placeholder = { Text(placeholder) },
+            maxLines = 8,
+            isError = input.draft.attempted != null,
+        )
+    }
+    BackHandler(enabled = input.suggestions != null) { input.dismiss() }
 }
 
 @Composable
@@ -119,15 +158,11 @@ internal fun Composer(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DraftField(
-                draft,
-                "Message",
-                "message",
+                controls.input,
                 Modifier.weight(1f),
                 enabled = !reserved,
                 placeholder = "Message the agent",
-            ) {
-                controls.draft = controls.draft.edit(it, ProtocolLimits.MAX_MESSAGE_LENGTH)
-            }
+            )
             if (session.running) {
                 Action("Stop", "stop", connection != null && !stopping) {
                     if (connection != null) {
@@ -155,6 +190,7 @@ internal fun Composer(
                 }
             }
         }
+        SuggestionList(controls.input)
         if (sending || stopping || controls.busy(Operation.UNQUEUE))
             LinearProgressIndicator(Modifier.fillMaxWidth())
         warning?.let { MessageLine(it) }

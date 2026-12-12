@@ -75,8 +75,15 @@ class SessionActions(
     suspend fun commands(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
 
-    suspend fun files(connection: Connected, target: FileTarget, query: String) =
-        withContext(dispatcher) { client.call(findFiles(target, query), writeOn = connection) }
+    suspend fun files(
+        connection: Connected,
+        target: FileTarget,
+        query: String,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
+        }
 
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
