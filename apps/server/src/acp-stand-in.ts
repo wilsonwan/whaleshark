@@ -27,7 +27,7 @@ const copilot = hookArgs[0] === "--acp";
 const check = copilot && capabilities.has("check");
 
 if (hookArgs.includes("--version")) {
-  if (hookArgs.length !== 1) process.exit(1);
+  if (hookArgs.includes("--acp")) process.exit(1);
   process.stdout.write(`${version}\n`);
   if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
   process.exit(0);
