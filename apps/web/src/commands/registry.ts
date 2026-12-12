@@ -1,3 +1,4 @@
+import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { canCompact } from "../agent-line/compact";
@@ -29,7 +30,13 @@ import { newSessionKey } from "../new-session/memory";
 import { getAppearance, setAppearance } from "../theme/appearance";
 import { toggleBottom, toggleSidebar, toggleTools } from "../layout/layout";
 import { agentRunning, openedSession } from "../sessions/current";
-import { getOverlays, openAddProject, openPalette, openSettings } from "../shell/overlays";
+import {
+  getOverlays,
+  openAddProject,
+  openFilePalette,
+  openPalette,
+  openSettings,
+} from "../shell/overlays";
 import { matchesShortcut } from "./shortcuts";
 
 /*
@@ -227,6 +234,35 @@ export const commands: readonly Command[] = [
     words: ["settings", "voice", "speech", "transcription"],
     available: always,
     run: () => openSettings("dictation"),
+  },
+  {
+    id: "files.show",
+    title: "Show files",
+    shortcut: "Ctrl+Shift+E",
+    available: () => openedSession() !== null,
+    run: showFiles,
+    focusAfter: treeTarget,
+  },
+  {
+    id: "files.go",
+    title: "Go to file",
+    shortcut: "Ctrl+P",
+    available: always,
+    run: openFilePalette,
+  },
+  {
+    id: "files.search",
+    title: "Search in files",
+    shortcut: "Ctrl+Shift+F",
+    available: () => openedSession() !== null,
+    run: searchFiles,
+    focusAfter: searchTarget,
+  },
+  {
+    id: "files.refresh",
+    title: "Files: Refresh",
+    available: () => openedSession() !== null,
+    run: refreshFiles,
   },
   {
     id: "git.show",

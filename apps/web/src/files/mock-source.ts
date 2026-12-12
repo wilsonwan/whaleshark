@@ -58,6 +58,16 @@ export function sampleFolder(): SampleFolder {
   return files;
 }
 
+export function sampleFilePaths(files: SampleFolder) {
+  return Object.keys(files).filter((path) => {
+    const file = files[path];
+    return (
+      !file.ignored &&
+      ("text" in file || "hidden" in file || ("link" in file && file.link.to === "file"))
+    );
+  });
+}
+
 function entryOf(name: string, file: Sample, ignored: boolean): FileEntry {
   const base = { name, ...(ignored ? { ignored: true as const } : {}) };
   if ("kind" in file) return { ...base, kind: file.kind };
@@ -205,12 +215,19 @@ export function createMockFilesSource(files: SampleFolder = sampleFolder()): Fil
           const match = pattern.exec(line);
           if (!match) continue;
           if (result.lines.length === maxSearchLinesPerFile) {
+            if (
+              String(result.more + 1).length > String(result.more).length &&
+              ++size > maxSearchBytes
+            ) {
+              complete = false;
+              break outer;
+            }
             result.more++;
             continue;
           }
           const hit = context(index + 1, line, match.index, regex ? null : match[0].length);
           const first = !result.lines.length;
-          size += encoded(hit) + (first ? encoded(result) + 16 : 1);
+          size += encoded(hit) + (first ? encoded(result) + Number(found.length > 0) : 1);
           if (
             count === maxSearchLines ||
             (first && found.length === maxSearchFiles) ||

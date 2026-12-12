@@ -1,8 +1,15 @@
 import { expect, test } from "vite-plus/test";
 import { connectedState, fakeServer, result } from "../test/server";
 import { appFailures, type Outcome } from "../sessions/project-actions";
+import { createMockSource } from "../sessions/mock";
+import { session, project } from "../test/sessions";
 import { sampleMatches } from "../sessions/mock-inputs";
-import { createMockFilesSource, type SampleFolder } from "./mock-source";
+import {
+  createMockFilesSource,
+  sampleFolder,
+  sampleFilePaths,
+  type SampleFolder,
+} from "./mock-source";
 import { createFilesServerSource } from "./server-source";
 import { chooseFilesSource } from "./choose";
 
@@ -96,6 +103,20 @@ test("sample files cover mentions, Git rows, links and a cut folder", async () =
   expect(folder).toMatchObject({ total: 6000, truncated: true, complete: true });
   expect(folder.entries).toHaveLength(5000);
 });
+test("the browser finder uses the same sample paths and caps its choices", async () => {
+  const folder = sampleFolder();
+  const sessions = createMockSource(
+    { projects: [project("p1")], sessions: [session("s1")] },
+    { filePaths: sampleFilePaths(folder) },
+  );
+  const find = async (query: string) =>
+    value(await sessions.findFiles({ session: "s1" }, query)).paths;
+  expect(await find("connect.ts")).toContain("src/lib/net/connect.ts");
+  expect(await find("temp.log")).toEqual([]);
+  expect(await find("generated")).toHaveLength(50);
+  expect(await find("generated/5999.txt")).toEqual(["generated/5999.txt"]);
+});
+
 test("mock pages preserve UTF-8 and detect changes and failures", async () => {
   const prefix = "a".repeat(1048575);
   const data: SampleFolder = {
