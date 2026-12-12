@@ -550,7 +550,15 @@ export async function runConversationChecks(
     }
   };
   const open = async (choice: ModelChoice = {}): Promise<Opened> => {
-    const sessionId = await openSession(client, view, project.id, "full-access", timing, choice);
+    const sessionId = await openSession(
+      client,
+      view,
+      project.id,
+      "full-access",
+      timing,
+      claudeCodeAgent,
+      choice,
+    );
     return { sessionId, tools: turnTools(client, view, sessionId, timing, options.announce) };
   };
   const rethrowAbort = (error: unknown) => {

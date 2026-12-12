@@ -141,7 +141,7 @@ export function readWav(bytes: Uint8Array): Int16Array {
   throw new Error("The clip has no data chunk");
 }
 
-async function fetchClip(): Promise<Uint8Array> {
+export async function fetchClip(): Promise<Uint8Array> {
   const reply = await fetch(sampleClip.url);
   if (reply.status !== 200) throw new Error(`The sample clip's download answered ${reply.status}`);
   const bytes = new Uint8Array(await reply.arrayBuffer());
