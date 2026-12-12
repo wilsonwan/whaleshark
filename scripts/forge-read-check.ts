@@ -2,7 +2,12 @@ import type { Forge } from "../apps/server/src/forge.ts";
 import { MethodError } from "../apps/server/src/method-error.ts";
 import { methods } from "../packages/protocol/src/index.ts";
 
-export async function checkForgeReads(forge: Forge, args: string[], print: (line: string) => void) {
+export async function checkForgeReads(
+  forge: Forge,
+  args: string[],
+  print: (line: string) => void,
+  clock: { now(): number } = Date,
+) {
   const [name, issue, pull, id] = args;
   const target = { project: "check" };
   const repository = forge.repositoryOf("https://github.com/" + name);
@@ -22,7 +27,7 @@ export async function checkForgeReads(forge: Forge, args: string[], print: (line
     print("invalid_params");
     return false;
   }
-  const request = () => ({ startedAt: Date.now(), signal: new AbortController().signal });
+  const request = () => ({ startedAt: clock.now(), signal: new AbortController().signal });
   const issueNumber = issueParams.data.number;
   const pullNumber = pullParams.data.number;
   const reads = {

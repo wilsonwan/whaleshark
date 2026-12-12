@@ -308,19 +308,19 @@ test("a duplicate is read for that base only, and another 422 returns GitHub's r
   const refusal = { code: 1, stderr: "gh: Validation Failed (HTTP 422)" };
   const duplicate = {
     ...refusal,
-    status: 422,
-    stderr: "gh: Validation failed",
     json: {
       message: "Validation Failed",
       errors: [{ message: "A pull request already exists for acme:topic." }],
     },
   };
   gh.answer(none, {
-    [pulls]: duplicate,
+    [pulls]: { ...duplicate, status: 422, stderr: "gh: Validation failed" },
     [open + "&base=main"]: {
       json: [{ ...pull, number: 2, base: { ref: "other" } }, { ...fork, number: 3 }, pull],
     },
   });
+  expect(await create()).toMatchObject({ number: 1, existing: true });
+  gh.answer(none, { [pulls]: duplicate, [open + "&base=main"]: { json: [pull] } });
   expect(await create()).toMatchObject({ number: 1, existing: true });
   gh.answer(none, { [pulls]: duplicate, [open + "&base=main"]: { json: [] } });
   await expect(create()).rejects.toMatchObject({ code: "forge_failed" });

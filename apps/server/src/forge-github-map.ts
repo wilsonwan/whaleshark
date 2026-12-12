@@ -165,6 +165,26 @@ export function issueDetail(data: Node, write: boolean): ForgeIssue {
   };
 }
 
+function checkBucket(state: string) {
+  if (state === "SUCCESS") return "passed";
+  if (state === "NEUTRAL" || state === "SKIPPED") return "skipped";
+  if (["PENDING", "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "EXPECTED"].includes(state))
+    return "pending";
+  if (
+    [
+      "ERROR",
+      "FAILURE",
+      "ACTION_REQUIRED",
+      "CANCELLED",
+      "STALE",
+      "STARTUP_FAILURE",
+      "TIMED_OUT",
+    ].includes(state)
+  )
+    return "failed";
+  invalid();
+}
+
 function checkCounts(data: Node): UnlinkedPull["checks"] {
   const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
   const last = nodes(data.commits, 1)[0];
@@ -178,16 +198,7 @@ function checkCounts(data: Node): UnlinkedPull["checks"] {
       for (const item of group) {
         const { state, count: amount } = record(item);
         if (typeof state !== "string") invalid();
-        const bucket =
-          state === "SUCCESS"
-            ? "passed"
-            : ["NEUTRAL", "SKIPPED"].includes(state)
-              ? "skipped"
-              : ["PENDING", "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "EXPECTED"].includes(
-                    state,
-                  )
-                ? "pending"
-                : "failed";
+        const bucket = checkBucket(state);
         counts[bucket] = count(counts[bucket] + count(amount));
       }
     }

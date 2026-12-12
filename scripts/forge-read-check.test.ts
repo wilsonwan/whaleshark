@@ -22,7 +22,6 @@ const args = ["acme/widget", "42", "42", note.id];
 
 test("the manual check prints only outcomes and counts and makes no writes", async () => {
   const gh = standIn(root);
-  gh.clock.time = Date.now();
   gh.answer(none, {
     user: account,
     Search: [search([issue]), search([pull])],
@@ -35,7 +34,7 @@ test("the manual check prints only outcomes and counts and makes no writes", asy
     Choices: choices,
   });
   const lines: string[] = [];
-  expect(await checkForgeReads(gh.forge, args, (line) => lines.push(line))).toBe(true);
+  expect(await checkForgeReads(gh.forge, args, (line) => lines.push(line), gh.clock)).toBe(true);
   expect(lines).toEqual([
     "issues ok 1",
     "issue ok 300",
@@ -54,9 +53,9 @@ test("the manual check prints only outcomes and counts and makes no writes", asy
 
 test("the manual check needs an explicit repository and ids and stops at a limit", async () => {
   const gh = standIn(root);
-  gh.clock.time = Date.now();
   const lines: string[] = [];
-  const check = (args: string[]) => checkForgeReads(gh.forge, args, (line) => lines.push(line));
+  const check = (args: string[]) =>
+    checkForgeReads(gh.forge, args, (line) => lines.push(line), gh.clock);
   for (const invalid of [
     [],
     ["--other", ...args.slice(1)],

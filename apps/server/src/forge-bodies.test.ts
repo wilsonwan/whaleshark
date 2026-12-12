@@ -41,6 +41,21 @@ function measure(result: Record<string, unknown>, bodies: string[]) {
   expect(bodies.reduce((sum, text) => sum + bytes(text), 0)).toBeLessThanOrEqual(budget);
 }
 
+test("body batches take ten consecutive ids at a time", async () => {
+  const result = page();
+  const read = vi.fn(async (ids: string[]) => ids.map((body) => ({ body, cut: false })));
+  await fillBodies(result, read);
+  const ids = result.items.map((item) => item.id);
+  expect(read.mock.calls.map(([batch]) => batch)).toEqual([
+    ids.slice(0, 10),
+    ids.slice(10, 20),
+    ids.slice(20, 30),
+    ids.slice(30, 40),
+    ids.slice(40),
+  ]);
+  expect(result.items.map((item) => item.body)).toEqual(ids);
+});
+
 test("50 escaped bodies fit both budgets and a cut comment can be read whole by its id", async () => {
   const result = page();
   await fillBodies(result, load);
@@ -106,6 +121,10 @@ test("a thousand thread comments precede conversation bodies, leaving room for a
   expect(all[0]).toMatchObject({ body: content, cut: false });
   expect(all.at(-1)).toMatchObject({ body: "", cut: true });
   expect(pull.commentPage.items.every((c) => c.cut && !c.body)).toBe(true);
+  const remaining = 4 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(pull));
+  const cut = [...all, ...pull.commentPage.items].filter((c) => c.cut).length;
+  expect(remaining - cut).toBeGreaterThanOrEqual(16 * 1024);
+  expect(remaining - cut).toBeLessThan(16 * 1024 + 4);
   expect(read.mock.calls.length).toBeLessThan(105);
   measure(schema.parse(result), [
     pull.body,

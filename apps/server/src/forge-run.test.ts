@@ -434,6 +434,31 @@ test.each([
   },
 );
 
+test("a shorter limit arriving last cannot shorten the cooldown", async () => {
+  gh.install();
+  const limit = (seconds: number) => ({
+    status: 403,
+    code: 1,
+    headers: {
+      "X-RateLimit-Remaining": "0",
+      "X-RateLimit-Reset": String(gh.clock.now() / 1000 + seconds),
+    },
+  });
+  gh.answer(success, { "repos/acme/widget": { ...limit(31), wait: "file" }, user: limit(120) });
+  const shorter = expect(branch()).rejects.toMatchObject({ code: "forge_rate_limited" });
+  await gh.waitFor(1);
+  const error = { code: "forge_rate_limited", message: until(gh.clock.now() + 120_000) };
+  await expect(account()).rejects.toMatchObject(error);
+  gh.release();
+  await shorter;
+  gh.answer(success);
+  gh.clock.advance(119_999);
+  await expect(branch()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(2);
+  gh.clock.advance(1);
+  expect(await branch()).toBe("main");
+});
+
 test("a limit reached while calls wait drains the queue without launching a probe or API call", async () => {
   gh.install();
   gh.answer({ status: 403, headers: { "x-ratelimit-remaining": "0" }, code: 1, wait: "file" });
@@ -527,6 +552,30 @@ test.each([
   const error = { code: "forge_rate_limited", message: until(reset) };
   await expect(read()).rejects.toMatchObject(error);
   gh.clock.advance(119_999);
+  await expect(read()).rejects.toMatchObject(error);
+  expect(gh.api()).toHaveLength(1);
+  gh.clock.advance(1);
+  gh.answer({ json: { data: {} } });
+  expect(await read()).toEqual({ data: {} });
+});
+
+test.each([0, 1])("a secondary limit at GraphQL error index %i uses Retry-After", async (index) => {
+  gh.install();
+  const read = graphql();
+  const errors = [{ message: "Unrelated error" }];
+  errors.splice(index, 0, { message: "You have exceeded a secondary rate limit." });
+  gh.answer({
+    status: 200,
+    headers: {
+      "Retry-After": "31",
+      "X-RateLimit-Remaining": "10",
+      "X-RateLimit-Reset": String(gh.clock.now() / 1000 + 1200),
+    },
+    json: { data: {}, errors },
+  });
+  const error = { code: "forge_rate_limited", message: until(gh.clock.now() + 31_000) };
+  await expect(read()).rejects.toMatchObject(error);
+  gh.clock.advance(30_999);
   await expect(read()).rejects.toMatchObject(error);
   expect(gh.api()).toHaveLength(1);
   gh.clock.advance(1);

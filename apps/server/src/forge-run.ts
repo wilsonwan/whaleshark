@@ -457,23 +457,30 @@ function apiReply(
   const first = record(details[0])?.message ?? details[0];
   const message =
     typeof first === "string" ? first : typeof data?.message === "string" ? data.message : "";
-  const hasGraphError = (type: string, pattern?: RegExp) =>
+  const hasGraphError = (type: string) =>
     graphError &&
     details.some((detail) => {
       const item = record(detail);
-      return (
-        item?.type === type ||
-        record(item?.extensions)?.code === type ||
-        (typeof item?.message === "string" && pattern?.test(item.message))
-      );
+      return item?.type === type || record(item?.extensions)?.code === type;
+    });
+  const hasGraphMessage = (pattern: RegExp) =>
+    graphError &&
+    details.some((detail) => {
+      const text = record(detail)?.message ?? detail;
+      return typeof text === "string" && pattern.test(text);
     });
   const refused = http === "403" || http === "429";
   const exhausted = headers.get("x-ratelimit-remaining") === "0";
   const reason = message + "\n" + stderr;
   const limited = /rate limit|too many requests|abuse detection/i;
-  if ((refused && (exhausted || limited.test(reason))) || hasGraphError("RATE_LIMITED", limited)) {
+  if (
+    (refused && (exhausted || limited.test(reason))) ||
+    hasGraphError("RATE_LIMITED") ||
+    hasGraphMessage(limited)
+  ) {
+    const secondaryLimit = /secondary|too many requests|abuse detection/i;
     const secondary =
-      !exhausted && (refused || /secondary|too many requests|abuse detection/i.test(reason));
+      !exhausted && (refused || secondaryLimit.test(reason) || hasGraphMessage(secondaryLimit));
     throw new RateLimit(
       now,
       secondary
