@@ -1,9 +1,10 @@
-import type { Session, WebContents } from "electron";
+import type { BrowserWindowConstructorOptions, Session, WebContents } from "electron";
 import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { pairingChannels, startupSwitch } from "./server-channels";
 import { instanceFor } from "./instance";
 import { setStandIn, standInReady, writeStandInSsh } from "./ssh/stand-in";
 import { MachineStore } from "./ssh/store";
@@ -37,6 +38,8 @@ vi.mock("./carried-server", async (original) => ({
   ...(await original<typeof import("./carried-server")>()),
   installer,
 }));
+const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
+const handle = vi.fn();
 const windowEvents = new EventEmitter();
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
@@ -49,12 +52,15 @@ const contents = Object.assign(new EventEmitter(), {
 vi.mock("electron", () => ({
   app,
   BrowserWindow: class {
+    constructor(options: BrowserWindowConstructorOptions) {
+      openWindow(options);
+    }
     on = windowEvents.on.bind(windowEvents);
     isDestroyed = () => false;
     webContents = contents;
     loadFile = loadFile;
   },
-  ipcMain: { on: vi.fn(), handle: vi.fn() },
+  ipcMain: { on: vi.fn(), handle },
   nativeTheme: {},
   net: {},
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
@@ -196,3 +202,24 @@ test("quitting the app ends the window's pages", async () => {
   app.emit("will-quit");
   expect(endPages).toHaveBeenCalledOnce();
 });
+
+test.each([
+  ["win32", false],
+  ["linux", true],
+] as const)(
+  "pairing availability on %s matches the installed handler",
+  async (platform, enabled) => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      vi.spyOn(app, "whenReady").mockResolvedValue();
+      Object.defineProperty(process, "platform", { ...original, value: platform });
+      await startPackaged();
+      const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
+      const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
+      expect(JSON.parse(startup.slice(startupSwitch.length)).pairing).toBe(enabled);
+      expect(handle.mock.calls.some(([channel]) => channel === pairingChannels.read)).toBe(enabled);
+    } finally {
+      Object.defineProperty(process, "platform", original);
+    }
+  },
+);

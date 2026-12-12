@@ -8,6 +8,8 @@ const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8"
 
 /** Every token in the issue, with its light and its dark value. */
 const colourTokens: Record<string, readonly [light: string, dark: string]> = {
+  "--qr-light": ["#ffffff", "#ffffff"],
+  "--qr-dark": ["#000000", "#000000"],
   "--bg-canvas": ["#ffffff", "#101216"],
   "--bg-surface": ["#f5f6f8", "#16191f"],
   "--bg-surface-2": ["#edeff3", "#1d222b"],
