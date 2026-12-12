@@ -1802,9 +1802,23 @@ The server runs schedules even when no client is connected. A directory
 - `schedules.runs` takes the id and optionally a run id `before` (exclusive)
   and a `limit` of 1 to 200 (default 50). It returns `{ runs, more }` in
   reverse insertion order. The server keeps the latest 200 runs and
-  always protects unfinished ones.
+  always protects unfinished ones. If all 200 are unfinished, the next
+  occurrence waits for a finished row before the usual catch-up check.
+  A timed occurrence stays claimed after its run leaves the history.
+  A cursor from another schedule or a pruned run gives `not_found`.
 - `schedules.delete` takes the id and returns `{}`. It deletes the history
   and drops waiting runs. A run already in progress finishes.
+
+The machine allows 100 schedules, including disabled ones. Agents can
+create up to 20 of those, with at most 5 per creating session. A create
+beyond any limit fails with `limit_reached`.
+
+Create and update refuse invalid fields, an unknown zone, a fixed worktree
+branch or a subagent target with `invalid_params`. Enabling an expired
+one-time schedule also gives `invalid_params`. A missing project, session
+or schedule gives `not_found`. A new-session target uses the checks and
+errors of `sessions.start`, including `agent_unavailable` and
+`model_unavailable`.
 
 A trigger has `kind: "time"` and a `time` with one of these kinds.
 Times on the wire are milliseconds since the epoch.

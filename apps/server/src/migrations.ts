@@ -426,6 +426,11 @@ export const migrations: readonly Migration[] = [
           disabled_reason TEXT
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX schedules_due ON schedules (next_due_at) WHERE next_due_at IS NOT NULL;
+        CREATE TABLE schedule_claims (
+          schedule TEXT NOT NULL REFERENCES schedules (id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          PRIMARY KEY (schedule, due_at)
+        ) STRICT, WITHOUT ROWID;
         CREATE TABLE schedule_runs (
           sequence INTEGER PRIMARY KEY,
           id TEXT UNIQUE NOT NULL,
@@ -440,6 +445,7 @@ export const migrations: readonly Migration[] = [
         ) STRICT;
         CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
         CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
+        CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
       `);
     },
   },

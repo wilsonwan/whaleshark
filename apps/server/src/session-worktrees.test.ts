@@ -2477,6 +2477,30 @@ describe("scheduled worktrees", () => {
     );
   }
 
+  test("a person's scheduled worktree keeps the name and prompt out of every log line", async () => {
+    const scene = await open();
+    const name = "privatelabel";
+    const {
+      schedule: { id },
+    } = await scene.call("schedules.create", {
+      ...task,
+      name,
+      target: {
+        kind: "new",
+        project: scene.project,
+        agent: "test",
+        worktree: { base: { kind: "local", branch: "main" } },
+      },
+    });
+    await scene.call("schedules.runNow", { id });
+    const run = await finished(scene, id);
+    expect(run.outcome).toBe("started");
+    expect((await scene.data(run.session!)).worktree!.branch).toContain(name);
+    expect(scene.logs).toContain(`Schedule ${id} started due at ${run.dueAt}`);
+    expect(scene.logs.join("\n")).not.toContain(name);
+    expect(scene.logs.join("\n")).not.toContain(task.prompt);
+  });
+
   test("two runs make distinct branches and a lower creator mode takes effect during Git", async () => {
     const steps = steppedGit(["worktree add"]);
     const scene = await open({ environment: steps.environment });

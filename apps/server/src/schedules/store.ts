@@ -37,6 +37,10 @@ function readRun(row: Row) {
   });
 }
 
+const historyLimit = 200;
+const eligible = `enabled=1 AND next_due_at IS NOT NULL AND
+  (SELECT count(*) FROM schedule_runs WHERE schedule=schedules.id AND ended_at IS NULL) < ${historyLimit}`;
+
 export class ScheduleStore {
   #db: DatabaseSync;
   constructor(db: DatabaseSync) {
@@ -113,9 +117,7 @@ export class ScheduleStore {
 
   earliest() {
     const row = this.#db
-      .prepare(
-        "SELECT next_due_at FROM schedules WHERE enabled=1 AND next_due_at IS NOT NULL ORDER BY next_due_at LIMIT 1",
-      )
+      .prepare(`SELECT next_due_at FROM schedules WHERE ${eligible} ORDER BY next_due_at LIMIT 1`)
       .get();
     return row && Number(row.next_due_at);
   }
@@ -123,7 +125,7 @@ export class ScheduleStore {
   due(now: number) {
     return this.#db
       .prepare(
-        "SELECT id,next_due_at FROM schedules WHERE enabled=1 AND next_due_at<=? ORDER BY next_due_at,id",
+        `SELECT id,next_due_at FROM schedules WHERE ${eligible} AND next_due_at<=? ORDER BY next_due_at,id`,
       )
       .all(now);
   }
@@ -139,9 +141,15 @@ export class ScheduleStore {
   }
 
   insert(run: ScheduleRun) {
-    const result = this.#db
+    if (!run.manual) {
+      const claim = this.#db
+        .prepare("INSERT INTO schedule_claims(schedule,due_at) VALUES(?,?) ON CONFLICT DO NOTHING")
+        .run(run.schedule, run.dueAt);
+      if (!claim.changes) return false;
+    }
+    this.#db
       .prepare(`INSERT INTO schedule_runs(id,schedule,due_at,started_at,ended_at,outcome,reason,manual)
-      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(schedule,due_at) WHERE manual=0 DO NOTHING`)
+      VALUES(?,?,?,?,?,?,?,?)`)
       .run(
         run.id,
         run.schedule,
@@ -153,7 +161,7 @@ export class ScheduleStore {
         Number(run.manual),
       );
     this.prune(run.schedule);
-    return !!result.changes;
+    return true;
   }
 
   created(id: string, session: string) {
@@ -170,7 +178,7 @@ export class ScheduleStore {
   prune(id: string) {
     this.#db
       .prepare(`DELETE FROM schedule_runs WHERE sequence IN
-      (SELECT sequence FROM schedule_runs WHERE schedule=? ORDER BY ended_at IS NULL DESC,sequence DESC LIMIT -1 OFFSET 200)
+      (SELECT sequence FROM schedule_runs WHERE schedule=? ORDER BY ended_at IS NULL DESC,sequence DESC LIMIT -1 OFFSET ${historyLimit})
       AND ended_at IS NOT NULL`)
       .run(id);
   }

@@ -40,6 +40,11 @@ function failureReason(error: MethodError) {
   return Object.values(errorCode).find((code) => code === error.code) ?? "the run failed";
 }
 
+function checkFuture(time: Schedule["trigger"]["time"], now: number) {
+  if (time.kind === "once" && time.at <= now)
+    throw new MethodError(errorCode.invalidParams, "its time has passed");
+}
+
 interface Job {
   schedule: Schedule;
   run: ScheduleRun;
@@ -125,9 +130,8 @@ export class Schedules {
     params: ParsedParams<"schedules.create">,
     createdBy: Schedule["createdBy"] = { kind: "person" },
   ) {
-    const now = this.#clock.now();
     this.#store.checkRoom(createdBy);
-    checkTime(params.trigger.time, now);
+    checkTime(params.trigger.time, this.#clock.now());
     this.#target(params.target, createdBy);
     if (params.target.kind === "new") {
       await this.#options.check(params.target);
@@ -140,6 +144,8 @@ export class Schedules {
         throw new MethodError(errorCode.sessionArchived, "The creating session is archived");
       modeCap = this.#options.sessions.creatorMode(createdBy.session);
     }
+    const now = this.#clock.now();
+    if (params.enabled) checkFuture(params.trigger.time, now);
     return this.#save({
       ...params,
       id: newId(),
@@ -153,30 +159,27 @@ export class Schedules {
   }
 
   async update({ id, ...changes }: ParsedParams<"schedules.update">) {
-    const now = this.#clock.now();
     let old = this.#store.get(id);
-    if (changes.trigger) checkTime(changes.trigger.time, now);
-    if (
-      changes.enabled &&
-      !changes.trigger &&
-      old.trigger.time.kind === "once" &&
-      old.trigger.time.at <= now
-    )
-      throw new MethodError(errorCode.invalidParams, "its time has passed");
+    if (changes.trigger) checkTime(changes.trigger.time, this.#clock.now());
+    else if (changes.enabled) checkFuture(old.trigger.time, this.#clock.now());
     if (changes.target || (changes.enabled && !old.enabled)) {
-      const target = changes.target ?? old.target;
+      let target = changes.target ?? old.target;
       this.#target(target, old.createdBy);
-      if (target.kind === "new") {
+      while (target.kind === "new") {
         await this.#options.check(target);
         old = this.#store.get(id);
+        const current = changes.target ?? old.target;
+        this.#target(current, old.createdBy);
+        if (isDeepStrictEqual(target, current)) break;
+        target = current;
       }
-      this.#target(changes.target ?? old.target, old.createdBy);
     }
-    const schedule = { ...old, ...changes, updatedAt: this.#clock.now() };
+    const now = this.#clock.now();
+    const schedule = { ...old, ...changes, updatedAt: now };
+    const { time } = schedule.trigger;
+    if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);
     if (!schedule.enabled) schedule.nextDueAt = null;
     else if (!old.enabled || !isDeepStrictEqual(old.trigger, schedule.trigger)) {
-      const { time } = schedule.trigger;
-
       schedule.disabledReason = null;
       schedule.nextDueAt = nextTime(time, now);
     }
@@ -226,6 +229,7 @@ export class Schedules {
   }
 
   wake() {
+    if (this.#stop.signal.aborted) return;
     for (const row of this.#store.due(this.#clock.now())) {
       const schedule = this.#store.find(String(row.id));
       const now = this.#clock.now();

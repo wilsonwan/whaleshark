@@ -30,7 +30,11 @@ const task = {
 };
 const self = (session: string) => ({ ...task, target: { kind: "self", session } as const });
 
-function setup(db = memoryDatabase(), clock = new TestClock(), maxQueued?: number) {
+function setup(
+  db = memoryDatabase(),
+  clock = new TestClock(),
+  limits: { maxQueued?: number; maxSessions?: number } = {},
+) {
   if (!db.prepare("SELECT 1 FROM projects").get())
     db.exec(
       "INSERT INTO projects(id,name,path,trust) VALUES('p','API','/srv/api','trusted'),('other','Web','/srv/web','trusted')",
@@ -45,7 +49,7 @@ function setup(db = memoryDatabase(), clock = new TestClock(), maxQueued?: numbe
     db,
     directory,
     sessionClock: clock,
-    maxQueued,
+    ...limits,
     environment: async () => ({}),
     adapters: [agent.adapter, high.adapter],
     log: (line) => logs.push(line),
@@ -169,8 +173,8 @@ test("a crash after the claim interrupts the run and a restored old due time can
   expect(next.read(id).nextDueAt).toBe(clock.now() + 15 * minute);
 });
 
-test("an insert error rolls the due time back", async () => {
-  const { clock, db, create, schedules, read } = setup();
+test("an insert error rolls the claim and due time back together", async () => {
+  const { clock, db, create, schedules, read, latest } = setup();
   const id = await create();
   clock.jump(15 * minute);
   db.exec(
@@ -178,6 +182,12 @@ test("an insert error rolls the due time back", async () => {
   );
   expect(() => schedules.wake()).toThrow("full");
   expect(read(id).nextDueAt).toBe(clock.now());
+  db.exec("DROP TRIGGER refuse");
+  schedules.wake();
+  await tick();
+  expect(latest(id)).toMatchObject({ dueAt: clock.now(), outcome: "started" });
+  schedules.delete(id);
+  expect(db.prepare("SELECT count(*) n FROM schedule_claims").get()?.n).toBe(0);
 });
 
 test("four occupied places leave two starting, edits apply to the next run and resets still fire", async () => {
@@ -366,6 +376,8 @@ test("the directory retains only summaries and resets older cursors across a del
     reset: false,
     entities: [],
   });
+  expect(logs.join("\n")).not.toContain(task.prompt);
+  expect(logs.join("\n")).not.toContain(task.name);
   const lines = logs.filter((line) => line.startsWith("Schedule "));
   expect(lines).toEqual([`Schedule ${id} started due at ${dueAt}`]);
 });
@@ -506,6 +518,7 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
     reason: "the session is archived",
   });
   expect(read(personal).enabled).toBe(true);
+  await expect(create(self(session), session)).rejects.toMatchObject({ code: "session_archived" });
   await sessions.archive({ session, archived: false });
   expect(read(id).enabled).toBe(false);
   await schedules.update({ id, enabled: true });
@@ -606,7 +619,7 @@ test.each([maxSessionQueue, 2])("a full queue refuses the run at %i entries", as
   const { sessions, start, create, run } = setup(
     undefined,
     undefined,
-    count === 2 ? count : undefined,
+    count === 2 ? { maxQueued: count } : {},
   );
   const session = start();
   const id = await create(self(session));
@@ -717,6 +730,7 @@ test("a missing creator, model or agent fails at launch without replacing it or 
   const id = await create(task, creator);
   db.prepare("DELETE FROM sessions WHERE id=?").run(creator);
   expect(await run(id)).toMatchObject({ outcome: "failed", reason: "not_found" });
+  const noModel = await create();
   const model = await create({ ...task, target: { ...fresh, model: "large" } });
   agent.listing.models = [];
   clock.jump(11 * minute);
@@ -724,6 +738,13 @@ test("a missing creator, model or agent fails at launch without replacing it or 
   agent.adapter.check = async () => ({ state: "missing", message: task.prompt, version: null });
   clock.jump(minute);
   expect(await run(model)).toMatchObject({ outcome: "failed", reason: "agent_unavailable" });
+  agent.adapter.check = async () => ({ state: "signed-out", message: "Sign in", version: null });
+  clock.jump(minute);
+  expect(await run(noModel)).toMatchObject({
+    outcome: "failed",
+    reason: "agent_unavailable",
+    session: null,
+  });
   expect(read(model).enabled).toBe(true);
   expect(sessions.size).toBe(1);
 });
@@ -771,4 +792,328 @@ test("a lower explicit mode is kept and a delayed first send rechecks the sender
   await tick();
   expect(latest(id)).toMatchObject({ session, outcome: "failed", reason: "not_allowed" });
   expect(items(session)).toHaveLength(0);
+});
+
+test.each(["self", "new"] as const)(
+  "a pruned timed claim cannot repeat for a %s target",
+  async (kind) => {
+    const { start, sessions, create, clock, schedules, rows, latest, agent, db } = setup();
+    const session = start();
+    const target = kind === "self" ? self(session).target : fresh;
+    const id = await create({ ...task, target });
+    clock.advance(15 * minute);
+    await tick();
+    const first = latest(id);
+    expect(first.outcome).toBe(kind === "self" ? "sent" : "started");
+    agent.report({ type: "turn-ended", outcome: "done" });
+    await schedules.update({ id, enabled: false, target: self(session).target });
+    await sessions.archive({ session, archived: true });
+    for (let i = 0; i < 200; i++) {
+      schedules.runNow(id);
+      await tick();
+    }
+    expect(rows(id)).toHaveLength(200);
+    expect(rows(id).every((run) => run.manual && run.outcome === "skipped")).toBe(true);
+    await sessions.archive({ session, archived: false });
+    await sessions.close();
+    clock.jump(-15 * minute);
+    const next = setup(db, clock);
+    await next.schedules.update({ id, enabled: true, target });
+    clock.advance(15 * minute);
+    await tick();
+    expect(next.read(id).nextDueAt).toBe(first.dueAt + 15 * minute);
+    expect(next.rows(id).every((run) => run.manual)).toBe(true);
+    expect(next.sessions.size).toBe(kind === "self" ? 1 : 2);
+    expect(next.items(first.session!).filter((item) => "automaticId" in item)).toHaveLength(1);
+    clock.advance(15 * minute);
+    await tick();
+    expect(next.latest(id)).toMatchObject({
+      manual: false,
+      dueAt: first.dueAt + 15 * minute,
+      outcome: first.outcome,
+    });
+  },
+);
+
+test.each(["unchanged", "expired", "edited"])(
+  "enabling after an agent check uses the current clock and %s trigger",
+  async (change) => {
+    const { agent, clock, create, schedules, read, rows } = setup();
+    const id = await create({ ...task, enabled: false });
+    clock.jump(minute);
+    const blocked = pause();
+    agent.adapter.check = async () => {
+      await blocked.promise;
+      return { state: "ready", version: null };
+    };
+    const pending = schedules.update({ id, enabled: true });
+    await tick();
+    if (change !== "unchanged") {
+      await schedules.update({
+        id,
+        trigger: change === "expired" ? once(clock.now() + minute) : every(30),
+        name: "Edited",
+      });
+    }
+    clock.jump(change === "unchanged" ? 2000 : 3 * hour);
+    blocked.resolve();
+    if (change === "expired") {
+      await expect(pending).rejects.toMatchObject({
+        code: "invalid_params",
+        message: "its time has passed",
+      });
+      expect(read(id)).toMatchObject({ enabled: false, nextDueAt: null });
+    } else {
+      await pending;
+      expect(read(id)).toMatchObject({
+        name: change === "edited" ? "Edited" : task.name,
+        enabled: true,
+        updatedAt: clock.now(),
+        nextDueAt: clock.now() + (change === "edited" ? 30 : 15) * minute,
+      });
+    }
+    clock.advance(0);
+    expect(rows(id)).toEqual([]);
+  },
+);
+
+test("200 unfinished runs defer the 201st until a finished row can be pruned", async () => {
+  const { sessions, start, schedules, clock, create, read, rows, logs } = setup();
+  const session = start();
+  const id = await create(self(session));
+  const held = pause();
+  const second = pause();
+  let count = 0;
+  vi.spyOn(sessions, "inWorktree").mockImplementation(async () => {
+    count++;
+    await (count === 2 ? second : held).promise;
+    throw new MethodError("worktree_missing", "Missing");
+  });
+  for (let i = 0; i < 200; i++) {
+    clock.jump(15 * minute);
+    schedules.wake();
+  }
+  const full = rows(id);
+  expect(full).toHaveLength(200);
+  expect(full.every((run) => run.outcome === "starting")).toBe(true);
+  expect(count).toBe(4);
+  const due = clock.now() + 15 * minute;
+  clock.jump(15 * minute);
+  schedules.wake();
+  expect(schedules.runs({ id, limit: 200 })).toEqual({ runs: full, more: false });
+  expect(read(id).nextDueAt).toBe(due);
+  expect(schedules.earliest()).toBeUndefined();
+  clock.advance(hour);
+  second.resolve();
+  await tick();
+  clock.advance(0);
+  const after = rows(id);
+  expect(after).toHaveLength(200);
+  expect(after[0]).toMatchObject({ dueAt: due, outcome: "starting" });
+  expect(after.slice(1)).toEqual(full.filter((run) => run !== full.at(-2)));
+  expect(read(id).nextDueAt).toBe(clock.now() + 15 * minute);
+  held.resolve();
+  await tick();
+  expect(count).toBe(201);
+  expect(new Set(logs.filter((line) => line.startsWith("Schedule " + id))).size).toBe(201);
+  expect(rows(id).every((run) => run.outcome === "failed")).toBe(true);
+});
+
+test("creation rechecks the last available place and the agent's project after waiting", async () => {
+  const { create, start, db } = setup();
+  const creator = start();
+  const pending = create(task, creator);
+  db.prepare("UPDATE sessions SET project_id='other' WHERE id=?").run(creator);
+  await expect(pending).rejects.toMatchObject({ code: "invalid_params" });
+  for (let n = 0; n < 99; n++) await create(self(creator));
+  const last = create();
+  await create(self(creator));
+  await expect(last).rejects.toMatchObject({ code: "limit_reached" });
+  expect(db.prepare("SELECT count(*) n FROM schedules").get()?.n).toBe(100);
+});
+
+test("edits check the target, including a replacement made while enabling", async () => {
+  const { create, start, schedules, clock, agent, high, read } = setup();
+  const session = start();
+  const id = await create({ ...task, enabled: false }, session);
+  await expect(schedules.update({ id, target: self(start()).target })).rejects.toMatchObject({
+    code: "invalid_params",
+  });
+  await expect(
+    schedules.update({ id, target: { ...fresh, project: "other" } }),
+  ).rejects.toMatchObject({ code: "invalid_params" });
+  await expect(
+    schedules.update({ id, target: { ...fresh, model: "missing" } }),
+  ).rejects.toMatchObject({ code: "model_unavailable" });
+  expect(read(id).target).toEqual(fresh);
+  clock.jump(minute);
+  const blocked = pause();
+  agent.adapter.check = async () => {
+    await blocked.promise;
+    return { state: "ready", version: null };
+  };
+  const enable = schedules.update({ id, enabled: true });
+  await tick();
+  const target = { ...fresh, agent: "high" };
+  await schedules.update({ id, target });
+  high.adapter.check = async () => ({ state: "signed-out", message: "Sign in", version: null });
+  clock.jump(minute);
+  blocked.resolve();
+  await expect(enable).rejects.toMatchObject({ code: "agent_unavailable" });
+  expect(read(id)).toMatchObject({ enabled: false, target });
+});
+
+test("an agent's scheduled message wakes the session and preserves its unread mark", async () => {
+  const { create, start, clock, sessions, run, directory, items } = setup();
+  const session = start();
+  sessions.markUnread({ session });
+  sessions.snooze({ session, until: clock.now() + hour });
+  const id = await create(self(session), session);
+  expect((await run(id)).outcome).toBe("sent");
+  expect(directory.get("session", session)?.data).toMatchObject({
+    unread: true,
+    snoozedUntil: null,
+  });
+  expect(items(session)[0]).toMatchObject({ automaticId: id, from: { session } });
+});
+
+test("waiting deliveries use due order and recheck session capacity and archive state", async () => {
+  const { create, start, sessions, schedules, latest, clock, items } = setup(undefined, undefined, {
+    maxSessions: 7,
+  });
+  const earlier = start();
+  const later = start();
+  const archived = start();
+  const blockers = await Promise.all(Array.from({ length: 4 }, () => create()));
+  const more = await create();
+  const skip = await create(self(archived));
+  const first = await create(self(earlier));
+  const last = await create(self(later));
+  const held = pause();
+  const order: string[] = [];
+  vi.spyOn(sessions, "inWorktree").mockImplementation((session, work) => {
+    order.push(session);
+    return held.promise.then(work);
+  });
+  for (const id of blockers) schedules.runNow(id);
+  await tick();
+  expect(order).toHaveLength(4);
+  schedules.runNow(last);
+  clock.jump(-minute);
+  for (const id of [first, more, skip]) schedules.runNow(id);
+  await sessions.archive({ session: archived, archived: true });
+  start();
+  held.resolve();
+  await tick();
+  expect(order.slice(4)).toEqual([earlier, later]);
+  expect(latest(more)).toMatchObject({ outcome: "failed", reason: "too_many_sessions" });
+  expect(latest(skip).outcome).toBe("skipped");
+  expect(items(archived)).toEqual([]);
+  expect([latest(first).outcome, latest(last).outcome]).toEqual(["sent", "sent"]);
+});
+
+test.each([110, 130])(
+  "the shared timer picks the earlier of a 120s reset and a %ss schedule inside its last minute",
+  async (seconds) => {
+    const { start, clock, limit, items, create, schedules, rows } = setup();
+    const session = start();
+    await limit(session);
+    const id = await create({ ...task, trigger: once(clock.now() + seconds * 1000) });
+    clock.jump(100_000);
+    await schedules.update({ id, name: "Rearm" });
+    clock.advance((Math.min(seconds, 120) - 100) * 1000);
+    await tick();
+    expect(rows(id)).toHaveLength(seconds < 120 ? 1 : 0);
+    expect(
+      items(session).some((item) => "automatic" in item && item.automatic === "limit-reset"),
+    ).toBe(seconds > 120);
+    clock.advance(10_000);
+    await tick();
+    expect(rows(id)).toHaveLength(1);
+    expect(items(session).at(-1)).toMatchObject({ automatic: "limit-reset" });
+  },
+);
+
+test.each(["clock", "trigger"])(
+  "a wake rechecks the %s after selecting due rows",
+  async (change) => {
+    const { create, clock, schedules, rows, read, directory } = setup();
+    const ids = (await Promise.all([create(), create()])).sort();
+    const first = ids[0]!;
+    const second = ids[1]!;
+    clock.jump(15 * minute);
+    const due = clock.now();
+    const cursor = { epoch: directory.epoch, seq: directory.seq };
+    let edit: Promise<unknown> | undefined;
+    const subscription = directory.subscribe(cursor, () => {
+      subscription.unsubscribe();
+      if (change === "clock") clock.jump(-minute);
+      else edit = schedules.update({ id: second, trigger: every(30) });
+    });
+    schedules.wake();
+    await edit;
+    await tick();
+    expect(rows(first)).toHaveLength(1);
+    expect(rows(second)).toHaveLength(0);
+    expect(read(second).nextDueAt).toBe(change === "clock" ? due : due + 30 * minute);
+    clock.advance(minute);
+    await tick();
+    expect(rows(second)).toHaveLength(change === "clock" ? 1 : 0);
+  },
+);
+
+test("shutdown cancels the pending wake and a stale callback cannot claim a due time", async () => {
+  const { sessions, clock, schedules, create, rows } = setup();
+  const timer = vi.spyOn(clock, "setTimeout");
+  const id = await create();
+  const callback = timer.mock.calls.at(-1)![0];
+  const handle = timer.mock.results.at(-1)!.value;
+  const clear = vi.spyOn(clock, "clearTimeout");
+  const wake = vi.spyOn(schedules, "wake");
+  await sessions.close();
+  expect(clear).toHaveBeenCalledWith(handle);
+  clock.jump(15 * minute);
+  callback();
+  expect(wake).not.toHaveBeenCalled();
+  schedules.wake();
+  expect(rows(id)).toHaveLength(0);
+});
+
+test("switching a scheduled session preserves its launcher and schedule without making it a child", async () => {
+  const { sessions, create, start, run, agent, directory } = setup();
+  const creator = start("full-access");
+  const id = await create({ ...task, target: { ...fresh, mode: "full-access" } }, creator);
+  const session = (await run(id)).session!;
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await sessions.switchAgent(
+    { session, agent: "high" },
+    { get: async () => ({ state: "ready", version: null }) },
+  );
+  expect(directory.get("session", session)?.data).toMatchObject({
+    agent: "high",
+    startedBy: creator,
+    parent: null,
+    schedule: id,
+  });
+});
+
+test("creation uses the clock after target validation and rejects a time that expired during the check", async () => {
+  const { clock, create, agent, read } = setup();
+  const blocked = pause();
+  agent.adapter.check = async () => {
+    await blocked.promise;
+    return { state: "ready", version: null };
+  };
+  const recurring = create();
+  const onceOnly = create({ ...task, trigger: once(clock.now() + minute) });
+  clock.jump(minute);
+  blocked.resolve();
+  await expect(onceOnly).rejects.toMatchObject({
+    code: "invalid_params",
+    message: "its time has passed",
+  });
+  expect(read(await recurring)).toMatchObject({
+    createdAt: clock.now(),
+    nextDueAt: clock.now() + 15 * minute,
+  });
 });

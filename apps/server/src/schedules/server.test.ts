@@ -123,6 +123,18 @@ test("socket methods create, edit, run, page and forget a schedule without accep
   expect(last.more).toBe(false);
   expect(last.runs).toHaveLength(1);
   expect(last.runs[0]!.id).not.toBe(first.runs[0]!.id);
+  const other = (await client.client.call("schedules.create", input)).schedule;
+  expect(
+    await refusal(
+      client.client.call("schedules.runs", { id: other.id, before: first.runs[0]!.id }),
+    ),
+  ).toMatchObject({ code: "not_found" });
+  for (let i = 2; i < 200; i++) await client.client.call("schedules.runNow", { id });
+  const page = await client.client.call("schedules.runs", { id, limit: 200 });
+  expect(page.more).toBe(false);
+  expect(page.runs).toHaveLength(200);
+  expect(page.runs.slice(-2)).toEqual([...first.runs, ...last.runs]);
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(1024 * 1024);
   await client.client.call("sessions.archive", { session, archived: false });
   const forged = { session, text: "default", automatic: "schedule", automaticId: id };
   await client.client.call("sessions.send", forged);
@@ -133,6 +145,9 @@ test("socket methods create, edit, run, page and forget a schedule without accep
     { kind: "user", automatic: "schedule", automaticId: id },
   ]);
   await client.client.call("schedules.delete", { id });
+  expect(
+    await refusal(client.client.call("schedules.update", { id, enabled: false })),
+  ).toMatchObject({ code: "not_found" });
   for (const method of [
     "schedules.get",
     "schedules.delete",
@@ -166,10 +181,26 @@ test("a new session keeps its schedule and waits for the person to answer trust"
     { timeout: 30000 },
   );
   await waitForState(client, session, "needs-you");
+  const followUp = await client.client.call("schedules.create", {
+    name: "Follow up",
+    enabled: false,
+    prompt: "Follow up after trust",
+    trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+    target: { kind: "self", session },
+  });
+  await client.client.call("schedules.runNow", { id: followUp.schedule.id });
+  expect(
+    (await client.client.call("schedules.runs", { id: followUp.schedule.id })).runs,
+  ).toMatchObject([{ outcome: "sent", session }]);
+  expect((await client.client.call("sessions.queue", { session })).entries).toMatchObject([
+    { kind: "follow-up", text: "Follow up after trust" },
+  ]);
   await client.client.call("schedules.delete", { id });
   const result = await client.client.call("sessions.get", { sessions: [session] });
   expect(result.sessions[0]?.data).toMatchObject({
+    state: "needs-you",
     startedBy: null,
+    parent: null,
     schedule: id,
     request: { kind: "trust" },
   });
@@ -178,5 +209,43 @@ test("a new session keeps its schedule and waits for the person to answer trust"
     automatic: "schedule",
     automaticId: id,
   });
+  await stop(server);
+});
+
+test("the socket accepts 100 schedules including disabled ones and refuses the 101st", async () => {
+  const server = await start("sessions", { WHALESHARK_TERMINAL_HOST: "detached" });
+  const client = await connect();
+  const session = await startSession(client);
+  const create = () =>
+    client.client.call("schedules.create", {
+      name: "Check",
+      enabled: false,
+      prompt: "Check",
+      trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+      target: { kind: "self", session },
+    });
+  for (let i = 0; i < 100; i++) await create();
+  expect(await refusal(create())).toMatchObject({
+    code: "limit_reached",
+    message: expect.stringContaining("100"),
+  });
+  await stop(server);
+});
+
+test("the socket refuses a signed-out agent even when no model is selected", async () => {
+  const server = await start("claude-code-signed-out", { WHALESHARK_TERMINAL_HOST: "detached" });
+  const client = await connect();
+  const project = await addProject(client);
+  expect(
+    await refusal(
+      client.client.call("schedules.create", {
+        name: "Check",
+        enabled: true,
+        prompt: "Check",
+        trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+        target: { kind: "new", project, agent: "claudecode" },
+      }),
+    ),
+  ).toMatchObject({ code: "agent_unavailable" });
   await stop(server);
 });
