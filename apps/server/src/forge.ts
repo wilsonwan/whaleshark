@@ -89,6 +89,17 @@ interface Options {
   clock: SessionClock;
 }
 
+export type ForgeLocation = Awaited<ReturnType<Forges["locate"]>>;
+
+export class UnsupportedRemote extends MethodError {
+  readonly remote: string;
+
+  constructor(remote: string, message: string) {
+    super(errorCode.notOnForge, message);
+    this.remote = remote;
+  }
+}
+
 export class Forges {
   #options: Options;
   #stop = new AbortController();
@@ -101,18 +112,29 @@ export class Forges {
     this.#stop.abort();
   }
 
+  get stopped() {
+    return this.#stop.signal.aborted;
+  }
+
+  provider(forge: string) {
+    const provider = this.#options.forges.find((entry) => entry.id === forge);
+    if (!provider) throw new MethodError(errorCode.notOnForge, this.#options.notOnForge);
+    return provider;
+  }
+
+  request(folders: readonly string[] = []): ForgeRequest {
+    return { startedAt: this.#options.clock.now(), signal: this.#stop.signal, folders };
+  }
+
   account({ forge, refresh }: ParsedParams<"forge.account">): Promise<Account> {
     const provider = this.#options.forges.find((entry) => entry.id === forge);
     if (!provider)
       throw new MethodError(errorCode.invalidParams, "The server does not know this forge.");
-    return provider.account(
-      { startedAt: this.#options.clock.now(), signal: this.#stop.signal },
-      refresh,
-    );
+    return provider.account(this.request(), refresh);
   }
 
-  async forTarget(target: GitTarget, request: ForgeRequest) {
-    const { targets, runGit, forges, notOnForge } = this.#options;
+  async locate(target: GitTarget, request: ForgeRequest) {
+    const { targets, runGit } = this.#options;
     const run: Run = (command) =>
       runGit({
         ...command,
@@ -124,22 +146,52 @@ export class Forges {
     const repository = await targets.repository(run, folder);
     if (!repository)
       throw new MethodError(errorCode.notARepository, "This folder is not in a Git repository.");
-    const hidden = { folders: hiddenFolders(folder, repository.root) };
-    const git = (args: string[]) =>
-      run({ cwd: repository.root, args, maxStdout: maxSmallOutputBytes, overflow: "fail" });
-    const head = await git(["symbolic-ref", "--quiet", "HEAD"]);
-    if (head.code !== 1) checkExit(head, hidden);
+    return { run, folder, repository, folders: hiddenFolders(folder, repository.root) };
+  }
+
+  async branch(location: ForgeLocation) {
+    const head = await location.run({
+      cwd: location.repository.root,
+      args: ["symbolic-ref", "--quiet", "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    if (head.code !== 1) checkExit(head, location);
     const ref = outputLines(head.stdout, 1)[0];
-    const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-    const names = await git(["remote"]);
-    checkExit(names, hidden);
+    return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+  }
+
+  async forTarget(
+    target: GitTarget | (ForgeLocation & { branch: string | null }),
+    request: ForgeRequest,
+  ) {
+    const location = "repository" in target ? target : await this.locate(target, request);
+    const { run, repository } = location;
+    const branch = "branch" in target ? target.branch : await this.branch(location);
+    const names = await run({
+      cwd: repository.root,
+      args: ["remote"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    checkExit(names, location);
     const remote = await chooseRemote(
       { run, repository },
       names.stdout.toString().split("\n").filter(Boolean),
       branch,
       "push",
     );
-    const output = await git(["remote", "get-url", "--push", "--end-of-options", remote]);
+    return { ...(await this.forRemote(location, remote)), remote };
+  }
+
+  async forRemote({ run, repository }: ForgeLocation, remote: string) {
+    const { forges, notOnForge } = this.#options;
+    const output = await run({
+      cwd: repository.root,
+      args: ["remote", "get-url", "--push", "--end-of-options", remote],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
     const end = output.stdout.indexOf(10);
     const url = end < 0 ? undefined : decodeLine(output.stdout.subarray(0, end));
     if (output.code !== 0 || !url)
@@ -148,6 +200,6 @@ export class Forges {
       const found = forge.repositoryOf(url);
       if (found) return { forge, repository: found };
     }
-    throw new MethodError(errorCode.notOnForge, notOnForge);
+    throw new UnsupportedRemote(remote, notOnForge);
   }
 }

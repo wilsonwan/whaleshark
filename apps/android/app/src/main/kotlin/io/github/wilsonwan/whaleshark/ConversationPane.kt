@@ -1,0 +1,83 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+private fun String.modeName() =
+    when (this) {
+        "ask" -> "Ask for everything"
+        "accept-edits" -> "Accept edits"
+        "auto" -> "Auto"
+        "full-access" -> "Full access"
+        else -> oneLine()
+    }
+
+@Composable
+internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit) {
+    val directory = machine.directory()
+    val connected = machine.state() is MachineState.Connected
+    ConversationDetails(
+        directory,
+        id,
+        directory.machineName(machine.entry.name, connected),
+        connected,
+        back,
+    )
+}
+
+@Composable
+internal fun ConversationDetails(
+    directory: DirectorySnapshot,
+    id: String,
+    machine: String,
+    connected: Boolean,
+    back: () -> Unit,
+) {
+    val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
+    Column(Modifier.fillMaxSize().testTag("conversation")) {
+        Header(row?.title ?: "Session", back)
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            if (row != null) {
+                Text(row.project, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.status.words, color = LocalWhalesharkColors.current[row.status.color])
+            }
+            if (!connected) Text("Not up to date")
+        }
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (row == null) {
+                if (directory.cursor != null) Text("This session is no longer on $machine.")
+            } else {
+                val session = row.session
+                row.folder?.let {
+                    Text("Folder", style = MaterialTheme.typography.labelMedium)
+                    Folder(it)
+                }
+                val date =
+                    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                        .withZone(ZoneId.systemDefault())
+                Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
+                Text("Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}")
+                session.mode?.let { Text("Permission mode: ${it.modeName()}") }
+            }
+        }
+    }
+}
