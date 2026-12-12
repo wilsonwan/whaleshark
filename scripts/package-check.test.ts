@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { writeManifest } from "./server-bundle.ts";
-import { checkSize, fromDesktop } from "./desktop-package.ts";
+import { repositoryVersion } from "./release-version.ts";
+import {
+  checkSize,
+  fromDesktop,
+  packageDesktop,
+  writeDesktopRelease,
+  desktopRelease,
+} from "./desktop-package.ts";
 import {
   checkArchive,
   checkRelease,
@@ -17,6 +24,7 @@ import {
 test("the desktop version follows the server version", () => {
   const version = (path: string) => (fromDesktop(path) as { version: string }).version;
   expect(version("./package.json")).toBe(version("../server/package.json"));
+  expect(version("./package.json")).toBe(repositoryVersion());
 });
 test("selects the newest AppImage and bounds its size", ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), "ws-"));
@@ -90,27 +98,34 @@ test("a damaged server in the extraction fails the package check", ({ onTestFini
   expect(() => checkExtractedServer(folder)).toThrow(/main.js.*SHA-256/);
 });
 
-test("the extracted list is optional locally and matches this build's x64 archive", ({
+test("development packages cannot carry a release list", async () => {
+  await expect(packageDesktop(["--build", "abc"], "list")).rejects.toThrow(/--build/);
+});
+
+test("Linux carries the exact supplied list and checks the rebuilt tarball", ({
   onTestFinished,
 }) => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const check = () => checkRelease(dir, "1.0.0+abc", dir, true);
-  checkRelease(dir, "1.0.0+abc", dir, false);
-  expect(check).toThrow();
+  const resources = mkdtempSync(join(dir, "resources-"));
+  const version = "1.0.0";
   for (const arch of ["x64", "arm64"])
-    writeFileSync(join(dir, `whaleshark-server-1.0.0+abc-linux-${arch}.tar.gz`), arch);
+    writeFileSync(join(dir, `whaleshark-server-1.0.0-linux-${arch}.tar.gz`), arch);
   const { path, release } = writeServerRelease([dir]);
+  const check = () => checkRelease(resources, version, dir, path);
+  checkRelease(resources, version + "+abc", dir);
+  expect(check).toThrow();
+  writeDesktopRelease(resources, desktopRelease(path, version));
   check();
-  expect(() => checkRelease(dir, "1.0.0", dir, true)).toThrow(/version/);
-  for (const change of [{ size: 4 }, { sha256: "a".repeat(64) }, { name: "bad" }]) {
-    writeFileSync(
-      path,
-      JSON.stringify({
-        ...release,
-        files: { ...release.files, "linux-x64": { ...release.files["linux-x64"], ...change } },
-      }),
-    );
-    expect(check).toThrow();
+  expect(() => checkRelease(resources, version + "+abc", dir)).toThrow(/Unexpected/);
+  expect(() => checkRelease(resources, "1.0.1", dir, path)).toThrow(/version/);
+  writeFileSync(path, JSON.stringify(release));
+  expect(check).toThrow(/changed/);
+  writeDesktopRelease(resources, desktopRelease(path, version));
+  for (const changed of ["x63", "longer"]) {
+    writeFileSync(join(dir, release.files["linux-x64"].name), changed);
+    expect(check).toThrow(/tarball/);
   }
+  writeDesktopRelease(resources);
+  checkRelease(resources, version + "+abc", dir);
 });

@@ -58,6 +58,7 @@ val android = rootProject.layout.projectDirectory
 fun setupExport(name: String, kind: String) =
     tasks.register<ExportSetup>(name) {
         dependsOn(":checkNodeVersion")
+        inputs.file(android.file("version.txt"))
         script = repository.file("scripts/android-setup-scripts.ts")
         sources.from(
             repository.asFileTree.matching {
@@ -65,6 +66,8 @@ fun setupExport(name: String, kind: String) =
                     "packages/protocol/src/**/*.ts",
                     "packages/server-release/src/**/*.ts",
                     "scripts/android-setup-*.ts",
+                    "scripts/android-bounded-read.ts",
+                    "scripts/release-version.ts",
                 )
                 exclude("**/*.test.ts")
             }
