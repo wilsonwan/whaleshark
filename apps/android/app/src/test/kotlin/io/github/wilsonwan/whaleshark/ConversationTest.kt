@@ -11,10 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -39,9 +39,13 @@ internal fun example(seq: Int) =
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
+@Config(
+    application = ScriptedApp::class,
+    qualifiers = "w400dp-h900dp",
+    shadows = [ConversationClock::class],
+)
 class ConversationTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = ConversationClock.rule()
 
     private fun show(content: @Composable () -> Unit) {
         val activity = compose.activity
@@ -70,9 +74,7 @@ class ConversationTest {
 
     private fun text(value: String) = compose.onNodeWithText(value)
 
-    private fun await(matcher: SemanticsMatcher) {
-        compose.waitUntil(10000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
-    }
+    private fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
 
     private fun copied() =
         compose.activity
@@ -85,6 +87,31 @@ class ConversationTest {
     private fun render(item: TimelineItem) {
         val row = conversationRows(listOf(item)).single()
         show { ConversationItem(row, "fake", remember { MarkdownCache() }) }
+    }
+
+    @Test
+    fun waitsForMarkdownBeyondTenSecondsOfVirtualTime() {
+        val source = MarkdownSource("reply", listOf("reply" to 1L), "**ready**", false)
+        val cache =
+            MarkdownCache(
+                parse = {
+                    delay(11_000)
+                    parseMarkdown(it)
+                }
+            )
+        val start = compose.mainClock.currentTime
+        show { Markdown(source, cache) {} }
+        text("ready").assertDoesNotExist()
+        await(hasText("ready"))
+        assertTrue(compose.mainClock.currentTime - start >= 11_000)
+        text("ready").assertIsDisplayed()
+    }
+
+    @Test
+    fun missingNodeNamesTheCondition() {
+        show {}
+        val failure = assertThrows(AssertionError::class.java) { await(hasTestTag("absent")) }
+        assertTrue(failure.message.orEmpty().contains("absent"))
     }
 
     @Test
@@ -426,9 +453,7 @@ class ConversationTest {
                 for (row in rows) ConversationItem(row, "fake", cache)
             }
         }
-        compose.waitUntil(10000) {
-            compose.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().size == 4
-        }
+        compose.awaitNodes(hasText(value, substring = true), count = 4)
         compose.onNodeWithText("hidden character", substring = true).assertDoesNotExist()
     }
 

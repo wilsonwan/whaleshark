@@ -1,5 +1,6 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,60 @@ if (args[0] === "--version") {
     writeFileSync(join(homedir(), "version-pid"), String(process.pid));
     setInterval(() => {}, 60_000);
   } else process.stdout.write(`opencode v${version}\n`, () => process.exit(0));
+} else if (args[0] === "api") {
+  const folder = process.cwd();
+  const home = homedir();
+  const empty = readdirSync(folder).length === 0;
+  if (
+    JSON.stringify(args) !== JSON.stringify(["api", "--standalone", "experimental.usage.limits"]) ||
+    !empty ||
+    (statSync(folder).mode & 0o777) !== 0o700 ||
+    process.env.OPENCODE_CONFIG_DIR !== folder ||
+    process.env.OPENCODE_CONFIG !== undefined ||
+    process.env.OPENCODE_PTY_HANDOFF !== undefined ||
+    process.env.OPENCODE_CONFIG_PROJECT_DISABLE !== "1" ||
+    process.env.OPENCODE_DISABLE_CLAUDE_CODE !== "1" ||
+    process.env.OPENCODE_CONFIG_CONTENT !==
+      JSON.stringify({
+        plugins: [],
+        policies: [
+          { action: "mcp.use", resource: "*", effect: "deny" },
+          { action: "plugin.use", resource: "*", effect: "deny" },
+        ],
+      })
+  )
+    process.exit(1);
+  const hold = scenario === "hold" || existsSync(join(home, "limits-hold"));
+  let descendant: number | undefined;
+  if (hold || scenario === "orphan") {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 60000)"], {
+      stdio: "ignore",
+    });
+    descendant = child.pid;
+    child.unref();
+  }
+  writeFileSync(
+    join(home, "limit-reads"),
+    JSON.stringify({ folder, pid: process.pid, descendant }) + "\n",
+    {
+      flag: "a",
+    },
+  );
+  if (hold) {
+    setInterval(() => {}, 60000);
+  } else {
+    const reply = readFileSync(join(home, "limits-reply"), "utf8");
+    if (scenario === "stderr" || scenario === "exact")
+      process.stderr.write("x".repeat(65536 + Number(scenario === "stderr")));
+    if (scenario === "stdout" || scenario === "exact")
+      process.stdout.write(reply.padEnd(262144 + Number(scenario === "stdout")));
+    else if (scenario === "bad") process.stdout.write("private");
+    else process.stdout.write(reply);
+    if (scenario === "fail") {
+      process.stderr.write("private");
+      process.exitCode = 1;
+    }
+  }
 } else if (
   args[0] === "serve" &&
   args[1] === "--hostname" &&
