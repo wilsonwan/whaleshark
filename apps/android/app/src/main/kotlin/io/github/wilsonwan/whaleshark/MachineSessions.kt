@@ -5,7 +5,10 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +30,7 @@ internal class MachineSessions(
     worker: CoroutineDispatcher = Dispatchers.Default,
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
+    clock: TimeSource = TimeSource.Monotonic,
 ) {
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
     val actions = SessionActions(link, name, scope, worker)
@@ -35,7 +39,8 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
-    val agents = AgentList(this)
+    val agents = AgentList(this, clock)
+    val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()
     var composer by mutableStateOf<ComposerState?>(null)
         private set
@@ -44,19 +49,22 @@ internal class MachineSessions(
     val timeline = opened.asStateFlow()
     private val retryStore = MutableStateFlow<TimelineStore?>(null)
 
+    fun composerFor(id: String, epoch: String): ComposerState {
+        val previous = composers[id]
+        if (previous?.epoch == epoch) return previous
+        previous?.request?.leave()
+        return ComposerState(this, id, epoch).also { composers[id] = it }
+    }
+
     fun reopen(store: TimelineStore) {
         if (store === opened.value) retryStore.value = store
     }
 
     init {
         scope.launch {
-            combine(selected, link.state, ::Pair).collect { (id, state) ->
-                if (id != null && state is Connected) agents.refresh(state)
-            }
-        }
-        scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
+                agents.observe(id, snapshot, state as? Connected)
                 val epoch = snapshot.cursor?.epoch
                 fun session(key: String) =
                     snapshot.entities[EntityKey("session", key)]?.data as? EntityData.Session
@@ -71,10 +79,10 @@ internal class MachineSessions(
                     removed
                 }
                 val row = id?.let(::session)
+                if (row != null) newSession.lastProject = row.project
+                newSession.updateDirectory(snapshot)
                 val controls =
-                    if (id != null && row != null && epoch != null)
-                        composers.getOrPut(id) { ComposerState(this@MachineSessions, id, epoch) }
-                    else null
+                    if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
                 if (composer !== controls) composer?.request?.leave()
                 composer = controls
                 if (
@@ -121,4 +129,58 @@ internal class MachineSessions(
     }
 
     fun cancel() = scope.cancel()
+}
+
+internal class AgentList(private val machine: MachineSessions, private val clock: TimeSource) {
+    private var source by mutableStateOf<Connected?>(null)
+    private var result by mutableStateOf<SessionResult<List<Agent>>?>(null)
+
+    var cached by mutableStateOf(emptyList<Agent>())
+        private set
+
+    fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
+
+    fun current(connection: Connected?) = result.takeIf { connection === source }
+
+    private var previousSession: String? = null
+    private var previousDirectory = machine.link.directory.snapshot.value
+    private var nextExtra = clock.markNow()
+
+    fun observe(id: String?, snapshot: DirectorySnapshot, connection: Connected?) {
+        val opened = id != null && id != previousSession
+        val previous = previousDirectory
+        previousSession = id
+        previousDirectory = snapshot
+        if (connection == null) return
+        if (connection !== source || opened) {
+            refresh(connection)
+        } else if (
+            snapshot !== previous &&
+                nextExtra.hasPassedNow() &&
+                snapshot.entities.any { (key, entity) ->
+                    val row = entity.data as? EntityData.Session
+                    row != null && key !in previous.entities && cached.none { it.id == row.agent }
+                }
+        ) {
+            nextExtra = clock.markNow() + 10.seconds
+            refresh(connection)
+        }
+    }
+
+    fun refresh(connection: Connected) {
+        if (connection !== machine.connection || (source === connection && result == null)) return
+        source = connection
+        result = null
+        machine.scope.launch {
+            if (machine.connection !== connection) return@launch
+            val read = machine.actions.agents(connection)
+            if (machine.connection === connection) {
+                if (read is SessionResult.Success) {
+                    cached = read.value
+                    machine.newSession.updateAgents(read.value)
+                }
+                result = read
+            }
+        }
+    }
 }

@@ -132,6 +132,13 @@ internal fun ShellScreen(shell: Shell) {
                         onRetire { sessions.selected.compareAndSet(opened, null) }
                     }
                 }
+                val destination = sessions?.newSession?.destination
+                LaunchedEffect(sessions, destination, over) {
+                    if (over == "new" && destination != null && machine?.sessions === sessions) {
+                        session = destination
+                        over = null
+                    }
+                }
                 val listState = key(selected) { rememberLazyListState() }
                 val stack =
                     listOfNotNull(
@@ -193,19 +200,32 @@ internal fun ShellScreen(shell: Shell) {
                                                 if (route.startsWith("session/"))
                                                     route.removePrefix("session/")
                                                 else null
+                                            val creating = route == "new"
+                                            val create = {
+                                                current.sessions
+                                                    ?.newSession
+                                                    ?.open(current.project.value)
+                                                over = "new"
+                                            }
                                             val sessionsList: @Composable () -> Unit = {
                                                 MachinePane(
                                                     current,
-                                                    if (id == null) back else null,
+                                                    if (id == null && !creating) back else null,
                                                     { connect(current.entry) },
                                                     { over = "settings" },
                                                     listState,
                                                     id,
+                                                    if (creating) null else create,
                                                 ) {
+                                                    over = null
                                                     session = it
                                                 }
                                             }
-                                            if (id == null) Panes(wide, list, sessionsList)
+                                            if (creating && current.sessions != null)
+                                                Panes(wide, sessionsList) {
+                                                    NewSessionPane(current, current.sessions, back)
+                                                }
+                                            else if (id == null) Panes(wide, list, sessionsList)
                                             else
                                                 Panes(wide, sessionsList) {
                                                     ConversationPane(current, id, back)
