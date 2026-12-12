@@ -16,10 +16,17 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 
 private const val LINK = "https://login.tailscale.com/a/1b2c3d"
 
-class AttachSignInTest {
+@RunWith(Parameterized::class)
+class AttachSignInTest(private val path: OpeningPath) {
+    companion object {
+        @JvmStatic @Parameterized.Parameters(name = "{0}") fun paths() = OpeningPath.entries
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     private lateinit var phone: AttachFixture
@@ -46,20 +53,13 @@ class AttachSignInTest {
         auth: ServerAuth,
         person: Boolean = false,
         limits: AttachLimits = AttachLimits(),
-    ): AttachResult {
+    ): AttachResult.Failure? {
         val server = server(auth)
-        val result = phone.attach(server.address, person, limits)
-        if (result is AttachResult.Attached) {
-            result.carrier.close()
-            result.carrier.awaitEnd()
-        }
+        val result = path.open(phone, server.address, person, limits)
         server.awaitNoSessions()
         assertEquals(setOf("me"), server.users)
         return result
     }
-
-    private fun assertAttached(result: AttachResult) =
-        assertTrue("$result", result is AttachResult.Attached)
 
     private fun keyboard(vararg prompts: String, answers: List<String> = prompts.map { "yes" }) =
         Keyboard(prompts = prompts.map { it to false }, answers = answers)
@@ -69,8 +69,8 @@ class AttachSignInTest {
         runBlocking<Unit> {
             val key = phone.keys.getOrMake()
             for (person in listOf(false, true)) {
-                assertAttached(attach(ServerAuth(none = true), person))
-                assertAttached(attach(ServerAuth(publicKeys = listOf(key.blob)), person))
+                assertNull(attach(ServerAuth(none = true), person))
+                assertNull(attach(ServerAuth(publicKeys = listOf(key.blob)), person))
             }
             phone.prompts.askedNothing()
         }
@@ -109,7 +109,7 @@ class AttachSignInTest {
                         )
                 )
             phone.prompts.onQuestion = { if (it.echo) "code-2277" else "pin-9911" }
-            assertAttached(attach(auth, person = true))
+            assertNull(attach(auth, person = true))
             val start = "Two steps\nLook at your token\n"
             assertEquals(
                 listOf(
@@ -118,7 +118,11 @@ class AttachSignInTest {
                 ),
                 phone.prompts.questions,
             )
-            assertTrue(phone.log.text().contains("attached"))
+            assertTrue(
+                phone.log
+                    .text()
+                    .contains(if (path == OpeningPath.Attach) "attached" else "signed in")
+            )
             for (secret in listOf("pin-9911", "code-2277", "Two steps", "token", "Pin:")) {
                 assertFalse(phone.log.text(), phone.log.text().contains(secret))
             }
@@ -128,7 +132,7 @@ class AttachSignInTest {
     fun aPasswordIsAskedForWithoutEcho() =
         runBlocking<Unit> {
             phone.prompts.onQuestion = { "hunter-22" }
-            assertAttached(attach(ServerAuth(password = "hunter-22"), person = true))
+            assertNull(attach(ServerAuth(password = "hunter-22"), person = true))
             assertEquals(
                 listOf(SignInQuestion("Workbench", "Password for me@127.0.0.1", false, null)),
                 phone.prompts.questions,
@@ -169,7 +173,7 @@ class AttachSignInTest {
                     password = "hunter-22",
                 )
             phone.prompts.onQuestion = { "hunter-22" }
-            assertAttached(attach(both, person = true))
+            assertNull(attach(both, person = true))
             assertEquals(
                 listOf("Pin:", "Password for me@127.0.0.1"),
                 phone.prompts.questions.map { it.text },
@@ -194,7 +198,7 @@ class AttachSignInTest {
         runBlocking<Unit> {
             phone.prompts.onQuestion = { "yes" }
             val eight = keyboard(*Array(8) { "Question $it" })
-            assertAttached(attach(ServerAuth(keyboard = eight), person = true))
+            assertNull(attach(ServerAuth(keyboard = eight), person = true))
             assertEquals(8, phone.prompts.questions.size)
 
             phone.prompts.questions.clear()
@@ -216,7 +220,7 @@ class AttachSignInTest {
             phone.prompts.onQuestion = { "yes" }
             val other = "https://login.example.com/a/1b2c3d"
             val auth = ServerAuth(keyboard = keyboard("Visit $LINK now", "Visit $other now"))
-            assertAttached(attach(auth, person = true))
+            assertNull(attach(auth, person = true))
             assertEquals(listOf(LINK, null), phone.prompts.questions.map { it.link })
             assertEquals("Visit $other now", phone.prompts.questions[1].text)
         }
@@ -234,7 +238,7 @@ class AttachSignInTest {
         runBlocking<Unit> {
             phone.prompts.onNotice = {}
             val banners = listOf("Sign in at $LINK\n") + List(9) { "Banner $it" }
-            assertAttached(attach(ServerAuth(none = true, banners = banners), person = true))
+            assertNull(attach(ServerAuth(none = true, banners = banners), person = true))
             assertEquals(8, phone.prompts.notices.size)
             assertEquals(
                 SignInNotice("Workbench", "Sign in at $LINK\n", LINK),
@@ -248,7 +252,7 @@ class AttachSignInTest {
     @Test
     fun aBackgroundAttemptDropsABannerAndStopsAtOneWithASignInLink() =
         runBlocking<Unit> {
-            assertAttached(attach(ServerAuth(none = true, banners = listOf("Welcome"))))
+            assertNull(attach(ServerAuth(none = true, banners = listOf("Welcome"))))
             assertEquals(
                 AttachResult.NeedsPerson(SignInNeeded),
                 attach(ServerAuth(none = true, banners = listOf("Sign in at $LINK"))),

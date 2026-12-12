@@ -28,7 +28,9 @@ internal class SignIn(
     suspend fun run(connection: SshConnection): AttachResult.Failure? = coroutineScope {
         val limit = if (person) limits.personSignIn else limits.backgroundSignIn
         var late = false
-        val signIn = async { connection.signIn(entry.user, this@SignIn) }
+        val signIn = async {
+            connection.abortOnCancellation { connection.signIn(entry.user, this@SignIn) }
+        }
         var timer: Job? = null
         restartLimit = {
             timer?.cancel()
