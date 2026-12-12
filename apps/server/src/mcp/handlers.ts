@@ -77,5 +77,5 @@ export function createMcpHandlers(
       return repoFiles(files, project, adapters);
     },
   };
-  return { handlers, refresh: () => list.refresh() };
+  return { list, handlers, refresh: () => list.refresh() };
 }

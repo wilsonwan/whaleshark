@@ -1,3 +1,4 @@
+import { ProjectWorktrees } from "./ProjectWorktrees";
 import { FolderPlus } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
@@ -144,6 +145,7 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
           </Button>
         )}
       </div>
+      <ProjectWorktrees project={project.id} nameId={nameId} />
       {trustFailure ? (
         <p role="alert" className="px-3.5 pb-2.5 text-small text-error wrap-anywhere">
           {trustFailure}
