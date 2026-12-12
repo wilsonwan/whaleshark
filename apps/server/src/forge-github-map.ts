@@ -9,14 +9,21 @@ import {
   type ForgeThread,
 } from "@whaleshark/protocol";
 import type { ForgeRepository, UnlinkedPull, UnlinkedPullFull } from "./forge.ts";
-import { address, loginSchema, pullRequest, record, text } from "./forge-github-fields.ts";
+import {
+  address,
+  loginSchema,
+  pullRequest,
+  record,
+  text,
+  unreadable,
+} from "./forge-github-fields.ts";
 import { redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 
 type Node = Record<string, unknown>;
 
 export function invalid(): never {
-  throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
+  throw unreadable();
 }
 
 export function missing(): never {

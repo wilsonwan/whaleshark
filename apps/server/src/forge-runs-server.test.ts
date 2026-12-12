@@ -21,6 +21,7 @@ import {
   runPath,
   runs,
   step,
+  withHeldCalls,
 } from "./forge-runs-test-support.ts";
 import { token } from "./forge-test-support.ts";
 import { none, prepare, pulls, sha } from "./pull-request-test-support.ts";
@@ -37,6 +38,23 @@ import {
 
 useSessionServers();
 vi.setConfig({ testTimeout: 60000 });
+
+test("invalid run cursors request a restart before any forge call", async () => {
+  const { gh, env } = prepare();
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  for (const cursor of ["x".repeat(513), "", "a\0b"]) {
+    const result = await refusal(
+      peer.client.call("forge.runs", { target, filter: { pullRequest: 42 }, cursor }),
+    );
+    expect(gh.calls()).toEqual([]);
+    expect(result).toEqual({
+      code: "invalid_params",
+      message: "This list changed. Load it again from the start.",
+    });
+  }
+});
 
 test("a project and a detached session share a run, its check and a filtered list over the socket", async () => {
   const { gh, env, run: git } = prepare();
@@ -123,8 +141,7 @@ test("clients share a run and refresh it until a rate limit blocks even cached r
   const read = (refresh = false) => peer.client.call("forge.run", { target, run: "97", refresh });
   const a = read();
   const b = second.client.call("forge.run", { target, run: "97" });
-  await gh.waitFor(2);
-  gh.release();
+  await withHeldCalls(gh, () => gh.waitFor(2));
   expect(await a).toEqual(await b);
   expect(gh.api()).toHaveLength(4);
   gh.answer({}, { user: account, ...detail, [jobs + 1]: page([]) });
@@ -155,9 +172,10 @@ test("changing accounts invalidates a run list in flight", async () => {
   const second = await connect();
   const target = { project: await addProject(peer) };
   const pending = peer.client.call("forge.runs", { target });
-  await gh.waitFor(2);
-  await second.client.call("forge.account", { forge: "github", refresh: true });
-  gh.release();
+  await withHeldCalls(gh, async () => {
+    await gh.waitFor(2);
+    await second.client.call("forge.account", { forge: "github", refresh: true });
+  });
   expect((await pending).items).toEqual([]);
   expect(gh.api().map((call) => call.args[1])).toEqual(["user", endpoint, "user", endpoint]);
 });

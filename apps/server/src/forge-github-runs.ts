@@ -53,7 +53,12 @@ export function listRuns(
   if (filter.event !== undefined) query.set("event", filter.event);
   if (filter.status !== undefined) query.set("status", statuses[filter.status]);
   if (filter.actor !== undefined) query.set("actor", filter.actor);
-  return runner.api(request, "listRuns", path + "/actions/runs?" + query, (json) => {
+  const encoded = query
+    .toString()
+    .replaceAll("+", "%20")
+    .replaceAll("*", "%2A")
+    .replaceAll("%7E", "~");
+  return runner.api(request, "listRuns", path + "/actions/runs?" + encoded, (json) => {
     const { total_count, workflow_runs } = record(json);
     const total = count(total_count);
     if (!Array.isArray(workflow_runs) || workflow_runs.length > limit) invalid();
@@ -117,7 +122,7 @@ export async function readRun(
         total < run.jobs.length + data.jobs.length
       )
         invalid();
-      run.jobsMore = total - run.jobs.length;
+      if (!size.startPage(total)) return false;
       for (const value of data.jobs) {
         const { job, steps } = jobHeader(value, summary);
         if (!size.addJob(job)) return false;

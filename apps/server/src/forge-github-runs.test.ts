@@ -76,6 +76,7 @@ test("summaries translate every state, clean text and count invalid source recor
         conclusion: 2,
         pull_requests: Array(10).fill({ number: 1 }),
       },
+      { ...run, name: "flow\n" + token, event: "push\t" + token, head_branch: "topic\r" + token },
       null,
       ...bad.map((value) => ({ ...run, ...value })),
     ]),
@@ -122,6 +123,11 @@ test("summaries translate every state, clean text and count invalid source recor
     result: null,
     pullRequestsMore: false,
   });
+  expect(result.items[15]).toMatchObject({
+    workflow: "flow***",
+    event: "push***",
+    branch: "topic***",
+  });
   expect(gh.api().map(({ args, input }) => [args, input])).toEqual([
     [["api", runs + "?per_page=50&page=1", "--hostname", "github.com", "--include"], ""],
   ]);
@@ -142,6 +148,52 @@ test("numeric ids cannot change when JSON decoding would round to a safe integer
   const result = await gh.forge.listRuns(repository, {}, null, 30, gh.request());
   expect(result.items.map((item) => item.id)).toEqual(["97"]);
   expect(result.unreadable).toBe(2);
+});
+
+test("run details reject numeric spellings that would change an id", async () => {
+  const gh = standIn(root);
+  const raw = (json: unknown, spelling: string) => ({
+    stdout: JSON.stringify(json).replace('"raw"', spelling),
+  });
+  for (const change of [
+    { [runPath]: raw({ ...run, id: "raw" }, "97.0000000000000001") },
+    { [jobs + 1]: raw(page([{ ...job, id: "raw" }]).json, "23e0") },
+    { [jobs + 1]: raw(page([{ ...job, run_id: "raw" }]).json, "97.0000000000000001") },
+  ]) {
+    gh.answer({}, { ...detail, ...change });
+    await expect(gh.forge.readRun(repository, "97", gh.request())).rejects.toMatchObject(failed);
+  }
+});
+
+test("malformed run, job and step fields give a neutral error", async () => {
+  const gh = standIn(root);
+  for (const change of [
+    { [runPath]: { json: { ...run, name: 1 } } },
+    { [jobs + 1]: page([null]) },
+    { [jobs + 1]: page([{ ...job, steps: [{ ...step, name: null }] }]) },
+  ]) {
+    gh.answer({}, { ...detail, ...change });
+    await expect(gh.forge.readRun(repository, "97", gh.request())).rejects.toMatchObject({
+      code: "forge_failed",
+      message: "GitHub gave an answer the server cannot read.",
+    });
+  }
+});
+
+test("run filter values leave only unreserved bytes unescaped", async () => {
+  const gh = standIn(root);
+  gh.answer(list([]));
+  await gh.forge.listRuns(
+    repository,
+    { branch: "a *{branch}&#-~", actor: "._~ !'()*+🌊" },
+    null,
+    30,
+    gh.request(),
+  );
+  expect(gh.api()[0]!.args[1]).toBe(
+    runs +
+      "?per_page=30&page=1&branch=a%20%2A%7Bbranch%7D%26%23-~&actor=._~%20%21%27%28%29%2A%2B%F0%9F%8C%8A",
+  );
 });
 
 test("REST pages keep their offset at the cap and encode every filter as a value", async () => {
@@ -356,7 +408,9 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
       html_url: "https://example.org",
       details_url: url.replace("acme", "Acme") + long + "?pr=42#step:1",
     },
+    { ...check, html_url: job.html_url.replace("/97/", "/" + long + "/") },
     { ...check, app: null },
+    { ...check, details_url: job.html_url.replace("/97/", "/98/") },
     { ...check, app: { slug: "other" } },
     { ...check, details_url: url + "24" },
     { ...check, details_url: job.html_url.replace("acme", "other") },
@@ -375,7 +429,12 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
         "https://elsewhere",
       ].map((host) => job.html_url.replace("https://github.com", host)),
       job.html_url.replace("widget", "other"),
-      job.html_url.replace("/97/", "/097/"),
+      ...["097", "0", "9x", "x7", long + "1"].map((id) =>
+        job.html_url.replace("/97/", "/" + id + "/"),
+      ),
+      job.html_url.replace("github.com", "githubXcom"),
+      job.html_url.replace("github.com", "github.c0m"),
+      "https://elsewhere.example/?next=" + job.html_url,
     ].map((html_url) => ({ ...check, html_url })),
   ];
   gh.answer(none, {
@@ -394,7 +453,8 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
     job: "23",
   });
   expect(checks.items[1]).toMatchObject({ url: "https://example.org", run: "97", job: long });
-  for (const value of checks.items.slice(2)) {
+  expect(checks.items[2]).toMatchObject({ run: long, job: "23" });
+  for (const value of checks.items.slice(3)) {
     expect(value).not.toHaveProperty("run");
     expect(value).not.toHaveProperty("job");
   }

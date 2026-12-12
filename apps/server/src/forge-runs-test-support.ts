@@ -1,3 +1,5 @@
+import { withTimeout } from "./test-support.ts";
+import type { standIn } from "./forge-test-support.ts";
 import { date } from "./forge-read-test-support.ts";
 import { sha } from "./pull-request-test-support.ts";
 
@@ -78,4 +80,13 @@ export function matrix(total: number, fields: (i: number) => object = () => ({})
       ),
     ]),
   );
+}
+
+export async function withHeldCalls(gh: ReturnType<typeof standIn>, work: () => Promise<void>) {
+  try {
+    await withTimeout(work(), 25000, "the held forge calls");
+  } finally {
+    gh.controller.abort();
+    gh.release();
+  }
 }

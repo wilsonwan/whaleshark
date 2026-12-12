@@ -1,7 +1,7 @@
 import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
-import { ForgeCache } from "./forge-cache.ts";
+import { ForgeCache, ForgeCursors } from "./forge-cache.ts";
 import { forgeReads } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -52,7 +52,7 @@ function fixture() {
   const forge: Forge = {
     runBranch: async () => "topic",
     listRuns,
-    readRun: async () => run,
+    readRun: async (_repo, id) => ({ ...run, id }),
     id: "github",
     cache,
     repositoryOf: (name) => ({ host: "test", owner: "bay", name }),
@@ -226,6 +226,56 @@ test("run reads use the forge and count unreadable rows towards the cap", async 
     git(env, folder, "remote", "set-url", "origin", "different");
     await expect(list({ target, cursor })).rejects.toMatchObject({ code: "invalid_params" });
   } finally {
+    db.close();
+  }
+});
+
+test("a run cursor names the method and the pull request even on the same branch", async () => {
+  const { db, read, listRuns } = fixture();
+  const issued = vi.spyOn(ForgeCursors.prototype, "issue");
+  try {
+    const list = read["forge.runs"];
+    const filter = { pullRequest: 42 };
+    const cursor = (await list({ target, filter })).next!;
+    const binding = JSON.parse(issued.mock.calls[0]![0]);
+    expect(binding).toContain("forge.runs");
+    expect((await list({ target, filter, cursor })).items[0]!.number).toBe(31);
+    for (const changed of [{ pullRequest: 43 }, { branch: "topic" }])
+      await expect(list({ target, filter: changed, cursor })).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+    expect(listRuns).toHaveBeenCalledTimes(2);
+  } finally {
+    issued.mockRestore();
+    db.close();
+  }
+});
+
+test("run caches distinguish ids and effective filters and refresh both the list and head", async () => {
+  const { db, forges, read, listRuns } = fixture();
+  const branch = vi.spyOn(forges.provider("github"), "runBranch");
+  try {
+    for (const run of ["11", "12", "11"])
+      expect((await read["forge.run"]({ target, run })).run.id).toBe(run);
+    const list = read["forge.runs"];
+    const params = { target, filter: { pullRequest: 42 } };
+    await list(params);
+    await list(params);
+    expect(listRuns).toHaveBeenCalledTimes(1);
+    expect(branch).toHaveBeenCalledTimes(1);
+    const fresh = await list({ ...params, refresh: true });
+    expect(listRuns).toHaveBeenCalledTimes(2);
+    expect(branch).toHaveBeenCalledTimes(2);
+    await list({ target, filter: { pullRequest: 42, event: "push" } });
+    expect(listRuns).toHaveBeenCalledTimes(3);
+    branch.mockResolvedValue("moved");
+    await expect(list({ ...params, cursor: fresh.next! })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+    expect((await list(params)).total).toBe(1001);
+    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
+  } finally {
+    branch.mockRestore();
     db.close();
   }
 });
