@@ -126,6 +126,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
   parts.machine.start();
   return {
     ...directoryHandlers(parts.directory),
+    "notifications.subscribe": noSessions,
     ...createDictationHandlers(parts, fakeDictation).handlers,
     "folders.list": noProjects,
     "projects.add": noProjects,
