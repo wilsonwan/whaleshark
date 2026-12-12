@@ -19,9 +19,11 @@ function offersOff(options: unknown): boolean {
 export function copilotPolicy(options: readonly unknown[]): boolean {
   const seen = new Set<string>();
   for (const option of options) {
-    if (!isObject(option) || typeof option.id !== "string" || seen.has(option.id)) return false;
-    seen.add(option.id);
-    if (option.id === "sandbox" || option.id === "allow_all") {
+    if (!isObject(option)) return false;
+    const id = readId(option.id);
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    if (id === "sandbox" || id === "allow_all") {
       if (option.type !== "select" || option.currentValue !== "off" || !offersOff(option.options))
         return false;
     } else if (option.category === "permissions") return false;
@@ -40,6 +42,7 @@ export const copilot: AcpHooks = {
     const report = isObject(meta) ? meta["github.com/copilot"] : undefined;
     return !isObject(report) || report.interactive !== false;
   },
+  modes: { "full-access": "app" },
   fullAccessBase: "interactive",
   modeAllowed: (mode, options) => mode === "full-access" && copilotPolicy(options),
 };

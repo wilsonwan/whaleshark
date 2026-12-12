@@ -8,7 +8,7 @@ import { systemHostName, type HostNameSetup } from "./machine.ts";
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
-import { acpTest, acpTestMinimumVersion } from "./test-acp-hooks.ts";
+import { acpTest, acpTestMinimumVersion, simulatedCopilot } from "./test-acp-hooks.ts";
 import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
@@ -102,7 +102,13 @@ export const copilotStandInVersion = formatVersion(minimumVersions.copilot);
 
 export const acpOldStandInVersion = "0.9.0";
 
-export type AcpStandInCapability = "resume" | "load" | "close" | "deaf-close" | "modes-only";
+export type AcpStandInCapability =
+  | "resume"
+  | "load"
+  | "close"
+  | "deaf-close"
+  | "modes-only"
+  | "judge";
 
 export function acpStandIn({
   version = acpStandInVersion,
@@ -268,6 +274,17 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.comment": noProjects,
     "forge.runs": noProjects,
     "forge.run": noProjects,
+    "forge.createIssue": noProjects,
+    "forge.editIssue": noProjects,
+    "forge.setIssueState": noProjects,
+    "forge.addComment": noProjects,
+    "forge.setLabels": noProjects,
+    "forge.setAssignees": noProjects,
+    "forge.setMilestone": noProjects,
+    "forge.addSubIssue": noProjects,
+    "forge.removeSubIssue": noProjects,
+    "forge.rerunRun": noProjects,
+    "forge.cancelRun": noProjects,
     "forge.choices": noProjects,
     "files.list": noProjects,
     "files.read": noProjects,
@@ -894,6 +911,12 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
+  "copilot-modes": withAdapters([
+    acpAdapter(simulatedCopilot, {
+      locate: () =>
+        acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),
+    }),
+  ]),
   "acp-load": onlyAcp({ capabilities: ["load", "close"] }),
   "acp-neither": onlyAcp({ capabilities: [] }),
   "acp-modes-only": onlyAcp({ capabilities: ["resume", "close", "modes-only"] }),
