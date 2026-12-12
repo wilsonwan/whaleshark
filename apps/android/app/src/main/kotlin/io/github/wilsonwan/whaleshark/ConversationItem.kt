@@ -240,6 +240,25 @@ private fun Output(output: ToolOutput, onParsed: () -> Unit) {
     }
 }
 
+@Composable
+internal fun RequestSubject(subject: ApprovalSubject) {
+    when (subject) {
+        is ApprovalSubject.Command -> Monospace(subject.command)
+        is Tool.Edit -> ConversationDiff(subject)
+        is ApprovalSubject.ToolCall -> {
+            Revealed(subject.name)
+            subject.input?.let { Monospace(it) }
+        }
+    }
+}
+
+internal fun RequestDetails.heading() =
+    when (this) {
+        is RequestDetails.Approval -> title
+        is RequestDetails.Trust -> "Trust $folder?"
+        is RequestDetails.Questions -> "The agent asked"
+    }
+
 internal fun ItemContent.Request.words(): String {
     val result =
         when (outcome) {
@@ -257,18 +276,13 @@ internal fun ItemContent.Request.words(): String {
                 }
         }
     return buildList {
-            when (val value = details) {
-                is RequestDetails.Approval -> add(value.title)
-                is RequestDetails.Trust -> add("Trust ${value.folder}?")
-                is RequestDetails.Questions -> {
-                    add("The agent asked")
-                    value.questions.forEachIndexed { i, question ->
-                        add(question.text)
-                        answers?.get(i)?.let { answer ->
-                            addAll(answer.chosen)
-                            answer.written?.let { add(it) }
-                        }
-                    }
+            add(details.heading())
+            val questions = details as? RequestDetails.Questions
+            questions?.questions?.forEachIndexed { i, question ->
+                add(question.text)
+                answers?.get(i)?.let { answer ->
+                    addAll(answer.chosen)
+                    answer.written?.let { add(it) }
                 }
             }
             result?.let { add(it) }
@@ -282,14 +296,7 @@ private fun RequestRecord(record: ItemContent.Request) {
     when (val details = record.details) {
         is RequestDetails.Approval ->
             Disclosure(words) {
-                when (val subject = details.subject) {
-                    is ApprovalSubject.Command -> Monospace(subject.command)
-                    is Tool.Edit -> ConversationDiff(subject)
-                    is ApprovalSubject.ToolCall -> {
-                        Revealed(subject.name)
-                        subject.input?.let { Monospace(it) }
-                    }
-                }
+                RequestSubject(details.subject)
             }
         is RequestDetails.Trust -> {
             val text = remember(words) { revealHidden(words) }
