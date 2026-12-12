@@ -55,6 +55,56 @@ function tool(name: string, args: RecordData, text: string, failed = false) {
   });
 }
 
+function questions(script: string) {
+  const select = { method: "select", title: "Colour", options: ["Blue", "Green"] };
+  switch (script) {
+    case "ask":
+      return [
+        select,
+        { method: "confirm", title: "Continue?", message: "Check the colour." },
+        { method: "input", title: "Name", placeholder: "Your name" },
+        { method: "editor", title: "Notes", prefill: "A first draft" },
+      ];
+    case "ask-timeout":
+      return [{ ...select, timeout: 2000 }];
+    case "ask-many":
+      return [{ ...select, options: Array.from({ length: 20 }, (_, i) => String(i)) }];
+    case "ask-flood":
+      return Array.from({ length: 17 }, (_, i) => ({ method: "input", title: "Name " + (i + 1) }));
+    default:
+      return [];
+  }
+}
+
+function ask(script: string, hold = false) {
+  const dialogs = questions(script);
+  const replies = new Map<string, string>();
+  const ids = dialogs.map((_, i) => "question-" + i);
+  dialogs.forEach((dialog, i) => send("extension_ui_request", { ...dialog, id: ids[i] }));
+  let expired = false;
+  const timer =
+    script === "ask-timeout"
+      ? setTimeout(() => {
+          expired = true;
+          message("unanswered");
+          if (!hold) settle();
+        }, 2000)
+      : undefined;
+  return {
+    stop: () => clearTimeout(timer),
+    reply(record: RecordData) {
+      if (expired) return;
+      const id = String(record.id);
+      if (!ids.includes(id) || replies.has(id)) throw new Error("Unexpected dialog response");
+      replies.set(id, record.cancelled ? "cancelled" : String(record.confirmed ?? record.value));
+      if (replies.size !== ids.length) return;
+      clearTimeout(timer);
+      message(ids.map((id, i) => dialogs[i]!.method + " " + replies.get(id)).join("\n"));
+      settle();
+    },
+  };
+}
+
 async function play(script: string, args: string[], history: number) {
   const path = "notes.txt";
   switch (script) {
@@ -357,6 +407,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
     thinkingLevel = saved.thinkingLevel;
   }
   let script = "";
+  let dialogs: ReturnType<typeof ask> | undefined;
   let cleared = false;
   let tick: NodeJS.Timeout | undefined;
   let pending = false;
@@ -366,7 +417,22 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
     pending = false;
     send("agent_start");
     send("message_start", { message: { role: "user", content: prompt.message } });
+    dialogs = undefined;
     switch (script) {
+      case "ask":
+      case "ask-many":
+      case "ask-flood":
+      case "ask-timeout":
+        dialogs = ask(script, prompt.message === "ask-timeout hold");
+        return;
+      case "mcp-dialog":
+        send("extension_ui_request", {
+          method: "select",
+          id: "choice",
+          title: "Pick " + access!.token,
+          options: ["Option " + access!.token],
+        });
+        return;
       case "mcp-echo": {
         const token = access!.token;
         const escaped = token.replace(/./gu, (c) => "\\u00" + c.charCodeAt(0).toString(16));
@@ -480,6 +546,8 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
     };
     switch (type) {
       case "get_state":
+        if (listing && scenario === "dialog")
+          send("extension_ui_request", { method: "input", id: "listing", title: "Name" });
         respond({
           sessionId,
           sessionFile: listing || title ? undefined : file,
@@ -540,6 +608,16 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         respond();
         break;
       case "steer":
+        if (prompt.message === "ask-timeout hold" && record.message === "finish") {
+          respond({ disposition: "handled" });
+          settle();
+          break;
+        }
+        if (script === "mcp-find-secret" && record.message === "ask-flood") {
+          respond({ disposition: "handled" });
+          dialogs = ask("ask-flood");
+          break;
+        }
         if (steering) throw new Error("Only one steer may wait");
         steering = record;
         appendFileSync(join(process.env.HOME!, "steers"), "s");
@@ -572,6 +650,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
           if (scenario === "dialog" || scenario === "bad-dialog") {
             send("extension_ui_request", {
               method: "confirm",
+              title: "Continue?",
               id: scenario === "dialog" ? "q" : null,
             });
             break;
@@ -614,6 +693,9 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         });
         break;
       case "extension_ui_response":
+        if (listing && id === "listing" && record.cancelled)
+          writeFileSync(join(process.env.HOME!, "listing-cancelled"), "yes");
+        dialogs?.reply(record);
         if (title && id === "q" && record.cancelled)
           writeFileSync(join(process.env.HOME!, "title-cancelled"), "yes");
         if (id === "q" && script === "ui") {
@@ -631,6 +713,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         steering = undefined;
         break;
       case "abort":
+        dialogs?.stop();
         if (script === "deaf") return;
         clearInterval(tick);
         if (script === "queued-abort")
@@ -653,6 +736,7 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         return;
     }
   } finally {
+    dialogs?.stop();
     if (script === "mcp-echo") process.stderr.write(access!.token);
     await toolRun;
     if (tools) await (await tools.client()).close();
