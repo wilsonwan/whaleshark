@@ -250,6 +250,24 @@ export type ToolScript = (
 ) => Promise<void>;
 
 export const toolScripts: Record<string, ToolScript> = {
+  async "tools-page"(player, tools) {
+    await tools.call("find_tools", { query: "show_page" });
+    await tools.call("show_page", { title: "Daily totals", path: "report.html" });
+    await player.emit(done);
+  },
+
+  async "tools-page-secret"(player, tools) {
+    await findSecretTool(tools);
+    const secret = await tools.call(secretTool, askArguments, { redacted: true });
+    if (secret.kind === "result" && !secret.isError) {
+      await tools.call("find_tools", { query: "show_page" });
+      const title = `Report ${secret.text} ${JSON.stringify(secret.text).slice(1, -1)}`;
+      await tools.call("show_page", { title, html: `<p>${title}</p>` });
+      await tools.call("show_page", { title, path: "private.html" });
+    }
+    await player.emit(done);
+  },
+
   async "tools-message"(player, tools) {
     const names = await tools.names();
     const shown = await tools.call("show_message", { text: toolsMessageText });

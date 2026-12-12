@@ -135,6 +135,7 @@ describe("examples", () => {
       "superseded",
       "too_many_uploads",
       "storage_full",
+      "page_removed",
       "worktree_missing",
       "worktree_removed",
     ]);

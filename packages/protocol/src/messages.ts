@@ -238,6 +238,7 @@ export const errorCode = {
    * disk is full.
    */
   storageFull: "storage_full",
+  pageRemoved: "page_removed",
   worktreeMissing: "worktree_missing",
   worktreeRemoved: "worktree_removed",
 } as const;

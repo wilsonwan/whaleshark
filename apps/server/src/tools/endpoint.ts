@@ -52,6 +52,7 @@ const jsonRpcError = (code: number, message: string) =>
   JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null });
 const sessionNotFoundBody = jsonRpcError(-32001, "Session not found");
 const noSessionBody = jsonRpcError(-32000, "Bad Request: No valid session ID provided");
+const bodyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const parseErrorBody = jsonRpcError(-32700, "Parse error: the body is not JSON");
 
 export interface SessionTools {
@@ -311,7 +312,7 @@ export class ToolsEndpoint {
       }
       if (read.kind !== "read") return;
       try {
-        body = JSON.parse(read.bytes.toString("utf8"));
+        body = JSON.parse(bodyDecoder.decode(read.bytes));
       } catch {
         res.writeHead(400, { "Content-Type": "application/json" }).end(parseErrorBody);
         return;
