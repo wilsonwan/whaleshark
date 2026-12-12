@@ -37,6 +37,7 @@ function setup(linux = true) {
   });
   const platform = {
     linux,
+    localServer: linux,
     icon: "icon.png",
     supported: vi.fn(() => true),
     badge: vi.fn((_count: number) => true),
@@ -102,10 +103,24 @@ test("the full limits are accepted, only Linux body markup is escaped and extras
   send(channels.close, "bad");
   expect(platform.log).toHaveBeenCalledExactlyOnceWith("key");
   const other = setup(false);
-  other.show();
+  other.show("0123456789ab/s/1");
   expect(other.platform.create).toHaveBeenCalledWith(expect.objectContaining({ body: item.body }));
   expect(other.send(channels.setBadge, 1)).toBe(false);
   expect(other.platform.badge).not.toHaveBeenCalled();
+});
+
+test("a client rejects local notification delivery and closure but forwards SSH clicks", () => {
+  const { send, show, platform, webContents } = setup(false);
+  send(channels.show, item);
+  send(channels.close, item.key);
+  expect(platform.create).not.toHaveBeenCalled();
+  expect(platform.log.mock.calls).toEqual([["key"], ["key"]]);
+  const remote = "0123456789ab/session";
+  const first = show(remote);
+  send(channels.close, remote);
+  expect(first.close).toHaveBeenCalledOnce();
+  show(remote).emit("click");
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, remote);
 });
 
 test("only live main frames can ask about support, focus, delivery or badges", () => {

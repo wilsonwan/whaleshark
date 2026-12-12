@@ -6,6 +6,7 @@ import {
   setupChannels,
   pairingChannels,
   machinesChannels,
+  microphoneDeniedChannel,
   promptChannels,
   serverChannels,
   startupSwitch,
@@ -59,9 +60,15 @@ const startup = argument
 */
 contextBridge.exposeInMainWorld("whaleshark", {
   app: startup?.app,
+  platform: startup?.platform,
+  localServer: startup?.localServer,
+  ...(startup?.platform === "windows" && {
+    microphoneDenied: async () => (await ipcRenderer.invoke(microphoneDeniedChannel)) === true,
+  }),
   sshMultiplexing: startup?.sshMultiplexing,
   instance: startup?.instance,
-  carriedServer: startup?.carriedServer,
+  ...(startup?.localServer !== false &&
+    startup?.carriedServer && { carriedServer: startup.carriedServer }),
   window: {
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
@@ -76,7 +83,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       };
     },
   },
-  ...(startup?.pairing
+  ...(startup?.localServer !== false && startup?.pairing
     ? {
         pairing: {
           read: (port: unknown) => ipcRenderer.invoke(pairingChannels.read, port),
@@ -145,7 +152,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },
   server: {
-    ...(startup?.carriedServer
+    ...(startup?.localServer !== false && startup?.carriedServer
       ? { install: () => ipcRenderer.invoke(serverChannels.install) }
       : {}),
     getState: (machine: unknown) => ipcRenderer.invoke(serverChannels.getState, machine),
@@ -202,7 +209,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
 });
 
 if (process.argv.includes("--smoke")) {
-  contextBridge.exposeInMainWorld("smokeMicrophone", true);
+  if (startup?.localServer !== false) contextBridge.exposeInMainWorld("smokeMicrophone", true);
   // Install the listener before the parser reaches the document's scripts.
   document.addEventListener("securitypolicyviolation", (event) => {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);
@@ -214,6 +221,7 @@ if (process.argv.includes("--smoke")) {
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
       },
       startup?.packaged,
+      startup?.localServer === false ? startup.app.version : undefined,
     ).then(
       (badge) => ipcRenderer.send("smoke-passed", badge),
       (error: unknown) =>

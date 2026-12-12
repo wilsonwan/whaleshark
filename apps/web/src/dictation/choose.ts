@@ -9,6 +9,7 @@ export function chooseDictationSource(
 ): DictationSource {
   if (!desktop.server) return mock();
   const source = createDictationServerSource(desktop.server);
+  if (desktop.microphoneDenied) source.microphoneDenied = desktop.microphoneDenied;
   if (
     typeof window !== "undefined" &&
     "smokeMicrophone" in window &&

@@ -36,6 +36,7 @@ export type CloudSettings = NonNullable<MachineDictation["cloud"]>;
 export interface DictationSource {
   readonly sample: boolean;
   readonly microphone: Microphone;
+  microphoneDenied?: () => Promise<boolean>;
   /** The same object until the next change. */
   state: () => DictationStatus;
   subscribe: (listener: () => void) => () => void;

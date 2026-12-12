@@ -5,6 +5,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import type { Setup } from "./setup/actions";
 import {
   pairingChannels,
+  microphoneDeniedChannel,
   setupChannels,
   machinesChannels,
   promptChannels,
@@ -77,6 +78,16 @@ export function installServerBridge(
   });
   // A reloaded page holds none of the events sent to the page before it.
   window.webContents.on("did-navigate", () => connection.pageReset());
+}
+
+export function installMicrophoneBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  denied: () => boolean,
+) {
+  ipc.handle(microphoneDeniedChannel, (event, ...args) =>
+    !window.isDestroyed() && fromOwnPage(window, event) && !args.length ? denied() : undefined,
+  );
 }
 
 export function installMachinesBridge(
