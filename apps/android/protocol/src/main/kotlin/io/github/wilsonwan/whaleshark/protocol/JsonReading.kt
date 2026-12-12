@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 internal const val MAX_NESTING = 64
 
 /** 2^53 - 1, the largest integer a JavaScript reader holds exactly. */
-internal const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
 
 private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 

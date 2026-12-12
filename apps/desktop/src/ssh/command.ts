@@ -5,11 +5,12 @@ import { runLimited, type Spawn } from "./run-limited";
 
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
 
-export function forcedOptions(controlPath: string): string[] {
+export function forcedOptions(controlPath: string, person = false): string[] {
   const option = (setting: string) => ["-o", setting];
   return [
-    ...option("BatchMode=yes"),
-    ...option("StrictHostKeyChecking=yes"),
+    ...option(person ? "BatchMode=no" : "BatchMode=yes"),
+    ...option(person ? "StrictHostKeyChecking=ask" : "StrictHostKeyChecking=yes"),
+    ...(person ? option("NumberOfPasswordPrompts=3") : []),
     ...option("ConnectTimeout=15"),
     ...option("ServerAliveInterval=15"),
     ...option("ServerAliveCountMax=3"),
@@ -32,7 +33,7 @@ export type CommandResult = { ok: true; args: string[] } | { ok: false; message:
 export function sshArguments(
   entry: MachineEntry,
   controlPath: string,
-  options: { home?: string; extraArgs?: readonly string[] } = {},
+  options: { person?: boolean; home?: string; extraArgs?: readonly string[] } = {},
 ): CommandResult {
   const checked = checkEntry(entry, []);
   if (!checked.ok) {
@@ -44,7 +45,7 @@ export function sshArguments(
     ok: true,
     args: [
       ...(options.extraArgs ?? []),
-      ...forcedOptions(controlPath),
+      ...forcedOptions(controlPath, options.person),
       ...(port === undefined ? [] : ["-p", String(port)]),
       ...(user === undefined ? [] : ["-l", user]),
       ...(identityFile === undefined
@@ -57,20 +58,37 @@ export function sshArguments(
   };
 }
 
-export function sshEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export interface Askpass {
+  program: string;
+  socket: string;
+  token: string;
+}
+
+export function sshEnvironment(env: NodeJS.ProcessEnv, askpass?: Askpass): NodeJS.ProcessEnv {
   const clean = { ...env };
   delete clean.SSH_ASKPASS;
   delete clean.DISPLAY;
-  clean.SSH_ASKPASS_REQUIRE = "never";
+  delete clean.SSH_ASKPASS_PROMPT;
+  delete clean.WHALESHARK_ASKPASS_SOCKET;
+  delete clean.WHALESHARK_ASKPASS_TOKEN;
+  if (askpass) {
+    clean.SSH_ASKPASS = askpass.program;
+    clean.SSH_ASKPASS_REQUIRE = "force";
+    clean.WHALESHARK_ASKPASS_SOCKET = askpass.socket;
+    clean.WHALESHARK_ASKPASS_TOKEN = askpass.token;
+  } else {
+    clean.SSH_ASKPASS_REQUIRE = "never";
+    delete clean.WAYLAND_DISPLAY;
+  }
   return clean;
 }
 
-export function sshSpawnOptions(env: NodeJS.ProcessEnv) {
+export function sshSpawnOptions(env: NodeJS.ProcessEnv, askpass?: Askpass) {
   return {
     // A new session has no terminal, so `ssh` cannot ask on the one the app was started from.
     detached: true,
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
-    env: sshEnvironment(env),
+    env: sshEnvironment(env, askpass),
   };
 }
 

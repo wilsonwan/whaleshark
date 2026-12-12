@@ -1,5 +1,6 @@
+import type { AskpassServer, PromptPage } from "./ssh/askpass-server";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
-import { machinesChannels, serverChannels } from "./server-channels";
+import { machinesChannels, promptChannels, serverChannels } from "./server-channels";
 import type { ChosenServer, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
@@ -89,4 +90,68 @@ export function installMachinesBridge(
       window.webContents.send(machinesChannels.changed, list);
     }
   });
+}
+
+interface PromptWindow extends BridgedWindow {
+  flashFrame(flag: boolean): void;
+  isFocused(): boolean;
+  on(event: "focus" | "blur" | "closed", listener: () => void): unknown;
+  webContents: BridgedWindow["webContents"] & {
+    on(event: "render-process-gone" | "destroyed", listener: () => void): unknown;
+  };
+}
+
+export function installPromptsBridge(
+  ipc: ServerIpc,
+  window: PromptWindow,
+  prompts: AskpassServer,
+  open: (address: string) => Promise<void>,
+) {
+  const contents = window.webContents;
+  const alive = () => !window.isDestroyed() && !contents.isDestroyed();
+  let showing = false;
+  let page: PromptPage | undefined;
+  let frame: unknown;
+  const detach = () => {
+    page = undefined;
+    prompts.attach();
+    if (showing && alive()) window.flashFrame(false);
+    showing = false;
+  };
+  contents.on("did-navigate", () => {
+    detach();
+    frame = contents.mainFrame;
+    page = {
+      show: (prompt) => {
+        if (!alive() || frame !== contents.mainFrame) return;
+        showing = prompt !== null;
+        window.flashFrame(showing && !window.isFocused());
+        contents.send(promptChannels.changed, prompt);
+      },
+      open: (address) => void open(address).catch(() => {}),
+    };
+    prompts.attach(page);
+  });
+  contents.on("render-process-gone", detach);
+  contents.on("destroyed", detach);
+  window.on("closed", detach);
+  window.on("blur", () => {
+    if (showing) window.flashFrame(true);
+  });
+  window.on("focus", () => {
+    if (showing) window.flashFrame(false);
+  });
+  for (const action of ["answer", "cancel", "open"] as const) {
+    ipc.on(promptChannels[action], (event, ...args) => {
+      if (
+        page &&
+        alive() &&
+        fromOwnPage(window, event) &&
+        frame === event.senderFrame &&
+        args.length === (action === "answer" ? 3 : 2)
+      ) {
+        prompts.respond(page, action, args[0], args[1], args[2]);
+      }
+    });
+  }
 }

@@ -51,7 +51,7 @@ class GrowthTest {
     @Test
     fun anUnknownEventIsIgnored() {
         server.accept()
-        server.send("""{"type":"event","name":"timeline.changed","data":{"session":"s"}}""")
+        server.send("""{"type":"event","name":"future.changed","data":{"session":"s"}}""")
         assertOpen()
     }
 

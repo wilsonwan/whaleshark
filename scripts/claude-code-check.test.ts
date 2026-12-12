@@ -1,5 +1,6 @@
 import { memoryDatabase } from "../apps/server/src/test-connection.ts";
 import { describe, expect, test } from "vite-plus/test";
+import { toolPrompts, toolTurns } from "./claude-code-tools-check.ts";
 import { entryText } from "../apps/server/src/raw-log.ts";
 import type {
   Answer,
@@ -392,11 +393,24 @@ describe("the checks of each turn", () => {
   });
 });
 
-const session = (seq: number, state: SessionState, title = ""): Entity => ({
+const session = (
+  seq: number,
+  state: SessionState,
+  hold?: { reason: string; until: number },
+  title = "",
+): Entity => ({
   kind: "session",
   id: "s1",
   seq,
-  data: { project: "p1", agent: "claude-code", title, state, created: 0, lastActivity: 0 },
+  data: {
+    project: "p1",
+    agent: "claude-code",
+    title,
+    state,
+    created: 0,
+    lastActivity: 0,
+    hold,
+  },
 });
 
 describe("CheckView", () => {
@@ -465,7 +479,7 @@ interface Fake {
 
 interface Helpers {
   add: (...items: TimelineItem[]) => void;
-  setState: (state: SessionState) => void;
+  setState: (state: SessionState, hold?: { reason: string; until: number }) => void;
 }
 
 interface Extras {
@@ -474,10 +488,7 @@ interface Extras {
   anyTrust?: boolean;
 }
 
-type Turn = (turn: {
-  add: (...items: TimelineItem[]) => void;
-  setState: (state: SessionState) => void;
-}) => void;
+type Turn = (turn: Helpers) => void;
 
 interface Earlier {
   state: SessionState;
@@ -493,7 +504,8 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = 
   const stops: { atText: string }[] = [];
   const trusts: { project: string; trust: string }[] = [];
   let seq = 1;
-  const setState = (state: SessionState) => view.applyEntities([session(++seq, state)]);
+  const setState: Helpers["setState"] = (state, hold) =>
+    view.applyEntities([session(++seq, state, hold)]);
   const add = (...items: TimelineItem[]) => view.applyItems(items);
   const call = async (method: string, params: Record<string, unknown>) => {
     switch (method) {
@@ -1386,8 +1398,10 @@ test.each([
   const fake = fakeServer(
     [
       () => {
-        fake.view.applyEntities([session(3, "working", "Reply with the single word ok")]);
-        setImmediate(() => fake.view.applyEntities([session(4, "done", title)]));
+        fake.view.applyEntities([
+          session(3, "working", undefined, "Reply with the single word ok"),
+        ]);
+        setImmediate(() => fake.view.applyEntities([session(4, "done", undefined, title)]));
       },
     ],
     undefined,
@@ -1397,4 +1411,89 @@ test.each([
   expect(checked.passed).toBe(passed);
   expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "ask" }]);
   expect(fake.sent).toEqual(["Reply with the single word ok"]);
+});
+
+describe("the Whaleshark tool turns", () => {
+  const tool = (name: string) =>
+    item({
+      kind: "tool",
+      duration: null,
+      status: "done",
+      tool: {
+        kind: "other",
+        name: `mcp__whaleshark__${name}`,
+        summary: null,
+        input: null,
+        output: null,
+        outputTruncated: false,
+      },
+    });
+  function run(label = "check", reply = "9") {
+    const fake = fakeServer(
+      [
+        ({ add, setState }) => {
+          add(item({ kind: "notice", text: "tools check" }));
+          setState("done");
+        },
+        ({ add, setState }) => {
+          add(
+            tool("find_tools"),
+            item({
+              kind: "request",
+              request: "r",
+              details: { kind: "secret", label, reason: null },
+              outcome: "open",
+            }),
+          );
+          setState("needs-you");
+        },
+        ({ add, setState }) => {
+          add(item({ kind: "user", text: toolPrompts.hold }), tool("keep_working"));
+          setState("working", { reason: "check", until: Date.now() + 60000 });
+        },
+        ({ add, setState }) => {
+          add(item({ kind: "user", text: toolPrompts.release }), tool("keep_working"));
+          setState("done");
+        },
+      ],
+      undefined,
+      {
+        reactions: [
+          (_, { add, setState }) => {
+            add(tool("ask_for_secret"), agent(reply));
+            setState("done");
+          },
+        ],
+      },
+    );
+    const lines: string[] = [];
+    const done = toolTurns(
+      fake.client,
+      fake.view,
+      "/p",
+      "test-only",
+      async (session) => {
+        expect(session).toBe("s1");
+      },
+      (line) => lines.push(line),
+      fast,
+    );
+    return { fake, lines, done };
+  }
+  test("uses four prompts in a trusted full access session and answers the labelled request", async () => {
+    const { fake, lines, done } = run();
+    await done;
+    expect(fake.sent).toEqual(Object.values(toolPrompts));
+    expect(fake.starts).toEqual([{ project: "p1", agent: "claudecode", mode: "full-access" }]);
+    expect(fake.answers).toEqual([
+      { request: "r", answer: { kind: "secret", value: "test-only" } },
+    ]);
+    expect(lines.join(" ")).not.toContain("test-only");
+  });
+  test("does not give the value for another label or accept the wrong length", async () => {
+    const { fake, done } = run("different");
+    await expect(done).rejects.toThrow("labelled check");
+    expect(fake.answers).toHaveLength(0);
+    await expect(run("check", "19").done).rejects.toThrow("length");
+  });
 });

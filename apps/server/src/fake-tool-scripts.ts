@@ -36,6 +36,7 @@ const floodInFlight = 4;
 
 /** What the fake tells the sink, one JSON object per line, each answered by one line. */
 export type SinkMessage =
+  | { type: "mcp-servers"; pid: number; servers: unknown }
   | { type: "tools"; pid: number; url: string; token: string }
   | { type: "call-ended"; name: string; outcome: string }
   | { type: "keep"; token: string };
@@ -63,6 +64,8 @@ async function tell(message: SinkMessage): Promise<Record<string, unknown>> {
     socket.write(`${JSON.stringify(message)}\n`);
   });
 }
+
+export { tell };
 
 type CallOutcome =
   | { kind: "result"; text: string; isError: boolean }

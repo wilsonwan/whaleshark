@@ -100,6 +100,7 @@ internal constructor(
     private val mutableState = MutableStateFlow<MachineState>(MachineState.Idle)
     private val mutableEvents = MutableSharedFlow<Event>()
     private val backOff = BackOff(parts.random)
+    private var nextConnection = 0L
     private var lastGood: Address? = null
     private var reader: Job? = null
     @Volatile private var session: ProtocolSession? = null
@@ -225,7 +226,7 @@ internal constructor(
                         session = it.session
                         if (networkChanged) it.session.check()
                         networkChanged = false
-                        mutableState.value = it.state
+                        mutableState.value = it.state.copy(connectionNumber = nextConnection++)
                         null
                     }
                 }
