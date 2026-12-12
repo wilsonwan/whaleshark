@@ -16,7 +16,7 @@ test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths([])).toEqual(none);
 });
 test("web styling runs lint and build", () => {
-  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, test: false, bundle: false });
+  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, test: false });
 });
 test("the server and the shared packages run the bundle job", () => {
   expect(jobsForPaths(["apps/server/src/main.ts"]).bundle).toBe(true);
@@ -28,9 +28,9 @@ test("server prose runs no job", () => {
   expect(jobsForPaths(["apps/server/README.md"])).toEqual(none);
 });
 test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx"])(
-  "%s requires every workspace job but the bundle",
+  "%s requires every workspace job",
   (path) => {
-    expect(jobsForPaths([path])).toEqual({ ...all, bundle: false });
+    expect(jobsForPaths([path])).toEqual({ ...all });
   },
 );
 test.each(["apps/server/src/main.ts", "package.json"])("%s requires all workspace jobs", (path) => {
@@ -66,7 +66,6 @@ test("the tokens set android and the web jobs", () => {
   expect(jobsForPaths(["apps/web/src/theme/tokens.css"])).toEqual({
     ...all,
     test: false,
-    bundle: false,
     android: true,
   });
 });
@@ -92,7 +91,6 @@ test.each([
 test("an Android path next to a web path sets both", () => {
   expect(jobsForPaths(["apps/android/README.md", "apps/web/src/App.tsx"])).toEqual({
     ...all,
-    bundle: false,
     android: true,
   });
 });

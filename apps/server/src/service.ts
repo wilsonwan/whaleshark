@@ -1,3 +1,5 @@
+import { programDir } from "@whaleshark/server-release";
+export { programDir } from "@whaleshark/server-release";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -59,14 +61,6 @@ export function unitDir(context: Pick<ServiceContext, "env" | "home">): string {
 
 export function unitPath(context: Pick<ServiceContext, "env" | "home">): string {
   return join(unitDir(context), unitName);
-}
-
-/** The folder that holds the installed versions of the server and the `current` link to one of them. */
-export function programDir(context: Pick<ServiceContext, "env" | "home">): string {
-  const configured = context.env.XDG_DATA_HOME;
-  const data =
-    configured && isAbsolute(configured) ? configured : join(context.home, ".local", "share");
-  return join(data, "whaleshark", "server");
 }
 
 export const logCommand = `journalctl --user -u ${journalTag}`;

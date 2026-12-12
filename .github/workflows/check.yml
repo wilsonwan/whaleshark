@@ -77,11 +77,12 @@ jobs:
         run: node scripts/allow-electron-userns.ts apps/desktop/node_modules/electron/dist/electron
       - run: pnpm smoke
   package:
-    needs: changes
+    needs: [changes, bundle, bundle-arm64]
     if: needs.changes.outputs.package == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      WHALESHARK_RELEASE_LIST: x64/server-release.json
       WHALESHARK_PACKAGE_CHECK_DIR: /tmp/whaleshark-package-check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +101,15 @@ jobs:
         with:
           path: ~/.cache/electron-builder
           key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: whaleshark-server-linux-x64
+          path: x64
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: whaleshark-server-linux-arm64
+          path: arm64
+      - run: node scripts/server-release-files.ts x64 arm64
       - env:
           BUILD_ID: ${{ github.sha }}
         run: pnpm package --build "${BUILD_ID:0:12}"

@@ -2,12 +2,18 @@ import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { carriedServer, installer } from "./carried-server";
+import { Setup } from "./setup/actions";
+import { carriedRelease, carriedServer, installer } from "./carried-server";
 import { desktopEntry } from "./desktop-entry";
 import { instanceFor, startInstance } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
-import { installMachinesBridge, installPromptsBridge, installServerBridge } from "./server-bridge";
+import {
+  installSetupBridge,
+  installMachinesBridge,
+  installPromptsBridge,
+  installServerBridge,
+} from "./server-bridge";
 import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { AskpassServer } from "./ssh/askpass-server";
@@ -70,6 +76,14 @@ const registry = new MachineRegistry({
   online: () => !app.isReady() || net.online,
   log,
 });
+const setup = new Setup({
+  home,
+  env: process.env,
+  registry,
+  commands: links.commands,
+  release: carriedRelease(app.isPackaged, process.resourcesPath, app.getVersion(), carried),
+  local: carried && install ? { version: carried.version, install } : undefined,
+});
 const prepared = prompts.listen(links.folder, process.execPath, join(__dirname, "askpass.cjs"));
 registry.start();
 app.on("will-quit", () => {
@@ -107,7 +121,8 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
-  installServerBridge(ipcMain, window, registry.server, install);
+  installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
+  installSetupBridge(ipcMain, window, setup);
   installMachinesBridge(ipcMain, window, registry.machines);
   installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
   window.webContents.setWindowOpenHandler(windowOpenHandler((url) => shell.openExternal(url)));
