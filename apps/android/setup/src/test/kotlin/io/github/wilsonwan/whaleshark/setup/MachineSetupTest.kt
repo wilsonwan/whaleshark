@@ -25,15 +25,17 @@ internal fun facts(version: String = "1.0.0") = FACTS.replace("1.2.3", version)
 
 internal fun directory(seq: Long, state: String = "idle", previous: Long? = null) =
     Json.parseToJsonElement(
-        """{"epoch":"e","seq":$seq,${if (previous == null) """"reset":true""" else """"previous":$previous"""},
+            """{"epoch":"e","seq":$seq,${if (previous == null) """"reset":true""" else """"previous":$previous"""},
             "entities":[{"kind":"session","id":"s","seq":$seq,"data":{"project":"p","agent":"a",
             "title":"s","state":"$state","created":1,"lastActivity":1}}]}"""
-    ).jsonObject
+        )
+        .jsonObject
 
-internal fun protocol(version: String = "1.0.0", major: Long = 1) = ScriptedServer().apply {
-    greeting = Hello(major, emptyList(), AppInfo("server", version))
-    answer = { Reply.Success(it.id, directory(1)) }
-}
+internal fun protocol(version: String = "1.0.0", major: Long = 1) =
+    ScriptedServer().apply {
+        greeting = Hello(major, emptyList(), AppInfo("server", version))
+        answer = { Reply.Success(it.id, directory(1)) }
+    }
 
 internal class Scripts {
     val calls = CopyOnWriteArrayList<String>()
@@ -48,28 +50,32 @@ internal class Scripts {
         val bytes = remote.stdin.readNBytes(16385)
         if (bytes.isEmpty()) return 1
         val file = fixtureRelease[cpu]
-        val id = Regex("""\nrun='([a-f0-9]{12})'\n""").find(bytes.decodeToString())?.groupValues?.get(1)
-        val command = when {
-            bytes.contentEquals(probeInput.encodeToByteArray()) -> "probe"
-            bytes.contentEquals(previewInput.encodeToByteArray()) -> "preview"
-            bytes.contentEquals(rollbackInput.encodeToByteArray()) -> "rollback"
-            bytes.contentEquals(lingerInput.encodeToByteArray()) -> "linger"
-            id != null && bytes.contentEquals(file.stage.input(id)) -> "stage".also { run = id }
-            id == run && bytes.contentEquals(file.install.input(run)) -> "install"
-            id == run && bytes.contentEquals(file.installIfStopped.input(run)) -> "stopped"
-            else -> error("Unexpected script")
-        }
+        val id =
+            Regex("""\nrun='([a-f0-9]{12})'\n""").find(bytes.decodeToString())?.groupValues?.get(1)
+        val command =
+            when {
+                bytes.contentEquals(probeInput.encodeToByteArray()) -> "probe"
+                bytes.contentEquals(previewInput.encodeToByteArray()) -> "preview"
+                bytes.contentEquals(rollbackInput.encodeToByteArray()) -> "rollback"
+                bytes.contentEquals(lingerInput.encodeToByteArray()) -> "linger"
+                id != null && bytes.contentEquals(file.stage.input(id)) -> "stage".also { run = id }
+                id == run && bytes.contentEquals(file.install.input(run)) -> "install"
+                id == run && bytes.contentEquals(file.installIfStopped.input(run)) -> "stopped"
+                else -> error("Unexpected script")
+            }
         calls.add(command)
         before(command, remote)
         val code = failure?.takeIf { it.first == command }?.second ?: 0
-        val output = when (command) {
-            "probe" -> probe
-            "stage" -> "STEP download\nSTEP verify\nSTEP unpack\nSTAGED /ignored\n"
-            "preview" -> preview
-            "rollback" -> ROLLED
-            "install", "stopped" -> "STEP install\n".also { if (code == 0) probe = FACTS }
-            else -> ""
-        }
+        val output =
+            when (command) {
+                "probe" -> probe
+                "stage" -> "STEP download\nSTEP verify\nSTEP unpack\nSTAGED /ignored\n"
+                "preview" -> preview
+                "rollback" -> ROLLED
+                "install",
+                "stopped" -> "STEP install\n".also { if (code == 0) probe = FACTS }
+                else -> ""
+            }
         remote.write(MARKER + output)
         return code
     }
@@ -119,13 +125,19 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(Status.CURRENT, status(facts("1.2.3+other")))
         assertEquals(Status.NEWER, status(facts("1.2.4")))
         assertNull(status(FACTS, version = null))
-        fun connected(v: String) = MachineState.Connected(AppInfo("server", v), emptyList(), emptyList())
+        fun connected(v: String) =
+            MachineState.Connected(AppInfo("server", v), emptyList(), emptyList())
         val max = "9.0.0+" + "a".repeat(58)
         assertEquals(Status.NEWER, status(FACTS, connected(max)))
         assertEquals(Status.CURRENT, status(FACTS, connected(max + "a")))
         assertEquals(Status.CURRENT, status(FACTS, connected("invalid")))
-        for (state in listOf(MachineState.Idle, MachineState.NotRunning(1),
-            MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded), MachineState.Failed("x", 1))) {
+        for (state in
+            listOf(
+                MachineState.Idle,
+                MachineState.NotRunning(1),
+                MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded),
+                MachineState.Failed("x", 1),
+            )) {
             assertFalse(state.tooOld())
         }
     }
@@ -153,10 +165,13 @@ class MachineSetupTest : SetupFixture() {
         scripts.probe = facts("none")
         setup.probe()
         scripts.before = { command, _ ->
-            if (command == "stage") runBlocking {
-                machine.start()
-                withTimeout(WAIT_SECONDS.seconds) { machine.state.first { it is MachineState.Connected } }
-            }
+            if (command == "stage")
+                runBlocking {
+                    machine.start()
+                    withTimeout(WAIT_SECONDS.seconds) {
+                        machine.state.first { it is MachineState.Connected }
+                    }
+                }
         }
         assertTrue(setup.install() is Outcome.Installed)
         assertEquals(listOf("probe", "probe", "stage", "install", "probe"), scripts.calls)
@@ -329,10 +344,13 @@ class MachineSetupTest : SetupFixture() {
         assertTrue(shown.needsConfirmation)
         server.behaviour = scripted(line = "WHALESHARK-ATTACH 1 not-running")
         scripts.before = { command, _ ->
-            if (command == "stage") runBlocking {
-                machine.connect()
-                withTimeout(WAIT_SECONDS.seconds) { machine.state.first { it is MachineState.NotRunning } }
-            }
+            if (command == "stage")
+                runBlocking {
+                    machine.connect()
+                    withTimeout(WAIT_SECONDS.seconds) {
+                        machine.state.first { it is MachineState.NotRunning }
+                    }
+                }
         }
         setup.update(true, true, shown).refusal()
         assertFalse(setup.ready().needsConfirmation)
@@ -353,11 +371,12 @@ class MachineSetupTest : SetupFixture() {
     @Test
     fun rollbackRechecksBothVersionsAndTheBackupAndReportsAnInterruptedRun() = loopback {
         live()
-        for (changed in listOf(
-            PREVIEW.replace("2.0.0", "3.0.0"),
-            PREVIEW.replace("1.0.0", "1.1.0"),
-            PREVIEW.replace(DATE, "20240301T000000Z"),
-        )) {
+        for (changed in
+            listOf(
+                PREVIEW.replace("2.0.0", "3.0.0"),
+                PREVIEW.replace("1.0.0", "1.1.0"),
+                PREVIEW.replace(DATE, "20240301T000000Z"),
+            )) {
             scripts.preview = PREVIEW
             setup.rollbackPreview()
             scripts.preview = changed

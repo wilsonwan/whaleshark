@@ -24,15 +24,19 @@ private const val LOST = "The machine changed. Check again."
 private const val REVIEW = "Check the rollback plan again."
 
 private class Stop(val failure: Outcome.Failure, val restart: Boolean = false) : Exception()
+
 private fun refuse(message: String): Nothing = throw Stop(Outcome.Failure(message))
 
 internal class Reading(val target: VerifiedTarget, val facts: Probe)
+
 internal class Plan(val attempt: VerifiedAttach, val preview: Preview)
+
 private class Wait(val stage: Stage) {
     val wake = MutableStateFlow<IdleReading?>(null)
 }
 
-class MachineSetup internal constructor(
+class MachineSetup
+internal constructor(
     private val machine: MachineConnection,
     owner: CoroutineScope,
     private val release: ServerRelease?,
@@ -44,7 +48,8 @@ class MachineSetup internal constructor(
         permitted: (VerifiedTarget) -> Boolean = { true },
     ) : this(machine, owner, CarriedServerRelease.release, permitted = permitted)
 
-    private val scope = CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext[Job]))
+    private val scope =
+        CoroutineScope(owner.coroutineContext + SupervisorJob(owner.coroutineContext[Job]))
     private val name = machine.entry.name
     private val carried = release?.let { ServerVersion.parse(it.version) }
     private val idle = IdleChecks(machine)
@@ -64,27 +69,31 @@ class MachineSetup internal constructor(
             machine.attaches.collect { attempt ->
                 synchronized(lock) {
                     publish()
-                    if (attempt != null && attempt === machine.currentAttach &&
-                        (attempt.state is MachineState.NotInstalled ||
-                            attempt.state is MachineState.Incompatible)
-                    ) requestProbe()
+                    if (
+                        attempt != null &&
+                            attempt === machine.currentAttach &&
+                            (attempt.state is MachineState.NotInstalled ||
+                                attempt.state is MachineState.Incompatible)
+                    )
+                        requestProbe()
                 }
             }
         }
         scope.launch { machine.directory.activity.collect { synchronized(lock) { publish() } } }
     }
 
-    fun cancel() = synchronized(lock) {
-        scope.cancel()
-        reading = null
-        plan = null
-        reusable = null
-        pending?.complete(Outcome.Cancelled)
-        pending = null
-        active = null
-        state.value = SetupState.Unknown
-        running.value = Progress()
-    }
+    fun cancel() =
+        synchronized(lock) {
+            scope.cancel()
+            reading = null
+            plan = null
+            reusable = null
+            pending?.complete(Outcome.Cancelled)
+            pending = null
+            active = null
+            state.value = SetupState.Unknown
+            running.value = Progress()
+        }
 
     private fun publish() {
         val attempt = machine.currentAttach
@@ -100,16 +109,17 @@ class MachineSetup internal constructor(
         val facts = observed.facts
         val status = facts.status(attempt?.state, carried)
         val exception = carried != null && status == Status.OLDER && attempt?.state.tooOld()
-        state.value = SetupState.Ready(
-            reading = observed,
-            attempt = attempt,
-            reviewed = plan,
-            carried = release?.version,
-            status = status,
-            message = facts.message(status, name),
-            idle = idle.status(observed.target),
-            confirmation = if (exception) confirmation(name) else null,
-        )
+        state.value =
+            SetupState.Ready(
+                reading = observed,
+                attempt = attempt,
+                reviewed = plan,
+                carried = release?.version,
+                status = status,
+                message = facts.message(status, name),
+                idle = idle.status(observed.target),
+                confirmation = if (exception) confirmation(name) else null,
+            )
     }
 
     private fun busy() = Outcome.Failure("Setup is already running on $name.")
@@ -119,8 +129,7 @@ class MachineSetup internal constructor(
         return pending ?: CompletableDeferred<Outcome>().also { pending = it }
     }
 
-    suspend fun probe(person: Boolean = false): Outcome =
-        submit(Action.PROBE, person)
+    suspend fun probe(person: Boolean = false): Outcome = submit(Action.PROBE, person)
 
     suspend fun install(offer: SetupState.Ready? = null): Outcome =
         submit(Action.INSTALL, shown = offer)
@@ -133,13 +142,14 @@ class MachineSetup internal constructor(
     ): Outcome = submit(Action.UPDATE, now = now, confirmed = confirmedAnyway, shown = offer)
 
     suspend fun cancelUpdate(): Outcome {
-        val job = synchronized(lock) {
-            val run = active
-            if (run?.wait == null) return Outcome.Failure("There is no waiting update.")
-            run.wait = null
-            run.job.cancel()
-            run.job
-        }
+        val job =
+            synchronized(lock) {
+                val run = active
+                if (run?.wait == null) return Outcome.Failure("There is no waiting update.")
+                run.wait = null
+                run.job.cancel()
+                run.job
+            }
         job.join()
         return Outcome.Cancelled
     }
@@ -159,27 +169,34 @@ class MachineSetup internal constructor(
         confirmed: Boolean = false,
         shown: SetupState.Ready? = null,
     ): Outcome {
-        val result = synchronized(lock) {
-            if (!scope.isActive) return Outcome.Cancelled
-            if (!person) return@synchronized requestProbe()
-            val wait = active?.wait
-            if (action == Action.UPDATE && now && !confirmed && wait != null) {
-                val stamp = idle.read(wait.stage.target, true)
-                    ?: return idleFailure(wait.stage.target)
-                wait.wake.value = stamp
-                return Outcome.Waiting
+        val result =
+            synchronized(lock) {
+                if (!scope.isActive) return Outcome.Cancelled
+                if (!person) return@synchronized requestProbe()
+                val wait = active?.wait
+                if (action == Action.UPDATE && now && !confirmed && wait != null) {
+                    val stamp =
+                        idle.read(wait.stage.target, true) ?: return idleFailure(wait.stage.target)
+                    wait.wake.value = stamp
+                    return Outcome.Waiting
+                }
+                if (active != null) return busy()
+                publish()
+                val offer = state.value as? SetupState.Ready
+                if (action == Action.ROLLBACK && (plan == null || shown?.reviewed !== plan))
+                    return Outcome.Failure(REVIEW)
+                if (shown != null && shown.reading !== offer?.reading)
+                    return Outcome.Failure(CHANGED)
+                if (
+                    confirmed &&
+                        (!now ||
+                            offer?.needsConfirmation != true ||
+                            shown == null ||
+                            shown.attempt !== offer.attempt)
+                )
+                    return Outcome.Failure(CHANGED)
+                start(action, true, now, confirmed, offer)
             }
-            if (active != null) return busy()
-            publish()
-            val offer = state.value as? SetupState.Ready
-            if (action == Action.ROLLBACK && (plan == null || shown?.reviewed !== plan))
-                return Outcome.Failure(REVIEW)
-            if (shown != null && shown.reading !== offer?.reading) return Outcome.Failure(CHANGED)
-            if (confirmed && (!now || offer?.needsConfirmation != true ||
-                    shown == null || shown.attempt !== offer.attempt))
-                return Outcome.Failure(CHANGED)
-            start(action, true, now, confirmed, offer)
-        }
         return result.await()
     }
 
@@ -199,14 +216,16 @@ class MachineSetup internal constructor(
             publish()
         }
         running.value = Progress(action)
-        run.job = scope.launch(start = CoroutineStart.LAZY) {
-            val result = try {
-                run.execute(answer)
-            } catch (stop: Stop) {
-                stop.failure
+        run.job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                val result =
+                    try {
+                        run.execute(answer)
+                    } catch (stop: Stop) {
+                        stop.failure
+                    }
+                synchronized(lock) { run.finish(result, answer) }
             }
-            synchronized(lock) { run.finish(result, answer) }
-        }
         run.job.invokeOnCompletion {
             synchronized(lock) {
                 if (active === run) run.finish(Outcome.Cancelled, answer)
@@ -217,11 +236,12 @@ class MachineSetup internal constructor(
         return answer
     }
 
-    private fun idleFailure(target: VerifiedTarget) = Outcome.Failure(
-        if (idle.status(target) == Idle.BUSY)
-            "A session is working on $name. Update when it finishes."
-        else "The app cannot tell whether $name is idle."
-    )
+    private fun idleFailure(target: VerifiedTarget) =
+        Outcome.Failure(
+            if (idle.status(target) == Idle.BUSY)
+                "A session is working on $name. Update when it finishes."
+            else "The app cannot tell whether $name is idle."
+        )
 
     private inner class Run(
         val action: Action,
@@ -258,10 +278,15 @@ class MachineSetup internal constructor(
                 state.value = SetupState.Unknown
                 plan = null
             }
-            if (result is Outcome.Failure && (result.reason != null || result.step?.targetLost == true)) {
+            if (
+                result is Outcome.Failure &&
+                    (result.reason != null || result.step?.targetLost == true)
+            ) {
                 if (result.reason != NeedsPersonReason.SignInNeeded) reusable = null
-                if (result.reason is NeedsPersonReason.HostKeyChanged ||
-                    result.reason is NeedsPersonReason.HostKeyUnknown || result.step?.targetLost == true
+                if (
+                    result.reason is NeedsPersonReason.HostKeyChanged ||
+                        result.reason is NeedsPersonReason.HostKeyUnknown ||
+                        result.step?.targetLost == true
                 ) {
                     reading = null
                     plan = null
@@ -280,10 +305,15 @@ class MachineSetup internal constructor(
             if (!job.isActive || !permitted(target)) refuse(LOST)
             val attempt = machine.currentAttach
             if (attempt != null && !target.sameTarget(attempt.target)) refuse(LOST)
-            if (attempt == null && machine.state.value.let {
-                    it is MachineState.Connected || it is MachineState.Incompatible ||
-                        it is MachineState.NotInstalled
-                }) refuse(LOST)
+            if (
+                attempt == null &&
+                    machine.state.value.let {
+                        it is MachineState.Connected ||
+                            it is MachineState.Incompatible ||
+                            it is MachineState.NotInstalled
+                    }
+            )
+                refuse(LOST)
         }
 
         private suspend fun <T> open(
@@ -291,40 +321,52 @@ class MachineSetup internal constructor(
             required: VerifiedTarget?,
             block: suspend SetupRunner.() -> T,
         ): T {
-            val result = machine.withSetup(ask, required) { connection ->
-                running.update { progress ->
-                    progress.copy(changedHostKeys =
-                        (progress.changedHostKeys + connection.changedHostKeys).distinct())
+            val result =
+                machine.withSetup(ask, required) { connection ->
+                    running.update { progress ->
+                        progress.copy(
+                            changedHostKeys =
+                                (progress.changedHostKeys + connection.changedHostKeys).distinct()
+                        )
+                    }
+                    SetupRunner(connection, name, release) { step ->
+                            if (job.isActive) running.update { it.copy(step = step) }
+                        }
+                        .block()
                 }
-                SetupRunner(connection, name, release) { step ->
-                    if (job.isActive) running.update { it.copy(step = step) }
-                }.block()
-            }
             when (result) {
                 is SetupResult.Completed -> return result.value
-                is SetupResult.TargetLost -> throw Stop(Outcome.Failure(LOST, reason = result.reason))
+                is SetupResult.TargetLost ->
+                    throw Stop(Outcome.Failure(LOST, reason = result.reason))
                 SetupResult.Busy -> throw Stop(busy())
                 is SetupResult.Failed -> {
                     val failure = result.failure
                     val reason = (failure as? AttachResult.NeedsPerson)?.reason
-                    val message = result.unreachableMessage ?: (failure as? AttachResult.Failed)?.message
-                        ?: "Could not sign in to $name."
+                    val message =
+                        result.unreachableMessage
+                            ?: (failure as? AttachResult.Failed)?.message
+                            ?: "Could not sign in to $name."
                     throw Stop(Outcome.Failure(message, reason = reason))
                 }
             }
         }
 
-        private fun <T> RunResult<T>.value(): T = when (this) {
-            is RunResult.Success -> value
-            is RunResult.Failure -> throw Stop(Outcome.Failure(message, this))
-            is RunResult.Refused -> throw (rejection ?: Stop(Outcome.Failure(CHANGED)))
-        }
+        private fun <T> RunResult<T>.value(): T =
+            when (this) {
+                is RunResult.Success -> value
+                is RunResult.Failure -> throw Stop(Outcome.Failure(message, this))
+                is RunResult.Refused -> throw (rejection ?: Stop(Outcome.Failure(CHANGED)))
+            }
 
         private suspend fun SetupRunner.inspect(check: () -> Unit = {}): Probe {
-            val facts = probe(guard {
-                checkTarget(target)
-                check()
-            }).value()
+            val facts =
+                probe(
+                        guard {
+                            checkTarget(target)
+                            check()
+                        }
+                    )
+                    .value()
             synchronized(lock) {
                 checkTarget(target)
                 if (reading?.facts?.current?.text != facts.current?.text) plan = null
@@ -345,12 +387,13 @@ class MachineSetup internal constructor(
         }
 
         private suspend fun refresh(target: VerifiedTarget): Probe? {
-            val result = try {
-                probeOnly(false, target)
-            } catch (stop: Stop) {
-                running.update { it.copy(refreshFailure = stop.failure) }
-                stop.failure
-            }
+            val result =
+                try {
+                    probeOnly(false, target)
+                } catch (stop: Stop) {
+                    running.update { it.copy(refreshFailure = stop.failure) }
+                    stop.failure
+                }
             synchronized(lock) {
                 pending?.complete(result)
                 pending = null
@@ -361,10 +404,11 @@ class MachineSetup internal constructor(
         suspend fun execute(answer: CompletableDeferred<Outcome>): Outcome {
             if (action == Action.PROBE) return probeOnly(person, machine.currentAttach?.target)
             if (action == Action.LINGER) {
-                val target = open(true, offer?.target ?: machine.currentAttach?.target) {
-                    enableLinger { checkTarget(target) }.value()
-                    target
-                }
+                val target =
+                    open(true, offer?.target ?: machine.currentAttach?.target) {
+                        enableLinger { checkTarget(target) }.value()
+                        target
+                    }
                 refresh(target)
                 return Outcome.Enabled
             }
@@ -372,24 +416,33 @@ class MachineSetup internal constructor(
             if (installing && release == null) refuse(NO_RELEASE)
             val shown = offer ?: refuse(CHANGED)
             val target = shown.target
-            val result = try {
-                if (installing) {
-                    prepare(shown)?.let { stage -> waitForIdle(stage, answer) }
-                    Outcome.Installed(null)
-                } else rollback(shown)
-            } catch (stop: Stop) {
-                if (changed || (installing && stop.failure.step != null)) {
-                    if (changed && action == Action.ROLLBACK) launched?.let(machine::retryAfterChange)
-                    refresh(target)
+            val result =
+                try {
+                    if (installing) {
+                        prepare(shown)?.let { stage -> waitForIdle(stage, answer) }
+                        Outcome.Installed(null)
+                    } else rollback(shown)
+                } catch (stop: Stop) {
+                    if (changed || (installing && stop.failure.step != null)) {
+                        if (changed && action == Action.ROLLBACK)
+                            launched?.let(machine::retryAfterChange)
+                        refresh(target)
+                    }
+                    throw stop
                 }
-                throw stop
-            }
             if (!changed) return result
             launched?.let(machine::retryAfterChange)
             val facts = refresh(target)
-            return if (installing) Outcome.Installed(facts?.current?.takeIf {
-                it.compareTo(checkNotNull(carried)) == 0
-            }?.text) else result
+            return if (installing)
+                Outcome.Installed(
+                    facts
+                        ?.current
+                        ?.takeIf {
+                            it.compareTo(checkNotNull(carried)) == 0
+                        }
+                        ?.text
+                )
+            else result
         }
 
         private fun validate(shown: SetupState.Ready, facts: Probe, waking: Boolean = false) {
@@ -398,9 +451,13 @@ class MachineSetup internal constructor(
             val link = attempt?.state
             val status = facts.status(link, carried)
             if (confirmed && attempt !== shown.attempt) refuse(CHANGED)
-            if (status != shown.status || facts.cpu != shown.facts.cpu ||
-                facts.current?.text != shown.facts.current?.text || link.tooOld() != confirmed
-            ) refuse(CHANGED)
+            if (
+                status != shown.status ||
+                    facts.cpu != shown.facts.cpu ||
+                    facts.current?.text != shown.facts.current?.text ||
+                    link.tooOld() != confirmed
+            )
+                refuse(CHANGED)
             if (waking && link.running()?.let { it >= checkNotNull(carried) } == true)
                 refuse(CHANGED)
         }
@@ -410,32 +467,53 @@ class MachineSetup internal constructor(
             if (installing && !shown.canInstall || !installing && !shown.canUpdate)
                 refuse(shown.message ?: CHANGED)
             if (confirmed != shown.needsConfirmation) refuse(shown.confirmation ?: CHANGED)
-            val saved = synchronized(lock) {
-                reusable.also { reusable = null }
-            }?.takeIf { !installing && now && !confirmed && it.target.sameTarget(shown.target) }
+            val saved =
+                synchronized(lock) {
+                        reusable.also { reusable = null }
+                    }
+                    ?.takeIf {
+                        !installing && now && !confirmed && it.target.sameTarget(shown.target)
+                    }
             val target = shown.target
             validate(shown, shown.facts)
-            val connected = shown.attempt?.state is MachineState.Connected ||
-                machine.currentAttach?.state is MachineState.Connected
-            val initial = if (now && !confirmed && (!installing || connected))
-                idle.read(target, false) ?: throw Stop(idleFailure(target)) else null
+            val connected =
+                shown.attempt?.state is MachineState.Connected ||
+                    machine.currentAttach?.state is MachineState.Connected
+            val initial =
+                if (now && !confirmed && (!installing || connected))
+                    idle.read(target, false) ?: throw Stop(idleFailure(target))
+                else null
             return open(true, target) {
                 val facts = inspect { validate(shown, shown.facts) }
                 validate(shown, facts, saved != null)
                 val cpu = facts.cpu ?: refuse(CHANGED)
-                if (saved != null && (saved.cpu != cpu || saved.release !== release)) refuse(CHANGED)
+                if (saved != null && (saved.cpu != cpu || saved.release !== release))
+                    refuse(CHANGED)
                 var liveBeforeStage = connected
-                val stage = saved ?: stage(cpu, guard {
-                    validate(shown, facts)
-                    if (machine.currentAttach?.state is MachineState.Connected) liveBeforeStage = true
-                    if (initial != null && !idle.current(initial)) throw Stop(idleFailure(target))
-                }).value()
+                val stage =
+                    saved
+                        ?: stage(
+                                cpu,
+                                guard {
+                                    validate(shown, facts)
+                                    if (machine.currentAttach?.state is MachineState.Connected)
+                                        liveBeforeStage = true
+                                    if (initial != null && !idle.current(initial))
+                                        throw Stop(idleFailure(target))
+                                },
+                            )
+                            .value()
                 if (!now) return@open stage
                 validate(shown, facts, saved != null)
-                val needsIdle = !confirmed && (!installing || liveBeforeStage ||
-                    machine.currentAttach?.state is MachineState.Connected)
-                val stamp = if (needsIdle) initial ?: idle.read(target, false)
-                    ?: throw Stop(idleFailure(target)) else null
+                val needsIdle =
+                    !confirmed &&
+                        (!installing ||
+                            liveBeforeStage ||
+                            machine.currentAttach?.state is MachineState.Connected)
+                val stamp =
+                    if (needsIdle)
+                        initial ?: idle.read(target, false) ?: throw Stop(idleFailure(target))
+                    else null
                 installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
                     validate(shown, facts, saved != null)
                 }
@@ -454,23 +532,32 @@ class MachineSetup internal constructor(
             verify: () -> Unit,
         ) {
             val subscription = stamp?.let { fresh(it) }
-            install(stage, ifStopped, guard {
-                synchronized(lock) {
-                    if (stamp != null && !idle.current(stamp, subscription))
-                        throw Stop(idleFailure(target), restart = stamp.foreground != null)
-                    verify()
-                    val attempt = machine.currentAttach
-                    val state = attempt?.state
-                    if (ifStopped && (state is MachineState.Connected ||
-                            state is MachineState.Incompatible || state.tooOld()))
-                        refuse(CHANGED)
-                    if (stamp?.foreground != null && wait == null) refuse(CHANGED)
-                    launched = attempt
-                    changed = true
-                    wait = null
-                    running.update { it.copy(waiting = false, canCancel = false) }
-                }
-            }).value()
+            install(
+                    stage,
+                    ifStopped,
+                    guard {
+                        synchronized(lock) {
+                            if (stamp != null && !idle.current(stamp, subscription))
+                                throw Stop(idleFailure(target), restart = stamp.foreground != null)
+                            verify()
+                            val attempt = machine.currentAttach
+                            val state = attempt?.state
+                            if (
+                                ifStopped &&
+                                    (state is MachineState.Connected ||
+                                        state is MachineState.Incompatible ||
+                                        state.tooOld())
+                            )
+                                refuse(CHANGED)
+                            if (stamp?.foreground != null && wait == null) refuse(CHANGED)
+                            launched = attempt
+                            changed = true
+                            wait = null
+                            running.update { it.copy(waiting = false, canCancel = false) }
+                        }
+                    },
+                )
+                .value()
         }
 
         private suspend fun waitForIdle(stage: Stage, answer: CompletableDeferred<Outcome>) {
@@ -482,8 +569,7 @@ class MachineSetup internal constructor(
             }
             val shown = checkNotNull(offer)
             while (true) {
-                val start = idle.await(stage.target, waiting.wake)
-                    ?: refuse(LOST)
+                val start = idle.await(stage.target, waiting.wake) ?: refuse(LOST)
                 try {
                     open(false, stage.target) {
                         if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
@@ -498,10 +584,12 @@ class MachineSetup internal constructor(
                 } catch (stop: Stop) {
                     if (stop.failure.reason == NeedsPersonReason.SignInNeeded) {
                         synchronized(lock) { if (job.isActive) reusable = stage }
-                        throw Stop(Outcome.Failure(
-                            "$name needs you to sign in to finish the update.",
-                            reason = stop.failure.reason,
-                        ))
+                        throw Stop(
+                            Outcome.Failure(
+                                "$name needs you to sign in to finish the update.",
+                                reason = stop.failure.reason,
+                            )
+                        )
                     }
                     if (!stop.restart || changed) throw stop
                     waiting.wake.value = null
@@ -518,8 +606,10 @@ class MachineSetup internal constructor(
                     refuse(REVIEW)
             }
             live()
-            val stamp = if (action == Action.ROLLBACK)
-                idle.read(shown.target, false) ?: throw Stop(idleFailure(shown.target)) else null
+            val stamp =
+                if (action == Action.ROLLBACK)
+                    idle.read(shown.target, false) ?: throw Stop(idleFailure(shown.target))
+                else null
             return open(true, shown.target) {
                 val preview = rollbackPreview(::live).value()
                 live()
@@ -533,12 +623,15 @@ class MachineSetup internal constructor(
                 }
                 if (preview != shown.plan) refuse(REVIEW)
                 val subscription = fresh(stamp)
-                val result = rollback(guard {
-                    live()
-                    if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
-                    launched = attempt
-                    changed = true
-                })
+                val result =
+                    rollback(
+                        guard {
+                            live()
+                            if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
+                            launched = attempt
+                            changed = true
+                        }
+                    )
                 Outcome.RolledBack(result.value())
             }
         }

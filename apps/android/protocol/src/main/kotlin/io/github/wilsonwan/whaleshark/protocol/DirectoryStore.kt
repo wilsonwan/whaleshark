@@ -27,7 +27,8 @@ data class DirectoryActivity(
 
 private fun Entity.busy() =
     when ((data as? EntityData.Session)?.state) {
-        SessionState.WORKING, SessionState.NEEDS_YOU -> true
+        SessionState.WORKING,
+        SessionState.NEEDS_YOU -> true
         else -> false
     }
 
@@ -108,17 +109,18 @@ class DirectoryStore(private val scope: CoroutineScope) {
     }
 
     /**
-     * Waits for pending subscriptions, then subscribes without a cursor on the same connection.
-     * A non-null result identifies the full reply while [DirectoryActivity.subscription] matches.
+     * Waits for pending subscriptions, then subscribes without a cursor on the same connection. A
+     * non-null result identifies the full reply while [DirectoryActivity.subscription] matches.
      */
     suspend fun refresh(): Long? {
         val source = synchronized(lock) { connection } ?: return null
         while (true) {
             activity.first { !it.pending }
-            val started = synchronized(lock) {
-                if (connection !== source) return null
-                if (inFlight == 0) start() else null
-            } ?: continue
+            val started =
+                synchronized(lock) {
+                    if (connection !== source) return null
+                    if (inFlight == 0) start() else null
+                } ?: continue
             val reset = run(started, null)
             val reading = activity.value
             return started.generation.takeIf {
@@ -139,8 +141,9 @@ class DirectoryStore(private val scope: CoroutineScope) {
             result = started.connection.subscribeDirectory(cursor)
         } finally {
             synchronized(lock) {
-                complete(started.generation, result, cursor).also { publish() }
-            }?.invoke()
+                    complete(started.generation, result, cursor).also { publish() }
+                }
+                ?.invoke()
         }
         return result.reset
     }
@@ -162,15 +165,16 @@ class DirectoryStore(private val scope: CoroutineScope) {
             before != null && before.epoch == next.epoch && next.seq < before.seq -> invalidate()
             !heldOverflowed && gap != null && gap.epoch == next.epoch && next.seq < gap.seq ->
                 invalidate()
-            gap != null && before?.epoch == next.epoch && gap.epoch != next.epoch ->
-                invalidate()
+            gap != null && before?.epoch == next.epoch && gap.epoch != next.epoch -> invalidate()
             else -> {
                 applied = generation
                 if (before != next && held.none { it.epoch == next.epoch && it.seq == next.seq })
                     revision++
                 if (!heldOverflowed) missing = null
                 current = true
-                apply(next, result.entities, result.reset)?.let { return it }
+                apply(next, result.entities, result.reset)?.let {
+                    return it
+                }
             }
         }
         return if (inFlight == 0) judgeHeld() else null
@@ -193,7 +197,9 @@ class DirectoryStore(private val scope: CoroutineScope) {
 
     private fun hold(change: DirectoryChange) {
         val previous = held.lastOrNull()?.let { Cursor(it.epoch, it.seq) } ?: cursor
-        if (change.entities.any { it.busy() } || previous != Cursor(change.epoch, change.previous)) {
+        if (
+            change.entities.any { it.busy() } || previous != Cursor(change.epoch, change.previous)
+        ) {
             invalidate()
         }
         when {

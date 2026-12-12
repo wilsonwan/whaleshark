@@ -91,10 +91,15 @@ internal constructor(
 
     private sealed interface Command {
         data object Connect : Command
+
         data object Start : Command
+
         data object Close : Command
+
         data object NetworkChanged : Command
+
         data object Foreground : Command
+
         class Retry(val expected: VerifiedAttach) : Command
     }
 

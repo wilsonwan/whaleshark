@@ -25,7 +25,8 @@ internal class IdleChecks(private val machine: MachineConnection) {
         val attempt = machine.currentAttach
         val activity = directory.activity.value
         return when {
-            attempt?.state !is MachineState.Connected || !target.sameTarget(attempt.target) ||
+            attempt?.state !is MachineState.Connected ||
+                !target.sameTarget(attempt.target) ||
                 !activity.current -> Idle.UNKNOWN
             activity.busy -> Idle.BUSY
             else -> Idle.IDLE
@@ -43,39 +44,48 @@ internal class IdleChecks(private val machine: MachineConnection) {
 
     fun current(reading: IdleReading, subscription: Long? = null): Boolean {
         val activity = directory.activity.value
-        return activity.current && !activity.busy && reading.revision == activity.revision &&
-            (subscription == null || (!activity.pending && subscription == activity.subscription)) &&
+        return activity.current &&
+            !activity.busy &&
+            reading.revision == activity.revision &&
+            (subscription == null ||
+                (!activity.pending && subscription == activity.subscription)) &&
             (reading.foreground == null || reading.foreground === machine.appVisibility.value) &&
             reading.attempt === machine.currentAttach
     }
 
     suspend fun refresh(reading: IdleReading): Long? {
         if (!current(reading)) return null
-        val subscription = try {
-            withTimeoutOrNull(10.seconds) { directory.refresh() }
-        } catch (_: CallException) {
-            null
-        }
+        val subscription =
+            try {
+                withTimeoutOrNull(10.seconds) { directory.refresh() }
+            } catch (_: CallException) {
+                null
+            }
         return subscription?.takeIf { current(reading, it) }
     }
 
     suspend fun await(target: VerifiedTarget, wake: MutableStateFlow<IdleReading?>): IdleReading? {
-        val signals = combine(
-            machine.attaches,
-            machine.appVisibility,
-            directory.activity,
-            wake,
-        ) { _, _, _, _ -> Unit }
+        val signals =
+            combine(
+                machine.attaches,
+                machine.appVisibility,
+                directory.activity,
+                wake,
+            ) { _, _, _, _ ->
+                Unit
+            }
         fun changedTarget() = machine.currentAttach?.let { !target.sameTarget(it.target) } == true
         while (true) {
             signals.first { changedTarget() || read(target, true) != null }
             if (changedTarget()) return null
             val start = read(target, true) ?: continue
             val requested = wake.value
-            if (requested != null && wake.compareAndSet(requested, null) && requested == start) return start
-            val interrupted = withTimeoutOrNull(60.seconds) {
-                signals.first { !current(start) || wake.value != null }
-            }
+            if (requested != null && wake.compareAndSet(requested, null) && requested == start)
+                return start
+            val interrupted =
+                withTimeoutOrNull(60.seconds) {
+                    signals.first { !current(start) || wake.value != null }
+                }
             if (interrupted == null && current(start)) return start
         }
     }

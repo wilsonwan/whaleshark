@@ -38,21 +38,26 @@ class WaitingUpdateTest : SetupFixture() {
             val opened = client.connect(address, type, trusts)
             if (opened !is SshConnectResult.Connected) return@SshClient opened
             val remote = opened.connection
-            SshConnectResult.Connected(object : SshConnection by remote {
-                override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
-                    return try {
-                        login(handler)
-                        remote.signIn(user, handler)
-                    } catch (e: Exception) {
-                        SignInResult.Failed(e)
+            SshConnectResult.Connected(
+                object : SshConnection by remote {
+                    override suspend fun signIn(
+                        user: String,
+                        handler: SignInHandler,
+                    ): SignInResult {
+                        return try {
+                            login(handler)
+                            remote.signIn(user, handler)
+                        } catch (e: Exception) {
+                            SignInResult.Failed(e)
+                        }
+                    }
+
+                    override suspend fun run(command: String): SshCommand? {
+                        if (command == "sh -s") channel()
+                        return remote.run(command)
                     }
                 }
-
-                override suspend fun run(command: String): SshCommand? {
-                    if (command == "sh -s") channel()
-                    return remote.run(command)
-                }
-            })
+            )
         }
         connections = MachineConnections(phone.scope, phone.parts(client = controlled))
         val entry = phone.entry(server.address)
@@ -93,8 +98,10 @@ class WaitingUpdateTest : SetupFixture() {
     fun busyAndDisconnectedLinksCannotWakeOrSpendTheStage() = loopback {
         live()
         change(2, "working")
-        assertEquals("A session is working on Workbench. Update when it finishes.",
-            setup.update(true).refusal().message)
+        assertEquals(
+            "A session is working on Workbench. Update when it finishes.",
+            setup.update(true).refusal().message,
+        )
         assertFalse("stage" in scripts.calls)
         assertEquals(Outcome.Waiting, setup.update(false))
         change(3, "needs-you")
@@ -103,8 +110,10 @@ class WaitingUpdateTest : SetupFixture() {
         change(4, "idle")
         machine.close()
         machine.state.first { it == MachineState.Idle }
-        assertEquals("The app cannot tell whether Workbench is idle.",
-            setup.update(true).refusal().message)
+        assertEquals(
+            "The app cannot tell whether Workbench is idle.",
+            setup.update(true).refusal().message,
+        )
         assertEquals(Outcome.Cancelled, setup.cancelUpdate())
         assertEquals(1, scripts.calls.count { it == "stage" })
         assertFalse("install" in scripts.calls)
@@ -143,7 +152,10 @@ class WaitingUpdateTest : SetupFixture() {
         val checks = IdleChecks(machine)
         val stamp = checkNotNull(checks.read(setup.ready().target, false))
         val requested = CompletableDeferred<Unit>()
-        peer.answer = { requested.complete(Unit); null }
+        peer.answer = {
+            requested.complete(Unit)
+            null
+        }
         val earlier = async { machine.directory.subscribe() }
         requested.await()
         runTest {
@@ -169,12 +181,18 @@ class WaitingUpdateTest : SetupFixture() {
             val release = CompletableDeferred<Unit>()
             val previous = peer.answer
             when (where) {
-                "login" -> login = { entered.complete(Unit); awaitCancellation() }
+                "login" -> login = {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
                 "probe" -> scripts.before = { _, _ ->
-                    entered.complete(Unit)
-                    runBlocking { withTimeout(WAIT_SECONDS.seconds) { release.await() } }
-                }
-                else -> peer.answer = { entered.complete(Unit); null }
+                        entered.complete(Unit)
+                        runBlocking { withTimeout(WAIT_SECONDS.seconds) { release.await() } }
+                    }
+                else -> peer.answer = {
+                        entered.complete(Unit)
+                        null
+                    }
             }
             setup.update(true)
             entered.await()
@@ -286,7 +304,8 @@ class WaitingUpdateTest : SetupFixture() {
     @Test
     fun onePersonSignInServesAllThreeCommandsAndRefreshDoesNotAsk() = loopback {
         val password = UUID.randomUUID().toString()
-        val protected = TestSshServer(auth = ServerAuth(password = password), setup = scripts::respond)
+        val protected =
+            TestSshServer(auth = ServerAuth(password = password), setup = scripts::respond)
         protected.use {
             phone.pin(it)
             val owner = MachineConnection(phone.entry(it.address), phone.parts(), phone.scope)
@@ -298,7 +317,10 @@ class WaitingUpdateTest : SetupFixture() {
             assertEquals(2, phone.prompts.questions.size)
             phone.prompts.questions.clear()
             assertEquals(listOf("probe", "probe", "stage", "stopped"), scripts.calls)
-            assertEquals(NeedsPersonReason.SignInNeeded, engine.progress.value.refreshFailure?.reason)
+            assertEquals(
+                NeedsPersonReason.SignInNeeded,
+                engine.progress.value.refreshFailure?.reason,
+            )
         }
     }
 
@@ -337,7 +359,9 @@ class WaitingUpdateTest : SetupFixture() {
             runBlocking {
                 withTimeout(WAIT_SECONDS.seconds) {
                     machine.retryAfterChange(machine.currentAttach!!)
-                    machine.state.first { it is MachineState.Connected && it.connectionNumber == 1L }
+                    machine.state.first {
+                        it is MachineState.Connected && it.connectionNumber == 1L
+                    }
                 }
             }
             delay(59999.milliseconds)

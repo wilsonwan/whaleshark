@@ -156,12 +156,13 @@ internal class Shell(
                     else connection?.let { createSessions(it, project) }
                 val setup =
                     if (connection === old?.connection && entry == old?.entry) old.setup
-                    else connection?.let { link ->
-                        MachineSetup(link, scope) { target ->
-                            val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
-                            target.address in allowedEntry?.addresses.orEmpty()
+                    else
+                        connection?.let { link ->
+                            MachineSetup(link, scope) { target ->
+                                val allowedEntry = entry.reachable(Build.VERSION.SDK_INT, allowed())
+                                target.address in allowedEntry?.addresses.orEmpty()
+                            }
                         }
-                    }
                 Machine(entry, connection, project, sessions, setup)
             }
     }
