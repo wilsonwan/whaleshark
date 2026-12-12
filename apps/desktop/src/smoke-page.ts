@@ -699,6 +699,100 @@ function seenOnAnyChange(condition: () => boolean, what: string, timeoutMs: numb
   });
 }
 
+async function pickSuggestion(
+  field: HTMLTextAreaElement,
+  typed: string,
+  option: string,
+  expected: string,
+) {
+  const offered = seenOnAnyChange(
+    () => optionNamed(document, option) !== null,
+    `the option ${option}`,
+    turnTimeoutMs,
+  );
+  typeInto(field, typed);
+  await offered;
+  const picked = seenOnAnyChange(
+    () => field.value === expected && !field.hasAttribute("aria-controls"),
+    `the field to hold "${expected}"`,
+    turnTimeoutMs,
+  );
+  optionNamed(document, option)!.click();
+  await picked;
+}
+
+async function sha256(file: File) {
+  const bytes = await file.arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function sentAttachments(root: ParentNode, hashes: readonly string[]) {
+  const message = conversationParts(root, 'article[aria-label="You"]').findLast((entry) =>
+    entry.textContent?.startsWith("attachments"),
+  );
+  return (
+    !!message &&
+    !!message.querySelector('[role="group"][aria-label^="dot.png, "]') &&
+    !!message.querySelector('[role="group"][aria-label^="hello.txt, "]') &&
+    conversationParts(root, 'article[aria-label="Fake agent"] [data-body]').some(
+      (body) => follows(body, message) && hashes.every((hash) => body.textContent?.includes(hash)),
+    )
+  );
+}
+
+async function checkComposerInputs() {
+  const field = messageField(document)!;
+  await pickSuggestion(field, "/ec", "/echo", "/echo ");
+  const echoed = seenOnAnyChange(
+    () =>
+      userMessageCount(document, "/echo hi") === 1 &&
+      conversationParts(document, 'article[aria-label="Fake agent"] [data-body]').some(
+        (body) => body.textContent === "hi",
+      ) &&
+      smokeSessionState(document) === "Done",
+    "the echo reply hi",
+    turnTimeoutMs,
+  );
+  typeInto(field, field.value + "hi");
+  pressEnter(field, false);
+  await echoed;
+  await pickSuggestion(field, "@not", "notes.txt", "@notes.txt ");
+  typeInto(field, "attachments");
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const files = [
+    new File([png], "dot.png", { type: "image/png" }),
+    new File(["Hello"], "hello.txt", { type: "text/plain" }),
+  ];
+  const hashes = await Promise.all(files.map(sha256));
+  const dataTransfer = new DataTransfer();
+  for (const file of files) dataTransfer.items.add(file);
+  const ready = seenOnAnyChange(
+    () =>
+      files.every((file) =>
+        document.querySelector(
+          `[role="group"][aria-label^="${file.name}, "][aria-label$=", ready"] button[aria-label="Remove ${file.name}"]`,
+        ),
+      ),
+    "both uploads to be ready",
+    turnTimeoutMs,
+  );
+  field.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  await ready;
+  const received = seenOnAnyChange(
+    () => sentAttachments(document, hashes) && smokeSessionState(document) === "Done",
+    "both attachment chips and their hashes in the reply",
+    turnTimeoutMs,
+  );
+  pressEnter(field, false);
+  await received;
+}
+
 async function checkSteering() {
   await sendFromComposer("steps");
   await seenOnAnyChange(
@@ -898,6 +992,7 @@ export async function checkSession() {
   );
   await chooseMode("new-session", "Ask for everything");
   await checkModelStart();
+  await checkComposerInputs();
   await checkSteering();
   await sendFromComposer("default");
   await until(

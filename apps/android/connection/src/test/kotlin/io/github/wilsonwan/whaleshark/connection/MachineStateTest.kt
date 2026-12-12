@@ -1,0 +1,501 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.HOME
+import io.github.wilsonwan.whaleshark.connection.FakePhone.Companion.TAILNET
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.AuthRejected
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.HostKeyChanged
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.HostKeyUnknown
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.KeyUnreadable
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason.SignInNeeded
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.Bye
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class MachineStateTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private lateinit var fixture: AttachFixture
+    private val changedHome = HostKeyChanged(HOME, "SHA256:old", "SHA256:new")
+    private val changedTailnet = HostKeyChanged(TAILNET, "SHA256:old2", "SHA256:new2")
+    private val notFound = AttachResult.Unreachable(HOME, UnreachableKind.Dns)
+
+    @Before
+    fun makeFixture() {
+        fixture = AttachFixture(temporary)
+    }
+
+    @After
+    fun stop() {
+        fixture.close()
+        fixture.prompts.askedNothing()
+    }
+
+    private fun phoneTest(body: suspend TestScope.(FakePhone) -> Unit) = runTest {
+        val phone = FakePhone(this, fixture)
+        body(phone)
+        phone.end()
+    }
+
+    private suspend fun FakePhone.next() = attempts.receive()
+
+    @Test
+    fun nothingIsTriedUntilTheAppAsks() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.networkChanged()
+        machine.foreground()
+        machine.close()
+        delay(1.days)
+        phone.noAttempt()
+        assertEquals(MachineState.Idle, machine.state.value)
+    }
+
+    @Test
+    fun bothKindsOfAttemptConnect() = phoneTest { phone ->
+        for (person in listOf(false, true)) {
+            val machine = phone.machine()
+            if (person) machine.connect() else machine.start()
+            val attempt = phone.next()
+            assertEquals(person, attempt.person)
+            assertEquals(MachineState.Connecting(person), machine.state.value)
+            phone.attach(attempt)
+            assertEquals(
+                MachineState.Connected(
+                    AppInfo("whaleshark-server", "3.2.1"),
+                    emptyList(),
+                    emptyList(),
+                ),
+                machine.reaches<MachineState.Connected>(),
+            )
+            assertEquals(3L, machine.directory.cursor?.seq)
+            machine.start()
+            machine.connect()
+            delay(1.days)
+            phone.noAttempt()
+            assertTrue(machine.state.value is MachineState.Connected)
+        }
+    }
+
+    @Test
+    fun connectedComesOnlyAfterTheDirectoryAnswered() = phoneTest { phone ->
+        phone.server.answer = { null }
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        phone.settle()
+        assertEquals(listOf("directory.subscribe"), phone.server.requests.map { it.method })
+        assertEquals(MachineState.Connecting(person = false), machine.state.value)
+        val request = phone.server.requests.single()
+        phone.links.single().server.send(phone.server.answerFromExamples(request))
+        machine.reaches<MachineState.Connected>()
+    }
+
+    @Test
+    fun aReasonForThePersonStopsTheRetriesUntilTheyTryAgain() = phoneTest { phone ->
+        val reasons =
+            listOf(HostKeyUnknown(HOME), changedHome, SignInNeeded, AuthRejected, KeyUnreadable)
+        val machine = phone.machine()
+        machine.start()
+        for (reason in reasons) {
+            phone.next().end(AttachResult.NeedsPerson(reason))
+            phone.settle()
+            assertEquals(MachineState.NeedsPerson(reason), machine.state.value)
+            machine.start()
+            machine.networkChanged()
+            machine.foreground()
+            delay(1.days)
+            phone.noAttempt()
+            machine.connect()
+        }
+        assertTrue(phone.next().person)
+    }
+
+    @Test
+    fun aServerThatIsNotInstalledIsLookedForEveryFiveMinutes() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        var attempt = phone.next()
+        for (reason in NotInstalledReason.entries + NotInstalledReason.entries) {
+            attempt.end(AttachResult.NotInstalled(reason))
+            phone.settle()
+            assertEquals(MachineState.NotInstalled(reason, NOW + 300_000), machine.state.value)
+            machine.networkChanged()
+            attempt = phone.attemptAfter(5.minutes)
+            assertEquals(false, attempt.person)
+        }
+        attempt.end(AttachResult.NotInstalled(NotInstalledReason.Missing))
+        machine.reaches<MachineState.NotInstalled>()
+        machine.connect()
+        phone.settle()
+        assertTrue(phone.next().person)
+    }
+
+    @Test
+    fun aServerWithAnotherMajorVersionIsNotTriedAgainUntilThePersonDoes() = phoneTest { phone ->
+        phone.server.greeting = Hello(2, emptyList(), AppInfo("whaleshark-server", "9.0.0"))
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        assertEquals(
+            MachineState.Incompatible(AppInfo("whaleshark-server", "9.0.0"), 2),
+            machine.reaches<MachineState.Incompatible>(),
+        )
+        assertEquals(emptyList<Any>(), phone.server.requests)
+        phone.nothingIsOpen()
+        machine.networkChanged()
+        machine.foreground()
+        delay(1.days)
+        phone.noAttempt()
+        machine.connect()
+        assertTrue(phone.next().person)
+    }
+
+    private val waits = listOf(1, 2, 4, 8, 16, 30, 30)
+
+    @Test
+    fun eachKindOfRetryWaitsLongerUpTo30Seconds() = phoneTest { phone ->
+        val failures =
+            listOf(
+                AttachResult.Failed("No luck.") to
+                    { at: Long ->
+                        MachineState.Failed("No luck.", at)
+                    },
+                AttachResult.NotRunning to { at: Long -> MachineState.NotRunning(at) },
+                notFound to
+                    { at: Long ->
+                        MachineState.Failed("10.0.0.7 could not be found.", at)
+                    },
+            )
+        for ((failure, state) in failures) {
+            val machine = phone.machine()
+            machine.start()
+            var attempt = phone.next()
+            for (wait in waits) {
+                attempt.end(failure)
+                phone.settle()
+                assertEquals(state(NOW + wait * 1000), machine.state.value)
+                attempt = phone.attemptAfter(wait.seconds)
+                assertEquals(false, attempt.person)
+            }
+            machine.close()
+        }
+    }
+
+    @Test
+    fun aWaitIsShortenedByAtMostAFifth() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        for ((shortening, wait) in listOf(1.0 to 800L, 0.5 to 1800L, 1.0 to 3200L)) {
+            phone.shortening = shortening
+            phone.next().end(AttachResult.NotRunning)
+            phone.settle()
+            assertEquals(MachineState.NotRunning(NOW + wait), machine.state.value)
+            delay(wait.milliseconds)
+        }
+        phone.next()
+    }
+
+    @Test
+    fun aConnectionStartsTheWaitsAgainOnlyAfter60Seconds() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        for (wait in listOf(1, 2, 4)) {
+            phone.next().end(AttachResult.NotRunning)
+            phone.settle()
+            delay(wait.seconds)
+        }
+        suspend fun lostAfter(seconds: Int): MachineState.Reconnecting {
+            phone.attach(phone.next())
+            machine.reaches<MachineState.Connected>()
+            delay(seconds.seconds)
+            phone.link.send(Bye("stopping", "The server is stopping"))
+            return machine.reaches()
+        }
+        assertEquals(
+            MachineState.Reconnecting(NOW + 8_000, "The server is stopping"),
+            lostAfter(59),
+        )
+        assertEquals(1_000, lostAfter(60).nextAttemptAt - NOW)
+        assertEquals(2_000, lostAfter(0).nextAttemptAt - NOW)
+    }
+
+    @Test
+    fun thePersonAndAFreshStartBeginWithTheShortestWait() = phoneTest { phone ->
+        val machine = phone.machine()
+        suspend fun failTwice() {
+            repeat(2) {
+                phone.next().end(AttachResult.NotRunning)
+                phone.settle()
+            }
+        }
+        machine.start()
+        failTwice()
+        assertEquals(MachineState.NotRunning(NOW + 2_000), machine.state.value)
+        machine.connect()
+        phone.next().end(AttachResult.NotRunning)
+        phone.settle()
+        assertEquals(MachineState.NotRunning(NOW + 1_000), machine.state.value)
+        failTwice()
+        machine.close()
+        machine.start()
+        phone.next().end(AttachResult.NotRunning)
+        phone.settle()
+        assertEquals(MachineState.NotRunning(NOW + 1_000), machine.state.value)
+    }
+
+    @Test
+    fun aNetworkChangeEndsAWaitAndAnyAttemptItMeets() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        repeat(6) {
+            phone.attemptNow().end(notFound)
+            phone.settle()
+            phone.noAttempt()
+            machine.networkChanged()
+        }
+        val attempt = phone.attemptNow()
+        machine.networkChanged()
+        phone.settle()
+        phone.noAttempt()
+        attempt.end(notFound)
+        phone.attemptNow().end(notFound)
+        phone.settle()
+        assertEquals(NOW + 30_000, (machine.state.value as MachineState.Failed).nextAttemptAt)
+        phone.attemptAfter(30.seconds)
+    }
+
+    @Test
+    fun comingToTheForegroundDoesNotEndAWait() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        phone.next().end(notFound)
+        phone.settle()
+        machine.foreground()
+        machine.start()
+        phone.attemptAfter(1.seconds)
+    }
+
+    @Test
+    fun thePersonReplacesABackgroundAttemptOnceItHasEnded() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        val background = phone.next()
+        machine.connect()
+        machine.connect()
+        val person = phone.next()
+        assertEquals(listOf(false, true), listOf(background.person, person.person))
+        assertEquals(1, phone.running)
+        assertEquals(MachineState.Connecting(person = true), machine.state.value)
+        machine.connect()
+        machine.start()
+        machine.foreground()
+        phone.settle()
+        phone.noAttempt()
+        assertEquals(1, phone.running)
+        phone.attach(person)
+        machine.reaches<MachineState.Connected>()
+        delay(1.minutes)
+        phone.noAttempt()
+    }
+
+    @Test
+    fun anUnreachableAddressIsFollowedByTheNextAndTheLastThatWorkedComesFirst() =
+        phoneTest { phone ->
+            val third = Address("bench.lan", 2222)
+            val machine = phone.machine(HOME, TAILNET, third)
+            machine.start()
+            for ((address, kind) in
+                listOf(HOME to UnreachableKind.Dns, TAILNET to UnreachableKind.Refused)) {
+                val attempt = phone.next()
+                assertEquals(address, attempt.address)
+                attempt.end(AttachResult.Unreachable(address, kind))
+            }
+            val works = phone.next()
+            assertEquals(third, works.address)
+            phone.attach(works)
+            machine.reaches<MachineState.Connected>()
+            phone.link.send(Bye("stopping", "The server is stopping"))
+
+            val kinds = listOf(UnreachableKind.TimeOut, UnreachableKind.Unreachable)
+            for ((address, kind) in listOf(third, HOME).zip(kinds)) {
+                val attempt = phone.next()
+                assertEquals(address, attempt.address)
+                attempt.end(AttachResult.Unreachable(address, kind))
+            }
+            val last = phone.next()
+            assertEquals(TAILNET, last.address)
+            last.end(AttachResult.Unreachable(TAILNET, UnreachableKind.Refused))
+            val failed = machine.reaches<MachineState.Failed>()
+            assertEquals("100.101.102.103:22 refused the connection.", failed.message)
+        }
+
+    @Test
+    fun anyOtherFailureLeavesTheOtherAddressesAlone() = phoneTest { phone ->
+        val failures =
+            listOf(
+                AttachResult.NeedsPerson(AuthRejected),
+                AttachResult.NeedsPerson(SignInNeeded),
+                AttachResult.NeedsPerson(KeyUnreadable),
+                AttachResult.NeedsPerson(HostKeyUnknown(HOME)),
+                AttachResult.NotInstalled(NotInstalledReason.Old),
+                AttachResult.NotRunning,
+                AttachResult.Failed("No luck."),
+            )
+        for (failure in failures) {
+            val machine = phone.machine(HOME, TAILNET)
+            machine.start()
+            phone.next().end(failure)
+            phone.settle()
+            phone.noAttempt()
+            assertTrue("$failure", machine.state.value !is MachineState.Connecting)
+            machine.close()
+        }
+    }
+
+    @Test
+    fun anAddressWithAChangedHostKeyIsReportedWhenAnotherConnects() = phoneTest { phone ->
+        for (person in listOf(false, true)) {
+            val machine = phone.machine(HOME, TAILNET)
+            if (person) machine.connect() else machine.start()
+            phone.next().end(AttachResult.NeedsPerson(changedHome))
+            val second = phone.next()
+            assertEquals(TAILNET to person, second.address to second.person)
+            phone.attach(second)
+            assertEquals(
+                listOf(changedHome),
+                machine.reaches<MachineState.Connected>().changedHostKeys,
+            )
+
+            phone.link.send(Bye("stopping", "The server is stopping"))
+            val third = phone.next()
+            assertEquals(TAILNET, third.address)
+            phone.attach(third)
+            assertEquals(
+                emptyList<HostKeyChanged>(),
+                machine.reaches<MachineState.Connected>().changedHostKeys,
+            )
+        }
+    }
+
+    @Test
+    fun aChangedHostKeyStopsTheRetriesWhenNoAddressConnects() = phoneTest { phone ->
+        val unreachable = AttachResult.Unreachable(TAILNET, UnreachableKind.TimeOut)
+        val endings =
+            listOf(unreachable, AttachResult.NeedsPerson(changedTailnet), AttachResult.NotRunning)
+        for (person in listOf(false, true)) {
+            for (second in endings) {
+                val machine = phone.machine(HOME, TAILNET)
+                if (person) machine.connect() else machine.start()
+                phone.next().end(AttachResult.NeedsPerson(changedHome))
+                phone.next().end(second)
+                phone.settle()
+                assertEquals(MachineState.NeedsPerson(changedHome), machine.state.value)
+                delay(1.days)
+                phone.noAttempt()
+            }
+            val machine = phone.machine(HOME, TAILNET)
+            if (person) machine.connect() else machine.start()
+            phone.next().end(AttachResult.NeedsPerson(changedHome))
+            phone.server.greeting = Bye("busy", "The server already has 256 connections")
+            phone.attach(phone.next())
+            phone.settle()
+            assertEquals(MachineState.NeedsPerson(changedHome), machine.state.value)
+        }
+    }
+
+    @Test
+    fun theMessageSaysWhenTailscaleLooksOff() = phoneTest { phone ->
+        suspend fun message(address: Address, kind: UnreachableKind, vpn: Boolean): String {
+            phone.vpnIsActive = vpn
+            val machine = phone.machine(address)
+            machine.start()
+            phone.next().end(AttachResult.Unreachable(address, kind))
+            return machine.reaches<MachineState.Failed>().message.also { machine.close() }
+        }
+        assertEquals(
+            "100.101.102.103:22 did not answer in time. Tailscale looks off on this phone.",
+            message(TAILNET, UnreachableKind.TimeOut, vpn = false),
+        )
+        assertEquals(
+            "100.101.102.103:22 did not answer in time.",
+            message(TAILNET, UnreachableKind.TimeOut, vpn = true),
+        )
+        assertEquals(
+            "10.0.0.7:22 did not answer in time.",
+            message(HOME, UnreachableKind.TimeOut, vpn = false),
+        )
+    }
+
+    private suspend fun FakePhone.failsWith(message: String) {
+        val machine = machine()
+        machine.start()
+        attach(next())
+        assertEquals(
+            MachineState.Failed(message, NOW + 1_000),
+            machine.reaches<MachineState.Failed>(),
+        )
+        assertEquals(1, links.last().closed)
+        attemptAfter(1.seconds)
+        machine.close()
+    }
+
+    @Test
+    fun aByeBeforeTheHelloFailsWithItsMessageAndIsRetried() = phoneTest { phone ->
+        phone.server.greeting = Bye("busy", "The server already has 256 connections")
+        phone.failsWith("The server already has 256 connections")
+        phone.server.greeting = Bye("busy", "m".repeat(400))
+        phone.failsWith("m".repeat(300))
+        phone.server.greeting = Bye("busy", "Too\u0007 busy")
+        phone.failsWith("Too? busy")
+        phone.server.greeting = Bye("busy", "")
+        phone.failsWith("The server on Workbench ended the connection.")
+    }
+
+    @Test
+    fun aServerThatDoesNotFollowTheProtocolFailsAndIsRetried() = phoneTest { phone ->
+        phone.server.greeting = event("too.early")
+        phone.failsWith(
+            "This app could not read the server on Workbench: " +
+                "a event message came before the server's hello."
+        )
+        phone.server.greeting = ScriptedServer().greeting
+        phone.server.answer = {
+            Reply.Failure(it.id, ReplyError(ErrorCodes.INTERNAL, "secret-detail"))
+        }
+        phone.failsWith("The server on Workbench did not send its directory.")
+    }
+
+    @Test
+    fun theStartOfTheProtocolGetsTheTimeTheStatusLineLeft() = phoneTest { phone ->
+        phone.server.answer = { null }
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next(), timeLeft = 12.seconds)
+        delay(12.seconds - 1.milliseconds)
+        phone.settle()
+        assertEquals(MachineState.Connecting(person = false), machine.state.value)
+        delay(1.milliseconds)
+        phone.settle()
+        assertEquals(
+            MachineState.Failed("Workbench did not answer within 30 seconds.", NOW + 1_000),
+            machine.state.value,
+        )
+        phone.nothingIsOpen()
+    }
+}

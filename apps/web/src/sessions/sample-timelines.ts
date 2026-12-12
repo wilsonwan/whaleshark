@@ -448,6 +448,15 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         id: "u1",
         kind: "user",
         text: "Add virtualised scrolling to the diff view, so a 20,000-line diff scrolls smoothly.",
+        attachments: [
+          {
+            id: "sample-diff",
+            kind: "image",
+            mediaType: "image/png",
+            name: "diff.png",
+            size: 20_480,
+          },
+        ],
         time: ago(3 * minute),
       },
     ],
@@ -559,6 +568,9 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         id: "u1",
         kind: "user",
         text: "Find out why the terminal worker drops output after a long build.",
+        attachments: [
+          { id: "sample-build", kind: "file", mediaType: null, name: "build.log", size: 7_821 },
+        ],
         time: ago(2 * hour + 10 * minute),
       },
       {

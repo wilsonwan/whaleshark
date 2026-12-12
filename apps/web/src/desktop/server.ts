@@ -2,6 +2,7 @@ import {
   eventDataSchema,
   isMethodName,
   methods,
+  maxFileBytes,
   type KnownEvent,
   type MethodName,
   type MethodSpec,
@@ -73,6 +74,11 @@ export interface DesktopServer {
     params: Params<M>,
     options?: RequestOptions,
   ): Promise<RequestOutcome<M>>;
+  upload(
+    params: Omit<Params<"attachments.upload">, "transfer">,
+    bytes: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<RequestOutcome<"attachments.upload">>;
   /** Asks for an attempt now. */
   retry(): void;
   /** Calls the listener with each change of state. Returns an unsubscribe. */
@@ -272,7 +278,15 @@ export function readEvent(value: unknown): ServerEventMessage | undefined {
   } as ServerEventMessage;
 }
 
-const serverMethods = ["getState", "request", "retry", "onStateChange", "onEvent"] as const;
+const serverMethods = [
+  "getState",
+  "request",
+  "upload",
+  "dropUpload",
+  "retry",
+  "onStateChange",
+  "onEvent",
+] as const;
 
 /**
   Reads the `server` part the preload exposes. Undefined when it is missing or malformed.
@@ -302,6 +316,12 @@ export function readServer(value: unknown): DesktopServer | undefined {
   };
   let chosen: string | undefined;
   let streamed = false;
+  let nextUpload = 0;
+  let selection = 0;
+  const choose = (machine: string) => {
+    if (machine !== chosen) selection++;
+    chosen = machine;
+  };
   const stateListeners = new Set<(state: ServerState) => void>();
   const stateOf = (value: unknown): ServerState =>
     readState(value) ?? {
@@ -311,7 +331,7 @@ export function readServer(value: unknown): DesktopServer | undefined {
   subscribe("onStateChange", (value) => {
     streamed = true;
     const state = stateOf(value);
-    chosen = state.machine;
+    choose(state.machine);
     for (const listener of stateListeners) listener(state);
   });
   const fromChosen = (message: unknown) => {
@@ -322,7 +342,7 @@ export function readServer(value: unknown): DesktopServer | undefined {
     getState: async () => {
       try {
         const state = stateOf(await raw.getState!());
-        if (!streamed) chosen = state.machine;
+        if (!streamed) choose(state.machine);
         return state;
       } catch {
         return { ...unreadableState, machine: chosen ?? localMachine };
@@ -336,6 +356,31 @@ export function readServer(value: unknown): DesktopServer | undefined {
         return readOutcome(method, reply);
       } catch {
         return invalidOutcome;
+      }
+    },
+    upload: async (params, bytes, signal) => {
+      const machine = chosen;
+      if (machine === undefined) return { outcome: "failure", reason: "not_connected" };
+      if (bytes.byteLength > maxFileBytes || bytes.byteLength !== params.size)
+        return invalidOutcome;
+      const lost = { outcome: "failure", reason: "connection_lost" } as const;
+      if (signal.aborted) return lost;
+      const id = ++nextUpload;
+      const started = selection;
+      const drop = () => raw.dropUpload!(id, machine);
+      signal.addEventListener("abort", drop, { once: true });
+      try {
+        const buffer =
+          bytes.byteLength === bytes.buffer.byteLength
+            ? bytes.buffer
+            : Uint8Array.from(bytes).buffer;
+        const reply = await raw.upload!(params, buffer, id, machine);
+        if (signal.aborted || started !== selection || !fromChosen(reply)) return lost;
+        return readOutcome("attachments.upload", reply);
+      } catch {
+        return invalidOutcome;
+      } finally {
+        signal.removeEventListener("abort", drop);
       }
     },
     retry: () => {

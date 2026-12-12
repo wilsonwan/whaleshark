@@ -1,3 +1,4 @@
+import { forgetMachineDrafts } from "../composer/drafts";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
 export interface MachinesState {
@@ -16,6 +17,12 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
   let state: MachinesState = { machines: [], storeProblem: null };
   const listeners = new Set<() => void>();
   const set = (change: Partial<MachinesState>) => {
+    if (change.machines) {
+      const saved = new Set(change.machines.map((machine) => machine.id));
+      for (const { id } of state.machines) {
+        if (!saved.has(id)) forgetMachineDrafts(id);
+      }
+    }
     state = { ...state, ...change };
     for (const listener of listeners) listener();
   };

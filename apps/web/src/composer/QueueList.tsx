@@ -18,7 +18,7 @@ const kindLabels: Record<QueueEntry["kind"], string> = {
 };
 
 interface Actions {
-  fieldHasText: boolean;
+  occupied: boolean;
   turnRuns: boolean;
   pending: ReadonlySet<string>;
   onEdit: (entry: QueueEntry) => void;
@@ -38,6 +38,12 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
           <Revealed text={cut(entry.text, rowTextLimit)} />
         </span>
       </Tooltip>
+      {entry.attachments?.length ? (
+        <span className="shrink-0 text-muted">
+          +{entry.attachments.length}{" "}
+          {entry.attachments.length === 1 ? "attachment" : "attachments"}
+        </span>
+      ) : null}
       <span id={descriptionId} className="sr-only">
         <Revealed text={cut(entry.text, fullTextLimit)} />
       </span>
@@ -46,18 +52,20 @@ function EntryRow({ entry, ...actions }: { entry: QueueEntry } & Actions) {
           <IconButton
             label="Edit"
             icon={<Pencil />}
-            tooltip={
-              actions.fieldHasText ? "Empty the field first to edit this message" : undefined
-            }
+            tooltip={actions.occupied ? "Empty the field first to edit this message" : undefined}
             focusableWhenDisabled
-            disabled={actions.fieldHasText || busy}
+            disabled={actions.occupied || busy}
             onClick={() => actions.onEdit(entry)}
           />
           {actions.turnRuns ? null : (
             <IconButton
               label="Send now"
               icon={<Send />}
-              disabled={busy}
+              tooltip={
+                actions.occupied ? "Empty the field first to send this message now" : undefined
+              }
+              focusableWhenDisabled
+              disabled={actions.occupied || busy}
               onClick={() => actions.onSendNow(entry)}
             />
           )}
