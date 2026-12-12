@@ -6,7 +6,9 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.listAgents
+import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.startSession
@@ -46,6 +48,12 @@ class SessionActions(
     private val invalidText = Failure("Enter a message of 1 to 100,000 characters.")
 
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
+
+    suspend fun pages(connection: Connected, session: String) =
+        withContext(dispatcher) { client.call(listPages(session), writeOn = connection) }
+
+    suspend fun page(connection: Connected, session: String, page: String) =
+        withContext(dispatcher) { client.call(readPage(session, page), writeOn = connection) }
 
     suspend fun agents(connection: Connected? = null) =
         withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }

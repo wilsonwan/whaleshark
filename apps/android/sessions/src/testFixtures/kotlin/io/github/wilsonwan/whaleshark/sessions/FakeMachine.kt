@@ -236,6 +236,45 @@ class FakeMachine(
 
     private fun itemBytes(item: JsonObject) = item.toString().encodeToByteArray().size + 1
 
+    private val documents = mutableMapOf<Pair<String, String>, String>()
+
+    suspend fun showPage(session: String, id: String, title: String, html: String?) {
+        val old = items(session).values.find { it["page"] == JsonPrimitive(id) }
+        val next = seq(session) + 1
+        val key = session to id
+        if (html == null) documents.remove(key) else documents[key] = html
+        publish(
+            session,
+            buildJsonObject {
+                put("kind", "page")
+                put("page", id)
+                put("id", old?.string("id") ?: "item-$next")
+                put("seq", old?.number("seq") ?: next)
+                put("time", old?.number("time") ?: next)
+                put("rev", next)
+                put("title", title)
+                put("size", html?.encodeToByteArray()?.size ?: old?.number("size")?.toInt() ?: 0)
+                put("removed", html == null)
+            },
+        )
+    }
+
+    private fun records(session: String) =
+        items(session)
+            .values
+            .filter { it.string("kind") == "page" }
+            .sortedByDescending { it.number("seq") }
+            .map {
+                buildJsonObject {
+                    put("id", it.string("page"))
+                    put("title", it.string("title"))
+                    put("size", it.number("size"))
+                    put("removed", it.getValue("removed"))
+                    put("createdAt", it.number("time"))
+                    put("updatedAt", it.number("rev"))
+                }
+            }
+
     private fun page(items: List<JsonObject>): JsonObject {
         var bytes = 0
         val rows =
@@ -321,6 +360,19 @@ class FakeMachine(
         }
         if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
         when (call.method) {
+            "pages.list" -> return ok(buildJsonObject { put("pages", JsonArray(records(id))) })
+            "pages.read" -> {
+                val key = params.string("page")
+                val record =
+                    records(id).find { it.string("id") == key } ?: return refused("not_found")
+                if (record.getValue("removed").jsonPrimitive.boolean) return refused("page_removed")
+                return ok(
+                    buildJsonObject {
+                        put("page", record)
+                        put("html", documents.getValue(id to key))
+                    }
+                )
+            }
             "timeline.fetch" -> {
                 val before = params["before"]?.jsonPrimitive?.long
                 return ok(

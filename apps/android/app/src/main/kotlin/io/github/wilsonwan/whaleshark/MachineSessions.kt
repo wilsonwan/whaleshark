@@ -27,7 +27,7 @@ internal class MachineSessions(
     name: String,
     parent: CoroutineScope,
     project: MutableStateFlow<String?>,
-    worker: CoroutineDispatcher = Dispatchers.Default,
+    val worker: CoroutineDispatcher = Dispatchers.Default,
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
     clock: TimeSource = TimeSource.Monotonic,
@@ -48,6 +48,20 @@ internal class MachineSessions(
     private val opened = MutableStateFlow<TimelineStore?>(null)
     val timeline = opened.asStateFlow()
     private val retryStore = MutableStateFlow<TimelineStore?>(null)
+
+    var page by mutableStateOf<PageViewer?>(null)
+        private set
+
+    fun openPage(store: TimelineStore, id: String, title: String) {
+        if (opened.value !== store || selected.value != store.session) return
+        closePage()
+        page = PageViewer(this, store, id, title).also { it.observe() }
+    }
+
+    fun closePage() {
+        page?.release()
+        page = null
+    }
 
     fun composerFor(id: String, epoch: String): ComposerState {
         val previous = composers[id]
@@ -81,6 +95,10 @@ internal class MachineSessions(
                 val row = id?.let(::session)
                 if (row != null) newSession.lastProject = row.project
                 newSession.updateDirectory(snapshot)
+                page?.let {
+                    if (row == null || it.store.session != id || it.epoch != epoch) closePage()
+                    else it.observe()
+                }
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
                 if (composer !== controls) composer?.request?.leave()
@@ -100,6 +118,7 @@ internal class MachineSessions(
         scope.launch {
             timeline.collectLatest { store ->
                 store?.snapshot?.collect {
+                    page?.observe()
                     composers[store.session]?.request?.checkTimeline()
                 }
             }
@@ -118,6 +137,7 @@ internal class MachineSessions(
                 val store = opened.value
                 if (store?.session == id && (store == null || retry !== store)) return@collect
                 retryStore.compareAndSet(retry, null)
+                closePage()
                 opened.value = null
                 store?.close()
                 opened.value =
@@ -128,7 +148,10 @@ internal class MachineSessions(
         }
     }
 
-    fun cancel() = scope.cancel()
+    fun cancel() {
+        closePage()
+        scope.cancel()
+    }
 }
 
 internal class AgentList(private val machine: MachineSessions, private val clock: TimeSource) {

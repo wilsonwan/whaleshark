@@ -5,6 +5,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Cursor
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.TimelineChange
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.protocol.TimelineSubscription
@@ -42,6 +44,8 @@ enum class TimelineRetry {
 
 data class TimelineFailure(val message: String, val retry: TimelineRetry)
 
+data class PageRevision(val rev: Long, val content: ItemContent.Page)
+
 data class TimelineSnapshot(
     val items: List<TimelineItem> = emptyList(),
     val older: Boolean = false,
@@ -51,6 +55,7 @@ data class TimelineSnapshot(
     val loadingOlder: Boolean = false,
     val appended: Long = 0,
     val cursor: Cursor? = null,
+    val pages: Map<String, PageRevision> = emptyMap(),
 ) {
     val failure
         get() = problem?.message
@@ -294,8 +299,15 @@ internal constructor(
         previous: TimelineSnapshot = mutable.value,
         olderPage: Boolean? = null,
     ) {
+        val pages = previous.pages.toMutableMap()
         val byId = previous.items.associateByTo(HashMap()) { it.id }
         for (item in incoming) {
+            val content = item.content
+            if (content is ItemContent.Page && item.rev > (pages[content.page]?.rev ?: -1)) {
+                pages[content.page] = PageRevision(item.rev, content)
+                if (pages.size > ProtocolLimits.MAX_PAGES_PER_SESSION)
+                    pages.remove(pages.keys.first())
+            }
             val old = byId[item.id]
             if (old == null || item.rev > old.rev) byId[item.id] = item
         }
@@ -330,6 +342,7 @@ internal constructor(
         mutable.value =
             previous.copy(
                 items = items,
+                pages = Collections.unmodifiableMap(pages),
                 cursor = cursor,
                 older = start > 0 || (olderPage ?: previous.older),
                 current = previous.current && !detach,

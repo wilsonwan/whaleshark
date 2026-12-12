@@ -15,6 +15,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TimelineBoundsTest {
+    @Test
+    fun pageRevisionsAreBoundedEvenIfThePeerSendsMoreThanFiftyIds() = runTest {
+        val machine = fake()
+        val store = testActions(machine).open("s")
+        settle()
+        for (index in 1..51) machine.showPage("s", "page-$index", "Chart", "ok")
+        settle()
+        assertEquals(50, store.view.pages.size)
+        assertEquals(51L, store.view.pages.getValue("page-51").rev)
+    }
+
     private fun large(index: Int, size: Int = 1024 * 1024): JsonObject {
         val item = row(index).with("future", JsonPrimitive(""))
         val space = size - item.toString().length

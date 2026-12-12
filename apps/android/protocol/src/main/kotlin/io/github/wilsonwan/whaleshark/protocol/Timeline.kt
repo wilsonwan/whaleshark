@@ -21,6 +21,9 @@ sealed interface ItemContent {
 
     data class Notice(val text: String) : ItemContent
 
+    data class Page(val page: String, val title: String, val size: Int, val removed: Boolean) :
+        ItemContent
+
     data class Agent(
         val author: String,
         val model: String?,
@@ -206,6 +209,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
         "user" -> ItemContent.User(f.string("text"))
         "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))
+        "page" -> readPageItem(f, "page")
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),
