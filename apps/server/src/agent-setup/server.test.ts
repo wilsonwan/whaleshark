@@ -35,6 +35,7 @@ beforeEach(() => {
   const bin = join(home, "bin");
   mkdirSync(bin);
   symlinkSync("/bin/bash", join(bin, "bash"));
+  symlinkSync("/usr/bin/stty", join(bin, "stty"));
 });
 
 function launch(extra: Record<string, string> = {}) {
@@ -265,4 +266,25 @@ test("the fake calls every tool during a turn without starting setup", async () 
   } finally {
     await sink.close();
   }
+});
+
+test("a UTF-8 character and an address split between PTY reads are delivered intact", async () => {
+  script(
+    "agent",
+    String.raw`stty -echo
+printf 'visit https://example.org/\xf0\x9f'
+read -r answer
+printf '\x90\x8b'`,
+  );
+  const server = await launch();
+  const owner = await connect();
+  const { run } = await owner.client.call("agents.setupStart", login);
+  await owner.waitForEvent(
+    (e) => e.name === "agents.setupOutput" && e.data.text.includes("example.org/"),
+  );
+  expect(output(owner).every((piece) => piece.link === undefined)).toBe(true);
+  await owner.client.call("agents.setupInput", { run: run.id, text: "continue" });
+  await finished(owner, run.id);
+  expect(output(owner).at(-1)?.link).toBe("https://example.org/🐋");
+  await stop(server);
 });

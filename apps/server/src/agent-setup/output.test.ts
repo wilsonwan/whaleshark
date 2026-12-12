@@ -56,3 +56,13 @@ test("only the newest complete HTTPS address, including the very last one", () =
   install.output.push(exact + " ");
   expect(install.latest()).toBeUndefined();
 });
+
+test("a dropped tab still terminates a link, even in a separate read", () => {
+  const { output, latest } = stream();
+  output.push("https://example.org/auth");
+  output.push("\t");
+  expect(latest()).toBe("https://example.org/auth");
+  output.push("instruction");
+  expect(latest()).toBe("https://example.org/auth");
+  expect(output.text).not.toContain("\t");
+});

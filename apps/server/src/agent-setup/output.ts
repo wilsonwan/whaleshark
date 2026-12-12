@@ -92,15 +92,20 @@ export class SetupOutput {
     let bytes = 0;
     let line = 0;
     let lineBytes = 0;
+    let sentLink = this.#addresses?.latest;
     const flush = () => {
-      if (!text) return;
+      if (!text && sentLink === this.#addresses?.latest) return;
       this.#tail.add(text);
-      this.#emit(text, this.#addresses?.latest);
+      sentLink = this.#addresses?.latest;
+      this.#emit(text, sentLink);
       text = "";
       bytes = line = lineBytes = 0;
     };
     for (const char of chunk) {
-      if (this.#control(char)) continue;
+      if (this.#control(char)) {
+        if (!this.#escape && /\s/u.test(char)) this.#addresses?.read(char);
+        continue;
+      }
       if (this.#cr && char !== "\n") {
         if (line === 0) this.#tail.replaceLine();
         text = text.slice(0, line);
