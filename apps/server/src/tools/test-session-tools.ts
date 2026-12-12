@@ -1,7 +1,7 @@
 import { expect } from "vite-plus/test";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type { Sessions } from "../sessions.ts";
-import { memoryDatabase, setupHandlers } from "../test-connection.ts";
+import { memoryDatabase, setupHandlers, setupConnection } from "../test-connection.ts";
 import { TestClock, testAdapter, everyMode, fullAccessOnly } from "../test-sessions.ts";
 import { ToolCalls, type ToolCallsOptions } from "./calls.ts";
 import { TokenStore } from "./tokens.ts";
@@ -18,6 +18,8 @@ export function setup(
     limit?: number;
     projects?: number;
     extraAgents?: number;
+    reportsChildren?: boolean;
+    limitStop?: boolean;
     db?: ReturnType<typeof memoryDatabase>;
   } = {},
 ) {
@@ -25,7 +27,10 @@ export function setup(
   const clock = new TestClock();
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
-  const agent = testAdapter();
+  const agent = testAdapter("test", everyMode, {
+    subagents: options.reportsChildren ?? false,
+    limitStop: options.limitStop ?? false,
+  });
   const limited = testAdapter(
     "limited",
     everyMode.filter(({ mode }) => mode !== "accept-edits"),
@@ -43,7 +48,7 @@ export function setup(
   }
   let optionsForTools!: Omit<ToolCallsOptions, "log">;
   const failed: unknown[] = [];
-  setupHandlers({
+  const handlers = setupHandlers({
     db,
     sessionClock: clock,
     dataDir: options.dataDir,
@@ -111,7 +116,11 @@ export function setup(
     await tick();
     return session;
   };
+  const peer = setupConnection({ handlers });
+  peer.hello();
   return {
+    peer,
+    high,
     db,
     attachments: optionsForTools.conversation!().attachments,
     clock,

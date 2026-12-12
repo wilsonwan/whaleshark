@@ -3,14 +3,19 @@ import type { SessionClock } from "./timeline.ts";
 
 export const maxSubagents = 64;
 
+export function omissionNotice(count: number) {
+  return {
+    kind: "notice" as const,
+    text: count === 1 ? "1 subagent was omitted." : `${count} subagents were omitted.`,
+  };
+}
+
 export function omittedSubagents(count: number): AdapterEvent {
   return {
     type: "item-added",
     key: "omitted-subagents",
-    content: {
-      kind: "notice",
-      text: count === 1 ? "1 subagent was omitted." : `${count} subagents were omitted.`,
-    },
+    content: omissionNotice(count),
+    omittedSubagents: count,
   };
 }
 
