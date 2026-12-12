@@ -215,6 +215,7 @@ export const entityKinds = {
     data: z.object({
       /** The id of the project it belongs to. */
       project: entityIdSchema,
+      startedBy: entityIdSchema.nullable().optional(),
       /** The id of its agent. */
       agent: agentIdSchema,
       /** Its title, for people. Empty in this version. */

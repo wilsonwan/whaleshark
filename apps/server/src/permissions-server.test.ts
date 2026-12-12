@@ -1,9 +1,9 @@
-import { migrations } from "./migrations.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type Answer, type PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import { settingsText } from "./fake-scripts.ts";
 import {
   addProject,
@@ -350,7 +350,9 @@ describe("migration 6", () => {
       snoozeUntilLimit: false,
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(migrated.prepare("SELECT trust FROM projects").all()).toEqual([{ trust: "ask" }]);
     expect(migrated.prepare("SELECT mode FROM sessions").all()).toEqual([{ mode: "full-access" }]);
     expect(migrated.prepare("SELECT count(*) AS count FROM settings").get()?.count).toBe(0);

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
-import { migrations } from "../migrations.ts";
+import { latestVersion, migrations } from "../migrations.ts";
 import {
   connect,
   dataDir,
@@ -63,7 +63,9 @@ test("the previous database is backed up with usage intact and no continues sche
   old.prepare("INSERT INTO projects (id,name,path) VALUES ('p','Test',?)").run(folder);
   old
     .prepare(
-      "INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,usage_so_far) VALUES ('s','p','fake','','done',?,?,1,?)",
+      `INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,usage_so_far,started_by)
+       VALUES ('launcher','p','fake','','idle',1,1,0,NULL,NULL),
+              ('s','p','fake','','done',?,?,1,?,'launcher')`,
     )
     .run(now, now, totals);
   old
@@ -90,21 +92,26 @@ test("the previous database is backed up with usage intact and no continues sche
   const backups = readdirSync(join(dataDir, "backups"));
   expect(backups).toEqual([expect.stringMatching(new RegExp("^server-v" + previous + "-"))]);
   for (const [file, version] of [
-    [path, migrations.length],
+    [path, latestVersion(migrations)],
     [join(dataDir, "backups", backups[0]!), previous],
   ] as const) {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
-      expect(db.prepare("SELECT usage_so_far FROM sessions").get()?.usage_so_far).toBe(totals);
+      expect(
+        db.prepare("SELECT started_by, usage_so_far FROM sessions WHERE id = 's'").get(),
+      ).toEqual({
+        started_by: "launcher",
+        usage_so_far: totals,
+      });
       expect(db.prepare("SELECT input FROM usage").get()?.input).toBe(42);
       expect(db.prepare("SELECT * FROM word_list_terms").get()).toEqual(term);
       expect(db.prepare("SELECT * FROM session_pull_requests").get()).toEqual(link);
       if (file === path)
-        expect(db.prepare("SELECT continue_at,continue_count FROM sessions").get()).toEqual({
-          continue_at: null,
-          continue_count: 0,
-        });
+        expect(db.prepare("SELECT continue_at,continue_count FROM sessions").all()).toEqual([
+          { continue_at: null, continue_count: 0 },
+          { continue_at: null, continue_count: 0 },
+        ]);
     } finally {
       db.close();
     }

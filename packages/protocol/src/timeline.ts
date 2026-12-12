@@ -389,6 +389,7 @@ export const requestItemSchema = z
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
+    from: z.object({ session: boundedText(200) }).optional(),
     automatic: z.literal("limit-reset").optional(),
     text: z.string(),
     /** Present only when the message has at least one. */

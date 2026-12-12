@@ -983,6 +983,7 @@ const sessionsStart = {
   ],
   result: [
     { session: { id: sessionId, data: sessionData("idle") } },
+    { session: { id: sessionId, data: { ...sessionData("idle"), startedBy: otherSessionId } } },
     { session: { id: sessionId, data: sessionData("idle", undefined, null, "accept-edits") } },
     {
       session: {
@@ -1403,6 +1404,7 @@ export const itemExamples: readonly unknown[] = [
     attachments: [screenshot, logFile],
   },
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
+  { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
     ...envelope(3, 9),

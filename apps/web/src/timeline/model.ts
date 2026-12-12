@@ -23,6 +23,7 @@ export interface UserMessage extends ItemFields {
   kind: "user";
   automatic?: "limit-reset";
   text: string;
+  from?: { session: string };
   attachments?: readonly Attachment[];
 }
 

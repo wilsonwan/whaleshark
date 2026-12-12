@@ -1,4 +1,3 @@
-import { migrations } from "./migrations.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +11,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import {
   addProject,
   connect,
@@ -411,7 +411,9 @@ describe("migration 10", () => {
         .archivedSessions,
     ).toBe(0);
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(
       stored.prepare("SELECT DISTINCT title_by_user, unread_by, pinned_at FROM sessions").all(),
     ).toEqual([{ title_by_user: 0, unread_by: null, pinned_at: null }]);

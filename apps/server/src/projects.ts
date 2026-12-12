@@ -93,6 +93,12 @@ export class Projects {
     }
   }
 
+  list(): StoredProject[] {
+    return [...this.#byId.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  }
+
   /** The project with this id. */
   get(id: string): StoredProject | undefined {
     return this.#byId.get(id);

@@ -28,6 +28,7 @@ export interface StoredPullRequest {
 
 /** A session as it is stored. */
 export interface SessionRecord {
+  startedBy?: string | null;
   id: string;
   project: string;
   agent: string;
@@ -162,6 +163,7 @@ const sessionColumns =
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
+  .concat("started_by")
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
@@ -189,6 +191,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     id: String(row.id),
     project: String(row.project_id),
     agent: String(row.agent),
+    startedBy: typeof row.started_by === "string" ? row.started_by : null,
     title: String(row.title),
     state: String(row.state) as SessionState,
     created: Number(row.created),
@@ -295,7 +298,7 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, continue_at = ?, continue_count = ? WHERE id = ?",
@@ -450,6 +453,7 @@ export class SessionStore {
       session.mode,
       session.model,
       session.thinkingLevel,
+      session.startedBy ?? null,
     );
   }
 
@@ -661,6 +665,15 @@ export class SessionStore {
     });
     this.#bumpQueue.run(sessionId);
     return steers.map((entry) => entry.id);
+  }
+
+  lastAgentMessage(sessionId: string): { seq: number; text: string } | null {
+    const row = this.db
+      .prepare(
+        "SELECT seq, json_extract(body, '$.text') AS text FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(sessionId);
+    return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
   }
 
   itemKind(sessionId: string, id: string): string | undefined {

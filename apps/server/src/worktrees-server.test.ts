@@ -1,9 +1,9 @@
-import { migrations } from "./migrations.ts";
 import { existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import { missingGitMessage } from "./git-run.ts";
 import {
   commitAll,
@@ -613,7 +613,9 @@ describe("migration 9", () => {
     backup.close();
 
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(
       migrated.prepare(`SELECT ${columns.join(", ")} FROM projects ORDER BY id`).all(),
     ).toEqual(rows);
