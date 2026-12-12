@@ -1149,6 +1149,41 @@ async function checkWorktree() {
   );
 }
 
+async function checkTerminal() {
+  const pane = document.querySelector<HTMLElement>('[aria-label="Bottom pane"][data-region]')!;
+  const drawn = (text: string) =>
+    [...pane.querySelectorAll(".xterm-rows > div")].some((row) =>
+      row.textContent?.replaceAll("\u00a0", " ").includes(text),
+    );
+  document.querySelector<HTMLButtonElement>('button[aria-label="Bottom pane"]')!.click();
+  await until(() => drawn("ws$ "), "the terminal prompt");
+  const input = pane.querySelector<HTMLTextAreaElement>("[data-terminal-input]")!;
+  input.focus();
+  input.dispatchEvent(
+    new InputEvent("input", { data: "smoke", inputType: "insertText", bubbles: true }),
+  );
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await until(() => drawn("got smoke"), "the terminal reply");
+  pane.querySelector<HTMLButtonElement>('button[aria-label="Close Terminal 1"]')!.click();
+  await until(
+    () =>
+      !!document.querySelector('[role="dialog"]') &&
+      !!buttonWithText(document.querySelector('[role="dialog"]')!, "Close"),
+    "the terminal close confirmation",
+  );
+  buttonWithText(document.querySelector('[role="dialog"]')!, "Close")!.click();
+  await until(() => !!pane.textContent?.includes("No terminals"), "the terminal to close");
+  pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
+}
+
 export async function checkSession() {
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
@@ -1200,11 +1235,22 @@ export async function checkSession() {
   await checkQueue();
   await checkCompaction();
   await checkAgentTools();
+  await checkTerminal();
 }
 
 export async function checkShell(channel: SmokeChannel, packaged = false) {
   // The window controls show only when the web app accepts the preload's desktop interface.
   await until(() => shellRendered(document), "the shell and its window controls to render");
+  const policy = document.querySelector<HTMLMetaElement>(
+    'meta[http-equiv="Content-Security-Policy"]',
+  )?.content;
+  const directives = policy?.split(";").map((rule) => rule.trim()) ?? [];
+  if (
+    !directives.includes("script-src 'self'") ||
+    !directives.includes("style-src 'self' 'unsafe-inline'") ||
+    directives.filter((rule) => rule.includes("'unsafe-inline'")).length !== 1
+  )
+    throw Error("Unexpected built script or style policy");
   for (const family of bundledFonts) {
     const faces = await document.fonts.load(`16px "${family}"`, "Whaleshark");
     if (!faces.some((face) => face.status === "loaded")) {

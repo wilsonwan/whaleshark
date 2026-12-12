@@ -164,6 +164,19 @@ internal fun Composer(
                     }
                 is SessionResult.Success -> {
                     val agent = result.value.find { it.id == session.agent }
+                    if (agent != null) {
+                        ModelControls(
+                            controls.machine.models,
+                            connection,
+                            agent,
+                            session.choice,
+                            controls.busy(Operation.MODEL),
+                            starting = false,
+                        ) {
+                            controls.changeModel(connection, session, it)
+                        }
+                        ContextControl(controls, connection, agent, session)
+                    }
                     val mode = session.mode
                     if (agent != null && mode != null)
                         key(connection, agent.id) {

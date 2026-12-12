@@ -43,6 +43,9 @@ sealed interface EntityData {
         val mode: String?,
         val queue: SessionQueue?,
         val hold: SessionHold? = null,
+        val model: String? = null,
+        val thinkingLevel: String? = null,
+        val context: SessionContext? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -75,6 +78,8 @@ enum class SessionState(val wire: String) {
 
 /** [kind] is an open set. [at] is in milliseconds since the epoch; [seq] is its timeline item's. */
 data class SessionRequest(val id: String, val kind: String, val at: Long, val seq: Long)
+
+data class SessionContext(val used: Long, val limit: Long)
 
 data class SessionHold(val reason: String, val until: Long)
 
@@ -156,6 +161,15 @@ internal fun readSession(data: Fields): EntityData.Session {
                     hold.text("reason", ProtocolLimits.MAX_HOLD_REASON_LENGTH),
                     hold.count("until"),
                 )
+            },
+        model = data.nullable("model", ::readModelId),
+        thinkingLevel = data.nullable("thinkingLevel", ::readLevelId),
+        context =
+            data.nullable("context") { value, path ->
+                val context = Fields(readObject(value, path), path)
+                val limit = context.count("limit")
+                if (limit == 0L) invalid(context.at("limit"), "expected a positive limit")
+                SessionContext(context.count("used"), limit)
             },
         queue =
             data.optional("queue") { value, path ->

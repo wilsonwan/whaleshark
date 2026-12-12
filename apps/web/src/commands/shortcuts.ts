@@ -62,6 +62,7 @@ function codeKey(code: string): string | undefined {
 
 /** The key an event stands for, lowercase. */
 export function eventKey(event: Pick<KeyboardEvent, "key" | "code">): string | undefined {
+  if (event.code === "Backquote" && event.key === "~") return "`";
   if (event.key.length === 1 && /^[\x20-\x7e]$/.test(event.key)) return event.key.toLowerCase();
   return codeKey(event.code) ?? event.key.toLowerCase();
 }
