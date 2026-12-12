@@ -100,6 +100,7 @@ export interface StoredWorktree {
   state: WorktreeState | "creating";
   created: number;
   removed: number | null;
+  lastTurnEnd: number | null;
 }
 
 /**
@@ -176,7 +177,7 @@ const sessionsAndWorktrees =
   "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id LEFT JOIN session_pull_requests pr ON pr.session_id = s.id";
 
 const worktreeColumns =
-  "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed";
+  "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
 
 function nullableNumber(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
@@ -255,6 +256,7 @@ function storedWorktree(row: Record<string, unknown>): StoredWorktree {
     state: state === "creating" ? state : worktreeStateSchema.parse(state),
     created: Number(row.created),
     removed: nullableNumber(row.removed),
+    lastTurnEnd: nullableNumber(row.last_turn_end),
   };
 }
 
@@ -559,7 +561,7 @@ export class SessionStore {
   insertWorktree(worktree: StoredWorktree): void {
     this.db
       .prepare(
-        `INSERT INTO worktrees (${worktreeColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO worktrees (${worktreeColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         worktree.id,
@@ -574,7 +576,15 @@ export class SessionStore {
         worktree.state,
         worktree.created,
         worktree.removed,
+        worktree.lastTurnEnd,
       );
+  }
+
+  endWorktreeTurn(record: SessionRecord, time: number): void {
+    if (record.worktree)
+      this.db
+        .prepare("UPDATE worktrees SET last_turn_end = ? WHERE id = ? AND session_id = ?")
+        .run(time, record.worktree.id, record.id);
   }
 
   deleteWorktree(id: string): void {

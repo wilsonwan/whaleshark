@@ -357,6 +357,8 @@ describe("settings.update with the worktree settings", () => {
   const newSettings = {
     continueAfterLimit: false,
     snoozeUntilLimit: false,
+    worktreeSweep: false,
+    worktreeIdleDays: 14,
     defaultPermissionMode: "full-access",
     defaultProjectTrust: "ask",
   };

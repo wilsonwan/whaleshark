@@ -154,6 +154,10 @@ export class Terminals {
     return () => this.#watchers.delete(send);
   }
 
+  opening(session: string): boolean {
+    return this.#sessionCreates.has(session);
+  }
+
   async settleSession(session: string): Promise<void> {
     await this.settled();
     await this.#sessionCreates.get(session);
