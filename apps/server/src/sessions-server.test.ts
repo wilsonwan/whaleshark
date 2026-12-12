@@ -721,7 +721,7 @@ describe("the production entry", () => {
     const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "antigravity", "pi"]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
