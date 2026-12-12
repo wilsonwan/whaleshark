@@ -2,10 +2,22 @@
 
 Work in progress.
 
+## Download and verify
+
+Download all nine assets from [GitHub Releases](https://github.com/wilsonwan/whaleshark/releases)
+into an empty folder. Leave out GitHub's generated source archives. From a trusted
+checkout with the dependencies installed, run `pnpm release:check <folder>`.
+It verifies the owner's signature on `SHA256SUMS` using the checkout's public key
+and checks every file. Stop if anything is missing or fails verification.
+[RELEASING.md](RELEASING.md#verify-a-published-release) gives the OpenSSH commands
+and [the Android guide](apps/android/README.md) covers the APK certificate.
+
+GitHub Actions artefacts are for testing. Development builds marked with `+`
+carry no server release for remote installation.
+
 ## Linux app
 
-On x64 Linux with glibc and FUSE, download the `whaleshark-linux-x64` artefact from a
-successful GitHub Actions run. Unzip it, move the AppImage where you want to keep it,
+On x64 Linux with glibc and FUSE, move the verified AppImage where you want to keep it,
 run `chmod +x Whaleshark-*-x86_64.AppImage` in that folder and open the file.
 Whaleshark needs user namespaces for its sandbox.
 
@@ -27,11 +39,8 @@ Your server data stays in `~/.whaleshark`.
 
 ## Windows app
 
-On Windows 11 x64, use a trusted `Whaleshark-Setup-<version>-x64.exe`. The installer
-is unsigned. Windows may warn you or block it. The `whaleshark-windows-x64` CI
-artefact has no owner signature. For published builds, follow the owner-signed
-[release checks planned in #237](https://github.com/wilsonwan/whaleshark/issues/237)
-when available.
+On Windows 11 x64, use the verified `Whaleshark-Setup-<version>-x64.exe`.
+The installer has no Windows code signature. Windows may warn you or block it.
 
 Run the installer as your normal user. It installs into your Programs folder
 (usually `%LOCALAPPDATA%\Programs\Whaleshark`) and adds a Start menu entry and

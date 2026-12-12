@@ -41,10 +41,14 @@ export function checkInstaller(path: string, limit = 160 * 1024 * 1024) {
   return file.size;
 }
 
-export function windowsRelease(path: string, version: string) {
-  const bytes = readBoundedBytes(windowsPath(path), maxReleaseListBytes);
+export function desktopRelease(path: string, version: string) {
+  if (version.includes("+")) throw Error("A development package cannot carry a release list");
+  const bytes = readBoundedBytes(
+    process.platform === "win32" ? windowsPath(path) : path,
+    maxReleaseListBytes,
+  );
   const release = parseServerRelease(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  if (release.version !== version) throw Error("The release version differs from the Windows app");
+  if (release.version !== version) throw Error("The release version differs from the desktop app");
   return bytes;
 }
 
@@ -64,7 +68,7 @@ export function windowsBuild(
   };
 }
 
-export function writeWindowsRelease(resources: string, release?: Buffer) {
+export function writeDesktopRelease(resources: string, release?: Buffer) {
   const target = join(resources, releaseListFileName);
   rmSync(target, { force: true });
   if (release) writeFileSync(target, release);
@@ -97,6 +101,8 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
   const {
     values: { build },
   } = parseArgs({ args, options: { build: { type: "string" } } });
+  if (build !== undefined && list !== undefined)
+    throw Error("A release list cannot be used with --build");
   const version = bundleVersion(desktop.version, build);
   if (process.platform === "win32") {
     const { program, args: argsForBuild } = windowsBuild(
@@ -115,7 +121,7 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
 
 export async function buildImage(version: string, list?: string) {
   const windows = process.platform === "win32";
-  const release = windows && list !== undefined ? windowsRelease(list, version) : undefined;
+  const release = list !== undefined ? desktopRelease(list, version) : undefined;
   if (windows) process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
   const builder = await import("../apps/desktop/src/packager.ts");
   const artifactName = windows ? installerName(version) : `Whaleshark-${version}-x86_64.AppImage`;
@@ -160,13 +166,10 @@ export async function buildImage(version: string, list?: string) {
         afterPack: ({ appOutDir }) => {
           const resources = join(appOutDir, "resources");
           rmSync(join(resources, "default_app.asar"), { force: true });
-          if (windows) {
-            writeWindowsRelease(resources, release);
-            return;
-          }
+          writeDesktopRelease(resources, release);
+          if (windows) return;
           // The extraResources filter drops node_modules, including the server's native packages.
           cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
-          if (list) cpSync(list, join(appOutDir, "resources/server-release.json"));
         },
         ...(windows
           ? windowsOptions(version)

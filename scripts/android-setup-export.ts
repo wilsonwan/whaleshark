@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   bundleArchs,
@@ -70,14 +70,19 @@ export function releaseSource(release: ServerRelease) {
   return `ServerRelease(${literal(release.version)},\n    ${files.join(",\n    ")})`;
 }
 
-export function exportSetup(output: string, list?: string) {
-  const release = list === undefined ? "null" : releaseSource(readRelease(list));
+export function exportSetup(output: string, list?: string, version?: string) {
+  const path = join(output, "CarriedServerRelease.kt");
+  rmSync(path, { force: true });
+  const record = list === undefined ? undefined : readRelease(list);
+  if (record && version !== undefined && record.version !== version)
+    throw Error("Wrong server release version for Android.");
+  const release = record ? releaseSource(record) : "null";
   const constants = Object.entries(fixed).map(
     ([name, script]) => `internal const val ${name}Input = ${literal(input(script))}`,
   );
   mkdirSync(output, { recursive: true });
   writeFileSync(
-    join(output, "CarriedServerRelease.kt"),
+    path,
     `${packageLine}
 object CarriedServerRelease {
     val release: ServerRelease? = ${release}
