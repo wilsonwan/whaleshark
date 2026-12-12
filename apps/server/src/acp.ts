@@ -4,7 +4,7 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type ClientCapabilities,
-  type RequestPermissionRequest,
+  type CreateElicitationResponse,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
 import type { Answer as PersonAnswer, PermissionMode } from "@whaleshark/protocol";
@@ -15,19 +15,13 @@ import type {
   ModeSwitch,
   ModelSwitch,
 } from "./adapter.ts";
-import {
-  chooseMode,
-  noFacts,
-  readId,
-  readInitialize,
-  readSessionId,
-  type AgentFacts,
-  type ModeChoice,
-  type ModeTarget,
-} from "./acp-answers.ts";
+import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { AcpMapping, promptAnswerEnd } from "./acp-mapping.ts";
-import { AcpLink, RequestTimedOut, TooManyRequests } from "./acp-stream.ts";
+import { AcpModes, offeredModes } from "./acp-modes.ts";
+import { AcpRequests } from "./acp-requests.ts";
+import { isObject } from "./acp-updates.ts";
+import { AcpMapping, promptAnswerEnd, toolId } from "./acp-mapping.ts";
+import { AcpLink, RequestTimedOut, TooManyRequests, type RpcId } from "./acp-stream.ts";
 import { acpTexts } from "./acp-texts.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import {
@@ -64,6 +58,7 @@ export interface AcpOptions {
 export const clientCapabilities = {
   fs: { readTextFile: false, writeTextFile: false },
   terminal: false,
+  elicitation: { form: {} },
   auth: { terminal: false },
   session: { notices: {} },
 } satisfies ClientCapabilities;
@@ -92,11 +87,6 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
   return command === undefined ? undefined : { command, args: [] };
 }
 
-/**
- * Each adapter session is one process, started at the first turn, which serves every turn of the
- * session. A permission request of the running turn gets its allow-once option, or else its
- * reject-once option. Any other, and any once the turn is being stopped, is cancelled.
- */
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
   const versions = options.versions ?? minimumVersions;
@@ -116,7 +106,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       },
     }),
     name,
-    permissionModes: [{ mode: "full-access", enforcedBy: "app" }],
+    permissionModes: offeredModes(hooks),
     capabilities: {
       models: false,
       compact: false,
@@ -136,11 +126,12 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     async open(open) {
       const program = locate(open.env);
       if (program === undefined) throw new Error(acpTexts.notInstalled(name));
-      if (!open.trusted) throw new Error(acpTexts.untrusted(name));
+      const isolation = open.trusted ? undefined : (hooks.untrusted ?? "refuse");
+      if (isolation === "refuse") throw new Error(acpTexts.untrusted(name));
       checkFolder(open.folder);
       const version = await readVersion({
         command: program.command,
-        args: program.args,
+        args: [...program.args, ...(isolation?.args ?? [])],
         env: open.env,
         cwd: open.folder,
         clock,
@@ -211,13 +202,19 @@ class AcpSession implements AdapterSession {
   #agent: AgentProcess | undefined;
   #sessionId: string | undefined;
   #facts: AgentFacts = noFacts;
-  #modeChoice: ModeChoice | undefined;
+  readonly #modes: AcpModes;
+  readonly #requests: AcpRequests;
+  #switching?: Promise<ModeSwitch>;
+  #restoring?: Promise<void>;
+  #opened = false;
   #opening: Promise<AcpFailure | undefined> | undefined;
   #stopAsked = false;
   #prompted = false;
   #answersBetween = true;
   #deliberate = false;
+  #cancelling?: Promise<void>;
   #closing: Promise<void> | undefined;
+  #outputEnded = false;
   #exit: ProcessExit | undefined;
   #exitReported = false;
   #exited: Promise<void>;
@@ -228,25 +225,44 @@ class AcpSession implements AdapterSession {
     this.#program = program;
     this.#hooks = hooks;
     this.#clock = clock;
+    this.#modes = new AcpModes(hooks, open.mode, clock);
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
       report: (event) => open.report(event),
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
     });
+    this.#requests = new AcpRequests(
+      {
+        name: hooks.name,
+        report: (event) => open.report(event),
+        log: (line) => open.log(`${hooks.id} ${line} in session ${open.sessionId}`),
+        overflow: () => this.#fail(acpTexts.overflow(hooks.name)),
+        verified: () => this.#modes.verified,
+      },
+      this.#mapping,
+    );
   }
 
   async startTurn(text: string): Promise<void> {
-    if (this.#phase.type === "idle") this.#opening = this.#runOpen();
+    const opening = this.#phase.type === "idle";
+    if (opening) {
+      this.#mapping.beginTurn();
+      this.#opening = this.#runOpen();
+    }
     const failure = await this.#opening;
     if (failure !== undefined) throw new Error(failure.message);
     const { type } = this.#phase;
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
     if (this.#prompted && !(await this.#passUpdatesOfLastTurn())) return;
+    if (!opening) this.#mapping.beginTurn();
+    while (this.#switching || this.#restoring) await (this.#switching ?? this.#restoring);
+    if (this.#phase.type !== "ready") return;
+    if (!this.#modes.verified) throw new Error(acpTexts.modeUnavailable(this.#hooks.name));
     if (this.#stopAsked) {
       this.#stopAsked = false;
-      this.#open.report({ type: "turn-ended", outcome: "interrupted" });
+      this.#mapping.endTurn({ outcome: "interrupted" });
       return;
     }
     this.#prompt(text);
@@ -261,12 +277,8 @@ class AcpSession implements AdapterSession {
     if (link === undefined) return false;
     this.#phase = { type: "between" };
     if (this.#answersBetween) {
-      const [method, params] =
-        this.#modeChoice === undefined
-          ? [gapMethod, {}]
-          : this.#modeRequest(this.#modeChoice.target);
       try {
-        await link.request(method, params, turnGapMs);
+        await link.request(gapMethod, {}, turnGapMs);
       } catch (error) {
         if (error instanceof RequestTimedOut) this.#answersBetween = false;
       }
@@ -281,43 +293,83 @@ class AcpSession implements AdapterSession {
 
   steer(): void {}
 
-  answer(_key: string, _answer: PersonAnswer): void {}
+  answer(key: string, answer: PersonAnswer): void {
+    this.#requests.answer(key, answer);
+  }
 
   async setModel(): Promise<ModelSwitch> {
     return { outcome: "refused", text: acpTexts.modelSwitch(this.#hooks.name) };
   }
 
   interrupt(): void {
+    this.#requests.end();
     const phase = this.#phase;
-    if (phase.type === "opening" || phase.type === "between") {
+    if (
+      phase.type === "opening" ||
+      phase.type === "between" ||
+      (phase.type === "ready" && (this.#switching || this.#restoring))
+    ) {
       this.#stopAsked = true;
     } else if (phase.type === "prompting" && !phase.cancelSent) {
       this.#phase = { type: "prompting", cancelSent: true };
-      this.#link?.notify("session/cancel", { sessionId: this.#sessionId });
+      this.#cancelling = this.#link?.notify("session/cancel", { sessionId: this.#sessionId });
     }
   }
 
   async setMode(mode: PermissionMode): Promise<ModeSwitch> {
-    const name = this.#hooks.name;
-    if (mode !== "full-access") return { outcome: "failed", text: acpTexts.onlyFullAccess(name) };
-    if (this.#phase.type === "opening") await this.#opening;
-    const { type } = this.#phase;
-    if (type === "closed" || type === "exited") {
-      return { outcome: "failed", text: acpTexts.didNotStart(name) };
-    }
-    if (type === "idle" || this.#hooks.fullAccessBase === undefined) return { outcome: "switched" };
-    if (this.#modeChoice === undefined) return { outcome: "switched" };
+    const failed = { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) } as const;
+    if (this.#phase.type === "idle") return this.#modes.remember(mode);
+    if (this.#switching) return failed;
     try {
-      const refusal = await this.#selectMode(this.#modeChoice.target);
-      return refusal === undefined
-        ? { outcome: "switched" }
-        : { outcome: "refused", text: refusal };
-    } catch (error) {
-      return {
-        outcome: "failed",
-        text: error instanceof Error ? error.message : acpTexts.didNotAnswer(name),
-      };
+      this.#switching = this.#switch(mode);
+      return await this.#switching;
+    } catch {
+      return failed;
+    } finally {
+      this.#switching = undefined;
     }
+  }
+
+  async #switch(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.#phase.type === "opening") await this.#opening;
+    if (this.#restoring) await this.#restoring;
+    const result = await this.#select(mode);
+    if (result.outcome !== "switched" && !this.#modes.verified && this.#opened) {
+      await this.#restore();
+    }
+    return result;
+  }
+
+  async #select(mode: PermissionMode): Promise<ModeSwitch> {
+    const link = this.#link;
+    if (!link || !this.#sessionId || this.#ended())
+      return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
+    const result = await this.#modes.select(mode, link, this.#sessionId, requestMs);
+    if (this.#ended()) return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
+    if (this.#modes.verified) this.#requests.verified();
+    return result;
+  }
+
+  #ended() {
+    return (
+      this.#exit !== undefined || this.#phase.type === "closed" || this.#phase.type === "exited"
+    );
+  }
+
+  async #restore() {
+    const mode = this.#modes.mode;
+    const result = await this.#select(mode);
+    if (result.outcome === "switched" || this.#ended()) return;
+    if (result.outcome === "refused")
+      this.#open.report({ type: "mode-refused", mode, text: result.text });
+    this.#fail(result.text);
+  }
+
+  #fail(error: string) {
+    if (this.#ended()) return;
+    this.interrupt();
+    this.#mapping.endTurn({ outcome: "failed", error });
+    void this.close();
   }
 
   close(): Promise<void> {
@@ -336,7 +388,10 @@ class AcpSession implements AdapterSession {
       this.#exit === undefined &&
       this.#phase.type !== "exited";
     this.#phase = { type: "closed" };
+    this.#requests.end();
+    this.#modes.close();
     this.#mapping.close();
+    if (!this.#exit && link) await Promise.all([link.repliesQueued(), this.#cancelling]);
     if (sendClose) {
       try {
         await link.request("session/close", { sessionId }, closeMs);
@@ -385,27 +440,40 @@ class AcpSession implements AdapterSession {
       if ("error" in answered) throw this.#failureOf(answered.error);
     }
     const answer = await this.#startConversation(link);
-    await this.#chooseMode(answer);
+    const mode = this.#modes.mode;
+    const result = this.#modes.open(answer) ?? (await this.#select(mode));
+    if (result.outcome !== "switched") {
+      if (result.outcome === "refused")
+        this.#open.report({ type: "mode-refused", mode, text: result.text });
+      throw new AcpFailure(result.text);
+    }
+    this.#opened = true;
+    await link.settled();
   }
 
   #startProcess(): AcpLink {
     const open = this.#open;
     const link = new AcpLink({
-      write: (text) => this.#agent?.write(text),
+      write: (text, written) => {
+        if (this.#outputEnded || this.#exit || !this.#agent) written();
+        else this.#agent.write(text, written);
+      },
       pauseOutput: () => this.#agent?.pauseOutput(),
       resumeOutput: () => this.#agent?.resumeOutput(),
       rawLog: (text) => open.rawLog(text),
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
       clock: this.#clock,
-      onUpdate: (params) => this.#mapping.update(params),
-      onPermission: (params) => this.#permission(params),
+      onUpdate: (params) => this.#update(params),
+      onPermission: (params, id) => this.#permission(params, id),
+      onQuestion: (params, id) => this.#question(params, id),
+      onWithdraw: (id) => this.#requests.withdraw(id),
     });
     this.#link = link;
     try {
       this.#agent = spawnAgentProcess({
         command: this.#program.command,
-        args: [...this.#program.args, ...this.#hooks.args],
+        args: [...this.#program.args, ...this.#hooks.args, ...(this.#isolation()?.args ?? [])],
         env: open.env,
         folder: open.folder,
         sessionId: open.sessionId,
@@ -413,6 +481,12 @@ class AcpSession implements AdapterSession {
         rawLog: (text) => link.writeRaw(text),
         processes: open.processes,
         onOutput: (text) => link.push(text),
+        onOutputEnd: () => {
+          this.#outputEnded = true;
+          this.#requests.end();
+          this.#modes.close();
+          void this.#agent?.close();
+        },
         onExit: (exit) => this.#processEnded(exit),
       });
     } catch {
@@ -444,9 +518,15 @@ class AcpSession implements AdapterSession {
     this.#facts = initialized.facts;
   }
 
+  #isolation() {
+    const isolation = this.#hooks.untrusted;
+    return this.#open.trusted || isolation === "refuse" ? undefined : isolation;
+  }
+
   async #startConversation(link: AcpLink): Promise<unknown> {
     const { name } = this.#hooks;
     const { reference, folder, sessionId: id } = this.#open;
+    const params = { cwd: folder, mcpServers: [], _meta: this.#isolation()?.settings };
     const method = this.#facts.resume
       ? "session/resume"
       : this.#facts.load
@@ -457,7 +537,7 @@ class AcpSession implements AdapterSession {
       throw new AcpFailure(acpTexts.noResume(name));
     }
     if (reference === undefined) {
-      const answered = await this.#ask("session/new", { cwd: folder, mcpServers: [] }, requestMs);
+      const answered = await this.#ask("session/new", params, requestMs);
       if ("error" in answered) throw this.#failureOf(answered.error);
       const sessionId = readSessionId(answered.result);
       if (sessionId === undefined) throw new AcpFailure(acpTexts.unreadableAnswer(name));
@@ -466,17 +546,14 @@ class AcpSession implements AdapterSession {
       this.#open.report({ type: "reference", reference: sessionId });
       return answered.result;
     }
+    if (!readId(reference)) throw new AcpFailure(acpTexts.unreadableAnswer(name));
     this.#sessionId = reference;
     this.#mapping.setSession(reference);
     const replaying = method === "session/load";
     if (replaying) link.startReplay();
     let answered: Answered;
     try {
-      answered = await this.#ask(
-        method,
-        { sessionId: reference, cwd: folder, mcpServers: [] },
-        requestMs,
-      );
+      answered = await this.#ask(method, { sessionId: reference, ...params }, requestMs);
     } finally {
       if (replaying) link.finishReplay();
     }
@@ -491,35 +568,36 @@ class AcpSession implements AdapterSession {
     return answered.result;
   }
 
-  async #chooseMode(answer: unknown): Promise<void> {
-    const base = this.#hooks.fullAccessBase;
-    if (base === undefined) return;
-    const choice = chooseMode(answer, base);
-    this.#modeChoice = choice;
-    if (choice === undefined) {
-      this.#open.log(
-        `${this.#hooks.id} in session ${this.#open.sessionId} does not offer the mode for full access`,
-      );
-      return;
+  #update(params: unknown) {
+    if (this.#ended() || !isObject(params)) return;
+    const { sessionId, update } = params;
+    if (sessionId && sessionId === this.#sessionId && isObject(update)) {
+      if (
+        update.sessionUpdate === "current_mode_update" ||
+        update.sessionUpdate === "config_option_update"
+      ) {
+        if (this.#modes.update(update) && this.#opened && !this.#restoring) {
+          const text = acpTexts.modeChanged(this.#hooks.name);
+          this.#open.log(`${text} in session ${this.#open.sessionId}`);
+          if (this.#phase.type === "prompting") this.#mapping.notice(text);
+          this.#restoring = this.#restore().finally(() => {
+            this.#restoring = undefined;
+          });
+        }
+        return;
+      }
+      if (
+        update.sessionUpdate === "subagent_update" &&
+        this.#phase.type === "prompting" &&
+        !this.#phase.cancelSent
+      )
+        this.#requests.child(update.sessionId);
     }
-    if (choice.current) return;
-    const refusal = await this.#selectMode(choice.target);
-    if (refusal === undefined) return;
-    this.#open.report({ type: "mode-refused", mode: "full-access", text: refusal });
-    throw new AcpFailure(refusal);
-  }
-
-  #modeRequest(target: ModeTarget): [method: string, params: object] {
-    const sessionId = this.#sessionId;
-    return target.type === "config"
-      ? ["session/set_config_option", { sessionId, configId: target.configId, value: target.value }]
-      : ["session/set_mode", { sessionId, modeId: target.modeId }];
-  }
-
-  async #selectMode(target: ModeTarget): Promise<string | undefined> {
-    const answered = await this.#ask(...this.#modeRequest(target), requestMs);
-    if (!("error" in answered)) return undefined;
-    return this.#agentText(answered.error.message) ?? acpTexts.unreadableAnswer(this.#hooks.name);
+    if (this.#phase.type !== "opening")
+      this.#mapping.update(
+        params,
+        typeof sessionId === "string" && this.#requests.hasChild(sessionId),
+      );
   }
 
   #prompt(text: string): void {
@@ -528,7 +606,6 @@ class AcpSession implements AdapterSession {
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
     this.#prompted = true;
-    this.#mapping.beginTurn();
     link
       .request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
       .then(
@@ -558,6 +635,12 @@ class AcpSession implements AdapterSession {
 
   #promptAnswered(answer: Parameters<typeof promptAnswerEnd>[1]): void {
     if (this.#phase.type !== "prompting") return;
+    this.#requests.end();
+    if (this.#restoring) {
+      this.#phase = { type: "prompting", cancelSent: true };
+      void this.#restoring.then(() => this.#promptAnswered(answer));
+      return;
+    }
     this.#phase = { type: "ready" };
     this.#mapping.endTurn(
       promptAnswerEnd(this.#hooks.name, answer, (line) =>
@@ -566,35 +649,77 @@ class AcpSession implements AdapterSession {
     );
   }
 
-  #permission(params: RequestPermissionRequest): RequestPermissionResponse {
-    if (
-      this.#phase.type !== "prompting" ||
-      this.#phase.cancelSent ||
-      params.sessionId !== this.#sessionId
-    ) {
-      return { outcome: { outcome: "cancelled" } };
+  #scope(session: unknown, request: unknown) {
+    if (this.#ended() || this.#stopAsked || this.#outputEnded) return;
+    const method = this.#link?.outstanding(request);
+    if (this.#phase.type === "opening") {
+      if (
+        method === "session/new" ||
+        method === "session/resume" ||
+        method === "session/load" ||
+        method === "initialize" ||
+        method === "authenticate"
+      ) {
+        if (session === undefined || this.#sessionId === undefined || this.#sessionId === session)
+          return "opening";
+      }
+      if (
+        request === undefined &&
+        this.#sessionId &&
+        session === this.#sessionId &&
+        this.#facts.resume
+      )
+        return "opening";
+      return;
     }
-    const uses = new Map<string, number>();
-    for (const { optionId } of params.options) uses.set(optionId, (uses.get(optionId) ?? 0) + 1);
-    const choose = (kind: string) =>
-      params.options.find(
-        ({ kind: offered, optionId }) =>
-          offered === kind && readId(optionId) !== undefined && uses.get(optionId) === 1,
-      );
-    const allow = choose("allow_once");
-    if (allow !== undefined) return { outcome: { outcome: "selected", optionId: allow.optionId } };
-    this.#open.log(
-      `${this.#hooks.id} asked for a permission with no allow-once option in session ${this.#open.sessionId}`,
+    if (this.#phase.type !== "prompting" || this.#phase.cancelSent) return;
+    if (request !== undefined) {
+      if (method !== "session/prompt") return;
+      if (session === undefined) return "turn";
+    }
+    if (session === this.#sessionId) return "turn";
+    if (typeof session === "string" && this.#requests.hasChild(session)) return "child";
+  }
+
+  #permission(
+    params: unknown,
+    id: RpcId,
+  ): RequestPermissionResponse | Promise<RequestPermissionResponse> {
+    const cancel = { outcome: { outcome: "cancelled" } } as const;
+    if (!isObject(params) || !readId(params.sessionId)) return cancel;
+    const request =
+      params.requestId ?? (isObject(params._meta) ? params._meta.requestId : undefined);
+    const scope = this.#scope(params.sessionId, request);
+    if (!scope || (scope !== "opening" && !this.#modes.verified)) return cancel;
+    return this.#requests.permission(
+      id,
+      params,
+      scope === "child",
+      scope === "opening",
+      this.#modes.advancePermission,
     );
-    this.#mapping.notice(acpTexts.permissionNotGranted(this.#hooks.name));
-    const reject = choose("reject_once");
-    return reject === undefined
-      ? { outcome: { outcome: "cancelled" } }
-      : { outcome: { outcome: "selected", optionId: reject.optionId } };
+  }
+
+  #question(
+    params: unknown,
+    id: RpcId,
+  ): CreateElicitationResponse | Promise<CreateElicitationResponse> {
+    const cancel = { action: "cancel" } as const;
+    if (
+      !isObject(params) ||
+      (params.sessionId !== undefined) === (params.requestId !== undefined) ||
+      (params.toolCallId != null &&
+        (!toolId(params.toolCallId) || params.sessionId === undefined)) ||
+      !this.#scope(params.sessionId, params.requestId)
+    )
+      return cancel;
+    return this.#requests.question(id, params);
   }
 
   #processEnded(exit: ProcessExit): void {
     this.#exit = exit;
+    this.#requests.end();
+    this.#modes.close();
     if (this.#phase.type === "opening") {
       this.#link?.end();
       this.#phase = { type: "exited" };
