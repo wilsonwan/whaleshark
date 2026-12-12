@@ -66,6 +66,10 @@ export class Files {
     return this.#listings.size;
   }
 
+  forget(folder: string): void {
+    this.#listings.forget(folder);
+  }
+
   get running(): number {
     return this.#running;
   }

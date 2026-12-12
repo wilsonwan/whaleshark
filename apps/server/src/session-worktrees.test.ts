@@ -1,0 +1,1639 @@
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import {
+  errorCode,
+  methods,
+  type MethodName,
+  type Params,
+  type Result,
+  type WorktreeBase,
+} from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { Directory } from "./directory.ts";
+import {
+  commitAll,
+  git,
+  initRepository,
+  pathWith,
+  testGitEnvironment,
+  write,
+  writeGitWrapper,
+  type GitEnvironment,
+} from "./git-test-support.ts";
+import { MethodError } from "./method-error.ts";
+import type { Call } from "./methods.ts";
+import {
+  fingerprintKeptMs,
+  maxKeptFingerprints,
+  SessionWorktrees,
+  uncheckedRemovalMessage,
+  worktreeStartsBusyMessage,
+} from "./session-worktrees.ts";
+import { memoryDatabase, setupHandlers } from "./test-connection.ts";
+import { TestClock, testAdapter } from "./test-sessions.ts";
+import type { SessionClock } from "./timeline.ts";
+import {
+  markFile,
+  presenceLimitMs,
+  systemPresenceFiles,
+  type PresenceFiles,
+} from "./worktree-presence.ts";
+import {
+  killListed,
+  steppedGit as gitSteps,
+  waitForStep,
+  watchedClock,
+} from "./worktree-test-support.ts";
+import { submodulesMessage } from "./worktrees.ts";
+
+vi.setConfig({ testTimeout: 120_000 });
+
+let root: string;
+let env: GitEnvironment;
+let repo: string;
+let dataDir: string;
+let pids: string;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
+  env = { ...testGitEnvironment(root), GIT_CONFIG_GLOBAL: join(root, "home", ".gitconfig") };
+  repo = join(root, "repo");
+  dataDir = join(root, "data");
+  pids = join(root, "pids");
+  mkdirSync(pids);
+  initRepository(env, repo);
+  write(repo, ".gitignore", ".env\n");
+  write(repo, "a.txt", "one\n");
+  commitAll(env, repo, "first");
+  write(repo, ".env", "SECRET=1\n");
+});
+
+afterEach(() => {
+  killListed(pids);
+  rmSync(root, { recursive: true, force: true });
+});
+
+interface SceneOptions {
+  db?: DatabaseSync;
+  environment?: GitEnvironment;
+  clock?: SessionClock;
+  maxSessions?: number;
+  presenceFiles?: PresenceFiles;
+}
+
+async function open(options: SceneOptions = {}) {
+  const db = options.db ?? memoryDatabase();
+  const directory = new Directory();
+  const clock = options.clock ?? new TestClock();
+  const logs: string[] = [];
+  const failed: unknown[] = [];
+  const agent = testAdapter("test");
+  const current = { environment: options.environment ?? env };
+  const handlers = setupHandlers({
+    db,
+    directory,
+    dataDir,
+    home: join(root, "home"),
+    adapters: [agent.adapter],
+    log: (line) => logs.push(line),
+    fail: (error) => failed.push(error),
+    sessionClock: clock,
+    environment: () => Promise.resolve(current.environment),
+    ...(options.maxSessions === undefined ? {} : { maxSessions: options.maxSessions }),
+    ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),
+  });
+  const call = async <M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> => {
+    const handler = handlers[method] as (params: unknown, call: Call) => Promise<Result<M>>;
+    return handler(methods[method].params.parse(params), {} as Call);
+  };
+  const add = async (path: string) => {
+    const { project } = await call("projects.add", { path: realpathSync(path) });
+    await call("projects.setTrust", { project: project.id, trust: "trusted" });
+    return project.id;
+  };
+  const existing = db.prepare("SELECT id FROM projects WHERE path = ?").get(repo) as
+    | { id: string }
+    | undefined;
+  const project = existing?.id ?? (await add(repo));
+  const start = async (
+    worktree: { base?: WorktreeBase; branch?: string; hint?: string } = {},
+    other: string = project,
+  ) => {
+    const { session } = await call("sessions.start", {
+      project: other,
+      agent: "test",
+      worktree: { base: { kind: "current" }, ...worktree },
+    });
+    return session.id;
+  };
+  const data = async (id: string) => {
+    const [entity] = (await call("sessions.get", { sessions: [id] })).sessions;
+    if (entity === undefined) throw new Error(`No session ${id}`);
+    return entity.data;
+  };
+  const details = (id: string) => call("sessions.worktree", { session: id });
+  const turnDone = async (id: string, text = "go") => {
+    const before = agent.opened.flatMap((opened) => opened.turns).length;
+    await call("sessions.send", { session: id, text });
+    await vi.waitFor(() =>
+      expect(agent.opened.flatMap((opened) => opened.turns)).toHaveLength(before + 1),
+    );
+    agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(async () => expect((await data(id)).state).toBe("done"));
+  };
+  const checkThenRemove = async (id: string, deleteUnpushedBranch?: boolean) => {
+    const { fingerprint } = await call("worktrees.check", { session: id });
+    return call("worktrees.remove", {
+      session: id,
+      fingerprint,
+      ...(deleteUnpushedBranch === undefined ? {} : { deleteUnpushedBranch }),
+    });
+  };
+  return {
+    db,
+    directory,
+    clock,
+    logs,
+    failed,
+    agent,
+    call,
+    add,
+    project,
+    start,
+    data,
+    details,
+    turnDone,
+    checkThenRemove,
+    setEnvironment: (environment: GitEnvironment) => (current.environment = environment),
+  };
+}
+
+type Scene = Awaited<ReturnType<typeof open>>;
+
+async function failure(promise: Promise<unknown>): Promise<{ code: string; message: string }> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof MethodError) return { code: error.code, message: error.message };
+    throw error;
+  }
+  throw new Error("The call did not fail");
+}
+
+function steppedGit(words: readonly string[]) {
+  return gitSteps({ root, env, pids }, words);
+}
+
+function head(dir: string, revision = "HEAD"): string {
+  return git(env, dir, "rev-parse", revision).trim();
+}
+
+function branches(dir = repo): string[] {
+  return git(env, dir, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+    .split("\n")
+    .filter((line) => line !== "");
+}
+
+function worktreeList(dir = repo): string[] {
+  return git(env, dir, "worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "))
+    .map((line) => line.slice("worktree ".length));
+}
+
+function rows(scene: Scene, table: "sessions" | "worktrees"): Record<string, unknown>[] {
+  return scene.db.prepare(`SELECT * FROM ${table}`).all();
+}
+
+function worktreeRow(scene: Scene, session: string) {
+  return scene.db
+    .prepare(
+      "SELECT w.state, w.session_id, w.removed FROM worktrees w JOIN sessions s ON s.worktree_id = w.id WHERE s.id = ?",
+    )
+    .get(session);
+}
+
+function worktreeId(scene: Scene, session: string): string {
+  const row = scene.db.prepare("SELECT worktree_id FROM sessions WHERE id = ?").get(session) as
+    | { worktree_id: string }
+    | undefined;
+  return row?.worktree_id ?? "";
+}
+
+function madeFolders(): string[] {
+  const base = join(dataDir, "worktrees");
+  if (!existsSync(base)) return [];
+  return readdirSync(base).flatMap((name) => readdirSync(join(base, name)));
+}
+
+function expectNothingLeft(scene: Scene, branchesBefore: readonly string[]): void {
+  expect(rows(scene, "worktrees")).toEqual([]);
+  expect(rows(scene, "sessions")).toEqual([]);
+  expect(worktreeList()).toEqual([repo]);
+  expect(branches()).toEqual(branchesBefore);
+  expect(madeFolders()).toEqual([]);
+}
+
+function remoteWithClone(): string {
+  const remote = join(root, "remote.git");
+  git(env, root, "init", "-q", "--bare", remote);
+  git(env, repo, "remote", "add", "origin", remote);
+  git(env, repo, "push", "-q", "-u", "origin", "main");
+  return remote;
+}
+
+function storeCreating(
+  scene: Scene,
+  fields: { folder: string; branch: string; commit: string },
+): string {
+  const id = randomUUID();
+  scene.db
+    .prepare(
+      "INSERT INTO worktrees (id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 'creating', 1, NULL)",
+    )
+    .run(
+      id,
+      scene.project,
+      realpathSync(join(repo, ".git")),
+      fields.folder,
+      fields.folder,
+      fields.branch,
+      JSON.stringify({ kind: "current" }),
+      fields.commit,
+    );
+  return id;
+}
+
+/** Leaves a worktree as a start cut off before or after it wrote the worktree's mark does. */
+function makeCreating(
+  scene: Scene,
+  fields: { folder: string; branch: string; commit: string },
+  cutOff: "before the mark" | "after the mark" = "after the mark",
+): string {
+  const id = storeCreating(scene, fields);
+  const { folder, branch, commit } = fields;
+  const reason = `Whaleshark is making the worktree ${id}`;
+  git(
+    env,
+    repo,
+    "worktree",
+    "add",
+    "-q",
+    "--lock",
+    "--reason",
+    reason,
+    "-b",
+    branch,
+    folder,
+    commit,
+  );
+  if (cutOff === "after the mark") {
+    writeFileSync(join(repo, ".git", "worktrees", basename(folder), markFile), id);
+    git(env, repo, "worktree", "unlock", folder);
+  }
+  return id;
+}
+
+function hook(name: string, script: string): void {
+  const hooks = join(repo, ".git", "hooks");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+}
+
+describe("starting a session in a new worktree", () => {
+  test("each kind of base gives a worktree the agent runs in, with the ignored files copied", async () => {
+    remoteWithClone();
+    git(env, repo, "branch", "develop");
+    git(env, repo, "checkout", "-q", "develop");
+    write(repo, "d.txt", "develop\n");
+    commitAll(env, repo, "on develop");
+    git(env, repo, "checkout", "-q", "main");
+    const scene = await open();
+    const bases: [WorktreeBase, string][] = [
+      [{ kind: "current" }, head(repo, "main")],
+      [{ kind: "local", branch: "develop" }, head(repo, "develop")],
+      [{ kind: "remote", remote: "origin", branch: "main", fetch: true }, head(repo, "main")],
+    ];
+    const started: string[] = [];
+    for (const [index, [base, commit]] of bases.entries()) {
+      const { session, copied } = await scene.call("sessions.start", {
+        project: scene.project,
+        agent: "test",
+        worktree: { base, hint: `Kind ${index}` },
+      });
+      started.push(session.id);
+      expect(copied).toEqual({ files: 1, bytes: 9, skipped: [], skippedCount: 0, limit: null });
+      const details = await scene.details(session.id);
+      expect(details).toEqual({
+        folder: details.sessionFolder,
+        sessionFolder: details.folder,
+        branch: `ws/kind-${index}`,
+        base: { given: base, commit },
+        state: "ready",
+        created: scene.clock.now(),
+      });
+      expect(details.folder.startsWith(join(dataDir, "worktrees"))).toBe(true);
+      expect(head(details.folder)).toBe(commit);
+      expect(readFileSync(join(details.sessionFolder, ".env"), "utf8")).toBe("SECRET=1\n");
+      expect((await scene.data(session.id)).worktree).toEqual({
+        branch: `ws/kind-${index}`,
+        state: "ready",
+      });
+      expect(worktreeRow(scene, session.id)).toEqual({
+        state: "ready",
+        session_id: session.id,
+        removed: null,
+      });
+      await scene.turnDone(session.id);
+      expect(scene.agent.last().options.folder).toBe(details.sessionFolder);
+    }
+    expect(scene.logs).toContain(
+      `Started session ${started[0]} in a new worktree on the branch "ws/kind-0"`,
+    );
+  });
+
+  test("a project in a subfolder of its repository works in the same subfolder of the worktree", async () => {
+    write(repo, "app/b.txt", "b\n");
+    commitAll(env, repo, "app");
+    const scene = await open();
+    const app = await scene.add(join(repo, "app"));
+    const id = await scene.start({ hint: "In app" }, app);
+    const details = await scene.details(id);
+    expect(details.sessionFolder).toBe(join(details.folder, "app"));
+    await scene.turnDone(id);
+    expect(scene.agent.last().options.folder).toBe(details.sessionFolder);
+  });
+
+  test("the worktree's record is written before worktree add runs, and the session with it after", async () => {
+    const steps = steppedGit(["add"]);
+    const scene = await open({ environment: steps.environment });
+    const starting = scene.start({ hint: "Held" });
+    await waitForStep(steps, "add");
+    expect(rows(scene, "worktrees")).toMatchObject([
+      { state: "creating", session_id: null, branch: "ws/held", base_commit: head(repo) },
+    ]);
+    expect(rows(scene, "sessions")).toEqual([]);
+    steps.open("add");
+    const id = await starting;
+    expect(worktreeRow(scene, id)).toEqual({ state: "ready", session_id: id, removed: null });
+  });
+
+  test("a failed creation fails with the worktree module's error and leaves nothing behind", async () => {
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    const scene = await open();
+    const outside = await scene.add(plain);
+    const before = branches();
+    const cases: [() => Promise<unknown>, string][] = [
+      [() => scene.start({}, outside), errorCode.notARepository],
+      [() => scene.start({ branch: "main" }), errorCode.branchExists],
+      [() => scene.start({ branch: "bad..name" }), errorCode.invalidBranch],
+      [() => scene.start({ base: { kind: "local", branch: "nowhere" } }), errorCode.notFound],
+      [
+        () => scene.start({ base: { kind: "remote", remote: "nowhere", branch: "main" } }),
+        errorCode.notFound,
+      ],
+    ];
+    for (const [starting, code] of cases) {
+      expect((await failure(starting())).code).toBe(code);
+      expectNothingLeft(scene, before);
+    }
+    git(env, repo, "remote", "add", "origin", join(root, "no-such-remote.git"));
+    expect(
+      (await failure(scene.start({ base: { kind: "remote", remote: "origin", branch: "main" } })))
+        .code,
+    ).toBe(errorCode.fetchFailed);
+    expectNothingLeft(scene, before);
+    expect(scene.failed).toEqual([]);
+  });
+
+  test("a worktree add that fails after the record was written leaves nothing behind", async () => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" worktree add "*) echo 'fatal: refused by the test' >&2; exit 128;; esac`,
+    );
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    expect(await failure(scene.start({ hint: "Refused" }))).toEqual({
+      code: errorCode.gitFailed,
+      message: "fatal: refused by the test",
+    });
+    expectNothingLeft(scene, ["main"]);
+  });
+
+  test("a record that cannot be written stops the creation before worktree add", async () => {
+    const steps = steppedGit([]);
+    const scene = await open({ environment: steps.environment });
+    scene.db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE INSERT ON worktrees BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    await expect(scene.start({ hint: "Unwritten" })).rejects.toThrow("refused");
+    expect(steps.calls().filter((line) => line.startsWith("worktree add"))).toEqual([]);
+    expectNothingLeft(scene, ["main"]);
+  });
+
+  test("a session that cannot be inserted rolls back the worktree, and the error escalates", async () => {
+    const scene = await open();
+    scene.db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    await expect(scene.start({ hint: "Uninserted" })).rejects.toThrow("refused");
+    expect(scene.failed).toHaveLength(1);
+    expect(String(scene.failed[0])).toContain("refused");
+    expectNothingLeft(scene, ["main"]);
+  });
+
+  test.each([
+    { hint: "Fix login", names: ["ws/fix-login", "ws/fix-login-2"] },
+    { hint: undefined, names: ["ws/session", "ws/session-2"] },
+  ])(
+    "two starts at once with the hint $hint make two worktrees on two branches",
+    async ({ hint, names }) => {
+      const scene = await open();
+      const wanted = hint === undefined ? {} : { hint };
+      const ids = await Promise.all([scene.start(wanted), scene.start(wanted)]);
+      const made = await Promise.all(ids.map((id) => scene.details(id)));
+      expect(made.map((details) => details.branch).sort()).toEqual(names);
+      expect(made[0]?.folder).not.toBe(made[1]?.folder);
+      expect(worktreeList().sort()).toEqual(
+        [repo, ...made.map((details) => details.folder)].sort(),
+      );
+    },
+  );
+
+  test("a start that fails beside another with the same hint leaves the other's worktree alone", async () => {
+    hook("post-checkout", `mkdir '${join(root, "failed-once")}' 2>/dev/null && exit 3\nexit 0`);
+    const scene = await open();
+    const [first, second] = await Promise.allSettled([
+      scene.start({ hint: "Fix login" }),
+      scene.start({ hint: "Fix login" }),
+    ]);
+    const [failed, started] =
+      first.status === "rejected" ? [first, second] : ([second, first] as const);
+    expect(failed).toMatchObject({ status: "rejected", reason: { code: errorCode.gitFailed } });
+    if (started.status !== "fulfilled") throw new Error("Both starts failed");
+    const { folder, branch, state } = await scene.details(started.value);
+    expect({ branch, state }).toEqual({ branch: "ws/fix-login", state: "ready" });
+    expect(worktreeList()).toEqual([repo, folder]);
+    expect(branches()).toEqual(["main", "ws/fix-login"]);
+    expect(rows(scene, "worktrees")).toHaveLength(1);
+    await scene.turnDone(started.value);
+  });
+
+  test("two repositories of the same name, starting at once with the same hint, get two folders", async () => {
+    const twin = join(root, "twin", "repo");
+    initRepository(env, twin);
+    write(twin, "t.txt", "t\n");
+    commitAll(env, twin, "twin");
+    const steps = steppedGit(["worktree add"]);
+    const scene = await open({ environment: steps.environment });
+    const other = await scene.add(twin);
+    const starting = [scene.start({ hint: "Same" }), scene.start({ hint: "Same" }, other)];
+    await waitForStep(steps, "worktree add", 2);
+    steps.open("worktree add");
+    const made = await Promise.all((await Promise.all(starting)).map((id) => scene.details(id)));
+    expect(made.map(({ folder }) => basename(folder)).sort()).toEqual(["ws-same", "ws-same-2"]);
+  });
+
+  test("a failed start whose worktree could not be removed keeps its names until a later start-up removes it", async () => {
+    hook("post-checkout", `mkdir '${join(root, "failed-once")}' 2>/dev/null && exit 3\nexit 0`);
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" update-ref "*) echo 'fatal: refused by the test' >&2; exit 128;; esac`,
+    );
+    const first = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    expect((await failure(first.start({ hint: "Stuck" }))).code).toBe(errorCode.gitFailed);
+    expect(rows(first, "worktrees")).toMatchObject([{ state: "creating", branch: "ws/stuck" }]);
+    git(env, repo, "branch", "-D", "ws/stuck");
+    expect((await first.details(await first.start({ hint: "Stuck" }))).branch).toBe("ws/stuck-2");
+    expect(await failure(first.start({ branch: "ws/stuck" }))).toEqual({
+      code: errorCode.branchExists,
+      message: "The branch ws/stuck belongs to another session's worktree.",
+    });
+    const scene = await open({ db: first.db });
+    await vi.waitFor(() => expect(rows(scene, "worktrees")).toMatchObject([{ state: "ready" }]));
+    expect((await scene.details(await scene.start({ hint: "Stuck" }))).branch).toBe("ws/stuck");
+  });
+
+  test("no two records that are not removed hold one folder, or one branch of a repository", async () => {
+    const scene = await open();
+    const commit = head(repo);
+    const place = (name: string) => join(root, name);
+    const first = storeCreating(scene, { folder: place("one"), branch: "ws/one", commit });
+    expect(() => storeCreating(scene, { folder: place("one"), branch: "ws/two", commit })).toThrow(
+      "UNIQUE",
+    );
+    expect(() => storeCreating(scene, { folder: place("two"), branch: "ws/one", commit })).toThrow(
+      "UNIQUE",
+    );
+    scene.db.prepare("UPDATE worktrees SET state = 'removed' WHERE id = ?").run(first);
+    storeCreating(scene, { folder: place("one"), branch: "ws/one", commit });
+  });
+
+  test("a branch name holding a NUL gives invalid_branch and makes nothing", async () => {
+    const scene = await open();
+    expect((await failure(scene.start({ branch: "nul\0here" }))).code).toBe(
+      errorCode.invalidBranch,
+    );
+    expectNothingLeft(scene, ["main"]);
+  });
+
+  test("a fifth start while four make their worktrees fails with git_busy, and makes nothing", async () => {
+    const steps = steppedGit(["add"]);
+    const watched = watchedClock();
+    const scene = await open({ environment: steps.environment, clock: watched.watched });
+    const starting = [1, 2, 3, 4].map((n) => scene.start({ hint: `Start ${n}` }));
+    await waitForStep(steps, "add");
+    await vi.waitFor(() => expect(watched.waiting()).toBe(3));
+    expect(await failure(scene.start({ hint: "Fifth" }))).toEqual({
+      code: errorCode.gitBusy,
+      message: worktreeStartsBusyMessage,
+    });
+    expect(rows(scene, "worktrees")).toHaveLength(1);
+    steps.open("add");
+    await Promise.all(starting);
+    await scene.start({ hint: "Fifth" });
+    expect(rows(scene, "sessions")).toHaveLength(5);
+  });
+
+  test("a start holds a place under the limit on sessions while it makes its worktree", async () => {
+    const steps = steppedGit(["add"]);
+    const scene = await open({ environment: steps.environment, maxSessions: 2 });
+    const plain = async () =>
+      (await scene.call("sessions.start", { project: scene.project, agent: "test" })).session.id;
+    const archived = await plain();
+    await scene.call("sessions.archive", { session: archived, archived: true });
+    const first = await plain();
+    const starting = scene.start({ hint: "Held" });
+    await waitForStep(steps, "add");
+    const full = errorCode.tooManySessions;
+    expect((await failure(plain())).code).toBe(full);
+    expect((await failure(scene.start({ hint: "Another" }))).code).toBe(full);
+    expect(
+      (await failure(scene.call("sessions.archive", { session: archived, archived: false }))).code,
+    ).toBe(full);
+    expect(
+      (await failure(scene.call("sessions.send", { session: archived, text: "go" }))).code,
+    ).toBe(full);
+    expect(rows(scene, "worktrees")).toHaveLength(1);
+    steps.open("add");
+    await starting;
+    expect((await failure(plain())).code).toBe(full);
+    await scene.call("sessions.archive", { session: first, archived: true });
+    await plain();
+  });
+
+  test("a start with no room makes nothing", async () => {
+    const scene = await open({ maxSessions: 1 });
+    await scene.call("sessions.start", { project: scene.project, agent: "test" });
+    expect((await failure(scene.start({ hint: "No room" }))).code).toBe(errorCode.tooManySessions);
+    expect(rows(scene, "worktrees")).toEqual([]);
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+  });
+});
+
+function missingError(folder: string) {
+  return {
+    code: errorCode.worktreeMissing,
+    message: `This session's worktree is gone: ${folder}. Remove it to clear Git's record of it, or start a new session`,
+  };
+}
+
+const removedError = {
+  code: errorCode.worktreeRemoved,
+  message: "This session's worktree was removed. Start a new session to keep working",
+};
+
+function folderCalls(scene: Scene, session: string): (() => Promise<unknown>)[] {
+  const target = { session };
+  return [
+    () => scene.call("git.status", { target }),
+    () => scene.call("git.diff", { target, path: "a.txt", side: "unstaged" }),
+    () => scene.call("git.stage", { target, all: true }),
+    () => scene.call("git.commit", { target, message: "x" }),
+    () => scene.call("files.list", { target }),
+    () => scene.call("files.read", { target, path: "a.txt" }),
+    () => scene.call("files.find", { target, query: "a" }),
+  ];
+}
+
+describe("the working folder of a session in a worktree", () => {
+  test("Git and file methods work in the session's folder, and the project's stay in its own", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Target" });
+    const { sessionFolder, branch } = await scene.details(id);
+    write(sessionFolder, "new.txt", "new\n");
+    const session = { session: id };
+    const project = { project: scene.project };
+    expect(await scene.call("git.status", { target: session })).toMatchObject({
+      folder: sessionFolder,
+      repository: {
+        root: sessionFolder,
+        branch,
+        entries: [{ kind: "untracked", path: "new.txt" }],
+      },
+    });
+    expect(await scene.call("git.status", { target: project })).toMatchObject({
+      folder: repo,
+      repository: { root: repo, branch: "main", entries: [] },
+    });
+    const listed = async (target: typeof session | typeof project) =>
+      (await scene.call("files.list", { target })).entries.map((entry) => entry.name);
+    expect(await listed(session)).toContain("new.txt");
+    expect(await listed(project)).not.toContain("new.txt");
+    expect((await scene.call("files.read", { target: session, path: "new.txt" })).content).toEqual({
+      kind: "text",
+      text: "new\n",
+    });
+    expect((await scene.call("files.find", { target: session, query: "new" })).paths).toEqual([
+      "new.txt",
+    ]);
+    expect((await scene.call("files.find", { target: project, query: "new" })).paths).toEqual([]);
+    await scene.call("git.stage", { target: session, all: true });
+    const { commit } = await scene.call("git.commit", {
+      target: session,
+      message: "In the worktree",
+    });
+    expect(head(repo, branch)).toBe(commit);
+    expect(head(repo, "main")).not.toBe(commit);
+  });
+
+  test("a session whose worktree is missing fails with worktree_missing, and one removed with worktree_removed", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Gone" });
+    const { folder } = await scene.details(id);
+    renameSync(folder, `${folder}-away`);
+    expect(await failure(scene.call("sessions.send", { session: id, text: "go" }))).toEqual(
+      missingError(folder),
+    );
+    for (const call of folderCalls(scene, id)) {
+      expect(await failure(call())).toEqual(missingError(folder));
+    }
+    renameSync(`${folder}-away`, folder);
+    expect((await scene.checkThenRemove(id)).removed).toBe(true);
+    for (const call of folderCalls(scene, id)) expect(await failure(call())).toEqual(removedError);
+  });
+
+  test("a folder name cut to 200 characters in the missing message", async () => {
+    const scene = await open();
+    await scene.call("settings.update", { worktreeFolder: join(root, "w".repeat(200)) });
+    const id = await scene.start({ hint: "Long" });
+    const { folder } = await scene.details(id);
+    expect(folder.length).toBeGreaterThan(200);
+    rmSync(folder, { recursive: true });
+    expect(await failure(scene.call("sessions.send", { session: id, text: "go" }))).toEqual(
+      missingError(folder.slice(0, 200)),
+    );
+  });
+
+  test("a link put in place of the session's folder is not followed", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Linked" });
+    const { folder } = await scene.details(id);
+    renameSync(folder, `${folder}-real`);
+    symlinkSync(`${folder}-real`, folder);
+    const gone = { code: errorCode.notFound, message: "The working folder no longer exists." };
+    for (const call of folderCalls(scene, id)) expect(await failure(call())).toEqual(gone);
+  });
+
+  test("two sessions in two worktrees of one repository commit at the same moment", async () => {
+    const steps = steppedGit(["commit"]);
+    const scene = await open({ environment: steps.environment });
+    const made = [];
+    for (const hint of ["One", "Two"]) {
+      const id = await scene.start({ hint });
+      const { folder } = await scene.details(id);
+      write(folder, `${hint}.txt`, `${hint}\n`);
+      await scene.call("git.stage", { target: { session: id }, all: true });
+      made.push({ id, folder, hint });
+    }
+    const committing = made.map(({ id, hint }) =>
+      scene.call("git.commit", { target: { session: id }, message: hint }),
+    );
+    await waitForStep(steps, "commit", 2);
+    steps.open("commit");
+    await Promise.all(committing);
+    for (const { folder, hint } of made) {
+      expect(git(env, folder, "log", "-1", "--name-only", "--format=%s").split("\n")).toEqual([
+        hint,
+        "",
+        `${hint}.txt`,
+        "",
+      ]);
+      expect(head(folder, "HEAD~1")).toBe(head(repo));
+      expect(git(env, folder, "status", "--porcelain")).toBe("");
+    }
+  });
+
+  test("a removal waits for a commit that holds the worktree, and fails with git_busy leaving it as it was", async () => {
+    const steps = steppedGit(["commit"]);
+    const scene = await open({ environment: steps.environment });
+    const id = await scene.start({ hint: "Busy" });
+    const { folder } = await scene.details(id);
+    await scene.turnDone(id);
+    write(folder, "b.txt", "b\n");
+    await scene.call("git.stage", { target: { session: id }, all: true });
+    const committing = scene.call("git.commit", { target: { session: id }, message: "held" });
+    await waitForStep(steps, "commit");
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    expect((await failure(scene.call("worktrees.remove", { session: id, fingerprint }))).code).toBe(
+      errorCode.gitBusy,
+    );
+    expect(worktreeRow(scene, id)).toMatchObject({ state: "ready", removed: null });
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+    expect(existsSync(folder)).toBe(true);
+    expect(scene.agent.last().closes).toBe(0);
+    steps.open("commit");
+    await committing;
+    await scene.turnDone(id, "again");
+  });
+});
+
+describe("worktrees at start-up", () => {
+  test("a start cut off after its record was written is rolled back at the next start-up", async () => {
+    const first = await open();
+    const base = head(repo);
+    const made = join(root, "made");
+    const unmarked = join(root, "unmarked");
+    const moved = join(root, "moved");
+    const records = [
+      makeCreating(first, { folder: made, branch: "ws/made", commit: base }),
+      makeCreating(
+        first,
+        { folder: unmarked, branch: "ws/unmarked", commit: base },
+        "before the mark",
+      ),
+      makeCreating(first, { folder: moved, branch: "ws/moved", commit: base }),
+    ];
+    write(moved, "m.txt", "m\n");
+    commitAll(env, moved, "moved on");
+    const decoy = join(root, "decoy");
+    mkdirSync(decoy);
+    write(decoy, "keep.txt", "keep\n");
+    records.push(
+      storeCreating(first, { folder: join(root, "never"), branch: "ws/never", commit: base }),
+      storeCreating(first, { folder: decoy, branch: "ws/decoy", commit: base }),
+    );
+    const scene = await open({ db: first.db });
+    await vi.waitFor(() => expect(rows(scene, "worktrees")).toEqual([]));
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main", "ws/moved"]);
+    expect(existsSync(made)).toBe(false);
+    expect(existsSync(unmarked)).toBe(false);
+    expect(existsSync(moved)).toBe(false);
+    expect(readFileSync(join(decoy, "keep.txt"), "utf8")).toBe("keep\n");
+    for (const record of records) {
+      expect(scene.logs).toContain(
+        `Rolled back the worktree ${record} that a start left unfinished`,
+      );
+    }
+    expect(scene.logs.filter((line) => line.includes(root))).toEqual([]);
+  });
+
+  test("a roll-back that fails at start-up is tried again at the next", async () => {
+    const first = await open();
+    const made = join(root, "made");
+    const record = makeCreating(first, { folder: made, branch: "ws/made", commit: head(repo) });
+    const failing = await open({ db: first.db, environment: { ...env, PATH: join(root, "none") } });
+    await vi.waitFor(() =>
+      expect(failing.logs).toContain(
+        `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.gitUnavailable}`,
+      ),
+    );
+    expect(rows(failing, "worktrees")).toMatchObject([{ state: "creating" }]);
+    expect(existsSync(made)).toBe(true);
+    const scene = await open({ db: first.db });
+    await vi.waitFor(() => expect(rows(scene, "worktrees")).toEqual([]));
+    expect(existsSync(made)).toBe(false);
+    expect(branches()).toEqual(["main"]);
+  });
+
+  test("a session started while an earlier roll-back still waits keeps its worktree and files when that runs", async () => {
+    const first = await open();
+    const folder = join(dataDir, "worktrees", "repo", "ws-fix-login");
+    const record = storeCreating(first, { folder, branch: "ws/fix-login", commit: head(repo) });
+    const away = join(root, "away");
+    renameSync(repo, away);
+    const second = await open({ db: first.db });
+    await vi.waitFor(() =>
+      expect(second.logs).toContain(
+        `Could not roll back the worktree ${record}, so it is tried again at the next start: ${errorCode.notFound}`,
+      ),
+    );
+    renameSync(away, repo);
+    const id = await second.start({ hint: "Fix login" });
+    const made = await second.details(id);
+    write(made.folder, "work.txt", "work\n");
+    const third = await open({ db: first.db });
+    await vi.waitFor(() =>
+      expect(third.logs).toContain(
+        `Rolled back the worktree ${record} that a start left unfinished`,
+      ),
+    );
+    expect(readFileSync(join(made.folder, "work.txt"), "utf8")).toBe("work\n");
+    expect(branches()).toEqual(["main", made.branch]);
+    expect({ folder: made.folder, branch: made.branch }).toEqual({
+      folder: `${folder}-2`,
+      branch: "ws/fix-login-2",
+    });
+    await third.turnDone(id);
+  });
+
+  test("a start waits until what earlier starts left is rolled back", async () => {
+    const first = await open();
+    const commit = head(repo);
+    makeCreating(first, { folder: join(root, "left"), branch: "ws/left", commit });
+    makeCreating(first, { folder: join(root, "left-too"), branch: "ws/left-too", commit });
+    const steps = steppedGit(["update-ref"]);
+    const scene = await open({ db: first.db, environment: steps.environment });
+    await waitForStep(steps, "update-ref");
+    const starting = scene.start({ hint: "After" });
+    await scene.call("worktrees.bases", { project: scene.project });
+    steps.open("update-ref");
+    const made = await scene.details(await starting);
+    const changes = steps
+      .calls()
+      .flatMap((line) => /update-ref|worktree add/.exec(line)?.[0] ?? []);
+    expect(changes).toEqual(["update-ref", "update-ref", "worktree add"]);
+    expect(worktreeList()).toEqual([repo, made.folder]);
+  });
+
+  test("a worktree deleted, moved, removed by Git or pointed elsewhere shows missing after a restart, and one put back shows ready", async () => {
+    const first = await open();
+    const ids: string[] = [];
+    for (const hint of ["deleted", "moved", "pruned", "elsewhere", "kept"]) {
+      ids.push(await first.start({ hint }));
+    }
+    const folders = await Promise.all(ids.map(async (id) => (await first.details(id)).folder));
+    const [deleted, moved, pruned, elsewhere] = folders as [string, string, string, string];
+    rmSync(deleted, { recursive: true });
+    renameSync(moved, `${moved}-away`);
+    git(env, repo, "worktree", "remove", "--force", pruned);
+    const other = join(root, "other");
+    initRepository(env, other);
+    write(other, "o.txt", "o\n");
+    commitAll(env, other, "other");
+    const otherWorktree = join(root, "other-worktree");
+    git(env, other, "worktree", "add", "-q", "-b", "o", otherWorktree);
+    writeFileSync(join(elsewhere, ".git"), readFileSync(join(otherWorktree, ".git")));
+    const scene = await open({ db: first.db });
+    await vi.waitFor(async () => {
+      const states = await Promise.all(
+        ids.map(async (id) => (await scene.data(id)).worktree?.state),
+      );
+      expect(states).toEqual(["missing", "missing", "missing", "missing", "ready"]);
+    });
+    for (const [index, folder] of folders.slice(0, 4).entries()) {
+      expect(scene.logs).toContain(`The worktree of session ${ids[index]} is gone`);
+      expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
+      expect(worktreeRow(scene, ids[index] ?? "")).toMatchObject({ state: "missing" });
+    }
+    renameSync(`${moved}-away`, moved);
+    await scene.turnDone(ids[1] ?? "");
+    expect((await scene.data(ids[1] ?? "")).worktree?.state).toBe("ready");
+    expect(scene.logs).toContain(`The worktree of session ${ids[1]} is back`);
+    expect(scene.agent.last().options.folder).toBe(moved);
+  });
+});
+
+describe("sending to a session whose worktree is missing", () => {
+  test("a session folder that became a link to another session's is missing, and no agent opens there", async () => {
+    write(repo, "app/main.ts", "export {};\n");
+    commitAll(env, repo, "app");
+    const scene = await open();
+    const app = await scene.add(join(repo, "app"));
+    const id = await scene.start({ hint: "Linked" }, app);
+    const other = await scene.start({ hint: "Other" }, app);
+    const { folder, sessionFolder } = await scene.details(id);
+    rmSync(sessionFolder, { recursive: true });
+    symlinkSync((await scene.details(other)).sessionFolder, sessionFolder);
+    for (const call of [
+      scene.call("sessions.send", { session: id, text: "go" }),
+      scene.call("sessions.compact", { session: id }),
+    ]) {
+      expect(await failure(call)).toEqual({
+        code: errorCode.worktreeMissing,
+        message: `This session's worktree is gone: ${folder}. Remove it to clear Git's record of it, or start a new session`,
+      });
+    }
+    expect((await scene.data(id)).worktree?.state).toBe("missing");
+    expect(scene.agent.opened).toEqual([]);
+    await scene.turnDone(other);
+  });
+
+  test("each delivery fails and changes nothing", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Deliveries" });
+    const { folder } = await scene.details(id);
+    await scene.turnDone(id);
+    await scene.call("sessions.send", { session: id, text: "working" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(2));
+    rmSync(folder, { recursive: true });
+    const before = await scene.data(id);
+    for (const delivery of ["queue", "steer", "start"] as const) {
+      expect(
+        await failure(scene.call("sessions.send", { session: id, text: "more", delivery })),
+      ).toEqual(missingError(folder));
+    }
+    expect(await failure(scene.call("sessions.compact", { session: id }))).toEqual(
+      missingError(folder),
+    );
+    expect(await scene.data(id)).toEqual({
+      ...before,
+      worktree: { ...before.worktree, state: "missing" },
+    });
+    expect(scene.agent.last().turns).toHaveLength(2);
+    expect(scene.agent.last().steers).toEqual([]);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(async () => expect((await scene.data(id)).state).toBe("done"));
+    const settled = await scene.data(id);
+    expect(settled.unread).toBe(true);
+    const snooze = scene.clock.now() + 60_000;
+    await scene.call("sessions.snooze", { session: id, until: snooze });
+    await scene.call("sessions.archive", { session: id, archived: true });
+    const archived = await scene.data(id);
+    expect(await failure(scene.call("sessions.send", { session: id, text: "wake" }))).toEqual(
+      missingError(folder),
+    );
+    expect(await scene.data(id)).toEqual(archived);
+    expect(archived).toMatchObject({ unread: true, archivedAt: scene.clock.now() });
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toHaveLength(2);
+  });
+
+  test("a queued message waits while the worktree is missing, and runs once it is back", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Queue" });
+    const { folder } = await scene.details(id);
+    await scene.call("sessions.send", { session: id, text: "first" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+    await scene.call("sessions.send", { session: id, text: "queued", delivery: "queue" });
+    renameSync(folder, `${folder}-away`);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(async () => expect((await scene.data(id)).worktree?.state).toBe("missing"));
+    expect((await scene.data(id)).queue?.count).toBe(1);
+    expect(scene.agent.last().turns).toEqual(["first"]);
+    renameSync(`${folder}-away`, folder);
+    await scene.call("sessions.send", { session: id, text: "second" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second"]));
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second", "queued"]));
+    expect((await scene.data(id)).queue?.count).toBe(0);
+  });
+
+  test("a check that takes 2 seconds counts the worktree as present", async () => {
+    const clock = new TestClock();
+    const slow = { on: false, asked: false };
+    const presenceFiles: PresenceFiles = {
+      ...systemPresenceFiles,
+      isFolder: (path) => {
+        slow.asked = slow.on;
+        return slow.on ? new Promise(() => {}) : systemPresenceFiles.isFolder(path);
+      },
+    };
+    const scene = await open({ clock, presenceFiles });
+    const id = await scene.start({ hint: "Slow" });
+    const { folder } = await scene.details(id);
+    slow.on = true;
+    const sending = scene.call("sessions.send", { session: id, text: "go" });
+    await vi.waitFor(() => expect(slow.asked).toBe(true));
+    clock.advance(presenceLimitMs - 1);
+    expect(scene.agent.opened).toEqual([]);
+    slow.on = false;
+    clock.advance(1);
+    await sending;
+    expect(scene.logs).toContain(
+      `The check of the worktree ${worktreeId(scene, id)} took more than 2 seconds, so it counts as present`,
+    );
+    expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["go"]));
+  });
+});
+
+describe("checking and removing a session's worktree", () => {
+  test("a removal after a check removes the worktree and its branch, and the session keeps what needs no worktree", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Done" });
+    const { folder, branch } = await scene.details(id);
+    await scene.turnDone(id);
+    await scene.call("sessions.send", { session: id, text: "working" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(2));
+    await scene.call("sessions.send", { session: id, text: "later", delivery: "queue" });
+    const stopping = scene.call("sessions.stop", { session: id });
+    scene.agent.report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    const check = await scene.call("worktrees.check", { session: id });
+    expect(check).toMatchObject({ present: true, branch: { name: branch, delete: true } });
+    expect(
+      await scene.call("worktrees.remove", { session: id, fingerprint: check.fingerprint }),
+    ).toEqual({ removed: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+    expect(scene.agent.last().closes).toBe(1);
+    expect(worktreeRow(scene, id)).toEqual({
+      state: "removed",
+      session_id: id,
+      removed: scene.clock.now(),
+    });
+    expect((await scene.data(id)).worktree).toEqual({ branch, state: "removed" });
+    expect(scene.logs).toContain(`Removed the worktree of session ${id}`);
+    expect(scene.logs.filter((line) => line.includes(folder))).toEqual([]);
+    const refused = [
+      () => scene.call("sessions.send", { session: id, text: "more" }),
+      () => scene.call("sessions.send", { session: id, text: "more", delivery: "queue" }),
+      () => scene.call("sessions.compact", { session: id }),
+      () => scene.call("worktrees.check", { session: id }),
+      () => scene.call("worktrees.remove", { session: id, fingerprint: check.fingerprint }),
+    ];
+    for (const call of refused) expect(await failure(call())).toEqual(removedError);
+    const { entries } = await scene.call("sessions.queue", { session: id });
+    expect(entries.map((entry) => entry.text)).toEqual(["later"]);
+    await scene.call("sessions.unqueue", { session: id, entry: entries[0]?.id ?? "" });
+    expect((await scene.call("sessions.queue", { session: id })).entries).toEqual([]);
+    await scene.call("sessions.rename", { session: id, title: "Renamed" });
+    await scene.call("sessions.pin", { session: id, pinned: true });
+    await scene.call("sessions.markRead", { session: id });
+    expect(await scene.data(id)).toMatchObject({
+      title: "Renamed",
+      pinnedAt: scene.clock.now(),
+      unread: false,
+    });
+    expect((await scene.details(id)).state).toBe("removed");
+    await scene.call("sessions.archive", { session: id, archived: true });
+    expect(await failure(scene.call("worktrees.check", { session: id }))).toEqual(removedError);
+    expect((await scene.details(id)).state).toBe("removed");
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["go", "working"]);
+  });
+
+  test("an archived session's worktree can be checked and removed", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Archived" });
+    const { folder } = await scene.details(id);
+    await scene.call("sessions.archive", { session: id, archived: true });
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(await scene.data(id)).toMatchObject({
+      archivedAt: scene.clock.now(),
+      worktree: { state: "removed" },
+    });
+  });
+
+  test("a worktree changed since its check is not removed, and the new check's fingerprint removes it", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Changed" });
+    const { folder } = await scene.details(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    write(folder, "late.txt", "late\n");
+    const result = await scene.call("worktrees.remove", { session: id, fingerprint });
+    if (result.removed) throw new Error("The changed worktree was removed");
+    expect(result.check.untracked).toEqual({ count: 1, paths: ["late.txt"] });
+    expect(readFileSync(join(folder, "late.txt"), "utf8")).toBe("late\n");
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+    expect(
+      await scene.call("worktrees.remove", { session: id, fingerprint: result.check.fingerprint }),
+    ).toEqual({ removed: true });
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  test("a branch with commits found nowhere else is kept, unless the removal asks to delete it", async () => {
+    const scene = await open();
+    const kept = await scene.start({ hint: "Kept" });
+    const deleted = await scene.start({ hint: "Deleted" });
+    for (const id of [kept, deleted]) {
+      const { folder } = await scene.details(id);
+      write(folder, "work.txt", `${id}\n`);
+      commitAll(env, folder, "work");
+    }
+    const tip = head(repo, "ws/kept");
+    expect((await scene.call("worktrees.check", { session: kept })).branch.delete).toBe(false);
+    expect(await scene.checkThenRemove(kept)).toEqual({ removed: true });
+    expect(await scene.checkThenRemove(deleted, true)).toEqual({ removed: true });
+    expect(branches()).toEqual(["main", "ws/kept"]);
+    expect(head(repo, "ws/kept")).toBe(tip);
+  });
+
+  test("a worktree that went missing can still be checked and removed", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Missing" });
+    const { folder } = await scene.details(id);
+    rmSync(folder, { recursive: true });
+    await failure(scene.call("sessions.send", { session: id, text: "go" }));
+    expect((await scene.data(id)).worktree?.state).toBe("missing");
+    expect((await scene.call("worktrees.check", { session: id })).present).toBe(false);
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true });
+    expect(worktreeList()).toEqual([repo]);
+    expect((await scene.data(id)).worktree?.state).toBe("removed");
+  });
+
+  test("a session whose worktree was cleaned up by hand never takes over a newer session's, or one made by hand", async () => {
+    const scene = await open();
+    const older = await scene.start({ hint: "Fix login" });
+    const cleaned = await scene.details(older);
+    git(env, repo, "worktree", "remove", cleaned.folder);
+    git(env, repo, "branch", "-D", cleaned.branch);
+    const missing = { code: errorCode.worktreeMissing };
+    expect(
+      await failure(scene.call("sessions.send", { session: older, text: "go" })),
+    ).toMatchObject(missing);
+    const newer = await scene.start({ hint: "Fix login" });
+    const made = await scene.details(newer);
+    expect(made.branch).toBe("ws/fix-login-2");
+    git(env, repo, "worktree", "add", "-q", "-b", cleaned.branch, cleaned.folder);
+    write(cleaned.folder, "mine.txt", "mine\n");
+    expect(
+      await failure(scene.call("sessions.send", { session: older, text: "go" })),
+    ).toMatchObject(missing);
+    expect((await scene.data(older)).worktree?.state).toBe("missing");
+    expect(await scene.checkThenRemove(older, true)).toEqual({ removed: true, folderLeft: true });
+    expect((await scene.data(older)).worktree?.state).toBe("removed");
+    expect(readFileSync(join(cleaned.folder, "mine.txt"), "utf8")).toBe("mine\n");
+    expect(branches()).toEqual(["main", cleaned.branch, made.branch]);
+    expect(existsSync(made.folder)).toBe(true);
+    await scene.turnDone(newer);
+    expect((await scene.data(newer)).worktree?.state).toBe("ready");
+  });
+
+  test("a removal leaves a branch that another session's record holds", async () => {
+    const scene = await open();
+    const older = await scene.start({ hint: "Older" });
+    const newer = await scene.start({ hint: "Newer" });
+    const { branch } = await scene.details(older);
+    git(env, (await scene.details(older)).folder, "checkout", "-q", "--detach");
+    scene.db.exec("DROP INDEX worktrees_branch");
+    scene.db.prepare("UPDATE worktrees SET branch = ? WHERE session_id = ?").run(branch, newer);
+    expect((await scene.call("worktrees.check", { session: older })).branch.delete).toBe(false);
+    expect(await scene.checkThenRemove(older, true)).toEqual({ removed: true });
+    expect(branches()).toContain(branch);
+  });
+
+  test("a worktree whose .git file is damaged can be checked and removed, and its files stay", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Damaged" });
+    const { folder } = await scene.details(id);
+    writeFileSync(join(folder, ".git"), "garbage\n");
+    expect((await failure(scene.call("sessions.send", { session: id, text: "go" }))).code).toBe(
+      errorCode.worktreeMissing,
+    );
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true, folderLeft: true });
+    expect(worktreeList()).toEqual([repo]);
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  test("a removal that removes nothing leaves the session's agent open", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Open" });
+    const { folder } = await scene.details(id);
+    await scene.turnDone(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    write(folder, "new.txt", "new\n");
+    expect(await scene.call("worktrees.remove", { session: id, fingerprint })).toMatchObject({
+      removed: false,
+    });
+    git(env, repo, "worktree", "lock", folder);
+    expect((await failure(scene.checkThenRemove(id))).code).toBe(errorCode.notAllowed);
+    expect(scene.agent.last().closes).toBe(0);
+    git(env, repo, "worktree", "unlock", folder);
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true });
+    expect(scene.agent.last().closes).toBe(1);
+  });
+
+  test("a session working on a turn, or asking the user, keeps its worktree", async () => {
+    const scene = await open();
+    const id = await scene.start({ hint: "Working" });
+    const { folder } = await scene.details(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    await scene.call("sessions.send", { session: id, text: "go" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["go"]));
+    const busy = {
+      code: errorCode.sessionBusy,
+      message:
+        "The session is working on a turn, so its worktree cannot be removed until the turn ends",
+    };
+    expect(await failure(scene.call("worktrees.remove", { session: id, fingerprint }))).toEqual(
+      busy,
+    );
+    scene.agent.report({
+      type: "request",
+      key: "k",
+      details: {
+        kind: "approval",
+        title: "Run a command",
+        reason: null,
+        subject: { kind: "command", command: "make" },
+        choices: [
+          { id: "yes", label: "Allow", allows: true },
+          { id: "no", label: "Deny", allows: false },
+        ],
+      },
+    });
+    await vi.waitFor(async () => expect((await scene.data(id)).state).toBe("needs-you"));
+    expect(await failure(scene.call("worktrees.remove", { session: id, fingerprint }))).toEqual(
+      busy,
+    );
+    expect(existsSync(folder)).toBe(true);
+    expect(scene.agent.last().closes).toBe(0);
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+  });
+
+  test("a removal closes the agent before Git removes the worktree, and what comes during it waits for it", async () => {
+    const steps = steppedGit(["remove"]);
+    const scene = await open({ environment: steps.environment });
+    const id = await scene.start({ hint: "Order" });
+    await scene.turnDone(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    const removing = scene.call("worktrees.remove", { session: id, fingerprint });
+    await waitForStep(steps, "remove");
+    expect(scene.agent.last().closes).toBe(1);
+    expect(await failure(scene.call("worktrees.remove", { session: id, fingerprint }))).toEqual({
+      code: errorCode.sessionBusy,
+      message: "This session's worktree is being removed",
+    });
+    const sending = failure(scene.call("sessions.send", { session: id, text: "during" }));
+    const status = failure(scene.call("git.status", { target: { session: id } }));
+    steps.open("remove");
+    expect(await removing).toEqual({ removed: true });
+    expect(await sending).toEqual(removedError);
+    expect(await status).toEqual(removedError);
+    expect(scene.agent.opened).toHaveLength(1);
+  });
+
+  test("a session with no worktree has none to show, check or remove", async () => {
+    const scene = await open();
+    const { session } = await scene.call("sessions.start", {
+      project: scene.project,
+      agent: "test",
+    });
+    const none = { code: errorCode.notFound, message: "This session has no worktree" };
+    expect(await failure(scene.call("sessions.worktree", { session: session.id }))).toEqual(none);
+    expect(await failure(scene.call("worktrees.check", { session: session.id }))).toEqual(none);
+    expect(
+      await failure(
+        scene.call("worktrees.remove", { session: session.id, fingerprint: "0".repeat(64) }),
+      ),
+    ).toEqual(none);
+    expect((await scene.data(session.id)).worktree).toBeNull();
+  });
+
+  test("a refusal from the worktree module passes through unchanged, and changes nothing", async () => {
+    const sub = join(root, "sub");
+    initRepository(env, sub);
+    write(sub, "s.txt", "s\n");
+    commitAll(env, sub, "sub");
+    git(env, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    commitAll(env, repo, "add the submodule");
+    const scene = await open();
+    const id = await scene.start({ hint: "With sub" });
+    const { folder } = await scene.details(id);
+    git(env, folder, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q");
+    expect(await failure(scene.checkThenRemove(id))).toEqual({
+      code: errorCode.notAllowed,
+      message: submodulesMessage,
+    });
+    expect(existsSync(join(folder, "sub", "s.txt"))).toBe(true);
+    expect(worktreeRow(scene, id)).toMatchObject({ state: "ready", removed: null });
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+  });
+
+  test("a removal drops the file listing that mentions found in the worktree", async () => {
+    const scene = await open();
+    await scene.call("settings.update", { worktreeFolder: join(root, "worktrees") });
+    const id = await scene.start({ hint: "Listed" });
+    const { folder } = await scene.details(id);
+    expect(
+      (await scene.call("files.find", { target: { session: id }, query: "a.txt" })).paths,
+    ).toEqual(["a.txt"]);
+    expect(await scene.checkThenRemove(id)).toEqual({ removed: true });
+    mkdirSync(folder);
+    write(folder, "fresh.txt", "fresh\n");
+    await scene.call("settings.update", { worktreeFolder: null });
+    const plain = await scene.add(folder);
+    expect(
+      (await scene.call("files.find", { target: { project: plain }, query: "fresh" })).paths,
+    ).toEqual(["fresh.txt"]);
+  });
+});
+
+describe("the fingerprints a removal takes", () => {
+  function fakes() {
+    const clock = new TestClock();
+    let made = 0;
+    const latest = new Map<string, string>();
+    const removed: string[] = [];
+    const sessionWorktrees = new SessionWorktrees({
+      db: memoryDatabase(),
+      clock,
+      log: () => {},
+      fail: (error) => {
+        throw error;
+      },
+      files: { forget: () => {} },
+      sessions: {
+        reserve: () => () => {},
+        start: () => {
+          throw new Error("No start in these tests");
+        },
+        checkWorktrees: () => Promise.resolve(),
+        worktreeOf: (session) => ({
+          project: "p",
+          worktree: {
+            id: session,
+            branch: `ws/${session}`,
+            state: "ready",
+            folder: `/w/${session}`,
+            sessionFolder: `/w/${session}`,
+            repository: "/r/.git",
+          },
+        }),
+        removeWorktree: (session, remove) =>
+          remove(
+            "p",
+            {
+              id: session,
+              branch: `ws/${session}`,
+              state: "ready",
+              folder: `/w/${session}`,
+              sessionFolder: `/w/${session}`,
+              repository: "/r/.git",
+            },
+            () => Promise.resolve(),
+          ),
+      },
+      worktrees: {
+        create: () => Promise.reject(new Error("No creation in these tests")),
+        rollBack: () => Promise.resolve(),
+        check: async (_project, worktree) => {
+          const fingerprint = (made++).toString(16).padStart(64, "0");
+          latest.set(worktree.folder, fingerprint);
+          return { fingerprint } as Awaited<ReturnType<SessionWorktrees["check"]>>;
+        },
+        remove: async (_project, worktree, options) => {
+          if (latest.get(worktree.folder) !== options.fingerprint) {
+            throw new Error("The module was asked with an old fingerprint");
+          }
+          removed.push(worktree.folder);
+          return { removed: true, branchDeleted: true, folderLeft: false };
+        },
+      },
+    });
+    const check = async (session: string) =>
+      (await sessionWorktrees.check({ session })).fingerprint;
+    const remove = (session: string, fingerprint: string) =>
+      sessionWorktrees.remove({ session, fingerprint });
+    return { clock, check, remove, removed };
+  }
+
+  const unchecked = { code: errorCode.invalidParams, message: uncheckedRemovalMessage };
+
+  test("a fingerprint another session's check gave is refused", async () => {
+    const { check, remove, removed } = fakes();
+    const a = await check("a");
+    await check("b");
+    expect(await failure(remove("b", a))).toEqual(unchecked);
+    expect(removed).toEqual([]);
+    expect(await remove("a", a)).toEqual({ removed: true });
+  });
+
+  test("a fingerprint is taken for 10 minutes, and not a millisecond longer", async () => {
+    const { clock, check, remove, removed } = fakes();
+    const late = await check("a");
+    clock.jump(fingerprintKeptMs + 1);
+    expect(await failure(remove("a", late))).toEqual(unchecked);
+    const inTime = await check("a");
+    clock.jump(fingerprintKeptMs);
+    expect(await remove("a", inTime)).toEqual({ removed: true });
+    expect(removed).toEqual(["/w/a"]);
+  });
+
+  test("only the latest 100 fingerprints are kept", async () => {
+    const { check, remove, removed } = fakes();
+    const evicted = await check("a");
+    for (let n = 0; n < maxKeptFingerprints; n++) await check(`c${n}`);
+    expect(await failure(remove("a", evicted))).toEqual(unchecked);
+    const kept = await check("b");
+    for (let n = 1; n < maxKeptFingerprints; n++) await check(`d${n}`);
+    expect(await remove("b", kept)).toEqual({ removed: true });
+    expect(removed).toEqual(["/w/b"]);
+  });
+
+  test("a fingerprint never given is refused", async () => {
+    const { check, remove } = fakes();
+    await check("a");
+    expect(await failure(remove("a", "f".repeat(64)))).toEqual(unchecked);
+  });
+});
+
+function heldPresence() {
+  const held: (() => void)[] = [];
+  const holding = { on: false };
+  const files: PresenceFiles = {
+    ...systemPresenceFiles,
+    isFolder: async (path) => {
+      if (holding.on) await new Promise<void>((settle) => held.push(settle));
+      return systemPresenceFiles.isFolder(path);
+    },
+  };
+  const clock = new TestClock();
+  const checks = new Set<unknown>();
+  const watched: SessionClock = {
+    now: () => clock.now(),
+    setTimeout: (callback, ms) => {
+      const handle = clock.setTimeout(() => {
+        checks.delete(handle);
+        callback();
+      }, ms);
+      if (ms === presenceLimitMs) checks.add(handle);
+      return handle;
+    },
+    clearTimeout: (handle) => {
+      checks.delete(handle);
+      clock.clearTimeout(handle);
+    },
+  };
+  return {
+    files,
+    clock: watched,
+    checking: () => checks.size,
+    hold: (on: boolean) => (holding.on = on),
+    waiting: () => held.length,
+    release: () => held.shift()?.(),
+  };
+}
+
+describe("messages sent one after the other", () => {
+  test("are taken in the order they came in, though the checks before them take different times", async () => {
+    const ticks = { left: 0 };
+    const presenceFiles: PresenceFiles = {
+      ...systemPresenceFiles,
+      isFolder: async (path) => {
+        const wait = ticks.left > 0 ? ticks.left-- : 0;
+        for (let tick = 0; tick < wait * 20; tick++) {
+          await new Promise((settle) => setImmediate(settle));
+        }
+        return systemPresenceFiles.isFolder(path);
+      },
+    };
+    const scene = await open({ presenceFiles });
+    const id = await scene.start({ hint: "Ordered" });
+    await scene.call("sessions.send", { session: id, text: "first" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+    ticks.left = 9;
+    const texts = Array.from({ length: 8 }, (_, index) => `message ${index}`);
+    const sending = texts.map((text) =>
+      scene.call("sessions.send", { session: id, text, delivery: "queue" }),
+    );
+    const refused = failure(scene.call("sessions.send", { session: id, text: "refused" }));
+    const last = scene.call("sessions.send", { session: id, text: "last", delivery: "queue" });
+    await Promise.all([...sending, last]);
+    expect((await refused).code).toBe(errorCode.sessionBusy);
+    const { entries } = await scene.call("sessions.queue", { session: id });
+    expect(entries.map((entry) => entry.text)).toEqual([...texts, "last"]);
+  });
+});
+
+describe("what happens while a presence check runs", () => {
+  async function queuedScene(environment?: GitEnvironment) {
+    const presence = heldPresence();
+    const scene = await open({
+      presenceFiles: presence.files,
+      clock: presence.clock,
+      ...(environment ? { environment } : {}),
+    });
+    const id = await scene.start({ hint: "Raced" });
+    await scene.call("sessions.send", { session: id, text: "first" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+    await scene.call("sessions.send", { session: id, text: "queued", delivery: "queue" });
+    presence.hold(true);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    return { scene, id, presence };
+  }
+
+  test("an agent is not opened in a worktree that went away after the message was taken", async () => {
+    const presence = heldPresence();
+    const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+    const id = await scene.start({ hint: "Opening" });
+    const { folder } = await scene.details(id);
+    presence.hold(true);
+    const sending = scene.call("sessions.send", { session: id, text: "go" });
+    for (const path of ["the worktree's folder", "the session's folder"]) {
+      await vi.waitFor(() => expect(presence.waiting(), path).toBe(1));
+      presence.release();
+    }
+    await sending;
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    rmSync(folder, { recursive: true });
+    presence.release();
+    await vi.waitFor(async () => expect((await scene.data(id)).state).toBe("error"));
+    expect((await scene.data(id)).worktree?.state).toBe("missing");
+    expect(scene.agent.opened).toEqual([]);
+  });
+
+  test("a queued message waits for a turn that started while its worktree was checked", async () => {
+    const { scene, id, presence } = await queuedScene();
+    await scene.call("sessions.send", { session: id, text: "second" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second"]));
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.last().turns).toEqual(["first", "second"]);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first", "second", "queued"]));
+  });
+
+  test("a queued message does not run in a session archived while its worktree was checked", async () => {
+    const { scene, id, presence } = await queuedScene();
+    await scene.call("sessions.archive", { session: id, archived: true });
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    expect((await scene.data(id)).queue?.count).toBe(1);
+  });
+
+  test("a queued message, or a message sent, does not run while the worktree is being removed", async () => {
+    const steps = steppedGit(["remove"]);
+    const { scene, id, presence } = await queuedScene(steps.environment);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    presence.hold(true);
+    const sending = failure(scene.call("sessions.send", { session: id, text: "during" }));
+    await vi.waitFor(() => expect(presence.waiting()).toBe(2));
+    presence.hold(false);
+    const removing = scene.call("worktrees.remove", { session: id, fingerprint });
+    await waitForStep(steps, "remove");
+    presence.release();
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    steps.open("remove");
+    expect(await removing).toEqual({ removed: true });
+    expect(await sending).toEqual(removedError);
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    expect((await scene.data(id)).queue?.count).toBe(1);
+  });
+
+  test("a queued message runs once a removal that began while its worktree was checked fails", async () => {
+    const steps = steppedGit(["remove"]);
+    const { scene, id, presence } = await queuedScene(steps.environment);
+    const { folder } = await scene.details(id);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    const removing = failure(scene.call("worktrees.remove", { session: id, fingerprint }));
+    await waitForStep(steps, "remove");
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first"]);
+    git(env, repo, "worktree", "lock", folder);
+    steps.open("remove");
+    expect((await removing).code).toBe("git_failed");
+    await vi.waitFor(() =>
+      expect(scene.agent.opened.flatMap((opened) => opened.turns)).toEqual(["first", "queued"]),
+    );
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+  });
+});
+
+describe("the check at start-up", () => {
+  test("leaves alone a worktree whose removal began while it was checked", async () => {
+    const first = await open();
+    const id = await first.start({ hint: "Start-up" });
+    const { folder } = await first.details(id);
+    const steps = steppedGit(["remove"]);
+    const presence = heldPresence();
+    presence.hold(true);
+    const scene = await open({
+      db: first.db,
+      environment: steps.environment,
+      presenceFiles: presence.files,
+      clock: presence.clock,
+    });
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    presence.hold(false);
+    const { fingerprint } = await scene.call("worktrees.check", { session: id });
+    const removing = scene.call("worktrees.remove", { session: id, fingerprint });
+    await waitForStep(steps, "remove");
+    rmSync(folder, { recursive: true });
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect((await scene.data(id)).worktree?.state).toBe("ready");
+    steps.open("remove");
+    expect(await removing).toEqual({ removed: true });
+    expect(scene.logs.filter((line) => line.includes("is gone"))).toEqual([]);
+  });
+});

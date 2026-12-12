@@ -5,9 +5,12 @@ import {
   maxPageBytes,
   maxPageItems,
   permissionModeSchema,
+  worktreeStateSchema,
   type PermissionMode,
   type SessionContext,
   type SessionState,
+  type WorktreeBase,
+  type WorktreeState,
 } from "@whaleshark/protocol";
 
 /** A session as it is stored. */
@@ -34,6 +37,50 @@ export interface SessionRecord {
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;
+  worktree: SessionWorktree | null;
+}
+
+export interface SessionWorktree {
+  id: string;
+  branch: string;
+  state: WorktreeState;
+  /** The worktree's top folder, a real path. */
+  folder: string;
+  /** The folder the session runs in: `folder` plus the project's path in its repository. */
+  sessionFolder: string;
+  /** The real path of the repository's common Git folder. */
+  repository: string;
+}
+
+/** The folders and branches of the worktree records not `removed`, whatever their state. */
+export function heldWorktreeNames(db: DatabaseSync): {
+  folder(folder: string): boolean;
+  branch(repository: string, branch: string, except: string): boolean;
+} {
+  const holds = (condition: string, ...values: string[]) =>
+    db
+      .prepare(`SELECT 1 FROM worktrees WHERE state <> 'removed' AND ${condition}`)
+      .get(...values) !== undefined;
+  return {
+    folder: (folder) => holds("folder = ?", folder),
+    branch: (repository, branch, except) =>
+      holds("repository = ? AND branch = ? AND id <> ?", repository, branch, except),
+  };
+}
+
+export interface StoredWorktree {
+  id: string;
+  project: string;
+  session: string | null;
+  repository: string;
+  folder: string;
+  sessionFolder: string;
+  branch: string;
+  base: WorktreeBase;
+  baseCommit: string;
+  state: WorktreeState | "creating";
+  created: number;
+  removed: number | null;
 }
 
 /**
@@ -96,6 +143,18 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
 const sessionColumns =
   "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at";
 
+const sessionAndWorktreeColumns = `${sessionColumns
+  .split(", ")
+  .map((column) => `s.${column}`)
+  .join(
+    ", ",
+  )}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository`;
+
+const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
+
+const worktreeColumns =
+  "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed";
+
 function nullableNumber(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
@@ -133,6 +192,35 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     pinnedAt: nullableNumber(row.pinned_at),
     snoozedUntil: nullableNumber(row.snoozed_until),
     archivedAt: nullableNumber(row.archived_at),
+    worktree:
+      typeof row.worktree_id === "string"
+        ? {
+            id: row.worktree_id,
+            branch: String(row.worktree_branch),
+            state: worktreeStateSchema.parse(String(row.worktree_state)),
+            folder: String(row.worktree_folder),
+            sessionFolder: String(row.worktree_session_folder),
+            repository: String(row.worktree_repository),
+          }
+        : null,
+  };
+}
+
+function storedWorktree(row: Record<string, unknown>): StoredWorktree {
+  const state = String(row.state);
+  return {
+    id: String(row.id),
+    project: String(row.project_id),
+    session: typeof row.session_id === "string" ? row.session_id : null,
+    repository: String(row.repository),
+    folder: String(row.folder),
+    sessionFolder: String(row.session_folder),
+    branch: String(row.branch),
+    base: JSON.parse(String(row.base)) as WorktreeBase,
+    baseCommit: String(row.base_commit),
+    state: state === "creating" ? state : worktreeStateSchema.parse(state),
+    created: Number(row.created),
+    removed: nullableNumber(row.removed),
   };
 }
 
@@ -183,12 +271,10 @@ export class SessionStore {
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ? WHERE id = ?",
     );
-    this.#session = db.prepare(`SELECT ${sessionColumns} FROM sessions WHERE id = ?`);
-    const archivedColumns = sessionColumns
-      .split(", ")
-      .map((column) => `s.${column}`)
-      .join(", ");
-    const archived = `SELECT ${archivedColumns}, p.name AS project_name FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.archived_at IS NOT NULL`;
+    this.#session = db.prepare(
+      `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
+    );
+    const archived = `SELECT ${sessionAndWorktreeColumns}, p.name AS project_name FROM ${sessionsAndWorktrees} JOIN projects p ON p.id = s.project_id WHERE s.archived_at IS NOT NULL`;
     const order = "ORDER BY s.archived_at DESC, s.id DESC LIMIT ?";
     this.#archived = db.prepare(`${archived} ${order}`);
     this.#archivedFrom = db.prepare(`${archived} AND (s.archived_at, s.id) < (?, ?) ${order}`);
@@ -242,7 +328,9 @@ export class SessionStore {
   /** The stored sessions that are not archived, in the order they started. */
   sessions(): SessionRecord[] {
     return this.db
-      .prepare(`SELECT ${sessionColumns} FROM sessions WHERE archived_at IS NULL ORDER BY rowid`)
+      .prepare(
+        `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.archived_at IS NULL ORDER BY s.rowid`,
+      )
       .all()
       .map(sessionRecord);
   }
@@ -251,7 +339,7 @@ export class SessionStore {
   interrupted(): SessionRecord[] {
     return this.db
       .prepare(
-        `SELECT ${sessionColumns} FROM sessions WHERE state IN ('working', 'needs-you') ORDER BY rowid`,
+        `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.state IN ('working', 'needs-you') ORDER BY s.rowid`,
       )
       .all()
       .map(sessionRecord);
@@ -351,6 +439,59 @@ export class SessionStore {
       session.archivedAt,
       session.id,
     );
+  }
+
+  insertWorktree(worktree: StoredWorktree): void {
+    this.db
+      .prepare(
+        `INSERT INTO worktrees (${worktreeColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        worktree.id,
+        worktree.project,
+        worktree.session,
+        worktree.repository,
+        worktree.folder,
+        worktree.sessionFolder,
+        worktree.branch,
+        JSON.stringify(worktree.base),
+        worktree.baseCommit,
+        worktree.state,
+        worktree.created,
+        worktree.removed,
+      );
+  }
+
+  deleteWorktree(id: string): void {
+    this.db.prepare("DELETE FROM worktrees WHERE id = ?").run(id);
+  }
+
+  attachWorktree(sessionId: string, worktreeId: string): void {
+    this.db.prepare("UPDATE sessions SET worktree_id = ? WHERE id = ?").run(worktreeId, sessionId);
+    this.db
+      .prepare("UPDATE worktrees SET state = 'ready', session_id = ? WHERE id = ?")
+      .run(sessionId, worktreeId);
+  }
+
+  setWorktreeState(id: string, state: WorktreeState, removed: number | null): void {
+    this.db
+      .prepare("UPDATE worktrees SET state = ?, removed = ? WHERE id = ?")
+      .run(state, removed, id);
+  }
+
+  worktree(id: string): StoredWorktree | undefined {
+    const row = this.db.prepare(`SELECT ${worktreeColumns} FROM worktrees WHERE id = ?`).get(id);
+    return row === undefined ? undefined : storedWorktree(row);
+  }
+
+  /** The worktree records in any of the states, oldest first. */
+  worktreesIn(states: readonly StoredWorktree["state"][]): StoredWorktree[] {
+    return this.db
+      .prepare(
+        `SELECT ${worktreeColumns} FROM worktrees WHERE state IN (${states.map(() => "?").join(", ")}) ORDER BY rowid`,
+      )
+      .all(...states)
+      .map(storedWorktree);
   }
 
   setReference(sessionId: string, reference: string | undefined): void {

@@ -1,6 +1,6 @@
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, opendir, realpath } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, realpath, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   errorCode,
@@ -42,6 +42,7 @@ import {
   type IgnoredPaths,
 } from "./worktree-copy.ts";
 import { branchFolderName, branchSlug, repositoryFolderName, suffixed } from "./worktree-names.ts";
+import { linkedRecord, markFile } from "./worktree-presence.ts";
 import { WorktreeTurns } from "./worktree-turns.ts";
 
 export const readTimeLimitMs = 30_000;
@@ -83,6 +84,8 @@ type GitOperation = (typeof gitOperations)[number];
 
 /** A worktree the create operation made, as its caller keeps it. */
 export interface WorktreeRecord {
+  /** The id `create` was given, which marks the worktree as this record's. */
+  id: string;
   /** The worktree's top folder, a real path. */
   folder: string;
   branch: string;
@@ -90,12 +93,25 @@ export interface WorktreeRecord {
   repository: string;
 }
 
+export interface PlannedWorktree extends WorktreeRecord {
+  sessionFolder: string;
+  commit: string;
+}
+
 export interface WorktreeCreation {
+  id: string;
   project: string;
   base: WorktreeBase;
   /** A given name, used as it is. Without it, the name is formed from `hint`. */
   branch?: string;
   hint?: string;
+  /**
+   * Called in the repository's turn just before `worktree add`, in the same tick as the last look
+   * at `held`. When it throws, the creation fails with its error and nothing was made.
+   */
+  planned?: (plan: PlannedWorktree) => void | Promise<void>;
+  /** Called in the same turn when the creation failed and nothing that `planned` announced is left. */
+  undone?: () => void;
 }
 
 export interface CreatedWorktree extends WorktreeRecord {
@@ -133,7 +149,10 @@ export interface WorktreeCheck {
     name: string;
     /** Null when the branch no longer exists. */
     tip: string | null;
-    /** Whether a removal deletes it: when it exists and nothing in `unpushed`. */
+    /**
+     * Whether a removal deletes it: when it exists, nothing is in `unpushed`, and no other record
+     * or worktree uses it.
+     */
     delete: boolean;
   };
   head: string | null;
@@ -141,9 +160,26 @@ export interface WorktreeCheck {
   fingerprint: string;
 }
 
+export interface RemovalOptions {
+  fingerprint: string;
+  deleteUnpushed: boolean;
+  close?: () => Promise<void>;
+}
+
 export type RemovalResult =
-  | { removed: true; branchDeleted: boolean }
+  | {
+      removed: true;
+      branchDeleted: boolean;
+      /** Whether something is still at the worktree's path. */
+      folderLeft: boolean;
+    }
   | { removed: false; check: WorktreeCheck };
+
+export interface HeldWorktreeNames {
+  folder(folder: string): boolean;
+  /** Whether a record other than the one with the id `except` holds the branch. */
+  branch(repository: string, branch: string, except: string): boolean;
+}
 
 export interface WorktreesOptions {
   runGit: RunGit;
@@ -156,6 +192,8 @@ export interface WorktreesOptions {
     worktreeSettings(id: string): ProjectWorktreeSettings;
   };
   settings: () => Pick<SettingsValues, "worktreeFolder" | "branchPrefix">;
+  /** The folders and branches of worktrees not removed yet, which no new worktree is given. */
+  held: HeldWorktreeNames;
   dataDir: string;
   log: (line: string) => void;
 }
@@ -180,9 +218,11 @@ interface OwnLimit {
   timedOut: () => MethodError;
 }
 
+const readLimitMessage = "Git did not answer within 30 seconds.";
+
 const readLimit: OwnLimit = {
   ms: readTimeLimitMs,
-  timedOut: () => new MethodError(errorCode.timedOut, "Git did not answer within 30 seconds."),
+  timedOut: () => new MethodError(errorCode.timedOut, readLimitMessage),
 };
 
 class Budget {
@@ -274,8 +314,8 @@ export class Worktrees {
 
   /**
    * Makes a worktree on a new branch, in the repository's turn, then copies the project's listed
-   * ignored files into it. When `worktree add` fails, what it made is removed before the failure
-   * is reported.
+   * ignored files into it. When it cannot be made whole, what was made is removed in the same turn,
+   * before the failure is reported.
    */
   create(params: WorktreeCreation): Promise<CreatedWorktree> {
     return this.#logged("create", params.project, async () => {
@@ -289,19 +329,47 @@ export class Worktrees {
         const commit = await this.#baseCommit(budget, located, params.base);
         const branch =
           params.branch === undefined
-            ? await this.#formBranch(budget, located, params.hint ?? "")
-            : await this.#checkBranch(budget, located, params.branch);
-        const folder = await this.#chooseFolder(located, place, branch);
-        await this.#add(budget, located, folder, branch, commit);
-        return { folder, branch, commit };
+            ? await this.#formBranch(budget, located, params.id, params.hint ?? "")
+            : await this.#checkBranch(budget, located, params.id, params.branch);
+        const plan = await this.#plan(params, located, place, branch, commit);
+        let refusal: MethodError | null;
+        try {
+          refusal = await this.#makeBranch(budget, located, plan);
+          if (refusal === null) await this.#add(budget, located, plan);
+        } catch (error) {
+          if (await this.#cleanUp(located, plan)) params.undone?.();
+          throw error;
+        }
+        if (refusal !== null) {
+          params.undone?.();
+          throw refusal;
+        }
+        return plan;
       });
-      const sessionFolder = join(made.folder, located.sessionPath);
-      return {
-        ...made,
-        repository: located.common,
-        sessionFolder,
-        copy: await this.#copy(located, sessionFolder, params.project),
-      };
+      return { ...made, copy: await this.#copy(located, made.sessionFolder, params.project) };
+    });
+  }
+
+  /**
+   * Undoes a creation that `planned` announced, in the repository's turn, as a failed creation is
+   * undone: the folder and Git's record of it go when they are this record's, an empty folder goes
+   * too, and the branch is deleted only while its tip is still `commit` and no other record or
+   * worktree uses it; a branch kept is logged. Running it again changes nothing more. It throws when a step could not run, or
+   * something it had to remove is still there.
+   */
+  rollBack(project: string, plan: WorktreeRecord & { commit: string }): Promise<void> {
+    return this.#logged("roll-back", project, async () => {
+      const located = await this.#locate(this.#budget(readTimeLimitMs, readLimitMessage), project);
+      if (located.common !== plan.repository) {
+        throw new MethodError(
+          errorCode.notFound,
+          "This worktree is not of this project's repository.",
+        );
+      }
+      const budget = this.#cleanUpBudget();
+      await this.#turns.take(plan.repository, budget.end, budget.timedOut, () =>
+        this.#undo(budget, located, plan),
+      );
     });
   }
 
@@ -317,12 +385,13 @@ export class Worktrees {
   /**
    * Removes a worktree the create operation made, when a new check gives `fingerprint`; otherwise
    * it removes nothing and returns the new check. It holds the worktree's write slot, then waits
-   * for the repository's turn.
+   * for the repository's turn. `close` is called in the turn once nothing refuses the removal, and
+   * the worktree is checked once more after it.
    */
   remove(
     project: string,
     worktree: WorktreeRecord,
-    options: { fingerprint: string; deleteUnpushed: boolean },
+    options: RemovalOptions,
   ): Promise<RemovalResult> {
     return this.#logged("remove", project, async () => {
       const budget = this.#budget(
@@ -623,7 +692,15 @@ export class Worktrees {
     return urls;
   }
 
-  async #checkBranch(budget: Budget, located: Located, branch: string): Promise<string> {
+  async #checkBranch(
+    budget: Budget,
+    located: Located,
+    id: string,
+    branch: string,
+  ): Promise<string> {
+    const invalid = () =>
+      new MethodError(errorCode.invalidBranch, `${shown(branch)} is not a valid branch name.`);
+    if (branch.includes("\0")) throw invalid();
     const size = byteLength(branch);
     if (size === 0 || size > maxBranchNameBytes || branch.startsWith("-")) {
       throw new MethodError(
@@ -637,24 +714,30 @@ export class Worktrees {
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
-    if (output.code !== 0 || outputLines(output.stdout, 1)[0] !== branch) {
+    if (output.code !== 0) {
       throw new MethodError(
         errorCode.invalidBranch,
-        output.code === 0
-          ? `${shown(branch)} is not a valid branch name.`
-          : gitMessage(output.stderr, [], located.folders),
+        gitMessage(output.stderr, [], located.folders),
       );
     }
+    if (outputLines(output.stdout, 1)[0] !== branch) throw invalid();
     if ((await this.#commit(budget, located, `refs/heads/${branch}`)) !== null) {
-      throw new MethodError(errorCode.branchExists, `A branch is already named ${shown(branch)}.`);
+      throw branchExists(branch);
+    }
+    if (this.#options.held.branch(located.common, branch, id)) {
+      throw new MethodError(
+        errorCode.branchExists,
+        `The branch ${shown(branch)} belongs to another session's worktree.`,
+      );
     }
     return branch;
   }
 
-  async #formBranch(budget: Budget, located: Located, hint: string): Promise<string> {
+  async #formBranch(budget: Budget, located: Located, id: string, hint: string): Promise<string> {
     const remotes = await this.#remoteNames(budget, located);
     const name = `${this.#options.settings().branchPrefix}${branchSlug(hint)}`;
     for (const candidate of suffixed(name)) {
+      if (this.#options.held.branch(located.common, candidate, id)) continue;
       const output = await budget.git({
         cwd: located.root,
         args: [
@@ -672,7 +755,7 @@ export class Worktrees {
     }
     throw new MethodError(
       errorCode.branchExists,
-      `The branches ${shown(name)} and ${shown(name)}-2 to -99 all exist.`,
+      `The branches ${shown(name)} and ${shown(name)}-2 to -99 are all taken.`,
     );
   }
 
@@ -697,11 +780,13 @@ export class Worktrees {
     return { base, folder };
   }
 
-  async #chooseFolder(
+  async #plan(
+    params: WorktreeCreation,
     located: Located,
     place: { base: string; folder: string },
     branch: string,
-  ): Promise<string> {
+    commit: string,
+  ): Promise<PlannedWorktree> {
     try {
       await mkdir(place.base, { recursive: true, mode: 0o700 });
       await mkdir(place.folder, { recursive: true, mode: 0o700 });
@@ -721,7 +806,17 @@ export class Worktrees {
     const name = branchFolderName(branch);
     for (const candidate of suffixed(name)) {
       const folder = join(place.folder, candidate);
-      if (!(await exists(folder))) return folder;
+      if ((await exists(folder)) || this.#options.held.folder(folder)) continue;
+      const plan = {
+        id: params.id,
+        folder,
+        branch,
+        repository: located.common,
+        sessionFolder: join(folder, located.sessionPath),
+        commit,
+      };
+      await params.planned?.(plan);
+      return plan;
     }
     throw new MethodError(
       errorCode.gitFailed,
@@ -729,61 +824,157 @@ export class Worktrees {
     );
   }
 
-  async #add(
+  /** Makes the branch, or gives why Git did not. It is made on its own, so that it is known to be new. */
+  async #makeBranch(
     budget: Budget,
     located: Located,
-    folder: string,
-    branch: string,
-    commit: string,
-  ): Promise<void> {
-    const folders = [...located.folders, ...hiddenFolders(folder)];
-    let output: GitOutput;
-    try {
-      output = await budget.git(
-        {
-          cwd: located.root,
-          args: ["worktree", "add", "--no-track", "-b", branch, "--end-of-options", folder, commit],
-          maxStdout: maxSmallOutputBytes,
-          overflow: "drop",
-        },
-        { ms: addTimeLimitMs, timedOut: addTimedOut },
-      );
-    } catch (error) {
-      await this.#cleanUp(located, folder, branch, commit);
-      throw error;
-    }
-    if (output.code === 0) return;
-    await this.#cleanUp(located, folder, branch, commit);
-    throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, [], folders));
+    plan: PlannedWorktree,
+  ): Promise<MethodError | null> {
+    const made = await budget.git({
+      cwd: located.root,
+      args: ["branch", "--no-track", "--end-of-options", plan.branch, plan.commit],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "drop",
+    });
+    if (made.code === 0) return null;
+    return (await commitAt(budget, located.root, `refs/heads/${plan.branch}`)) === null
+      ? new MethodError(errorCode.gitFailed, gitMessage(made.stderr, [], located.folders))
+      : branchExists(plan.branch);
   }
 
-  async #cleanUp(located: Located, folder: string, branch: string, commit: string): Promise<void> {
-    const budget = this.#budget(
-      cleanUpTimeLimitMs,
-      "The clean-up did not finish within 60 seconds.",
+  async #add(budget: Budget, located: Located, plan: PlannedWorktree): Promise<void> {
+    const { folder } = plan;
+    const folders = [...located.folders, ...hiddenFolders(folder)];
+    // Git writes the lock's reason before it makes the folder, so it tells whose worktree this is
+    // until the mark is written.
+    const added = await budget.git(
+      {
+        cwd: located.root,
+        args: [
+          "worktree",
+          "add",
+          "--lock",
+          "--reason",
+          lockReason(plan.id),
+          "--end-of-options",
+          folder,
+          plan.branch,
+        ],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "drop",
+      },
+      { ms: addTimeLimitMs, timedOut: addTimedOut },
     );
-    const removeRecord = () =>
-      budget.git({
+    checkExit(added, { folders });
+    const record = await findRecord(plan);
+    if (record === null) {
+      throw new MethodError(errorCode.gitFailed, "Git kept no record of the new worktree.");
+    }
+    await writeFile(join(record, markFile), plan.id);
+    const unlocked = await budget.git({
+      cwd: located.root,
+      args: ["worktree", "unlock", "--end-of-options", folder],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "drop",
+    });
+    checkExit(unlocked, { folders });
+    if (
+      !(await isFolder(plan.sessionFolder)) ||
+      (await realpath(plan.sessionFolder)) !== plan.sessionFolder
+    ) {
+      throw new MethodError(
+        errorCode.notFound,
+        "The chosen base does not have the project's folder, so a session cannot start there.",
+      );
+    }
+  }
+
+  #cleanUpBudget(): Budget {
+    return this.#budget(cleanUpTimeLimitMs, "The clean-up did not finish within 60 seconds.");
+  }
+
+  async #undo(
+    budget: Budget,
+    located: Located,
+    plan: WorktreeRecord & { commit: string },
+  ): Promise<void> {
+    const { folder, branch, commit } = plan;
+    if (await isLinked(plan)) {
+      const removed = await budget.git({
         cwd: located.root,
         args: ["worktree", "remove", "--force", "--force", "--end-of-options", folder],
         maxStdout: maxSmallOutputBytes,
         overflow: "drop",
       });
+      if (removed.code !== 0) {
+        if (await isLinked(plan)) await removeFolderTree(folder).catch(() => {});
+        if (await exists(folder)) throw folderLeft();
+      }
+    }
+    const record = await findRecord(plan);
+    if (record !== null) await removeFolderTree(record).catch(() => {});
+    await rmdir(folder).catch(() => {});
+    if ((record !== null && (await exists(record))) || (await isEmptyFolder(folder))) {
+      throw folderLeft();
+    }
+    const tip = await commitAt(budget, located.root, `refs/heads/${branch}`);
+    if (tip === null) return;
+    const kept =
+      tip === commit ? await this.#branchUse(budget, located, plan, false) : "it moved on";
+    if (kept !== null) return this.#logKept(plan, kept);
+    await budget.git({
+      cwd: located.root,
+      args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "drop",
+    });
+    if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) === commit) {
+      throw new MethodError(errorCode.gitFailed, "The worktree's branch could not be deleted.");
+    }
+  }
+
+  /**
+   * What else uses the worktree's branch, or null when nothing does. With `own`, the worktree at
+   * the record's folder is the record's and does not count.
+   */
+  async #branchUse(
+    budget: Budget,
+    located: Located,
+    worktree: WorktreeRecord,
+    own: boolean,
+  ): Promise<string | null> {
+    const { id, folder, branch, repository } = worktree;
+    if (this.#options.held.branch(repository, branch, id)) return "another session holds it";
+    const output = await budget.git({
+      cwd: located.root,
+      args: ["worktree", "list", "--porcelain"],
+      maxStdout: maxListingBytes,
+      overflow: "fail",
+    });
+    checkExit(output, { folders: located.folders });
+    let at = "";
+    for (const line of output.stdout.toString("utf8").split("\n")) {
+      if (line.startsWith("worktree ")) at = line.slice("worktree ".length);
+      if (line === `branch refs/heads/${branch}` && !(own && at === folder)) {
+        return "it is checked out in another worktree";
+      }
+    }
+    return null;
+  }
+
+  #logKept(worktree: WorktreeRecord, reason: string): void {
+    this.#options.log(`Kept the branch of the worktree ${worktree.id}: ${reason}`);
+  }
+
+  async #cleanUp(located: Located, plan: PlannedWorktree): Promise<boolean> {
     try {
-      const first = await removeRecord();
-      const madeHere = await isMadeFolder(folder, located.common);
-      const leftovers = madeHere && (await removeFolderTree(folder));
-      if (leftovers || first.code !== 0) await removeRecord();
-      await budget.git({
-        cwd: located.root,
-        args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
-        maxStdout: maxSmallOutputBytes,
-        overflow: "drop",
-      });
+      await this.#undo(this.#cleanUpBudget(), located, plan);
+      return true;
     } catch (error) {
       this.#options.log(
         `The clean-up after a failed worktree add ended with ${error instanceof MethodError ? error.code : errorCode.internal}`,
       );
+      return false;
     }
   }
 
@@ -815,22 +1006,12 @@ export class Worktrees {
   async #inspect(
     budget: Budget,
     worktree: WorktreeRecord,
-  ): Promise<{ gitDir: string; admin: string } | null> {
-    try {
-      if (!(await lstat(worktree.folder)).isDirectory()) return null;
-    } catch (error) {
-      if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) {
-        return null;
-      }
-      throw error;
-    }
+  ): Promise<{ gitDir: string; record: string } | null> {
+    const record = await linkedRecord(worktree);
+    if (record === null) return null;
     const repository = await this.#options.targets.repository(budget.run, worktree.folder);
     if (repository === null || repository.root !== worktree.folder) return null;
-    const admin = await realpath(repository.gitDir).catch(() => undefined);
-    if (admin === undefined || dirname(admin) !== join(worktree.repository, "worktrees")) {
-      return null;
-    }
-    return { gitDir: repository.gitDir, admin };
+    return { gitDir: repository.gitDir, record };
   }
 
   async #check(
@@ -872,9 +1053,9 @@ export class Worktrees {
       operation = await readOperation(budget.run, worktree.folder, folders);
       head = await commitAt(budget, worktree.folder, "HEAD");
     }
-    const admin = inspected?.admin ?? (await findAdminFolder(worktree));
-    const locked = admin === null ? null : await readLock(admin);
-    const submodules = admin !== null && (await isFolder(join(admin, "modules")));
+    const record = inspected?.record ?? (await findRecord(worktree));
+    const locked = record === null ? null : await readLock(record);
+    const submodules = record !== null && (await isFolder(join(record, "modules")));
     const tip = await commitAt(budget, located.root, `refs/heads/${worktree.branch}`);
     const unpushed = await this.#unpushed(
       budget,
@@ -895,7 +1076,11 @@ export class Worktrees {
       branch: {
         name: worktree.branch,
         tip,
-        delete: tip !== null && unpushed.count === 0 && !unpushed.more,
+        delete:
+          tip !== null &&
+          unpushed.count === 0 &&
+          !unpushed.more &&
+          (await this.#branchUse(budget, located, worktree, record !== null)) === null,
       },
       head,
     };
@@ -1041,7 +1226,7 @@ export class Worktrees {
     located: Located,
     project: string,
     worktree: WorktreeRecord,
-    options: { fingerprint: string; deleteUnpushed: boolean },
+    options: RemovalOptions,
   ): Promise<RemovalResult> {
     const check = await this.#check(outer, located, project, worktree);
     if (check.fingerprint !== options.fingerprint) return { removed: false, check };
@@ -1060,25 +1245,35 @@ export class Worktrees {
         `A ${check.operation} is in progress in this worktree, so it is not removed. Finish or abort it in a terminal, or ask the agent to.`,
       );
     }
-    const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
-    await this.#removeWorktree(outer, located, worktree, check.present, folders);
-    const { tip } = check.branch;
-    if (tip === null || !(check.branch.delete || options.deleteUnpushed)) {
-      return { removed: true, branchDeleted: false };
+    if (options.close !== undefined) {
+      await options.close();
+      const closed = await this.#check(outer, located, project, worktree);
+      if (closed.fingerprint !== options.fingerprint) return { removed: false, check: closed };
     }
+    const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
+    if (!(await this.#removeWorktree(outer, located, worktree, check.present, folders))) {
+      return { removed: false, check: await this.#check(outer, located, project, worktree) };
+    }
+    const { tip } = check.branch;
     return {
       removed: true,
-      branchDeleted: await this.#deleteBranch(outer, located, worktree.branch, tip),
+      branchDeleted:
+        tip !== null &&
+        (check.branch.delete || options.deleteUnpushed) &&
+        (await this.#deleteBranch(outer, located, worktree, tip)),
+      folderLeft: await exists(worktree.folder),
     };
   }
 
+  /** False, with nothing removed, when the worktree is no longer there, or not there, as checked. */
   async #removeWorktree(
     budget: Budget,
     located: Located,
     worktree: WorktreeRecord,
     present: boolean,
     folders: readonly string[],
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const asChecked = async () => ((await linkedRecord(worktree)) !== null) === present;
     const remove = (force: boolean) =>
       budget.git(
         {
@@ -1095,32 +1290,52 @@ export class Worktrees {
         },
         { ms: removeTimeLimitMs, timedOut: budget.timedOut },
       );
+    if (!(await asChecked())) return false;
+    if (!present) {
+      const there = await exists(worktree.folder);
+      const record = await findRecord(worktree);
+      if (record === null) return true;
+      // Git refuses to remove a worktree whose folder is there without its `.git` file, and has no
+      // command that clears its record of one alone.
+      if (there) {
+        await removeRecord(record);
+        return true;
+      }
+    }
     let output = await remove(false);
     if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
       throw new MethodError(errorCode.notAllowed, submodulesMessage);
     }
-    if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) output = await remove(true);
-    if (output.code !== 0) {
-      if (output.stderr.includes("is not a working tree") && !(await exists(worktree.folder)))
-        return;
-      throw new MethodError(errorCode.gitFailed, gitMessage(output.stderr, [], folders));
+    if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) {
+      if (!(await asChecked())) return false;
+      output = await remove(true);
     }
-    if (present) await removeLeftovers(worktree.folder);
+    checkExit(output, { folders });
+    return true;
   }
 
   async #deleteBranch(
     budget: Budget,
     located: Located,
-    branch: string,
+    worktree: WorktreeRecord,
     tip: string,
   ): Promise<boolean> {
+    const { branch } = worktree;
+    const kept = await this.#branchUse(budget, located, worktree, false);
+    if (kept !== null) {
+      this.#logKept(worktree, kept);
+      return false;
+    }
     const deleted = await budget.git({
       cwd: located.root,
       args: ["update-ref", "-d", `refs/heads/${branch}`, tip],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
-    if (deleted.code !== 0) return false;
+    if (deleted.code !== 0) {
+      this.#logKept(worktree, "it moved on, or Git could not delete it");
+      return false;
+    }
     await budget.git({
       cwd: located.root,
       args: ["config", "--remove-section", `branch.${branch}`],
@@ -1311,9 +1526,12 @@ async function readLock(admin: string): Promise<{ reason: string } | null> {
   return bytes === null ? null : { reason: cleanText(bytes, maxLockReasonCharacters) };
 }
 
-async function findAdminFolder(worktree: WorktreeRecord): Promise<string | null> {
+function lockReason(id: string): string {
+  return `Whaleshark is making the worktree ${id}`;
+}
+
+async function findRecord(worktree: WorktreeRecord): Promise<string | null> {
   const records = join(worktree.repository, "worktrees");
-  const wanted = `${worktree.folder}/.git`;
   let folder;
   try {
     folder = await opendir(records, { bufferSize: 256 });
@@ -1325,32 +1543,51 @@ async function findAdminFolder(worktree: WorktreeRecord): Promise<string | null>
   for await (const entry of folder) {
     if (++read > maxRecordsRead) break;
     if (!entry.isDirectory()) continue;
-    const admin = join(records, entry.name);
-    const gitdir = await readSmallFile(join(admin, "gitdir"), maxRecordFileBytes).catch(() => null);
-    if (gitdir !== null && gitdir.toString("utf8").trim() === wanted) return admin;
+    const record = join(records, entry.name);
+    const content = async (name: string) =>
+      (await readSmallFile(join(record, name), maxRecordFileBytes).catch(() => null))?.toString(
+        "utf8",
+      );
+    const named = (await content("gitdir"))?.trim();
+    if (named === undefined || resolve(record, named) !== join(worktree.folder, ".git")) continue;
+    const own =
+      (await content(markFile)) === worktree.id ||
+      (await content("locked"))?.trim() === lockReason(worktree.id);
+    return own ? record : null;
   }
   return null;
 }
 
-async function removeLeftovers(folder: string): Promise<boolean> {
+async function isLinked(worktree: WorktreeRecord): Promise<boolean> {
+  const { folder } = worktree;
+  const record = await findRecord(worktree);
+  if (record === null) return false;
+  const link = await readSmallFile(join(folder, ".git"), maxRecordFileBytes).catch(() => null);
+  const named = /^gitdir: (.+)\n?$/.exec(link?.toString("utf8") ?? "")?.[1];
+  if (named === undefined) return false;
+  return (await realpath(resolve(folder, named)).catch(() => undefined)) === record;
+}
+
+function branchExists(branch: string): MethodError {
+  return new MethodError(errorCode.branchExists, `A branch is already named ${shown(branch)}.`);
+}
+
+function folderLeft(): MethodError {
+  return new MethodError(errorCode.gitFailed, "The worktree's folder could not be removed.");
+}
+
+async function removeRecord(record: string): Promise<void> {
   try {
-    return await removeFolderTree(folder);
+    await removeFolderTree(record);
   } catch {
     throw new MethodError(
       errorCode.gitFailed,
-      "Some files of the worktree could not be removed. Remove the rest in a terminal.",
+      "Git's record of the worktree could not be removed.",
     );
   }
 }
 
-async function isMadeFolder(folder: string, common: string): Promise<boolean> {
-  const link = await readSmallFile(join(folder, ".git"), maxRecordFileBytes).catch(() => null);
-  if (link !== null) {
-    const match = /^gitdir: (.+)\n?$/.exec(link.toString("utf8"));
-    const admin =
-      match?.[1] === undefined ? undefined : await realpath(match[1]).catch(() => undefined);
-    return admin !== undefined && dirname(admin) === join(common, "worktrees");
-  }
+async function isEmptyFolder(folder: string): Promise<boolean> {
   try {
     const entries = await opendir(folder);
     const first = await entries.read();
