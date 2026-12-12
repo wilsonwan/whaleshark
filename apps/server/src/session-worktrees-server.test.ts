@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { latestVersion, migrations } from "./migrations.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   connect,
@@ -174,7 +175,9 @@ describe("migration 12", () => {
       sessions.map((session) => [session, null]),
     );
     const stored = new DatabaseSync(dbPath, { readOnly: true });
-    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(17);
+    expect(stored.prepare("PRAGMA user_version").get()?.user_version).toBe(
+      latestVersion(migrations),
+    );
     expect(stored.prepare("SELECT DISTINCT worktree_id FROM sessions").all()).toEqual([
       { worktree_id: null },
     ]);
