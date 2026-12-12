@@ -51,7 +51,7 @@ import {
   isCompactCommand,
   type InitDetails,
 } from "./claude-code-mapping.ts";
-import { claudeCodeTitle } from "./claude-code-title.ts";
+import { claudeCodePullRequest, claudeCodeTitle } from "./claude-code-title.ts";
 import { listClaudeCodeModels } from "./claude-code-models.ts";
 import { ClaudeCodeOutput } from "./claude-code-output.ts";
 import {
@@ -180,6 +180,11 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       images: true,
       files: true,
       commands: true,
+    },
+    async pullRequestText(request) {
+      const program = options.locate(request.env);
+      if (!program) throw new Error(notInstalledText);
+      return claudeCodePullRequest(program, request);
     },
     async title(request) {
       const program = options.locate(request.env);

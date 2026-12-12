@@ -292,6 +292,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     log: parts.log,
   });
   const pullRequests = new PullRequests({
+    dataDir: parts.dataDir,
     sessions,
     forges,
     writer: gitWriter,
@@ -469,6 +470,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     },
     "pullRequests.get": (params) => pullRequests.get(params),
     "pullRequests.refresh": (params) => pullRequests.refresh(params),
+    "pullRequests.generate": (params) => pullRequests.generate(params),
     "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),

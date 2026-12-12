@@ -162,6 +162,7 @@ export const errorCode = {
   forgeSignedOut: "forge_signed_out",
   forgeBusy: "forge_busy",
   forgeFailed: "forge_failed",
+  generationBusy: "generation_busy",
   sameBranch: "same_branch",
   notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */

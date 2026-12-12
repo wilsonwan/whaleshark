@@ -4,6 +4,7 @@ import {
   pullRequestSummarySchema,
   type PullRequestSummary,
   type LinkedPullRequest,
+  maxItemBytes,
   maxCatchUpBytes,
   maxCatchUpItems,
   maxPageBytes,
@@ -656,6 +657,19 @@ export class SessionStore {
       open: Number(row.open) === 1,
       body: String(row.body),
     };
+  }
+
+  firstRequest(session: string): string {
+    const row = this.db
+      .prepare(`SELECT body FROM timeline_items
+      WHERE session_id = ? AND length(CAST(body AS BLOB)) <= ? AND json_extract(body, '$.kind') = 'user'
+      ORDER BY seq LIMIT 1`)
+      .get(session, maxItemBytes);
+    if (typeof row?.body !== "string") return "";
+    const item: unknown = JSON.parse(row.body);
+    return item && typeof item === "object" && "text" in item && typeof item.text === "string"
+      ? item.text
+      : "";
   }
 
   /** The items of a session that are still streaming, running or open. */

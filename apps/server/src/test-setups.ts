@@ -71,7 +71,6 @@ export const oldStandInVersion = "2.1.300";
 
 export type StandInFlag =
   | `title-${TitleAnswer}`
-  | "title-retry"
   | "signed-out"
   | "unreadable"
   | "hang"
@@ -240,6 +239,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "git.push": noProjects,
     "pullRequests.get": noProjects,
     "pullRequests.refresh": noProjects,
+    "pullRequests.generate": noProjects,
     "pullRequests.publish": noProjects,
     "forge.account": noProjects,
     "files.list": noProjects,

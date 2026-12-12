@@ -38,6 +38,7 @@ export interface AgentAdapter {
   readonly capabilities: AgentCapabilities;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
+  pullRequestText?(options: TitleOptions): Promise<string>;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
    * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends

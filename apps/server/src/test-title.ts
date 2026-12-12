@@ -3,13 +3,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-export const titleAnswers = ["normal", "long", "empty", "failure", "hang", "held"] as const;
+export const titleAnswers = [
+  "normal",
+  "plain",
+  "retry",
+  "long",
+  "empty",
+  "failure",
+  "hang",
+  "held",
+] as const;
 export type TitleAnswer = (typeof titleAnswers)[number];
 
 export async function testTitle(
   answer: string,
   text: string,
   options: Record<string, unknown>,
+  pullRequest = false,
 ): Promise<string> {
   const folder = process.cwd();
   const report = {
@@ -22,6 +32,19 @@ export async function testTitle(
   appendFileSync(join(homedir(), "title-calls"), JSON.stringify(report) + "\n");
   if (answer === "held") {
     while (!existsSync(join(homedir(), "release-title"))) await delay(20);
+  }
+  if (pullRequest) {
+    const title = "Title: Update " + text.split("\nBranch\n")[1]?.split("\n")[0] + ".";
+    const description = "Review @alice and @org/team.";
+    if (answer === "plain") return title + "\n" + description;
+    if (answer === "normal" || answer === "held" || answer === "retry")
+      return JSON.stringify({ title, description });
+    if (answer === "long")
+      return "Title: Fix\u0001 the build.\nAsk @bob and `@alice`\n```\n@code\n```\n".padEnd(
+        50_000,
+        "x",
+      );
+    if (answer === "failure") process.stderr.write("private-failure-marker\n");
   }
   switch (answer) {
     case "long":

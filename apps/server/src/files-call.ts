@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { isInside } from "./folders.ts";
@@ -51,6 +52,28 @@ export function pathRefusal(error: unknown, noun: Noun): unknown {
     default:
       return error;
   }
+}
+
+export function privateDataPath(root: string, dataDir: string, worktree: string | undefined) {
+  if (isInside(root, dataDir) && (root !== worktree || root === dataDir)) throw outsideFolder();
+  return isInside(dataDir, root) ? relative(root, dataDir) : undefined;
+}
+
+export function excludingData(
+  args: readonly string[],
+  dataPath: string | undefined,
+  folder = "",
+  path?: string,
+) {
+  const prefix = folder === "" ? "" : folder + "/";
+  if (!dataPath?.startsWith(prefix)) return path === undefined ? args : [...args, "--", path];
+  return [
+    "--no-literal-pathspecs",
+    ...args,
+    "--",
+    path === undefined ? "." : ":(literal)" + path,
+    ":(exclude,literal)" + dataPath.slice(prefix.length),
+  ];
 }
 
 function isGitFolderName(part: Buffer): boolean {
@@ -126,15 +149,7 @@ export class FileCall {
   }
 
   excludingData(args: readonly string[], folder = ""): readonly string[] {
-    const prefix = folder === "" ? "" : folder + "/";
-    if (!this.#dataPath?.startsWith(prefix)) return args;
-    return [
-      "--no-literal-pathspecs",
-      ...args,
-      "--",
-      ".",
-      ":(exclude,literal)" + this.#dataPath.slice(prefix.length),
-    ];
+    return excludingData(args, this.#dataPath, folder);
   }
 
   entryPath(folder: Buffer, name: string): Buffer {
