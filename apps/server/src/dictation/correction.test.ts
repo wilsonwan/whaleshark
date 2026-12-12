@@ -57,6 +57,8 @@ test("common words need exact keys and short terms need explicit spellings", () 
 });
 
 test("codes include alternates and ignore digits, distance counts digits and Unicode code points", () => {
+  expect(correct("S1hock", "Shock")).toBe("Shock");
+  expect(correct("hell𐐀", "Hello")).toBe("Hello");
   expect(correct("shmith", "Smith")).toBe("Smith");
   expect(correct("dockar2. dockxr2. docker32.", "Docker2")).toBe("Docker2. dockxr2. Docker2.");
   expect(correct("helo. heloo. hollo. hollooo. hlo.", "Hello")).toBe(
@@ -80,6 +82,17 @@ test("ambiguous windows and overlapping matches to different terms stay unchange
   );
 });
 
+test("a preferred spelling takes priority over a shorter heard spelling", () => {
+  const editor = { term: "Visual Studio Code", heardAs: ["visual studio"] };
+  expect(correct("Visual Studio Code, visual studio!", editor)).toBe(
+    "Visual Studio Code, Visual Studio Code!",
+  );
+});
+
+test("a preferred spelling separated by punctuation is protected from sound matches", () => {
+  expect(correct("GitHub (2), github!", "GitHub (2)")).toBe("GitHub (2), GitHub (2)!");
+});
+
 test("within one term distance wins, then length", () => {
   expect(correct("github i", "GitHubA")).toBe("GitHubA");
   expect(correct("githu a", "GitHub")).toBe("githu a");
@@ -100,16 +113,58 @@ test("piece text normalises before replacement and cuts the corrected result at 
 });
 
 test("a 4,000 character piece compares only candidates with a shared code among 1,000 terms", () => {
-  const terms = Array.from({ length: 999 }, (_, i) => ({ term: "Tetra" + i, heardAs: [] }));
-  const { correct } = vocabulary([...terms, { term: "Docker", heardAs: [] }]);
+  const terms = Array.from({ length: 998 }, (_, i) => ({ term: "Tetra" + i, heardAs: [] }));
+  const { correct } = vocabulary([
+    ...terms,
+    { term: "Dockas", heardAs: [] },
+    { term: "Docker", heardAs: [] },
+  ]);
   const spy = vi.spyOn(distance, "editDistance");
   try {
     const piece = "dockar. ".repeat(500);
     expect(piece).toHaveLength(4000);
     expect(correct(piece)).toBe("Docker. ".repeat(500));
-    expect(spy.mock.calls.length).toBeLessThanOrEqual(500);
-    expect(spy.mock.calls.length).toBeGreaterThan(0);
+    expect(spy).toHaveBeenCalledTimes(1);
   } finally {
     spy.mockRestore();
   }
 });
+
+test("1,000 long terms sharing one code do bounded work on a 4,000 character piece", () => {
+  const terms = Array.from({ length: 1000 }, (_, i) => ({
+    term: "a" + "0".repeat(60) + String(i).padStart(3, "0"),
+    heardAs: [],
+  }));
+  const { correct } = vocabulary(terms);
+  const piece = ("a" + "9".repeat(14) + " ").repeat(250);
+  expect(piece).toHaveLength(4000);
+  const spy = vi.spyOn(distance, "editDistance");
+  try {
+    expect(correct(piece)).toBe(piece);
+    expect(spy.mock.calls.length).toBe(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a distance over the limit stops before reading the rest of the window", () => {
+  const pattern = distance.patternOf(Array.from("abcde"));
+  const window = Array.from("vwxyz");
+  const read = vi.spyOn(pattern.masks, "get");
+  expect(distance.editDistance(pattern, window, 1)).toBe(2);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(distance.editDistance(pattern, Array.from("acdef"), 2)).toBe(2);
+});
+
+test.each([31, 32, 33, 63, 64])(
+  "distance counts edits across the bits of a %i-point term",
+  (length) => {
+    const points = Array.from("a".repeat(30) + "𐐀" + "b".repeat(length - 31));
+    const pattern = distance.patternOf(points);
+    expect(distance.editDistance(pattern, points, 0)).toBe(0);
+    expect(distance.editDistance(pattern, points.slice(1), 1)).toBe(1);
+    expect(distance.editDistance(pattern, ["c", ...points], 1)).toBe(1);
+    expect(distance.editDistance(pattern, [...points.slice(0, -1), "c"], 1)).toBe(1);
+    expect(distance.editDistance(pattern, Array.from("z".repeat(length)), length)).toBe(length);
+  },
+);

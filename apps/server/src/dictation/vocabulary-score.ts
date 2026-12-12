@@ -1,4 +1,5 @@
 import { dictationWord } from "@whaleshark/protocol";
+import { preferredSpellings } from "./preferred-spellings.ts";
 import type { Spelling } from "./correction.ts";
 
 export interface VocabularyScore {
@@ -8,34 +9,12 @@ export interface VocabularyScore {
   changed: number;
 }
 
-function termsByFirstWord(entries: readonly Spelling[]) {
-  const byFirst = new Map<string, { term: string; prefix: number; length: number }[]>();
-  for (const { term } of entries) {
-    const words = Array.from(term.matchAll(dictationWord));
-    const first = words[0];
-    const choices = byFirst.get(first[0]) ?? [];
-    choices.push({ term, prefix: first.index, length: words.length });
-    byFirst.set(first[0], choices);
-  }
-  for (const choices of byFirst.values()) choices.sort((a, b) => b.term.length - a.term.length);
-  return byFirst;
-}
-
-function units(text: string, terms: ReturnType<typeof termsByFirstWord>) {
+function units(text: string, terms: ReturnType<typeof preferredSpellings>) {
   const words = Array.from(text.matchAll(dictationWord));
   const result: string[] = [];
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
-    const match = terms.get(word[0])?.find(({ term, prefix, length }) => {
-      const last = words[i + length - 1];
-      const start = word.index - prefix;
-      return (
-        start >= 0 &&
-        last &&
-        last.index + last[0].length <= start + term.length &&
-        text.startsWith(term, start)
-      );
-    });
+    const match = terms(text, words, i);
     result.push(match?.term ?? word[0]);
     if (match) i += match.length - 1;
   }
@@ -50,7 +29,7 @@ export function scoreVocabulary(
   heard: string,
 ): VocabularyScore {
   const names = new Set(entries.map((entry) => entry.term));
-  const index = termsByFirstWord(entries);
+  const index = preferredSpellings(entries);
   const reference = units(expected, index);
   const actual = units(heard, index);
   const terms = reference.filter((word) => names.has(word)).length;

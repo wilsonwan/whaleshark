@@ -1,14 +1,15 @@
 import { dictationWord, type WordListTerm } from "@whaleshark/protocol";
 import { doubleMetaphone } from "double-metaphone";
 import { commonWords } from "./common-words.ts";
-import { editDistance } from "./distance.ts";
+import { preferredSpellings } from "./preferred-spellings.ts";
+import { editDistance, patternOf } from "./distance.ts";
 
 export type Spelling = Pick<WordListTerm, "term" | "heardAs">;
 
 interface Candidate {
   term: string;
   key: string;
-  points: string[];
+  pattern: ReturnType<typeof patternOf>;
   limit: number;
 }
 
@@ -32,6 +33,21 @@ function codes(key: string) {
   return letters ? new Set(doubleMetaphone(letters).filter(Boolean)) : [];
 }
 
+function countsOf(points: string[]) {
+  const counts = new Map<string, number>();
+  for (const point of points) counts.set(point, (counts.get(point) ?? 0) + 1);
+  return counts;
+}
+
+function enoughInCommon(candidate: Candidate, counts: Map<string, number>, length: number) {
+  let required = Math.max(length, candidate.pattern.length) - candidate.limit;
+  for (const [point, { count }] of candidate.pattern.masks) {
+    required -= Math.min(count, counts.get(point) ?? 0);
+    if (required <= 0) return true;
+  }
+  return false;
+}
+
 function indexTerms(entries: readonly Spelling[]) {
   const byCode = new Map<string, Candidate[]>();
   const exact = new Map<string, Candidate[]>();
@@ -41,7 +57,12 @@ function indexTerms(entries: readonly Spelling[]) {
     const key = keyOf(term);
     const points = Array.from(key);
     if (points.length < 5 || !/\p{L}/u.test(key)) continue;
-    const candidate = { term, key, points, limit: Math.floor(points.length / 3) };
+    const candidate = {
+      term,
+      key,
+      pattern: patternOf(points),
+      limit: Math.floor(points.length / 3),
+    };
     for (const code of codes(key)) {
       const bucket = byCode.get(code) ?? [];
       bucket.push(candidate);
@@ -51,10 +72,10 @@ function indexTerms(entries: readonly Spelling[]) {
     same.push(candidate);
     exact.set(key, same);
   }
-  return { byCode, exact, aliases };
+  return { byCode, exact, aliases, preferred: preferredSpellings(entries) };
 }
 
-function soundMatches(window: Window, index: ReturnType<typeof indexTerms>): Match[] {
+function soundMatches(window: Window, index: ReturnType<typeof indexTerms>) {
   const key = keyOf(window.text);
   const points = Array.from(key);
   if (points.length < 4) return [];
@@ -64,11 +85,14 @@ function soundMatches(window: Window, index: ReturnType<typeof indexTerms>): Mat
       for (const candidate of index.byCode.get(code) ?? []) candidates.add(candidate);
     }
   }
-  const matches: Match[] = [];
+  const counts = countsOf(points);
+  const matches: Pick<Match, "term" | "distance">[] = [];
   for (const candidate of candidates) {
-    if (Math.abs(candidate.points.length - points.length) > candidate.limit) continue;
-    const distance = candidate.key === key ? 0 : editDistance(candidate.points, points);
-    if (distance <= candidate.limit) matches.push({ ...window, term: candidate.term, distance });
+    if (Math.abs(candidate.pattern.length - points.length) > candidate.limit) continue;
+    if (!enoughInCommon(candidate, counts, points.length)) continue;
+    const distance =
+      candidate.key === key ? 0 : editDistance(candidate.pattern, points, candidate.limit);
+    if (distance <= candidate.limit) matches.push({ term: candidate.term, distance });
     if (matches.length === 2) break;
   }
   return matches;
@@ -98,8 +122,13 @@ function unambiguous(matches: Match[]) {
 
 function correct(text: string, index: ReturnType<typeof indexTerms>) {
   const words = Array.from(text.matchAll(dictationWord));
+  const occupied = new Set<number>();
   const widths: Window[][] = [[], [], [], []];
   for (let first = 0; first < words.length; first++) {
+    const preferred = index.preferred(text, words, first);
+    if (preferred) {
+      for (let i = first; i < first + preferred.length; i++) occupied.add(i);
+    }
     for (let last = first; last < words.length && last < first + 4; last++) {
       if (last > first) {
         const previous = words[last - 1];
@@ -109,7 +138,6 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
       widths[last - first].push({ first, last, text: value.toLowerCase() });
     }
   }
-  const occupied = new Set<number>();
   const replacements = new Map<number, { last: number; term: string }>();
   function take({ first, last }: Window, term: string) {
     replacements.set(first, { last, term });
@@ -120,9 +148,17 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
     const alias = index.aliases.get(window.text);
     if (alias && !overlaps(window, occupied)) take(window, alias);
   }
-  const matches = windows.flatMap((window) =>
-    overlaps(window, occupied) ? [] : soundMatches(window, index),
-  );
+  const cache = new Map<string, ReturnType<typeof soundMatches>>();
+  const matches: Match[] = [];
+  for (const window of windows) {
+    if (overlaps(window, occupied)) continue;
+    let hits = cache.get(window.text);
+    if (!hits) {
+      hits = soundMatches(window, index);
+      cache.set(window.text, hits);
+    }
+    for (const hit of hits) matches.push({ ...window, ...hit });
+  }
   for (const match of unambiguous(matches)) if (!overlaps(match, occupied)) take(match, match.term);
 
   let result = "";
