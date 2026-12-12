@@ -73,6 +73,7 @@ export function fixture(
   return {
     pi,
     events,
+    input,
     logs,
     raw,
     drops,
