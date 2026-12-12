@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  statSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 type RecordData = Record<string, unknown>;
@@ -48,7 +55,13 @@ async function play(script: string, args: string[], history: number) {
   const path = "notes.txt";
   switch (script) {
     case "Reply":
-      message(history === 0 ? "ok" : "blue");
+      message(
+        existsSync(join(process.env.HOME!, "negative"))
+          ? "not ok"
+          : history === 0 || history === 1
+            ? "ok"
+            : "blue",
+      );
       break;
     case "Run":
       tool("bash", { command: "cat notes.txt" }, "red green");
@@ -188,6 +201,36 @@ async function play(script: string, args: string[], history: number) {
   settle();
 }
 
+const models = [
+  { provider: "example", id: "vision", name: "Vision", reasoning: true, input: ["text", "image"] },
+  { provider: "other", id: "reason/v2", name: "Reason", reasoning: true, input: ["text"] },
+  { provider: "example", id: "plain", name: "", reasoning: false, input: ["text"] },
+  { provider: "bad provider", id: "invalid", name: "Invalid", reasoning: false, input: ["text"] },
+];
+const levels = ["off", "minimal", "low", "medium", "high"];
+const commands = [
+  { name: "example", source: "extension" },
+  { name: "quick", source: "prompt", description: "Quick reply" },
+  { name: "skill:demo", source: "skill", description: "" },
+];
+
+function compact(reason: string) {
+  const result = { tokensBefore: 3200, estimatedTokensAfter: 420, summary: "omitted summary" };
+  send("compaction_start", { reason });
+  send("compaction_end", { reason, result, aborted: false, willRetry: reason === "overflow" });
+  return result;
+}
+
+function describeInput(record: RecordData) {
+  const images = (record.images ?? []) as { mimeType: string; data: string }[];
+  return [
+    ...images.map((image) => image.mimeType + " " + Buffer.from(image.data, "base64").length),
+    ...String(record.message)
+      .split("\n")
+      .filter((line) => line.startsWith("Attached file: ")),
+  ].join("\n");
+}
+
 export async function runStandIn([version, auth, ...args]: string[]) {
   if (args[0] === "--version") {
     if (version === "hang") setInterval(() => {}, 60000);
@@ -209,7 +252,60 @@ export async function runStandIn([version, auth, ...args]: string[]) {
     return;
   }
   const store = join(process.env.HOME!, "pi-sessions");
-  mkdirSync(store, { recursive: true });
+  const listing = args.includes("--no-session");
+  if (!listing) mkdirSync(store, { recursive: true });
+  else {
+    const trace = join(process.env.HOME!, "pi-listings");
+    appendFileSync(
+      trace,
+      JSON.stringify({
+        folder: process.cwd(),
+        mode: statSync(".").mode & 0o777,
+        args,
+        pid: process.pid,
+      }) + "\n",
+    );
+    if (existsSync(join(process.env.HOME!, "hold-listing"))) {
+      setInterval(() => {}, 60000);
+      return;
+    }
+    if (version === "hang-listing") {
+      process.stdin.resume();
+      await once(process.stdin, "end");
+      return;
+    }
+  }
+  const argument = (name: string) =>
+    args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  let model = models.find((m) => m.provider + "/" + m.id === argument("--model")) ?? models[0]!;
+  if (listing && argument("--model") && existsSync(join(process.env.HOME!, "wrong-default")))
+    model = models[0]!;
+  let thinkingLevel = argument("--thinking") ?? (model.reasoning ? "medium" : "off");
+  let stats = 0;
+  let prompt: RecordData = {};
+  let steering: RecordData | undefined;
+  let step = 0;
+  function nextTool() {
+    tool("command-" + ++step, {}, "ok");
+  }
+  function advance() {
+    if (script !== "steer" && script !== "Perform") return;
+    if (steering) {
+      const submitted = steering;
+      steering = undefined;
+      send("queue_update", { steering: [], followUp: [] });
+      send("message_start", {
+        message: { role: "user", content: [{ type: "text", text: submitted.message }] },
+      });
+      if (submitted.images) message(describeInput(submitted));
+    }
+    if (step < 4) nextTool();
+    if (step === 4) {
+      message("blue");
+      settle();
+    }
+  }
+  process.on("SIGUSR2", advance);
   const index = args.indexOf("--session");
   const sessionId = index < 0 ? randomUUID() : args[index + 1]!;
   const file = join(store, sessionId);
@@ -218,7 +314,17 @@ export async function runStandIn([version, auth, ...args]: string[]) {
     process.exitCode = 1;
     return;
   }
-  let history = index < 0 ? 0 : Number(readFileSync(file, "utf8"));
+  let history = 0;
+  if (index >= 0) {
+    const saved = JSON.parse(readFileSync(file, "utf8")) as {
+      history: number;
+      model: typeof model;
+      thinkingLevel: string;
+    };
+    history = saved.history;
+    model = saved.model;
+    thinkingLevel = saved.thinkingLevel;
+  }
   let script = "";
   let cleared = false;
   let tick: NodeJS.Timeout | undefined;
@@ -227,6 +333,43 @@ export async function runStandIn([version, auth, ...args]: string[]) {
   async function run() {
     pending = false;
     send("agent_start");
+    send("message_start", { message: { role: "user", content: prompt.message } });
+    switch (script) {
+      case "models":
+        message(model.provider + "/" + model.id + " " + thinkingLevel + " " + JSON.stringify(args));
+        return void settle();
+      case "steer":
+      case "Perform":
+      case "Wait":
+        step = 0;
+        return nextTool();
+      case "auto-compact":
+        compact("overflow");
+        message("retried");
+        return void settle();
+      case "context":
+        stats = 0;
+        for (let i = 0; i < 3; i++) send("turn_end");
+        return void settle();
+      case "commands":
+      case "/example":
+      case "/quick":
+        message(String(prompt.message));
+        return void settle();
+      case "look":
+      case "":
+        message(describeInput(prompt));
+        return void settle();
+      case "Identify": {
+        const file = String(prompt.message).split("Attached file: ")[1];
+        if (file && prompt.images) message("red " + readFileSync(file, "utf8").split(" ")[0]);
+        return void settle();
+      }
+      case "Answer":
+        message("ok");
+        send("turn_end");
+        return void settle();
+    }
     if (["slow", "deaf", "queued-abort", "Write"].includes(script)) {
       cleared = false;
       update("text_delta", { delta: "working" });
@@ -246,15 +389,61 @@ export async function runStandIn([version, auth, ...args]: string[]) {
       send("response", { id, command: type, success: true, data });
     switch (type) {
       case "get_state":
-        respond({ sessionId });
+        respond({ sessionId, model, thinkingLevel, isStreaming: false });
         if (pending) {
           referenced = true;
           await run();
         }
         break;
+      case "get_available_models":
+        respond({ models });
+        break;
+      case "get_available_thinking_levels":
+        respond({ levels });
+        break;
+      case "get_commands":
+        respond({ commands: args.includes("--approve") ? commands : commands.slice(1) });
+        break;
+      case "set_model": {
+        const target = models.find(
+          (m) => m.provider === record.provider && m.id === record.modelId,
+        );
+        if (!target || script === "refuse-model")
+          send("response", { id, command: type, success: false, error: "Model refused" });
+        else {
+          model = target;
+          respond(model);
+        }
+        break;
+      }
+      case "set_thinking_level":
+        thinkingLevel = String(record.level);
+        send("thinking_level_changed", { level: thinkingLevel });
+        respond();
+        break;
+      case "steer":
+        if (steering) throw new Error("Only one steer may wait");
+        steering = record;
+        appendFileSync(join(process.env.HOME!, "steers"), "s");
+        send("queue_update", { steering: [record.message], followUp: [] });
+        respond({ disposition: "queued" });
+        if (script === "Perform") {
+          advance();
+          advance();
+          advance();
+        }
+        break;
+      case "compact":
+        respond(compact("manual"));
+        break;
+      case "get_session_stats":
+        respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
+        break;
       case "prompt":
-        script = String(record.message).split(" ")[0]!;
-        writeFileSync(file, String(++history));
+        if (listing) throw new Error("Unexpected prompt during listing");
+        prompt = record;
+        script = String(record.message).split(/\s/)[0]!;
+        writeFileSync(file, JSON.stringify({ history: ++history, model, thinkingLevel }));
         if (script === "refused")
           send("response", { id, command: type, success: false, error: "Prompt refused" });
         else if (script === "handled" || script === "queued") {
@@ -274,7 +463,12 @@ export async function runStandIn([version, auth, ...args]: string[]) {
         break;
       case "clear_queue":
         cleared = true;
-        respond({ steering: [], followUp: script === "queued-abort" ? ["queued"] : [] });
+        if (steering) appendFileSync(join(process.env.HOME!, "steers"), "c");
+        respond({
+          steering: steering ? [steering.message] : [],
+          followUp: script === "queued-abort" ? ["queued"] : [],
+        });
+        steering = undefined;
         break;
       case "abort":
         if (script === "deaf") return;

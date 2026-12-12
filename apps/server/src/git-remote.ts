@@ -56,3 +56,16 @@ export async function chooseRemote(
 function usableRemote(remote: string): boolean {
   return !remote.startsWith("-") && !remote.includes("=");
 }
+
+export async function remoteHead(run: Run, root: string, remote: string) {
+  const output = await run({
+    cwd: root,
+    args: ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  const [target] = output.code === 0 ? outputLines(output.stdout, 1) : [];
+  const prefix = `refs/remotes/${remote}/`;
+  const branch = target?.startsWith(prefix) ? target.slice(prefix.length) : "";
+  return branch;
+}

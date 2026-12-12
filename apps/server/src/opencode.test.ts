@@ -149,23 +149,26 @@ test("a stop before session creation completes sends no prompt and leaves build 
   }
 });
 
-test("a silent prompt times out after 30 seconds and closes its server", async () => {
-  const { adapter, options, clock, processes, raw, events } = setup();
-  const session = await adapter.open(options);
-  const turn = session.startTurn("silent", []);
-  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
-  clock.advance(29_999);
-  expect(events.at(-1)?.type).toBe("reference");
-  clock.advance(1);
-  await turn;
-  await session.close();
-  expect(events).toContainEqual({
-    type: "turn-ended",
-    outcome: "failed",
-    error: "OpenCode did not answer within 30 seconds.",
-  });
-  expect(processes.pids.size).toBe(0);
-});
+test.each(["ask", "accept-edits", "full-access"] as const)(
+  "a silent prompt in %s times out after 30 seconds and closes its server",
+  async (mode) => {
+    const { adapter, options, clock, processes, raw, events } = setup();
+    const session = await adapter.open({ ...options, mode });
+    const turn = session.startTurn("silent", []);
+    await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
+    clock.advance(29_999);
+    expect(events.at(-1)?.type).toBe("reference");
+    clock.advance(1);
+    await turn;
+    await session.close();
+    expect(events).toContainEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: "OpenCode did not answer within 30 seconds.",
+    });
+    expect(processes.pids.size).toBe(0);
+  },
+);
 
 test("close waits no more than one second for an interrupt", async () => {
   const { adapter, options, clock, processes, raw, events } = setup();
@@ -241,3 +244,66 @@ test.each(["interrupt", "close"])(
     expect(logs).toEqual([]);
   },
 );
+
+test("a switch before first use creates the session in the latest mode in its worktree", async () => {
+  const { adapter, options, events, raw } = setup();
+  const worktree = join(folder, "worktree");
+  mkdirSync(worktree);
+  const store = join(home, ".opencode-stand-in");
+  mkdirSync(store);
+  const trusted = join(store, "trusted-folder");
+  writeFileSync(trusted, folder);
+  const session = await adapter.open({ ...options, folder: worktree });
+  try {
+    expect(await session.setMode("ask")).toEqual({ outcome: "switched" });
+    expect(raw).toEqual([]);
+    await session.startTurn("env", []);
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    const reply = events.find((e) => e.type === "item-changed");
+    if (reply?.type !== "item-changed") throw new Error("No worktree reply");
+    expect(JSON.parse(String(reply.content.text))).toMatchObject({
+      folder: worktree,
+      trusted: false,
+      permissions: [{ action: "*", resource: "*", effect: "ask" }],
+    });
+    expect(readFileSync(trusted, "utf8")).toBe(folder);
+    const reference = events.find((e) => e.type === "reference")?.reference;
+    await expect(
+      adapter.open({ ...options, folder: worktree, reference, trusted: false }),
+    ).rejects.toThrow("not trusted");
+  } finally {
+    await session.close();
+  }
+});
+
+test("refusal of a stored mode fails creation before any prompt", async () => {
+  const { adapter, options, events, raw } = setup("refuse");
+  const session = await adapter.open({ ...options, mode: "ask" });
+  try {
+    await session.startTurn("test", []);
+    await vi.waitFor(() =>
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+      ),
+    );
+    expect(events[0]).toMatchObject({ type: "mode-refused", mode: "ask" });
+    expect(raw.join(" ")).not.toContain("/prompt");
+  } finally {
+    await session.close();
+  }
+});
+
+test("a body over the stand-in limit fails without refusing the stored mode", async () => {
+  const { adapter, options, events, raw } = setup("small-body");
+  const session = await adapter.open({ ...options, mode: "ask" });
+  try {
+    await session.startTurn("test", []);
+    await vi.waitFor(() =>
+      expect(events.some((e) => e.type === "turn-ended" && e.outcome === "failed")).toBe(true),
+    );
+    expect(events.some((e) => e.type === "mode-refused")).toBe(false);
+    expect(raw.join(" ")).not.toContain("/prompt");
+  } finally {
+    await session.close();
+  }
+});

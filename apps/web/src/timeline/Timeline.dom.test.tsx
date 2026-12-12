@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { App } from "../App";
+import { createMockDictationSource } from "../dictation/mock-source";
+import { DictationProvider } from "../dictation/source";
 import { createMockGitSource } from "../git/mock-source";
 import { resetHistory, showView } from "../history/history";
 import { initLayout } from "../layout/layout";
@@ -80,7 +82,9 @@ function setUp({
   const commits = vi.fn();
   const result = render(
     <Profiler id="app" onRender={commits}>
-      <App desktop={{}} source={source} git={createMockGitSource({ repositories: {} })} />
+      <DictationProvider source={createMockDictationSource({ ticker: () => () => {} })}>
+        <App desktop={{}} source={source} git={createMockGitSource({ repositories: {} })} />
+      </DictationProvider>
     </Profiler>,
   );
   return { source, commits, ...result };

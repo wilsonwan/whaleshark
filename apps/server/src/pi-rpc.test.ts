@@ -87,7 +87,7 @@ test("input waits for drain and preserves record order", async () => {
   const rpc = new PiRpc(sink, new TestClock(), () => {
     throw Error("unexpected");
   });
-  rpc.send("prompt", () => {}, "a\nb");
+  rpc.send("prompt", () => {}, { message: "a\nb" });
   rpc.cancel("q");
   expect(sink.writableLength).toBe(Buffer.byteLength(writes[0]!));
   const drained = once(sink, "drain");
@@ -147,4 +147,44 @@ test("a closed input cannot silently swallow a cancellation", () => {
   const rpc = new PiRpc(sink, new TestClock(), () => failed++);
   rpc.cancel("a");
   expect(failed).toBe(1);
+});
+
+test("settlement preserves blocked session writes and drops a steer that never reached Pi", async () => {
+  const writes: string[] = [];
+  const complete: (() => void)[] = [];
+  const sink = new Writable({
+    highWaterMark: 1,
+    write(chunk: Buffer, _, done) {
+      writes.push(chunk.toString());
+      complete.push(done);
+    },
+  });
+  const clock = new TestClock();
+  const rpc = new PiRpc(sink, clock, () => {
+    throw Error("unexpected timeout");
+  });
+  rpc.cancel("q");
+  const steer = rpc.send("steer", () => {}, { message: "old" });
+  expect(rpc.discardWaiting(steer!)).toBe(true);
+  const answer = rpc.request("set_model", { provider: "p", modelId: "m" });
+  rpc.send("get_commands", () => {});
+  rpc.finishTurn();
+  for (let i = 0; i < 3; i++) {
+    const drained = once(sink, "drain");
+    complete[i]!();
+    await drained;
+  }
+  expect(writes.map((line) => (JSON.parse(line) as { type: string }).type)).toEqual([
+    "extension_ui_response",
+    "set_model",
+    "get_commands",
+  ]);
+  expect(rpc.receive({ id: "2", command: "set_model", success: true, data: {} })).toBe(false);
+  expect(
+    rpc.receive({ id: "2", command: "set_model", success: true, data: { provider: "p", id: "m" } }),
+  ).toBe(true);
+  expect(await answer).toMatchObject({ data: { id: "m" } });
+  rpc.close();
+  expect(clock.pending).toBe(0);
+  sink.destroy();
 });

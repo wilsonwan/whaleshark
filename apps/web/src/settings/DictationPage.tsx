@@ -15,6 +15,8 @@ import {
   shortcutModes,
   unavailableLines,
 } from "../dictation/display";
+import { loadMicrophone, saveMicrophone } from "../dictation/microphone";
+import { Select, type SelectItem } from "../ui/Select";
 import { useShortcutMode } from "../dictation/shortcut-mode";
 import {
   useDictation,
@@ -257,10 +259,55 @@ function DeviceStatus({
   );
 }
 
+function MicrophoneRow() {
+  const { microphone } = useDictationSource();
+  const [chosen, choose] = useState(loadMicrophone);
+  const [inputs, setInputs] = useState<SelectItem<string>[]>();
+  useEffect(() => {
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      void microphone
+        .inputs()
+        .catch(() => [])
+        .then((devices) => {
+          if (current === generation) setInputs(devices);
+        });
+    };
+    refresh();
+    const unwatch = microphone.watchInputs(refresh);
+    return () => {
+      generation++;
+      unwatch();
+    };
+  }, [microphone]);
+  const missing = chosen !== "" && inputs && !inputs.some((input) => input.value === chosen);
+  return (
+    <SettingsRow
+      name="Microphone"
+      description={missing ? "Saved microphone unavailable. Using System default." : undefined}
+      control={(id) => (
+        <Select
+          aria-labelledby={id}
+          key={missing ? "fallback" : "available"}
+          className="max-w-60"
+          items={[{ value: "", label: "System default" }, ...(inputs ?? [])]}
+          value={missing || !inputs ? "" : chosen}
+          onValueChange={(next) => {
+            choose(next);
+            saveMicrophone(next);
+          }}
+        />
+      )}
+    />
+  );
+}
+
 function ShortcutGroup() {
   const [mode, setMode] = useShortcutMode();
   return (
     <SettingsGroup title="Shortcut">
+      <MicrophoneRow />
       <SettingsRow
         name="Shortcut mode"
         description={shortcutModeLines[mode]}

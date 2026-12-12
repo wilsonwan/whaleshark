@@ -1,3 +1,5 @@
+import type { Session, WebContents } from "electron";
+import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,17 +36,20 @@ vi.mock("./carried-server", async (original) => ({
   installer,
 }));
 const windowEvents = new EventEmitter();
-const loadFile = vi.fn();
+const loadFile = vi.fn<(file: string) => void>();
+const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
+const contents = Object.assign(new EventEmitter(), {
+  session: { setPermissionCheckHandler, setPermissionRequestHandler: vi.fn() },
+  setWindowOpenHandler: vi.fn(),
+  isDestroyed: () => false,
+  send: vi.fn(),
+});
 vi.mock("electron", () => ({
   app,
   BrowserWindow: class {
     on = windowEvents.on.bind(windowEvents);
     isDestroyed = () => false;
-    webContents = Object.assign(new EventEmitter(), {
-      setWindowOpenHandler: vi.fn(),
-      isDestroyed: () => false,
-      send: vi.fn(),
-    });
+    webContents = contents;
     loadFile = loadFile;
   },
   ipcMain: { on: vi.fn(), handle: vi.fn() },
@@ -86,6 +91,7 @@ afterEach(async () => {
   app.removeAllListeners();
   app.isPackaged = false;
   windowEvents.removeAllListeners();
+  contents.removeAllListeners();
   vi.clearAllMocks();
   for (const listener of exitListeners()) {
     if (!before.has(listener)) process.off("exit", listener);
@@ -163,4 +169,19 @@ test("the page cannot replace the instance title", async () => {
   const preventDefault = vi.fn();
   windowEvents.emit("page-title-updated", { preventDefault }, "Another title");
   expect(preventDefault).toHaveBeenCalledOnce();
+});
+
+test("the packaged window allows audio for the file it loads", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  const page = pathToFileURL(loadFile.mock.calls[0]![0]).href;
+  expect(page).toMatch(/\/web\/index\.html$/);
+  const check = setPermissionCheckHandler.mock.calls[0]![0]!;
+  expect(
+    check(contents as unknown as WebContents, "media", "file://", {
+      requestingUrl: page,
+      isMainFrame: true,
+      mediaType: "audio",
+    }),
+  ).toBe(true);
 });

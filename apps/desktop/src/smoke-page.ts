@@ -1049,6 +1049,12 @@ export async function checkShell(channel: SmokeChannel, packaged = false) {
     `the Connections button to say "Connected to" a machine, not "${connectionText(document)}"`,
   );
   if (sampleRowShown(document)) throw new Error("A row from the sample set is shown");
+  await until(() => {
+    const capture = document.documentElement.dataset.microphone;
+    if (capture === "failed")
+      throw new Error("The fake microphone did not produce 3,200-sample chunks");
+    return capture === "passed";
+  }, "two 3,200-sample chunks from the fake microphone");
   if (!packaged) await checkSession();
   await checkAddProject(channel);
   await checkDictation();
