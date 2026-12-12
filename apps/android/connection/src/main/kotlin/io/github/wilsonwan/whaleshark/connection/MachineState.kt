@@ -1,0 +1,43 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
+
+/** Each time is in milliseconds since the epoch. */
+sealed interface MachineState {
+    /** Not connected and not trying: the app has not asked for it. */
+    data object Idle : MachineState
+
+    /** [person] is true when the person started the attempt. */
+    data class Connecting(val person: Boolean) : MachineState
+
+    /**
+     * The server accepted the hello and the directory is subscribed. [features] are those both
+     * sides announced. [changedHostKeys] are the addresses this attempt refused before it reached
+     * the one it uses.
+     */
+    data class Connected(
+        val app: AppInfo,
+        val features: List<String>,
+        val changedHostKeys: List<NeedsPersonReason.HostKeyChanged>,
+    ) : MachineState
+
+    /** The connection was lost. */
+    data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
+
+    /** Nothing is tried until the person starts an attempt. */
+    data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
+
+    data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState
+
+    /** The server is installed there and does not run. */
+    data class NotRunning(val nextAttemptAt: Long) : MachineState
+
+    /**
+     * The server speaks the major version [protocol], which this app does not. Nothing is tried
+     * until the person starts an attempt.
+     */
+    data class Incompatible(val server: AppInfo, val protocol: Long) : MachineState
+
+    /** [message] is at most [MAX_MESSAGE_LENGTH] characters. */
+    data class Failed(val message: String, val nextAttemptAt: Long) : MachineState
+}

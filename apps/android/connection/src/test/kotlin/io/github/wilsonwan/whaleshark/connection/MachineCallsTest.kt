@@ -1,0 +1,228 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import io.github.wilsonwan.whaleshark.protocol.Bye
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
+import io.github.wilsonwan.whaleshark.protocol.Request
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** What the views use: `call` and `events`. */
+class MachineCallsTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    private lateinit var fixture: AttachFixture
+    private val params = JsonObject(mapOf("path" to JsonPrimitive("/home/ada")))
+
+    @Before
+    fun makeFixture() {
+        fixture = AttachFixture(temporary)
+    }
+
+    @After fun stop() = fixture.close()
+
+    private fun phoneTest(body: suspend TestScope.(FakePhone) -> Unit) = runTest {
+        val phone = FakePhone(this, fixture)
+        body(phone)
+        phone.end()
+    }
+
+    @Test
+    fun aCallReturnsTheReplysResultOrThrowsItsError() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        phone.server.answer = { Reply.Success(it.id, params) }
+        assertEquals(params, machine.call("folders.list", params))
+        val sent = phone.server.requests.last()
+        assertEquals("folders.list" to params, sent.method to sent.params)
+        val error = ReplyError(ErrorCodes.NOT_FOUND, "No such folder")
+        phone.server.answer = { Reply.Failure(it.id, error) }
+        val failure = thrown<CallException> { machine.call("folders.list", params) }
+        assertEquals(CallFailure.Server(error), failure.failure)
+    }
+
+    @Test
+    fun aCallWithoutAConnectionFailsAtOnceAndSendsNothing() = phoneTest { phone ->
+        val machine = phone.machine()
+        suspend fun notConnected() {
+            val before = phone.server.received.size
+            thrown<NotConnectedException> { machine.call("folders.list", params) }
+            assertEquals(before, phone.server.received.size)
+        }
+        notConnected()
+        phone.server.answer = { null }
+        machine.start()
+        phone.attach(phone.attempts.receive())
+        phone.settle()
+        assertEquals(MachineState.Connecting(person = false), machine.state.value)
+        notConnected()
+        phone.link.send(phone.server.answerFromExamples(phone.server.requests.single()))
+        machine.reaches<MachineState.Connected>()
+        phone.links.last().stdout.close()
+        machine.reaches<MachineState.Reconnecting>()
+        notConnected()
+    }
+
+    private fun FakePhone.waitingCall(machine: MachineConnection): Deferred<Result<JsonObject>> =
+        scope.async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { machine.call("folders.list", params) }
+        }
+
+    @Test
+    fun aWaitingCallFailsWithTheReasonTheConnectionEnded() = phoneTest { phone ->
+        val ends =
+            mapOf<String, (MachineConnection) -> Unit>(
+                "The server is stopping" to
+                    { _ ->
+                        phone.link.send(Bye("stopping", "The server is stopping"))
+                    },
+                "The server on Workbench ended the connection." to
+                    { _ ->
+                        phone.links.last().stdout.close()
+                    },
+                "The connection to Workbench was closed." to { it.close() },
+                "Workbench did not answer within 10 seconds." to { it.networkChanged() },
+            )
+        for ((message, end) in ends) {
+            val machine = phone.machine()
+            phone.server.answer = phone.server::answerFromExamples
+            phone.connected(machine)
+            phone.server.answer = { null }
+            val call = phone.waitingCall(machine)
+            phone.settle()
+            assertFalse(call.isCompleted)
+            end(machine)
+            val failure = call.await().exceptionOrNull()
+            assertEquals(message, (failure as ConnectionEndedException).message)
+            machine.close()
+        }
+    }
+
+    @Test
+    fun aCancelledCallerDropsTheCallAndItsReplyIsIgnored() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        phone.server.answer = { null }
+        val call = phone.waitingCall(machine)
+        val request: Request = phone.server.requests.last()
+        call.cancelAndJoin()
+        phone.link.send(Reply.Success(request.id, params))
+        phone.server.answer = { Reply.Success(it.id, JsonObject(emptyMap())) }
+        assertEquals(JsonObject(emptyMap()), machine.call("ping", JsonObject(emptyMap())))
+    }
+
+    private fun FakePhone.collect(
+        machine: MachineConnection,
+        onEvent: suspend (String) -> Unit = {},
+    ): List<String> {
+        val seen = mutableListOf<String>()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            machine.events.collect {
+                seen.add(it.name)
+                onEvent(it.name)
+            }
+        }
+        return seen
+    }
+
+    @Test
+    fun everyEventArrivesInOrderAndAChangeAfterTheDirectorySawIt() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        machine.close()
+        val cursors = mutableListOf<Long?>()
+        val seen = phone.collect(machine) { cursors.add(machine.directory.cursor?.seq) }
+        phone.connected(machine)
+        phone.link.send(event("a.later.one"), DirectoryExamples.change(5))
+        phone.link.send(event("timeline.changed"))
+        phone.link.send(DirectoryExamples.change(6), event("another"))
+        phone.settle()
+        val changed = "directory.changed"
+        assertEquals(
+            listOf("a.later.one", changed, "timeline.changed", changed, "another"),
+            seen,
+        )
+        assertEquals(listOf<Long?>(5, 5, 5, 6, 6), cursors)
+    }
+
+    @Test
+    fun aCollectorGetsTheEventsFromWhenItStarts() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        phone.link.send(event("before"))
+        phone.settle()
+        val early = phone.collect(machine)
+        phone.link.send(event("first"))
+        phone.settle()
+        val late = phone.collect(machine)
+        phone.link.send(event("second"))
+        phone.settle()
+        assertEquals(listOf("first", "second") to listOf("second"), early to late)
+    }
+
+    @Test
+    fun aSlowCollectorStopsTheReadingAndLosesNothing() = phoneTest { phone ->
+        val machine = phone.machine()
+        phone.connected(machine)
+        val turns = Channel<Unit>()
+        val slow = phone.collect(machine) { turns.receive() }
+        val fast = phone.collect(machine)
+        phone.link.send(event("1"))
+        phone.link.send(event("2"), event("3"))
+        val call = phone.waitingCall(machine)
+        phone.settle()
+        phone.link.send(event("4"))
+        phone.settle()
+        assertEquals(listOf("1"), slow)
+        assertFalse(call.isCompleted)
+
+        turns.send(Unit)
+        turns.send(Unit)
+        phone.settle()
+        assertEquals(listOf("1", "2", "3"), slow)
+        assertTrue(call.isCompleted)
+
+        turns.send(Unit)
+        phone.settle()
+        assertEquals(listOf("1", "2", "3", "4"), slow)
+        assertEquals(slow, fast)
+    }
+
+    @Test
+    fun eventsReadBeforeTheConnectionEndedStillArriveAndBeforeThoseOfTheNext() =
+        phoneTest { phone ->
+            val machine = phone.machine()
+            phone.connected(machine)
+            val turns = Channel<Unit>()
+            val seen = phone.collect(machine) { turns.receive() }
+            phone.link.send(event("1"), event("2"), event("3"), Bye("stopping", "Stopping"))
+            machine.reaches<MachineState.Reconnecting>()
+            assertEquals(listOf("1"), seen)
+            phone.attach(phone.attempts.receive())
+            phone.settle()
+            phone.link.send(event("4"))
+            repeat(3) { turns.send(Unit) }
+            machine.reaches<MachineState.Connected>()
+            phone.settle()
+            assertEquals(listOf("1", "2", "3", "4"), seen)
+        }
+}
