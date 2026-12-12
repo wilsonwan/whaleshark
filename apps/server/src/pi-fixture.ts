@@ -1,5 +1,5 @@
 import { PassThrough } from "node:stream";
-import type { AdapterEvent } from "./adapter.ts";
+import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { PiConversation } from "./pi-conversation.ts";
 import { TestClock } from "./test-sessions.ts";
 import type { Fields } from "./pi-rpc.ts";
@@ -8,6 +8,7 @@ export function fixture(
   reference?: string,
   includeCommands = false,
   choice?: { model: string; thinkingLevel: string },
+  usageSoFar?: UsageSoFar,
 ) {
   const events: AdapterEvent[] = [];
   const commands: Fields[] = [];
@@ -32,6 +33,7 @@ export function fixture(
   const pi = new PiConversation(
     {
       reference,
+      usageSoFar,
       ...choice,
       report: (event) => events.push(event),
       log: (line) => logs.push(line),
