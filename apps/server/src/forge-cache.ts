@@ -91,6 +91,8 @@ export class ForgeCache {
   }
 }
 
+export const restartForgeList = "This list changed. Load it again from the start.";
+
 export class ForgeCursors {
   #key = randomBytes(32);
 
@@ -120,10 +122,7 @@ export class ForgeCursors {
     const expected = Buffer.from(payload + "." + this.#sign(binding, payload));
     const received = Buffer.from(cursor);
     if (received.length !== expected.length || !timingSafeEqual(received, expected))
-      throw new MethodError(
-        errorCode.invalidParams,
-        "This list changed. Load it again from the start.",
-      );
+      throw new MethodError(errorCode.invalidParams, restartForgeList);
     const [after, position] = JSON.parse(Buffer.from(payload, "base64url").toString()) as [
       string,
       number,

@@ -1,4 +1,5 @@
 import { ForgeCache } from "./forge-cache.ts";
+import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
 import { GitHubReads } from "./forge-github-reads.ts";
 import {
   address,
@@ -186,6 +187,44 @@ export class GitHub extends GitHubReads implements Forge {
       pullRequest,
     );
     return this.#withChecks(request, path, pull);
+  }
+
+  async listChangedFiles(
+    repository: ForgeRepository,
+    number: number,
+    cursor: string | null,
+    request: ForgeRequest,
+  ) {
+    const page = cursor === null ? 1 : Number(cursor);
+    const endpoint = filesEndpoint(pathOf(repository), number, page);
+    const total = await this.changedFileCount(repository, number, request);
+    if ((page - 1) * 100 >= total) return changedFiles([], page, total);
+    return this.runner.api(request, "listChangedFiles", endpoint, (json) =>
+      changedFiles(json, page, total),
+    );
+  }
+
+  async readFileDiff(
+    repository: ForgeRepository,
+    number: number,
+    path: string,
+    request: ForgeRequest,
+  ) {
+    const repo = pathOf(repository);
+    for (let page = 1; ; page++) {
+      const result = await this.runner.api(
+        request,
+        "readFileDiff",
+        filesEndpoint(repo, number, page),
+        (json) => findDiff(json, page, path),
+      );
+      if (result === null)
+        throw new MethodError(
+          errorCode.notFound,
+          "This file is not among the pull request's changes.",
+        );
+      if (result !== "more") return result;
+    }
   }
 
   async findPullRequest(
