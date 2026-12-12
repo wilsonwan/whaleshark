@@ -149,6 +149,11 @@ class ConversationTest {
                 57 to "Trust /home/ada/code/api?\nNot trusted",
                 59 to "Trust /home/ada/code/api?\nCancelled",
                 61 to "Message from fake",
+                63 to "Compacting the conversation",
+                65 to "Compacted the conversation, 152,300 → 18,400 tokens",
+                67 to "Compacted the conversation automatically",
+                69 to "Compaction failed automatically",
+                71 to "Compaction cancelled",
                 75 to "Page from fake",
                 78 to "Failed\nPlan limit reached",
                 79 to "Message from fake",
@@ -206,6 +211,7 @@ class ConversationTest {
                 32 to "pnpm test",
                 37 to "Binary file",
                 39 to "{\"number\":36}",
+                69 to "The agent could not summarise the conversation",
             )
         val current = mutableStateOf(examples.first())
         show {

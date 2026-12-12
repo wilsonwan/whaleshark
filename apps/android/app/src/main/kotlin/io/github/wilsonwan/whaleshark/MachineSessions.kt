@@ -40,6 +40,7 @@ internal class MachineSessions(
         get() = link.state.value as? Connected
 
     val agents = AgentList(this, clock)
+    val models = ModelLists(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()
     var composer by mutableStateOf<ComposerState?>(null)
@@ -104,7 +105,10 @@ internal class MachineSessions(
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
                 if (composer !== controls) composer?.request?.leave()
+                if (controls != null && controls.contextFor != row?.agent)
+                    controls.showContext(null)
                 composer = controls
+                models.observe()
                 if (
                     controls != null && row?.state == SessionState.NEEDS_YOU && row.request != null
                 ) {
@@ -167,6 +171,9 @@ internal class AgentList(private val machine: MachineSessions, private val clock
 
     fun current(connection: Connected?) = result.takeIf { connection === source }
 
+    fun agent(connection: Connected, id: String) =
+        (current(connection) as? SessionResult.Success)?.value?.find { it.id == id }
+
     private var previousSession: String? = null
     private var previousDirectory = machine.link.directory.snapshot.value
     private var nextExtra = clock.markNow()
@@ -205,6 +212,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
                     machine.newSession.updateAgents(read.value)
                 }
                 result = read
+                machine.models.observe()
             }
         }
     }

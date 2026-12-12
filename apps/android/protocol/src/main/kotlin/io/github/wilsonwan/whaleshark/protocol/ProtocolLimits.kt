@@ -41,6 +41,14 @@ object ProtocolLimits {
     const val MAX_AGENTS = 64
     const val MAX_AGENT_TEXT_LENGTH = 1024
     const val MAX_OFFERED_MODES = 64
+    const val MAX_MODELS = 100
+    const val MAX_MODEL_ID_LENGTH = 100
+    const val MAX_MODEL_NAME_LENGTH = 200
+    const val MAX_MODEL_DESCRIPTION_LENGTH = 1000
+    const val MAX_THINKING_LEVELS = 10
+    const val MAX_THINKING_LEVEL_ID_LENGTH = 32
+    const val MAX_THINKING_LEVEL_NAME_LENGTH = 100
+    const val MAX_COMPACTION_ERROR_LENGTH = 4000
     const val MAX_MESSAGE_LENGTH = 100_000
     const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
     const val MAX_PAGE_TITLE_LENGTH = 120
