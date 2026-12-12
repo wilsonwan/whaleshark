@@ -260,6 +260,7 @@ export const migrations: readonly Migration[] = [
     name: "record usage by turn and model",
     run(db) {
       db.exec(`
+        ALTER TABLE sessions ADD COLUMN usage_so_far TEXT;
         CREATE TABLE usage (
           id INTEGER PRIMARY KEY,
           session_id TEXT NOT NULL REFERENCES sessions (id),

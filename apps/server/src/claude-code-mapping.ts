@@ -166,7 +166,7 @@ export class ClaudeCodeMapping {
 
   #discard(message: Fields): void {
     if (message.type !== "result") return;
-    this.#usage.result(message, this.#sink);
+    this.#usage.result(message, this.#sink, true);
     this.#discarding = false;
     this.#reset();
   }
@@ -437,7 +437,12 @@ export class ClaudeCodeMapping {
       if (failure === undefined) return this.#echoed(message);
       this.#reset();
       this.#discarding = true;
-      this.#sink.report({ type: "turn-ended", outcome: "failed", error: failure });
+      this.#sink.report({
+        type: "turn-ended",
+        outcome: "failed",
+        error: failure,
+        usagePending: true,
+      });
       return;
     }
     switch (message.subtype) {

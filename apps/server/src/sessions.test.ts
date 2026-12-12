@@ -34,6 +34,7 @@ import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import type { AttachmentsOptions } from "./attachments/attachments.ts";
 import { AttachmentStore } from "./attachments/store.ts";
+import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { Directory, maxCatchUpSessions } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
 import { maxProjects, Projects } from "./projects.ts";
@@ -5029,7 +5030,124 @@ describe("usage recorded in the session's event order", () => {
     });
     expect(dropped(session)).toHaveLength(2);
   });
-  test("a crash retains reported figures and the next open gets only named models", async () => {
+
+  function usageMapping(report: (event: AdapterEvent) => void, refusal?: string) {
+    return new ClaudeCodeMapping({
+      report,
+      init: () => refusal,
+      drop: () => {},
+      startupFailed: () => {},
+      consumed: () => {},
+      commands: () => {},
+      compactionStarting: () => {},
+      compactionEnded: () => {},
+    });
+  }
+
+  test("a late result for a refused mode keeps its own sequence and settlement time", async () => {
+    const { running, sessions, db, report, clock } = setup();
+    const session = await running();
+    const mapping = usageMapping(report, "refused");
+    const at = clock.now();
+    mapping.message({ type: "system", subtype: "init", claude_code_version: "1" });
+    clock.advance(50);
+    sessions.send({ session, text: "next" });
+    await tick();
+    for (const n of [2, 5])
+      mapping.message({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        total_cost_usd: n,
+        modelUsage: {
+          m: {
+            inputTokens: n,
+            outputTokens: n,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+          },
+        },
+      });
+    expect(db.prepare("SELECT turn_seq,at,input FROM usage ORDER BY id").all()).toEqual([
+      { turn_seq: 1, at, input: 2 },
+      { turn_seq: 3, at: clock.now(), input: 3 },
+    ]);
+  });
+
+  test("a successful compact with usage and no item keeps a sequence of its own", async () => {
+    const { running, sessions, db, report, clock } = setup();
+    const session = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    sessions.compact({ session });
+    await tick();
+    const at = clock.now();
+    report(event);
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(50);
+    sessions.send({ session, text: "next" });
+    await tick();
+    report(event);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(db.prepare("SELECT turn_seq,at,input FROM usage ORDER BY id").all()).toEqual([
+      { turn_seq: 2, at, input: 3 },
+      { turn_seq: 3, at: clock.now(), input: 3 },
+    ]);
+  });
+
+  test("failure to settle rolls the timestamp back with the state", async () => {
+    const { running, report, db, failed } = setup();
+    await running();
+    report(event);
+    db.exec(`CREATE TRIGGER refuse_settle BEFORE UPDATE OF state ON sessions WHEN NEW.state = 'done' BEGIN
+      SELECT RAISE(ABORT,'missing stamp') WHERE EXISTS (SELECT 1 FROM usage WHERE at IS NULL);
+      SELECT RAISE(ABORT,'cannot settle');
+    END`);
+    report({ type: "turn-ended", outcome: "done" });
+    expect(String(failed[0])).toContain("cannot settle");
+    expect(db.prepare("SELECT at FROM usage").get()).toEqual({ at: null });
+  });
+
+  test("all 32 model names survive until a 33rd arrives", async () => {
+    const { running, report, db } = setup();
+    await running();
+    for (let i = 0; i < 32; i++) report({ ...event, model: String(i) });
+    expect(db.prepare("SELECT count(model) AS n FROM usage").get()).toEqual({ n: 32 });
+    report({ ...event, model: "32" });
+    expect(db.prepare("SELECT count(model) AS n, count(*) AS total FROM usage").get()).toEqual({
+      n: 31,
+      total: 32,
+    });
+  });
+
+  test("a failed totals write rolls back every model in the result", async () => {
+    const { running, report, db, failed, sessions } = setup();
+    const id = await running();
+    const previous = { cost: "0.000007", models: [] };
+    report({ ...event, model: null, totals: previous });
+    db.exec(`CREATE TEMP TRIGGER refuse_totals BEFORE UPDATE OF usage_so_far ON sessions BEGIN
+      SELECT RAISE(ABORT,'cannot save totals');
+    END`);
+    report({ ...event, more: true });
+    report({ ...event, model: "small", totals: { cost: "0.000021", models: [] } });
+    expect(String(failed[0])).toContain("cannot save totals");
+    expect(sessions.usage.soFar(id)).toEqual(previous);
+    expect(db.prepare("SELECT model FROM usage").all()).toEqual([{ model: null }]);
+  });
+
+  test("a result without a billable increment still replaces the saved running totals", async () => {
+    const { running, report, db, sessions } = setup();
+    const id = await running();
+    const mapping = usageMapping(report);
+    const message = { type: "result", subtype: "success", is_error: false, modelUsage: {} };
+    mapping.message({ ...message, total_cost_usd: 0.0000031 });
+    sessions.send({ session: id, text: "next" });
+    await tick();
+    mapping.message({ ...message, total_cost_usd: 0.0000032 });
+    expect(sessions.usage.soFar(id)).toEqual({ cost: "0.0000032", models: [] });
+    expect(db.prepare("SELECT cost_micros FROM usage").all()).toEqual([{ cost_micros: 3 }]);
+  });
+
+  test("a crash retains usage but does not invent running totals from the events", async () => {
     const { running, report, db, clock } = setup();
     const session = await running();
     report(event);
@@ -5042,14 +5160,6 @@ describe("usage recorded in the session's event order", () => {
     ]);
     next.sessions.send({ session, text: "go" });
     await tick();
-    expect(next.opened[0]?.options.usageSoFar).toEqual({
-      cost: 7n,
-      models: new Map([
-        [
-          "large",
-          { input: 3n, output: 4n, cacheRead: 1n, cacheWrite: 2n, reasoning: 2n, cost: 7n },
-        ],
-      ]),
-    });
+    expect(next.opened[0]?.options.usageSoFar).toBeUndefined();
   });
 });

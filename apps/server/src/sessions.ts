@@ -89,7 +89,7 @@ import {
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
-import { UsageHistory } from "./usage/history.ts";
+import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
@@ -284,7 +284,8 @@ interface Live {
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
   turn?: Turn;
-  usageTurn?: { seq: number; at: number | null };
+  usageTurn?: UsageTurn;
+  pendingResult?: UsageTurn;
   /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
   referenceReported: boolean;
@@ -1420,6 +1421,7 @@ export class Sessions implements ToolSessions {
       }
       case "turn-ended": {
         if (!turn) return this.#drop(live, "a turn end while no turn runs");
+        if (event.usagePending) live.pendingResult = live.usageTurn;
         if (turn.stop) return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
@@ -1439,10 +1441,12 @@ export class Sessions implements ToolSessions {
       case "message-taken":
         return this.#taken(live, event.key);
       case "usage": {
-        if (!live.usageTurn) return this.#drop(live, "usage before the first turn");
+        const usageTurn = event.late ? (live.pendingResult ?? live.usageTurn) : live.usageTurn;
+        if (!usageTurn) return this.#drop(live, "usage before the first turn");
+        if (event.late && !event.more) live.pendingResult = undefined;
         const model =
           typeof event.model === "string" ? live.secrets.scrub(event.model) : event.model;
-        const reason = this.usage.record(live.record, live.usageTurn, { ...event, model });
+        const reason = this.usage.record(live.record, usageTurn, { ...event, model });
         if (reason) this.#drop(live, reason);
         return;
       }
@@ -1848,7 +1852,18 @@ export class Sessions implements ToolSessions {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
       ended = live.timeline.settle(now, turnEnd);
-      this.usage.settle(live.record.id, now);
+      const used = this.usage.settle(live.record.id, now);
+      if (used && live.usageTurn && live.timeline.seq < live.usageTurn.seq) {
+        const content = {
+          kind: "compaction",
+          trigger: "manual",
+          status: "done",
+          tokensBefore: null,
+          tokensAfter: null,
+        } as const;
+        live.timeline.addNow(randomUUID(), content, now);
+        ended.push(content);
+      }
       next.seq = live.timeline.seq;
       next.unread = afterActivity(next.unread, next.seq);
       next.snoozedUntil = null;

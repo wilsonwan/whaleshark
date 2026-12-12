@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { itemContentSchema, maxCompactionErrorLength } from "@whaleshark/protocol";
@@ -1085,7 +1086,9 @@ describe("the mode Claude Code reports", () => {
       { type: "system", subtype: "permission_denied", tool_use_id: "a", message: "m" },
       { type: "not-a-message" },
     );
-    expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: text }]);
+    expect(run.events).toEqual([
+      { type: "turn-ended", outcome: "failed", error: text, usagePending: true },
+    ]);
     expect(run.drops).toEqual([]);
     run.feed({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] });
     expect(run.events).toHaveLength(1);
@@ -1133,7 +1136,12 @@ describe("the mode Claude Code reports", () => {
     run.feed(init(), success);
     run.feed(user([toolResult("a", "late")]));
     expect(run.events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
-    expect(run.events[1]).toEqual({ type: "turn-ended", outcome: "failed", error: text });
+    expect(run.events[1]).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: text,
+      usagePending: true,
+    });
     expect(run.drops).toEqual(["a tool result for a tool call never seen"]);
   });
 
@@ -1791,13 +1799,18 @@ test("a resumed model uses the id as stored even when the SDK sends a longer one
   const mapping = new ClaudeCodeMapping({
     ...quiet,
     usageSoFar: {
-      cost: 1n,
-      models: new Map([
-        [
-          "m".repeat(100),
-          { input: 3n, output: 1n, cacheRead: 0n, cacheWrite: 0n, reasoning: null, cost: 1n },
-        ],
-      ]),
+      cost: "0.000001",
+      models: [
+        {
+          key: hash("sha256", "m".repeat(101)),
+          input: 3,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          reasoning: null,
+          cost: "0.000001",
+        },
+      ],
     },
     report: (event) => events.push(event),
     drop: () => {},
@@ -1820,5 +1833,53 @@ test("a resumed model uses the id as stored even when the SDK sends a longer one
   expect(events).toMatchObject([
     { type: "usage", input: 5, output: 1, cost: 2 },
     { type: "turn-ended" },
+  ]);
+});
+
+test("Claude Code bounds a result at 1,024 models and refuses the next one whole", () => {
+  const run = start();
+  const model = {
+    inputTokens: 1,
+    outputTokens: 1,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+    costUSD: Number.MIN_VALUE,
+  };
+  const modelUsage = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [String(i), model]));
+  run.feed(
+    { ...success, total_cost_usd: 1, modelUsage: { ...modelUsage, extra: model } },
+    { ...success, total_cost_usd: 1, modelUsage },
+  );
+  expect(run.drops).toEqual(["too many Claude Code usage models"]);
+  const events = run.events.filter((e) => e.type === "usage");
+  expect(events).toHaveLength(1024);
+  expect(events.at(-1)?.totals?.models).toHaveLength(1024);
+  expect(events.reduce((sum, e) => sum + (e.cost ?? 0), 0)).toBe(1000000);
+});
+
+test("a bad thinking difference refuses the whole result before any model is reported", () => {
+  const run = start();
+  const model = {
+    inputTokens: 1,
+    outputTokens: 10,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+    thinkingTokens: 1,
+  };
+  const result = (n: number, thinkingTokens: number) => ({
+    ...success,
+    total_cost_usd: n,
+    modelUsage: {
+      first: { ...model, inputTokens: n },
+      second: { ...model, outputTokens: n, thinkingTokens },
+    },
+  });
+  run.feed(result(10, 1), result(11, 3), result(12, 2));
+  expect(run.drops).toHaveLength(1);
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 10 },
+    { model: "second", output: 10 },
+    { model: "first", input: 2 },
+    { model: "second", output: 2, reasoning: 1 },
   ]);
 });

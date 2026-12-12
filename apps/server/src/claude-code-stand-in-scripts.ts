@@ -877,7 +877,32 @@ function usageResult(
   return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
 }
 
+function singleUsage(input: number, total_cost_usd: number, thinkingTokens = input): StandInScript {
+  const modelUsage = {
+    m: {
+      inputTokens: input,
+      outputTokens: input,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      thinkingTokens,
+      costUSD: total_cost_usd,
+    },
+  };
+  return (player) => success(player, "ok", false, { total_cost_usd, modelUsage });
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  "usage-2": singleUsage(2, 0.000002),
+  "usage-3": singleUsage(3, 0.000003),
+  "usage-10": singleUsage(10, 0.00001),
+  "usage-12": singleUsage(12, 0.000012),
+  "usage-13": singleUsage(13, 0.000013),
+  "usage-15": singleUsage(15, 0.000015),
+  "usage-less-cost": singleUsage(11, 0.000005),
+  "usage-too-much": singleUsage(12, 2000000),
+  "usage-bad-thinking": singleUsage(12, 0.000012, 13),
+  "usage-fractions": usageResult(0.0000032, 1, 1, 0.0000016, 0.0000016),
+  "usage-fractions-next": usageResult(0.0000057, 1, 2, 0.0000041, 0.0000016, 2),
   "usage-one": usageResult(0.0000105, 10, 4, 0.000007, 0.000003),
   "usage-resumed": usageResult(0.000015, 10, 4, 0.000007, 0.000008, 7),
   "usage-two": usageResult(0.000018, 20, 6, 0.000009, 0.000008),

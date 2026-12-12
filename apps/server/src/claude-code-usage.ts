@@ -1,22 +1,26 @@
-import { maxModelIdLength } from "@whaleshark/protocol";
+import { hash } from "node:crypto";
 import { z } from "zod";
 import type { AdapterEvent, Usage, UsageSoFar } from "./adapter.ts";
 
-export function dollarMicros(value: number): bigint {
-  const [decimal, exponent = "0"] = String(value).split("e");
+// The shortest decimal spelling of a finite SDK number can reach 5e-324 dollars.
+const unitsPerMicro = 10n ** 318n;
+
+function units(value: string): bigint {
+  const [decimal, exponent = "0"] = value.split("e");
   const [whole, fraction = ""] = decimal.split(".");
-  const digits = BigInt(whole + fraction);
-  const shift = 6 + Number(exponent) - fraction.length;
-  if (shift >= 0) return digits * 10n ** BigInt(shift);
-  const divisor = 10n ** BigInt(-shift);
-  return (digits + divisor / 2n) / divisor;
+  return BigInt(whole + fraction) * 10n ** BigInt(324 + Number(exponent) - fraction.length);
 }
 
-const dollars = z.number().nonnegative().transform(dollarMicros);
-const tokens = z
-  .int()
-  .nonnegative()
-  .transform((n) => BigInt(n));
+function micros(value: bigint): bigint {
+  return (value + unitsPerMicro / 2n) / unitsPerMicro;
+}
+
+export function dollarMicros(value: number): bigint {
+  return micros(units(String(value)));
+}
+
+const dollars = z.number().nonnegative().transform(String);
+const tokens = z.int().nonnegative();
 const usage = z.object({
   inputTokens: tokens,
   outputTokens: tokens,
@@ -26,29 +30,28 @@ const usage = z.object({
   costUSD: dollars.optional(),
 });
 
-function difference(
-  value: Usage<bigint>,
-  before: Usage<bigint> | undefined,
-  recordedShares: boolean,
-): Usage<bigint> {
-  if (!before) return value;
+type Totals = Usage<number, string>;
+type Figures = Usage<number, bigint>;
+
+function difference(value: Totals, before?: Totals): Figures {
+  const cost = value.cost === null ? null : units(value.cost);
+  if (!before) return { ...value, cost };
   const delta = {
     input: value.input - before.input,
     output: value.output - before.output,
     cacheRead: value.cacheRead - before.cacheRead,
     cacheWrite: value.cacheWrite - before.cacheWrite,
-    reasoning: value.reasoning === null ? null : value.reasoning - (before.reasoning ?? 0n),
-    cost: value.cost === null ? null : value.cost - (before.cost ?? 0n),
+    reasoning: value.reasoning === null ? null : value.reasoning - (before.reasoning ?? 0),
+    cost: cost === null ? null : cost - units(before.cost ?? "0"),
   };
-  if (recordedShares && delta.cost !== null && delta.cost < 0n) delta.cost = 0n;
-  return Object.values(delta).some((n) => n !== null && n < 0n) ? value : delta;
+  return Object.values(delta).some((n) => n !== null && n < 0) ? { ...value, cost } : delta;
 }
 
-type Part = Usage<bigint> & { model: string | null };
+type Part = Figures & { model: string | null };
 
 function split(parts: Part[], cost: bigint) {
   const sum = parts.reduce((total, part) => total + (part.cost ?? 0n), 0n);
-  const weight = (part: Part) => (sum ? (part.cost ?? 0n) : part.output);
+  const weight = (part: Part) => (sum ? (part.cost ?? 0n) : BigInt(part.output));
   const largest = parts.reduce((a, b) => (weight(b) > weight(a) ? b : a));
   let remainder = cost;
   for (const part of parts) {
@@ -59,39 +62,40 @@ function split(parts: Part[], cost: bigint) {
   largest.cost = (largest.cost ?? 0n) + remainder;
 }
 
-function nonzero(values: Usage<bigint>) {
+function nonzero(values: Figures | Totals) {
   return !!(
     values.input ||
     values.output ||
     values.cacheRead ||
     values.cacheWrite ||
     values.reasoning ||
-    values.cost
+    (values.cost && values.cost !== "0")
   );
 }
 
 export class ClaudeCodeUsage {
   #previous: UsageSoFar;
-  #recordedShares: boolean;
 
   constructor(previous?: UsageSoFar) {
-    this.#recordedShares = previous !== undefined;
-    this.#previous = previous ?? { cost: 0n, models: new Map() };
+    this.#previous = previous ?? { cost: "0", models: [] };
   }
 
   result(
     message: Readonly<Record<string, unknown>>,
     sink: { report(event: AdapterEvent): void; drop(reason: string): void },
+    late = false,
   ): void {
     const models = message.modelUsage;
     if (models === undefined && message.total_cost_usd === undefined) return;
     const total = dollars.safeParse(message.total_cost_usd);
     if (!total.success || !models || typeof models !== "object" || Array.isArray(models))
       return sink.drop("invalid Claude Code usage");
-    const current: UsageSoFar = { cost: total.data, models: new Map() };
+    const current: UsageSoFar = { cost: total.data, models: [] };
+    const previous = new Map(this.#previous.models.map((row) => [row.key, row]));
     const parts: Part[] = [];
-    let empty = current.cost === 0n;
+    let empty = current.cost === "0";
     for (const [model, row] of Object.entries(models)) {
+      if (current.models.length >= 1024) return sink.drop("too many Claude Code usage models");
       const parsed = usage.safeParse(row);
       if (!parsed.success) return sink.drop("invalid Claude Code model usage");
       const data = parsed.data;
@@ -103,42 +107,41 @@ export class ClaudeCodeUsage {
         reasoning: data.thinkingTokens ?? null,
         cost: data.costUSD ?? null,
       };
-      current.models.set(model, value);
+      const key = hash("sha256", model);
+      current.models.push({ key, ...value });
       if (nonzero(value)) empty = false;
-      const previousId = this.#recordedShares ? model.slice(0, maxModelIdLength) : model;
-      const delta = difference(value, this.#previous.models.get(previousId), this.#recordedShares);
+      const delta = difference(value, previous.get(key));
+      if ((value.reasoning ?? 0) > value.output || (delta.reasoning ?? 0) > delta.output)
+        return sink.drop("invalid Claude Code thinking count");
       if (nonzero(delta)) parts.push({ model, ...delta });
     }
     if (empty) return;
-    const cost =
-      current.cost < this.#previous.cost ? current.cost : current.cost - this.#previous.cost;
-    if (cost && !parts.length)
+    const now = units(current.cost);
+    const before = units(this.#previous.cost);
+    const cost = now < before ? micros(now) : micros(now) - micros(before);
+    const totalsOnly = !parts.length && !cost;
+    if (!parts.length)
       parts.push({
         model: null,
-        input: 0n,
-        output: 0n,
-        cacheRead: 0n,
-        cacheWrite: 0n,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
         reasoning: null,
         cost: null,
       });
-    if (parts.length) split(parts, cost);
+    split(parts, cost);
+    if (parts.some((part) => (part.cost ?? 0n) > 1_000_000_000_000n))
+      return sink.drop("Claude Code cost outside the allowed range");
     this.#previous = current;
-    this.#recordedShares = false;
-    for (const part of parts) {
-      if ((part.cost ?? 0n) > 1_000_000_000_000n) {
-        sink.drop("Claude Code cost outside the allowed range");
-        continue;
-      }
+    for (const [index, part] of parts.entries()) {
       sink.report({
         type: "usage",
-        model: part.model,
-        input: Number(part.input),
-        output: Number(part.output),
-        cacheRead: Number(part.cacheRead),
-        cacheWrite: Number(part.cacheWrite),
-        reasoning: part.reasoning === null ? null : Number(part.reasoning),
+        ...part,
         cost: Number(part.cost),
+        ...(late && { late: true }),
+        ...(totalsOnly && { totalsOnly: true }),
+        ...(index + 1 === parts.length ? { totals: current } : { more: true }),
       });
     }
   }

@@ -520,6 +520,7 @@ describe("a mode Claude Code will not run in", () => {
       type: "turn-ended",
       outcome: "failed",
       error: (refusal as { text: string }).text,
+      usagePending: true,
     });
     expect(withoutBookkeeping(run.events)).toEqual(["mode-refused", "turn-ended"]);
     expect(run.drops).toEqual([]);
@@ -1385,21 +1386,11 @@ test("Claude Code reports only each turn's increments and gives the rounding rem
 });
 
 test("a zeroed first result after a resume leaves the stored totals in place", async () => {
-  const run = await openSession("full-access", true, {
-    usageSoFar: {
-      cost: 11n,
-      models: new Map([
-        [
-          "first",
-          { input: 10n, output: 4n, cacheRead: 10n, cacheWrite: 10n, reasoning: 3n, cost: 8n },
-        ],
-        [
-          "second",
-          { input: 10n, output: 5n, cacheRead: 0n, cacheWrite: 0n, reasoning: null, cost: 3n },
-        ],
-      ]),
-    },
-  });
+  const original = await openSession("full-access");
+  await turn(original, "usage-one");
+  const last = original.events.filter((e) => e.type === "usage").at(-1);
+  expect(last?.totals).toBeDefined();
+  const run = await openSession("full-access", true, { usageSoFar: last?.totals });
   await turn(run, "usage-zero");
   await turn(run, "usage-resumed");
   await turn(run, "usage-two");
@@ -1409,3 +1400,17 @@ test("a zeroed first result after a resume leaves the stored totals in place", a
     { model: "second", input: 10, output: 0, cost: 0 },
   ]);
 });
+
+test.each(["usage-too-much", "usage-bad-thinking"])(
+  "%s cannot replace the last accepted totals",
+  async (bad) => {
+    const run = await openSession("full-access");
+    for (const text of ["usage-10", bad, "usage-15"])
+      expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+    expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+      { input: 10, cost: 10 },
+      { input: 5, cost: 5 },
+    ]);
+    expect(run.drops).toHaveLength(1);
+  },
+);

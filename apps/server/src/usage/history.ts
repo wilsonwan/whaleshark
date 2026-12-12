@@ -1,13 +1,19 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { maxModelIdLength, modelIdSchema } from "@whaleshark/protocol";
-import type { AdapterEvent, Usage, UsageSoFar } from "../adapter.ts";
-import type { SessionRecord } from "../session-store.ts";
+import type { UsageEvent, Usage, UsageSoFar } from "../adapter.ts";
+import { inTransaction, type SessionRecord } from "../session-store.ts";
 import type { SessionClock } from "../timeline.ts";
 
 const day = 86_400_000;
 const maxRows = 500_000;
 
-type Event = Extract<AdapterEvent, { type: "usage" }>;
+type Session = Pick<SessionRecord, "id" | "project" | "agent">;
+
+export interface UsageTurn {
+  seq: number;
+  at: number | null;
+  pending?: UsageEvent[];
+}
 
 function count(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
@@ -19,20 +25,14 @@ function add(a: bigint | null, b: bigint | null): bigint | null {
 
 type Row = Record<string, SQLOutputValue>;
 
-function read(row: Row, previous?: Usage<bigint>): Usage<bigint> {
+function read(row: Row): Usage<bigint> {
   return {
-    input: BigInt(String(row.input)) + (previous?.input ?? 0n),
-    output: BigInt(String(row.output)) + (previous?.output ?? 0n),
-    cacheRead: BigInt(String(row.cache_read)) + (previous?.cacheRead ?? 0n),
-    cacheWrite: BigInt(String(row.cache_write)) + (previous?.cacheWrite ?? 0n),
-    reasoning: add(
-      row.reasoning === null ? null : BigInt(String(row.reasoning)),
-      previous?.reasoning ?? null,
-    ),
-    cost: add(
-      row.cost_micros === null ? null : BigInt(String(row.cost_micros)),
-      previous?.cost ?? null,
-    ),
+    input: BigInt(String(row.input)),
+    output: BigInt(String(row.output)),
+    cacheRead: BigInt(String(row.cache_read)),
+    cacheWrite: BigInt(String(row.cache_write)),
+    reasoning: row.reasoning === null ? null : BigInt(String(row.reasoning)),
+    cost: row.cost_micros === null ? null : BigInt(String(row.cost_micros)),
   };
 }
 
@@ -48,6 +48,7 @@ export class UsageHistory {
   #fail: (error: unknown) => void;
   #timer?: unknown;
   #rows = 0;
+  #next?: NodeJS.Immediate;
 
   constructor(db: DatabaseSync, clock: SessionClock, fail: (error: unknown) => void) {
     this.db = db;
@@ -56,10 +57,9 @@ export class UsageHistory {
   }
 
   start(): void {
-    this.revision++;
-    this.db.prepare("DELETE FROM usage WHERE at < ?").run(this.#clock.now() - 400 * day);
+    this.stop();
     this.#rows = Number(this.db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
-    this.#trim();
+    this.#trim(this.#clock.now() - 400 * day);
     this.#timer = this.#clock.setTimeout(() => {
       try {
         this.start();
@@ -71,56 +71,89 @@ export class UsageHistory {
 
   stop(): void {
     this.#clock.clearTimeout(this.#timer);
+    clearImmediate(this.#next);
+    this.#next = undefined;
   }
 
-  #trim(): void {
-    if (this.#rows <= maxRows) return;
-    this.revision++;
+  #trim(before?: number, toLimit = false): void {
+    if (this.#next) return;
+    const reduce = (toLimit || this.#rows > maxRows) && this.#rows > 450_000;
+    const until = reduce ? 0x7fff_ffff_ffff_ffffn : before;
+    if (until === undefined) return;
+    const batch = 1000;
+    const limit = reduce ? Math.min(this.#rows - 450_000, batch) : batch;
     const deleted = this.db
       .prepare(`DELETE FROM usage WHERE id IN (
-      SELECT id FROM usage WHERE at IS NOT NULL ORDER BY at, id LIMIT ?
+      SELECT id FROM usage WHERE at < ? ORDER BY at, id LIMIT ?
     )`)
-      .run(this.#rows - 450_000);
+      .run(until, limit);
     this.#rows -= Number(deleted.changes);
+    if (deleted.changes) this.revision++;
+    if (deleted.changes !== limit) return;
+    this.#next = setImmediate(() => {
+      this.#next = undefined;
+      try {
+        this.#trim(before, reduce);
+      } catch (error) {
+        this.#fail(error);
+      }
+    });
   }
 
-  settle(session: string, now: number): void {
+  settle(session: string, now: number): boolean {
     const updated = this.db
       .prepare("UPDATE usage SET at = ? WHERE session_id = ? AND at IS NULL")
       .run(now, session);
     if (updated.changes) this.revision++;
+    return !!updated.changes;
   }
 
-  soFar(session: string): UsageSoFar {
-    const query = this.db.prepare(
-      "SELECT model,input,output,cache_read,cache_write,reasoning,cost_micros FROM usage WHERE session_id = ? AND model IS NOT NULL",
-    );
-    query.setReadBigInts(true);
-    const result: UsageSoFar = { models: new Map(), cost: 0n };
-    for (const row of query.iterate(session)) {
-      const model = String(row.model);
-      result.models.set(model, read(row, result.models.get(model)));
-      if (row.cost_micros !== null) result.cost += BigInt(String(row.cost_micros));
-    }
-    return result;
+  soFar(session: string): UsageSoFar | undefined {
+    const stored = this.db
+      .prepare("SELECT usage_so_far FROM sessions WHERE id=?")
+      .get(session)?.usage_so_far;
+    return typeof stored === "string" ? (JSON.parse(stored) as UsageSoFar) : undefined;
   }
 
-  record(
-    session: Pick<SessionRecord, "id" | "project" | "agent">,
-    turn: { seq: number; at: number | null },
-    event: Event,
-  ): string | undefined {
+  record(session: Session, turn: UsageTurn, event: UsageEvent): string | undefined {
     if (
       ![event.input, event.output, event.cacheRead, event.cacheWrite].every(count) ||
       (event.reasoning !== null && (!count(event.reasoning) || event.reasoning > event.output)) ||
       (event.cost !== null && (!count(event.cost) || event.cost > 1_000_000_000_000))
     ) {
+      turn.pending = undefined;
       return "invalid usage figures";
     }
     const id =
       typeof event.model === "string" ? event.model.slice(0, maxModelIdLength) : event.model;
-    let model = modelIdSchema.safeParse(id).success ? id : null;
+    const model = modelIdSchema.safeParse(id).success ? id : null;
     const reason = model === null && event.model !== null ? "an invalid usage model" : undefined;
+    const checked = { ...event, model };
+    if (event.more) {
+      (turn.pending ??= []).push(checked);
+      return reason;
+    }
+    const events = turn.pending ?? [];
+    turn.pending = undefined;
+    if (!event.totalsOnly) events.push(checked);
+    const write = () => {
+      let inserted = 0;
+      for (const row of events) if (this.#write(session, turn, row)) inserted++;
+      if (event.totals)
+        this.db
+          .prepare("UPDATE sessions SET usage_so_far=? WHERE id=?")
+          .run(JSON.stringify(event.totals), session.id);
+      return inserted;
+    };
+    const countAdded = event.totals ? inTransaction(this.db, write) : write();
+    this.#rows += countAdded;
+    if (turn.at !== null && events.length) this.revision++;
+    if (countAdded) this.#trim();
+    return reason;
+  }
+
+  #write(session: Session, turn: UsageTurn, event: UsageEvent): boolean {
+    let model = event.model;
     const query = this.db.prepare(
       "SELECT * FROM usage WHERE session_id = ? AND turn_seq = ? ORDER BY id",
     );
@@ -153,10 +186,7 @@ export class UsageHistory {
         .prepare(`INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,
         cache_read,cache_write,reasoning,cost_micros) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(session.id, session.project, session.agent, turn.seq, turn.at, ...values);
-      this.#rows++;
-      this.#trim();
     }
-    if (turn.at !== null) this.revision++;
-    return reason;
+    return !row;
   }
 }

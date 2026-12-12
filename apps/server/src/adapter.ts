@@ -65,20 +65,30 @@ export type AgentCheck =
   | { state: "ready"; version: string | null }
   | { state: Exclude<AgentState, "ready">; version: string | null; message: string };
 
-export interface Usage<T> {
+export interface Usage<T, Cost = T> {
   input: T;
   output: T;
   cacheRead: T;
   cacheWrite: T;
   reasoning: T | null;
-  /** Millionths of a US dollar reported by the agent. */
-  cost: T | null;
+  cost: Cost | null;
 }
 
+/** Cumulative costs are the SDK's decimal dollars before rounding or allocation. */
 export interface UsageSoFar {
-  models: Map<string, Usage<bigint>>;
-  cost: bigint;
+  models: (Usage<number, string> & { key: string })[];
+  cost: string;
 }
+
+/** Cost is in millionths of a dollar. A result's consecutive events end with its totals. */
+export type UsageEvent = Usage<number> & {
+  type: "usage";
+  model: string | null;
+  more?: true;
+  totals?: UsageSoFar;
+  totalsOnly?: true;
+  late?: boolean;
+};
 
 export interface AdapterOpenOptions {
   usageSoFar?: UsageSoFar;
@@ -239,7 +249,7 @@ export type ReportedCommand = Readonly<Record<string, unknown>>;
 
 /** What an adapter reports, as one ordered stream per session. */
 export type AdapterEvent =
-  | ({ type: "usage"; model: string | null } & Usage<number>)
+  | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
   | { type: "item-added"; key: string; content: ReportedContent }
   /**
@@ -249,7 +259,7 @@ export type AdapterEvent =
   | { type: "item-changed"; key: string; content: ReportedContent; keepOutput?: boolean }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }
-  | ({ type: "turn-ended" } & ReportedTurnEnd)
+  | ({ type: "turn-ended"; usagePending?: true } & ReportedTurnEnd)
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
    * 1,024 characters, reported at most once per adapter session, and only once the agent has

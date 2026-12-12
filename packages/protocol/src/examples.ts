@@ -1891,13 +1891,24 @@ const usageReport = {
     { agent: "fake", model: "fake-small" },
     { project: apiId, name: "api" },
     { session: sessionId, title: "Add a test", agent: "fake" },
-  ].map((key) => ({
-    totals: usageFigures,
-    rows: [{ ...key, ...usageFigures }],
-    next: null,
-    pricesAsOf: "2026-07-01",
-    overridden: 1,
-  })),
+  ].map((key) => {
+    const totals =
+      "session" in key
+        ? {
+            ...usageFigures,
+            input: "9007199254740992",
+            estimatedCostMicros: "9007199254741008",
+            turns: 2,
+          }
+        : usageFigures;
+    return {
+      totals,
+      rows: [{ ...key, ...totals }],
+      next: null,
+      pricesAsOf: "2026-07-01",
+      overridden: 1,
+    };
+  }),
 };
 
 const pagesList = {

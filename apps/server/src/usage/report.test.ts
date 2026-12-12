@@ -55,6 +55,12 @@ test("half a million turns with identical timestamps fit the report deadline and
     reportedCostMicros: "499999999999500000",
   });
   history.record(session, { seq: 500001, at: clock.now() + 1 }, event);
+  const remaining = () => Number(db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
+  expect(remaining()).toBeGreaterThan(450000);
+  while (remaining() > 450000) {
+    db.exec("BEGIN IMMEDIATE; COMMIT");
+    await setImmediate();
+  }
   expect(db.prepare("SELECT min(turn_seq) AS first,count(*) AS n FROM usage").get()).toEqual({
     first: 50002,
     n: 450000,
@@ -62,6 +68,23 @@ test("half a million turns with identical timestamps fit the report deadline and
   history.stop();
   db.close();
 }, 30000);
+
+test("age pruning releases the writer and yields between batches", async () => {
+  const { db, history } = setup();
+  db.exec(`WITH RECURSIVE turns(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM turns WHERE n<5000)
+    INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write)
+    SELECT 's','p','fake',n,1,'m',1,2,3,4 FROM turns`);
+  history.start();
+  const remaining = () => Number(db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
+  const first = remaining();
+  expect(first).toBeGreaterThan(0);
+  db.exec("BEGIN IMMEDIATE; COMMIT");
+  await setImmediate();
+  expect(remaining()).toBeLessThan(first);
+  while (remaining()) await setImmediate();
+  history.stop();
+  db.close();
+});
 
 test("pruning keeps exactly 400 days and runs at start and daily until stopped", () => {
   const { db, clock, history } = setup();
@@ -146,7 +169,7 @@ test("largest tokens at the highest rate and repeated events beyond SQLite's sig
     cacheHitRate: 0.5,
   });
   expect(usageReportResultSchema.safeParse(report).success).toBe(true);
-  expect(history.soFar("s").models.get("m")?.reasoning).toBe(total);
+  expect(history.db.prepare("SELECT reasoning FROM usage").get()?.reasoning).toBe(String(total));
 });
 
 test("a full page has the largest groups first, with totals over every page", async () => {
