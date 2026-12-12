@@ -1,3 +1,4 @@
+import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
 import { PagePanel } from "../pages/PagePanel";
@@ -32,6 +33,16 @@ const toolsTabs: readonly ToolsTabEntry[] = [
         </div>
       ),
   },
+  {
+    value: "files",
+    label: "Files",
+    panel: (session) =>
+      session ? (
+        <FilesView key={session.id} session={session} />
+      ) : (
+        <div className="m-auto p-4 text-muted">Open a session to see its files</div>
+      ),
+  },
 ];
 
 const none: PageTab[] = [];
@@ -55,7 +66,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const items: TabItem<ToolsTab>[] = toolsTabs.map((entry) => ({
     value: entry.value,
     label: entry.label,
-    panel: shown ? entry.panel(session) : null,
+    panel: shown && tab === entry.value ? entry.panel(session) : null,
   }));
   if (book)
     for (const page of pages) {

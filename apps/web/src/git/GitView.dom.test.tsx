@@ -28,7 +28,7 @@ describe("where the view is", () => {
     startGit();
     await showGitTab();
     expect(screen.getByRole("tab", { name: "Git" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 
   test("with no session open it says to open one, and reads nothing", async () => {

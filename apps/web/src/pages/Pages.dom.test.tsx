@@ -96,11 +96,11 @@ test("reopening selects the existing tab and the ninth drops the least recently 
   );
   await screen.findByRole("button", { name: "Open page Page 0" });
   for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 0, 8]) fireEvent.click(button("Open page Page " + i));
-  expect(screen.getAllByRole("tab")).toHaveLength(9);
+  expect(screen.getAllByRole("tab")).toHaveLength(10);
   expect(tab("Page 0")).toBeTruthy();
   expect(screen.queryByRole("tab", { name: "Page: Page 1" })).toBeNull();
   fireEvent.click(button("Close page Page 8"));
-  expect(screen.getAllByRole("tab")).toHaveLength(8);
+  expect(screen.getAllByRole("tab")).toHaveLength(9);
 });
 
 test("the menu opens by id outside fetched history and disables removed pages", async () => {

@@ -5,7 +5,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -24,9 +23,13 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
+@Config(
+    application = ScriptedApp::class,
+    qualifiers = "w400dp-h900dp",
+    shadows = [ConversationClock::class],
+)
 abstract class ConversationFixture {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = ConversationClock.rule()
     internal lateinit var sessions: MachineSessions
     internal val missing = mutableStateOf(false)
     internal val visible = mutableStateOf(true)
@@ -91,9 +94,7 @@ abstract class ConversationFixture {
 
     internal fun text(value: String) = compose.onNodeWithText(value)
 
-    internal fun await(matcher: SemanticsMatcher) {
-        compose.waitUntil(10000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
-    }
+    internal fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
 
     internal fun TestScope.settle() {
         compose.waitForIdle()
@@ -209,9 +210,7 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasText("page failed"))
         text("Try again").performClick()
         settle()
-        compose.waitUntil(10000) {
-            compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isEmpty()
-        }
+        compose.awaitNodes(hasText("Try again"), count = 0)
         text("message 21").assertIsDisplayed()
         text("Jump to latest (0)").assertExists()
         assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
@@ -314,9 +313,7 @@ class ConversationHistoryTest : ConversationFixture() {
         await(hasTestTag("timeline-loading"))
         gate.complete(Unit)
         settle()
-        compose.waitUntil(10000) {
-            compose.onAllNodesWithTag("timeline-loading").fetchSemanticsNodes().isEmpty()
-        }
+        compose.awaitNodes(hasTestTag("timeline-loading"), count = 0)
         text("message 22").assertIsDisplayed()
         await(hasText("first second"))
         text("first second").assertIsDisplayed()
