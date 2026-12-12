@@ -8,7 +8,7 @@ import {
   mcpSecretSchema,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
-import type { Http, OAuthHttp } from "./http.ts";
+import type { Http, OAuthHttp, OAuthOperation } from "./http.ts";
 import {
   authSchema,
   bearerSchema,
@@ -79,17 +79,21 @@ function challenge(headers: string[] = []) {
   return params;
 }
 
-async function metadata(http: OAuthHttp, signal: AbortSignal, candidates: [string, string][]) {
+async function metadata(
+  http: OAuthHttp,
+  operation: OAuthOperation,
+  candidates: [string, string][],
+) {
   for (const [address, identity] of candidates) {
-    const { body } = await http.fetch(address, signal);
+    const { body } = await http.fetch(address, operation);
     if (body !== undefined) return { data: parseObject(body), identity };
   }
   throw new Error();
 }
 
-async function discover(http: OAuthHttp, url: URL, signal: AbortSignal) {
+async function discover(http: OAuthHttp, url: URL, operation: OAuthOperation) {
   url.hash = "";
-  const probe = await http.fetch(url.href, signal, "probe");
+  const probe = await http.fetch(url.href, operation, "probe");
   const params = challenge(probe.challenge);
   const explicit = params.get("resource_metadata");
   const root = url.origin + "/.well-known/oauth-protected-resource";
@@ -98,7 +102,7 @@ async function discover(http: OAuthHttp, url: URL, signal: AbortSignal) {
     paths.unshift([root + url.pathname + url.search, url.href]);
   const found = await metadata(
     http,
-    signal,
+    operation,
     explicit === undefined ? paths : [[explicit, url.href]],
   );
   const resource = resourceSchema.parse(found.data);
@@ -112,7 +116,7 @@ async function discover(http: OAuthHttp, url: URL, signal: AbortSignal) {
     [wellKnown + "openid-configuration" + path, issuer],
   ];
   if (path) providers.push([server.origin + path + "/.well-known/openid-configuration", issuer]);
-  const provider = providerSchema.parse((await metadata(http, signal, providers)).data);
+  const provider = providerSchema.parse((await metadata(http, operation, providers)).data);
   if (
     provider.issuer !== issuer ||
     !provider.code_challenge_methods_supported.includes("S256") ||
@@ -157,12 +161,12 @@ function endpoint(address: string) {
 
 export async function authorize(
   http: OAuthHttp,
-  signal: AbortSignal,
+  operation: OAuthOperation,
   transport: Http,
   redirect: string,
   manual: { clientSecret?: string; binding?: Binding },
 ) {
-  const { provider, resource, scope } = await discover(http, new URL(transport.url), signal);
+  const { provider, resource, scope } = await discover(http, new URL(transport.url), operation);
   const issuer = provider.issuer;
   const tokenEndpoint = provider.token_endpoint;
   const url = endpoint(provider.authorization_endpoint);
@@ -175,9 +179,9 @@ export async function authorize(
       errorCode.invalidParams,
       "The issuer or token endpoint changed. Enter the client secret again.",
     );
-  await http.validate(issuer, signal);
-  await http.validate(tokenEndpoint, signal);
-  await http.validate(provider.authorization_endpoint, signal);
+  await http.validate(issuer, operation);
+  await http.validate(tokenEndpoint, operation);
+  await http.validate(provider.authorization_endpoint, operation);
   const supported = provider.token_endpoint_auth_methods_supported;
   let clientId = transport.clientId;
   let clientSecret = manual.clientSecret;
@@ -195,7 +199,7 @@ export async function authorize(
     endpoint(registration);
     const requested = !supported || supported.includes("none") ? "none" : auth;
     if (supported && !supported.includes(requested)) throw new Error();
-    const { body } = await http.fetch(registration, signal, {
+    const { body } = await http.fetch(registration, operation, {
       type: "application/json",
       body: JSON.stringify({
         client_name: "Whaleshark",
@@ -257,7 +261,7 @@ function encoded(value: string) {
 
 export async function exchange(
   http: OAuthHttp,
-  signal: AbortSignal,
+  operation: OAuthOperation,
   client: Client,
   grant: { code: string; redirect: string; verifier: string } | { refreshToken: string },
   now: () => number,
@@ -285,7 +289,7 @@ export async function exchange(
     if (client.auth === "client_secret_post") params.set("client_secret", client.clientSecret!);
   }
   endpoint(client.tokenEndpoint);
-  const { body } = await http.fetch(client.tokenEndpoint, signal, {
+  const { body } = await http.fetch(client.tokenEndpoint, operation, {
     body: params.toString(),
     type: "application/x-www-form-urlencoded",
     authorization,

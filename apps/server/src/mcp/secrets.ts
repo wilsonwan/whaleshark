@@ -47,7 +47,7 @@ export function oauth(transport: Transport): transport is Http {
   return transport.kind === "http" && transport.auth === "oauth";
 }
 
-function sameClient(old: Transport, next: Transport) {
+export function sameClient(old: Transport, next: Transport) {
   return oauth(old) && oauth(next) && old.clientId === next.clientId && old.url === next.url;
 }
 
@@ -405,7 +405,11 @@ export class Secrets {
     }
   }
 
-  pruneServer(id: string, transport?: Transport, previous?: Transport) {
+  pruneServer(
+    id: string,
+    transport?: Transport,
+    { previous, expired }: { previous?: Transport; expired?: string } = {},
+  ) {
     try {
       if (!transport) return this.remove(id);
       const folder = this.#folder(id, false);
@@ -417,7 +421,7 @@ export class Secrets {
           kept.add("oauth-binding");
         }
         const current = this.current(id, transport);
-        if (current) {
+        if (current && current.generation !== expired) {
           kept.add("oauth-current");
           kept.add("oauth-access-" + current.generation);
           if (current.refreshToken) kept.add("oauth-refresh-" + current.generation);

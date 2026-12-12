@@ -26,6 +26,7 @@ const unsupported = () =>
     errorCode.unsupported,
     "Use an HTTPS MCP server with OAuth and a provider that supports PKCE S256.",
   );
+const skewMs = 60000;
 const conflict = (transport: Http) =>
   transport.secretHeaders.some((name) => name.toLowerCase() === "authorization");
 
@@ -36,7 +37,8 @@ export class OAuth {
   #transport: (id: string) => Transport;
   #notify: (id?: string) => void;
   #pending = new Map<string, Attempt>();
-  #expired = new WeakMap<Peer, Set<string>>();
+  #expiredAttempts = new Map<string, WeakSet<Peer>>();
+  #expiryTimers = new Map<string, unknown>();
   #refreshing = new Map<string, { controller: AbortController; result: Promise<void> }>();
 
   constructor(
@@ -63,9 +65,9 @@ export class OAuth {
     this.#pending.delete(id);
     this.#clock.clearTimeout(attempt.timer);
     if (expired) {
-      const ids = this.#expired.get(attempt.peer) ?? new Set();
-      ids.add(id);
-      this.#expired.set(attempt.peer, ids);
+      const peers = this.#expiredAttempts.get(id) ?? new WeakSet<Peer>();
+      peers.add(attempt.peer);
+      this.#expiredAttempts.set(id, peers);
     }
     attempt.controller.abort(expired ? timeout() : failed());
   }
@@ -83,6 +85,8 @@ export class OAuth {
   }
 
   stop() {
+    this.#expiredAttempts.clear();
+    for (const id of this.#expiryTimers.keys()) this.#clearExpiry(id);
     for (const id of this.#pending.keys()) this.changed(id);
     for (const id of this.#refreshing.keys()) this.changed(id);
   }
@@ -92,9 +96,15 @@ export class OAuth {
     this.#refreshing.delete(id);
   }
 
-  changed(id: string) {
+  cancelAttempt(id: string) {
     const attempt = this.#pending.get(id);
     if (attempt) this.#drop(id, attempt);
+  }
+
+  changed(id: string) {
+    this.cancelAttempt(id);
+    this.#expiredAttempts.delete(id);
+    this.#clearExpiry(id);
     this.#abortRefresh(id);
   }
 
@@ -111,6 +121,7 @@ export class OAuth {
 
   async start({ server: id, redirect }: ParsedParams<"mcp.signInStart">, peer: Peer) {
     const start = this.#clock.now();
+    const deadline = start + 120000;
     const transport = this.#http(id);
     if (conflict(transport))
       throw new MethodError(
@@ -128,7 +139,7 @@ export class OAuth {
         errorCode.limitReached,
         "Four MCP sign-ins are in progress. Finish or cancel one first.",
       );
-    this.#expired.get(peer)?.delete(id);
+    this.#expiredAttempts.get(id)?.delete(peer);
     const attempt: Attempt = {
       peer,
       controller: new AbortController(),
@@ -137,19 +148,19 @@ export class OAuth {
       manual: {},
     };
     this.#pending.set(id, attempt);
-    attempt.timer = this.#clock.setTimeout(() => this.#drop(id, attempt, true), 120000);
+    attempt.timer = this.#clock.setTimeout(() => this.#drop(id, attempt, true), deadline - start);
     try {
       attempt.manual = this.#secrets.manual(id, transport);
       attempt.headers = this.#secrets.values(id, transport);
       const grant = await authorize(
         this.http,
-        attempt.controller.signal,
+        { signal: attempt.controller.signal, deadline },
         transport,
         redirect,
         attempt.manual,
       );
       this.#check(id, attempt, transport);
-      if (this.#clock.now() - start >= 120000) throw timeout();
+      if (this.#clock.now() >= deadline) throw timeout();
       this.#clock.clearTimeout(attempt.timer);
       attempt.timer = this.#clock.setTimeout(
         () => this.#drop(id, attempt, true),
@@ -166,7 +177,7 @@ export class OAuth {
   async finish({ server: id, code, state }: ParsedParams<"mcp.signInFinish">, peer: Peer) {
     const transport = this.#http(id);
     const attempt = this.#pending.get(id);
-    if (!attempt && this.#expired.get(peer)?.delete(id)) throw timeout();
+    if (!attempt && this.#expiredAttempts.get(id)?.delete(peer)) throw timeout();
     if (!attempt || attempt.peer !== peer || !attempt.grant) throw failed();
     const { client, verifier, redirect, state: expected, result } = attempt.grant;
     attempt.grant = undefined;
@@ -179,7 +190,7 @@ export class OAuth {
       }
       const tokens = await exchange(
         this.http,
-        attempt.controller.signal,
+        { signal: attempt.controller.signal, deadline: attempt.expires },
         client,
         { code, verifier, redirect },
         () => this.#clock.now(),
@@ -187,6 +198,7 @@ export class OAuth {
       this.#check(id, attempt, transport);
       this.#secrets.publish(id, transport, client, tokens, false);
       this.#abortRefresh(id);
+      this.#scheduleExpiry(id, transport);
       this.#notify(id);
       return {};
     } catch (error) {
@@ -208,7 +220,34 @@ export class OAuth {
     return {};
   }
 
+  #clearExpiry(id: string) {
+    this.#clock.clearTimeout(this.#expiryTimers.get(id));
+    this.#expiryTimers.delete(id);
+  }
+
+  watchExpiry(id: string, transport: Http) {
+    if (this.#scheduleExpiry(id, transport)) this.#notify(id);
+  }
+
+  #scheduleExpiry(id: string, transport: Http) {
+    this.#clearExpiry(id);
+    const current = this.#secrets.current(id, transport);
+    if (!current || current.refreshToken || current.expires === null) return false;
+    const delay = current.expires - skewMs - this.#clock.now();
+    if (delay <= 0) {
+      this.#secrets.pruneServer(id, transport, { expired: current.generation });
+      return true;
+    }
+    const timer = this.#clock.setTimeout(
+      () => this.watchExpiry(id, this.#http(id)),
+      Math.min(delay, 2_147_483_647),
+    );
+    this.#expiryTimers.set(id, timer);
+    return false;
+  }
+
   #invalidate(id: string, transport: Http) {
+    this.#clearExpiry(id);
     try {
       this.#secrets.retire(id);
       this.#secrets.pruneServer(id, transport);
@@ -233,7 +272,7 @@ export class OAuth {
       current &&
       current.expires !== null &&
       !current.refreshToken &&
-      current.expires <= this.#clock.now() + 60000
+      current.expires <= this.#clock.now() + skewMs
     ) {
       if (retireExpired) this.#invalidate(id, transport);
       return;
@@ -246,8 +285,8 @@ export class OAuth {
     if (!current) throw failed();
     const active = this.#refreshing.get(id);
     if (active) await active.result;
-    else if (current.expires !== null && current.expires <= this.#clock.now() + 60000)
-      await this.#refresh(id, transport, current);
+    else if (current.expires !== null && current.expires <= this.#clock.now() + skewMs)
+      await this.#refresh(id, current);
   }
 
   async response(id: string, transport: Http, generation: string, status: number) {
@@ -258,13 +297,13 @@ export class OAuth {
         this.#invalidate(id, transport);
         throw failed();
       }
-      await this.#refresh(id, transport, current);
+      await this.#refresh(id, current);
     } else if (status >= 200 && status < 300 && current.untested) {
       this.#secrets.accepted(id, generation);
     }
   }
 
-  #refresh(id: string, transport: Http, current: SignIn) {
+  #refresh(id: string, current: SignIn) {
     const active = this.#refreshing.get(id);
     if (active) return active.result;
     const controller = new AbortController();
@@ -272,21 +311,23 @@ export class OAuth {
       if (!current.refreshToken) throw failed();
       const tokens = await exchange(
         this.http,
-        controller.signal,
+        controller,
         current,
         { refreshToken: current.refreshToken },
         () => this.#clock.now(),
       );
       controller.signal.throwIfAborted();
-      const latest = this.current(id, transport);
+      const transport = this.#http(id);
+      const latest = this.#secrets.current(id, transport);
       if (latest?.generation !== current.generation || latest.clientSecret !== current.clientSecret)
         throw failed();
       this.#secrets.publish(id, transport, current, tokens, true);
       this.#notify();
     };
     const result = run()
-      .catch(() => {
-        if (!controller.signal.aborted) this.#invalidate(id, transport);
+      .catch((error: unknown) => {
+        if (error instanceof MethodError && error.code === errorCode.limitReached) throw error;
+        if (!controller.signal.aborted) this.#invalidate(id, this.#http(id));
         throw failed();
       })
       .finally(() => {

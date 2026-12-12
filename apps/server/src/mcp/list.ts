@@ -18,7 +18,7 @@ import type { ServerParts } from "../methods.ts";
 import { pruneHourly } from "../stored-files.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { OAuth } from "./oauth.ts";
-import { credentials, oauth, Secrets } from "./secrets.ts";
+import { credentials, oauth, sameClient, Secrets } from "./secrets.ts";
 
 type Stored = McpDefinition & { id: string; createdAt: number; updatedAt: number };
 
@@ -138,6 +138,8 @@ export class McpList {
 
   prune() {
     this.#secrets.prune(this.#servers);
+    for (const { id, transport } of this.#servers.values())
+      if (oauth(transport)) this.oauth.watchExpiry(id, transport);
     this.refresh();
   }
 
@@ -209,8 +211,9 @@ export class McpList {
       .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
       .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
     this.#servers.set(id, server);
-    this.oauth.changed(id);
-    if (params.transport) this.#secrets.pruneServer(id, transport, old.transport);
+    if (sameClient(old.transport, transport)) this.oauth.cancelAttempt(id);
+    else this.oauth.changed(id);
+    if (params.transport) this.#secrets.pruneServer(id, transport, { previous: old.transport });
     this.refresh();
     return this.#listed(server);
   }
@@ -250,7 +253,7 @@ export class McpList {
     if (target.kind !== kind || !target.names.includes(name))
       throw new MethodError(errorCode.invalidParams, "This server has no such secret.");
     this.#secrets.set(id, kind, name, value);
-    this.oauth.changed(id);
+    this.oauth.cancelAttempt(id);
     this.refresh(id);
   }
 

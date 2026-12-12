@@ -420,6 +420,8 @@ test("transport, conflict, row and connection checks precede any request", async
 
 test("state is single use and attempts last ten minutes including discovery", async () => {
   const { state } = await start();
+  expect((await a.call("mcp.signInFinish", { server, code })).error?.code).toBe("invalid_params");
+  expect((await begin()).error?.code).toBe("conflict");
   expect((await finish("x".repeat(43))).error?.code).toBe("authentication_failed");
   expect((await finish(state)).error?.code).toBe("authentication_failed");
   const next = await start();
@@ -475,7 +477,7 @@ test.each(["edit", "remove", "disconnect", "cancel", "stop", "expire", "sign-out
     if (action === "disconnect") a.connection.closed();
     if (action === "cancel") await a.call("mcp.signInCancel");
     if (action === "expire") clock.advance(600000);
-    if (action === "stop") list.oauth.stop();
+    if (action === "stop") for (const stop of stops.splice(0)) await stop();
     if (action === "sign-out") await b.call("mcp.signOut");
     await wait(() => held!.destroyed);
     held!.end(JSON.stringify(fixture.tokens));
@@ -612,10 +614,21 @@ test.each(["old", "new", "client"])(
     const after = randomUUID();
     fixture.tokens.access_token = after;
     clock.advance(60000);
-    await (await send(tools, call(2), link)).text();
+    expect((await (await send(tools, call(2), link)).text()).includes("received")).toBe(true);
+    expect(fixture.docs.received.at(-1)?.headers.authorization === "Bearer " + after).toBe(true);
     const value = kind === "old" ? before : after;
     const data = (text: string) =>
       JSON.stringify({ jsonrpc: "2.0", method: "notifications/info", params: { value: text } });
+    stream!.write("data: " + data("ordinary") + "\n\n");
+    const reader = read.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let output = "";
+    while (!output.includes("\n\n")) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      output += chunk.value;
+    }
+    expect(output.includes("ordinary")).toBe(true);
+
     const escaped = Array.from(
       value.slice(8),
       (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
@@ -627,7 +640,11 @@ test.each(["old", "new", "client"])(
       stream!.write("data: " + data(value.slice(0, 8)) + "\n\n");
       stream!.end("data: " + data("tail").replace("tail", escaped) + "\n\n");
     }
-    const output = await read.text();
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      output += chunk.value;
+    }
     expect(output.includes(escaped) || output.includes(value.slice(8))).toBe(false);
     expect((await send(tools, call(3), link)).status).toBe(404);
   },
@@ -936,10 +953,14 @@ test("outgoing OAuth bodies are bounded before dispatch", async () => {
   const http = list.oauth.http;
   const signal = new AbortController().signal;
   const send = (bytes: number) =>
-    http.fetch(issuer + "/token", signal, {
-      body: "x".repeat(bytes),
-      type: "application/x-www-form-urlencoded",
-    });
+    http.fetch(
+      issuer + "/token",
+      { signal },
+      {
+        body: "x".repeat(bytes),
+        type: "application/x-www-form-urlencoded",
+      },
+    );
   await send(65536);
   await expect(send(65537)).rejects.toThrow();
   expect(fixture.seen.map((req) => req.body.length)).toEqual([65536]);
@@ -986,5 +1007,257 @@ test("a dynamic public client can register without a secret, and an elapsed look
   };
   expect((await begin()).error?.code).toBe("timed_out");
   expect(fixture.calls.length).toBe(count);
+  expect(row().status).toBe("ok");
+});
+
+test("renaming while the issuer rotates a token keeps both grants on the same refresh", async () => {
+  await signIn();
+  const one = grant("one"),
+    two = grant("two");
+  const first = await open(one);
+  const before = fixture.tokens.refresh_token;
+  const after = randomUUID();
+  fixture.tokens.refresh_token = after;
+  fixture.tokens.access_token = randomUUID();
+  clock.advance(60000);
+  const handle = fixture.handle;
+  let held: ServerResponse | undefined;
+  fixture.handle = (_, res) => {
+    if (held) res.writeHead(400).end();
+    else held = res;
+  };
+  const request = send(one, call(2), first);
+  await wait(() => !!held);
+  expect((await a.call("mcp.update", { id: server, name: "new-name" })).error).toBeUndefined();
+  const joined = vi.spyOn(list.oauth, "before");
+  const other = send(two);
+  await wait(() => joined.mock.calls.length === 1);
+  handle("/team/token", held!);
+  const [left, right] = await Promise.all([request, other]);
+  const results = await Promise.all([left.text(), right.text()]);
+  expect(tokens().length).toBe(2);
+  expect(tokens()[1]?.get("refresh_token") === before).toBe(true);
+  expect(results[0]!.includes("received") && !!right.headers.get("mcp-session-id")).toBe(true);
+  expect(list.oauth.current(server, transport)?.refreshToken === after).toBe(true);
+  expect(row().status).toBe("ok");
+});
+
+test.each([119999, 120000, 121992])(
+  "registration checks the start deadline after lookup at %i ms",
+  async (elapsed) => {
+    const handle = fixture.handle;
+    fixture.handle = (path, res) => {
+      if (path.startsWith("/.well-known/")) {
+        res.writeHead(404).end();
+        return;
+      }
+      if (path === "/team/.well-known/openid-configuration")
+        return handle("/.well-known/oauth-authorization-server/team", res);
+      handle(path, res);
+    };
+    const started = clock.now();
+    let lookups = 0;
+    resolve = async () => {
+      lookups++;
+      clock.jump(lookups === 9 ? elapsed - 8 * 14999 : 14999);
+      return [publicAddress];
+    };
+    const reply = await begin();
+    expect(clock.now() - started).toBe(elapsed);
+    expect(reply.error?.code).toBe(elapsed < 120000 ? undefined : "timed_out");
+    expect(fixture.seen.filter((r) => r.path === "/team/register").length).toBe(
+      elapsed < 120000 ? 1 : 0,
+    );
+  },
+);
+
+test("a lookup crossing the ten-minute deadline cannot send the code", async () => {
+  const { state } = await start();
+  clock.advance(599999);
+  resolve = async () => {
+    clock.jump(1);
+    return [publicAddress];
+  };
+  expect((await finish(state)).error?.code).toBe("timed_out");
+  expect(tokens().length).toBe(0);
+  expect(row().status).toBe("needs-sign-in");
+});
+
+test("an idle non-refreshable sign-in retires exactly once at the skew cutoff", async () => {
+  delete fixture.tokens.refresh_token;
+  await signIn();
+  const tools = grant("one");
+  const link = await open(tools);
+  const events = () =>
+    b.sent.filter((m) => m.type === "event" && m.name === "directory.changed").length;
+  const before = events();
+  clock.advance(59999);
+  expect(row().status).toBe("ok");
+  clock.advance(1);
+  expect(row().status).toBe("needs-sign-in");
+  expect(events()).toBe(before + 1);
+  expect(readdirSync(folder)).toEqual([]);
+  expect((await send(tools, call(2), link)).status).toBe(404);
+  clock.advance(3600000);
+  expect(events()).toBe(before + 1);
+});
+
+test("startup and hourly pruning retire a non-refreshable token after a clock jump", async () => {
+  delete fixture.tokens.refresh_token;
+  await signIn();
+  clock.jump(120001);
+  list.prune();
+  expect(row().status).toBe("needs-sign-in");
+  expect(readdirSync(folder)).toEqual([]);
+  await signIn();
+  list.oauth.stop();
+  clock.jump(120001);
+  const restarted = new McpList({ db, directory: new Directory(), dataDir, uid }, clock);
+  const stop = restarted.startPruning(clock, (error) => {
+    throw error;
+  });
+  expect(readdirSync(folder)).toEqual([]);
+  stop();
+  restarted.oauth.stop();
+});
+
+test("a successful replacement retires only old links and cancels their expiry", async () => {
+  delete fixture.tokens.refresh_token;
+  await signIn();
+  const one = grant("one");
+  const old = await open(one);
+  clock.advance(30000);
+  fixture.tokens.token_type = "bEaReR";
+  fixture.tokens.access_token = randomUUID();
+  await signIn();
+  expect((await send(one, call(2), old)).status).toBe(404);
+  const next = await open(one);
+  clock.advance(30000);
+  expect(row().status).toBe("ok");
+  expect((await (await send(one, call(2), next)).text()).includes("received")).toBe(true);
+  clock.advance(30000);
+  expect(row().status).toBe("needs-sign-in");
+});
+
+test.each(["before dispatch", "on 401"])(
+  "a full outgoing budget %s keeps both grants and the current generation",
+  async (when) => {
+    await signIn();
+    const one = grant("one"),
+      two = grant("two");
+    const left = await open(one),
+      right = await open(two);
+    const before = readdirSync(folder);
+    if (when === "before dispatch") clock.advance(60000);
+    else
+      fixture.docs.handle = (_, res) => {
+        res.writeHead(401).end();
+      };
+    const releases = Array.from({ length: 255 }, () => list.oauth.http.slots.reserve()!);
+    const output = await (await send(one, call(2), left)).text();
+    for (const release of releases) release();
+    expect(tokens().length).toBe(1);
+    expect(row().status).toBe("ok");
+    expect(readdirSync(folder)).toEqual(before);
+    expect(output.includes("Too many outgoing MCP requests")).toBe(true);
+    fixture.docs.handle = serveDocs;
+    if (when === "on 401") clock.advance(60000);
+    for (const [tools, link] of [
+      [one, left],
+      [two, right],
+    ] as const)
+      expect((await (await send(tools, call(3), link)).text()).includes("received")).toBe(true);
+    expect(tokens().length).toBe(2);
+  },
+);
+
+test("expiry history is scoped to the saved OAuth client and the initiating peer", async () => {
+  const first = await start();
+  clock.advance(600000);
+  expect((await finish(first.state, b)).error?.code).toBe("authentication_failed");
+  expect((await finish(first.state)).error?.code).toBe("timed_out");
+  const second = await start();
+  clock.advance(600000);
+  await edit({ clientId: "new-client" });
+  expect((await finish(second.state)).error?.code).toBe("authentication_failed");
+});
+
+test("a full budget refuses an event stream without ending its link", async () => {
+  await signIn();
+  const tools = grant("one");
+  const link = await open(tools);
+  clock.advance(60000);
+  const releases = Array.from({ length: 255 }, () => list.oauth.http.slots.reserve()!);
+  const stream = await send(tools, null, link, "GET");
+  for (const release of releases) release();
+  expect(stream.status).toBe(503);
+  expect(tokens().length).toBe(1);
+  expect((await (await send(tools, call(2), link)).text()).includes("received")).toBe(true);
+  expect(tokens().length).toBe(2);
+});
+
+test("expired operations do not start a lookup or compete for outgoing slots", async () => {
+  const lookup = vi.fn(async () => [publicAddress]);
+  resolve = lookup;
+  const operation = { signal: new AbortController().signal, deadline: clock.now() };
+  await expect(list.oauth.http.validate(issuer, operation)).rejects.toMatchObject({
+    code: "timed_out",
+  });
+  expect(lookup).not.toHaveBeenCalled();
+  const releases = Array.from({ length: 256 }, () => list.oauth.http.slots.reserve()!);
+  await expect(list.oauth.http.fetch(issuer, operation)).rejects.toMatchObject({
+    code: "timed_out",
+  });
+  for (const release of releases) release();
+});
+
+test("long-lived tokens without refresh rearm at the Node timer limit", async () => {
+  delete fixture.tokens.refresh_token;
+  fixture.tokens.expires_in = 2147544;
+  await signIn();
+  list.oauth.stop();
+  const restartedClock = new TestClock();
+  const timer = vi.spyOn(restartedClock, "setTimeout");
+  const restarted = new McpList({ db, directory: new Directory(), dataDir, uid }, restartedClock);
+  restarted.prune();
+  expect(timer.mock.calls.at(-1)?.[1]).toBe(2_147_483_647);
+  restartedClock.advance(2_147_483_999);
+  expect(!!restarted.oauth.available(server, transport)).toBe(true);
+  restartedClock.advance(1);
+  expect(!!restarted.oauth.current(server, transport)).toBe(false);
+  restarted.oauth.stop();
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a rotating refresh uses the current header definition when it publishes", async () => {
+  await signIn();
+  const one = grant("one");
+  const link = await open(one);
+  const next = randomUUID();
+  fixture.tokens.refresh_token = next;
+  const handle = fixture.handle;
+  let held: ServerResponse | undefined;
+  fixture.handle = (_, res) => {
+    if (!held) held = res;
+    else res.writeHead(400).end();
+  };
+  clock.advance(60000);
+  const pending = send(one, call(2), link);
+  await wait(() => !!held);
+  expect((await edit({ secretHeaders: ["X-Key"] })).error).toBeUndefined();
+  const value = randomUUID();
+  const updated = await b.call("mcp.setSecret", {
+    id: server,
+    kind: "header",
+    name: "X-Key",
+    value,
+  });
+  expect(updated.error).toBeUndefined();
+  await (await pending).text();
+  handle("/team/token", held!);
+  await open(grant("two"));
+  expect(tokens().length).toBe(2);
+  expect(list.oauth.current(server, transport)?.refreshToken === next).toBe(true);
+  expect(fixture.docs.received.at(-1)?.headers["x-key"] === value).toBe(true);
   expect(row().status).toBe("ok");
 });

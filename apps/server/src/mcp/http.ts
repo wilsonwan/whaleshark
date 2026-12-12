@@ -191,6 +191,11 @@ export function timeout() {
   return new MethodError(errorCode.timedOut, "MCP sign-in timed out. Start sign-in again.");
 }
 
+export interface OAuthOperation {
+  signal: AbortSignal;
+  deadline?: number;
+}
+
 export class OAuthHttp {
   readonly slots = new HttpSlots();
   resolve?: Resolve;
@@ -202,10 +207,12 @@ export class OAuthHttp {
 
   async #checked<T>(
     address: string,
-    parent: AbortSignal,
+    { signal: parent, deadline = Infinity }: OAuthOperation,
     run: (url: URL, options: RequestOptions, signal: AbortSignal) => Promise<T>,
   ) {
     parent.throwIfAborted();
+    const now = this.#clock.now();
+    if (now >= deadline) throw timeout();
     const url = new URL(mcpEndpointSchema.parse(address));
     const release = this.slots.reserve();
     if (!release)
@@ -213,10 +220,10 @@ export class OAuthHttp {
         errorCode.limitReached,
         "Too many outgoing MCP requests. Try again shortly.",
       );
-    const expires = this.#clock.now() + 15000;
+    const expires = Math.min(deadline, now + 15000);
     const timer = new AbortController();
     const signal = AbortSignal.any([parent, timer.signal]);
-    const handle = this.#clock.setTimeout(() => timer.abort(timeout()), 15000);
+    const handle = this.#clock.setTimeout(() => timer.abort(timeout()), expires - now);
     let abort!: () => void;
     const promise = new Promise<never>((_, reject) => {
       abort = () => reject(signal.reason);
@@ -236,12 +243,12 @@ export class OAuthHttp {
     }
   }
 
-  validate(address: string, signal: AbortSignal) {
-    return this.#checked(address, signal, async () => {});
+  validate(address: string, operation: OAuthOperation) {
+    return this.#checked(address, operation, async () => {});
   }
 
-  fetch(address: string, parent: AbortSignal, send?: Send | "probe") {
-    return this.#checked(address, parent, async (url, options, signal) => {
+  fetch(address: string, operation: OAuthOperation, send?: Send | "probe") {
+    return this.#checked(address, operation, async (url, options, signal) => {
       const headers: Record<string, string> = {
         Host: url.host,
         Accept: "application/json",
