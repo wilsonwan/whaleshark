@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** The server holds at most 1 machine, 1 settings, 1,000 projects and 2,000 sessions. */
@@ -14,6 +15,21 @@ const val MAX_HELD_EVENTS = 10_000
 
 /** [cursor] is null until a reply was applied. [entities] is read-only. */
 data class DirectorySnapshot(val cursor: Cursor?, val entities: Map<EntityKey, Entity>)
+
+/** [revision] changes even when a busy or unknown interval ends before the next collection. */
+data class DirectoryActivity(
+    val current: Boolean,
+    val busy: Boolean,
+    val revision: Long,
+    val subscription: Long,
+    val pending: Boolean,
+)
+
+private fun Entity.busy() =
+    when ((data as? EntityData.Session)?.state) {
+        SessionState.WORKING, SessionState.NEEDS_YOU -> true
+        else -> false
+    }
 
 /**
  * A copy of the server's directory, kept up to date from `directory.changed` events by their
@@ -32,6 +48,22 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private var applied = 0L
     private val held = ArrayList<DirectoryChange>()
     private var heldOverflowed = false
+
+    private var busy = false
+    private var current = false
+    private var revision = 0L
+    private var missing: Cursor? = null
+    private val mutableActivity = MutableStateFlow(DirectoryActivity(false, false, 0, 0, false))
+    val activity = mutableActivity.asStateFlow()
+
+    private fun invalidate() {
+        current = false
+        revision++
+    }
+
+    private fun publish() {
+        mutableActivity.value = DirectoryActivity(current, busy, revision, issued, inFlight > 0)
+    }
 
     val snapshot: StateFlow<DirectorySnapshot> = mutableSnapshot.asStateFlow()
 
@@ -57,6 +89,9 @@ class DirectoryStore(private val scope: CoroutineScope) {
             inFlight = 0
             held.clear()
             heldOverflowed = false
+            missing = null
+            invalidate()
+            publish()
         }
         connection.addEventListener { event ->
             if (event is KnownEvent.DirectoryChanged) receive(connection, event.change)
@@ -72,28 +107,70 @@ class DirectoryStore(private val scope: CoroutineScope) {
         run(started, cursor)
     }
 
+    /**
+     * Waits for pending subscriptions, then subscribes without a cursor on the same connection.
+     * A non-null result identifies the full reply while [DirectoryActivity.subscription] matches.
+     */
+    suspend fun refresh(): Long? {
+        val source = synchronized(lock) { connection } ?: return null
+        while (true) {
+            activity.first { !it.pending }
+            val started = synchronized(lock) {
+                if (connection !== source) return null
+                if (inFlight == 0) start() else null
+            } ?: continue
+            val reset = run(started, null)
+            val reading = activity.value
+            return started.generation.takeIf {
+                reset && reading.current && !reading.pending && it == reading.subscription
+            }
+        }
+    }
+
     private fun start(): Started {
         val connection = checkNotNull(connection) { "No connection is followed" }
         inFlight++
-        return Started(++issued, connection)
+        return Started(++issued, connection).also { publish() }
     }
 
-    private suspend fun run(started: Started, cursor: Cursor?) {
+    private suspend fun run(started: Started, cursor: Cursor?): Boolean {
         var result: DirectorySubscribeResult? = null
         try {
             result = started.connection.subscribeDirectory(cursor)
         } finally {
-            synchronized(lock) { complete(started.generation, result) }?.invoke()
+            synchronized(lock) {
+                complete(started.generation, result, cursor).also { publish() }
+            }?.invoke()
         }
+        return result.reset
     }
 
-    private fun complete(generation: Long, result: DirectorySubscribeResult?): OutsideLock? {
+    private fun complete(
+        generation: Long,
+        result: DirectorySubscribeResult?,
+        requested: Cursor?,
+    ): OutsideLock? {
         if (generation <= staleUpTo) return null
         inFlight--
-        if (result != null && generation > applied) {
-            applied = generation
-            apply(Cursor(result.epoch, result.seq), result.entities, result.reset)?.let {
-                return it
+        val before = cursor
+        val next = result?.let { Cursor(it.epoch, it.seq) }
+        val gap = missing
+        when {
+            generation < applied -> revision++
+            result == null || next == null -> invalidate()
+            !result.reset && (requested == null || requested.epoch != next.epoch) -> invalidate()
+            before != null && before.epoch == next.epoch && next.seq < before.seq -> invalidate()
+            !heldOverflowed && gap != null && gap.epoch == next.epoch && next.seq < gap.seq ->
+                invalidate()
+            gap != null && before?.epoch == next.epoch && gap.epoch != next.epoch ->
+                invalidate()
+            else -> {
+                applied = generation
+                if (before != next && held.none { it.epoch == next.epoch && it.seq == next.seq })
+                    revision++
+                if (!heldOverflowed) missing = null
+                current = true
+                apply(next, result.entities, result.reset)?.let { return it }
             }
         }
         return if (inFlight == 0) judgeHeld() else null
@@ -109,18 +186,23 @@ class DirectoryStore(private val scope: CoroutineScope) {
                         null
                     }
                     else -> judge(change)
-                }
+                }.also { publish() }
             }
         effect?.invoke()
     }
 
     private fun hold(change: DirectoryChange) {
+        val previous = held.lastOrNull()?.let { Cursor(it.epoch, it.seq) } ?: cursor
+        if (change.entities.any { it.busy() } || previous != Cursor(change.epoch, change.previous)) {
+            invalidate()
+        }
         when {
-            heldOverflowed -> {}
+            heldOverflowed -> missing = Cursor(change.epoch, change.seq)
             held.size < MAX_HELD_EVENTS -> held.add(change)
             else -> {
                 held.clear()
                 heldOverflowed = true
+                missing = Cursor(change.epoch, change.seq)
             }
         }
     }
@@ -133,6 +215,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
             return resubscribe(cursor)
         }
         for (change in events) judge(change)?.let {
+            if (missing != null) {
+                val last = events.last()
+                missing = Cursor(last.epoch, last.seq)
+            }
             return it
         }
         return null
@@ -141,15 +227,18 @@ class DirectoryStore(private val scope: CoroutineScope) {
     private fun judge(change: DirectoryChange): OutsideLock? {
         val cursor = cursor ?: return null
         return when {
-            change.epoch != cursor.epoch -> resubscribe(cursor)
-            change.seq <= cursor.seq -> null
-            change.previous == cursor.seq ->
+            change.epoch == cursor.epoch && change.seq <= cursor.seq -> null
+            change.epoch == cursor.epoch && change.previous == cursor.seq ->
                 apply(Cursor(cursor.epoch, change.seq), change.entities, reset = false)
-            else -> resubscribe(cursor)
+            else -> {
+                missing = Cursor(change.epoch, change.seq)
+                resubscribe(cursor)
+            }
         }
     }
 
     private fun resubscribe(cursor: Cursor?): OutsideLock {
+        invalidate()
         val started = start()
         return {
             scope.launch {
@@ -162,13 +251,33 @@ class DirectoryStore(private val scope: CoroutineScope) {
 
     private fun apply(cursor: Cursor, entities: List<Entity>, reset: Boolean): OutsideLock? {
         val next = if (reset) HashMap() else HashMap(snapshot.value.entities)
-        for (entity in entities) next[entity.key] = entity
-        if (next.size > MAX_ENTITIES) {
-            val owner = checkNotNull(connection)
-            return {
-                owner.protocolError("the directory holds more than $MAX_ENTITIES entities")
+        for (entity in entities) {
+            if (next.size == MAX_ENTITIES && entity.key !in next) {
+                invalidate()
+                val owner = checkNotNull(connection)
+                return {
+                    owner.protocolError("the directory holds more than $MAX_ENTITIES entities")
+                }
             }
+            if (entity.busy()) revision++
+            next[entity.key] = entity
         }
+        val old = snapshot.value
+        fun lostWork(entity: Entity): Boolean {
+            if (!entity.busy()) return false
+            val replacement = next[entity.key] ?: return true
+            return !replacement.busy() && replacement.seq <= entity.seq
+        }
+        if (
+            (old.cursor?.epoch == cursor.epoch && old.entities.values.any(::lostWork)) ||
+                held.any {
+                    it.epoch == cursor.epoch && it.seq <= cursor.seq && it.entities.any(::lostWork)
+                }
+        ) {
+            invalidate()
+            return null
+        }
+        busy = next.values.any { it.busy() }
         mutableSnapshot.value = DirectorySnapshot(cursor, Collections.unmodifiableMap(next))
         return null
     }
