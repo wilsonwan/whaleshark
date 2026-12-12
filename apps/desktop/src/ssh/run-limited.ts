@@ -1,5 +1,7 @@
+import type { Platform } from "../platform";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 
+export const linuxChild = { detached: true } as const;
 export type Spawn = typeof nodeSpawn;
 
 export type LimitedRun =
@@ -13,9 +15,11 @@ export interface LimitedRunOptions {
   maxBytes: number;
   env: NodeJS.ProcessEnv;
   spawn?: Spawn;
+  platform?: Platform;
   signal?: AbortSignal;
   /** Ignore stderr. On overflow, require the whole output or keep only complete lines. */
   stdout?: "complete" | "lines";
+  requireCompleteOutput?: boolean;
 }
 
 export function runLimited(
@@ -28,7 +32,7 @@ export function runLimited(
     let child: ChildProcess;
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
-        detached: true,
+        ...(options.platform?.child ?? linuxChild),
         stdio: ["ignore", "pipe", options.stdout ? "ignore" : "pipe"],
         env: options.env,
       });
@@ -49,14 +53,14 @@ export function runLimited(
     const stop = () => {
       child.stdout?.destroy();
       child.stderr?.destroy();
-      child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     };
     const take = (chunk: Buffer) => {
       if (settled) return;
       const room = options.maxBytes - bytes;
       if (room > 0) chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
       bytes += chunk.length;
-      if (options.stdout === "complete") {
+      if (options.requireCompleteOutput || options.stdout === "complete") {
         if (bytes > options.maxBytes) abort();
       } else if (bytes >= options.maxBytes) {
         const text = Buffer.concat(chunks).toString("utf8");
@@ -75,7 +79,9 @@ export function runLimited(
     child.stdout?.on("data", take);
     if (!options.stdout) child.stderr?.on("data", take);
     child.once("error", (error: NodeJS.ErrnoException) => {
+      if (settled) return;
       finish(error.code === "ENOENT" ? { kind: "missing" } : { kind: "failed" });
+      if (options.platform?.sshMultiplexing === false) stop();
     });
     child.once("close", (exitCode) => {
       finish({ kind: "done", output: Buffer.concat(chunks).toString("utf8"), exitCode });

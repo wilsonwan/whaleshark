@@ -1,0 +1,152 @@
+import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
+import { maxOpenItems } from "./codex-mapping.ts";
+import { isFields } from "./codex-rpc.ts";
+import { GivenSecrets, secretMark } from "./given-secrets.ts";
+
+type Item = Extract<AdapterEvent, { type: "item-added" | "item-changed" }>;
+type Send = AdapterOpenOptions["report"];
+
+interface Tail {
+  prefix: string;
+  escape: string;
+  inherited?: number;
+}
+
+function decode(text: string) {
+  return text.replace(/\\{1,2}u00([0-9a-f]{2})/giu, (raw: string, hex: string) => {
+    const character = String.fromCharCode(parseInt(hex, 16));
+    return /[A-Za-z0-9_-]/u.test(character) ? character : raw;
+  });
+}
+
+function withText(event: Item, text: string): Item {
+  const { content } = event;
+  return {
+    ...event,
+    content: isFields(content.tool)
+      ? { ...content, tool: { ...content.tool, output: text } }
+      : { ...content, text },
+  };
+}
+
+export class CodexOutput {
+  #secret = new GivenSecrets();
+  #tails = new Map<string, Tail>();
+  #stderr?: Tail;
+  #boundary?: Tail;
+  #waiting: { event: Item; safe: string }[] = [];
+
+  constructor(token: string) {
+    this.#secret.add(0, token);
+  }
+
+  scrub(line: string) {
+    const safe = this.#secret.scrub(line);
+    if (!safe.includes("\\u")) return safe;
+    const decoded = decode(safe);
+    return decoded === this.#secret.scrub(decoded) ? safe : secretMark;
+  }
+
+  #split(piece: string, previous?: Tail) {
+    const raw = (previous?.escape ?? "") + piece;
+    const escape = structuredClone(/\\{1,2}(?:u(?:0(?:0[0-9a-f]?)?)?)?$/iu.exec(raw)?.[0] ?? "");
+    const body = raw.slice(0, raw.length - escape.length);
+    const decoded = body.includes("\\u") ? decode(body) : body;
+    const prefix = previous?.prefix ?? "";
+    const combined = prefix + decoded;
+    const safe = this.#secret.scrub(combined);
+    const held = this.#secret.heldTail(safe);
+    const tail =
+      held || escape
+        ? { prefix: held ? structuredClone(safe.slice(-held)) : "", escape }
+        : undefined;
+    const text = held ? safe.slice(0, -held) : safe === combined ? prefix + body : safe;
+    return { text, tail, matched: safe !== combined };
+  }
+
+  stderr(line: string, write: AdapterOpenOptions["rawLog"]) {
+    const { text, tail } = this.#split(
+      line.slice("stderr: ".length).replace(/\r$/u, ""),
+      this.#stderr,
+    );
+    this.#stderr = tail;
+    if (text) write("stderr: " + text);
+  }
+
+  #flush(send: Send, redact = false) {
+    for (const { event, safe } of this.#waiting)
+      send(redact ? withText(event, safe + secretMark) : event);
+    this.#waiting = [];
+    this.#boundary = undefined;
+  }
+
+  #complete(event: Item, value: string, send: Send) {
+    const previous = this.#boundary;
+    const { text, tail, matched } = this.#split(value, previous);
+    if (
+      previous &&
+      !text &&
+      tail &&
+      (tail.prefix.length > previous.prefix.length || tail.escape.length > previous.escape.length)
+    ) {
+      this.#waiting.push({ event, safe: "" });
+      this.#boundary = tail;
+      return;
+    }
+    const crossed =
+      !!previous && matched && (!text.startsWith(previous.prefix) || !!previous.escape);
+    this.#flush(send, crossed);
+    const visible = crossed ? text : text.slice(previous?.prefix.length ?? 0);
+    const final = matched
+      ? withText(event, visible + (tail?.prefix ?? "") + (tail?.escape ?? ""))
+      : event;
+    if (!tail) return send(final);
+    this.#boundary = tail;
+    this.#waiting.push({ event: final, safe: visible });
+  }
+
+  report(event: AdapterEvent, send: Send) {
+    if (event.type === "text-appended") {
+      const previous = this.#tails.get(event.key);
+      const boundary = previous ? undefined : this.#boundary;
+      const inherited = previous?.inherited ?? boundary?.prefix.length ?? 0;
+      const { text, tail, matched } = this.#split(event.text, previous ?? boundary);
+      this.#tails.delete(event.key);
+      if (tail && this.#tails.size < maxOpenItems)
+        this.#tails.set(event.key, { ...tail, inherited: text ? 0 : inherited });
+      const visible = matched && text.startsWith(secretMark) ? text : text.slice(inherited);
+      if (visible) send({ ...event, text: visible });
+      return;
+    }
+    if (event.type === "item-changed" || event.type === "item-added") {
+      const held = this.#tails.get(event.key);
+      this.#tails.delete(event.key);
+      if (held && event.type === "item-changed" && event.keepOutput)
+        send({
+          type: "text-appended",
+          key: event.key,
+          text: held.prefix.slice(held.inherited) + held.escape,
+        });
+      const { content } = event;
+      const value = isFields(content.tool) ? content.tool.output : content.text;
+      if (typeof value === "string" && value && !content.streaming && content.status !== "running")
+        return this.#complete(event, value, send);
+    }
+    if (event.type === "turn-ended" || event.type === "exited") {
+      this.#flush(send);
+      for (const [key, tail] of this.#tails)
+        send({ type: "text-appended", key, text: tail.prefix.slice(tail.inherited) + tail.escape });
+      this.#tails.clear();
+    }
+    send(event);
+  }
+
+  end(write: AdapterOpenOptions["rawLog"]) {
+    if (this.#stderr) write("stderr: " + this.#stderr.prefix + this.#stderr.escape);
+    this.#stderr = undefined;
+    this.#tails.clear();
+    this.#waiting = [];
+    this.#boundary = undefined;
+    this.#secret.forget(0);
+  }
+}

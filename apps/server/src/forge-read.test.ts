@@ -37,7 +37,22 @@ function fixture() {
       unreadable: 0,
     };
   });
+  const run = methods["forge.run"].result.parse(methodExamples["forge.run"].result[0]).run;
+  const listRuns = vi.fn<Forge["listRuns"]>(async (_repo, filter, cursor, limit, request) => {
+    expect(request.folders).toContain(folder);
+    const start = Number(cursor);
+    const total = filter.branch === "topic" ? 1000 : 1001;
+    return {
+      items: Array.from({ length: limit - 1 }, (_, i) => ({ ...run, number: start + i + 1 })),
+      next: start + limit < total ? String(start + limit) : null,
+      total,
+      unreadable: 1,
+    };
+  });
   const forge: Forge = {
+    runBranch: async () => "topic",
+    listRuns,
+    readRun: async (_repo, id) => ({ ...run, id }),
     id: "github",
     cache,
     repositoryOf: (name) => ({ host: "test", owner: "bay", name }),
@@ -74,7 +89,7 @@ function fixture() {
     runGit: gitRunner({ clock, environment: async () => env }),
     targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
   });
-  return { db, forges, env, cache, read: forgeReads(forges, db), listIssues };
+  return { db, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
 }
 
 test("callers sharing an invalidated page get the same fresh read", async () => {
@@ -173,6 +188,100 @@ test("only the same list, repository, filter, page size and server accept the cu
     });
     expect(listIssues).toHaveBeenCalledTimes(2);
   } finally {
+    db.close();
+  }
+});
+
+test("run reads use the forge and count unreadable rows towards the cap", async () => {
+  const { db, read, listRuns, forges, env } = fixture();
+  try {
+    const { run } = await read["forge.run"]({ target, run: "1001" });
+    expect(run.jobs[0]!.steps[0]!.name).toBe("Compile");
+    const list = read["forge.runs"];
+    const first = await list({ target });
+    expect(listRuns.mock.calls[0]!.slice(1, 4)).toEqual([{}, null, 30]);
+    const cursor = first.next!;
+    for (const call of [
+      () => list({ target, cursor, limit: 31 }),
+      () => list({ target, cursor, filter: { event: "push" } }),
+      () => list({ target, cursor: cursor + "x" }),
+      () => read["forge.issues"]({ target, cursor }),
+      () => forgeReads(forges, db)["forge.runs"]({ target, cursor }),
+    ])
+      await expect(call()).rejects.toMatchObject({
+        code: "invalid_params",
+        message: "This list changed. Load it again from the start.",
+      });
+    for (const capped of [true, false]) {
+      let next: string | undefined;
+      for (let i = 0; i < 20; i++) {
+        const page = await list({
+          target,
+          limit: 50,
+          cursor: next,
+          filter: capped ? {} : { pullRequest: 42 },
+        });
+        expect(page.items[0]!.number).toBe(i * 50 + 1);
+        expect(page.unreadable).toBe(1);
+        expect(page.total).toBe(capped ? 1001 : 1000);
+        expect(page.capped).toBe(capped && i === 19);
+        expect(page.next === null).toBe(i === 19);
+        next = page.next ?? undefined;
+      }
+    }
+    git(env, folder, "remote", "set-url", "origin", "different");
+    await expect(list({ target, cursor })).rejects.toMatchObject({ code: "invalid_params" });
+  } finally {
+    db.close();
+  }
+});
+
+test("a run cursor names the method and the pull request even on the same branch", async () => {
+  const { db, read, listRuns } = fixture();
+  const issued = vi.spyOn(ForgeCursors.prototype, "issue");
+  try {
+    const list = read["forge.runs"];
+    const filter = { pullRequest: 42 };
+    const cursor = (await list({ target, filter })).next!;
+    const binding = JSON.parse(issued.mock.calls[0]![0]);
+    expect(binding).toContain("forge.runs");
+    expect((await list({ target, filter, cursor })).items[0]!.number).toBe(31);
+    for (const changed of [{ pullRequest: 43 }, { branch: "topic" }])
+      await expect(list({ target, filter: changed, cursor })).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+    expect(listRuns).toHaveBeenCalledTimes(2);
+  } finally {
+    issued.mockRestore();
+    db.close();
+  }
+});
+
+test("run caches distinguish ids and effective filters and refresh both the list and head", async () => {
+  const { db, forges, read, listRuns } = fixture();
+  const branch = vi.spyOn(forges.provider("github"), "runBranch");
+  try {
+    for (const run of ["11", "12", "11"])
+      expect((await read["forge.run"]({ target, run })).run.id).toBe(run);
+    const list = read["forge.runs"];
+    const params = { target, filter: { pullRequest: 42 } };
+    await list(params);
+    await list(params);
+    expect(listRuns).toHaveBeenCalledTimes(1);
+    expect(branch).toHaveBeenCalledTimes(1);
+    const fresh = await list({ ...params, refresh: true });
+    expect(listRuns).toHaveBeenCalledTimes(2);
+    expect(branch).toHaveBeenCalledTimes(2);
+    await list({ target, filter: { pullRequest: 42, event: "push" } });
+    expect(listRuns).toHaveBeenCalledTimes(3);
+    branch.mockResolvedValue("moved");
+    await expect(list({ ...params, cursor: fresh.next! })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+    expect((await list(params)).total).toBe(1001);
+    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
+  } finally {
+    branch.mockRestore();
     db.close();
   }
 });

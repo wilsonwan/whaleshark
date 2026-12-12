@@ -258,6 +258,8 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "forge.startText": noProjects,
     "forge.comments": noProjects,
     "forge.comment": noProjects,
+    "forge.runs": noProjects,
+    "forge.run": noProjects,
     "forge.choices": noProjects,
     "files.list": noProjects,
     "files.read": noProjects,

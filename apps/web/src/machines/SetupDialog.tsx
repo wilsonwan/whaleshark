@@ -9,6 +9,7 @@ interface Props {
   action: Change;
   name: string;
   local: boolean;
+  sshMultiplexing?: boolean;
   info: SetupReport;
   exception: boolean;
   hold?: string;
@@ -30,6 +31,7 @@ export function SetupDialog({
   action,
   name,
   local,
+  sshMultiplexing,
   info,
   exception,
   hold,
@@ -93,6 +95,11 @@ export function SetupDialog({
       }
     >
       <div className="flex flex-col gap-2 text-small [overflow-wrap:anywhere]">
+        {!local && sshMultiplexing === false ? (
+          <p>
+            Windows opens a new SSH connection for each step. {name} may ask you to sign in again.
+          </p>
+        ) : null}
         {warning ? (
           <p>
             The server on {name} is too old for this app to see whether a session is working there.

@@ -3162,6 +3162,30 @@ const forgePage = {
 };
 const forgeProject = { project: apiId };
 const forgeSession = { session: sessionId };
+const runSummary = {
+  ...forgeTimes,
+  id: "1001",
+  number: 56,
+  attempt: 2,
+  title: linkedPull.title,
+  workflow: "Build",
+  event: "pull_request",
+  branch: linkedPull.head,
+  headCommit: linkedPull.headCommit,
+  status: "running",
+  result: null,
+  actor: forgePerson,
+  pullRequests: [42],
+  pullRequestsMore: false,
+  startedAt: forgeTimes.createdAt,
+  url: null,
+};
+const running = {
+  status: "running",
+  result: null,
+  startedAt: forgeTimes.createdAt,
+  completedAt: null,
+};
 const forgeExamples = {
   "forge.issues": {
     params: [
@@ -3220,7 +3244,10 @@ const forgeExamples = {
         repository: pullReading.repository,
         pullRequest: {
           ...pullSummary,
-          checks: linkedPull.checks,
+          checks: {
+            ...linkedPull.checks,
+            items: [{ ...linkedPull.checks.items[0], run: "1001", job: "2001" }],
+          },
           body: "Keep the cookie.",
           cut: false,
           commits: [
@@ -3342,6 +3369,44 @@ const forgeExamples = {
         labels: { items: [forgeLabel], more: false },
         milestones: { items: [forgeMilestone], more: false },
         assignable: { items: [forgePerson], more: false },
+      },
+    ],
+  },
+  "forge.runs": {
+    params: [
+      { target: forgeProject },
+      {
+        target: forgeSession,
+        filter: { branch: "topic", status: "running", actor: "river", event: "pull_request" },
+        cursor: "next-runs",
+        limit: 10,
+        refresh: true,
+      },
+      { target: forgeProject, filter: { pullRequest: 42 } },
+    ],
+    result: [{ ...forgePage, items: [runSummary] }],
+  },
+  "forge.run": {
+    params: [{ target: forgeSession, run: "1001", refresh: true }],
+    result: [
+      {
+        repository: pullReading.repository,
+        run: {
+          ...runSummary,
+          canRerun: false,
+          canCancel: true,
+          jobsMore: 0,
+          jobs: [
+            {
+              ...running,
+              id: "2001",
+              name: "build",
+              url: null,
+              steps: [{ ...running, number: 1, name: "Compile" }],
+              stepsMore: 0,
+            },
+          ],
+        },
       },
     ],
   },

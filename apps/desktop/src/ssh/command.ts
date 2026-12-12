@@ -1,11 +1,15 @@
+import { linux, type Platform } from "../platform";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import { checkEntry, sshHost, type MachineEntry } from "./entry";
 import { runLimited, type Spawn } from "./run-limited";
 
 export const remoteCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; fi'`;
 
-export function forcedOptions(controlPath: string, person = false, client = false): string[] {
+export function forcedOptions(
+  controlPath: string | undefined,
+  person = false,
+  client = false,
+): string[] {
   const option = (setting: string) => ["-o", setting];
   return [
     ...option(person ? "BatchMode=no" : "BatchMode=yes"),
@@ -21,11 +25,11 @@ export function forcedOptions(controlPath: string, person = false, client = fals
     ...option("ForwardX11=no"),
     ...option("ClearAllForwardings=yes"),
     ...option("PermitLocalCommand=no"),
-    ...option(client ? "ControlMaster=no" : "ControlMaster=yes"),
+    ...option(client || !controlPath ? "ControlMaster=no" : "ControlMaster=yes"),
     // OpenSSH otherwise falls back to a fresh connection when the master disappears.
     ...(client ? option("ProxyCommand=false") : []),
-    ...option("ControlPersist=no"),
-    ...option(`ControlPath=${controlPath.replace(/%/g, "%%")}`),
+    ...(controlPath ? option("ControlPersist=no") : []),
+    ...option(`ControlPath=${controlPath?.replace(/%/g, "%%") ?? "none"}`),
     ...option("LogLevel=INFO"),
   ];
 }
@@ -34,15 +38,17 @@ export type CommandResult = { ok: true; args: string[] } | { ok: false; message:
 
 export function sshArguments(
   entry: MachineEntry,
-  controlPath: string,
+  controlPath: string | undefined,
   options: {
     setup?: "direct" | "client";
+    platform?: Platform;
     person?: boolean;
     home?: string;
     extraArgs?: readonly string[];
   } = {},
 ): CommandResult {
-  const checked = checkEntry(entry, []);
+  const platform = options.platform ?? linux;
+  const checked = checkEntry(entry, [], undefined, platform);
   if (!checked.ok) {
     return { ok: false, message: `The saved connection is not valid: ${checked.message}` };
   }
@@ -53,15 +59,20 @@ export function sshArguments(
     args: [
       ...(options.extraArgs ?? []),
       ...forcedOptions(
-        controlPath,
+        platform.sshMultiplexing ? controlPath : undefined,
         options.setup !== "client" && options.person,
-        options.setup === "client",
+        platform.sshMultiplexing && options.setup === "client",
       ),
       ...(port === undefined ? [] : ["-p", String(port)]),
       ...(user === undefined ? [] : ["-l", user]),
       ...(identityFile === undefined
         ? []
-        : ["-i", identityFile.startsWith("~/") ? join(home, identityFile.slice(2)) : identityFile]),
+        : [
+            "-i",
+            identityFile.startsWith("~")
+              ? platform.paths.join(home, identityFile.slice(2))
+              : identityFile,
+          ]),
       "--",
       sshHost(host),
       options.setup ? "sh -s" : remoteCommand,
@@ -75,13 +86,27 @@ export interface Askpass {
   token: string;
 }
 
-export function sshEnvironment(env: NodeJS.ProcessEnv, askpass?: Askpass): NodeJS.ProcessEnv {
+export function sshEnvironment(
+  env: NodeJS.ProcessEnv,
+  askpass?: Askpass,
+  platform: Platform = linux,
+): NodeJS.ProcessEnv {
   const clean = { ...env };
-  delete clean.SSH_ASKPASS;
-  delete clean.DISPLAY;
-  delete clean.SSH_ASKPASS_PROMPT;
-  delete clean.WHALESHARK_ASKPASS_SOCKET;
-  delete clean.WHALESHARK_ASKPASS_TOKEN;
+  for (const key of Object.keys(clean)) {
+    const name = platform.sshMultiplexing ? key : key.toUpperCase();
+    if (
+      [
+        "SSH_ASKPASS",
+        "SSH_ASKPASS_REQUIRE",
+        "DISPLAY",
+        "SSH_ASKPASS_PROMPT",
+        "WHALESHARK_ASKPASS_SOCKET",
+        "WHALESHARK_ASKPASS_TOKEN",
+      ].includes(name) ||
+      (name === "WAYLAND_DISPLAY" && (!platform.sshMultiplexing || !askpass))
+    )
+      delete clean[key];
+  }
   if (askpass) {
     clean.SSH_ASKPASS = askpass.program;
     clean.SSH_ASKPASS_REQUIRE = "force";
@@ -89,17 +114,19 @@ export function sshEnvironment(env: NodeJS.ProcessEnv, askpass?: Askpass): NodeJ
     clean.WHALESHARK_ASKPASS_TOKEN = askpass.token;
   } else {
     clean.SSH_ASKPASS_REQUIRE = "never";
-    delete clean.WAYLAND_DISPLAY;
   }
   return clean;
 }
 
-export function sshSpawnOptions(env: NodeJS.ProcessEnv, askpass?: Askpass) {
+export function sshSpawnOptions(
+  env: NodeJS.ProcessEnv,
+  askpass?: Askpass,
+  platform: Platform = linux,
+) {
   return {
-    // A new session has no terminal, so `ssh` cannot ask on the one the app was started from.
-    detached: true,
+    ...platform.child,
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
-    env: sshEnvironment(env, askpass),
+    env: sshEnvironment(env, askpass, platform),
   };
 }
 

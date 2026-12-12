@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { platformFor, type Platform } from "../platform";
 import { FakeSocket } from "../fake-socket";
 import {
   ServerConnection,
@@ -46,6 +47,7 @@ class FailingStore extends MachineStore {
 }
 
 interface Options {
+  platform?: Platform;
   entries?: MachineEntry[];
   chosen?: string;
   raw?: string;
@@ -56,7 +58,7 @@ function setup(options: Options = {}) {
   else if (options.entries) {
     new MachineStore(folder).write({ machines: options.entries, chosen: options.chosen });
   }
-  const store = new FailingStore(folder);
+  const store = new FailingStore(folder, Date.now, options.platform);
   const attempts: string[] = [];
   const sockets = new Map<string, FakeSocket[]>();
   const nextConnection = connectionNumbers();
@@ -296,6 +298,19 @@ describe("the chosen machine", () => {
 
 describe("saving", () => {
   const input = { name: "Build box", host: "build.example.test", connectAtStart: true };
+
+  test("a Windows identity must be valid on both creation and edit", () => {
+    const t = setup({ platform: platformFor("win32") });
+    const invalid = { ...input, identityFile: "/key" };
+    expect(t.machines.save(invalid)).toMatchObject({ field: "identityFile" });
+    const added = t.machines.save({ ...input, identityFile: "C:\\my key" });
+    if (!added.ok) throw new Error(added.message);
+    expect(t.machines.save({ ...invalid, id: added.id })).toMatchObject({ field: "identityFile" });
+    expect(t.store.read().data.machines[0]?.identityFile).toBe("C:\\my key");
+    expect(t.machines.save({ ...input, id: added.id, identityFile: "~\\key" }).ok).toBe(true);
+    expect(t.store.read().data.machines[0]?.identityFile).toBe("~\\key");
+    t.registry.close();
+  });
 
   test("a new entry is checked, saved, connected and chosen", async () => {
     const t = setup();
