@@ -14,6 +14,7 @@ import {
   sampleRowShown,
   sampleRowTitle,
   sendButton,
+  sentAttachments,
   sessionRowCount,
   shellRendered,
   smokeSessionRow,
@@ -605,4 +606,17 @@ test("the smoke check finds a button by its whole text and a field by its label"
   expect(fieldLabelled(form, "Name")?.id).toBe("n");
   expect(fieldLabelled(form, "Host")).toBeNull();
   form.remove();
+});
+
+test("the smoke check needs both chips and both hashes in a later reply", () => {
+  const message =
+    '<article aria-label="You">attachments<span role="group" aria-label="dot.png, ready"></span><span role="group" aria-label="hello.txt, ready"></span></article>';
+  const reply = '<article aria-label="Fake agent"><div data-body>abc def</div></article>';
+  const seen = (body: string) =>
+    sentAttachments(page(`<section aria-label="Conversation">${body}</section>`), ["abc", "def"]);
+  expect(seen(message + reply)).toBe(true);
+  expect(seen(reply + message)).toBe(false);
+  for (const part of ["abc", "def", "dot.png", "hello.txt", "attachments"]) {
+    expect(seen((message + reply).replace(part, ""))).toBe(false);
+  }
 });
