@@ -17,6 +17,12 @@ import type { SessionClock } from "./timeline.ts";
 
 export const maxLineBytes = 16 * 1024 * 1024;
 
+export function promptBytes(id: number, params: unknown) {
+  return (
+    Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params })) + 1
+  );
+}
+
 export const maxOwnRequests = 16;
 
 const updateMethod = "session/update";
@@ -29,6 +35,8 @@ export class RequestTimedOut extends Error {
     this.method = method;
   }
 }
+
+export class PromptTooLarge extends Error {}
 
 export class TooManyRequests extends Error {
   constructor() {
@@ -51,6 +59,8 @@ export interface AcpLinkOptions {
   onUpdate: (params: unknown) => void;
   onPermission: (params: unknown, id: RpcId) => Reply<RequestPermissionResponse>;
   onQuestion?: (params: unknown, id: RpcId) => Reply<CreateElicitationResponse>;
+  /** The SDK treats a missing session on close or delete as a successful response. */
+  onCleanupError?: () => void;
   onWithdraw?: (id: RpcId) => void;
 }
 
@@ -120,6 +130,15 @@ export class AcpLink {
   #received = new Map<RpcId, { params?: unknown; queued?: () => void }>();
   #writing = new Set<RpcId>();
   #queued = 0;
+  #nextId = 0;
+
+  get nextId() {
+    return this.#nextId;
+  }
+
+  get full() {
+    return this.#queued + this.#sent.size >= maxOwnRequests;
+  }
   #replaying = false;
   #replayed = 0;
   #closed = false;
@@ -164,6 +183,20 @@ export class AcpLink {
           this.writeRaw(
             `to the agent: ${JSON.stringify({ id: sent.id, result: { action: "accept" } })}`,
           );
+        } else if (
+          isRecord(sent) &&
+          sent.method === "session/prompt" &&
+          isRecord(sent.params) &&
+          Array.isArray(sent.params.prompt) &&
+          sent.params.prompt.some((block: unknown) => isRecord(block) && block.type !== "text")
+        ) {
+          const params = {
+            sessionId: sent.params.sessionId,
+            prompt: sent.params.prompt.map((block: unknown) =>
+              isRecord(block) ? { type: block.type } : null,
+            ),
+          };
+          this.writeRaw(`to the agent: ${JSON.stringify({ ...sent, params })}`);
         } else this.writeRaw(`to the agent: ${text.trimEnd()}`);
       },
     });
@@ -281,9 +314,13 @@ export class AcpLink {
    * `maxOwnRequests` unanswered requests, and with an `Error` when the connection closes.
    */
   async request(method: string, params: unknown, limitMs?: number): Promise<unknown> {
-    if (this.#queued + this.#sent.size >= maxOwnRequests) {
+    if (this.full) {
       throw new TooManyRequests();
     }
+    // Stable ACP v1 assigns sequential numeric ids from zero, including cancelled requests.
+    if (method === "session/prompt" && promptBytes(this.#nextId, params) > maxLineBytes)
+      throw new PromptTooLarge();
+    this.#nextId++;
     this.#queued++;
     const controller = new AbortController();
     let timer: unknown;
@@ -440,6 +477,11 @@ export class AcpLink {
       // envelope and take the payload synchronously when the handler starts.
       params = parsed.params;
       line = JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: parsed.method, params: {} });
+    }
+    if (message?.kind === "response" && isRecord(parsed) && parsed.error) {
+      const method = this.#sent.get(message.id);
+      if (method === "session/close" || method === "session/delete")
+        this.#options.onCleanupError?.();
     }
     if (message === undefined) {
       this.writeRaw(logged);
