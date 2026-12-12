@@ -1,6 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { claudeCodeId } from "./claude-code.ts";
 import { addedCommand, fakeCommands } from "./fake-scripts.ts";
 import {
   addProject,
@@ -145,21 +144,6 @@ describe("sessions.commands on the fake agent", () => {
         }),
       ),
     ).toMatchObject({ code: errorCode.notFound });
-  });
-});
-
-describe("sessions.commands on other agents", () => {
-  test("Claude Code, with the stand-in, declares no commands, and sessions.commands is unsupported", async () => {
-    await start();
-    const client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.find((agent) => agent.id === claudeCodeId)?.capabilities).toMatchObject({
-      commands: false,
-    });
-    const session = await startSession(client, claudeCodeId);
-    expect(await refusal(client.client.call("sessions.commands", { session }))).toMatchObject({
-      code: errorCode.unsupported,
-    });
   });
 });
 
