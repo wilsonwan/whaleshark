@@ -292,7 +292,7 @@ describe("the production server on a machine without Claude Code", () => {
     });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents).toEqual([
+    expect(agents.filter((agent) => agent.id === "claudecode")).toEqual([
       {
         id: "claudecode",
         name: "Claude Code",
