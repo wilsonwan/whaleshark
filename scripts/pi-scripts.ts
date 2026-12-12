@@ -396,13 +396,24 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
     return;
   }
   let history = 0;
+  let usage = 0;
+  let usageStep: string | undefined;
+  function save() {
+    writeFileSync(file, JSON.stringify({ history, model, thinkingLevel, usage }));
+  }
+  function countUsage() {
+    usage++;
+    save();
+  }
   if (index >= 0) {
     const saved = JSON.parse(readFileSync(file, "utf8")) as {
       history: number;
+      usage: number;
       model: typeof model;
       thinkingLevel: string;
     };
     history = saved.history;
+    usage = saved.usage;
     model = saved.model;
     thinkingLevel = saved.thinkingLevel;
   }
@@ -485,6 +496,13 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         compact("overflow");
         message("retried");
         return void settle();
+      case "usage":
+      case "usage-resume":
+      case "Return":
+        usageStep = String(prompt.message);
+        countUsage();
+        send("turn_end");
+        return;
       case "context":
         stats = 0;
         for (let i = 0; i < 3; i++) send("turn_end");
@@ -630,10 +648,50 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         }
         break;
       case "compact":
+        if (usage) {
+          usageStep = "compact";
+          countUsage();
+        }
         respond(compact("manual"));
         break;
       case "get_session_stats":
-        respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
+        if (!usageStep) {
+          respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
+          break;
+        }
+        respond({
+          tokens: {
+            input: 10 * usage,
+            output: 4 * usage,
+            cacheRead: 2 * usage,
+            cacheWrite: usage,
+            total: 17 * usage,
+          },
+          cost: usageStep === "usage unpriced" ? undefined : (3 * usage) / 1_000_000,
+        });
+        if (usageStep === "usage") {
+          usageStep = "finish";
+          tool("read", { path: "notes.txt" }, "text");
+          countUsage();
+          send("turn_end");
+          break;
+        }
+        if (usageStep === "usage hold") message("waiting");
+        else if (usageStep === "usage fail") {
+          send("message_end", {
+            message: {
+              role: "assistant",
+              stopReason: "error",
+              content: [],
+              errorMessage: "Quota exceeded. Try again in one hour.",
+            },
+          });
+          settle();
+        } else if (usageStep !== "compact") {
+          message("ok");
+          settle();
+        }
+        usageStep = undefined;
         break;
       case "prompt":
         if (title) {
@@ -668,7 +726,8 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         script = String(record.message).split(/\s/)[0]!;
         if (script === "Show") script = "mcp-message";
         if (script === "Find") script = "mcp-length";
-        writeFileSync(file, JSON.stringify({ history: ++history, model, thinkingLevel }));
+        history++;
+        save();
         if (script === "refused")
           send("response", { id, command: type, success: false, error: "Prompt refused" });
         else if (script === "handled" || script === "queued") {
