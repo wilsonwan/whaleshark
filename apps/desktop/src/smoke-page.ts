@@ -425,6 +425,20 @@ export function settingsPageButton(root: ParentNode, title: string): HTMLButtonE
   return [...buttons].find((button) => button.textContent === title) ?? null;
 }
 
+export async function checkNotifications(step: SmokeChannel["step"]) {
+  step("Notifications");
+  settingsPageButton(document, "Notifications")!.click();
+  await until(() => {
+    const page = dialogTitled(document, "Notifications");
+    if (!page) return false;
+    const selects = page.querySelectorAll('[role="combobox"][aria-labelledby]');
+    const names = [...selects].map(
+      (select) => document.getElementById(select.getAttribute("aria-labelledby")!)?.textContent,
+    );
+    return ["Approval", "Question", "Finished", "Failed"].every((name) => names.includes(name));
+  }, "the Notifications page to show a choice for each kind");
+}
+
 export function dictationModels(root: ParentNode): string[] {
   const page = dialogTitled(root, "Dictation");
   if (!page) return [];
@@ -1384,6 +1398,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   if (clientVersion !== undefined) {
     channel.step("Windows connections");
     await checkWindows(clientVersion);
+    await checkNotifications(channel.step);
     return instanceBadge();
   }
   await until(
@@ -1402,6 +1417,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   await checkAddProject(channel);
   channel.step("Dictation");
   await checkDictation();
+  await checkNotifications(channel.step);
   if (!packaged) {
     channel.step("Worktree cleanup");
     await checkCleanup();

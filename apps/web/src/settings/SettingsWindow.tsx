@@ -15,6 +15,7 @@ import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { DictationPage } from "./DictationPage";
 import { GeneralPage } from "./GeneralPage";
+import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 
@@ -36,6 +37,7 @@ export const settingsCategories: readonly Category[] = [
     pages: [
       { id: "general", title: "General", render: () => <GeneralPage /> },
       { id: "shortcuts", title: "Shortcuts", render: () => <ShortcutsPage /> },
+      { id: "notifications", title: "Notifications", render: () => <NotificationsPage /> },
     ],
   },
   {

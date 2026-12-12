@@ -35,7 +35,7 @@ function labelQuery(labels: string[]) {
   }`;
 }
 
-function afterChange(error: unknown, outcome: string): never {
+export function afterChange(error: unknown, outcome: string): never {
   if (error instanceof MethodError)
     throw new MethodError(error.code, outcome + " " + error.message);
   throw error;
@@ -53,7 +53,7 @@ export abstract class GitHubWrites extends GitHubReads {
   abstract readonly cache: Forge["cache"];
   abstract account(...args: Parameters<Forge["account"]>): ReturnType<Forge["account"]>;
 
-  #mutation(
+  protected mutation(
     repo: ForgeRepository,
     request: ForgeWriteRequest,
     method: Mutation["method"],
@@ -124,7 +124,7 @@ export abstract class GitHubWrites extends GitHubReads {
       path + "/issues",
       (json) => checkedItem(json, path),
       fields,
-      this.#mutation(repo, request, "POST", 201),
+      this.mutation(repo, request, "POST", 201),
     );
     const result: Result<"forge.createIssue"> = {
       issue: changedIssue(data, `Created issue #${n}.`),
@@ -161,7 +161,7 @@ export abstract class GitHubWrites extends GitHubReads {
       path + "/issues/" + number(n),
       (json) => checkedItem(json, path, n).data,
       fields,
-      this.#mutation(repo, request, "PATCH", 200),
+      this.mutation(repo, request, "PATCH", 200),
     );
   }
 
@@ -219,7 +219,7 @@ export abstract class GitHubWrites extends GitHubReads {
         return { ...comment(node), ...commentBody(node.body) };
       },
       { query: addComment, variables: { input } },
-      this.#mutation(repo, request, "POST", 200),
+      this.mutation(repo, request, "POST", 200),
     );
   }
 
@@ -269,7 +269,7 @@ export abstract class GitHubWrites extends GitHubReads {
       endpoint,
       (json) => subIssues(checkedItem(json, path, n).data),
       { sub_issue_id: id },
-      this.#mutation(repo, request, remove ? "DELETE" : "POST", 200),
+      this.mutation(repo, request, remove ? "DELETE" : "POST", 200),
     );
   }
 
@@ -309,7 +309,7 @@ export abstract class GitHubWrites extends GitHubReads {
       endpoint + "/" + action,
       () => undefined,
       undefined,
-      this.#mutation(repo, request, "POST", cancel ? 202 : 201, true),
+      this.mutation(repo, request, "POST", cancel ? 202 : 201, true),
     );
     try {
       return await readRunSummary(this.runner, path, id, request);
