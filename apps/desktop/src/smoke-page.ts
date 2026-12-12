@@ -161,7 +161,7 @@ export function panelTitle(root: ParentNode): string | null {
 /** The button of the approvals panel with exactly this text, once its request is loaded. */
 export function panelButton(root: ParentNode, text: string): HTMLButtonElement | null {
   const buttons = root.querySelectorAll<HTMLButtonElement>(
-    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button',
+    'main[aria-label="Main"] [data-view="session"] section[aria-labelledby] button:enabled:not([aria-disabled="true"])',
   );
   return [...buttons].find((button) => button.textContent === text) ?? null;
 }
@@ -843,10 +843,6 @@ async function checkAgentTools() {
   const value = crypto.randomUUID();
   const hash = await sha256(new Blob([value]));
   typeInto(field()!, value);
-  await until(
-    () => panelButton(document, "Provide")?.getAttribute("aria-disabled") === null,
-    "Provide to be enabled",
-  );
   await answerInPanel("Secret requested", "Provide");
   await until(
     () => smokeSessionState(document) === "Done" && secretProvided(document, hash),

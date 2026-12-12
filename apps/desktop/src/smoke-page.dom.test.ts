@@ -407,6 +407,16 @@ test("the smoke check reads the approvals panel's title and buttons, not the con
     expect(panelButton(root, "Don't trust")?.textContent).toBe("Don't trust");
     expect(panelButton(root, "Allow once")).toBeNull();
   });
+  shown(
+    view(
+      '<section aria-labelledby="p4"><button aria-disabled="true">Decline</button><button aria-disabled="false">Provide</button><button disabled>Trust</button></section>',
+    ),
+    (root) => {
+      expect(panelButton(root, "Provide")).not.toBeNull();
+      expect(panelButton(root, "Decline")).toBeNull();
+      expect(panelButton(root, "Trust")).toBeNull();
+    },
+  );
   shown(view(talk), (root) => {
     expect(panelTitle(root)).toBeNull();
     expect(panelButton(root, "Trust")).toBeNull();
