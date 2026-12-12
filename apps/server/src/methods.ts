@@ -22,6 +22,7 @@ import type { Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
+import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
@@ -151,6 +152,7 @@ export function createProjectHandlers(
   },
 ): {
   projects: Projects;
+  folders: Folders;
   handlers: Pick<Handlers, "folders.list" | "projects.add" | "projects.rename">;
 } {
   const projects = new Projects({
@@ -170,6 +172,7 @@ export function createProjectHandlers(
   });
   return {
     projects,
+    folders,
     handlers: {
       "folders.list": (params) => folders.list(params),
       "projects.add": async (params) => {
@@ -205,7 +208,7 @@ function serverHandlers(
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
-  const { projects, handlers } = createProjectHandlers(parts, {
+  const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
     worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
@@ -300,6 +303,16 @@ function serverHandlers(
     }),
   });
   const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const clones = new Clones({
+    projects,
+    folders,
+    runGit,
+    clock: sessionClock,
+    processes: parts.processes,
+    dataDir: parts.dataDir,
+    log: parts.log,
+  });
+  parts.onStop(() => clones.stop());
   const gitTargets = new GitTargets({
     db: parts.db,
     projects,
@@ -426,6 +439,15 @@ function serverHandlers(
     ...directoryHandlers(parts.directory),
     ...notifications,
     ...handlers,
+    "projects.clone": (params) => clones.start(params),
+    "clones.subscribe": (_params, call) => {
+      call.subscribe(
+        "clones",
+        clones.subscribe((list) => call.sendEvent("clones.changed", { clones: list })),
+      );
+      return { clones: clones.list() };
+    },
+    "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),

@@ -1,0 +1,285 @@
+import type { Failure, Outcome } from "../sessions/project-actions";
+import { OpenFile, lineHeight } from "./document";
+import {
+  validQuery,
+  type FilesSource,
+  type FilesListResult,
+  type FilesSearchResult,
+  type SearchLine,
+  type SearchOptions,
+} from "./source";
+
+interface Folder {
+  listing?: FilesListResult;
+  loading: boolean;
+  failure?: Failure;
+}
+
+class Transfer {
+  #busy = false;
+  #waiting?: { start: () => Promise<void>; skip: () => void };
+
+  run(work: () => Promise<void>) {
+    return new Promise<void>((resolve, reject) => {
+      this.#waiting?.skip();
+      this.#waiting = {
+        start: () => work().then(resolve, reject),
+        skip: resolve,
+      };
+      if (!this.#busy) {
+        this.#busy = true;
+        void Promise.resolve().then(async () => {
+          while (this.#waiting) {
+            const next = this.#waiting;
+            this.#waiting = undefined;
+            await next.start();
+          }
+          this.#busy = false;
+        });
+      }
+    });
+  }
+}
+
+export class Transfers {
+  readonly listings = new Transfer();
+  readonly reads = new Transfer();
+}
+
+export class FilesStore {
+  readonly source: FilesSource;
+  readonly session: string;
+  readonly #transfers: Transfers;
+  readonly folders = new Map<string, Folder>();
+  readonly expanded = new Set<string>();
+  active = "";
+  treeScroll = 0;
+  file?: OpenFile;
+  query = "";
+  options: SearchOptions = { caseSensitive: false, regex: false };
+  results?: Outcome<FilesSearchResult>;
+  #searchId = 0;
+  #searchAt = 0;
+  #delay?: ReturnType<typeof setTimeout>;
+  #attached = false;
+  #epoch = 0;
+  #refreshing = false;
+  #foldersToList = new Set<string>();
+  #listing?: Promise<void>;
+  #again = false;
+  #revision = 0;
+  #listeners = new Set<() => void>();
+
+  constructor(source: FilesSource, session: string, transfers: Transfers) {
+    this.source = source;
+    this.session = session;
+    this.#transfers = transfers;
+  }
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  };
+  snapshot = () => this.#revision;
+  #publish() {
+    this.#revision++;
+    for (const listener of this.#listeners) listener();
+  }
+  attach() {
+    this.#attached = true;
+    this.refresh();
+    if (!this.results) this.#scheduleSearch();
+    window.addEventListener("focus", this.refresh);
+    return () => {
+      window.removeEventListener("focus", this.refresh);
+      this.#attached = false;
+      this.#epoch++;
+      this.#foldersToList.clear();
+      this.#listing = undefined;
+      this.#again = this.#refreshing = false;
+      this.#searchId++;
+      clearTimeout(this.#delay);
+      if (this.file) this.file.pending = 0;
+      for (const folder of this.folders.values()) folder.loading = false;
+    };
+  }
+  refresh = () => {
+    if (!this.#attached) return;
+    if (this.#refreshing) {
+      this.#again = true;
+      return;
+    }
+    this.#refreshing = true;
+    const epoch = this.#epoch;
+    for (const path of this.folders.keys())
+      if (path && !this.expanded.has(path)) this.folders.delete(path);
+    this.#foldersToList.clear();
+    const listings = this.#queueListings(["", ...this.expanded]);
+    const check = this.file ? this.#read(this.file, true) : undefined;
+    void Promise.all([listings, check]).then(() => {
+      if (epoch !== this.#epoch) return;
+      this.#refreshing = false;
+      if (this.#again) {
+        this.#again = false;
+        this.refresh();
+      }
+    });
+  };
+  list(path: string) {
+    if (this.#attached) return this.#queueListings([path]);
+  }
+  #queueListings(paths: string[]) {
+    for (const path of paths) {
+      this.folders.set(path, { listing: this.folders.get(path)?.listing, loading: true });
+      this.#foldersToList.add(path);
+    }
+    this.#publish();
+    const epoch = this.#epoch;
+    this.#listing ??= this.#transfers.listings.run(() => this.#listFolders(epoch));
+    return this.#listing;
+  }
+  async #listFolders(epoch: number) {
+    if (epoch !== this.#epoch) return;
+    for (const path of this.#foldersToList) {
+      this.#foldersToList.delete(path);
+      const folder = this.folders.get(path)!;
+      const result = await this.source.list(this.session, path);
+      if (epoch !== this.#epoch) return;
+      if (this.folders.get(path) !== folder) continue;
+      folder.loading = false;
+      if (result.ok) {
+        folder.listing = result.value;
+        if (!result.value.truncated) this.#prune(path, result.value);
+      } else folder.failure = result.failure;
+      this.#publish();
+    }
+    this.#listing = undefined;
+  }
+  #prune(path: string, listing: FilesListResult) {
+    const prefix = path ? path + "/" : "";
+    const names = new Set(listing.entries.filter((e) => e.kind === "folder").map((e) => e.name));
+    for (const child of this.expanded) {
+      if (child.startsWith(prefix) && !names.has(child.slice(prefix.length).split("/")[0])) {
+        this.expanded.delete(child);
+        this.folders.delete(child);
+        this.#foldersToList.delete(child);
+      }
+    }
+  }
+  toggle(path: string) {
+    if (this.expanded.has(path)) {
+      for (const child of this.expanded)
+        if (child === path || child.startsWith(path + "/")) {
+          this.expanded.delete(child);
+          this.#foldersToList.delete(child);
+          const folder = this.folders.get(child);
+          if (folder?.loading) {
+            if (folder.listing)
+              this.folders.set(child, { listing: folder.listing, loading: false });
+            else this.folders.delete(child);
+          }
+        }
+    } else {
+      this.expanded.add(path);
+      if (!this.folders.has(path)) void this.list(path);
+    }
+    this.#publish();
+  }
+  reveal(path: string, folder = false) {
+    const parts = path.split("/");
+    if (!folder) parts.pop();
+    let parent = "";
+    for (const part of parts) {
+      if (!part) break;
+      parent = parent ? parent + "/" + part : part;
+      if (!this.expanded.has(parent)) this.toggle(parent);
+    }
+    this.active = path;
+    this.#publish();
+  }
+  open(path: string, hit?: SearchLine) {
+    if (this.file?.path === path) {
+      if (!hit) return;
+      this.file.navigate(hit);
+    } else this.file = new OpenFile(path, hit);
+    this.#publish();
+    this.more();
+  }
+  reload() {
+    if (!this.file) return;
+    this.file = new OpenFile(
+      this.file.path,
+      undefined,
+      Math.floor(this.file.scroll / lineHeight) + 1,
+    );
+    this.#publish();
+    this.more();
+  }
+  more() {
+    const file = this.file;
+    if (
+      !this.#attached ||
+      !file ||
+      file.loading ||
+      file.changed ||
+      file.failure ||
+      file.next === null
+    )
+      return;
+    void this.#read(file, false);
+  }
+  retry() {
+    const file = this.file;
+    if (!file || !this.#attached) return;
+    file.failure = undefined;
+    void this.#read(file, file.next === null || file.changed);
+  }
+  async #read(file: OpenFile, check: boolean) {
+    const epoch = this.#epoch;
+    const current = () => epoch === this.#epoch && this.file === file;
+    file.pending++;
+    this.#publish();
+    await this.#transfers.reads.run(async () => {
+      if (!current()) return;
+      const known = check ? file.version : undefined;
+      const offset = check ? 0 : file.next;
+      if (offset !== null && (check || !file.changed)) {
+        const outcome = await this.source.read(this.session, file.path, offset, known);
+        if (!current()) return;
+        if (outcome.ok) file.append(outcome.value);
+        else file.failure = outcome.failure;
+      }
+    });
+    if (!current()) return;
+    file.pending--;
+    this.#publish();
+    if (file.destination !== undefined) this.more();
+  }
+  edit(query: string, options = this.options) {
+    clearTimeout(this.#delay);
+    this.#searchId++;
+    this.query = query;
+    this.options = options;
+    this.results = undefined;
+    this.#publish();
+    this.#searchAt = Date.now() + 300;
+    this.#scheduleSearch();
+  }
+  #scheduleSearch() {
+    if (this.#attached && validQuery(this.query))
+      this.#delay = setTimeout(this.search, Math.max(0, this.#searchAt - Date.now()));
+  }
+  search = () => {
+    clearTimeout(this.#delay);
+    if (!this.#attached || !validQuery(this.query)) return;
+    const id = ++this.#searchId;
+    this.results = undefined;
+    this.#publish();
+    void this.source.search(this.session, this.query, this.options).then((result) => {
+      if (this.#searchId !== id) return;
+      this.results = result;
+      this.#publish();
+    });
+  };
+}

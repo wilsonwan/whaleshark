@@ -5,6 +5,8 @@ import { dropMissingDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection/ServerSetup";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
+import { FilesProvider } from "./files/context";
+import type { FilesSource } from "./files/source";
 import { GitProvider, type GitSource } from "./git/source";
 import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
@@ -56,10 +58,12 @@ export function App({
   desktop = startupDesktop,
   source,
   git,
+  files,
 }: {
   desktop?: Desktop;
   source: SessionSource;
   git: GitSource;
+  files?: FilesSource;
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
@@ -86,7 +90,9 @@ export function App({
           <GitProvider source={git}>
             <TooltipProvider>
               <SetupProvider desktop={desktop}>
-                <Shell desktopWindow={desktop.window} pages={desktop.pages} />
+                <FilesProvider source={files}>
+                  <Shell desktopWindow={desktop.window} pages={desktop.pages} />
+                </FilesProvider>
                 <CommandPalette />
                 <SettingsWindow />
               </SetupProvider>

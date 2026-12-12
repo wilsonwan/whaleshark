@@ -21,7 +21,7 @@ import {
   addedContent,
   addedPath,
   approvalCommand,
-  approvalRefusedPrefix,
+  approvalAllowedText,
   authError,
   closingText,
   commandPieces,
@@ -363,9 +363,18 @@ describe("a turn", () => {
     ]);
     expect(requests[0]?.params).toEqual({
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: expect.any(String) },
-      capabilities: { experimentalApi: true, requestAttestation: false },
+      capabilities: {
+        experimentalApi: true,
+        requestAttestation: false,
+        requiredHumanApproval: true,
+      },
     });
-    expect(requests[4]?.params).toEqual({ approvalPolicy: "never", sandbox: "danger-full-access" });
+    expect(requests[4]?.params).toEqual({
+      approvalPolicy: "never",
+      approvalsReviewer: "user",
+      config: { "features.default_mode_request_user_input": true },
+      sandbox: "danger-full-access",
+    });
     expect(requests[6]?.params).toMatchObject({
       input: [{ type: "text", text: "default", text_elements: [] }],
     });
@@ -595,27 +604,6 @@ describe("a turn", () => {
     expect(new Set(agentPids(server, session)).size).toBe(1);
   });
 
-  test("approval: a request from Codex is refused with an error, reports nothing, and is logged once", async () => {
-    const server = await start("codex");
-    const client = await connect();
-    const session = await codex(client);
-    expect(await turn(client, session, "approval")).toBe("done");
-    const items = known(await timeline(client, session));
-    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
-    expect(commandOf(items[1])).toMatchObject({
-      status: "declined",
-      tool: { command: approvalCommand },
-    });
-    expect(items[2]).toMatchObject({ text: `${approvalRefusedPrefix}-32601` });
-    const answers = sentRequests(session).filter((message) => message.id === "ask-1");
-    expect(answers).toEqual([
-      { id: "ask-1", error: { code: -32601, message: expect.stringContaining("does not handle") } },
-    ]);
-    expect(
-      server.stderr().match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm")),
-    ).toEqual([`Dropped an event of session ${session}: a request from Codex, which was refused`]);
-  });
-
   test("startup: the turn fails with Codex's text, nothing else is added, and the next send starts a new process", async () => {
     const server = await start("codex");
     const client = await connect();
@@ -748,7 +736,7 @@ describe("a turn", () => {
     expect(await client.client.call("ping", {})).toEqual({});
   });
 
-  test("env: the session's folder, app-server --listen stdio:// only, full access asked for, and no cwd or config named, on start and on resume", async () => {
+  test("env: the session's folder, app-server --listen stdio:// only, full access asked for, and no cwd named, on start and on resume", async () => {
     const first = await start("codex", { WHALESHARK_CANARY: "canary-value-4711" });
     let client = await connect();
     const session = await codex(client);
@@ -756,9 +744,9 @@ describe("a turn", () => {
     expect(started.get("cwd")).toBe(folder);
     expect(started.get("arguments")).toBe("app-server --listen stdio://");
     expect(started.get("request")).toBe("thread/start");
-    expect(started.get("fields")).toBe("approvalPolicy, sandbox");
+    expect(started.get("fields")).toBe("approvalPolicy, approvalsReviewer, config, sandbox");
     expect(started.get("cwd named")).toBe("false");
-    expect(started.get("config named")).toBe("false");
+    expect(started.get("config named")).toBe("true");
     expect(started.get("approvalPolicy")).toBe("never");
     expect(started.get("sandbox")).toBe("danger-full-access");
     expect(started.get("client")).toBe("whaleshark, Whaleshark");
@@ -774,11 +762,13 @@ describe("a turn", () => {
     client = await connect();
     const again = await environment(client, session);
     expect(again.get("request")).toBe("thread/resume");
-    expect(again.get("fields")).toBe("approvalPolicy, excludeTurns, model, sandbox, threadId");
+    expect(again.get("fields")).toBe(
+      "approvalPolicy, approvalsReviewer, config, excludeTurns, model, sandbox, threadId",
+    );
     expect(again.get("cwd")).toBe(folder);
     expect(again.get("arguments")).toBe("app-server --listen stdio://");
     expect(again.get("cwd named")).toBe("false");
-    expect(again.get("config named")).toBe("false");
+    expect(again.get("config named")).toBe("true");
     expect(again.get("approvalPolicy")).toBe("never");
     expect(again.get("sandbox")).toBe("danger-full-access");
     expect(next.stderr()).not.toContain("canary-value-4711");
@@ -832,6 +822,9 @@ describe("stop", () => {
     const client = await connect();
     const session = await codex(client);
     await slow(client, session);
+    const switchMode = () =>
+      client.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    expect(await refusal(switchMode())).toMatchObject({ code: errorCode.agentUnavailable });
     const from = client.events.length;
     const asked = Date.now();
     expect(await client.client.call("sessions.stop", { session })).toEqual({});
@@ -848,6 +841,8 @@ describe("stop", () => {
     const interrupts = sentRequests(session).filter((each) => each.method === "turn/interrupt");
     expect(interrupts).toHaveLength(1);
     expect(interrupts[0]?.params).toEqual({ threadId: storedReference(session), turnId: "turn-1" });
+    await switchMode();
+    expect((await entityData(client, "session", session)).mode).toBe("accept-edits");
 
     expect(await turn(client, session, "history")).toBe("done");
     expect(new Set(agentPids(server, session)).size).toBe(1);
@@ -1164,9 +1159,20 @@ describe("the mode Codex would run in", () => {
       await waitUntilGone(agentPids(server, session)[0] as number);
 
       const { agents } = await client.client.call("agents.list", {});
-      expect(agents).toMatchObject([{ id: codexId, state: "ready", permissionModes: [] }]);
+      expect(agents).toMatchObject([
+        {
+          id: codexId,
+          state: "ready",
+          permissionModes: ["ask", "accept-edits", "auto"].map((mode) => ({
+            mode,
+            enforcedBy: "agent",
+          })),
+        },
+      ]);
       expect(
-        await refusal(client.client.call("sessions.start", { project, agent: codexId })),
+        await refusal(
+          client.client.call("sessions.start", { project, agent: codexId, mode: "full-access" }),
+        ),
       ).toMatchObject({ code: errorCode.modeUnavailable });
       expect(await turn(client, session, "exit")).toBe("done");
     },
@@ -1179,7 +1185,10 @@ describe("agents.list", () => {
     name: "Codex",
     setup: expect.objectContaining({ install: expect.any(Object) }),
     tools: false,
-    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    permissionModes: ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
+      mode,
+      enforcedBy: "agent",
+    })),
     capabilities: {
       models: true,
       compact: true,
@@ -1491,6 +1500,15 @@ describe("Codex conversations", () => {
     await waitForState(client, session, "done");
     expect(lastAgentText(await timeline(client, session))).toContain("skill example");
     expect(await commands()).toEqual([]);
+    const reference = storedReference(session);
+    expect(await turn(client, session, "mode")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({ error: untrustedText });
+    await client.client.call("projects.setTrust", { project, trust: "trusted" });
+    expect(await turn(client, session, "mode")).toBe("done");
+    expect(sentRequests(session).find((m) => m.method === "thread/resume")?.params).toMatchObject({
+      threadId: reference,
+      excludeTurns: true,
+    });
   });
   test("two identical steers are taken once each at successive tools in the same turn", async () => {
     const { client, session } = await ready();
@@ -1813,5 +1831,402 @@ describe("Codex conversations", () => {
     expect(
       sentRequests(session).find((call) => call.method === "turn/steer")?.params?.input,
     ).toEqual([{ type: "localImage", path: expect.stringContaining(next) }]);
+  });
+});
+describe("Codex requests", () => {
+  async function setup(
+    mode: "ask" | "auto" | "accept-edits" | "full-access" = "ask",
+    startup?: StartMode,
+  ) {
+    const server = await start("codex");
+    const client = await connect();
+    const project = await addProject(client);
+    const session = await startSession(client, codexId, project, mode);
+    if (startup) chooseStart(startup);
+    const send = async (text: string, count = 1) => {
+      await client.client.call("sessions.send", { session, text });
+      return waitForOpenRequests(client, session, count);
+    };
+    const answer = (request: string, choice: string, peer = client) =>
+      peer.client.call("sessions.answer", {
+        session,
+        request,
+        answer: { kind: "approval", choice },
+      });
+    const items = async () => known(await timeline(client, session));
+    const modes = async () =>
+      (await client.client.call("agents.list", {})).agents[0]?.permissionModes?.map((m) => m.mode);
+    return { server, client, session, send, answer, items, modes, project };
+  }
+
+  test("a prompt in full access survives a reconnect and an invalid choice, then commits once", async () => {
+    const { client, session, send, answer } = await setup("full-access");
+    const [prompt] = await send("approval");
+    expect(prompt?.details).toMatchObject({
+      kind: "approval",
+      subject: { kind: "command", command: approvalCommand },
+    });
+    const request = prompt!.request;
+    expect(await refusal(answer(request, "wrong"))).toMatchObject({
+      code: errorCode.invalidParams,
+    });
+    client.close();
+    const first = await connect();
+    const second = await connect();
+    expect((await waitForOpenRequests(first, session))[0]?.request).toBe(request);
+    const results = await Promise.allSettled([
+      answer(request, "deny", first),
+      answer(request, "deny", second),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({
+      reason: { failure: { code: errorCode.requestClosed } },
+    });
+    await waitForState(first, session, "done");
+    const items = known(await timeline(first, session));
+    expect(commandOf(items[1]).status).toBe("declined");
+    expect(lastAgentText(items)).toBe("The command was declined");
+    expect(sentRequests(session).filter((m) => m.id === "ask-1")).toHaveLength(1);
+  });
+
+  test("agent exit cancels the prompt without sending a decision", async () => {
+    const { server, client, session, send, items } = await setup();
+    await send("ask");
+    process.kill(agentPids(server, session)[0]!, "SIGTERM");
+    await waitForState(client, session, "error");
+    expect((await items()).find((i) => i.kind === "request")).toMatchObject({
+      outcome: "cancelled",
+    });
+    expect(sentRequests(session).some((m) => m.id === "ask-1")).toBe(false);
+  });
+  test("switching after a resume keeps the setup and every user's configuration byte", async () => {
+    const { client, session, server } = await setup("ask");
+    const config = join(home, ".codex");
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, "config.toml"), "sentinel");
+    await turn(client, session, "mode");
+    await stop(server);
+    await start("codex");
+    const next = await connect();
+    await turn(next, session, "mode");
+    await next.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    expect(await turn(next, session, "mode")).toBe("done");
+    expect(sentRequests(session).at(-1)?.params).toMatchObject({
+      sandboxPolicy: { type: "workspaceWrite" },
+    });
+    expect(readdirSync(config)).toEqual(["config.toml"]);
+    expect(readFileSync(join(config, "config.toml"), "utf8")).toBe("sentinel");
+  });
+
+  test("a legacy approval receives the unsupported-method error", async () => {
+    const { server, client, session, items } = await setup();
+    expect(await turn(client, session, "unsupported")).toBe("done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject({ code: -32601 });
+    expect(server.stderr()).toContain("a request from Codex, which was refused");
+  });
+
+  test("a live switch leaves the approval open and a later switch preserves the thread and model", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [prompt] = await send("ask");
+    const change = () => client.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    expect(await refusal(change())).toEqual({
+      code: errorCode.agentUnavailable,
+      message: expect.stringContaining("Codex cannot change permissions during a turn."),
+    });
+    await answer(prompt!.request, "allow-once");
+    await waitForState(client, session, "done");
+    expect(commandOf((await items())[1]).status).toBe("done");
+    const reference = storedReference(session);
+    await Promise.all([
+      change(),
+      client.client.call("sessions.setModel", { session, model: "large", thinkingLevel: "high" }),
+    ]);
+    expect(await turn(client, session, "mode")).toBe("done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject({
+      thread: { approvalsReviewer: "user", sandbox: "read-only" },
+      turn: {
+        approvalPolicy: "on-request",
+        model: "large",
+        effort: "high",
+        sandboxPolicy: {
+          type: "workspaceWrite",
+          writableRoots: [],
+          excludeSlashTmp: true,
+          excludeTmpdirEnvVar: true,
+          networkAccess: false,
+        },
+      },
+    });
+    const notification = rawEntries(session).find((line) =>
+      line.includes('"method":"thread/settings/updated"'),
+    );
+    expect(JSON.parse(notification!)).toMatchObject({
+      params: {
+        threadSettings: {
+          collaborationMode: { mode: "default", settings: { model: expect.any(String) } },
+          cwd: folder,
+          model: expect.any(String),
+          modelProvider: "openai",
+        },
+      },
+    });
+    expect(storedReference(session)).toBe(reference);
+    await client.client.call("sessions.setMode", { session, mode: "full-access" });
+    expect(await turn(client, session, "ask")).toBe("done");
+    expect((await items()).filter((i) => i.kind === "request")).toHaveLength(1);
+    expect(lastAgentText(await items())).toBe("accept");
+  });
+
+  test.each(["mode-refused", "mode-fallback"] as const)(
+    "%s narrows ask before input",
+    async (startup) => {
+      const { client, session, modes } = await setup("ask", startup);
+      expect(await turn(client, session, "ask")).toBe("error");
+      expect(sentRequests(session).some((m) => m.method === "turn/start")).toBe(false);
+      expect(await modes()).toEqual(["accept-edits", "auto", "full-access"]);
+      expect(
+        await refusal(client.client.call("sessions.setMode", { session, mode: "ask" })),
+      ).toMatchObject({ code: errorCode.modeUnavailable });
+    },
+  );
+  test.each(["switch-refused", "switch-fallback", "switch-exit"] as const)(
+    "%s leaves the stored choice alone",
+    async (startup) => {
+      const { client, session, modes } = await setup("ask", startup);
+      expect(await turn(client, session, "mode")).toBe("done");
+      expect(
+        await refusal(client.client.call("sessions.setMode", { session, mode: "auto" })),
+      ).toMatchObject({
+        code: startup === "switch-exit" ? errorCode.agentUnavailable : errorCode.modeUnavailable,
+      });
+      expect((await entityData(client, "session", session)).mode).toBe("ask");
+      expect((await modes())?.includes("auto")).toBe(startup === "switch-exit");
+    },
+  );
+  test.each(["accept-edits", "full-access"] as const)(
+    "a sandbox error in %s only narrows a sandboxed mode",
+    async (mode) => {
+      const { client, session, items, modes } = await setup(mode);
+      expect(await turn(client, session, "sandbox-fail")).toBe("error");
+      expect((await items()).at(-1)).toMatchObject({ error: "The sandbox failed" });
+      expect((await modes())?.includes(mode)).toBe(mode === "full-access");
+    },
+  );
+  test("a stop interrupts without a decision, and shutdown cancels a second request before resume", async () => {
+    const { client, session, server, send, items } = await setup();
+    await send("ask");
+    await client.client.call("sessions.stop", { session });
+    await waitForState(client, session, "stopped");
+    expect((await items()).find((i) => i.kind === "request")).toMatchObject({
+      outcome: "cancelled",
+    });
+    expect(sentRequests(session).some((m) => m.method === "turn/interrupt")).toBe(true);
+    await send("ask");
+    const reference = storedReference(session);
+    await stop(server);
+    await start("codex");
+    const next = await connect();
+    expect(
+      known(await timeline(next, session))
+        .filter((i) => i.kind === "request")
+        .map((i) => i.outcome),
+    ).toEqual(["cancelled", "cancelled"]);
+    expect(sentRequests(session).filter((m) => String(m.id).startsWith("ask-"))).toEqual([]);
+    await next.client.call("sessions.setMode", { session, mode: "auto" });
+    expect(await turn(next, session, "reviewed")).toBe("done");
+    const resumed = known(await timeline(next, session));
+    expect(resumed.at(-2)).toMatchObject({ kind: "tool", status: "declined" });
+    expect(lastAgentText(resumed)).toContain("Automatic review");
+    expect(sentRequests(session).find((m) => m.method === "thread/resume")?.params).toMatchObject({
+      threadId: reference,
+      approvalsReviewer: "auto_review",
+      excludeTurns: true,
+    });
+  });
+
+  test.each([
+    ["ask-edit", "allow-session"],
+    ["approval", "allow-once"],
+  ])("the stand-in completes an accepted %s", async (script, choice) => {
+    const { client, session, send, answer, items } = await setup();
+    const [prompt] = await send(script);
+    await answer(prompt!.request, choice);
+    await waitForState(client, session, "done");
+    const timeline = await items();
+    expect(timeline[1]).toMatchObject({ kind: "tool", status: "done" });
+    if (script === "approval") expect(lastAgentText(timeline)).toBe(approvalAllowedText);
+  });
+
+  test("a declined edit shows the file and no command output", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [prompt] = await send("ask-edit");
+    expect(prompt?.details).toMatchObject({
+      title: "Edit files",
+      subject: { kind: "edit", changes: [{ path: "example.txt" }] },
+    });
+    await answer(prompt!.request, "deny");
+    await waitForState(client, session, "done");
+    const tool = (await items())[1];
+    expect(tool).toMatchObject({ status: "declined", tool: { kind: "edit" } });
+    expect(tool).not.toHaveProperty("tool.output");
+  });
+
+  test("two commands can be answered in reverse order", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [one, two] = await send("ask-twice", 2);
+    await answer(two!.request, "allow-once");
+    await vi.waitFor(
+      async () =>
+        expect((await items()).filter((i) => i.kind === "tool").map((i) => i.status)).toEqual([
+          "running",
+          "done",
+        ]),
+      { timeout: 10000 },
+    );
+    await answer(one!.request, "deny");
+    await waitForState(client, session, "done");
+    expect((await items()).filter((i) => i.kind === "tool").map((i) => i.status)).toEqual([
+      "declined",
+      "done",
+    ]);
+  });
+
+  test("early duplicate and same-item requests keep numeric and string ids separate", async () => {
+    const { client, session, send, answer, items } = await setup();
+    const [one, two] = await send("early-ask", 2);
+    await answer(two!.request, "allow-once");
+    await answer(one!.request, "deny");
+    await waitForState(client, session, "done");
+    expect(JSON.parse(lastAgentText(await items()))).toEqual([
+      { result: { decision: "decline" } },
+      { result: { decision: "accept" } },
+    ]);
+    expect((await items()).filter((i) => i.kind === "request")).toHaveLength(2);
+  });
+
+  test("the seventeenth early call ends the process without any grant", async () => {
+    const { client, session, items, server } = await setup();
+    expect(await turn(client, session, "overflow-ask")).toBe("error");
+    expect((await items()).at(-1)).toMatchObject({ error: expect.stringContaining("16") });
+    await waitUntilGone(agentPids(server, session)[0]!);
+  });
+
+  test.each(["ask-session", "ask-permissions"])(
+    "%s grants only the session scope",
+    async (script) => {
+      const { client, session, send, answer, items } = await setup();
+      const [prompt] = await send(script);
+      await answer(prompt!.request, "allow-session");
+      await waitForState(client, session, "done");
+      const text = lastAgentText(await items());
+      if (script === "ask-session") expect(text).toBe("acceptForSession");
+      else
+        expect(JSON.parse(text)).toEqual({
+          permissions: { network: { enabled: true }, fileSystem: { write: [folder] } },
+          scope: "session",
+        });
+    },
+  );
+
+  test("non-blocking questions carry chosen and written answers", async () => {
+    const { client, session, send, items } = await setup();
+    const [prompt] = await send("question");
+    await client.client.call("sessions.answer", {
+      session,
+      request: prompt!.request,
+      answer: {
+        kind: "question",
+        answers: [
+          { chosen: ["Blue"], written: null },
+          { chosen: [], written: "Here" },
+        ],
+      },
+    });
+    await waitForState(client, session, "done");
+    expect(JSON.parse(lastAgentText(await items()))).toEqual({
+      answers: { colour: { answers: ["Blue"] }, note: { answers: ["Here"] } },
+    });
+  });
+  test.each(["withdraw", "question-timeout"])(
+    "%s closes the request without a reply",
+    async (script) => {
+      const { client, session, send, items } = await setup();
+      await send(script);
+      writeFileSync(join(standInFolder(), releaseFileName), "");
+      await waitForState(client, session, "done");
+      expect((await items()).find((i) => i.kind === "request")).toMatchObject({
+        outcome: "cancelled",
+      });
+      expect(sentRequests(session).some((m) => m.id === "withdrawn")).toBe(false);
+    },
+  );
+  test("only an active child asks on its parent", async () => {
+    const { client, session, send, answer, items } = await setup("auto");
+    const [prompt] = await send("subagent-ask");
+    const messages = rawEntries(session)
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line));
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        method: "thread/started",
+        params: expect.objectContaining({
+          thread: expect.objectContaining({
+            id: "child",
+            cliVersion: expect.any(String),
+            createdAt: expect.any(Number),
+            updatedAt: expect.any(Number),
+            modelProvider: "openai",
+            projectId: null,
+            cwd: folder,
+            sessionId: expect.any(String),
+            preview: "",
+            ephemeral: false,
+            source: expect.anything(),
+            status: expect.anything(),
+            turns: [],
+          }),
+        }),
+      }),
+    );
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        method: "turn/started",
+        params: expect.objectContaining({
+          threadId: "child",
+          turn: expect.objectContaining({ items: [] }),
+        }),
+      }),
+    );
+    expect(prompt?.details).toMatchObject({ reason: "From a subagent." });
+    await answer(prompt!.request, "deny");
+    await waitForState(client, session, "done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject([
+      { result: { decision: "decline" } },
+      { error: { code: -32602 } },
+      { error: { code: -32602 } },
+    ]);
+    expect((await items()).filter((i) => i.kind === "request")).toHaveLength(1);
+  });
+  test("elicitation is cancelled, and secret questions are absent from history and logs", async () => {
+    const { server, client, session, items } = await setup();
+    expect(await turn(client, session, "elicit")).toBe("done");
+    expect(JSON.parse(lastAgentText(await items()))).toEqual({
+      action: "cancel",
+      content: null,
+      _meta: null,
+    });
+    expect((await items()).find((i) => i.kind === "notice")).toMatchObject({
+      text: expect.stringContaining("example"),
+    });
+    expect(server.stderr().match(/cannot show an MCP elicitation/gu)).toHaveLength(1);
+    expect(await turn(client, session, "secret-ask")).toBe("done");
+    expect(JSON.parse(lastAgentText(await items()))).toMatchObject({ code: -32602 });
+    expect((await items()).filter((i) => i.kind === "request")).toEqual([]);
+    expect(server.stderr()).not.toContain("private-stand-in-value");
+    for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true }))
+      if (file.isFile())
+        expect(
+          readFileSync(join(file.parentPath, file.name)).includes("private-stand-in-value"),
+        ).toBe(false);
   });
 });

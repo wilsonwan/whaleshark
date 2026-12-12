@@ -165,7 +165,9 @@ if (args[0] === "--version") {
   const thread = env.FAKE_THREAD_ID ?? "thread-1";
   let turns = 0;
   let skillReads = 0;
+  const prompt = (turnId) => ({method:"item/commandExecution/requestApproval",id:"prompt",params:{threadId:thread,turnId,itemId:"cmd",command:"pwd",startedAtMs:1}});
   let lateSwitch;
+  const changePermissions = () => send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{approvalPolicy:"never",approvalsReviewer:"auto_review",sandboxPolicy:{type:"dangerFullAccess"}}}});
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
@@ -197,7 +199,14 @@ if (args[0] === "--version") {
         send({id,result:{data:[{cwd:process.cwd(),skills}]}});
       }
     }
+    else if(method==="thread/settings/update") {
+      if(env.FAKE_STORAGE)return send({id,error:{code:-32603,message:"storage error"}});
+      send({id,result:{}});
+      send({method:"thread/settings/updated",params:{threadId:"different",threadSettings:message.params}});
+    }
     else if (method === "thread/start" || method === "thread/resume") {
+      if(env.FAKE_LOOKUP && message.params.ephemeral)send({method:"thread/settings/updated",params:{threadId:"temporary",threadSettings:{approvalPolicy:"never",approvalsReviewer:"user",sandboxPolicy:{type:"dangerFullAccess"}}}});
+      if(env.FAKE_BEFORE_OPEN) send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{}}});
       if (method === "thread/resume" && env.FAKE_RESUME_ERROR) {
         send({ id, error: { code: -32600, message: env.FAKE_RESUME_ERROR } });
         return;
@@ -207,8 +216,9 @@ if (args[0] === "--version") {
         result: {
           thread: { id: message.params.ephemeral ? "temporary" : thread },
           model: message.params.model ?? env.FAKE_DEFAULT ?? "model-1",
-          approvalPolicy: env.FAKE_POLICY ?? "never",
-          sandbox: { type: env.FAKE_SANDBOX ?? "dangerFullAccess" },
+          approvalsReviewer:env.FAKE_MISSING===method||env.FAKE_MISSING==="ephemeral"&&message.params.ephemeral?undefined:env.FAKE_REVIEWER ?? message.params.approvalsReviewer,
+          approvalPolicy: env.FAKE_POLICY ?? message.params.approvalPolicy,
+          sandbox: message.params.sandbox==="read-only"?{type:"readOnly",networkAccess:false}:{ type: env.FAKE_SANDBOX ?? "dangerFullAccess" },
         },
       });
     } else if (method === "thread/compact/start") {
@@ -221,6 +231,12 @@ if (args[0] === "--version") {
         if(env.FAKE_STALE==="only") return;
       }
       event("turn/started","turn-3","inProgress");
+      if(env.FAKE_WITHDRAW){
+        send(prompt("turn-3"));
+        send({method:"serverRequest/resolved",params:{threadId:thread,requestId:"prompt"}});
+        compact("started","turn-3");
+        return;
+      }
       compact("started","turn-3");
       compact("completed","turn-3");
       event("turn/completed","turn-3","completed");
@@ -237,6 +253,10 @@ if (args[0] === "--version") {
       const answer=env.FAKE_SWITCH==="missing"?{id,error:{code:-32601,message:"no such method"}}:{id,result:{status:"applied"}};
       process.stdout.write([item("started","old"),answer,item("completed","old"),item("started","new"),item("completed","new"),end].map(m=>JSON.stringify(m)+"\\n").join(""));
     } else if (method==="turn/steer"){
+      if (env.FAKE_RUNNING_CHANGE) {
+        changePermissions();
+        return;
+      }
       if (lateSwitch) {
         send({id:lateSwitch,result:{status:"applied"}});
         send({id,error:{code:-32600,message:"too late"}});
@@ -255,7 +275,21 @@ if (args[0] === "--version") {
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
       };
       const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
-      if (env.FAKE_EXIT_COMPACT) {
+      if(env.FAKE_PROMPT){
+        if(env.FAKE_PROMPT==="completed") answer.result.turn.status="completed";
+        send(answer);
+        const request=prompt(turn);
+        if(env.FAKE_PROMPT==="large")request.params.command="x".repeat(16*1024*1024);
+        send(request);
+        if(env.FAKE_PROMPT==="eof")process.stdout.end();
+      } else if(env.FAKE_RUNNING_CHANGE) send(answer);
+      else if(env.FAKE_CHANGED){
+        changePermissions();
+        send(answer);
+        send(end);
+      } else if(env.FAKE_REFUSE_TURN){
+        send({id,error:{code:-32600,message:"sandboxPolicy not allowed"}});
+      } else if (env.FAKE_EXIT_COMPACT) {
         send(answer);
         send({method:"item/started",params:{threadId:thread,turnId:turn,item:{type:"contextCompaction",id:"c"}}});
         process.stdout.end(()=>process.exit(1));
@@ -357,10 +391,12 @@ const wait = { timeout: 20_000 };
 describe("the adapter's description", () => {
   const adapter = codexAdapter({ locate: () => undefined });
 
-  test("is Codex, in full access only, enforced by the agent, with conversation capabilities and no tools", async () => {
+  test("is Codex, with all modes enforced by the agent, with conversation capabilities and no tools", async () => {
     expect(adapter.id).toBe("codex");
     expect(adapter.name).toBe("Codex");
-    expect(adapter.permissionModes).toEqual([{ mode: "full-access", enforcedBy: "agent" }]);
+    expect(adapter.permissionModes).toEqual(
+      ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({ mode, enforcedBy: "agent" })),
+    );
     expect(adapter.capabilities).toEqual({
       models: true,
       compact: true,
@@ -608,7 +644,11 @@ describe("open", () => {
           method: "initialize",
           params: {
             clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-            capabilities: { experimentalApi: true, requestAttestation: false },
+            capabilities: {
+              experimentalApi: true,
+              requestAttestation: false,
+              requiredHumanApproval: true,
+            },
           },
         },
         { method: "initialized" },
@@ -616,7 +656,12 @@ describe("open", () => {
         {
           id: 3,
           method: "thread/start",
-          params: { approvalPolicy: "never", sandbox: "danger-full-access" },
+          params: {
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            config: { "features.default_mode_request_user_input": true },
+            sandbox: "danger-full-access",
+          },
         },
         {
           id: 4,
@@ -628,6 +673,9 @@ describe("open", () => {
           method: "turn/start",
           params: {
             threadId: "thread-1",
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            sandboxPolicy: { type: "dangerFullAccess" },
             model: "model-1",
             effort: "low",
             clientUserMessageId: expect.any(String),
@@ -698,7 +746,13 @@ describe("open", () => {
       expect(h.received()[3]).toEqual({
         id: 3,
         method: "thread/start",
-        params: { approvalPolicy: "never", sandbox: "danger-full-access", ephemeral: true },
+        params: {
+          approvalPolicy: "never",
+          approvalsReviewer: "user",
+          config: { "features.default_mode_request_user_input": true },
+          sandbox: "danger-full-access",
+          ephemeral: true,
+        },
       });
       expect(h.received()[4]).toEqual({
         id: 4,
@@ -713,6 +767,8 @@ describe("open", () => {
           model: "model-1",
           approvalPolicy: "never",
           sandbox: "danger-full-access",
+          approvalsReviewer: "user",
+          config: { "features.default_mode_request_user_input": true },
           excludeTurns: true,
         },
       });
@@ -814,6 +870,175 @@ describe("open", () => {
       );
       expect(events[0]).toEqual({ type: "reference", reference: id });
     });
+  });
+
+  describe("permission changes", () => {
+    test.each(["thread/start", "thread/resume", "ephemeral", "early"] as const)(
+      "missing settings on %s stop even compaction and steers",
+      async (place) => {
+        const h = harness();
+        const { session, events } = await open(
+          h,
+          place === "early" ? { FAKE_BEFORE_OPEN: "yes" } : { FAKE_MISSING: place },
+          {
+            mode: "ask",
+            reference: place === "ephemeral" || place === "thread/resume" ? "thread-1" : undefined,
+          },
+        );
+        if (place === "thread/start") await session.compact();
+        else await session.startTurn("message", []);
+        session.steer("key", "steer", []);
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+        expect(events[0]).toMatchObject({ type: "mode-refused", mode: "ask" });
+        expect(events[1]).toMatchObject({ type: "turn-ended", outcome: "failed" });
+        expect(
+          h
+            .received()
+            .filter((m) =>
+              ["turn/start", "thread/compact/start", "turn/steer"].includes(String(m.method)),
+            ),
+        ).toEqual([]);
+        if (place === "ephemeral")
+          expect(h.received().map((m) => m.method)).not.toContain("thread/resume");
+      },
+    );
+    test("a storage error while switching does not refuse the requested mode", async () => {
+      const { session, events } = await open(harness(), { FAKE_STORAGE: "yes" });
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+      expect(await session.setMode("ask")).toMatchObject({ outcome: "failed" });
+      expect(events.some((e) => e.type === "mode-refused")).toBe(false);
+    });
+    test("a default lookup on a live thread must notice early settings for the temporary thread", async () => {
+      const { session, events } = await open(
+        harness(),
+        { FAKE_LOOKUP: "yes" },
+        { model: "model-2", mode: "ask" },
+      );
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+      expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
+      expect(events.find((e) => e.type === "mode-refused")).toMatchObject({ mode: "ask" });
+    });
+    test("a manual compaction replays withdrawals received before its first item", async () => {
+      const { session, events, raw } = await open(harness(), { FAKE_WITHDRAW: "yes" });
+      await session.compact();
+      await vi.waitFor(() => expect(events.some((e) => e.type === "item-added")).toBe(true), wait);
+      const request = events.find((e) => e.type === "request");
+      expect(request).toBeDefined();
+      session.answer(request!.key, { kind: "approval", choice: "allow-once" });
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      expect(events.find((e) => e.type === "request-withdrawn")).toMatchObject({
+        key: request!.key,
+      });
+    });
+    test.each(["completed", "large", "eof"])(
+      "a %s response stream cannot leave a usable request",
+      async (kind) => {
+        const { session, events, raw } = await open(harness(), { FAKE_PROMPT: kind });
+        await session.startTurn("hi", []);
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), { timeout: 5000 });
+        const request = events.find((e) => e.type === "request");
+        if (kind === "eof") {
+          expect(request).toBeDefined();
+          expect(events.at(-2)).toMatchObject({ type: "request-withdrawn", key: request!.key });
+          session.answer(request!.key, { kind: "approval", choice: "allow-once" });
+        } else expect(request).toBeUndefined();
+        expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      },
+    );
+    test("an open prompt waits for a person and Stop discards the call immediately", async () => {
+      const clock = new TestClock();
+      const { session, events, raw } = await open(harness(), { FAKE_PROMPT: "open" }, {}, clock);
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.some((e) => e.type === "request")).toBe(true), wait);
+      const request = events.find((e) => e.type === "request")!;
+      clock.advance(60000);
+      expect(events.at(-1)).toBe(request);
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+      session.interrupt();
+      session.answer(request.key, { kind: "approval", choice: "allow-once" });
+      expect(raw.some((line) => line.startsWith('sent: {"id":"prompt"'))).toBe(false);
+    });
+    test("a choice before open is verified and applied to the first action", async () => {
+      const h = harness();
+      const { session, events } = await open(h);
+      expect(await session.setMode("ask")).toEqual({ outcome: "switched" });
+      await session.startTurn("hi", []);
+      await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+      expect(h.received().find((m) => m.method === "thread/start")?.params).toMatchObject({
+        sandbox: "read-only",
+      });
+      expect(h.received().find((m) => m.method === "turn/start")?.params).toMatchObject({
+        approvalPolicy: "on-request",
+        approvalsReviewer: "user",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      });
+    });
+    test.each(["timeout", "compact", "input"] as const)(
+      "a bare acknowledgement and a foreign update never confirm a switch (%s)",
+      async (race) => {
+        const h = harness();
+        const clock = new TestClock();
+        const { session, events, raw } = await open(h, {}, {}, clock);
+        await session.startTurn("ok", []);
+        await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), wait);
+        const result = session.setMode("ask");
+        await vi.waitFor(
+          () => expect(raw.some((line) => line.includes("different"))).toBe(true),
+          wait,
+        );
+        if (race === "timeout") clock.advance(30000);
+        if (race === "compact") await session.compact();
+        if (race === "input") {
+          await session.startTurn("queued", []);
+          session.steer("key", "steer", []);
+        }
+        expect(await result).toMatchObject({ outcome: "failed" });
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+        expect(
+          h
+            .received()
+            .filter((m) =>
+              ["turn/start", "thread/compact/start", "turn/steer"].includes(String(m.method)),
+            ),
+        ).toHaveLength(1);
+        expect(events.some((e) => e.type === "mode-refused")).toBe(false);
+      },
+    );
+    test("a settings mismatch on a running turn interrupts it and discards further work", async () => {
+      const h = harness();
+      const { session, events, raw } = await open(h, { FAKE_RUNNING_CHANGE: "1" });
+      await session.startTurn("hi", []);
+      session.steer("first", "trigger the change", []);
+      await vi.waitFor(
+        () => expect(events.some((e) => e.type === "mode-refused")).toBe(true),
+        wait,
+      );
+      session.steer("late", "after the change", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+      expect(
+        raw.filter((line) => line.startsWith("sent: ") && line.includes("turn/interrupt")),
+      ).toHaveLength(1);
+      expect(h.received().filter((m) => m.method === "turn/steer")).toHaveLength(1);
+      expect(events.find((e) => e.type === "turn-ended")).toMatchObject({ outcome: "failed" });
+      expect(events.some((e) => e.type === "message-taken")).toBe(false);
+    });
+    test.each(["FAKE_CHANGED", "FAKE_REFUSE_TURN"])(
+      "a change or later policy rejection fails the turn before accepting a steer (%s)",
+      async (name) => {
+        const h = harness();
+        const { session, events } = await open(h, { [name]: "1" });
+        await session.startTurn("hi", []);
+        session.steer("key", "steer", []);
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+        expect(events.find((e) => e.type === "mode-refused")).toMatchObject({
+          mode: "full-access",
+        });
+        expect(events.find((e) => e.type === "turn-ended")).toMatchObject({ outcome: "failed" });
+        expect(h.received().map((m) => m.method)).not.toContain("turn/steer");
+      },
+    );
   });
 
   describe("full access", () => {
