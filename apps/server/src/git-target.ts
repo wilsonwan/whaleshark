@@ -41,6 +41,10 @@ export class GitTargets {
    * only `worktree_missing` names the folder.
    */
   async folder(target: GitTarget): Promise<string> {
+    return (await this.workingFolder(target)).path;
+  }
+
+  async workingFolder(target: GitTarget) {
     const { db, projects } = this.#options;
     let projectId = target.project;
     let worktree: { state: string; folder: string; session_folder: string } | undefined;
@@ -76,7 +80,7 @@ export class GitTargets {
       }
       throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
     }
-    return path;
+    return { path, worktree: worktree !== undefined };
   }
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */

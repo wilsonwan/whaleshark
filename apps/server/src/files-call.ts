@@ -1,5 +1,6 @@
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
+import { isInside } from "./folders.ts";
 import type { GitOutput, RunGit } from "./git-run.ts";
 import type { FilesSystem } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
@@ -63,6 +64,7 @@ function isGitFolderName(part: Buffer): boolean {
 export class FileCall {
   readonly root: Buffer;
   readonly #prefix: Buffer;
+  readonly #dataPath: string | undefined;
   readonly #system: FilesSystem;
   readonly #runGit: RunGit;
   readonly #startedAt: number;
@@ -70,12 +72,14 @@ export class FileCall {
 
   constructor(options: {
     root: Buffer;
+    dataPath?: string;
     system: FilesSystem;
     runGit: RunGit;
     startedAt: number;
     abandon: { abandoned: boolean };
   }) {
     this.root = options.root;
+    this.#dataPath = options.dataPath;
     this.#prefix =
       options.root.at(-1) === slash
         ? options.root
@@ -117,6 +121,22 @@ export class FileCall {
     });
   }
 
+  isDataPath(path: string): boolean {
+    return this.#dataPath !== undefined && isInside(path, this.#dataPath);
+  }
+
+  excludingData(args: readonly string[], folder = ""): readonly string[] {
+    const prefix = folder === "" ? "" : folder + "/";
+    if (!this.#dataPath?.startsWith(prefix)) return args;
+    return [
+      "--no-literal-pathspecs",
+      ...args,
+      "--",
+      ".",
+      ":(exclude,literal)" + this.#dataPath.slice(prefix.length),
+    ];
+  }
+
   entryPath(folder: Buffer, name: string): Buffer {
     const parts = [folder, Buffer.from(name)];
     if (folder.at(-1) !== slash) parts.splice(1, 0, Buffer.of(slash));
@@ -125,7 +145,7 @@ export class FileCall {
 
   /**
    * A real path relative to the root, as bytes, `""` for the root itself. Undefined when the path
-   * is outside the root or has a part named `.git` in any case below it.
+   * is outside the root, enters the server's data folder or has a part named `.git` in any case.
    */
   relative(real: Buffer): Buffer | undefined {
     if (real.equals(this.root)) return Buffer.alloc(0);
@@ -136,6 +156,7 @@ export class FileCall {
       return undefined;
     }
     const relative = real.subarray(this.#prefix.length);
+    if (this.isDataPath(relative.toString())) return undefined;
     for (let start = 0; start <= relative.length;) {
       let end = relative.indexOf(slash, start);
       if (end === -1) end = relative.length;

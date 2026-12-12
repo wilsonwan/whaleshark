@@ -28,6 +28,7 @@ export interface HarnessOptions {
   wrapGit?: (run: RunGit) => RunGit;
   clock?: SessionClock | "fake";
   project?: string;
+  dataDir?: string;
   folderGate?: Promise<void>;
 }
 
@@ -108,13 +109,14 @@ export function createHarness(options: HarnessOptions = {}): Harness {
   };
   const logs: string[] = [];
   const files = new Files({
+    dataDir: join(root, options.dataDir ?? "data"),
     folder: async (target: GitTarget) => {
       await options.folderGate;
       const found = folders.get(target.project ?? target.session ?? "");
       if (found === undefined) {
         throw new MethodError(errorCode.notFound, "No project has this id.");
       }
-      return found;
+      return { path: found, worktree: false };
     },
     runGit,
     clock,

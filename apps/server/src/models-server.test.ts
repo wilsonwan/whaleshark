@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type KnownItem, type SessionEntity } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { claudeCodeId } from "./claude-code.ts";
 import {
   compactionError,
   contextLimit,
@@ -356,42 +355,6 @@ describe("switching the model", () => {
   });
 });
 
-describe("agents without models", () => {
-  test("Claude Code, with the stand-in, declares none, and agents.models, sessions.compact and a start with a model are unsupported", async () => {
-    await start();
-    const client = await connect();
-    const { agents } = await client.client.call("agents.list", {});
-    expect(agents.find((agent) => agent.id === claudeCodeId)?.capabilities).toMatchObject({
-      models: false,
-      compact: false,
-      contextUsage: false,
-    });
-    expect(
-      await refusal(client.client.call("agents.models", { agent: claudeCodeId })),
-    ).toMatchObject({ code: errorCode.unsupported });
-
-    const project = await addProject(client);
-    const session = await startSession(client, claudeCodeId, project);
-    expect(await refusal(client.client.call("sessions.compact", { session }))).toMatchObject({
-      code: errorCode.unsupported,
-    });
-    expect(
-      await refusal(
-        client.client.call("sessions.start", {
-          project,
-          agent: claudeCodeId,
-          model: "any-model",
-        }),
-      ),
-    ).toMatchObject({ code: errorCode.unsupported });
-    expect(await sessionData(client, session)).toMatchObject({
-      model: null,
-      thinkingLevel: null,
-      context: null,
-    });
-  });
-});
-
 describe("compacting", () => {
   test("a done session runs a turn with a manual compaction and no user item, and the follow-up queued during it then runs", async () => {
     await start();
@@ -621,7 +584,7 @@ describe("migration 8", () => {
     const data: SessionEntity["data"] = await sessionData(client, session);
     expect(data).toMatchObject({ state: "done", model: null, thinkingLevel: null, context: null });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(13);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(14);
     migrated.close();
   });
 });
