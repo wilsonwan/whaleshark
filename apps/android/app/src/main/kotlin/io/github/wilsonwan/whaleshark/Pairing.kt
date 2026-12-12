@@ -1,0 +1,156 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
+import io.github.wilsonwan.whaleshark.connection.MAX_HOST_BYTES
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import java.nio.ByteBuffer
+import java.util.Base64
+
+internal const val MAX_CODE_BYTES = 2048
+internal const val MAX_MACHINES = 32
+internal const val FULL = "You can save up to 32 machines."
+internal const val NOT_PAIRING = "This is not a Whaleshark code."
+private val userPattern = Regex("[a-z_][a-z0-9_.-]{0,31}")
+private val hostPattern = Regex("[A-Za-z0-9._:%-]{1,$MAX_HOST_BYTES}")
+private val keyTypes =
+    setOf(
+        "ssh-ed25519",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "ssh-rsa",
+    )
+
+internal fun String.fits(bytes: Int) = length <= bytes && toByteArray().size <= bytes
+
+private val controls = Regex("[\\p{Cc}]")
+
+internal fun String.oneLine() = replace(controls, " ")
+
+private fun validName(name: String) =
+    name.none { it.isISOControl() } && name.trim().run { codePointCount(0, length) in 1..64 }
+
+internal data class Endpoint(val host: String = "", val port: String = "22") {
+    constructor(address: Address) : this(address.host, address.port.toString())
+
+    val bare = if (':' in host) host.removeSurrounding("[", "]") else host
+    val validHost = !bare.startsWith('-') && hostPattern.matches(bare)
+    val validPort = port.all { it in '0'..'9' } && port.toIntOrNull() in 1..65535
+
+    fun address() = Address(bare, port.toInt())
+}
+
+internal fun Address.same(other: Address) = port == other.port && host.equals(other.host, true)
+
+internal data class FieldError(val field: String, val message: String)
+
+internal data class Form(
+    val name: String = "",
+    val user: String = "",
+    val endpoints: List<Endpoint> = listOf(Endpoint()),
+) {
+    constructor(entry: MachineEntry) : this(entry.name, entry.user, entry.addresses.map(::Endpoint))
+
+    fun error(others: List<MachineEntry>): FieldError? {
+        if (!validName(name))
+            return FieldError("name", "Use 1 to 64 characters with no control characters.")
+        if (others.any { it.name.equals(name.trim(), true) })
+            return FieldError("name", "That name is already in use.")
+        if (!userPattern.matches(user))
+            return FieldError(
+                "user",
+                "Start with a lowercase letter or _. Use up to 32 lowercase letters, digits, _, . or -.",
+            )
+        if (endpoints.size !in 1..MAX_ADDRESSES) return FieldError("host0", "Use 1 to 4 addresses.")
+        for ((index, field) in endpoints.withIndex()) {
+            if (!field.validHost)
+                return FieldError(
+                    "host$index",
+                    "Use 1 to 253 host characters and do not start with -.",
+                )
+            if (!field.validPort) return FieldError("port$index", "Use a port from 1 to 65535.")
+            if (endpoints.take(index).any { it.address().same(field.address()) })
+                return FieldError("host$index", "That address is already listed.")
+        }
+        return null
+    }
+
+    fun entry(id: String) = MachineEntry(id, name.trim(), user, endpoints.map { it.address() })
+
+    fun duplicate(entries: List<MachineEntry>) = entries.find {
+        it.user == user && it.addresses.first().same(endpoints.first().address())
+    }
+}
+
+internal data class Pairing(val form: Form, val pins: Map<Address, HostKey>)
+
+internal fun oversizedMessage(text: String): String {
+    val prefix = text.take(MAX_CODE_BYTES).toByteArray().take(MAX_CODE_BYTES)
+    val line = prefix.count { it == '\n'.code.toByte() } + 1
+    return "Invalid pairing code at line $line: the code exceeds 2 KiB."
+}
+
+internal fun parsePairing(text: String): Pairing {
+    require(text.startsWith("whaleshark-pair")) { NOT_PAIRING }
+    require(text.fits(MAX_CODE_BYTES)) { oversizedMessage(text) }
+    val lines = text.split('\n')
+    fun bad(index: Int): Nothing =
+        throw IllegalArgumentException(
+            "Invalid pairing code at line ${index+1}: ${lines[index].take(80).oneLine()}"
+        )
+    val version = lines.first().removePrefix("whaleshark-pair ")
+    if (version.matches(Regex("[1-9][0-9]*")) && version != "1")
+        throw IllegalArgumentException("This code is from a newer Whaleshark. Update the app.")
+    if (lines.first() != "whaleshark-pair 1") bad(0)
+    var name: String? = null
+    var user: String? = null
+    val pins = linkedMapOf<Address, HostKey>()
+    for (i in 1 until lines.lastIndex) {
+        val line = lines[i]
+        if (line.isEmpty() || line.any { it.isISOControl() } || line.startsWith(" ")) bad(i)
+        val value = line.substringAfter(' ', "")
+        when (line.substringBefore(' ')) {
+            "name" -> {
+                if (name != null || !validName(value)) bad(i)
+                name = value.trim()
+            }
+            "user" -> {
+                if (user != null || !userPattern.matches(value)) bad(i)
+                user = value
+            }
+            "addr" -> {
+                val parts = value.split(' ')
+                if (parts.size != 4 || pins.size >= MAX_ADDRESSES) bad(i)
+                val (host, port, type, encoded) = parts
+                val endpoint = Endpoint(host, port)
+                if (
+                    !endpoint.validHost ||
+                        !endpoint.validPort ||
+                        (':' in host && host == endpoint.bare)
+                )
+                    bad(i)
+                val address = endpoint.address()
+                if (pins.keys.any { it.same(address) } || type !in keyTypes) bad(i)
+                val bytes =
+                    try {
+                        Base64.getDecoder().decode(encoded)
+                    } catch (_: IllegalArgumentException) {
+                        bad(i)
+                    }
+                if (
+                    bytes.size !in (5 + type.length)..1024 ||
+                        ByteBuffer.wrap(bytes).int != type.length ||
+                        String(bytes, 4, type.length, Charsets.US_ASCII) != type
+                )
+                    bad(i)
+                pins[address] = HostKey(type, bytes)
+            }
+            "whaleshark-pair" -> bad(i)
+        }
+    }
+    if (lines.last().isNotEmpty() || name == null || user == null || pins.isEmpty())
+        bad(lines.lastIndex)
+    return Pairing(Form(name, user, pins.keys.map(::Endpoint)), pins)
+}
