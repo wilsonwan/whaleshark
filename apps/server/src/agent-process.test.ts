@@ -14,6 +14,7 @@ import {
   type ProcessExit,
 } from "./agent-process.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
+import { handoverOpening } from "./handover.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
 
 let folder: string;
@@ -67,6 +68,24 @@ function recording(args: string[], processes: AgentProcessRecorder = new MemoryP
   };
   return { options, record, done };
 }
+
+test("a failed process echoing a multiline prompt leaves no record in stderr logs or diagnostics", async () => {
+  const { options, record, done } = recording([
+    "-e",
+    "process.exitCode = 1; process.stdin.pipe(process.stderr)",
+  ]);
+  const diagnostics: string[] = [];
+  const agent = await startAgentProcess({ ...options, onStderr: (line) => diagnostics.push(line) });
+  agent.stdin.end(
+    "starting\nerror: " +
+      handoverOpening +
+      ' Quoted data.\n\n<record>\n["Message","user","history marker",""]\n["Agent","name","reply marker"]\n</record>\n\nprompt marker\n',
+  );
+  await done;
+  expect(record.exits).toEqual([{ code: 1, signal: null }]);
+  expect(record.raw).toEqual(["stderr: starting"]);
+  expect(diagnostics).toEqual(["starting"]);
+});
 
 test("spawnAgentProcess gives the process at once, and its input reaches it", async () => {
   const { options, record, done } = recording([

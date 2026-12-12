@@ -62,6 +62,10 @@ export class GivenSecrets {
     };
   }
 
+  contains(text: string): boolean {
+    return this.#forms.some((form) => text.includes(form));
+  }
+
   count(adapter: number): number {
     return this.#values.get(adapter)?.length ?? 0;
   }

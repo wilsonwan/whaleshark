@@ -38,7 +38,15 @@ export const given = 'tok"en\\ wörd-7 🐋';
 
 export type RequestItem = Extract<KnownItem, { kind: "request" }>;
 
-export function setup(options: { db?: DatabaseSync; clock?: TestClock; pages?: PageStorage } = {}) {
+export function setup(
+  options: {
+    others?: AgentAdapter[];
+    continueAfterLimit?: boolean;
+    db?: DatabaseSync;
+    clock?: TestClock;
+    pages?: PageStorage;
+  } = {},
+) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
     db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
@@ -108,15 +116,17 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock; pages?: P
     limit: maxProjects,
     defaultTrust: () => "ask",
   });
+  const adapters = [adapter, ...(options.others ?? [])];
   const sessions: Sessions = new Sessions({
+    limitSettings: () => ({ continueAfterLimit: options.continueAfterLimit }),
     tools,
     db,
     directory,
-    adapters: [adapter],
+    adapters,
     limit: maxSessions,
     maxQueued,
     projects,
-    modes: new AgentModes([adapter], (line) => logs.push(line)),
+    modes: new AgentModes(adapters, (line) => logs.push(line)),
     defaultMode: () => "full-access",
     log: (line) => logs.push(line),
     rawLog: { write: (_, text) => raw.push(entryText(text)) },
@@ -201,6 +211,7 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock; pages?: P
     published,
     failed,
     gates,
+    projects,
     tokens,
     sessions,
     items,

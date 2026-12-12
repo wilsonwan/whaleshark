@@ -236,6 +236,7 @@ export class Timeline {
     const content = parsed.data;
     if (
       content.kind === "user" ||
+      content.kind === "agent-switch" ||
       content.kind === "page" ||
       content.kind === "turn-end" ||
       content.kind === "request"
@@ -343,6 +344,10 @@ export class Timeline {
   finishChild(item: { id: string; seq: number; time: number }, content: ItemContent, now: number) {
     this.rewrite(item, content, now);
     this.#childRuns.delete(item.id);
+  }
+
+  hasRunningSubagent(): boolean {
+    return [...this.#subagents.values()].some((entry) => entry.open);
   }
 
   runningSubagent(id: string): string | undefined {

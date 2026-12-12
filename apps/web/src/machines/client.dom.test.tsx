@@ -113,12 +113,12 @@ test.each([true, false])("General and Connections with local server %s", async (
   await user.click(button("Settings"));
   const general = within(await screen.findByRole("dialog", { name: "General" }));
   expect(general.getByText("App version")).toBeTruthy();
-  expect(general.getByText(app.version)).toBeTruthy();
+  expect(general.getByText(app.version + " (development build)")).toBeTruthy();
   await user.click(general.getByRole("button", { name: "Connections" }));
   const page = within(await screen.findByRole("dialog", { name: "Connections" }));
   expect(!!page.queryByText("This computer")).toBe(localServer);
   expect(!!page.queryByText("App version")).toBe(localServer);
-  expect(!!page.queryByText(app.version)).toBe(localServer);
+  expect(!!page.queryByText(app.version + " (development build)")).toBe(localServer);
   if (!localServer) {
     expect(page.queryByText(/Pair Android/)).toBeNull();
     await user.click(page.getByRole("button", { name: "Add a connection…" }));

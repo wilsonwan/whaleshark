@@ -53,7 +53,7 @@ const codexRow = {
     limits: true,
     limitStop: true,
     spendReset: true,
-    subagents: false,
+    subagents: true,
     stopSubagent: false,
     relayedServers: true,
     steer: true,

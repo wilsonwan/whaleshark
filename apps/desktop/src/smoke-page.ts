@@ -22,6 +22,7 @@
 */
 
 export interface SmokeChannel {
+  step: (name: string) => void;
   /** Asks the main process to switch the system colour scheme. */
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   /** The path of the folder to add as a project. */
@@ -69,7 +70,7 @@ function until(condition: () => boolean, what: string | (() => string), timeoutM
       if (met) resolve();
       else if (performance.now() - started > timeoutMs)
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
-      else requestAnimationFrame(poll);
+      else setTimeout(poll, 10);
     }
     poll();
   });
@@ -1237,7 +1238,8 @@ async function checkTerminal() {
   pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
 }
 
-export async function checkSession() {
+export async function checkSession(step: SmokeChannel["step"]) {
+  step("New session");
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
   await until(
@@ -1254,9 +1256,13 @@ export async function checkSession() {
     () => worktreeChoice()?.getAttribute("aria-checked") === "false",
     "Worktree initially unchecked",
   );
+  step("Model");
   await checkModelStart();
+  step("Composer");
   await checkComposerInputs();
+  step("Steering");
   await checkSteering();
+  step("Default turn");
   await sendFromComposer("default");
   await until(
     () => defaultTurnMissing(document) === null && smokeSessionState(document) === "Done",
@@ -1264,8 +1270,11 @@ export async function checkSession() {
     turnTimeoutMs,
   );
   // The fake waits for tool discovery once per process. Archiving closes this agent.
+  step("Decline secret");
   await checkSecretAnswer("Decline");
+  step("Session list");
   await checkSessionList();
+  step("Allow once");
   await sendFromComposer("approval");
   await answerInPanel("Run a command", "Allow once");
   await until(
@@ -1273,6 +1282,7 @@ export async function checkSession() {
     "the approved command to run and the smoke session to be done",
     turnTimeoutMs,
   );
+  step("Full access");
   await chooseMode("session", "Full access");
   await sendFromComposer("approval");
   await until(
@@ -1285,9 +1295,13 @@ export async function checkSession() {
     "the command to run without a request and the smoke session to be done",
     turnTimeoutMs,
   );
+  step("Queue");
   await checkQueue();
+  step("Compaction");
   await checkCompaction();
+  step("Agent tools");
   await checkAgentTools();
+  step("Terminal");
   await checkTerminal();
 }
 
@@ -1368,6 +1382,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     }
   }
   if (clientVersion !== undefined) {
+    channel.step("Windows connections");
     await checkWindows(clientVersion);
     return instanceBadge();
   }
@@ -1382,11 +1397,20 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       throw new Error("The fake microphone did not produce 3,200-sample chunks");
     return capture === "passed";
   }, "two 3,200-sample chunks from the fake microphone");
-  if (!packaged) await checkSession();
+  if (!packaged) await checkSession(channel.step);
+  channel.step("Add project");
   await checkAddProject(channel);
+  channel.step("Dictation");
   await checkDictation();
-  if (!packaged) await checkCleanup();
+  if (!packaged) {
+    channel.step("Worktree cleanup");
+    await checkCleanup();
+  }
+  channel.step("Machines");
   await checkMachines(packaged);
-  if (!packaged) await checkWorktree();
+  if (!packaged) {
+    channel.step("Worktree");
+    await checkWorktree();
+  }
   return instanceBadge();
 }
