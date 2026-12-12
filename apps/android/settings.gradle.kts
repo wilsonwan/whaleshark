@@ -22,3 +22,5 @@ include(":connection")
 include(":protocol")
 
 include(":sessions")
+
+include(":setup")
