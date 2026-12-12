@@ -2093,6 +2093,28 @@ const dictationStates = [
     gpu: { state: "available" },
     dictating: false,
   },
+  {
+    models: dictationModels({ state: "absent" }),
+    model: "cohere-2-nano",
+    device: "auto",
+    engine: { state: "ready" },
+    using: "cpu",
+    gpu: { state: "none" },
+    dictating: true,
+    cloud: {
+      provider: "custom",
+      cloudFallback: false,
+      customAddress: "http://127.0.0.1:8080/v1",
+      voiceDetection: { state: "ready" },
+      providers: [
+        { id: "openai", keySet: false, consented: false, model: "gpt-transcribe" },
+        { id: "xai", keySet: false, consented: false, model: "grok-voice-transcribe-2.0" },
+        { id: "groq", keySet: false, consented: false, model: "whisper-large-v3-turbo" },
+        { id: "openrouter", keySet: false, consented: false, model: "openai/whisper-large-v3" },
+        { id: "custom", keySet: true, consented: true, model: "speech" },
+      ],
+    },
+  },
 ];
 
 const dictationSubscribe = { params: [{}], result: dictationStates };
@@ -2101,6 +2123,23 @@ const dictationConfigure = {
     { model: "parakeet-unified-en" },
     { device: "cpu" },
     { model: "cohere-2", device: "gpu" },
+    {
+      provider: "custom",
+      cloudModels: { custom: "speech" },
+      customAddress: "http://127.0.0.1:8080/v1",
+      cloudFallback: true,
+    },
+    { provider: "local", customAddress: null },
+  ],
+  result: [{}],
+};
+const dictationSetKey = { params: [{ provider: "custom", key: "example-only" }], result: [{}] };
+const dictationRemoveKey = { params: [{ provider: "custom" }], result: [{}] };
+const dictationConsent = {
+  params: [
+    { provider: "openai", given: true },
+    { provider: "custom", address: "http://127.0.0.1:8080/v1", given: true },
+    { provider: "custom", given: false },
   ],
   result: [{}],
 };
@@ -2115,6 +2154,7 @@ const dictationBegin = {
   result: [
     { dictation: dictationId, model: "cohere-2-nano", liveText: false },
     { dictation: dictationId, model: "parakeet-unified-en", liveText: true },
+    { dictation: dictationId, model: "cloud:custom", liveText: false },
   ],
 };
 const dictationAudio = {
@@ -2134,6 +2174,7 @@ const dictationPreview = [
   { dictation: dictationId, piece: 0, committed: "Open the settings", tentative: " and turn" },
   { dictation: dictationId, piece: 1, committed: "", tentative: "" },
 ];
+const dictationNotice = [{ dictation: dictationId, text: "Using the local model: Custom failed." }];
 const dictationEnded = [
   { dictation: dictationId, reason: "finished", message: null },
   { dictation: dictationId, reason: "cancelled", message: null },
@@ -2279,6 +2320,16 @@ const dictationRefusals = [
   ),
   refusal(607, "download_failed", "The model folder cannot be made: permission denied"),
   refusal(608, "dictation_busy", "A dictation is already running on this machine"),
+  refusal(
+    670,
+    "cloud_consent_needed",
+    "Allow OpenAI in Dictation settings on laptop before dictating with it.",
+  ),
+  refusal(
+    671,
+    "cloud_key_missing",
+    "No key is set for OpenAI. Set one in Dictation settings on laptop.",
+  ),
   refusal(609, "model_missing", "The model Cohere Transcribe 2 Nano is not downloaded"),
   refusal(
     670,
@@ -2516,6 +2567,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("dictation.setKey", 670, dictationSetKey.params),
+    ...requests("dictation.removeKey", 673, dictationRemoveKey.params),
+    ...requests("dictation.consent", 676, dictationConsent.params),
     ...requests("dictation.begin", 680, dictationBegin.params),
     ...requests("dictation.audio", 690, dictationAudio.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
@@ -2569,6 +2623,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(670, dictationSetKey.result),
+    ...replies(673, dictationRemoveKey.result),
+    ...replies(676, dictationConsent.result),
     ...replies(680, dictationBegin.result),
     ...replies(690, dictationAudio.result),
     ...replies(700, dictationFinish.result),
@@ -2625,6 +2682,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
+    ...dictationNotice.map((data) => ({ type: "event", name: "dictation.notice", data })),
     ...dictationEnded.map((data) => ({ type: "event", name: "dictation.ended", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
@@ -3383,6 +3441,9 @@ export const methodExamples: Record<
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "dictation.setKey": dictationSetKey,
+  "dictation.removeKey": dictationRemoveKey,
+  "dictation.consent": dictationConsent,
   "dictation.begin": dictationBegin,
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
@@ -3409,6 +3470,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "dictation.changed": dictationStates,
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
+  "dictation.notice": dictationNotice,
   "dictation.ended": dictationEnded,
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,

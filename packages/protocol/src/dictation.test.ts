@@ -135,3 +135,36 @@ describe("the state and the table", () => {
     expect(errorCode.audioOutOfOrder).toBe("audio_out_of_order");
   });
 });
+
+describe("cloud dictation", () => {
+  test("keys use only non-space printable ASCII and stay within 1024 characters", () => {
+    const valid = (key: string) =>
+      accepts(methods["dictation.setKey"].params, { provider: "xai", key });
+    expect(valid("!")).toBe(true);
+    expect(valid("~".repeat(1024))).toBe(true);
+    for (const key of ["", "a".repeat(1025), "a b", "a\n", "a\t", "\x7f", "é"])
+      expect(valid(key)).toBe(false);
+    expect(accepts(methods["dictation.removeKey"].params, { provider: "local" })).toBe(false);
+    expect(methods["dictation.consent"].params.parse({ provider: "openai" }).given).toBe(true);
+  });
+  test("model names, providers, addresses and fallback are bounded", () => {
+    const valid = (value: unknown) => accepts(methods["dictation.configure"].params, value);
+    expect(valid({ cloudModels: { groq: "x".repeat(200), custom: "A0.b-/:_" } })).toBe(true);
+    for (const model of ["", "x".repeat(201), "with space", "x\n", "a@b"])
+      expect(valid({ cloudModels: { custom: model } })).toBe(false);
+    for (const invalid of [
+      { provider: "unknown" },
+      { cloudModels: { local: "one" } },
+      { customAddress: "a".repeat(2049) },
+      { cloudFallback: 0 },
+      {},
+    ])
+      expect(valid(invalid)).toBe(false);
+    expect(valid({ customAddress: "a".repeat(2048) })).toBe(true);
+    const result = (model: string) =>
+      accepts(methods["dictation.begin"].result, { dictation: id, model, liveText: false });
+    expect(result("cloud:openai")).toBe(true);
+    expect(result("cloud:unknown")).toBe(false);
+    expect(valid({ model: "cloud:openai" })).toBe(false);
+  });
+});

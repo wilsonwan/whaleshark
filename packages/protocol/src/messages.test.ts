@@ -117,6 +117,8 @@ describe("examples", () => {
       "engine_failed",
       "engine_timeout",
       "model_missing",
+      "cloud_consent_needed",
+      "cloud_key_missing",
       "audio_out_of_order",
       "not_a_file",
       "outside_folder",

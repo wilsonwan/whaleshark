@@ -19,6 +19,10 @@ import {
   dictationChangedSchema,
   dictationConfigureParamsSchema,
   dictationConfigureResultSchema,
+  dictationConsentParamsSchema,
+  dictationNoticeSchema,
+  dictationRemoveKeyParamsSchema,
+  dictationSetKeyParamsSchema,
   dictationDeleteModelParamsSchema,
   dictationDeleteModelResultSchema,
   dictationDownloadParamsSchema,
@@ -290,6 +294,9 @@ export const methods = {
     params: dictationConfigureParamsSchema,
     result: dictationConfigureResultSchema,
   },
+  "dictation.setKey": { params: dictationSetKeyParamsSchema, result: z.object({}) },
+  "dictation.removeKey": { params: dictationRemoveKeyParamsSchema, result: z.object({}) },
+  "dictation.consent": { params: dictationConsentParamsSchema, result: z.object({}) },
   /** Starts downloading a model, and the voice detection file with the first one. */
   "dictation.download": {
     params: dictationDownloadParamsSchema,
@@ -408,6 +415,7 @@ export const events = {
   /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
   "dictation.preview": { data: dictationPreviewSchema },
   /** The last event of a dictation. */
+  "dictation.notice": { data: dictationNoticeSchema },
   "dictation.ended": { data: dictationEndedSchema },
   /** A terminal's new state, sent to a connection that listed terminals with `watch`. */
   "terminals.changed": { data: terminalsChangedSchema },

@@ -106,6 +106,34 @@ export const gpuStateSchema = z.discriminatedUnion("state", [
 
 export type GpuState = z.output<typeof gpuStateSchema>;
 
+export const cloudProviders = ["openai", "xai", "groq", "openrouter", "custom"] as const;
+export const cloudProviderSchema = z.enum(cloudProviders);
+export type CloudProvider = z.output<typeof cloudProviderSchema>;
+export const dictationProviderSchema = z.enum(["local", ...cloudProviders]);
+export const cloudKeySchema = z
+  .string()
+  .regex(/^[!-~]{1,1024}$/, "expected 1 to 1024 printable ASCII characters without spaces");
+export const cloudModelSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._/:-]{1,200}$/, "expected a cloud model name");
+export const customAddressSchema = boundedText(2048);
+const cloudStateSchema = z.object({
+  provider: dictationProviderSchema,
+  cloudFallback: z.boolean(),
+  customAddress: customAddressSchema.nullable(),
+  providers: z
+    .array(
+      z.object({
+        id: cloudProviderSchema,
+        keySet: z.boolean(),
+        consented: z.boolean(),
+        model: cloudModelSchema.nullable(),
+      }),
+    )
+    .max(cloudProviders.length),
+  voiceDetection: modelDownloadSchema,
+});
+
 /** Dictation on the server's machine, sent whole on every change. */
 export const dictationStateSchema = z.object({
   /** Every model the server offers, in its order. The first is the default. */
@@ -118,6 +146,7 @@ export const dictationStateSchema = z.object({
   gpu: gpuStateSchema,
   /** Whether a dictation runs on the machine, whichever connection began it. */
   dictating: z.boolean(),
+  cloud: cloudStateSchema.optional(),
 });
 
 export type DictationState = z.output<typeof dictationStateSchema>;
@@ -126,12 +155,30 @@ export const dictationSubscribeParamsSchema = z.object({});
 export const dictationSubscribeResultSchema = dictationStateSchema;
 
 export const dictationConfigureParamsSchema = z
-  .object({ model: dictationModelIdSchema.optional(), device: dictationDeviceSchema.optional() })
+  .object({
+    model: dictationModelIdSchema.optional(),
+    device: dictationDeviceSchema.optional(),
+    provider: dictationProviderSchema.optional(),
+    cloudModels: z.partialRecord(cloudProviderSchema, cloudModelSchema).optional(),
+    customAddress: customAddressSchema.nullable().optional(),
+    cloudFallback: z.boolean().optional(),
+  })
   .refine(
-    (params) => params.model !== undefined || params.device !== undefined,
-    "expected a model, a device or both",
+    (params) => Object.values(params).some((value) => value !== undefined),
+    "expected a dictation setting",
   );
 export const dictationConfigureResultSchema = z.object({});
+
+export const dictationSetKeyParamsSchema = z.object({
+  provider: cloudProviderSchema,
+  key: cloudKeySchema,
+});
+export const dictationRemoveKeyParamsSchema = z.object({ provider: cloudProviderSchema });
+export const dictationConsentParamsSchema = z.object({
+  provider: cloudProviderSchema,
+  address: customAddressSchema.optional(),
+  given: z.boolean().default(true),
+});
 
 export const dictationModelParamsSchema = z.object({ model: dictationModelIdSchema });
 
@@ -165,7 +212,7 @@ export const pcmSchema = z
 export const dictationBeginParamsSchema = z.object({});
 export const dictationBeginResultSchema = z.object({
   dictation: dictationIdSchema,
-  model: dictationModelIdSchema,
+  model: z.union([dictationModelIdSchema, z.templateLiteral(["cloud:", cloudProviderSchema])]),
   /** Whether `dictation.preview` events will come. */
   liveText: z.boolean(),
 });
@@ -198,6 +245,11 @@ export const dictationPreviewSchema = z.object({
   committed: optionalText(maxPieceTextLength),
   /** The rest, which may change. */
   tentative: optionalText(maxPreviewTentativeLength),
+});
+
+export const dictationNoticeSchema = z.object({
+  dictation: dictationIdSchema,
+  text: boundedText(maxDictationEndMessageLength),
 });
 
 export const dictationEndedSchema = z.discriminatedUnion("reason", [
