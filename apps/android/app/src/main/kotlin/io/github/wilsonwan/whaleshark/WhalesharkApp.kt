@@ -38,6 +38,11 @@ open class WhalesharkApp : Application() {
 
     internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
 
+    internal open fun createServerPanel(
+        connection: MachineConnection,
+        setup: MachineSetup,
+    ): ServerPanel = MachineServerPanel(connection, setup, scope)
+
     private val drafts = Drafts()
 
     internal open fun createSessions(
@@ -64,6 +69,7 @@ open class WhalesharkApp : Application() {
                 scope,
                 { noBackupFilesDir },
                 ::createSessions,
+                ::createServerPanel,
             ) {
                 Build.VERSION.SDK_INT < 37 ||
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
@@ -85,6 +91,7 @@ internal data class Machine(
     val project: MutableStateFlow<String?>,
     val sessions: MachineSessions?,
     val setup: MachineSetup?,
+    val server: ServerPanel?,
 )
 
 internal sealed interface AddState {
@@ -103,6 +110,7 @@ internal class Shell(
     private val scope: CoroutineScope,
     folder: () -> File,
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
+    private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
     private val allowed: () -> Boolean,
 ) {
     private val connections
@@ -163,7 +171,10 @@ internal class Shell(
                                 target.address in allowedEntry?.addresses.orEmpty()
                             }
                         }
-                Machine(entry, connection, project, sessions, setup)
+                val server =
+                    if (setup === old?.setup) old?.server
+                    else setup?.let { createServerPanel(checkNotNull(connection), it) }
+                Machine(entry, connection, project, sessions, setup, server)
             }
     }
 
