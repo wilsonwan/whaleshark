@@ -160,17 +160,21 @@ test("a turn without an upstream never runs gh, and a missing gh only logs the f
   expect(gh.calls()).toEqual([]);
 });
 
-test("the previous database is backed up and every existing session starts without a link", async () => {
+test("migration 17 backs up version 16, keeps both word lists and leaves sessions unlinked", async () => {
   const { env } = prepare();
-  const version = migrations.find((m) => m.name === "link sessions to pull requests")!.number - 1;
   mkdirSync(dataDir, { mode: 0o700 });
   const old = await openStorage({
     dataDir,
     uid: process.getuid!(),
     stopRequested: () => false,
-    migrations: migrations.slice(0, version),
+    migrations: migrations.slice(0, 16),
   });
   old.db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','project',?)").run(folder);
+  old.db.exec(`
+    INSERT INTO word_list_terms (id,project_id,term,term_key,heard_as,updated) VALUES
+      ('one',NULL,'Whaleshark','whaleshark','["well shark"]',1),
+      ('two','p','Whaleshark','whaleshark','["whale shark"]',2)
+  `);
   for (const id of ["s", "t"])
     old.db
       .prepare(
@@ -178,14 +182,22 @@ test("the previous database is backed up and every existing session starts witho
       )
       .run(id);
   old.db.close();
-  await start("sessions", env);
+  const server = await start("sessions", env);
+  expect(server.stderr()).toContain("Running migration 17: link sessions to pull requests");
   const { client } = await connect();
+  expect((await client.call("dictation.wordList", { project: null })).terms).toEqual([
+    { id: "one", term: "Whaleshark", heardAs: ["well shark"], updated: 1 },
+  ]);
+  expect((await client.call("dictation.wordList", { project: "p" })).terms).toEqual([
+    { id: "two", term: "Whaleshark", heardAs: ["whale shark"], updated: 2 },
+  ]);
   for (const session of ["s", "t"])
     expect((await client.call("pullRequests.get", { session })).pullRequest).toBeNull();
   const files = readdirSync(old.backupsFolder);
   expect(files).toHaveLength(1);
   const backup = new DatabaseSync(join(old.backupsFolder, files[0]!), { readOnly: true });
-  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(16);
+  expect(backup.prepare("SELECT count(*) AS n FROM word_list_terms").get()?.n).toBe(2);
   expect(() => backup.prepare("SELECT * FROM session_pull_requests")).toThrow();
   backup.close();
 });

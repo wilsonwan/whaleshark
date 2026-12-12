@@ -2386,6 +2386,32 @@ const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: 
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
 
+const term = { id: "term-1", term: "Whaleshark", heardAs: ["well shark"], updated: 1700000000000 };
+const wordListChanged = [{ project: null }, { project: apiId }];
+const wordList = {
+  params: wordListChanged,
+  result: [
+    { project: null, terms: [term], limit: 500 },
+    { project: apiId, terms: [], limit: 500 },
+  ],
+};
+const addTerm = {
+  params: [{ project: null, term: term.term, heardAs: term.heardAs }],
+  result: [term],
+};
+const updateTerm = {
+  params: [
+    { id: term.id, term: term.term },
+    { id: term.id, heardAs: term.heardAs },
+  ],
+  result: [term],
+};
+const removeTerm = { params: [{ id: term.id }], result: [{}] };
+const addHeardAs = {
+  params: [{ project: apiId, term: term.term, heardAs: "well shark" }],
+  result: [term],
+};
+
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
   params: [{}],
@@ -2541,6 +2567,9 @@ const worktreeRefusals = [
 ];
 
 const dictationRefusals = [
+  refusal(8100, "word_list_full", "The list already holds 500 terms"),
+  refusal(8101, "term_exists", "The list already holds this term"),
+  refusal(8102, "heard_as_taken", "Another term uses this spelling"),
   refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
   refusal(601, "download_busy", "Another model is downloading, so this one cannot start"),
   refusal(
@@ -2885,6 +2914,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.setKey", 670, dictationSetKey.params),
     ...requests("dictation.removeKey", 673, dictationRemoveKey.params),
     ...requests("dictation.consent", 676, dictationConsent.params),
+    ...requests("dictation.begin", 683, [{ project: apiId }]),
+    ...requests("dictation.wordList", 8110, wordList.params),
+    ...requests("dictation.addTerm", 8120, addTerm.params),
+    ...requests("dictation.updateTerm", 8130, updateTerm.params),
+    ...requests("dictation.removeTerm", 8140, removeTerm.params),
+    ...requests("dictation.addHeardAs", 8150, addHeardAs.params),
     ...requests("dictation.begin", 680, dictationBegin.params),
     ...requests("dictation.audio", 690, dictationAudio.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
@@ -2954,6 +2989,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(670, dictationSetKey.result),
     ...replies(673, dictationRemoveKey.result),
     ...replies(676, dictationConsent.result),
+    ...replies(8110, wordList.result),
+    ...replies(8120, addTerm.result),
+    ...replies(8130, updateTerm.result),
+    ...replies(8140, removeTerm.result),
+    ...replies(8150, addHeardAs.result),
     ...replies(680, dictationBegin.result),
     ...replies(690, dictationAudio.result),
     ...replies(700, dictationFinish.result),
@@ -3030,6 +3070,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
@@ -3801,6 +3842,11 @@ export const methodExamples: Record<
   "dictation.setKey": dictationSetKey,
   "dictation.removeKey": dictationRemoveKey,
   "dictation.consent": dictationConsent,
+  "dictation.wordList": wordList,
+  "dictation.addTerm": addTerm,
+  "dictation.updateTerm": updateTerm,
+  "dictation.removeTerm": removeTerm,
+  "dictation.addHeardAs": addHeardAs,
   "dictation.begin": dictationBegin,
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
@@ -3828,6 +3874,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
+  "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,
