@@ -45,6 +45,12 @@ import {
   type Timing,
 } from "./claude-code-check.ts";
 import type { AnswerOptions } from "./acp-approvals-check.ts";
+import {
+  conversationChecks,
+  conversationReport,
+  judgement,
+  reportedModel,
+} from "./acp-conversation-check.ts";
 import { type SignalSource } from "./smoke-server.ts";
 
 export interface CheckedAgent {
@@ -92,7 +98,6 @@ const maxSessionIds = 20;
 const maxIdLength = 200;
 export const maxListed = 50;
 export const maxTextLength = 600;
-const maxServerLogLines = 40;
 const sendMethods = new Set(["session/resume", "session/load"]);
 const toAgentPrefix = /^(\S+ \S+ )to the agent: (.*)$/;
 
@@ -714,6 +719,7 @@ export interface TurnsRun {
   notes: string[];
   session: string;
   agent: Agent | undefined;
+  words: string[];
 }
 
 /**
@@ -721,7 +727,7 @@ export interface TurnsRun {
  * first turn, or an abort of the view, rejects.
  */
 export async function runTurns(
-  client: Client,
+  client: Pick<ClientConnection, "call" | "upload">,
   view: CheckView,
   hooks: AcpHooks,
   projectPath: string,
@@ -736,7 +742,18 @@ export async function runTurns(
   const results = [checkAgentsList(agents, hooks)];
   const { project } = await client.call("projects.add", { path: projectPath });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  const conversation = hooks !== copilot && options.person;
+  const models =
+    conversation && hooks.models
+      ? (await client.call("agents.models", { agent: hooks.id })).models.slice(0, maxListed)
+      : [];
+  if (conversation)
+    results.push(
+      judgement("model listing and cleanup", hooks.models ? models.length > 0 : "unsupported"),
+    );
+  const [first] = models;
   const { session } = await client.call("sessions.start", {
+    ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
     agent: hooks.id,
     mode: "full-access",
@@ -750,17 +767,33 @@ export async function runTurns(
   );
   const tools = checkedTurns(client, view, session.id, options);
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
+  if (first) results.push(judgement("starting model", reportedModel(view.itemsAfter(0), first)));
   const before = options.person ? 0 : (await readEntries()).length;
-  const command = options.person
-    ? (await import("./copilot-check.ts")).commandPrompt
-    : prompts.command;
+  const command =
+    hooks === copilot && options.person
+      ? (await import("./copilot-check.ts")).commandPrompt
+      : prompts.command;
   results.push(await tools.plain("turn 2: a command", command, checkCommand));
   const notes = options.person
     ? []
     : permissionNotes(permissionObservations((await readEntries()).slice(before)));
   results.push(await stopTurn(client, view, session.id, timing, tools));
   results.push(await tools.plain("turn 4: an edit", prompts.edit, checkEdit));
-  return { results, notes, session: session.id, agent };
+  const extra = conversation
+    ? await conversationChecks(
+        client,
+        view,
+        hooks,
+        projectPath,
+        session.id,
+        conversation,
+        readEntries,
+        models,
+        options.announce,
+      )
+    : undefined;
+  results.push(...(extra?.results ?? []));
+  return { results, notes, session: session.id, agent, words: extra?.words ?? [] };
 }
 
 /** Rejects on an error before the turn or on an abort of the view. */
@@ -805,8 +838,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     return 1;
   }
   const isCopilot = checked.hooks === copilot;
-  if (isCopilot && !options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
-    out("Run the Copilot check in an interactive terminal to answer the requests.");
+  if (!options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
+    out(
+      isCopilot
+        ? "Run the Copilot check in an interactive terminal to answer the requests."
+        : "Run the ACP check in an interactive terminal to answer the requests.",
+    );
     return 1;
   }
   const probe = isCopilot ? await import("./copilot-check.ts") : undefined;
@@ -837,19 +874,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
-    if (!interrupted && (options.approvals || probe)) out("The server did not start listening.");
-    else if (!interrupted) {
-      out("The server did not start listening. The end of its log:");
-      for (const line of log.tail().slice(-maxServerLogLines)) out(`  ${line}`);
-    }
+    if (!interrupted) out("The server did not start listening.");
     return undefined;
   };
-  const cannotRun = (error: unknown) => {
-    if (probe) out("The Copilot check could not run.");
-    else
-      out(
-        `The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`,
-      );
+  const cannotRun = () => {
+    out(probe ? "The Copilot check could not run." : "The ACP check could not run.");
     return 1;
   };
   try {
@@ -868,7 +897,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const readEntries = async () => readAcpRawLog(await rawLogFiles()).entries;
     const trustProject = join(tempRoot, "trust");
     const projects = [project, trustProject];
-    const configBefore = await configuration(configPaths, projects);
+    const configBefore = options.approvals ? await configuration(configPaths, projects) : undefined;
     const settings = await probe?.loginSettings(home, env);
     const reportSettings = async () => {
       if (!probe || !settings) return;
@@ -910,7 +939,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
       if (probe) await reportSettings();
-      else
+      else if (configBefore)
         for (const line of configurationNotes(
           configBefore,
           await configuration(configPaths, projects),
@@ -921,16 +950,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const turns: TurnOptions = {
       timing: options.timing,
       announce,
-      person: probe
-        ? {
-            signal: controller.signal,
-            timing: options.timing ?? defaultTiming,
-            answer: options.answer,
-          }
-        : undefined,
+      person: {
+        signal: controller.signal,
+        timing: options.timing ?? defaultTiming,
+        answer: options.answer,
+      },
     };
     const results: CheckResult[] = [];
-    let notes: string[];
+    let words: string[];
     let session: string;
     let version: string | null = null;
     try {
@@ -943,11 +970,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         turns,
       );
       results.push(...run.results);
-      notes = run.notes;
+      words = run.words;
       session = run.session;
       version = run.agent?.version ?? null;
-    } catch (error) {
-      return interrupted ? interruptedCode() : cannotRun(error);
+    } catch {
+      return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
     connection = undefined;
@@ -961,7 +988,30 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (!second) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
     try {
+      const beforeResume = words.length
+        ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)
+        : 0;
       results.push(await runResumeTurn(connection.client, view, session, turns));
+      if (words.length) {
+        const resumed = view.itemsAfter(beforeResume);
+        const queued = (await connection.client.call("sessions.queue", { session })).entries;
+        results.push(
+          judgement(
+            "no late steering after resume",
+            words.every(
+              (word) =>
+                !resumed.some(
+                  (item) =>
+                    (item.kind === "agent" || item.kind === "user") && item.text.includes(word),
+                ) &&
+                queued.filter((entry) => entry.text === word).length +
+                  view.itemsAfter(0).filter((item) => item.kind === "user" && item.text === word)
+                    .length ===
+                  1,
+            ),
+          ),
+        );
+      }
       if (probe)
         results.push(
           await checkedTurns(connection.client, view, session, turns).plain(
@@ -970,8 +1020,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
             probe.checkQuestion,
           ),
         );
-    } catch (error) {
-      return interrupted ? interruptedCode() : cannotRun(error);
+    } catch {
+      return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
     connection = undefined;
@@ -994,28 +1044,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       await reportSettings();
       return results.every((check) => check.passed) ? 0 : 1;
     }
-    const configAfter = await configuration(configPaths, projects);
-    for (const line of formatReport({
-      agent: checked.hooks.name,
-      version,
-      results,
-      handshake: readHandshake(reading.entries),
-      notes,
-      tally: tallyAcp(reading.entries),
-      toolShapes: toolCallShapes(reading.entries),
-      configChanges: hashChanges(configBefore.hashes, configAfter.hashes),
-      configFiles: configPaths.filter((path) => configBefore.hashes.get(path) !== undefined),
-      reading,
-    })) {
-      out(line);
-    }
-    if (configBefore.unchecked.size || configAfter.unchecked.size)
-      out("Some files were unchecked (over 1 MiB, unreadable or changing).");
+    for (const line of conversationReport(results)) out(line);
     return results.every((check) => check.passed) ? 0 : 1;
-  } catch (error) {
+  } catch {
     if (interrupted) return interruptedCode();
-    if (probe) return cannotRun(error);
-    if (!options.approvals) throw error;
+    if (!options.approvals) return cannotRun();
     out("Could not complete the approvals check.");
     return 1;
   } finally {

@@ -1,5 +1,14 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  watch,
+  unlinkSync,
+  statSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,6 +19,7 @@ import {
   deafScripts,
   modeRefusedText,
   standInScriptName,
+  standInCommands,
   standInScripts,
   standInSessionId,
   startScripts,
@@ -42,10 +52,75 @@ if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
 }
 
 const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
+const conversation = capabilities.has("conversation");
+const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
+const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
+if (hookArgs[0] === "forget") {
+  const id = hookArgs[1] ?? "";
+  if (!safeId(id) || turnsOf(id) !== 0) process.exit(1);
+  unlinkSync(join(sessionsFolder, id));
+  process.exit(0);
+}
 const startFile = join(process.cwd(), "stand-in-script");
 const releaseFile = join(process.cwd(), "release");
 const named = existsSync(startFile) ? readFileSync(startFile, "utf8").trim().split(/\s+/u)[0] : "";
-const startScript = named !== undefined && startScripts.has(named) ? named : undefined;
+const startScript = listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
+let selected = "one";
+let level = "low";
+let authenticated = false;
+const ids = ["one", "two", "three", "four"];
+function modelState() {
+  const choices = ids.map((value) => ({
+    value,
+    name: "Model " + value,
+    description: "This is " + value,
+  }));
+  return [
+    {
+      id: "engine",
+      type: "select",
+      category: "model",
+      name: "Model",
+      currentValue: selected,
+      options:
+        startScript === "flat"
+          ? choices
+          : [0, 2].map((index) => ({
+              group: String(index),
+              name: "Group",
+              options: choices.slice(index, index + 2),
+            })),
+    },
+    ...(selected === "four"
+      ? []
+      : [
+          {
+            id: "effort-" + selected,
+            type: "select",
+            category: "thought_level",
+            name: "Thinking",
+            currentValue: level,
+            options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+          },
+        ]),
+  ];
+}
+
+function signalFile(file: string, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const path = join(process.cwd(), file);
+    const watcher = watch(process.cwd(), check);
+    function check() {
+      if (!signal.aborted && !existsSync(path)) return;
+      watcher.close();
+      signal.removeEventListener("abort", check);
+      if (signal.aborted) reject(new Cancelled());
+      else resolve();
+    }
+    signal.addEventListener("abort", check);
+    check();
+  });
+}
 
 const modes = [
   { id: "default", name: "Default" },
@@ -104,6 +179,7 @@ function modeState(): Record<string, unknown> {
   };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
+      ...(conversation && startScript !== "no-model" ? modelState() : []),
       {
         id: "mode",
         name: "Mode",
@@ -191,14 +267,25 @@ function ask(method: string, params: unknown, withdraw = false): Promise<unknown
   return answer;
 }
 
-async function play(id: unknown, sessionId: string, message: string): Promise<void> {
+async function play(
+  id: unknown,
+  sessionId: string,
+  message: string,
+  blocks: Record<string, unknown>[],
+): Promise<void> {
   const name =
     !interactive &&
     (check || message === "ask" || message === "question" || message.startsWith("copilot-"))
       ? "unavailable"
       : check
         ? "check"
-        : standInScriptName(message);
+        : conversation && message === "/compact" && startScript !== "no-compact"
+          ? "compact"
+          : conversation && message.startsWith("/")
+            ? "commands"
+            : conversation && !message
+              ? "look"
+              : standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };
@@ -209,6 +296,18 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
   let calls = 0;
   const player: StandInPlayer = {
     sessionId,
+    prompt: message,
+    blocks,
+    model: () => selected + " " + (selected === "four" ? "none" : level),
+    advance: (step) => signalFile("step-" + step, cancel.signal),
+    async reroute() {
+      selected = "three";
+      level = "low";
+      await player.update({
+        sessionUpdate: "config_option_update",
+        configOptions: modeState().configOptions,
+      });
+    },
     turns,
     words: message.trim().split(/\s+/u).slice(1),
     folder: process.cwd(),
@@ -254,6 +353,7 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
     outcome = { stopReason: "cancelled" };
   }
   if (cancel.signal.aborted) outcome = { stopReason: "cancelled" };
+  if (name === "steer-keep" && cancel.signal.aborted && kept) await sayKept(sessionId);
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
   await ("error" in outcome
@@ -264,6 +364,16 @@ async function play(id: unknown, sessionId: string, message: string): Promise<vo
 
 async function replay(sessionId: string): Promise<void> {
   const turns = turnsOf(sessionId) ?? 0;
+  if (conversation)
+    for (const update of [
+      { sessionUpdate: "usage_update", used: 87, size: 100 },
+      { sessionUpdate: "compaction_update", compactionId: "old", status: "completed" },
+      {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ name: "old", description: "Old" }],
+      },
+    ])
+      await notify(sessionId, update);
   for (let turn = 1; turn <= turns; turn++) {
     const chunk = (kind: string, text: string) =>
       write({
@@ -287,6 +397,45 @@ async function untilReleased(): Promise<void> {
   while (!existsSync(releaseFile)) await sleep(20);
 }
 
+const notify = (sessionId: string, update: object) =>
+  write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+let kept: string | undefined;
+let steers = 0;
+async function sayKept(sessionId: string) {
+  await notify(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: kept },
+  });
+}
+async function concurrent(
+  id: unknown,
+  sessionId: string,
+  message: string,
+  token: unknown,
+  turn: Running,
+) {
+  if (turn.script === "steer-keep") {
+    kept = message;
+    return;
+  }
+  if (message === "refuse") return fail(id, -32602, "Not accepted");
+  const number = ++steers;
+  const signal = turn.cancel.signal;
+  await notify(sessionId, {
+    sessionUpdate: "user_message_chunk",
+    content: { type: "text", text: message },
+  });
+  const receipt = async () => {
+    await signalFile("take-" + number, signal);
+    for (let i = 0; i < 2; i++) await notify(sessionId, { sessionUpdate: "accepted", token });
+  };
+  const answer = async () => {
+    await signalFile("answer-" + number, signal);
+    await respond(id, { stopReason: "end_turn" });
+  };
+  await Promise.allSettled([receipt(), answer()]);
+}
+
 async function handle(id: unknown, method: string, params: Params): Promise<void> {
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
@@ -305,9 +454,15 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       protocolVersion: startScript === "version2" ? 2 : 1,
       agentCapabilities: {
         loadSession: capabilities.has("load"),
-        promptCapabilities: { image: false, audio: false, embeddedContext: false },
+        promptCapabilities: {
+          image: capabilities.has("image") && startScript !== "no-image",
+          audio: false,
+          embeddedContext: false,
+        },
         mcpCapabilities: { http: false, sse: false },
         sessionCapabilities: {
+          ...(listing === "retained" || listing === "private" ? { list: {} } : {}),
+          ...(capabilities.has("delete") && startScript !== "no-delete" ? { delete: {} } : {}),
           ...(capabilities.has("resume") ? { resume: {} } : {}),
           ...(capabilities.has("close") || capabilities.has("deaf-close") ? { close: {} } : {}),
         },
@@ -315,12 +470,40 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       authMethods: [],
       agentInfo: { name: "stand-in", version },
     });
+  } else if (method === "session/list") {
+    await respond(id, { sessions: startScript === "retained" ? [{ sessionId: "retained" }] : [] });
+  } else if (method === "session/delete") {
+    const sessionId = knownSession(params);
+    if (startScript === "hang-delete") {
+      writeFileSync(join(sessionsFolder, "deleting"), "");
+      return;
+    }
+    if (
+      !sessionId ||
+      !safeId(sessionId) ||
+      !capabilities.has("delete") ||
+      startScript === "refuse-delete"
+    )
+      return sessionNotFound(id);
+    unlinkSync(join(sessionsFolder, sessionId));
+    await respond(id, {});
   } else if (method === "authenticate") {
+    authenticated = params?.methodId === "silent";
     await respond(id, {});
   } else if (method === "session/new") {
     if (startScript === "silent") return;
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
+    if (
+      listing &&
+      (params?.cwd !== process.cwd() ||
+        (statSync(process.cwd()).mode & 0o777) !== 0o700 ||
+        readdirSync(process.cwd()).length ||
+        JSON.stringify(params?.mcpServers) !== "[]" ||
+        (listing === "private" && !authenticated))
+    )
+      return fail(id, -32000, authErrorText);
+    if (listing === "unsafe") return respond(id, { sessionId: "--all", ...modeState() });
     const sessionId = createSession();
     if (startScript === "trust-ask" || check) {
       await ask("session/request_permission", {
@@ -329,6 +512,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       });
     }
     await respond(id, { sessionId, ...modeState() });
+    if (conversation && startScript !== "no-commands")
+      await notify(sessionId, {
+        sessionUpdate: "available_commands_update",
+        availableCommands: startScript === "bad-commands" ? {} : standInCommands,
+      });
   } else if (method === "session/resume" || method === "session/load") {
     const sessionId = knownSession(params);
     if (startScript === "auth") return fail(id, -32000, authErrorText);
@@ -343,6 +531,32 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
+    if (conversation && params?.configId !== "mode" && method === "session/set_config_option") {
+      if (startScript === "hang-model") return;
+      if (startScript === "end-model") {
+        process.stdout.end();
+        return;
+      }
+      if (startScript === "held-model") await untilReleased();
+      const value = String(params?.value);
+      if (params?.configId === "engine" && ids.includes(value)) {
+        if (value === "one" && startScript === "restore-fails")
+          return fail(id, -32602, "Cannot restore");
+        selected = value;
+        level = "low";
+      } else if (
+        params?.configId === "effort-" + selected &&
+        startScript !== "refuse-level" &&
+        startScript !== "restore-fails"
+      )
+        level = value;
+      else return fail(id, -32602, "Unavailable");
+      if (startScript === "model-drift") modeSet = "plan";
+      const { configOptions } = modeState();
+      await notify(sessionId, { sessionUpdate: "config_option_update", configOptions });
+      await respond(id, { configOptions });
+      return;
+    }
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
     if (startScript === "held-switch") await untilReleased();
     modeSet = String(params?.modeId ?? params?.value);
@@ -374,7 +588,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const message = blocks
       .map((block: { text?: unknown }) => (typeof block?.text === "string" ? block.text : ""))
       .join("");
-    void play(id, sessionId, message);
+    if (conversation && running)
+      return concurrent(id, sessionId, message, (params?._meta as Params)?.receipt, running);
+    void play(id, sessionId, message, blocks);
   } else if (method === "session/close") {
     if (knownSession(params) === undefined) return sessionNotFound(id);
     if (!capabilities.has("deaf-close")) await respond(id, {});

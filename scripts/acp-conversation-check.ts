@@ -1,0 +1,305 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { acpCommands } from "../apps/server/src/acp-input.ts";
+import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
+import type { AgentModel, ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
+import { maxListed, maxTextLength, type AcpLogged } from "./acp-check.ts";
+import { answerUntil, type AnswerOptions } from "./acp-approvals-check.ts";
+import {
+  cut,
+  isFields,
+  turnTools,
+  type Fields,
+  type CheckResult,
+  type CheckView,
+} from "./claude-code-check.ts";
+import { mentionOf, redPng } from "./claude-code-conversation-check.ts";
+
+type Client = Pick<ClientConnection, "call" | "upload">;
+type Verdict = CheckResult & { status?: "unsupported" | "unverified" };
+
+export function judgement(name: string, outcome: boolean | "unsupported" | "unverified"): Verdict {
+  if (typeof outcome === "string")
+    return { name, status: outcome, passed: outcome === "unsupported", reason: outcome };
+  return { name, passed: outcome, reason: outcome ? "confirmed" : "not confirmed" };
+}
+
+export function conversationReport(results: readonly Verdict[]) {
+  return results
+    .slice(0, maxListed)
+    .map(({ name, status, passed }) =>
+      cut((status ?? (passed ? "pass" : "FAIL")) + "  " + name, maxTextLength),
+    );
+}
+
+export function conversationEvidence(
+  entries: readonly AcpLogged[],
+  session: string,
+  steer?: { word: string; hook: NonNullable<AcpHooks["steer"]> },
+) {
+  let opening: unknown;
+  let loading: unknown;
+  let reference: unknown;
+  let concurrent: Fields | undefined;
+  let accepted = false;
+  let prompt: unknown;
+  let updates: Fields[] = [];
+  let commands: unknown;
+  let completed = false;
+  for (const entry of entries) {
+    if (entry.session !== session) continue;
+    const { direction, message } = entry;
+    const params = isFields(message.params) ? message.params : {};
+    if (direction === "to") {
+      if (message.method === "initialize") {
+        reference = undefined;
+        commands = undefined;
+        opening = undefined;
+        loading = undefined;
+        concurrent = undefined;
+        accepted = false;
+        prompt = undefined;
+        updates = [];
+        completed = false;
+      }
+      if (message.method === "session/new") opening = message.id;
+      if (message.method === "session/load") loading = message.id;
+      if (message.method === "session/resume" || message.method === "session/load")
+        reference = params.sessionId;
+      if (
+        message.method === "session/prompt" &&
+        message.id !== undefined &&
+        params.sessionId === reference &&
+        typeof reference === "string"
+      ) {
+        if (prompt !== undefined) {
+          const [block] = Array.isArray(params.prompt) ? (params.prompt as unknown[]) : [];
+          if (
+            steer &&
+            isFields(block) &&
+            block.type === "text" &&
+            block.text === steer.word &&
+            isFields(params._meta)
+          )
+            concurrent = params._meta;
+          continue;
+        }
+        concurrent = undefined;
+        accepted = false;
+        prompt = message.id;
+        completed = false;
+        updates = [];
+      }
+      continue;
+    }
+    if (message.method === undefined && message.id !== undefined) {
+      if (message.id === loading) loading = undefined;
+      if (message.id === opening && isFields(message.result)) {
+        reference = message.result.sessionId;
+        opening = undefined;
+      }
+      if (message.id === prompt) {
+        completed = isFields(message.result) && message.result.stopReason === "end_turn";
+        prompt = undefined;
+      }
+    }
+    if (
+      loading !== undefined ||
+      message.method !== "session/update" ||
+      typeof reference !== "string" ||
+      !reference ||
+      params.sessionId !== reference ||
+      !isFields(params.update)
+    )
+      continue;
+    if (params.update.sessionUpdate === "available_commands_update")
+      commands = params.update.availableCommands;
+    if (prompt !== undefined) updates.push(params.update);
+    if (steer && concurrent) {
+      const token = steer.hook.receipt(params.update);
+      if (token && isDeepStrictEqual(steer.hook.metadata(token), concurrent)) accepted = true;
+    }
+  }
+  return { commands, updates, completed, accepted };
+}
+
+export function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {
+  const answer = items.flatMap((item) => (item.kind === "agent" ? [item.text] : [])).join(" ");
+  return (
+    /\bnautilus\b/iu.test(answer) &&
+    (!images || /\bred\b/iu.test(answer)) &&
+    (!files || /\bperiwinkle\b/iu.test(answer))
+  );
+}
+
+export function reportedModel(items: readonly TimelineItem[], model: AgentModel) {
+  const replies = items.filter((item) => item.kind === "agent");
+  return (
+    !!replies.length &&
+    replies.every((item) => item.model === model.name || item.model === model.id)
+  );
+}
+
+export async function conversationChecks(
+  client: Client,
+  view: CheckView,
+  hooks: AcpHooks,
+  project: string,
+  session: string,
+  person: AnswerOptions,
+  readEntries: () => Promise<readonly AcpLogged[]>,
+  models: AgentModel[],
+  announce?: (step: string) => void,
+) {
+  const results: Verdict[] = [];
+  const tools = turnTools(client, view, session, person.timing, announce);
+  const evidence = async () => conversationEvidence(await readEntries(), session);
+  const wait = async (since: number, seq: number) => {
+    await answerUntil(client, view, session, since, tools.settledAfter(seq), person);
+    return view.itemsAfter(since);
+  };
+  const [, second] = models;
+  if (second) {
+    await client.call("sessions.setModel", {
+      session,
+      model: second.id,
+      thinkingLevel: second.defaultThinkingLevel,
+    });
+    const { since, seq } = await tools.begin("switched model", "Reply with just ok.");
+    const items = await wait(since, seq);
+    results.push(judgement("model switch", view.state === "done" && reportedModel(items, second)));
+  } else results.push(judgement("model switch", hooks.models ? "unverified" : "unsupported"));
+  const offered = await evidence();
+  if (hooks.commands) {
+    const observed = acpCommands(hooks, offered.commands, () => {});
+    const listed = await client.call("sessions.commands", { session });
+    results.push(
+      judgement(
+        "commands",
+        observed ? listed.known && isDeepStrictEqual(listed.commands, observed) : "unverified",
+      ),
+    );
+  } else results.push(judgement("commands", "unsupported"));
+  if (hooks.compactCommand) {
+    const { since, seq } = await tools.begun("compaction", () =>
+      client.call("sessions.compact", { session }),
+    );
+    const items = await wait(since, seq);
+    const observed = await evidence();
+    const compact = items.find((item) => item.kind === "compaction");
+    results.push(
+      judgement(
+        "compaction",
+        !compact
+          ? "unverified"
+          : observed.completed &&
+              compact.trigger === "manual" &&
+              compact.status === "done" &&
+              observed.updates.some(
+                (row) => row.sessionUpdate === "compaction_update" && row.status === "completed",
+              ),
+      ),
+    );
+  } else results.push(judgement("compaction", "unsupported"));
+  if (hooks.contextUsage) {
+    const usage = (await evidence()).updates.findLast(
+      (row) => row.sessionUpdate === "usage_update",
+    );
+    const context = view.session?.data.context;
+    results.push(
+      judgement(
+        "context",
+        usage
+          ? !!context && context.used === usage.used && context.limit === usage.size
+          : "unverified",
+      ),
+    );
+  } else results.push(judgement("context", "unsupported"));
+  const attachments: string[] = [];
+  const ask = ["the first word of the mentioned file"];
+  if (hooks.images) {
+    attachments.push((await client.upload({ name: "square.png", bytes: redPng() })).attachment.id);
+    ask.push("the colour of the image");
+  } else results.push(judgement("images", "unsupported"));
+  if (hooks.files) {
+    attachments.push(
+      (await client.upload({ name: "attached.txt", bytes: Buffer.from("periwinkle shell\n") }))
+        .attachment.id,
+    );
+    ask.push("the first word of the attached file");
+  } else results.push(judgement("files", "unsupported"));
+  await writeFile(join(project, "mentioned.txt"), "nautilus shell\n");
+  const { since, seq } = await tools.begin(
+    "attachments and a mention",
+    "Reply with " + ask.join(" and ") + ". " + mentionOf("mentioned.txt"),
+    attachments,
+  );
+  const items = await wait(since, seq);
+  results.push(
+    judgement(
+      "attachments and a mention",
+      view.state === "done" && attachmentAnswer(items, !!hooks.images, !!hooks.files),
+    ),
+  );
+  const words: string[] = [];
+  if (!hooks.steer) results.push(judgement("steering", "unsupported"));
+  else
+    for (const stop of [false, true]) {
+      const name = stop ? "steering and stopping" : "steering";
+      const word = "shell" + randomUUID().replaceAll("-", "");
+      const turn = await tools.begin(
+        name,
+        "Read notes.txt in four separate tool calls. Include any word I send between calls in the reply.",
+      );
+      const settled = tools.settledAfter(turn.seq);
+      await answerUntil(
+        client,
+        view,
+        session,
+        turn.since,
+        () =>
+          settled() ||
+          view.itemsAfter(turn.since).some((i) => i.kind === "tool" && i.status === "done"),
+        person,
+      );
+      if (settled()) {
+        results.push(judgement(name, "unverified"));
+        continue;
+      }
+      words.push(word);
+      await client.call("sessions.send", { session, text: word, delivery: "steer" });
+      if (stop) await client.call("sessions.stop", { session });
+      const observed = await wait(turn.since, turn.seq);
+      const { accepted, completed } = conversationEvidence(await readEntries(), session, {
+        word,
+        hook: hooks.steer,
+      });
+      const received = observed.filter((item) => item.kind === "user" && item.text === word);
+      const queue = (await client.call("sessions.queue", { session })).entries.filter(
+        (row) => row.text === word,
+      );
+      const index = observed.findIndex((item) => item.kind === "user" && item.text === word);
+      const reply = observed.some((item) => item.kind === "agent" && item.text.includes(word));
+      results.push(
+        judgement(
+          name,
+          observed.filter((item) => item.kind === "turn-end").length === 1 &&
+            (stop
+              ? view.state === "stopped" &&
+                received.length === Number(accepted) &&
+                queue.length === Number(!accepted)
+              : view.state === "done" &&
+                completed &&
+                accepted &&
+                received.length === 1 &&
+                !queue.length &&
+                reply &&
+                observed.slice(index + 1).some((i) => i.kind === "tool") &&
+                observed.filter((item) => item.kind === "user").length === 2),
+        ),
+      );
+    }
+  return { results, words };
+}

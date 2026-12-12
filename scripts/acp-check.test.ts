@@ -1,4 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
+import {
+  attachmentAnswer,
+  conversationEvidence,
+  conversationReport,
+  judgement,
+  reportedModel,
+} from "./acp-conversation-check.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import type { Agent, ItemContent, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
@@ -466,4 +473,117 @@ describe("formatReport", () => {
     const text = formatReport({ ...base, configChanges: ["/h/a.json changed"] }).join("\n");
     expect(text).toContain("Configuration files changed: /h/a.json changed");
   });
+});
+
+test("the conversation check uses the last prompt of the exact client and ACP session", () => {
+  const prompt = (id: number) =>
+    logged("to", { method: "session/prompt", id, params: { sessionId: "a1" } });
+  const end = (id: number) => logged("from", { id, result: { stopReason: "end_turn" } });
+  const usage = (used: number) => update({ sessionUpdate: "usage_update", used, size: 2 });
+  const rows = [
+    logged("to", { id: 0, method: "session/new" }),
+    logged("from", { id: 0, result: { sessionId: "a1" } }),
+    prompt(1),
+    usage(1),
+    end(1),
+    update({ sessionUpdate: "available_commands_update", availableCommands: [] }),
+    prompt(2),
+    { ...usage(3), session: "another" },
+    logged("from", {
+      method: "session/update",
+      params: { sessionId: "other", update: { sessionUpdate: "usage_update", used: 4 } },
+    }),
+    end(1),
+    usage(5),
+    end(2),
+    usage(6),
+  ];
+  expect(conversationEvidence(rows, "s1")).toEqual({
+    commands: [],
+    accepted: false,
+    updates: [{ sessionUpdate: "usage_update", used: 5, size: 2 }],
+    completed: true,
+  });
+  expect(conversationEvidence([...rows, logged("to", { method: "initialize" })], "s1")).toEqual({
+    commands: undefined,
+    accepted: false,
+    updates: [],
+    completed: false,
+  });
+});
+
+test("the conversation check judges only agent answers and the capabilities under test", () => {
+  const model = {
+    id: "a",
+    name: "A",
+    default: true,
+    description: null,
+    thinkingLevels: [],
+    defaultThinkingLevel: null,
+  };
+  expect(reportedModel([agentItem("A")], model)).toBe(false);
+  expect(
+    reportedModel(
+      [item({ kind: "agent", model: "A", author: "Ada", text: "x", streaming: false })],
+      model,
+    ),
+  ).toBe(true);
+  expect(attachmentAnswer([userItem("red periwinkle nautilus")], true, true)).toBe(false);
+  expect(attachmentAnswer([agentItem("red nautilus")], true, true)).toBe(false);
+  expect(attachmentAnswer([agentItem("red nautilus")], true, false)).toBe(true);
+  expect(attachmentAnswer([agentItem("red periwinkle nautilus")], true, true)).toBe(true);
+  expect(attachmentAnswer([agentItem("red periwinkle nautiluses")], true, true)).toBe(false);
+});
+
+test("the ordinary report separates unsupported and unverified checks without printing private evidence", () => {
+  const bad = {
+    name: "x".repeat(601),
+    passed: false,
+    reason: "do not print credentials, private ids or answers",
+  };
+  const lines = conversationReport([
+    judgement("commands", "unsupported"),
+    judgement("images", "unverified"),
+    ...Array(50).fill(bad),
+  ]);
+  expect(lines).toHaveLength(50);
+  expect(lines.slice(0, 2)).toEqual(["unsupported  commands", "unverified  images"]);
+  expect(lines.join(" ")).not.toContain("private");
+  expect(lines.every((line) => line.length <= 600)).toBe(true);
+});
+
+test("the check needs a receipt for the concurrent prompt in the same live turn", () => {
+  const steer = {
+    word: "unique",
+    hook: {
+      metadata: (token: string) => ({ token }),
+      receipt: (row: Record<string, unknown>) =>
+        row.sessionUpdate === "accepted" && typeof row.token === "string" ? row.token : undefined,
+    },
+  };
+  const opening = [
+    logged("to", { id: 0, method: "session/load", params: { sessionId: "a1" } }),
+    update({ sessionUpdate: "available_commands_update", availableCommands: [] }),
+    logged("from", { id: 0, result: {} }),
+    logged("to", { id: 1, method: "session/prompt", params: { sessionId: "a1" } }),
+  ];
+  const prompt = logged("to", {
+    id: 2,
+    method: "session/prompt",
+    params: {
+      sessionId: "a1",
+      prompt: [{ type: "text", text: "unique" }],
+      _meta: { token: "right" },
+    },
+  });
+  const end = logged("from", { id: 1, result: { stopReason: "end_turn" } });
+  const receipt = update({ sessionUpdate: "accepted", token: "right" });
+  const check = (...rows: AcpLogged[]) => conversationEvidence([...opening, ...rows], "s1", steer);
+  expect(check(prompt, end, receipt)).toMatchObject({ accepted: true, commands: undefined });
+  expect(check(end, prompt, receipt).accepted).toBe(false);
+  expect(check(prompt, update({ sessionUpdate: "accepted", token: "wrong" }), end).accepted).toBe(
+    false,
+  );
+  expect(check(prompt, { ...receipt, session: "elsewhere" }, end).accepted).toBe(false);
+  expect(check(prompt, receipt, end, prompt).accepted).toBe(false);
 });
