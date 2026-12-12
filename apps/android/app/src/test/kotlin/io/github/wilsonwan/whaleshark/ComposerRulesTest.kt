@@ -212,7 +212,7 @@ class ComposerRulesTest {
 
     private fun send() {
         controls.draft = Draft("hello")
-        controls.send(connection, controls.draft)
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
     }
 
     @Test fun sendStaysOnItsConnection() = replacedBeforeDispatch(tap = ::send)
@@ -350,7 +350,7 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         owner.agents.refresh(source)
         old.draft = Draft("private")
-        old.send(source, old.draft)
+        old.send(source, old.draft, "fake", SendAction.SEND)
         assertEquals("", controls.draft.text)
         assertNull(owner.agents.current(source))
         assertEquals(1, machine.params("agents.list").size)
@@ -365,7 +365,7 @@ class ComposerRulesTest {
         owner.selected.value = "s"
         testScheduler.runCurrent()
         assertEquals("private", controls.draft.text)
-        controls.send(source, controls.draft)
+        controls.send(source, controls.draft, "fake", SendAction.SEND)
         controls.switch(source, PermissionMode.AUTO)
         controls.stop(connection, null)
         testScheduler.runCurrent()
@@ -382,7 +382,7 @@ class ComposerRulesTest {
             val gate = machine.hold(method)
             repeat(2) {
                 when (action) {
-                    "send" -> controls.send(connection, controls.draft)
+                    "send" -> controls.send(connection, controls.draft, "fake", SendAction.SEND)
                     "stop" -> controls.stop(connection, null)
                     else -> controls.switch(connection, PermissionMode.AUTO)
                 }
@@ -609,9 +609,9 @@ class ComposerRulesTest {
         open()
         val stale = Draft("old")
         controls.draft = Draft("new")
-        controls.send(connection, stale)
+        controls.send(connection, stale, "fake", SendAction.SEND)
         controls.draft = Draft("blocked", 100001)
-        controls.send(connection, controls.draft)
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
         controls.draft = Draft("ready")
         val held =
             FakeMachine.session("s").sessionData {
@@ -623,7 +623,7 @@ class ComposerRulesTest {
             }
         machine.change(held)
         testScheduler.runCurrent()
-        controls.send(connection, controls.draft)
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
         controls.stop(connection, null)
         controls.stop(connection, SessionHold("work", 6))
         testScheduler.runCurrent()
@@ -634,7 +634,7 @@ class ComposerRulesTest {
         machine.change(FakeMachine.session("s"))
         testScheduler.runCurrent()
         val gate = machine.hold("sessions.send")
-        controls.send(connection, controls.draft)
+        controls.send(connection, controls.draft, "fake", SendAction.SEND)
         testScheduler.runCurrent()
         controls.draft = Draft("ready")
         gate.complete(Unit)
