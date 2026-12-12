@@ -42,6 +42,7 @@ sealed interface EntityData {
         val request: SessionRequest?,
         val mode: String?,
         val queue: SessionQueue?,
+        val hold: SessionHold? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -75,6 +76,8 @@ enum class SessionState(val wire: String) {
 /** [kind] is an open set. [at] is in milliseconds since the epoch; [seq] is its timeline item's. */
 data class SessionRequest(val id: String, val kind: String, val at: Long, val seq: Long)
 
+data class SessionHold(val reason: String, val until: Long)
+
 data class SessionQueue(val count: Long, val version: Long)
 
 /** [entities] holds only kinds this version knows. */
@@ -93,8 +96,8 @@ data class DirectoryChange(
     val entities: List<Entity>,
 )
 
-private val agentId = Regex("[a-z][a-z0-9]*")
-private val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
+internal val agentId = Regex("[a-z][a-z0-9]*")
+internal val requestId = Regex("[A-Za-z0-9-]{1,${ProtocolLimits.MAX_REQUEST_ID_LENGTH}}")
 
 private val entityDataReaders: Map<String, (Fields) -> EntityData> =
     mapOf(
@@ -125,7 +128,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
             },
     )
 
-private fun readSession(data: Fields): EntityData.Session {
+internal fun readSession(data: Fields): EntityData.Session {
     val agent = data.string("agent")
     if (!agentId.matches(agent) || agent.length > ProtocolLimits.MAX_AGENT_ID_LENGTH) {
         invalid(
@@ -145,6 +148,14 @@ private fun readSession(data: Fields): EntityData.Session {
         mode =
             data.optional("mode") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
+            },
+        hold =
+            data.nullable("hold") { value, path ->
+                val hold = Fields(readObject(value, path), path)
+                SessionHold(
+                    hold.text("reason", ProtocolLimits.MAX_HOLD_REASON_LENGTH),
+                    hold.count("until"),
+                )
             },
         queue =
             data.optional("queue") { value, path ->

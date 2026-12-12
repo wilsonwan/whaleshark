@@ -1,0 +1,202 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MachineConnection
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.machines.Machines
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal const val LAN_REFUSED =
+    "Whaleshark may not reach your local network. Allow it in the app's settings, or use the machine's tailnet address."
+internal const val SAVE_FAILED =
+    "Could not save the change. Check the host keys and available storage."
+internal const val DAMAGED = "The saved machines could not be read."
+
+open class WhalesharkApp : Application() {
+    internal lateinit var shell: Shell
+    private lateinit var machines: Machines
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
+
+    override fun onCreate() {
+        super.onCreate()
+        val prompts = PromptQueue()
+        machines = createMachines(prompts)
+        shell =
+            Shell(
+                prompts,
+                machines,
+                scope,
+                { noBackupFilesDir },
+            ) {
+                Build.VERSION.SDK_INT < 37 ||
+                    checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+                        PackageManager.PERMISSION_GRANTED
+            }
+        scope.launch { shell.load() }
+    }
+
+    override fun onTerminate() {
+        scope.cancel()
+        machines.close()
+        super.onTerminate()
+    }
+}
+
+internal data class Machine(val entry: MachineEntry, val connection: MachineConnection?)
+
+internal sealed interface AddState {
+    data object Idle : AddState
+
+    data object Saving : AddState
+
+    data class Saved(val entry: MachineEntry) : AddState
+}
+
+internal data class ConfirmRemoval(val pins: Map<Address, HostKey>)
+
+internal class Shell(
+    val prompts: PromptQueue,
+    private val engine: Machines,
+    private val scope: CoroutineScope,
+    folder: () -> File,
+    private val allowed: () -> Boolean,
+) {
+    private val connections
+        get() = engine.connections
+
+    val keys
+        get() = engine.phoneKeys
+
+    private val known
+        get() = engine.knownHosts
+
+    private val file by lazy { SavedMachines(folder, known) }
+    val addState = MutableStateFlow<AddState>(AddState.Idle)
+    var pendingPermission: String? = null
+    val machines = MutableStateFlow<List<Machine>?>(null)
+    val message = MutableStateFlow<String?>(null)
+    private val changes = Mutex()
+    private val entries
+        get() = machines.value.orEmpty().map { it.entry }
+
+    suspend fun load() = changes.withLock {
+        val saved =
+            withContext(Dispatchers.IO) {
+                try {
+                    file.read()
+                } catch (_: Exception) {
+                    Saved(emptyList(), true)
+                }
+            }
+        if (saved.damaged) message.value = DAMAGED
+        publish(saved.entries)
+    }
+
+    private fun publish(all: List<MachineEntry>) {
+        val permission = allowed()
+        connections.update(all.mapNotNull { it.reachable(Build.VERSION.SDK_INT, permission) })
+        machines.value =
+            all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map {
+                Machine(it, connections.get(it.id))
+            }
+    }
+
+    fun refreshPermission() {
+        if (machines.value != null) publish(entries)
+    }
+
+    fun needsPermission(entry: MachineEntry) =
+        entry.needsPermission(Build.VERSION.SDK_INT, allowed())
+
+    fun connect(id: String) {
+        refreshPermission()
+        connections.get(id)?.connect()
+    }
+
+    suspend fun pins(entry: MachineEntry) =
+        withContext(Dispatchers.IO) {
+            entry.addresses
+                .mapNotNull { address -> known.find(entry.id, address)?.let { address to it } }
+                .toMap()
+        }
+
+    suspend fun forget(id: String, address: Address) =
+        withContext(Dispatchers.IO) {
+            changes.withLock { known.forget(id, address) }
+        }
+
+    fun add(form: Form, pins: Map<Address, HostKey>) {
+        if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
+        scope.launch {
+            try {
+                changes.withLock {
+                    if (pins.isNotEmpty()) require(form.duplicate(entries) == null)
+                    val next = form.entry(UUID.randomUUID().toString())
+                    val updated = entries + next
+                    withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+                    publish(updated)
+                    addState.value = AddState.Saved(next)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message.value = SAVE_FAILED
+            } finally {
+                addState.compareAndSet(AddState.Saving, AddState.Idle)
+            }
+        }
+    }
+
+    suspend fun edit(
+        old: MachineEntry,
+        form: Form?,
+        confirmed: Map<Address, HostKey>,
+    ): ConfirmRemoval? =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
+            changes.withLock {
+                require(old in entries)
+                val next = form?.entry(old.id)
+                val removed =
+                    old.addresses.filter { a -> next?.addresses.orEmpty().none { a.same(it) } }
+                val forget =
+                    if (next == null) removed
+                    else {
+                        val current = pins(old)
+                        val pinned = removed.filter { it in current }
+                        if (pinned.any { current[it] != confirmed[it] })
+                            return@withLock ConfirmRemoval(current)
+                        pinned
+                    }
+                val updated = (entries - old) + listOfNotNull(next)
+                withContext(Dispatchers.IO) { file.write(updated) }
+                publish(updated)
+                try {
+                    withContext(Dispatchers.IO) {
+                        for (address in forget) known.forget(old.id, address)
+                    }
+                } catch (_: Exception) {
+                    message.value = "Some host keys could not be removed."
+                }
+                null
+            }
+        }
+}

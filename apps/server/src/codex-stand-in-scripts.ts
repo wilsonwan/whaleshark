@@ -12,6 +12,9 @@ export interface ThreadRequest {
 
 export interface StandInPlayer {
   readonly thread: string;
+  readonly params: Fields;
+  readonly mode: StartMode | undefined;
+  take(): { params: Fields; answer(): Promise<void> } | undefined;
   readonly turn: string;
   readonly folder: string;
   readonly priorTurns: number;
@@ -39,6 +42,16 @@ export interface StandInPlayer {
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
 export const startModes = [
+  "hang-models",
+  "fail-models",
+  "hang-steer",
+  "live-model",
+  "refuse-model",
+  "reject-compact",
+  "stop-compact",
+  "fail-compact",
+  "early-compact",
+  "hang-compact",
   "startup",
   "no-initialize",
   "thread-error",
@@ -367,8 +380,8 @@ async function begin(player: StandInPlayer, text: string): Promise<void> {
   const user = {
     type: "userMessage",
     id,
-    clientId: null,
-    content: [{ type: "text", text, text_elements: [] }],
+    clientId: player.params.clientUserMessageId,
+    content: player.params.input ?? [{ type: "text", text, text_elements: [] }],
   };
   await item(player, "started", user);
   await item(player, "completed", user);
@@ -491,7 +504,107 @@ async function playOne(
   await finish(player);
 }
 
+function usage(player: StandInPlayer, totalTokens: number) {
+  return player.notify("thread/tokenUsage/updated", {
+    threadId: player.thread,
+    turnId: player.turn,
+    tokenUsage: {
+      total: { ...emptyUsage, totalTokens: 10000 },
+      last: { ...emptyUsage, totalTokens },
+      modelContextWindow: 4096,
+    },
+  });
+}
+
+function describeInput(params: Fields): string {
+  return (params.input as Fields[])
+    .map((block) =>
+      block.type === "text"
+        ? String(block.text)
+        : block.type === "skill"
+          ? `skill ${String(block.name)} ${String(block.path)}`
+          : String(block.path),
+    )
+    .join("\n");
+}
+
+async function steer(player: StandInPlayer) {
+  await begin(player, "steer");
+  for (let step = 1; step <= 2; step++) {
+    const id = player.itemId();
+    const command = "step " + step;
+    await item(player, "started", commandItem(player, id, command, undefined));
+    await player.waitForFile("step-" + step);
+    await item(
+      player,
+      "completed",
+      commandItem(player, id, command, { status: "completed", output: "", exitCode: 0 }),
+    );
+    const message = player.take();
+    if (message) {
+      const user = {
+        type: "userMessage",
+        id: player.itemId(),
+        clientId: message.params.clientUserMessageId,
+        content: message.params.input,
+      };
+      await item(player, "started", user);
+      await item(player, "completed", user);
+      await message.answer();
+      await say(player, [describeInput(message.params)], false);
+    }
+  }
+  await finish(player);
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  steer,
+  "steer-drop": steer,
+  "steer-refuse": steer,
+  models: (player) =>
+    playOne(player, "models", [`${String(player.params.model)} ${String(player.params.effort)}`]),
+  look: (player) => playOne(player, "look", [describeInput(player.params)]),
+  async reroute(player) {
+    await begin(player, "reroute");
+    await player.notify("model/rerouted", {
+      threadId: player.thread,
+      turnId: player.turn,
+      toModel: "large",
+    });
+    await say(player, ["Rerouted"], true);
+    await finish(player);
+  },
+  async usage(player) {
+    await begin(player, "usage");
+    for (const count of [30, 40, 50]) await usage(player, count);
+    await finish(player);
+  },
+  async skills(player) {
+    await begin(player, "skills");
+    await player.notify("skills/changed", {});
+    await say(player, [describeInput(player.params)], false);
+    await finish(player);
+  },
+  async "manual-compact"(player) {
+    if (player.mode === "reject-compact") return player.refuseTurn("Cannot compact");
+    if (player.mode !== "early-compact") await player.answerTurn();
+    if (player.mode === "hang-compact") return;
+    await player.notify("turn/started", {
+      threadId: player.thread,
+      turn: player.turnObject("inProgress", null),
+    });
+    await usage(player, 2000);
+    const compact = contextCompaction(player.itemId());
+    await item(player, "started", compact);
+    if (player.mode === "stop-compact") await player.waitForFile("release");
+    if (player.mode === "fail-compact")
+      return finish(player, "failed", { message: "Cannot compact" });
+    await usage(player, 120);
+    await item(player, "completed", compact);
+    await player.notify("thread/compacted", { threadId: player.thread, turnId: player.turn });
+    await finish(player);
+    if (player.mode === "early-compact") await player.answerTurn();
+  },
   default: (player) => playItems(player, "default", true),
 
   nodelta: (player) => playItems(player, "nodelta", false),

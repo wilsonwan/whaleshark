@@ -1,0 +1,130 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
+import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.theme.ColorToken
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+internal data class Status(val words: String, val color: ColorToken)
+
+internal fun MachineState.status(now: Long): Status =
+    with(ColorTokens) {
+        when (val state = this@status) {
+            MachineState.Idle -> Status("Not connected", textMuted)
+            is MachineState.Connecting -> Status("Connecting…", statusWorking)
+            is MachineState.Connected ->
+                Status("Connected · ${state.app.version.oneLine()}", statusDone)
+            is MachineState.Reconnecting -> {
+                val seconds = ((state.nextAttemptAt - now + 999) / 1000).coerceAtLeast(0)
+                Status("Reconnecting in $seconds s · ${state.lastFailure.oneLine()}", statusWorking)
+            }
+            is MachineState.NeedsPerson -> {
+                val reason =
+                    when (state.reason) {
+                        is NeedsPersonReason.HostKeyUnknown -> "unknown host key"
+                        is NeedsPersonReason.HostKeyChanged -> "changed host key"
+                        NeedsPersonReason.SignInNeeded -> "sign-in needed"
+                        NeedsPersonReason.AuthRejected -> "sign-in rejected"
+                        NeedsPersonReason.KeyUnreadable -> "phone key unreadable"
+                    }
+                Status("Needs you · $reason", statusApprBadgeFg)
+            }
+            is MachineState.NotInstalled ->
+                Status(
+                    if (state.reason == NotInstalledReason.Missing) "Whaleshark is not installed"
+                    else "The server needs an update",
+                    statusError,
+                )
+            is MachineState.NotRunning -> Status("The server is not running", statusError)
+            is MachineState.Incompatible ->
+                Status("Needs an update: the server speaks protocol ${state.protocol}", statusError)
+            is MachineState.Failed -> Status(state.message.oneLine(), statusError)
+        }
+    }
+
+internal fun MachineState.warnings() =
+    when (this) {
+        is MachineState.Connected -> changedHostKeys
+        is MachineState.NeedsPerson -> listOfNotNull(reason as? NeedsPersonReason.HostKeyChanged)
+        else -> emptyList()
+    }
+
+internal fun EntityData.Session.status(): Status =
+    with(ColorTokens) {
+        when (state) {
+            SessionState.IDLE -> Status("Idle", textMuted)
+            SessionState.STOPPED -> Status("Stopped", textMuted)
+            SessionState.DONE -> Status("Done", statusDone)
+            SessionState.WORKING -> Status("Working", statusWorking)
+            SessionState.ERROR -> Status("Error", statusError)
+            SessionState.NEEDS_YOU ->
+                Status(
+                    when (request?.kind) {
+                        null -> "Needs you"
+                        "approval" -> "Needs you: Approval"
+                        "question" -> "Needs you: Question"
+                        "trust" -> "Needs you: Trust"
+                        else -> "Needs you: Request"
+                    },
+                    statusApprBadgeFg,
+                )
+        }
+    }
+
+internal data class SessionRow(
+    val id: String,
+    val session: EntityData.Session,
+    val project: String,
+) {
+    val title =
+        with(session.title) {
+            val end =
+                if (length > 400 || codePointCount(0, length) > 200) offsetByCodePoints(0, 200)
+                else length
+            substring(0, end).oneLine().ifEmpty { "New session" }
+        }
+    val status = session.status()
+    val label = "$title, $project, ${status.words}"
+    val at =
+        if (session.state == SessionState.NEEDS_YOU) session.request?.at ?: session.lastActivity
+        else session.lastActivity
+}
+
+internal fun DirectorySnapshot.sessions() =
+    entities.values
+        .mapNotNull { entity ->
+            val session = entity.data as? EntityData.Session ?: return@mapNotNull null
+            val project =
+                entities[EntityKey("project", session.project)]?.data as? EntityData.Project
+            SessionRow(entity.id, session, project?.name?.oneLine() ?: "Unknown project")
+        }
+        .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
+
+internal fun ago(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val minutes = (now - at) / 60000
+    return when {
+        minutes < 1 -> "now"
+        minutes < 60 -> "${minutes}m"
+        minutes < 1440 -> "${minutes/60}h"
+        minutes < 7 * 1440 -> "${minutes/1440}d"
+        else -> {
+            val date = Instant.ofEpochMilli(at).atZone(zone)
+            val year = Instant.ofEpochMilli(now).atZone(zone).year
+            date.format(
+                DateTimeFormatter.ofPattern(
+                    if (year == date.year) "d MMM" else "d MMM yyyy",
+                    Locale.ENGLISH,
+                )
+            )
+        }
+    }
+}
