@@ -563,9 +563,11 @@ test("a zeroed first result after a resume leaves the stored totals in place", a
     ]),
   });
   await turn(run, "usage-zero");
+  await turn(run, "usage-resumed");
   await turn(run, "usage-two");
   expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
-    { model: "first", input: 10, output: 2, reasoning: 2, cost: 1 },
-    { model: "second", input: 10, output: 2, cost: 6 },
+    { model: "second", input: 0, output: 2, cost: 4 },
+    { model: "first", input: 10, output: 2, reasoning: 2, cost: 3 },
+    { model: "second", input: 10, output: 0, cost: 0 },
   ]);
 });

@@ -732,6 +732,7 @@ function usageResult(
   output: number,
   a?: number,
   b?: number,
+  secondOutput = output + 1,
 ): StandInScript {
   const modelUsage = {
     first: {
@@ -744,7 +745,7 @@ function usageResult(
     },
     second: {
       inputTokens: input,
-      outputTokens: output + 1,
+      outputTokens: secondOutput,
       cacheReadInputTokens: 0,
       cacheCreationInputTokens: 0,
       costUSD: b,
@@ -755,6 +756,7 @@ function usageResult(
 
 export const standInScripts: Record<string, StandInScript> = {
   "usage-one": usageResult(0.0000105, 10, 4, 0.000007, 0.000003),
+  "usage-resumed": usageResult(0.000015, 10, 4, 0.000007, 0.000008, 7),
   "usage-two": usageResult(0.000018, 20, 6, 0.000009, 0.000008),
   "usage-three": usageResult(0.000023, 35, 9, 0.000012, 0.00001),
   "usage-reset": usageResult(0.000004, 1, 2),

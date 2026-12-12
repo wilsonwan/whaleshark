@@ -1063,6 +1063,29 @@ describe("the mode Claude Code reports", () => {
     expect(run.events).toHaveLength(1);
   });
 
+  test("a late result after a refused mode accounts for usage without ending the turn again", () => {
+    const run = start(text);
+    const result = (n: number) => ({
+      ...success,
+      total_cost_usd: n,
+      modelUsage: {
+        m: {
+          inputTokens: n,
+          outputTokens: n,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      },
+    });
+    run.feed(init(), result(2), result(5));
+    expect(run.events).toMatchObject([
+      { type: "turn-ended", outcome: "failed" },
+      { type: "usage", input: 2, cost: 2000000 },
+      { type: "usage", input: 3, cost: 3000000 },
+      { type: "turn-ended", outcome: "done" },
+    ]);
+  });
+
   test("after the discarded result the next turn maps as any other", () => {
     const run = start(text);
     run.feed(init(), success);
@@ -1468,4 +1491,40 @@ test("a cost without a model is recorded up to the adapter limit", () => {
     { model: null, cost: 1000000000000 },
   ]);
   expect(run.drops).toHaveLength(1);
+});
+
+test("a resumed model uses the id as stored even when the SDK sends a longer one", () => {
+  const events: AdapterEvent[] = [];
+  const mapping = new ClaudeCodeMapping({
+    usageSoFar: {
+      cost: 1n,
+      models: new Map([
+        [
+          "m".repeat(100),
+          { input: 3n, output: 1n, cacheRead: 0n, cacheWrite: 0n, reasoning: null, cost: 1n },
+        ],
+      ]),
+    },
+    report: (event) => events.push(event),
+    drop: () => {},
+    init: () => undefined,
+    startupFailed: () => {},
+  });
+  mapping.message({
+    ...success,
+    total_cost_usd: 0.000003,
+    modelUsage: {
+      ["m".repeat(101)]: {
+        inputTokens: 8,
+        outputTokens: 2,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        costUSD: 0.000003,
+      },
+    },
+  });
+  expect(events).toMatchObject([
+    { type: "usage", input: 5, output: 1, cost: 2 },
+    { type: "turn-ended" },
+  ]);
 });

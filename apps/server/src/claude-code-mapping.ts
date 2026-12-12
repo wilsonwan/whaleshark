@@ -134,6 +134,7 @@ export class ClaudeCodeMapping {
 
   #discard(message: Fields): void {
     if (message.type !== "result") return;
+    this.#usage.result(message, this.#sink);
     this.#discarding = false;
     this.#reset();
   }

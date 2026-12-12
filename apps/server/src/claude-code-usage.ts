@@ -1,3 +1,4 @@
+import { maxModelIdLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import type { AdapterEvent, Usage, UsageSoFar } from "./adapter.ts";
 
@@ -25,7 +26,11 @@ const usage = z.object({
   costUSD: dollars.optional(),
 });
 
-function difference(value: Usage<bigint>, before: Usage<bigint> | undefined): Usage<bigint> {
+function difference(
+  value: Usage<bigint>,
+  before: Usage<bigint> | undefined,
+  recordedShares: boolean,
+): Usage<bigint> {
   if (!before) return value;
   const delta = {
     input: value.input - before.input,
@@ -35,6 +40,7 @@ function difference(value: Usage<bigint>, before: Usage<bigint> | undefined): Us
     reasoning: value.reasoning === null ? null : value.reasoning - (before.reasoning ?? 0n),
     cost: value.cost === null ? null : value.cost - (before.cost ?? 0n),
   };
+  if (recordedShares && delta.cost !== null && delta.cost < 0n) delta.cost = 0n;
   return Object.values(delta).some((n) => n !== null && n < 0n) ? value : delta;
 }
 
@@ -66,8 +72,10 @@ function nonzero(values: Usage<bigint>) {
 
 export class ClaudeCodeUsage {
   #previous: UsageSoFar;
+  #recordedShares: boolean;
 
   constructor(previous?: UsageSoFar) {
+    this.#recordedShares = previous !== undefined;
     this.#previous = previous ?? { cost: 0n, models: new Map() };
   }
 
@@ -97,7 +105,8 @@ export class ClaudeCodeUsage {
       };
       current.models.set(model, value);
       if (nonzero(value)) empty = false;
-      const delta = difference(value, this.#previous.models.get(model));
+      const previousId = this.#recordedShares ? model.slice(0, maxModelIdLength) : model;
+      const delta = difference(value, this.#previous.models.get(previousId), this.#recordedShares);
       if (nonzero(delta)) parts.push({ model, ...delta });
     }
     if (empty) return;
@@ -115,6 +124,7 @@ export class ClaudeCodeUsage {
       });
     if (parts.length) split(parts, cost);
     this.#previous = current;
+    this.#recordedShares = false;
     for (const part of parts) {
       if ((part.cost ?? 0n) > 1_000_000_000_000n) {
         sink.drop("Claude Code cost outside the allowed range");
