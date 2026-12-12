@@ -297,7 +297,9 @@ class NewSessionTest {
 
     @Test
     fun lostSendKeepsBothDraftsWhenOccupiedAndNeverReplays() = runTest {
-        for (occupied in listOf(false, true)) {
+        val chips = listOf(Attachment("a", AttachmentKind.FILE, "log", 123, null))
+        for (existing in listOf(Draft(), Draft("existing"), Draft(attachments = chips))) {
+            val occupied = !existing.empty
             val fake = FakeMachine(backgroundScope)
             fake.connect()
             val machine = owner(fake)
@@ -306,7 +308,7 @@ class NewSessionTest {
             testScheduler.runCurrent()
             machine.selected.value = "s-3"
             testScheduler.runCurrent()
-            if (occupied) machine.composer!!.draft = Draft("existing")
+            if (occupied) machine.composer!!.draft = existing
             fake.drop()
             testScheduler.runCurrent()
             gate.complete(Unit)
@@ -314,7 +316,8 @@ class NewSessionTest {
             testScheduler.runCurrent()
             assertEquals("s-3", machine.newSession.destination)
             val composer = machine.composer!!
-            assertEquals(if (occupied) "existing" else "first", composer.draft.text)
+            assertEquals(if (occupied) existing.text else "first", composer.draft.text)
+            assertEquals(existing.attachments, composer.draft.attachments)
             assertEquals(if (occupied) "first" else "", machine.choices().draft.text)
             if (occupied) assertTrue(machine.newSession.failure!!.contains("still in New session"))
             assertTrue(

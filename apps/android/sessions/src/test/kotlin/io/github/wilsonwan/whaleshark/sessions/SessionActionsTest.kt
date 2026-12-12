@@ -5,9 +5,12 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
+import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
@@ -66,6 +69,37 @@ class SessionActionsTest {
         checkBinding("sessions.compact") {
             compact("s")
         }
+
+    @Test
+    fun sendBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.send") {
+            send("s", "test", Delivery.QUEUE)
+        }
+
+    @Test
+    fun unqueueBindsTheConnectionAtTheLink() =
+        checkBinding("sessions.unqueue") {
+            unqueue("s", "entry")
+        }
+
+    @Test
+    fun invalidAttachmentsAndTextNeverReachTheLink() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val source = machine.state.value as MachineState.Connected
+        val image = Attachment("i", AttachmentKind.IMAGE, "test", 0, "image/png")
+        actions.write(source) {
+            assertTrue(send("s", "", Delivery.QUEUE, listOf(image, image)) is Failure)
+            assertTrue(send("s", "🌊".repeat(100001), Delivery.STEER, listOf(image)) is Failure)
+            assertTrue(send("s", "ok", attachments = listOf(image.copy(size = 5242881))) is Failure)
+            null
+        }
+        assertTrue(machine.calls("sessions.send").isEmpty())
+        machine.drop()
+        machine.connect()
+        assertTrue(actions.queue(source, "s") is Failure)
+        assertTrue(machine.calls("sessions.queue").isEmpty())
+    }
 
     private fun checkBinding(
         methodName: String,

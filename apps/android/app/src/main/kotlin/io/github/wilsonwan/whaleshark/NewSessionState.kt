@@ -274,7 +274,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                 if (error.replyLost)
                     "The message may have arrived. Check the conversation before sending again."
                 else error.message
-            if (composer.draft.text.isNotEmpty() || composer.draft.attempted != null) {
+            if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
                 failure =
                     "$message The session already has a draft. Your first message is still in New session."
                 composer.failure = failure

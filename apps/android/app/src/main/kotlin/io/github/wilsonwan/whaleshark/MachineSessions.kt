@@ -41,6 +41,7 @@ internal class MachineSessions(
 
     val agents = AgentList(this, clock)
     val models = ModelLists(this)
+    val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
     private val composers = mutableMapOf<String, ComposerState>()
     var composer by mutableStateOf<ComposerState?>(null)
@@ -108,6 +109,7 @@ internal class MachineSessions(
                 if (controls != null && controls.contextFor != row?.agent)
                     controls.showContext(null)
                 composer = controls
+                queue.observe()
                 models.observe()
                 if (
                     controls != null && row?.state == SessionState.NEEDS_YOU && row.request != null
