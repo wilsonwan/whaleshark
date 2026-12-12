@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { draftRelease } from "./draft-release.ts";
 import { runCommand, type Runner } from "./release-command.ts";
@@ -32,6 +33,7 @@ import { testSignature } from "./test-release-signature.ts";
 let root: string;
 let folder: string;
 const version = repositoryVersion();
+const otherVersion = version === "0.0.1" ? "0.0.2" : "0.0.1";
 const apk = `whaleshark-android-${version}.apk`;
 const names = [
   `Whaleshark-${version}-x86_64.AppImage`,
@@ -82,7 +84,7 @@ test.each(names)("reject missing, misnamed, empty, linked and oversized %s", (na
     expect(existsSync(file(sumsName))).toBe(false);
   };
   reject();
-  for (const wrong of [name.toUpperCase(), name.replace(version, "9.9.9") + ".other"]) {
+  for (const wrong of [name.toUpperCase(), name.replace(version, otherVersion) + ".other"]) {
     writeFileSync(file(wrong), "x");
     reject();
     rmSync(file(wrong));
@@ -139,7 +141,7 @@ test("the server records and APK sidecar bind both CPUs, exact sizes and digests
   writeFileSync(file(apk + ".sha256"), sidecar);
   const { path, release } = writeServerRelease([folder]);
   const original = readFileSync(path, "utf8");
-  writeFileSync(path, original.replaceAll(version, "9.9.9"));
+  writeFileSync(path, original.replaceAll(version, otherVersion));
   reject();
   for (const record of Object.values(release.files)) {
     for (const change of [
@@ -334,4 +336,40 @@ test("the write job imports only built-ins and its local dependency closure", ()
     "release-draft.ts",
     "release-files.ts",
   ]);
+});
+
+function command(script: string, args: string[], cwd = root) {
+  return spawnSync(process.execPath, [resolve("scripts", script + ".ts"), ...args], {
+    cwd,
+    env: { HOME: root, TMPDIR: root, PATH: root },
+    encoding: "utf8",
+    timeout: 10000,
+    maxBuffer: 65536,
+  });
+}
+
+test("release:check requires an explicit unsigned switch for the draft", () => {
+  assemble(folder, version);
+  const check = (...args: string[]) => command("release-check", args, process.cwd());
+  expect(check(folder).status).toBe(1);
+  const result = check("--unsigned-draft", folder);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(`Whaleshark ${version} (unsigned draft)`);
+  writeFileSync(file(signatureName), "invalid");
+  expect(check("--unsigned-draft", folder).status).toBe(1);
+});
+
+test.each([
+  ["release-check", ["--unsigned-draft", "files"], "Usage: pnpm release:check"],
+  ["set-version", ["1.2.3"], "Usage: pnpm version:set"],
+  ["release-collect", ["incoming", "files", version], "Expected source, folder and version."],
+  ...["release-assemble", "release-draft", "release-rehearse"].map(
+    (name) => [name, ["files", version], "Expected folder and version."] as const,
+  ),
+] as const)("%s refuses missing and extra arguments", (script, args, message) => {
+  for (const input of [args.slice(0, -1), [...args, "extra"]]) {
+    const result = command(script, input);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+  }
 });

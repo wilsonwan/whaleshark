@@ -54,6 +54,10 @@ function releaseInput(path: string) {
 function affectsRelease(path: string) {
   return (
     releaseInput(path) ||
+    path === "apps/desktop/askpass.json" ||
+    path === "scripts/windows-helper.ts" ||
+    path === "apps/android/app/src/main/AndroidManifest.xml" ||
+    path === "apps/desktop/src/carried-server.ts" ||
     /^scripts\/.*(package|bundle|node-runtime|server-tarball|windows-build-id|askpass|android-sdk|gradle-wrapper|allow-electron-userns|change-jobs|changed-paths|changes)/.test(
       path,
     ) ||

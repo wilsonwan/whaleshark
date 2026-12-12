@@ -43,30 +43,49 @@ export function checkVersion(version: string, app = appVersion()) {
   releaseVersion(version);
 }
 
-function versionFiles(root: string) {
-  const entries = files.map((name) => {
-    const path = join(root, name);
-    const text = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(
-      readBounded(path, name === android ? 64 : 65536),
-    );
-    if (name === android) return { path, name, text, version: androidVersion(text) };
-    let value: unknown;
-    try {
-      value = JSON.parse(text);
-    } catch {
-      throw new Error(`Invalid JSON in ${name}.`);
+function manifestVersion(text: string, name: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(`Invalid JSON in ${name}.`);
+  }
+  const invalid = new Error(`Invalid or ambiguous version in ${name}.`);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("version" in value) ||
+    typeof value.version !== "string"
+  )
+    throw invalid;
+  const version = releaseVersion(value.version);
+  let depth = 0;
+  let start: number | undefined;
+  for (const match of text.matchAll(/("(?:\\.|[^"\\])*")(\s*:\s*)?|[{}[\]]/g)) {
+    const [token, quoted, colon] = match;
+    if (!quoted) depth += token === "{" || token === "[" ? 1 : -1;
+    else if (depth === 1 && colon && JSON.parse(quoted) === "version") {
+      if (start !== undefined) throw invalid;
+      start = match.index + token.length + 1;
     }
-    if (
-      !value ||
-      typeof value !== "object" ||
-      !("version" in value) ||
-      typeof value.version !== "string" ||
-      [...text.matchAll(/"version"\s*:/g)].length !== 1 ||
-      !/"version"\s*:\s*"[0-9.]+"/.test(text)
-    )
-      throw new Error(`Invalid version in ${name}.`);
-    return { path, name, text, version: releaseVersion(value.version) };
-  });
+  }
+  if (start === undefined || !text.startsWith(JSON.stringify(version), start - 1)) throw invalid;
+  return { version, start };
+}
+
+function readVersionFile(name: string, path: string) {
+  const text = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(
+    readBounded(path, name === android ? 64 : 65536),
+  );
+  if (name === android) {
+    const version = androidVersion(text);
+    return { name, path, text, version, start: text.indexOf(version) };
+  }
+  return { name, path, text, ...manifestVersion(text, name) };
+}
+
+function versionFiles(root: string) {
+  const entries = files.map((name) => readVersionFile(name, join(root, name)));
   if (entries.some((entry) => entry.version !== entries[0].version))
     throw new Error(entries.map(({ name, version }) => `${name} is ${version}`).join(", "));
   return entries;
@@ -76,32 +95,32 @@ export function repositoryVersion(root = ".") {
   return versionFiles(root)[0].version;
 }
 
-export function setVersion(version: string, root = ".", rename = renameSync) {
+function stageVersion(path: string, text: string) {
+  writeFileSync(path, text, { flag: "wx" });
+}
+
+export function setVersion(version: string, root = ".", rename = renameSync, stage = stageVersion) {
   releaseVersion(version);
-  const entries = versionFiles(root);
+  const entries = versionFiles(root).map((entry) => ({
+    ...entry,
+    temp: entry.path + "." + randomUUID() + ".tmp",
+  }));
   let updatedCount = 0;
-  const pending = new Map<string, string>();
   try {
-    for (const { path, name, text, version: old } of entries) {
-      const updated =
-        name === android
-          ? text.replace(old, version)
-          : text.replace(/("version"\s*:\s*")[0-9.]+"/, `$1${version}"`);
-      if (Buffer.byteLength(updated) > (name === android ? 64 : 65536))
-        throw new Error("Updated version file too large.");
-      const temp = path + "." + randomUUID() + ".tmp";
-      pending.set(path, temp);
-      writeFileSync(temp, updated, { flag: "wx" });
+    for (const { temp, text, start, version: old } of entries) {
+      stage(temp, text.slice(0, start) + version + text.slice(start + old.length));
     }
-    for (const [path, temp] of pending) {
+    for (const { name, temp } of entries) {
+      checkVersion(version, readVersionFile(name, temp).version);
+    }
+    for (const { path, temp } of entries) {
       rename(temp, path);
-      pending.delete(path);
       updatedCount++;
     }
   } catch {
     const remaining = entries.slice(updatedCount);
     throw new Error(`Still need updating: ${remaining.map((entry) => entry.name).join(", ")}`);
   } finally {
-    for (const temp of pending.values()) rmSync(temp, { force: true });
+    for (const { temp } of entries.slice(updatedCount)) rmSync(temp, { force: true });
   }
 }

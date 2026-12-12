@@ -164,7 +164,9 @@ test("only a checked matching release reaches Gradle as one absolute argument", 
   const { path } = writeServerRelease([dir]);
   build(withList);
   expect(args).toEqual(["-Pwhaleshark.serverRelease=" + path]);
-  writeFileSync(path, readFileSync(path, "utf8").replaceAll(appVersion(), "999.998.997"));
+  const version = appVersion();
+  const otherVersion = version === "0.0.1" ? "0.0.2" : "0.0.1";
+  writeFileSync(path, readFileSync(path, "utf8").replaceAll(version, otherVersion));
   expect(() => build(withList)).toThrow(/but the app/);
   expect(args).toHaveLength(1);
 });

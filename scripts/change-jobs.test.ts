@@ -232,6 +232,10 @@ test.each([
 });
 test.each([
   "apps/desktop/src/update/signature.ts",
+  "apps/desktop/askpass.json",
+  "scripts/windows-helper.ts",
+  "apps/android/app/src/main/AndroidManifest.xml",
+  "apps/desktop/src/carried-server.ts",
   "apps/desktop/release-key.pub",
   "apps/desktop/src/packager.ts",
   "scripts/desktop-package.ts",

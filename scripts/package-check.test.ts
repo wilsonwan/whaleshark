@@ -122,6 +122,13 @@ test("Linux carries the exact supplied list and checks the rebuilt tarball", ({
   writeFileSync(path, JSON.stringify(release));
   expect(check).toThrow(/changed/);
   writeDesktopRelease(resources, desktopRelease(path, version));
+  const wrongSize = structuredClone(release);
+  wrongSize.files["linux-x64"].size++;
+  writeFileSync(path, JSON.stringify(wrongSize));
+  writeDesktopRelease(resources, desktopRelease(path, version));
+  expect(check).toThrow(/tarball/);
+  writeFileSync(path, JSON.stringify(release));
+  writeDesktopRelease(resources, desktopRelease(path, version));
   for (const changed of ["x63", "longer"]) {
     writeFileSync(join(dir, release.files["linux-x64"].name), changed);
     expect(check).toThrow(/tarball/);

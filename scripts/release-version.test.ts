@@ -100,11 +100,8 @@ test("all mismatches and malformed files fail before the first write", ({ onTest
   for (const name of names) {
     const read = copies(root);
     const path = join(root, name);
-    const limit = name.endsWith(".txt") ? 64 : 65536;
     const text = readFileSync(path, "utf8");
-    writeFileSync(path, text.padEnd(limit));
-    expect(repositoryVersion(root)).toBe("1.0.0");
-    for (const bad of [text.padEnd(limit + 1), "{", text.replaceAll("1.0.0", "1.2.3")]) {
+    for (const bad of ["{", text.replaceAll("1.0.0", "1.2.3")]) {
       writeFileSync(path, bad);
       const before = read();
       expect(() => setVersion("2.0.0", root)).toThrow();
@@ -126,4 +123,65 @@ test("all mismatches and malformed files fail before the first write", ({ onTest
   expect(readdirSync(root, { recursive: true }).some((path) => String(path).endsWith(".tmp"))).toBe(
     false,
   );
+});
+
+test("version:set edits only the top-level version even with escaped keys and nested versions", () => {
+  const root = mkdtempSync(join(tmpdir(), "versions-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const read = copies(root);
+  const path = join(root, names[0]);
+  const original = String.raw`{"vers\u0069on":"1.0.0","metadata":{"version":"4.5.6"}}`;
+  writeFileSync(path, original);
+  setVersion("1.2.3", root);
+  expect(read()[0]).toBe(original.replace("1.0.0", "1.2.3"));
+  expect(repositoryVersion(root)).toBe("1.2.3");
+  writeFileSync(path, String.raw`{"vers\u0069on":"1.2.3","version":"1.2.3"}`);
+  const before = read();
+  expect(() => setVersion("2.3.4", root)).toThrow(/version/);
+  expect(read()).toEqual(before);
+});
+
+test("all four staged versions are read back before any rename", () => {
+  const root = mkdtempSync(join(tmpdir(), "versions-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const read = copies(root);
+  const before = read();
+  for (const name of names) {
+    let renames = 0;
+    expect(() =>
+      setVersion(
+        "1.2.3",
+        root,
+        () => {
+          renames++;
+        },
+        (path, text) => {
+          writeFileSync(
+            path,
+            path.startsWith(join(root, name) + ".") ? text.replace("1.2.3", "3.2.1") : text,
+          );
+        },
+      ),
+    ).toThrow("Still need updating: " + names.join(", "));
+    expect(renames).toBe(0);
+    expect(read()).toEqual(before);
+    expect(
+      readdirSync(root, { recursive: true }).filter((path) => String(path).endsWith(".tmp")),
+    ).toEqual([]);
+  }
+});
+
+test.each(names)("repositoryVersion enforces the read limit on %s", (name) => {
+  const root = mkdtempSync(join(tmpdir(), "versions-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  copies(root);
+  const path = join(root, name);
+  const limit = name.endsWith(".txt") ? 64 : 65536;
+  const text = readFileSync(path, "utf8").padEnd(limit);
+  writeFileSync(path, text);
+  expect(repositoryVersion(root)).toBe("1.0.0");
+  expect(() => setVersion("999.999.999", root)).toThrow("Still need updating: " + names.join(", "));
+  expect(readFileSync(path, "utf8")).toBe(text);
+  writeFileSync(path, text + " ");
+  expect(() => repositoryVersion(root)).toThrow(`larger than ${limit} bytes`);
 });

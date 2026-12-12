@@ -83,7 +83,17 @@ test("the read-only rehearsal is gated and cannot invoke signing or draft jobs",
     if: github.event_name == 'pull_request' && needs.changes.outputs.release == 'true'
     uses: ./.github/workflows/release-build.yml`,
   ]);
-  expect(job(ci, "gate")[0]).toContain("release-dry-run");
+  const [gate, ...checks] = job(ci, "gate");
+  expect(gate).toContain("release-dry-run");
+  expect(gate.slice(gate.indexOf("    if:"))).toBe(`    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:`);
+  expect(checks).toEqual([
+    `env:
+          RESULTS: \${{ toJSON(needs.*.result) }}
+        run: jq -e 'all(.[]; . == "success" or . == "skipped")' <<< "$RESULTS"`,
+  ]);
   expect(ci).not.toMatch(/WHALESHARK_RELEASE_LIST|server-release-files/);
   expect(build.split("  version:\n    runs-on:")[0]).toBe(`name: Build release files
 on:
@@ -249,16 +259,23 @@ ${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
 });
 
 test("only ordinary installs restore the pnpm store and the documented exceptions stay narrow", () => {
-  expect(install).toContain('default: "true"');
-  expect(install).toContain("id: store\n      if: inputs.cache == 'true'");
-  expect(install).toContain(
-    "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n      if: inputs.cache == 'true'",
-  );
-  expect(install).toContain(
-    "node-version-file: .node-version\n        package-manager-cache: false",
-  );
-  expect(install).toContain('require("./package.json").packageManager');
-  expect(install).toContain("pnpm install --frozen-lockfile");
+  expect(install.split("  steps:\n")[0]).toContain('    default: "true"');
+  expect(install.trimEnd().split("\n    - ").slice(1)).toEqual([
+    node.replaceAll("\n  ", "\n"),
+    `shell: bash
+      run: npm install --global "$(node -p 'require("./package.json").packageManager')"`,
+    `id: store
+      if: inputs.cache == 'true'
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"`,
+    `uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true'
+      with:
+        path: \${{ steps.store.outputs.path }}
+        key: pnpm-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-\${{ runner.os }}-\${{ runner.arch }}-`,
+    "shell: bash\n      run: pnpm install --frozen-lockfile",
+  ]);
   const rules = read("AGENTS.md").split("### Workflows")[1];
   expect(rules).toContain("The following exceptions apply. `android-release.yml`");
   expect(rules).toContain(

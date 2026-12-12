@@ -70,6 +70,13 @@ and `apps/android/version.txt` together. Each part of `major.minor.patch` must b
 0 to 999, with no leading zeroes or suffix. The Android version code must be
 positive. The protocol major is independent.
 
+If a rename fails part-way through, the command lists the files that still
+need updating. Check the diff of all four files. To finish, set just the
+version in each listed file to the requested value. To go back, restore just
+the version in the files already changed to its previous value. Preserve any
+unrelated edits. Run `pnpm version:set` with the chosen version once all four
+agree, then check the diff again. The command refuses mismatched inputs.
+
 Review all four values in a pull request. Check that **release-dry-run** builds
 both server archives, the AppImage, the Windows installer and a throwaway-signed
 test APK, then checks the draft files. Its one-day artefacts are for testing only.
@@ -78,13 +85,23 @@ test APK, then checks the draft files. Its one-day artefacts are for testing onl
 
 After both public files and the intended version reach `main` and checks pass,
 verify the reviewed commit on `main`. Sign the tag on that exact commit with
-your Git signing key and push only the tag. For the first release, replace
+your Git signing key. Verify the signature against your trusted signing key and
+check the target commit before pushing only the tag. For the first release, replace
 `<reviewed-commit>` with that commit's full ID.
 
 ```sh
 git tag -s v0.0.1 <reviewed-commit> -m "Whaleshark 0.0.1"
-git push origin refs/tags/v0.0.1
+git verify-tag v0.0.1
+git rev-parse 'v0.0.1^{commit}'
 ```
+
+Stop if the signature or target is wrong. Once both checks pass, run
+`git push origin refs/tags/v0.0.1`.
+
+The workflow checks that the tag matches the four version files, the tag and
+checkout point to the event commit, and that commit is reachable from
+`origin/main`. It does not verify the tag signature or who pushed it. The
+owner's signature check and the tag ruleset provide those safeguards.
 
 Approve the Android signing job only for that commit. Each desktop carries the
 same server list. The APK carries the corresponding checksums and download URLs.
