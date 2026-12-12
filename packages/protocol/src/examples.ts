@@ -578,6 +578,34 @@ const directoryChanged = [
   },
 ];
 
+const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const childDirectory = [
+  {
+    epoch,
+    previous: 31,
+    seq: 32,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 32,
+        data: { ...sessionData("working"), startedBy: sessionId, parent: sessionId },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 32,
+    seq: 33,
+    entities: [
+      {
+        ...settings(33, "ask", "trusted"),
+        data: { ...settings(33, "ask", "trusted").data, ...childLimits },
+      },
+    ],
+  },
+];
+
 /** Example params and results of `folders.list`. */
 const foldersList = {
   params: [
@@ -3522,6 +3550,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
+    ...requests("settings.update", 629, [childLimits]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -3690,6 +3719,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
+    ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
   ],
   bye: [
     {
@@ -4420,7 +4450,7 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": settingsUpdate,
+  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
   ...mcpExamples,
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
@@ -4494,7 +4524,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": directoryChanged,
+  "directory.changed": [...directoryChanged, ...childDirectory],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

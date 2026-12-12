@@ -153,6 +153,7 @@ export class Timeline {
   /** The items of the running turn, by the adapter's key. */
   #keys = new Map<string, Entry | typeof finished>();
   #subagents = new Map<string, Entry>();
+  #childRuns = new Set<string>();
   /** The items with a version to write, in the order of their first report since the last write. */
   #pending = new Set<Entry>();
   #waitingBytes = 0;
@@ -244,11 +245,7 @@ export class Timeline {
     if (content.kind === "subagent") {
       if (replacesSubagent !== undefined && this.#subagents.get(replacesSubagent)?.open === false)
         this.#subagents.delete(replacesSubagent);
-      if (this.#subagents.size >= maxSubagents) {
-        const ended = [...this.#subagents].find(([, item]) => !item.open);
-        if (!ended) return "too many running subagents";
-        this.#subagents.delete(ended[0]);
-      }
+      if (!this.#trackable()) return "too many running subagents";
       this.#subagents.set(key, entry);
     }
     this.#keys.set(key, entry);
@@ -309,6 +306,28 @@ export class Timeline {
     }
     this.#mark(entry, now);
     return undefined;
+  }
+
+  #trackable() {
+    if (this.#subagents.size + this.#childRuns.size < maxSubagents) return true;
+    const ended = [...this.#subagents].find(([, item]) => !item.open);
+    return ended !== undefined && this.#subagents.delete(ended[0]);
+  }
+
+  startChild(child: string, content: ItemContent, time: number) {
+    if (!this.#trackable()) {
+      this.addNow(randomUUID(), { kind: "notice", text: "1 subagent was omitted." }, time);
+      return;
+    }
+    const { id, seq } = this.addNow(randomUUID(), content, time);
+    this.#options.store.linkRun(this.#options.sessionId, id, child);
+    this.#childRuns.add(id);
+    return { id, seq, time };
+  }
+
+  finishChild(item: { id: string; seq: number; time: number }, content: ItemContent, now: number) {
+    this.rewrite(item, content, now);
+    this.#childRuns.delete(item.id);
   }
 
   runningSubagent(id: string): string | undefined {

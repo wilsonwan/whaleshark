@@ -677,7 +677,9 @@ describe("reading other sessions", () => {
       { kind: "turn-end", outcome: "failed", error: "Failure" },
       { kind: "future" },
     ];
-    const insert = db.prepare("INSERT INTO timeline_items VALUES (?, ?, ?, ?, 0, ?)");
+    const insert = db.prepare(
+      "INSERT INTO timeline_items (session_id,seq,id,rev,open,body) VALUES (?, ?, ?, ?, 0, ?)",
+    );
     selected.forEach((item, index) => {
       expect(item).toBeDefined();
       const seq = index + 1;
@@ -780,7 +782,9 @@ describe("reading other sessions", () => {
 
   test("a long hidden run takes bounded reads and resumes without losing rows", async () => {
     const { db, caller, result, sessions } = setup();
-    const insert = db.prepare("INSERT INTO timeline_items VALUES (?, ?, ?, ?, 0, ?)");
+    const insert = db.prepare(
+      "INSERT INTO timeline_items (session_id,seq,id,rev,open,body) VALUES (?, ?, ?, ?, 0, ?)",
+    );
     for (let seq = 1; seq <= 5001; seq++) {
       insert.run(
         caller,

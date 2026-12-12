@@ -288,6 +288,7 @@ function serverHandlers(
   const sessions = new Sessions({
     limits,
     limitSettings: () => settings.values,
+    subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,

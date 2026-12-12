@@ -124,6 +124,9 @@ describe("settings.update", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
     });
@@ -136,6 +139,9 @@ describe("settings.update", () => {
       defaultProjectTrust: "ask",
       worktreeFolder: null,
       branchPrefix: "ws/",
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
     });
@@ -154,6 +160,9 @@ describe("settings.update", () => {
       "a good value beside a bad one",
       { defaultPermissionMode: "ask", defaultProjectTrust: "never" },
     ],
+    ["an excessive subagent depth", { subagentDepth: 9 }],
+    ["a fractional child limit", { subagentsRunning: 1.5 }],
+    ["a zero failure streak", { subagentFailures: 0 }],
     ["nothing", {}],
   ])("%s gives invalid_params, and nothing changes", async (_, params) => {
     const { call, directory, db } = connected();

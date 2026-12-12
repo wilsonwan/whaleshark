@@ -280,11 +280,22 @@ function launchSession(options: Record<string, unknown>): ToolScript {
   };
 }
 
+function launchSubagent(text: string, worktree?: boolean): ToolScript {
+  return async (player, tools) => {
+    await tools.call("find_tools", { query: "subagent_start" });
+    await tools.call("subagent_start", { text, worktree, title: "Check the folder" });
+    await player.emit(done);
+  };
+}
+
 export const toolScripts: Record<string, ToolScript> = {
   async "tools-relay"(player, tools) {
     await say(player, (await tools.relayed()).join("\n"));
     await player.emit(done);
   },
+  "tools-subagent": launchSubagent("folder"),
+  "tools-own-subagent": launchSubagent("folder", true),
+  "tools-slow-subagent": launchSubagent("slow"),
   "tools-launch": launchSession({}),
   async "tools-launch-question"(player, tools) {
     await tools.call("find_tools", {

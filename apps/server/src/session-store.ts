@@ -4,6 +4,7 @@ import {
   pullRequestSummarySchema,
   type PullRequestSummary,
   type LinkedPullRequest,
+  maxArchivedPageSessions,
   maxItemBytes,
   maxCatchUpBytes,
   maxCatchUpItems,
@@ -30,6 +31,8 @@ export interface StoredPullRequest {
 /** A session as it is stored. */
 export interface SessionRecord {
   startedBy?: string | null;
+  parent?: string | null;
+  archiveGroup?: string | null;
   id: string;
   project: string;
   agent: string;
@@ -160,12 +163,24 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
   }
 }
 
+export function folderOwner(db: DatabaseSync, id: string) {
+  const row = db
+    .prepare(`WITH RECURSIVE owners(id,parent_id,worktree_id,depth) AS (
+    SELECT id,parent_id,worktree_id,0 FROM sessions WHERE id=?
+    UNION ALL
+    SELECT s.id,s.parent_id,s.worktree_id,o.depth+1 FROM sessions s JOIN owners o ON o.parent_id=s.id
+    WHERE o.worktree_id IS NULL AND o.depth<8
+  ) SELECT id FROM owners ORDER BY depth DESC LIMIT 1`)
+    .get(id);
+  return row ? String(row.id) : id;
+}
+
 const sessionColumns =
   "id, project_id, agent, title, state, created, last_activity, seq, agent_reference, mode, queue_version, model, thinking_level, context_used, context_limit, title_by_user, unread_by, unread_seq, pinned_at, snoozed_until, archived_at, continue_at, continue_count";
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
-  .concat("started_by")
+  .concat("started_by", "parent_id", "archive_group")
   .map((column) => `s.${column}`)
   .join(", ")}, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
@@ -193,6 +208,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     id: String(row.id),
     project: String(row.project_id),
     agent: String(row.agent),
+    parent: typeof row.parent_id === "string" ? row.parent_id : null,
+    archiveGroup: typeof row.archive_group === "string" ? row.archive_group : null,
     startedBy: typeof row.started_by === "string" ? row.started_by : null,
     title: String(row.title),
     state: String(row.state) as SessionState,
@@ -316,10 +333,10 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.#insertSession = db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#updateSession = db.prepare(
-      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, continue_at = ?, continue_count = ? WHERE id = ?",
+      "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ? WHERE id = ?",
     );
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
@@ -410,6 +427,30 @@ export class SessionStore {
     return row === undefined ? undefined : sessionRecord(row);
   }
 
+  children(parent: string, before?: { at: number; id: string }) {
+    const order = "ORDER BY created DESC, id DESC LIMIT ?";
+    const select = "SELECT id, created FROM sessions WHERE parent_id = ?";
+    const rows = before
+      ? this.db
+          .prepare(`${select} AND (created, id) < (?, ?) ${order}`)
+          .all(parent, before.at, before.id, maxArchivedPageSessions)
+      : this.db.prepare(`${select} ${order}`).all(parent, maxArchivedPageSessions);
+    return rows.map((row) => ({ at: Number(row.created), id: String(row.id) }));
+  }
+
+  *descendants(parent: string): Generator<string> {
+    let before;
+    for (;;) {
+      const children = this.children(parent, before);
+      for (const child of children) {
+        yield child.id;
+        yield* this.descendants(child.id);
+      }
+      if (children.length < maxArchivedPageSessions) return;
+      before = children.at(-1);
+    }
+  }
+
   archivedCount(): number {
     return archivedSessionCount(this.db);
   }
@@ -482,6 +523,7 @@ export class SessionStore {
       session.model,
       session.thinkingLevel,
       session.startedBy ?? null,
+      session.parent ?? null,
     );
   }
 
@@ -498,6 +540,7 @@ export class SessionStore {
       session.pinnedAt,
       session.snoozedUntil,
       session.archivedAt,
+      session.archiveGroup ?? null,
       session.continueAt,
       session.continueCount,
       session.id,
@@ -713,6 +756,19 @@ export class SessionStore {
       )
       .get(sessionId);
     return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
+  }
+
+  linkRun(session: string, item: string, child: string) {
+    this.db
+      .prepare("UPDATE timeline_items SET child_id = ? WHERE session_id = ? AND id = ?")
+      .run(child, session, item);
+  }
+
+  runChild(session: string, item: string) {
+    const child = this.db
+      .prepare("SELECT child_id FROM timeline_items WHERE session_id = ? AND id = ?")
+      .get(session, item)?.child_id;
+    return typeof child === "string" ? child : undefined;
   }
 
   itemKind(sessionId: string, id: string): string | undefined {

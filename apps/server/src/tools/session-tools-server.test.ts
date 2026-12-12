@@ -22,9 +22,12 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForAgentItem,
   waitForOpenRequests,
   waitForState,
+  waitUntilGone,
 } from "../test-session-server.ts";
+import { withTimeout } from "../test-support.ts";
 import { FakeSink } from "./test-sink.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -52,6 +55,62 @@ function outcome(name: string) {
   expect(answer).toMatch(/^result: /);
   return JSON.parse(answer!.slice("result: ".length)) as unknown;
 }
+
+test("a fake subagent returns its report as the next message without a wait", async () => {
+  await serve();
+  const client = await connect();
+  const caller = await startSession(client);
+  await client.client.call("sessions.send", { session: caller, text: "tools-subagent" });
+  await waitForAgentItem(client, caller);
+  const {
+    session: { id },
+  } = outcome("subagent_start") as { session: { id: string } };
+  expect(await entityData(client, "session", id)).toMatchObject({
+    parent: caller,
+    startedBy: caller,
+    state: "done",
+  });
+  expect((await timeline(client, caller)).slice(0, 3)).toMatchObject([
+    { kind: "user", text: "tools-subagent" },
+    { kind: "subagent", status: "done", result: "Working in " + folder },
+    { kind: "user", from: { session: id }, text: expect.stringContaining("Working in " + folder) },
+  ]);
+  expect(sink.ended("session_wait")).toHaveLength(0);
+});
+
+test("a crash after the first stop interrupts only unfinished turns and never resumes the parent", async () => {
+  const server = await serve();
+  const client = await connect();
+  const parent = await startSession(client);
+  expect(await turn(client, parent, "tools-slow-subagent")).toBe("done");
+  const {
+    session: { id: child },
+  } = outcome("subagent_start") as { session: { id: string } };
+  await waitForAgentItem(client, child);
+  await client.client.call("sessions.send", { session: parent, text: "deaf" });
+  await waitForAgentItem(client, parent);
+  const stopping = client.client.call("sessions.stop", { session: parent }).catch(() => undefined);
+  await waitForState(client, child, "stopped");
+  server.child.kill("SIGKILL");
+  await withTimeout(server.exited, 10_000, "the server to exit");
+  await stopping;
+  await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
+  await serve();
+  const next = await connect();
+  expect((await timeline(next, child)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "stopped",
+  });
+  const items = await timeline(next, parent);
+  expect(items.at(-1)).toMatchObject({ kind: "turn-end", outcome: "interrupted" });
+  expect(items.filter((i) => i.kind === "user")).toMatchObject([
+    { text: "tools-slow-subagent" },
+    { text: "deaf" },
+  ]);
+  expect(await next.client.call("sessions.queue", { session: parent })).toMatchObject({
+    entries: [],
+  });
+});
 
 test("the launcher waits for its child, reads and answers its questions and sees the turn finish", async () => {
   await serve();
@@ -176,6 +235,24 @@ test("a new worktree honours the project's base, branch hint and default without
   });
 });
 
+test("a subagent can own a separate worktree", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "tracked", "initial");
+  commitAll(env, folder);
+  await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "tools-own-subagent" });
+  await waitForAgentItem(client, session);
+  const {
+    session: { id },
+  } = outcome("subagent_start") as { session: { id: string } };
+  const { sessionFolder } = await client.client.call("sessions.worktree", { session: id });
+  expect(sessionFolder).not.toBe(folder);
+  expect((await timeline(client, id))[1]).toMatchObject({ text: "Working in " + sessionFolder });
+});
+
 test("a worktree start outside a repository leaves no session", async () => {
   await serve();
   const client = await connect();
@@ -265,4 +342,34 @@ test(`migration ${originVersion} backs up version ${previousVersion} and keeps e
   const { sessions } = await client.client.call("sessions.get", { sessions: ["a", "b"] });
   expect(sessions.map((row) => row.data.startedBy)).toEqual([null, null]);
   expect(sessions[0]?.data.pullRequest).toMatchObject({ number: 43, state: "closed" });
+});
+
+test("migration 22 backs up version 21 and keeps existing sessions top-level", async () => {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const { db } = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    stopRequested: () => false,
+    migrations: migrations.slice(0, 21),
+  });
+  db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','API',?)").run(folder);
+  db.exec(`INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,started_by,archived_at)
+    VALUES ('a','p','fake','','idle',1,1,0,NULL,NULL),('b','p','fake','','done',1,1,0,'a',2)`);
+  db.close();
+  await serve();
+  const backups = readdirSync(join(dataDir, "backups"));
+  expect(backups).toEqual([expect.stringContaining("server-v21-")]);
+  const old = new DatabaseSync(join(dataDir, "backups", backups[0]!), { readOnly: true });
+  try {
+    expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(21);
+    expect(() => old.prepare("SELECT parent_id FROM sessions")).toThrow();
+  } finally {
+    old.close();
+  }
+  const client = await connect();
+  const { sessions } = await client.client.call("sessions.get", { sessions: ["a", "b"] });
+  expect(sessions.map(({ data }) => [data.startedBy, data.parent])).toEqual([
+    [null, null],
+    ["a", null],
+  ]);
 });

@@ -355,6 +355,9 @@ describe("projects.setWorktreeSettings", () => {
 
 describe("settings.update with the worktree settings", () => {
   const newSettings = {
+    subagentDepth: 4,
+    subagentsRunning: 4,
+    subagentFailures: 3,
     continueAfterLimit: false,
     snoozeUntilLimit: false,
     defaultPermissionMode: "full-access",

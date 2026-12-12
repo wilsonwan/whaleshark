@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { priceOverridesSchema, type PriceRow } from "./directory.ts";
+import { subagentSettings, priceOverridesSchema, type PriceRow } from "./directory.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 import { branchPrefixSchema, worktreeFolderSchema } from "./worktrees.ts";
@@ -10,6 +10,9 @@ export type SettingsValues = {
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
   branchPrefix: string;
+  subagentDepth?: number;
+  subagentsRunning?: number;
+  subagentFailures?: number;
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   priceOverrides?: PriceRow[];
@@ -24,6 +27,9 @@ export const settingsUpdateParamsSchema = z
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
+    subagentDepth: subagentSettings.subagentDepth.optional(),
+    subagentsRunning: subagentSettings.subagentsRunning.optional(),
+    subagentFailures: subagentSettings.subagentFailures.optional(),
     continueAfterLimit: z.boolean().optional(),
     snoozeUntilLimit: z.boolean().optional(),
   })
@@ -32,6 +38,9 @@ export const settingsUpdateParamsSchema = z
       params.defaultPermissionMode !== undefined ||
       params.defaultProjectTrust !== undefined ||
       params.worktreeFolder !== undefined ||
+      params.subagentDepth !== undefined ||
+      params.subagentsRunning !== undefined ||
+      params.subagentFailures !== undefined ||
       params.continueAfterLimit !== undefined ||
       params.snoozeUntilLimit !== undefined ||
       params.priceOverrides !== undefined ||
