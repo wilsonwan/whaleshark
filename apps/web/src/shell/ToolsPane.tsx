@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { GitView } from "../git/GitView";
-import { retireGitStore, setGitCommandSource } from "../git/holder";
+import { retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
 import type { Session } from "../sessions/model";
 import { Tabs, type TabItem } from "../ui/Tabs";
@@ -30,6 +30,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
 export function ToolsPane({ session, shown }: { session: Session | null; shown: boolean }) {
   const source = useGitSource();
   const tab = useToolsTab();
+  useGitDirectory(source, session);
   const open = session !== null;
   useLayoutEffect(() => {
     setGitCommandSource(source);

@@ -1,0 +1,107 @@
+import { basename, isAbsolute } from "node:path";
+import {
+  agentSetupSchema,
+  errorCode,
+  maxAgentTextLength,
+  setupCommandSchema,
+  type ParsedParams,
+} from "@whaleshark/protocol";
+import type { AgentAdapter } from "../adapter.ts";
+import type { AgentEnvironment } from "../agent-environment.ts";
+import { cutString } from "../item-size.ts";
+import { MethodError } from "../method-error.ts";
+
+type Setup = NonNullable<AgentAdapter["setup"]>;
+type Program = { command: string; args: readonly string[] };
+
+const placeholder = "{provider}";
+
+export function setupMessage(name: string, before: string, after: string) {
+  return before + cutString(name, maxAgentTextLength - before.length - after.length) + after;
+}
+
+function usable(program: Program, args: readonly string[]) {
+  return isAbsolute(program.command) && args.indexOf(placeholder) === args.lastIndexOf(placeholder);
+}
+
+function display(program: Program, args: readonly string[]) {
+  return [basename(program.command), ...program.args, ...args].join(" ");
+}
+
+export function setupOffer(setup: Setup, env: AgentEnvironment) {
+  const { install, signIn } = setup;
+  const program = signIn?.program(env);
+  return agentSetupSchema.parse({
+    install: install ?? null,
+    signIn:
+      signIn && program && usable(program, signIn.args)
+        ? {
+            command: display(
+              program,
+              signIn.args.map((arg) => (arg === placeholder ? "<provider>" : arg)),
+            ),
+            docs: install?.docs ?? null,
+            provider: signIn.args.includes(placeholder),
+          }
+        : null,
+  });
+}
+
+export function unsupported(action: "install" | "signIn") {
+  return new MethodError(
+    errorCode.unsupported,
+    action === "install"
+      ? "Whaleshark cannot install this agent."
+      : "Whaleshark cannot sign in to this agent.",
+  );
+}
+
+export function setupProgram(
+  adapter: AgentAdapter,
+  { action, provider }: ParsedParams<"agents.setupStart">,
+  env: AgentEnvironment,
+): Program {
+  const setup = adapter.setup;
+  const signIn = action === "signIn" && setup?.signIn;
+  const needsProvider = signIn && signIn.args.includes(placeholder);
+  if (
+    needsProvider
+      ? !provider || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)
+      : provider !== undefined
+  )
+    throw new MethodError(errorCode.invalidParams, "Name the provider to sign in to.");
+
+  const install = setup?.install;
+  if (install && !agentSetupSchema.safeParse({ install, signIn: null }).success)
+    throw unsupported(action);
+  if (action === "install" && install?.command)
+    return { command: "bash", args: ["-c", install.command] };
+  if (!signIn) throw unsupported(action);
+  const program = signIn.program(env);
+  if (!program)
+    throw new MethodError(
+      errorCode.agentUnavailable,
+      setupMessage(adapter.name, "Install ", " first."),
+    );
+  const args = signIn.args.map((arg) => (arg === placeholder ? provider! : arg));
+  if (
+    !usable(program, signIn.args) ||
+    !setupCommandSchema.safeParse(display(program, signIn.args)).success ||
+    !setupCommandSchema.safeParse(display(program, args)).success
+  )
+    throw unsupported(action);
+  return { command: program.command, args: [...program.args, ...args] };
+}
+
+export function setupEnvironment(env: AgentEnvironment, home: string) {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (
+      !/^(?:WHALESHARK|BASH_ENV$|ENV$)|(?:PASSWORD|PASSWD|PASSPHRASE|TOKEN|SECRET|API_KEY|SESSION_ID)/i.test(
+        key,
+      )
+    )
+      kept[key] = value;
+  }
+  return { ...kept, HOME: home, TERM: "xterm-256color" };
+}

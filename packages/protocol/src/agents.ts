@@ -46,6 +46,23 @@ export const agentCapabilitiesSchema = z.object({
 
 export type AgentCapabilities = z.output<typeof agentCapabilitiesSchema>;
 
+export function httpsAddress(limit: number) {
+  return boundedText(limit).refine(
+    (address) => /^https:\/\/[^/\s\\?#"'<>][^\s\\"'<>]*$/iu.test(address) && URL.canParse(address),
+  );
+}
+
+export const setupCommandSchema = boundedText(500).refine(
+  (command) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(command),
+);
+const docs = httpsAddress(300);
+export const agentSetupSchema = z.object({
+  install: z.object({ command: setupCommandSchema.nullable(), docs }).nullable(),
+  signIn: z
+    .object({ command: setupCommandSchema, docs: docs.nullable(), provider: z.boolean() })
+    .nullable(),
+});
+
 export const agentSchema = z.object({
   id: agentIdSchema,
   name: agentText,
@@ -59,6 +76,7 @@ export const agentSchema = z.object({
   capabilities: agentCapabilitiesSchema.optional(),
   /** Whether the agent is given Whaleshark's tools. Absent from older servers. */
   tools: z.boolean().optional(),
+  setup: agentSetupSchema.optional(),
 });
 
 export type Agent = z.output<typeof agentSchema>;

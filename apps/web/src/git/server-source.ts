@@ -30,6 +30,10 @@ export interface GitServerSource extends GitSource {
 }
 
 type GitMethod =
+  | "forge.account"
+  | "pullRequests.get"
+  | "pullRequests.refresh"
+  | "pullRequests.publish"
   | "git.status"
   | "git.diff"
   | "git.stage"
@@ -40,13 +44,15 @@ type GitMethod =
   | "git.push";
 
 export function createGitServerSource(server: DesktopServer): GitServerSource {
+  let machine = "local";
   let connection: number | null = null;
   let stateSeen = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
-    if (next === connection) return;
+    if (next === connection && machine === state.machine) return;
+    machine = state.machine;
     connection = next;
     for (const listener of listeners) listener();
   }
@@ -71,7 +77,10 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     );
     if (outcome.outcome === "result") return ok(outcome.result);
     if (outcome.outcome === "error") {
-      const message = outcome.code === errorCode.unknownMethod ? noGitSupport : outcome.message;
+      const unsupported = method.startsWith("git.")
+        ? noGitSupport
+        : "This server cannot publish pull requests yet. Update the server.";
+      const message = outcome.code === errorCode.unknownMethod ? unsupported : outcome.message;
       return failed(message, outcome.code);
     }
     return failed(appFailures[outcome.reason]);
@@ -84,6 +93,13 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   return {
     sample: false,
+    machine: () => machine,
+    account: (refresh) =>
+      call("forge.account", { forge: "github", ...(refresh ? { refresh: true } : {}) }),
+    getPullRequest: (session) => call("pullRequests.get", { session }),
+    refreshPullRequest: (session, force) =>
+      call("pullRequests.refresh", { session, ...(force ? { force: true } : {}) }),
+    publish: (session, fields) => call("pullRequests.publish", { ...fields, session }, 600_000),
     connection: () => connection,
     subscribeConnection: (listener) => {
       listeners.add(listener);

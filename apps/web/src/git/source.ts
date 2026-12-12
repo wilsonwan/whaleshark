@@ -1,4 +1,11 @@
-import type { GitDiffResult, GitRepository, GitStatusEntry } from "@whaleshark/protocol";
+import type {
+  Params,
+  Result,
+  LinkedPullRequest,
+  GitDiffResult,
+  GitRepository,
+  GitStatusEntry,
+} from "@whaleshark/protocol";
 import {
   createContext,
   createElement,
@@ -8,7 +15,11 @@ import {
 } from "react";
 import type { Outcome } from "../sessions/project-actions";
 
-export type { GitRepository, GitStatusEntry };
+export type Account = Result<"forge.account">;
+export type PullRequestReading = Result<"pullRequests.get">;
+export type PublishFields = Omit<Params<"pullRequests.publish">, "session">;
+export type Published = Result<"pullRequests.publish">;
+export type { LinkedPullRequest, GitRepository, GitStatusEntry };
 export type GitDiff = GitDiffResult;
 
 export interface GitStatus {
@@ -52,6 +63,11 @@ export interface PushResult extends WriteResult {
 */
 export interface GitSource {
   readonly sample: boolean;
+  machine: () => string;
+  account: (refresh?: boolean) => Promise<Outcome<Account>>;
+  getPullRequest: (session: string) => Promise<Outcome<PullRequestReading>>;
+  refreshPullRequest: (session: string, force?: boolean) => Promise<Outcome<PullRequestReading>>;
+  publish: (session: string, fields: PublishFields) => Promise<Outcome<Published>>;
   /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;
   subscribeConnection: (listener: () => void) => () => void;

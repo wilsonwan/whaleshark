@@ -108,6 +108,7 @@ describe("sessions", () => {
       model: null,
       thinkingLevel: null,
       context: null,
+      pullRequest: null,
     };
     expect(source.getState()?.sessions).toEqual([expected]);
 
@@ -130,6 +131,21 @@ describe("sessions", () => {
     });
     await flush();
     expect(source.getState()?.sessions.map((session) => session.id)).toEqual(["s1", "s2"]);
+  });
+
+  test("the directory supplies, updates and clears a session's pull request summary", async () => {
+    const pullRequest = { number: 12, state: "open", checks: "pending", failed: 0, pending: 2 };
+    const { fake, source } = await live([sessionEntity("s1", 1, { pullRequest })]);
+    expect(source.getState()?.sessions[0]?.pullRequest).toEqual(pullRequest);
+    const listener = vi.fn();
+    source.subscribe(listener);
+    const failed = { ...pullRequest, checks: "failed", failed: 1, pending: 0 };
+    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, { pullRequest: failed })]);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ sessions: [expect.objectContaining({ pullRequest: failed })] }),
+    );
+    fake.changed(1, "e1", 2, 3, [sessionEntity("s1", 3, { pullRequest: null })]);
+    expect(source.getState()?.sessions[0]?.pullRequest).toBeNull();
   });
 
   test("a reset that leaves out a session removes it", async () => {
