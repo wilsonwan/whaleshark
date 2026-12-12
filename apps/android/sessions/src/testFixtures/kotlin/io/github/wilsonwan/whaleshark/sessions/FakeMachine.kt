@@ -127,11 +127,16 @@ class FakeMachine(
     override val directory = DirectoryStore(scope)
     private val entries =
         entities.associateByTo(linkedMapOf()) { EntityKey(it.string("kind"), it.string("id")) }
+    private val running =
+        entries.keys
+            .filter { it.kind == "session" && active(data(it.id)) }
+            .mapTo(mutableSetOf()) { it.id }
     private val history =
         timelines.mapValuesTo(mutableMapOf()) { (_, items) ->
             items.associateByTo(linkedMapOf()) { it.string("id") }
         }
     private var directorySeq = entities.maxOfOrNull { it.number("seq") } ?: 0L
+    private var nextConnection = 0L
     private var generation = 1
     val epoch
         get() = "epoch-$generation"
@@ -191,7 +196,7 @@ class FakeMachine(
         val app = AppInfo("Fake", "$generation")
         client.receive(PREAMBLE + encodeMessage(Hello(1, emptyList(), app)))
         directory.subscribe()
-        mutableState.value = MachineState.Connected(app, emptyList(), emptyList())
+        mutableState.value = MachineState.Connected(app, emptyList(), emptyList(), nextConnection++)
     }
 
     fun drop() {
@@ -204,16 +209,7 @@ class FakeMachine(
     suspend fun restart() {
         drop()
         generation++
-        entries
-            .filterKeys { it.kind == "session" }
-            .values
-            .toList()
-            .forEach {
-                if (
-                    it.getValue("data").jsonObject.string("state") in listOf("working", "needs-you")
-                )
-                    end(it.string("id"), "interrupted")
-            }
+        running.toList().forEach { end(it, "interrupted") }
         connect()
     }
 
@@ -223,15 +219,22 @@ class FakeMachine(
     suspend fun emit(event: Event) {
         val client = peer ?: return
         client.receive(encodeMessage(event))
-        if (client.state.value is ConnectionState.Open) changes.emit(event)
+        if (client.state.value is ConnectionState.Open) changes.emit(event) else drop()
     }
 
     private fun items(session: String) = history.getOrPut(session) { linkedMapOf() }
 
     private fun seq(session: String) = items(session).values.maxOfOrNull { it.number("rev") } ?: 0L
 
+    private fun held(data: JsonObject) = data["hold"]?.let { it != JsonNull } == true
+
+    private fun active(data: JsonObject) =
+        data.string("state") == "needs-you" || data.string("state") == "working" && !held(data)
+
     private fun data(session: String) =
         entries.getValue(EntityKey("session", session)).getValue("data").jsonObject
+
+    private fun itemBytes(item: JsonObject) = item.toString().encodeToByteArray().size + 1
 
     private fun page(items: List<JsonObject>): JsonObject {
         var bytes = 0
@@ -240,7 +243,7 @@ class FakeMachine(
                 .takeLast(50)
                 .asReversed()
                 .takeWhile {
-                    bytes += it.toString().encodeToByteArray().size
+                    bytes += itemBytes(it)
                     bytes <= 8 * 1024 * 1024
                 }
                 .asReversed()
@@ -260,7 +263,7 @@ class FakeMachine(
             cursor?.string("epoch") != epoch ||
                 after > seq ||
                 delta.size > 500 ||
-                delta.sumOf { it.toString().encodeToByteArray().size.toLong() } > 8 * 1024 * 1024
+                delta.sumOf { itemBytes(it).toLong() } > 8 * 1024 * 1024
         val result =
             if (reset) page(all)
             else
@@ -296,11 +299,16 @@ class FakeMachine(
             "sessions.start" -> {
                 val project = params.string("project")
                 if (EntityKey("project", project) !in entries) return refused("not_found")
+                val agent = params.string("agent")
+                if (
+                    agents.getValue("agents").jsonArray.none { it.jsonObject.string("id") == agent }
+                )
+                    return refused("unknown_agent")
                 val new =
                     session(
                         "s-${directorySeq+1}",
                         project,
-                        params.string("agent"),
+                        agent,
                         params["mode"]?.jsonPrimitive?.content ?: "ask",
                     )
                 change(new)
@@ -326,13 +334,18 @@ class FakeMachine(
             }
             "timeline.subscribe" -> return ok(subscription(id, params["cursor"]?.jsonObject))
             "sessions.setMode" -> update(id) { put("mode", params.string("mode")) }
-            "sessions.stop" ->
-                if (data(id).string("state") in listOf("working", "needs-you")) end(id, "stopped")
+            "sessions.stop" -> if (id in running) end(id, "stopped")
             "sessions.send" -> {
-                if (data(id).string("state") in listOf("working", "needs-you"))
-                    return refused("session_busy")
+                if (!running.add(id)) return refused("session_busy")
                 append(id, "user") { put("text", params.string("text")) }
-                state(id, "working")
+                update(id) {
+                    put("state", "working")
+                    put("request", JsonNull)
+                    put(
+                        "lastActivity",
+                        maxOf(data(id).number("lastActivity") + 1, directorySeq + 1),
+                    )
+                }
                 scripts.removeFirstOrNull()?.let { play(id, it) }
             }
             "sessions.answer" -> {
@@ -340,7 +353,10 @@ class FakeMachine(
                     items(id).values.find { it["request"] == params["request"] }
                         ?: return refused("not_found")
                 if (row.string("outcome") != "open") return refused("request_closed")
-                answer(id, row, params.getValue("answer").jsonObject)
+                val answer = params.getValue("answer").jsonObject
+                if (answer["kind"] != row.getValue("details").jsonObject["kind"])
+                    return refused("invalid_params")
+                answer(id, row, answer)
             }
             else -> return refused("unknown_method")
         }
@@ -374,9 +390,10 @@ class FakeMachine(
 
     private suspend fun state(id: String, state: String, request: JsonElement = JsonNull) =
         update(id) {
-            put("state", state)
+            val finished = state != "working" && state != "needs-you"
+            if (finished) running.remove(id)
+            put("state", if (finished && held(data(id))) "working" else state)
             put("request", request)
-            put("lastActivity", directorySeq + 1)
         }
 
     suspend fun publish(id: String, vararg rows: JsonObject) {
@@ -426,6 +443,7 @@ class FakeMachine(
     }
 
     suspend fun play(id: String, turn: Turn) {
+        running.add(id)
         when (turn) {
             Turn.REPLY -> {
                 val row =

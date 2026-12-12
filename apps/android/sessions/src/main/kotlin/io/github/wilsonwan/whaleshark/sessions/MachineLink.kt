@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
@@ -52,10 +53,15 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
     private fun lost() =
         SessionResult.Failure(cutMessage("Lost the connection to $machine."), replyLost = true)
 
-    suspend fun <T> call(call: SessionCall<T>): SessionResult<T> {
+    suspend fun <T> call(
+        call: SessionCall<T>,
+        waitForSlotOn: MachineState.Connected? = null,
+    ): SessionResult<T> {
         if (online == null) return disconnected()
         return try {
-            val result = link.call(call.method.name, call.params)
+            val result =
+                if (waitForSlotOn == null) link.call(call.method.name, call.params)
+                else callWhenFree(call, waitForSlotOn) ?: return disconnected()
             SessionResult.Success(call.method.result(result))
         } catch (_: NotConnectedException) {
             disconnected()
@@ -80,5 +86,20 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
                 }
             }
         }
+    }
+
+    private suspend fun callWhenFree(
+        call: SessionCall<*>,
+        source: MachineState.Connected,
+    ): JsonObject? {
+        while (online === source) {
+            try {
+                return link.call(call.method.name, call.params)
+            } catch (e: CallException) {
+                if (e.failure != CallFailure.TooManyWaiting) throw e
+                delay(1000)
+            }
+        }
+        return null
     }
 }

@@ -373,4 +373,31 @@ class SessionRulesTest {
             readDirectoryChange(Fields(event, "data")).entities.single().data as EntityData.Session
         assertEquals(SessionHold("Check", 123), data.hold)
     }
+
+    @Test
+    fun answeredApprovalLabelsHaveTheirOwnBound() {
+        val approved = itemExamples.first { "choice" in it }
+        bound(100) { approved.with("choice", approved.obj("choice").with("label", it)) }
+    }
+
+    @Test
+    fun aReaderCannotRewriteQuestionsOrAnswers() {
+        val request = itemExamples.first { "answers" in it }.item().content as ItemContent.Request
+        val questions = (request.details as RequestDetails.Questions).questions
+        val answers = checkNotNull(request.answers)
+        for (list in
+            listOf(questions, questions.first().options, answers, answers.first().chosen)) {
+            assertThrows(UnsupportedOperationException::class.java, (list as MutableList<*>)::clear)
+        }
+    }
+
+    @Test
+    fun answeredQuestionLabelsHaveTheirOwnBound() {
+        val answered = itemExamples.first { "answers" in it }
+        val answers = answered.objects("answers")
+        bound(200) { label ->
+            val first = answers.first().with("chosen", JsonArray(listOf(JsonPrimitive(label))))
+            answered.with("answers", JsonArray(listOf(first) + answers.drop(1)))
+        }
+    }
 }

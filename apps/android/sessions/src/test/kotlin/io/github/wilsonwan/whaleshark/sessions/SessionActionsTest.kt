@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -31,7 +32,7 @@ class SessionActionsTest {
     @Test
     fun startSendsOnlyAfterCreationAndActionsLeaveChangesToTheServer() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         val agent = actions.agents().success().single()
         assertEquals("fake", agent.id)
         assertEquals(AgentState.READY, agent.state)
@@ -81,7 +82,7 @@ class SessionActionsTest {
     @Test
     fun startRefusedLostOrCreatedWithFailedSend() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         suspend fun start() = actions.start("p", "fake", "hi")
         machine.failNext("sessions.start", "future", "a".repeat(400))
         val refusal = start() as StartResult.Refused
@@ -109,7 +110,7 @@ class SessionActionsTest {
     @Test
     fun invalidTextNeverCallsEitherMethod() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         for (text in listOf("", " \t\n", "\uFEFF\u00A0", "😀".repeat(100001))) {
             assertTrue(actions.send("s", text) is Failure)
             assertTrue(actions.start("p", "fake", text) is StartResult.Refused)
@@ -134,7 +135,7 @@ class SessionActionsTest {
                     override suspend fun call(method: String, params: JsonObject): JsonObject =
                         throw error
                 }
-            val actions = SessionActions(link, "Demo", backgroundScope)
+            val actions = testActions(link)
             val result = actions.agents() as Failure
             assertFalse(result.message.contains("echo"))
             assertEquals(
@@ -148,7 +149,7 @@ class SessionActionsTest {
     @Test
     fun answersRequireDetailsAndAnExplicitChoiceAndNeverShowAnEcho() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         machine.play("s", Turn.APPROVAL)
         val request = machine.summary()
         val allow = Answer.Approval("allow")
@@ -210,5 +211,35 @@ class SessionActionsTest {
         assertFalse(answer("a", "a").matches(both))
         assertFalse(answer(written = "").matches(both))
         assertFalse(answer(written = "x".repeat(10001)).matches(both))
+    }
+
+    @Test
+    fun defaultWorkerRunsCallsAndTimelineReadsOffTheCallerThread() = runTest {
+        val machine = fake()
+        val caller = Thread.currentThread()
+        val agents = machine.call("agents.list", buildJsonObject {})
+        val page = machine.call("timeline.subscribe", buildJsonObject { put("session", "s") })
+        val read = CompletableDeferred<Thread>()
+        var listThread: Thread? = null
+        val link =
+            object : MachineLink by machine {
+                override suspend fun call(method: String, params: JsonObject): JsonObject =
+                    when (method) {
+                        "agents.list" -> {
+                            listThread = Thread.currentThread()
+                            agents
+                        }
+                        "timeline.subscribe" -> {
+                            read.complete(Thread.currentThread())
+                            page
+                        }
+                        else -> buildJsonObject {}
+                    }
+            }
+        val actions = SessionActions(link, "Demo", backgroundScope)
+        actions.agents().success()
+        actions.open("s")
+        assertFalse(read.await() === caller)
+        assertFalse(listThread === caller)
     }
 }

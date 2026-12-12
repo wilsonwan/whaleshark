@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.Cursor
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.encodedBytes
+import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
+import io.github.wilsonwan.whaleshark.protocol.subscribeTimeline
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,16 +15,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TimelineBoundsTest {
-    private fun large(index: Int): JsonObject {
+    private fun large(index: Int, size: Int = 1024 * 1024): JsonObject {
         val item = row(index).with("future", JsonPrimitive(""))
-        val space = 1024 * 1024 - item.toString().length
+        val space = size - item.toString().length
         return item.with("future", JsonPrimitive("é".repeat(space / 2) + "x".repeat(space % 2)))
     }
 
     @Test
     fun liveCountAndReadingBackDropOppositeEnds() = runTest {
         val machine = fake(rows = (1..60).map { row(it) })
-        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        val store = testActions(machine).open("s")
         settle()
         for (chunk in (61..1010).chunked(50)) machine.publish(
             "s",
@@ -58,7 +61,7 @@ class TimelineBoundsTest {
     @Test
     fun pagingCanContinueWhileDetached() = runTest {
         val machine = fake(rows = (1..1100).map { row(it) })
-        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        val store = testActions(machine).open("s")
         settle()
         repeat(19) {
             store.loadOlder()
@@ -79,7 +82,7 @@ class TimelineBoundsTest {
     @Test
     fun bytesIncludeUnknownFieldsBeforeTheyAreDropped() = runTest {
         val machine = fake()
-        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        val store = testActions(machine).open("s")
         settle()
         for (index in 1..16) machine.publish("s", large(index))
         settle()
@@ -106,7 +109,7 @@ class TimelineBoundsTest {
         for (count in listOf(1000, 1001, 2300)) {
             val machine = fake(rows = listOf(row(1)))
             val gate = machine.hold("timeline.subscribe")
-            val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+            val store = testActions(machine).open("s")
             settle()
             repeat(count) { machine.emit(change(0, 1)) }
             machine.call("ping", JsonObject(emptyMap()))
@@ -122,7 +125,7 @@ class TimelineBoundsTest {
     fun compactEventBytesIncludeTheEnvelopeAndUnknownData() = runTest {
         val machine = fake(rows = listOf(row(1)))
         val gate = machine.hold("timeline.subscribe")
-        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        val store = testActions(machine).open("s")
         settle()
         val event = change(0, 1)
         val large =
@@ -135,5 +138,26 @@ class TimelineBoundsTest {
         assertEquals(2, machine.subscribes.size)
         assertEquals(1L, machine.subscribes.last().getValue("cursor").jsonObject.number("seq"))
         assertTrue(store.view.current)
+    }
+
+    @Test
+    fun pageAndCatchUpIncludeASeparatorForEveryItem() = runTest {
+        for (over in listOf(false, true)) {
+            val size = if (over) 1024 * 1024 else 1024 * 1024 - 1
+            val machine = fake(rows = (1..8).map { large(it, size) })
+            val page =
+                SessionMethods.fetch.result(
+                    machine.call("timeline.fetch", fetchTimeline("s").params)
+                )
+            val cursor = Cursor(machine.epoch, 0)
+            val result =
+                SessionMethods.subscribe.result(
+                    machine.call("timeline.subscribe", subscribeTimeline("s", cursor).params)
+                )
+            assertEquals((if (over) 2L..8L else 1L..8L).toList(), page.items.map { it.seq })
+            assertEquals(over, page.older)
+            assertEquals(over, result.reset)
+            assertEquals(page.items, result.items)
+        }
     }
 }

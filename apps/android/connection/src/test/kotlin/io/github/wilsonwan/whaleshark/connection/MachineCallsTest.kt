@@ -289,4 +289,15 @@ class MachineCallsTest {
         phone.settle()
         assertEquals(listOf("1", "2", "3"), seen)
     }
+
+    @Test
+    fun aNewConnectionIsDistinctEvenWithTheSameHello() = phoneTest { phone ->
+        val machine = phone.machine()
+        val first = phone.connected(machine)
+        machine.close()
+        machine.reaches<MachineState.Idle>()
+        val second = phone.connected(machine)
+        assertEquals(first.app, second.app)
+        assertFalse(first == second)
+    }
 }

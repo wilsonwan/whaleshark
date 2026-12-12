@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -28,6 +30,12 @@ internal fun FakeMachine.session(id: String = "s") =
     directory.snapshot.value.entities.getValue(EntityKey("session", id)).data as EntityData.Session
 
 internal fun FakeMachine.summary(id: String = "s") = checkNotNull(session(id).request)
+
+internal fun TestScope.testActions(
+    link: MachineLink,
+    scope: CoroutineScope = backgroundScope,
+    random: () -> Double = Math::random,
+) = SessionActions(link, "Demo", scope, StandardTestDispatcher(testScheduler), random)
 
 internal fun TestScope.settle() = testScheduler.runCurrent()
 

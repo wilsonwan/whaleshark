@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark.sessions
 
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ChosenApproval
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -19,10 +22,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -63,7 +68,7 @@ class FakeMachineTest {
                 .sortedBy { it.number("seq") }
         assertTrue(items.isNotEmpty())
         val machine = fake(rows = items)
-        val store = SessionActions(machine, "Demo", backgroundScope).open("s")
+        val store = testActions(machine).open("s")
         settle()
         val expected =
             SessionMethods.fetch.result(
@@ -87,7 +92,7 @@ class FakeMachineTest {
         fromExamples.connect()
         assertEquals(
             SessionMethods.agents.result(raw),
-            SessionActions(fromExamples, "Demo", backgroundScope).agents().success(),
+            testActions(fromExamples).agents().success(),
         )
     }
 
@@ -95,7 +100,7 @@ class FakeMachineTest {
     fun scriptedStreamsEndBeforeTheDirectoryChanges() = runTest {
         for (turn in listOf(Turn.REPLY, Turn.TOOL, Turn.FAILURE)) {
             val machine = fake()
-            val actions = SessionActions(machine, "Demo", backgroundScope)
+            val actions = testActions(machine)
             val store = actions.open("s")
             settle()
             val log = record(machine)
@@ -152,7 +157,7 @@ class FakeMachineTest {
                 Turn.TRUST to Answer.Trust(false),
             )) {
             val machine = fake()
-            val actions = SessionActions(machine, "Demo", backgroundScope)
+            val actions = testActions(machine)
             actions.open("s")
             settle()
             val log = record(machine)
@@ -204,7 +209,7 @@ class FakeMachineTest {
     @Test
     fun aRestartCancelsAnOpenRequestAndInterruptsItsTurn() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         val store = actions.open("s")
         settle()
         machine.script(Turn.APPROVAL)
@@ -221,7 +226,7 @@ class FakeMachineTest {
     @Test
     fun trustAppliesToTheProjectAndTheOldestRemainingRequestStaysOpen() = runTest {
         val machine = fake(listOf("s", "other"))
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         machine.play("s", Turn.TRUST)
         machine.play("other", Turn.TRUST)
         machine.play("other", Turn.QUESTION)
@@ -235,5 +240,90 @@ class FakeMachineTest {
         val other = actions.open("other")
         settle()
         assertEquals(true, (other.view.items.first().content as ItemContent.Request).trusted)
+    }
+
+    @Test
+    fun aTrustAnswerCannotResolveAQuestion() = runTest {
+        val machine = fake()
+        machine.play("s", Turn.QUESTION)
+        val before = machine.directory.snapshot.value
+        val params = buildJsonObject {
+            put("session", "s")
+            put("request", machine.summary().id)
+            putJsonObject("answer") {
+                put("kind", "trust")
+                put("trusted", true)
+            }
+        }
+        val error = runCatching { machine.call("sessions.answer", params) }.exceptionOrNull()
+        assertTrue(error is CallException)
+        assertEquals(
+            "invalid_params",
+            ((error as CallException).failure as CallFailure.Server).error.code,
+        )
+        assertEquals(before, machine.directory.snapshot.value)
+    }
+
+    @Test
+    fun startingAnUnknownAgentCreatesNothing() = runTest {
+        val machine = fake()
+        val before = machine.directory.snapshot.value
+        val result = testActions(machine).start("p", "absent", "hello")
+        assertTrue(result is StartResult.Refused)
+        assertEquals("unknown_agent", (result as StartResult.Refused).failure.code)
+        assertEquals(before, machine.directory.snapshot.value)
+    }
+
+    @Test
+    fun aHoldAloneAllowsSendingButAnActiveTurnDoesNot() = runTest {
+        val entity = FakeMachine.session("s")
+        val data =
+            entity
+                .getValue("data")
+                .jsonObject
+                .with("state", JsonPrimitive("working"))
+                .with(
+                    "hold",
+                    buildJsonObject {
+                        put("reason", "Build")
+                        put("until", 99999)
+                    },
+                )
+        val machine =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), entity.with("data", data)))
+        machine.connect()
+        val actions = testActions(machine)
+        actions.send("s", "hello").success()
+        assertEquals("session_busy", (actions.send("s", "again") as SessionResult.Failure).code)
+        machine.play("s", Turn.REPLY)
+        assertEquals(SessionState.WORKING, machine.session().state)
+        actions.send("s", "now").success()
+    }
+
+    @Test
+    fun activityAdvancesOnlyOnSend() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val before = machine.session().lastActivity
+        actions.send("s", "hello").success()
+        val sent = machine.session().lastActivity
+        assertTrue(sent > before)
+        machine.play("s", Turn.REPLY)
+        assertEquals(sent, machine.session().lastActivity)
+    }
+
+    @Test
+    fun invalidEventDisconnectsTheMachineAndItsStore() = runTest {
+        val machine = fake()
+        val store = testActions(machine).open("s")
+        settle()
+        assertTrue(store.view.current)
+        machine.emit(change(1, 1))
+        settle()
+        assertFalse(machine.state.value is MachineState.Connected)
+        assertFalse(store.view.current)
+        machine.connect()
+        settle()
+        assertTrue(store.view.current)
     }
 }

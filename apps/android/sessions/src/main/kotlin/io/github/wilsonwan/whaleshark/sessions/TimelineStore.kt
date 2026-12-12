@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,6 +51,10 @@ internal class Timelines(
 ) {
     private val stores = linkedMapOf<String, TimelineStore>()
 
+    private class Release(val source: MachineState.Connected, val job: Job)
+
+    private val releases = mutableMapOf<String, Release>()
+
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             client.link.events.collect { event ->
@@ -60,7 +65,11 @@ internal class Timelines(
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            client.link.state.collect { stores.values.forEach { it.connect(client.online) } }
+            try {
+                client.link.state.collect { stores.values.forEach { it.connect(client.online) } }
+            } finally {
+                stores.values.toList().forEach { it.dispose() }
+            }
         }
     }
 
@@ -71,6 +80,26 @@ internal class Timelines(
         stores[session] = store
         store.connect(client.online)
         return store
+    }
+
+    fun cancelRelease(session: String): MachineState.Connected? {
+        val release = releases.remove(session) ?: return null
+        release.job.cancel()
+        return release.source
+    }
+
+    fun release(session: String, source: MachineState.Connected) {
+        cancelRelease(session)
+        val release =
+            CoroutineScope(dispatcher).launch(start = CoroutineStart.LAZY) {
+                try {
+                    client.call(unsubscribeTimeline(session), waitForSlotOn = source)
+                } finally {
+                    if (releases[session]?.job === coroutineContext.job) releases.remove(session)
+                }
+            }
+        releases[session] = Release(source, release)
+        release.start()
     }
 
     fun remove(store: TimelineStore) = stores.remove(store.session, store)
@@ -121,17 +150,22 @@ internal constructor(
         overflow = false
     }
 
-    private fun cancelWork() {
+    private fun cancelSubscription() {
         subscription?.cancel()
         subscription = null
         awaitingReply = false
+        clearEvents()
+    }
+
+    private fun cancelWork() {
+        cancelSubscription()
         page?.cancel()
         page = null
-        clearEvents()
     }
 
     private fun subscribe() {
         if (subscription != null) return
+        if (owner.cancelRelease(session) === connection) subscribed = true
         mutable.value = mutable.value.copy(current = false)
         subscription =
             owner.scope.launch(start = CoroutineStart.LAZY) {
@@ -159,7 +193,8 @@ internal constructor(
                             subscribed = true
                             backOff.reset()
                             applyReply(reply.value)
-                            val caughtUp = !overflow && held.all(::applyChange)
+                            if (!isActive) return@launch
+                            val caughtUp = !overflow && held.all { applyChange(it) && isActive }
                             clearEvents()
                             if (caughtUp) {
                                 mutable.value = mutable.value.copy(current = true, failure = null)
@@ -225,7 +260,7 @@ internal constructor(
         var start = 0
         var end = sorted.size
         while (end - start > MAX_ITEMS || bytes > MAX_BYTES) {
-            val removed = if (olderPage == null) sorted[start++] else sorted[--end]
+            val removed = if (olderPage == null && page == null) sorted[start++] else sorted[--end]
             bytes -= removed.encodedBytes
         }
         val items = Collections.unmodifiableList(ArrayList(sorted.subList(start, end)))
@@ -242,7 +277,7 @@ internal constructor(
         if (detach && mode == Mode.FOLLOWING) {
             mode = Mode.DETACHED
             unsubscribe()
-            cancelWork()
+            cancelSubscription()
         }
         mutable.value =
             previous.copy(
@@ -272,7 +307,6 @@ internal constructor(
                     when (result) {
                         is Failure -> mutable.value = mutable.value.copy(failure = result.message)
                         is Success -> {
-                            if (boundary != pageBoundary) return@launch
                             merge(
                                 result.value.items,
                                 checkNotNull(mutable.value.cursor),
@@ -294,11 +328,9 @@ internal constructor(
         }
 
     private fun unsubscribe() {
-        if (connection != null && connection === client.online && (subscribed || awaitingReply)) {
-            owner.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                client.call(unsubscribeTimeline(session))
-            }
-        }
+        val source = connection
+        if (source != null && source === client.online && (subscribed || awaitingReply))
+            owner.release(session, source)
         subscribed = false
     }
 

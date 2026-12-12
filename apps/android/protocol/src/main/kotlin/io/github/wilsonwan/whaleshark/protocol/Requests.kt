@@ -124,7 +124,9 @@ internal fun readQuestionAnswer(f: Fields): QuestionAnswer {
     val chosen = f.array("chosen")
     if (chosen.size > Limits.MAX_OPTIONS) invalid(f.at("chosen"), "too many options")
     return QuestionAnswer(
-        chosen.map { readText(it, f.at("chosen"), Limits.MAX_OPTION_LABEL_LENGTH) },
+        buildList(chosen.size) {
+            chosen.forEach { add(readText(it, f.at("chosen"), Limits.MAX_OPTION_LABEL_LENGTH)) }
+        },
         f.nullableText("written", Limits.MAX_WRITTEN_LENGTH),
     )
 }

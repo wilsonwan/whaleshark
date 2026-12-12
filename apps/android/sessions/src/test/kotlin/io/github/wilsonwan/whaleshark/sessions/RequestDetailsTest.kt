@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,7 +26,7 @@ class RequestDetailsTest {
     @Test
     fun currentItemsAvoidFetchingAndConcurrentReadersShareOneFetch() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         val store = actions.open("s")
         settle()
         machine.play("s", Turn.TRUST)
@@ -50,7 +52,7 @@ class RequestDetailsTest {
     fun fourFetchesAtOnceAndSixteenCachedInAccessOrder() = runTest {
         val ids = List(17) { "s$it" }
         val machine = fake(ids)
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         ids.forEach { machine.play(it, Turn.QUESTION) }
         val gates = List(4) { machine.hold("timeline.fetch") }
         suspend fun read(index: Int) =
@@ -73,7 +75,7 @@ class RequestDetailsTest {
     @Test
     fun changedSummaryAndEpochDiscardLateReplies() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         machine.play("s", Turn.QUESTION)
         val old = machine.summary()
         val gate = machine.hold("timeline.fetch")
@@ -139,7 +141,7 @@ class RequestDetailsTest {
         val machine =
             FakeMachine(backgroundScope, listOf(entity(1)), mapOf("s" to listOf(request(1))))
         machine.connect()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         val summary = machine.summary()
         actions.requestDetails("s", summary).success()
         machine.restart()
@@ -157,7 +159,7 @@ class RequestDetailsTest {
     @Test
     fun exactSequenceIdKindAndOpenOutcomeAreRequired() = runTest {
         val machine = fake()
-        val actions = SessionActions(machine, "Demo", backgroundScope)
+        val actions = testActions(machine)
         suspend fun read() = actions.requestDetails("s", machine.summary())
         machine.change(entity(MAX_SAFE_INTEGER))
         assertEquals(missing, read())
@@ -181,5 +183,28 @@ class RequestDetailsTest {
         machine.publish("s", request(MAX_SAFE_INTEGER - 1))
         assertEquals(RequestDetails.Trust("/path", null), read().success())
         assertEquals(MAX_SAFE_INTEGER, machine.calls("timeline.fetch").last().number("before"))
+    }
+
+    @Test
+    fun aReaderCannotRewriteCachedOrPublishedChoices() = runTest {
+        val machine = fake()
+        machine.play("s", Turn.APPROVAL)
+        val actions = testActions(machine)
+        suspend fun choices() =
+            (actions.requestDetails("s", machine.summary()).success() as RequestDetails.Approval)
+                .choices
+        assertThrows(
+            UnsupportedOperationException::class.java,
+            (choices() as MutableList<*>)::clear,
+        )
+        assertEquals(2, choices().size)
+        val store = actions.open("s")
+        settle()
+        val request = store.view.items.single().content as ItemContent.Request
+        assertThrows(
+            UnsupportedOperationException::class.java,
+            (choices() as MutableList<*>)::clear,
+        )
+        assertEquals(2, (request.details as RequestDetails.Approval).choices.size)
     }
 }

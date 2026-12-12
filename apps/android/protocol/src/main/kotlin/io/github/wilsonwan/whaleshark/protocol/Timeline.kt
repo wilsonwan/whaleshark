@@ -118,9 +118,11 @@ internal fun <T> Fields.list(
 ): List<T> {
     val values = array(key)
     if (values.size !in min..max) invalid(at(key), "unexpected number of entries")
-    return values.mapIndexed { i, v ->
-        val path = "${at(key)}[$i]"
-        read(Fields(readObject(v, path), path))
+    return buildList(values.size) {
+        values.forEachIndexed { i, v ->
+            val path = "${at(key)}[$i]"
+            add(read(Fields(readObject(v, path), path)))
+        }
     }
 }
 
