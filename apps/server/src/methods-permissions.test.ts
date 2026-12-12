@@ -269,3 +269,34 @@ describe("building the handlers", () => {
     ).toThrow("The agent app offers the mode auto enforced by the app");
   });
 });
+
+test("a bad price list rejects the whole settings change with a bounded message", async () => {
+  const { call, directory, db, logs } = connected();
+  const row = {
+    agent: null,
+    model: "some-model",
+    input: 1,
+    output: 2,
+    cacheRead: 0.123456,
+    cacheWrite: 10000,
+  };
+  const hidden = "private".repeat(2000);
+  const seq = directory.seq;
+  for (const priceOverrides of [
+    [row, { ...row, model: "SOME-MODEL" }],
+    [row, { ...row, model: "other", input: 0.1234567 }],
+    [{ ...row, output: -1 }],
+    [{ ...row, cacheWrite: 10000.000001 }],
+    [{ ...row, model: hidden }],
+    [{ ...row, [hidden]: true }],
+    Array.from({ length: 201 }, (_, i) => ({ ...row, model: "m" + i })),
+  ]) {
+    const response = await call("settings.update", { branchPrefix: "new/", priceOverrides });
+    expect(response).toMatchObject({ error: { code: "invalid_params" } });
+    expect(JSON.stringify(response).length).toBeLessThan(300);
+  }
+  expect(directory.seq).toBe(seq);
+  expect(directory.get("settings", "machine")?.data.branchPrefix).toBe("ws/");
+  expect(db.prepare("SELECT * FROM settings").all()).toEqual([]);
+  expect(logs.join("")).not.toContain(hidden);
+});

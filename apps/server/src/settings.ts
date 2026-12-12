@@ -2,7 +2,9 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   branchPrefixSchema,
   defaultBranchPrefix,
+  maxSettingsBytes,
   permissionModeSchema,
+  priceOverridesSchema,
   projectTrustSchema,
   settingsEntityId,
   type ParsedParams,
@@ -23,16 +25,18 @@ interface ValueSchema<T> {
   safeParse(value: unknown): { success: true; data: T } | { success: false };
 }
 
-const valueSchemas: { [Name in keyof SettingsValues]: ValueSchema<SettingsValues[Name]> } = {
+const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValues[Name]> } = {
   defaultPermissionMode: permissionModeSchema,
   defaultProjectTrust: projectTrustSchema,
   worktreeFolder: worktreeFolderSchema.nullable(),
   branchPrefix: branchPrefixSchema,
+  priceOverrides: priceOverridesSchema,
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "worktreeFolder",
   "branchPrefix",
+  "priceOverrides",
 ]);
 
 const names = Object.keys(valueSchemas) as (keyof SettingsValues)[];
@@ -64,13 +68,15 @@ export class Settings {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, value FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
+        `SELECT name, CASE WHEN name = 'priceOverrides' AND octet_length(value) > ?
+           THEN NULL ELSE value END AS value
+         FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
-      .all(...names);
+      .all(maxSettingsBytes, ...names);
     const values: Record<string, unknown> = { ...defaultSettings };
     for (const row of rows) {
       const name = String(row.name) as keyof SettingsValues;
-      const value = parse(String(row.value), valueSchemas[name]);
+      const value = parse<unknown>(String(row.value), valueSchemas[name]);
       if (value === undefined) {
         log(
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,
@@ -97,7 +103,8 @@ export class Settings {
     this.#values = { ...this.#values, ...Object.fromEntries(given) };
     this.#put();
     for (const [name, value] of given) {
-      if (unloggedValues.has(name)) this.#options.log(`Set the setting ${name}`);
+      if (unloggedValues.has(name) || typeof value !== "string")
+        this.#options.log(`Set the setting ${name}`);
       else this.#options.log(`Set the setting ${name} to ${value}`);
     }
   }

@@ -505,7 +505,32 @@ export const floodRequests = maxOpenRequests + 1;
 
 export const withdrawAfterMs = 1000;
 
+const usage = {
+  type: "usage",
+  input: 10,
+  output: 4,
+  cacheRead: 2,
+  cacheWrite: 1,
+  reasoning: 2,
+  cost: null,
+};
+
 export const scripts: Record<string, Script> = {
+  async usage(player) {
+    await player.emit({ ...usage, model: "fake-large", cost: 75 });
+    await player.emit({ ...usage, model: "fake-small" });
+    await player.emit(done);
+  },
+  async "usage-many-models"(player) {
+    for (let index = 0; index < 40; index++) {
+      await player.emit({ ...usage, model: `fake-${index}` });
+    }
+    await player.emit(done);
+  },
+  async "usage-bad-model"(player) {
+    await player.emit({ ...usage, model: "bad model" });
+    await player.emit(done);
+  },
   async "commands-change"(player) {
     await player.emit({ type: "commands", commands: [...fakeCommands, addedCommand] });
     await Item.add(player, agent("The commands changed.", false));
