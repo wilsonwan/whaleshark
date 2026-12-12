@@ -1,4 +1,23 @@
 import type { ServerResponse } from "node:http";
+import type { Rule } from "./opencode-permissions.ts";
+
+export function effect(rules: Rule[], action: string, ...resources: string[]) {
+  const matches = (pattern: string, value: string) =>
+    new RegExp(
+      "^" +
+        pattern
+          .split("*")
+          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join(".*") +
+        "$",
+    ).test(value.replaceAll("\\", "/"));
+  const decisions = resources.map(
+    (resource) =>
+      rules.findLast((r) => matches(r.action, action) && matches(r.resource, resource))?.effect,
+  );
+  if (decisions.includes("deny")) return "deny";
+  return decisions.every((decision) => decision === "allow") ? "allow" : "ask";
+}
 
 type Fields = Record<string, unknown>;
 
@@ -15,9 +34,12 @@ export class OpenCodeScripts {
   #sessionID: string;
   #seq = 0;
   #message = "";
-  #answers = new Set<string>();
+  #permissions = new Map<string, Fields & { resources: string[] }>();
+  #forms = new Map<string, Fields>();
+  #rules: () => Rule[];
 
-  constructor(sessionID: string) {
+  constructor(sessionID: string, rules: () => Rule[]) {
+    this.#rules = rules;
     this.#sessionID = sessionID;
   }
 
@@ -63,12 +85,12 @@ export class OpenCodeScripts {
     await this.#send(`session.${type}.ended`, { ...part, text });
   }
 
-  async #tool(name: string, input: Fields, result: string) {
-    const part = { assistantMessageID: this.#message, id: "call-1" };
+  async #tool(name: string, input: Fields, result: string, id = "call-1", failed = false) {
+    const part = { assistantMessageID: this.#message, id };
     await this.#send("session.tool.input.started", { ...part, name });
     await this.#send("session.tool.called", { ...part, input, executed: true });
     if (this.script === "crash") process.exit(1);
-    if (this.script === "errors") {
+    if (failed || this.script === "errors") {
       await this.#send("session.tool.failed", {
         ...part,
         executed: true,
@@ -154,13 +176,93 @@ export class OpenCodeScripts {
     return { data: this.#messages.slice(2), cursor: {} };
   }
 
-  async answer(which: string) {
-    this.#answers.add(which);
-    if (this.#answers.size === 2) await this.#send("session.execution.succeeded");
+  pending(route: string) {
+    return route === "/form" ? [...this.#forms.values()] : [...this.#permissions.values()];
+  }
+
+  #permission(request: Fields & { id: string; resources: string[] }) {
+    this.#permissions.set(request.id, { sessionID: this.#sessionID, ...request });
+    return this.#send("permission.asked", request);
+  }
+
+  async #ask(id: string, resource: string, action = "shell") {
+    const decision = effect(this.#rules(), action, resource);
+    if (decision === "deny") return this.#text("Denied");
+    if (decision === "allow") return this.#text("Allowed");
+    const metadata =
+      action === "edit"
+        ? { files: [{ file: resource, status: "modified", patch: "@@ -1 +1 @@\n-one\n+two\n" }] }
+        : undefined;
+    await this.#permission({
+      id,
+      action,
+      resources: [resource],
+      metadata,
+      message: "Check this action.",
+      source: { type: "tool", messageID: this.#message, id },
+    });
+  }
+
+  async #question(other = false) {
+    const id = "frm_test";
+    const form = {
+      sessionID: this.#sessionID,
+      id,
+      title: "Continue?",
+      fields: other
+        ? [{ type: "external", key: "link" }]
+        : [
+            {
+              type: "string",
+              key: "colour",
+              title: "Colour",
+              description: "Which colour?",
+              options: [{ label: "Blue", value: "b", description: "The sea" }],
+            },
+            {
+              type: "multiselect",
+              key: "items",
+              title: "Items",
+              custom: true,
+              options: [
+                { label: "One", value: "1" },
+                { label: "Two", value: "2" },
+              ],
+            },
+            { type: "string", key: "note" },
+          ],
+    };
+    this.#forms.set(id, form);
+    await this.#send("form.created", { form });
+  }
+
+  async answer(id: string, reply: unknown) {
+    if (this.#forms.delete(id)) {
+      await this.#send(reply === null ? "form.cancelled" : "form.replied", { id });
+      if (reply !== null) await this.#text(JSON.stringify(reply));
+    } else {
+      const resource = this.#permissions.get(id)?.resources[0];
+      if (!resource) return;
+      this.#permissions.delete(id);
+      if (this.script === "ask-sixteen") return;
+      await this.#send("permission.replied", { requestID: id, reply });
+      if (this.script === "mode")
+        await this.#text(String(effect(this.#rules(), "shell", command.command)));
+      else if (this.script !== "requests" && this.script !== "drop-requests")
+        await this.#tool(
+          this.script === "ask-edit" ? "edit" : "shell",
+          this.script === "ask-edit" ? { path: resource } : { command: resource },
+          reply === "reject" ? "Declined" : output,
+          id,
+          reply === "reject",
+        );
+    }
+    if (!this.#permissions.size && !this.#forms.size)
+      await this.#send("session.execution.succeeded");
   }
 
   async interrupt() {
-    if (this.script !== "deaf")
+    if (this.script !== "deaf" && this.script !== "late-mode")
       await this.#send("session.execution.interrupted", { reason: "user" });
   }
 
@@ -171,7 +273,17 @@ export class OpenCodeScripts {
   ) {
     const [script, arg] = item.payload.text.split(" ");
     this.script = script;
-    this.#answers.clear();
+    this.#permissions.clear();
+    this.#forms.clear();
+    if (script === "drop-requests") {
+      this.#messages = [{ type: "user", id: item.id, text: script, time }];
+      const stream = this.stream;
+      this.stream = undefined;
+      await this.#ask("per_test", command.command);
+      await this.#question();
+      stream?.end();
+      return;
+    }
     if (script === "history" || script === "early") {
       await this.#step();
       await this.#text("Old turn");
@@ -184,6 +296,7 @@ export class OpenCodeScripts {
     await this.#send("session.execution.started");
     await this.#step();
     switch (script) {
+      case "late-mode":
       case "slow":
       case "deaf":
       case "crash":
@@ -240,15 +353,48 @@ export class OpenCodeScripts {
       case "errors":
         await this.#tool("shell", command, "No such file");
         break;
+      case "trust":
+        await this.#text(
+          JSON.stringify({
+            folder: process.cwd(),
+            trusted: environment.trusted,
+            skip:
+              process.env.OPENCODE_CONFIG_PROJECT_DISABLE ??
+              process.env.OPENCODE_DISABLE_PROJECT_CONFIG ??
+              null,
+          }),
+        );
+        break;
+      case "ask":
+      case "ask-fail":
+      case "mode":
+      case "ask-edit":
+      case "ask-other-client":
+      case "ask-twice": {
+        if (script === "ask-edit") await this.#ask("per_test", arg ?? "notes.txt", "edit");
+        else await this.#ask("per_test", command.command);
+        if (script === "ask-twice") await this.#ask("per_second", "pwd");
+        if (script === "ask-other-client") {
+          await this.#send("permission.replied", { requestID: "per_test", reply: "reject" });
+          this.#permissions.clear();
+        }
+        if (this.#permissions.size) return;
+        break;
+      }
+      case "ask-sixteen":
+        for (let i = 0; i < 16; i++) await this.#ask("per_" + i, "echo " + i);
+        return;
       case "requests":
-        await this.#send("permission.asked", {
+        await this.#permission({
           id: "per_test",
           action: "shell",
           resources: ["echo test"],
         });
-        await this.#send("form.created", {
-          form: { sessionID: this.#sessionID, id: "frm_test", title: "Continue?", fields: [] },
-        });
+        await this.#question();
+        return;
+      case "question":
+      case "question-other":
+        await this.#question(script === "question-other");
         return;
       case "malformed":
         await this.#write("{");

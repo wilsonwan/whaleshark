@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { conversationGoneText } from "./sessions.ts";
 import {
@@ -22,6 +23,7 @@ import {
   isRunning,
   kinds,
   known,
+  refusal,
   root,
   start,
   startSession,
@@ -34,7 +36,7 @@ import {
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
-import { residentBytes, withTimeout } from "./test-support.ts";
+import { residentBytes, withTimeout, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
@@ -42,10 +44,10 @@ useSessionServers();
 const launch = (setup = "opencode", env: Record<string, string> = {}) =>
   start(setup, { WHALESHARK_TERMINAL_HOST: "detached", ...env });
 
-async function conversation() {
+async function conversation(mode: PermissionMode = "full-access") {
   const server = await launch();
   const client = await connect();
-  const session = await startSession(client, "opencode");
+  const session = await startSession(client, "opencode", undefined, mode);
   return { server, client, session };
 }
 
@@ -100,7 +102,11 @@ test.each([
       name: "OpenCode",
       setup: expect.objectContaining({ install: expect.any(Object) }),
       tools: false,
-      permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+      permissionModes: [
+        { mode: "ask", enforcedBy: "agent" },
+        { mode: "accept-edits", enforcedBy: "agent" },
+        { mode: "full-access", enforcedBy: "agent" },
+      ],
       capabilities: {
         models: false,
         compact: false,
@@ -277,13 +283,300 @@ test("a tool can fail without failing its turn and a child session contributes o
   ]);
 });
 
-test("the adapter rejects a permission request and cancels a form without asking the client", async () => {
-  const { server, client, session } = await conversation();
-  expect(await turn(client, session, "requests")).toBe("done");
-  expect(kinds(await timeline(client, session))).toEqual(["user"]);
-  expect(server.stderr().match(/Rejected an OpenCode permission request/g)).toHaveLength(1);
-  expect(server.stderr().match(/Cancelled an OpenCode form/g)).toHaveLength(1);
+async function ask(client: ProtocolClient, session: string, text: string, count = 1) {
+  await client.client.call("sessions.send", { session, text });
+  return vi.waitFor(
+    async () => {
+      const open = known(await timeline(client, session))
+        .filter((item) => item.kind === "request")
+        .filter((item) => item.outcome === "open");
+      expect(open).toHaveLength(count);
+      return open;
+    },
+    { timeout: 10000 },
+  );
+}
+
+const allow: Answer = { kind: "approval", choice: "once" };
+const deny: Answer = { kind: "approval", choice: "reject" };
+const dismiss: Answer = { kind: "question", answers: null };
+
+function answer(client: ProtocolClient, session: string, request: string, answer: Answer) {
+  return client.client.call("sessions.answer", { session, request, answer });
+}
+
+function replies(session: string) {
+  return readFileSync(join(home, ".opencode-stand-in", reference(session) + ".replies"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+const modes = ["ask", "accept-edits", "full-access"] as const;
+test.each(modes)(
+  "requests in %s reach a person even when the mode would allow the tool",
+  async (mode) => {
+    const { client, session } = await conversation(mode);
+    const [permission, question] = await ask(client, session, "requests", 2);
+    expect(permission.details).toEqual({
+      kind: "approval",
+      title: "shell",
+      reason: null,
+      subject: { kind: "command", command: "echo test" },
+      choices: [
+        { id: "once", label: "Allow once", allows: true },
+        { id: "reject", label: "Deny", allows: false },
+      ],
+    });
+    expect(question.details.kind).toBe("question");
+    await answer(client, session, permission.request, deny);
+    await answer(client, session, question.request, dismiss);
+    await waitForState(client, session, "done");
+    expect(replies(session)).toEqual([
+      { id: "per_test", reply: "reject" },
+      { id: "frm_test", reply: null },
+    ]);
+    expect(readdirSync(home)).toEqual([".opencode-stand-in"]);
+  },
+);
+
+test("two clients racing to answer send one decision and the other gets request_closed", async () => {
+  const { client, session } = await conversation("ask");
+  const other = await connect();
+  const [request] = await ask(client, session, "ask");
+  const results = await Promise.all(
+    [client, other].map(async (peer) =>
+      answer(peer, session, request.request, deny).then(
+        () => "answered",
+        (error) => error.failure.code,
+      ),
+    ),
+  );
+  expect(new Set(results)).toEqual(new Set(["answered", "request_closed"]));
+  await waitForState(client, session, "done");
+  expect(replies(session)).toEqual([{ id: "per_test", reply: "reject" }]);
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    kind: "tool",
+    status: "declined",
+  });
 });
+
+test("the second of two approvals can run its tool first", async () => {
+  const { client, session } = await conversation("ask");
+  const [first, second] = await ask(client, session, "ask-twice", 2);
+  await answer(client, session, second.request, allow);
+  await vi.waitFor(async () =>
+    expect((await timeline(client, session)).at(-1)).toMatchObject({
+      status: "done",
+      tool: { command: "pwd" },
+    }),
+  );
+  await answer(client, session, first.request, allow);
+  await waitForState(client, session, "done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    status: "done",
+    tool: { command: "cat notes.txt" },
+  });
+});
+
+test("a live switch leaves the current request open and changes the next action", async () => {
+  const { client, session } = await conversation("ask");
+  const [request] = await ask(client, session, "mode");
+  await client.client.call("sessions.setMode", { session, mode: "full-access" });
+  expect(states(client, session).at(-1)).toBe("needs-you");
+  await answer(client, session, request.request, allow);
+  await waitForState(client, session, "done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "allow" });
+  expect(await turn(client, session, "ask")).toBe("done");
+  expect(replies(session)).toHaveLength(1);
+});
+
+test("a withdrawn request closes without an answer and a failed delivery fails the turn", async () => {
+  const { client, session } = await conversation("ask");
+  await client.client.call("sessions.send", { session, text: "ask-other-client" });
+  await waitForState(client, session, "done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    kind: "request",
+    outcome: "cancelled",
+  });
+  const [request] = await ask(client, session, "ask-fail");
+  await answer(client, session, request.request, allow);
+  await waitForState(client, session, "error");
+});
+
+test("a question sends underlying values and written text and an external form is deleted", async () => {
+  const { server, client, session } = await conversation();
+  const [question] = await ask(client, session, "question");
+  expect(question.details).toMatchObject({
+    questions: [
+      {
+        text: "Which colour?",
+        header: "Colour",
+        multiple: false,
+        written: false,
+        options: [{ label: "Blue", description: "The sea" }],
+      },
+      { text: "Items", header: null, multiple: true, written: true },
+      { text: "note", header: null, options: [], written: true },
+    ],
+  });
+  const submit = (written: string) =>
+    answer(client, session, question.request, {
+      kind: "question",
+      answers: [
+        { chosen: ["Blue"], written: null },
+        { chosen: ["Two", "One"], written: "extra" },
+        { chosen: [], written },
+      ],
+    });
+  expect(await refusal(submit("w".repeat(10001)))).toMatchObject({ code: "invalid_params" });
+  const note = "w".repeat(10000);
+  await submit(note);
+  await waitForState(client, session, "done");
+  expect(await turn(client, session, "question-other")).toBe("done");
+  expect(replies(session)).toEqual([
+    { id: "frm_test", reply: { colour: "b", items: ["2", "1", "extra"], note } },
+    { id: "frm_test", reply: null },
+  ]);
+  const text = "OpenCode asked a question Whaleshark cannot show.";
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ kind: "notice", text });
+  expect(server.stderr().split(text)).toHaveLength(2);
+});
+
+test.each(["ask", "accept-edits"] as const)(
+  "the next %s turn picks up denials added while running",
+  async (mode) => {
+    const { client, session } = await conversation(mode);
+    const config = join(home, ".config", "opencode");
+    mkdirSync(config, { recursive: true });
+    const [request] = await ask(client, session, "ask");
+    const user = JSON.stringify({
+      permissions: [{ action: "shell", resource: "cat notes.txt", effect: "deny" }],
+    });
+    writeFileSync(join(config, "opencode.json"), user);
+    writeFileSync(
+      join(folder, "opencode.json"),
+      JSON.stringify({ permissions: [{ action: "edit", resource: "notes.txt", effect: "deny" }] }),
+    );
+    await answer(client, session, request.request, deny);
+    await waitForState(client, session, "done");
+    for (const script of ["ask", "ask-edit"]) {
+      expect(await turn(client, session, script)).toBe("done");
+      expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Denied" });
+    }
+    expect(readFileSync(join(config, "opencode.json"), "utf8")).toBe(user);
+    await client.client.call("sessions.setMode", { session, mode: "full-access" });
+    expect(await turn(client, session, "ask-edit")).toBe("done");
+    expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Allowed" });
+  },
+);
+
+test("inside edits and outside edits differ, and sessions sharing the folder have independent modes", async () => {
+  const { client, session } = await conversation("accept-edits");
+  const { project } = await entityData(client, "session", session);
+  const second = await startSession(client, "opencode", project, "ask");
+  expect(await turn(client, session, "ask-edit")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Allowed" });
+  for (const [id, path] of [
+    [second, "notes.txt"],
+    [session, "../other"],
+    [session, "/tmp/other"],
+  ]) {
+    const [request] = await ask(client, id, "ask-edit " + path);
+    expect(request.details).toMatchObject({ subject: { kind: "edit", changes: [{ path }] } });
+    await answer(client, id, request.request, deny);
+    await vi.waitFor(() => expect(states(client, id).at(-1)).toBe("done"));
+  }
+});
+
+test.each(["stop", "restart"])(
+  "%s cancels a pending request and the next send resumes",
+  async (action) => {
+    const { client, session, server } = await conversation("ask");
+    await ask(client, session, "ask");
+    const saved = reference(session);
+    let next = client;
+    if (action === "restart") {
+      await stop(server);
+      await launch();
+      next = await connect();
+    } else await client.client.call("sessions.stop", { session });
+    expect(
+      known(await timeline(next, session)).filter((item) => item.kind === "request"),
+    ).toMatchObject([{ outcome: "cancelled" }]);
+    await vi.waitFor(() => expect(replies(session)).toEqual([{ id: "per_test", reply: "reject" }]));
+    expect(await turn(next, session, "history")).toBe("done");
+    expect(reference(session)).toBe(saved);
+  },
+);
+
+test("trust changes during and between turns take effect on the next send", async () => {
+  const { client, session, server } = await conversation("ask");
+  const { project } = await entityData(client, "session", session);
+  const [request] = await ask(client, session, "ask");
+  await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+  await answer(client, session, request.request, allow);
+  await waitForState(client, session, "done");
+  expect(await turn(client, session, "trust")).toBe("error");
+  expect(agentPids(server, session)).toHaveLength(1);
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
+  expect(await turn(client, session, "trust")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    text: JSON.stringify({ folder, skip: null }),
+  });
+  expect(agentPids(server, session)).toHaveLength(2);
+});
+
+test.each(modes)(
+  "create in %s, switch while closed and replace the saved rules on resume",
+  async (mode) => {
+    const { server, client, session } = await conversation(mode);
+    const settings = join(folder, "opencode.json");
+    const deny = { action: "shell", resource: "pwd", effect: "deny" };
+    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
+    expect(await turn(client, session, "env")).toBe("done");
+    const file = join(home, ".opencode-stand-in", reference(session) as string);
+    const rules = () => JSON.parse(readFileSync(file, "utf8")).permissions;
+    const initial = rules();
+    expect(initial[0].effect).toBe(mode === "full-access" ? "allow" : "ask");
+    expect(initial.some((r: { action: string }) => r.action === "edit")).toBe(
+      mode === "accept-edits",
+    );
+    if (mode !== "full-access") expect(initial.at(-1)).toEqual(deny);
+    else expect(initial).toHaveLength(1);
+    const updated = { ...deny, resource: "cat notes.txt" };
+    writeFileSync(settings, JSON.stringify({ permissions: [updated] }));
+    await stop(server);
+    await launch();
+    const next = await connect();
+    const chosen = modes[(modes.indexOf(mode) + 1) % 3];
+    await next.client.call("sessions.setMode", { session, mode: chosen });
+    expect(rules()).toEqual(initial);
+    expect(await turn(next, session, "env")).toBe("done");
+    expect(rules()[0].effect).toBe(chosen === "full-access" ? "allow" : "ask");
+    expect(rules().some((r: { action: string }) => r.action === "edit")).toBe(
+      chosen === "accept-edits",
+    );
+    if (chosen !== "full-access") expect(rules().at(-1)).toEqual(updated);
+    else expect(rules()).toHaveLength(1);
+    writeFileSync(settings, JSON.stringify({ permissions: [deny] }));
+    await next.client.call("sessions.setMode", { session, mode: "ask" });
+    expect(rules().at(-1)).toEqual(deny);
+  },
+);
+
+test.each(["refuse-mode", "fail-mode"])(
+  "%s only narrows modes on explicit refusal",
+  async (script) => {
+    const { client, session } = await conversation();
+    await turn(client, session, script);
+    expect(
+      await refusal(client.client.call("sessions.setMode", { session, mode: "ask" })),
+    ).toMatchObject({ code: script === "refuse-mode" ? "mode_unavailable" : "agent_unavailable" });
+    const { agents } = await client.client.call("agents.list", {});
+    expect(agents[0].permissionModes?.some((m) => m.mode === "ask")).toBe(script === "fail-mode");
+  },
+);
 
 test("early, malformed and late events cannot settle a different turn or spoil the next answer", async () => {
   const { server, client, session } = await conversation();
@@ -540,4 +833,145 @@ test("a session from a different folder is treated as a missing conversation", a
   expect(
     readFileSync(join(dataDir, "logs", "agents.log"), "utf8").match(/\/prompt /g),
   ).toHaveLength(1);
+});
+
+test("a pending mode switch is busy, times out, and on late success closes the process", async () => {
+  const { client, server, session } = await conversation("ask");
+  await client.client.call("sessions.send", { session, text: "late-mode" });
+  await waitForAgentItem(client, session);
+  const [pid] = agentPids(server, session);
+  const pending = refusal(client.client.call("sessions.setMode", { session, mode: "full-access" }));
+  await vi.waitFor(
+    () =>
+      expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).toContain(
+        "Waiting to switch mode",
+      ),
+    { timeout: 5000 },
+  );
+  expect(
+    await refusal(client.client.call("sessions.setMode", { session, mode: "accept-edits" })),
+  ).toMatchObject({ code: "session_busy" });
+  expect(await pending).toMatchObject({ code: "timed_out" });
+  await client.client.call("sessions.stop", { session });
+  await server.waitForLog(/mode switch finished after the server gave up/);
+  await waitUntilGone(pid);
+  expect((await entityData(client, "session", session)).mode).toBe("ask");
+});
+
+test.each(["ask", "accept-edits"] as const)(
+  "the original stream, recovery, failure and stop scripts in %s",
+  async (mode) => {
+    const { client, session, server } = await conversation(mode);
+    for (const script of [
+      "default",
+      "nodelta",
+      "early",
+      "errors",
+      "subagent",
+      "echoes",
+      "malformed",
+      "late",
+      "shape",
+      "idle",
+      "idle-only",
+      "drop-stream before",
+      "drop-stream between",
+      "drop-stream after",
+      "drop-stream live",
+      "flood",
+    ]) {
+      expect(await turn(client, session, script), script).toBe("done");
+    }
+    for (const script of ["fail", "secret", "denied", "loop", "crash", "exit"]) {
+      expect(await turn(client, session, script), script).toBe(
+        script === "exit" ? "done" : "error",
+      );
+      if (["denied", "loop", "crash", "exit"].includes(script))
+        await waitUntilGone(agentPids(server, session).at(-1) as number);
+    }
+    expect(await turn(client, session, "history")).toBe("done");
+    for (const text of ["slow", "deaf"]) {
+      const from = client.events.length;
+      await client.client.call("sessions.send", { session, text });
+      await waitForState(client, session, "working", from);
+      await vi.waitFor(
+        async () =>
+          expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Working" }),
+        { timeout: 10000 },
+      );
+      if (text === "slow")
+        await client.client.call("sessions.setMode", { session, mode: "full-access" });
+      await client.client.call("sessions.stop", { session });
+      expect(states(client, session).at(-1)).toBe("stopped");
+      if (text === "slow") await client.client.call("sessions.setMode", { session, mode });
+    }
+  },
+);
+
+test("the server times out a silent OpenCode prompt in each mode", async () => {
+  await launch();
+  const client = await connect();
+  const project = await addProject(client);
+  const sessions = [];
+  for (const mode of modes) {
+    const session = await startSession(client, "opencode", project, mode);
+    sessions.push(session);
+    await client.client.call("sessions.send", { session, text: "silent" });
+  }
+  for (const session of sessions) {
+    await waitForState(client, session, "error", 0, 50000);
+    expect((await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: "OpenCode did not answer within 30 seconds.",
+    });
+  }
+});
+
+test("a large set of denials is applied at creation and on a switch", async () => {
+  const { client, session } = await conversation("accept-edits");
+  const permissions = Array.from({ length: 10000 }, (_, i) => ({
+    action: "edit",
+    resource: "note-" + i,
+    effect: "deny",
+  }));
+  writeFileSync(join(folder, "opencode.json"), JSON.stringify({ permissions }));
+  expect(await turn(client, session, "ask-edit note-9999")).toBe("done");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Denied" });
+  await client.client.call("sessions.setMode", { session, mode: "ask" });
+  const saved = JSON.parse(
+    readFileSync(join(home, ".opencode-stand-in", reference(session) as string), "utf8"),
+  );
+  expect(saved.permissions).toHaveLength(10001);
+  expect(saved.permissions.at(-1)).toEqual(permissions.at(-1));
+});
+
+test("a dropped stream after submission restores the pending approval and form", async () => {
+  const { client, session } = await conversation("ask");
+  const [permission, question] = await ask(client, session, "drop-requests", 2);
+  expect(permission.details.kind).toBe("approval");
+  expect(question.details.kind).toBe("question");
+  await answer(client, session, permission.request, deny);
+  await answer(client, session, question.request, dismiss);
+  await waitForState(client, session, "done");
+  expect(replies(session)).toEqual([
+    { id: "per_test", reply: "reject" },
+    { id: "frm_test", reply: null },
+  ]);
+});
+
+test("stopping a turn with sixteen approvals delivers the interrupt and every rejection", async () => {
+  const { client, session } = await conversation("ask");
+  await ask(client, session, "ask-sixteen", 16);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  await vi.waitFor(
+    () => {
+      const received = replies(session);
+      expect(received).toHaveLength(16);
+      expect(received.every((r) => r.reply === "reject")).toBe(true);
+      expect(new Set(received.map((r) => r.id)).size).toBe(16);
+    },
+    { timeout: 5000 },
+  );
 });
