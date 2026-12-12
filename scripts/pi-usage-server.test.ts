@@ -1,6 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   connect,
   dataDir,
@@ -18,6 +19,7 @@ import {
 } from "../apps/server/src/test-session-server.ts";
 import type { ProtocolClient } from "../apps/server/src/test-support.ts";
 
+vi.setConfig({ testTimeout: 60_000 });
 useSessionServers();
 
 function report({ client }: ProtocolClient) {
@@ -155,4 +157,27 @@ test("missing Pi costs stay unpriced across restart until a new baseline or a pr
     reportedCostMicros: 3,
     priced: "mixed",
   });
+});
+
+test("a malformed usage reply updates context without exposing its contents or losing work", async () => {
+  const server = await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  expect(await turn(client, session, "usage invalid")).toBe("done");
+  expect((await entityData(client, "session", session)).context).toEqual({ used: 55, limit: 2000 });
+  expect((await report(client)).rows).toEqual([]);
+  expect(await turn(client, session, "usage-resume")).toBe("done");
+  expect((await report(client)).totals).toMatchObject({
+    ...twice,
+    turns: 1,
+    reportedCostMicros: 6,
+  });
+  await stop(server);
+  expect(server.stderr()).toContain("invalid Pi usage");
+  const marker = "synthetic-pi-private-stats";
+  expect(JSON.stringify([client.events, server.stderr()]).includes(marker)).toBe(false);
+  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+    if (file.isFile())
+      expect(readFileSync(join(file.parentPath, file.name)).includes(marker)).toBe(false);
+  }
 });

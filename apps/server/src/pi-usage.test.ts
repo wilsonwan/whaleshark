@@ -86,11 +86,19 @@ test("Pi groups differences by the model at work and commits the session totals 
   expect(f.usage()).toHaveLength(2);
 });
 
-test("a model change during a Pi turn leaves its work on the original model", async () => {
+test.each([
+  { type: "turn_start" },
+  { type: "message_start", message: { role: "assistant" } },
+  { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: 0 } },
+  { type: "compaction_start", reason: "threshold" },
+])("a switch after $type leaves the work on the original model", async (start) => {
   const f = running();
-  f.send({ type: "turn_start" });
+  f.send(start);
   await f.change(second);
-  f.stats({ tokens, cost: 0 });
+  if (start.type === "compaction_start") {
+    f.send({ type: "compaction_end", reason: "threshold", result: {} });
+    f.reply(f.commands.length - 1, { tokens, cost: 0 });
+  } else f.stats({ tokens, cost: 0 });
   f.settle();
   expect(f.usage()).toMatchObject([{ model: "example/one", cost: 0 }]);
 });
@@ -266,4 +274,25 @@ test("the ordinary stats deadline applies even when the turn has settled", () =>
   expect(f.closed()).toBe(1);
   f.reply(3, { tokens, cost: 1 });
   expect(f.usage()).toEqual([]);
+});
+
+test("an unpriced row still rejects an excessive difference and non-finite dollars", () => {
+  const f = running();
+  f.stats({ tokens });
+  f.stats({ tokens: { ...tokens, input: 11 }, cost: 1 });
+  f.stats({ tokens: { ...tokens, input: 12 }, cost: 1000002 });
+  f.send({ type: "turn_end" });
+  const id = f.commands.at(-1)!.id;
+  f.pi.line(
+    JSON.stringify({
+      type: "response",
+      id,
+      command: "get_session_stats",
+      success: true,
+      data: { tokens: { ...tokens, input: 13 }, cost: "infinite" },
+    }).replace('"infinite"', "1e999"),
+  );
+  f.settle();
+  expect(f.drops).toHaveLength(2);
+  expect(f.usage()).toMatchObject([{ input: 11, cost: null, totals: { cost: "1" } }]);
 });

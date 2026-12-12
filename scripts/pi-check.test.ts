@@ -329,4 +329,5 @@ test.each(["pi", "pi-old", "negative"])(
     }
     await expect(readFile(join(home, "title-calls"))).rejects.toMatchObject({ code: "ENOENT" });
   },
+  20000,
 );

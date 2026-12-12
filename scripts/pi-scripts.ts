@@ -662,6 +662,15 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
           respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
           break;
         }
+        if (usageStep === "usage invalid") {
+          respond({
+            tokens: { input: "synthetic-pi-private-stats" },
+            contextUsage: { tokens: 55, contextWindow: 2000 },
+          });
+          usageStep = undefined;
+          settle();
+          break;
+        }
         respond({
           tokens: {
             input: 10 * usage,
