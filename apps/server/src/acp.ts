@@ -17,6 +17,7 @@ import type {
 } from "./adapter.ts";
 import {
   chooseMode,
+  noFacts,
   readId,
   readInitialize,
   readSessionId,
@@ -70,7 +71,11 @@ export const clientCapabilities = {
 export const initializeMs = 10_000;
 export const requestMs = 30_000;
 export const closeMs = 2_000;
+export const turnGapMs = 1_000;
 const maxErrorLength = 2000;
+
+/** ACP keeps method names that begin with an underscore for extensions, so an agent refuses it. */
+const gapMethod = "_whaleshark/turn";
 
 const authenticationRequired = -32000;
 const resourceNotFound = -32002;
@@ -89,8 +94,8 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 
 /**
  * Each adapter session is one process, started at the first turn, which serves every turn of the
- * session. Each permission request is answered with its allow-once option, or as cancelled once the
- * turn is being stopped.
+ * session. A permission request of the running turn gets its allow-once option, or else its
+ * reject-once option. Any other, and any once the turn is being stopped, is cancelled.
  */
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   const clock = options.clock ?? systemSessionClock;
@@ -154,7 +159,11 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       }
       const { signedIn } = hooks;
       if (signedIn === undefined) return { state: "ready", version: found };
-      const output = await runProgram({ ...run, args: [...program.args, ...signedIn.args] });
+      const output = await runProgram({
+        ...run,
+        args: [...program.args, ...signedIn.args],
+        discardOutput: true,
+      });
       const code = output?.code;
       if (code !== undefined && code !== null && signedIn.signedIn.includes(code)) {
         return { state: "ready", version: found };
@@ -174,6 +183,7 @@ type Phase =
   | { type: "idle" }
   | { type: "opening" }
   | { type: "ready" }
+  | { type: "between" }
   | { type: "prompting"; cancelSent: boolean }
   | { type: "closed" }
   | { type: "exited" };
@@ -193,10 +203,12 @@ class AcpSession implements AdapterSession {
   #link: AcpLink | undefined;
   #agent: AgentProcess | undefined;
   #sessionId: string | undefined;
-  #facts: AgentFacts = { resume: false, load: false, close: false };
+  #facts: AgentFacts = noFacts;
   #modeChoice: ModeChoice | undefined;
   #opening: Promise<AcpFailure | undefined> | undefined;
   #stopAsked = false;
+  #prompted = false;
+  #answersBetween = true;
   #deliberate = false;
   #closing: Promise<void> | undefined;
   #exit: ProcessExit | undefined;
@@ -224,12 +236,38 @@ class AcpSession implements AdapterSession {
     const { type } = this.#phase;
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
+    if (this.#prompted && !(await this.#passUpdatesOfLastTurn())) return;
     if (this.#stopAsked) {
       this.#stopAsked = false;
       this.#open.report({ type: "turn-ended", outcome: "interrupted" });
       return;
     }
     this.#prompt(text);
+  }
+
+  /**
+   * An agent may still write updates of a turn after its answer, and ACP does not say which turn an
+   * update belongs to. What it wrote before it answers one more request is read first.
+   */
+  async #passUpdatesOfLastTurn(): Promise<boolean> {
+    const link = this.#link;
+    if (link === undefined) return false;
+    this.#phase = { type: "between" };
+    if (this.#answersBetween) {
+      const [method, params] =
+        this.#modeChoice === undefined
+          ? [gapMethod, {}]
+          : this.#modeRequest(this.#modeChoice.target);
+      try {
+        await link.request(method, params, turnGapMs);
+      } catch (error) {
+        if (error instanceof RequestTimedOut) this.#answersBetween = false;
+      }
+    }
+    await link.settled();
+    if ((this.#phase as Phase).type !== "between") return false;
+    this.#phase = { type: "ready" };
+    return true;
   }
 
   compact(): void {}
@@ -244,7 +282,7 @@ class AcpSession implements AdapterSession {
 
   interrupt(): void {
     const phase = this.#phase;
-    if (phase.type === "opening") {
+    if (phase.type === "opening" || phase.type === "between") {
       this.#stopAsked = true;
     } else if (phase.type === "prompting" && !phase.cancelSent) {
       this.#phase = { type: "prompting", cancelSent: true };
@@ -291,12 +329,12 @@ class AcpSession implements AdapterSession {
       this.#exit === undefined &&
       this.#phase.type !== "exited";
     this.#phase = { type: "closed" };
+    this.#mapping.close();
     if (sendClose) {
       try {
         await link.request("session/close", { sessionId }, closeMs);
       } catch {}
     }
-    this.#mapping.close();
     link?.close();
     await this.#agent?.close();
     if (this.#exit === undefined) this.#reportExited();
@@ -347,6 +385,8 @@ class AcpSession implements AdapterSession {
     const open = this.#open;
     const link = new AcpLink({
       write: (text) => this.#agent?.write(text),
+      pauseOutput: () => this.#agent?.pauseOutput(),
+      resumeOutput: () => this.#agent?.resumeOutput(),
       rawLog: (text) => open.rawLog(text),
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
@@ -400,6 +440,15 @@ class AcpSession implements AdapterSession {
   async #startConversation(link: AcpLink): Promise<unknown> {
     const { name } = this.#hooks;
     const { reference, folder, sessionId: id } = this.#open;
+    const method = this.#facts.resume
+      ? "session/resume"
+      : this.#facts.load
+        ? "session/load"
+        : undefined;
+    if (method === undefined) {
+      this.#open.log(`${this.#hooks.id} in session ${id} advertises neither resume nor load`);
+      throw new AcpFailure(acpTexts.noResume(name));
+    }
     if (reference === undefined) {
       const answered = await this.#ask("session/new", { cwd: folder, mcpServers: [] }, requestMs);
       if ("error" in answered) throw this.#failureOf(answered.error);
@@ -409,15 +458,6 @@ class AcpSession implements AdapterSession {
       this.#mapping.setSession(sessionId);
       this.#open.report({ type: "reference", reference: sessionId });
       return answered.result;
-    }
-    const method = this.#facts.resume
-      ? "session/resume"
-      : this.#facts.load
-        ? "session/load"
-        : undefined;
-    if (method === undefined) {
-      this.#open.log(`${this.#hooks.id} in session ${id} advertises neither resume nor load`);
-      throw new AcpFailure(acpTexts.noResume(name));
     }
     this.#sessionId = reference;
     this.#mapping.setSession(reference);
@@ -462,16 +502,15 @@ class AcpSession implements AdapterSession {
     throw new AcpFailure(refusal);
   }
 
-  async #selectMode(target: ModeTarget): Promise<string | undefined> {
+  #modeRequest(target: ModeTarget): [method: string, params: object] {
     const sessionId = this.#sessionId;
-    const answered =
-      target.type === "config"
-        ? await this.#ask(
-            "session/set_config_option",
-            { sessionId, configId: target.configId, value: target.value },
-            requestMs,
-          )
-        : await this.#ask("session/set_mode", { sessionId, modeId: target.modeId }, requestMs);
+    return target.type === "config"
+      ? ["session/set_config_option", { sessionId, configId: target.configId, value: target.value }]
+      : ["session/set_mode", { sessionId, modeId: target.modeId }];
+  }
+
+  async #selectMode(target: ModeTarget): Promise<string | undefined> {
+    const answered = await this.#ask(...this.#modeRequest(target), requestMs);
     if (!("error" in answered)) return undefined;
     return this.#agentText(answered.error.message) ?? acpTexts.unreadableAnswer(this.#hooks.name);
   }
@@ -481,6 +520,7 @@ class AcpSession implements AdapterSession {
     const sessionId = this.#sessionId;
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
+    this.#prompted = true;
     this.#mapping.beginTurn();
     link
       .request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
@@ -520,21 +560,26 @@ class AcpSession implements AdapterSession {
   }
 
   #permission(params: RequestPermissionRequest): RequestPermissionResponse {
-    if (this.#phase.type === "prompting" && this.#phase.cancelSent) {
+    if (
+      this.#phase.type !== "prompting" ||
+      this.#phase.cancelSent ||
+      params.sessionId !== this.#sessionId
+    ) {
       return { outcome: { outcome: "cancelled" } };
     }
+    const uses = new Map<string, number>();
+    for (const { optionId } of params.options) uses.set(optionId, (uses.get(optionId) ?? 0) + 1);
     const choose = (kind: string) =>
       params.options.find(
-        (option) => option.kind === kind && readId(option.optionId) !== undefined,
+        ({ kind: offered, optionId }) =>
+          offered === kind && readId(optionId) !== undefined && uses.get(optionId) === 1,
       );
     const allow = choose("allow_once");
     if (allow !== undefined) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     this.#open.log(
       `${this.#hooks.id} asked for a permission with no allow-once option in session ${this.#open.sessionId}`,
     );
-    if (params.sessionId === this.#sessionId) {
-      this.#mapping.notice(acpTexts.permissionNotGranted(this.#hooks.name));
-    }
+    this.#mapping.notice(acpTexts.permissionNotGranted(this.#hooks.name));
     const reject = choose("reject_once");
     return reject === undefined
       ? { outcome: { outcome: "cancelled" } }

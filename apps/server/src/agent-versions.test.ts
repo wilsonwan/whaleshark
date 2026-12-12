@@ -165,6 +165,20 @@ describe("runProgram", () => {
     expect(output?.stdout).toHaveLength(64 * 1024);
   });
 
+  test("with its output discarded, the program writes to the null device, and only its exit code is given", async () => {
+    const result = await runProgram({
+      command: script(
+        "echo secret; [ /dev/stdout -ef /dev/null ] && [ /dev/stderr -ef /dev/null ] && exit 3",
+      ),
+      args: [],
+      env,
+      cwd: folder,
+      clock: new TestClock(),
+      discardOutput: true,
+    });
+    expect(result).toEqual({ code: 3, stdout: "" });
+  });
+
   test("an aborted signal ends the program's group and gives undefined", async () => {
     const pidFile = join(folder, "pid");
     const controller = new AbortController();

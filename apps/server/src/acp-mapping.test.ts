@@ -10,7 +10,7 @@ import {
   AcpMapping,
   maxChangesPerToolCall,
   maxFinishedToolCalls,
-  maxOpenTextUnits,
+  maxTextUnitsPerItem,
   maxToolCalls,
   promptAnswerEnd,
 } from "./acp-mapping.ts";
@@ -293,7 +293,13 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       ["of a type that is not known", { type: "video", uri: "x" }],
       ["text that is not a string", { type: "text", text: 5 }],
       ["a link without a uri", { type: "resource_link", name: "a" }],
-      ["a resource without a uri", { type: "resource", resource: {} }],
+      ["a link without a name", { type: "resource_link", uri: "x" }],
+      ["a resource without a uri", { type: "resource", resource: { text: "x" } }],
+      ["a resource without a body", { type: "resource", resource: { uri: "x" } }],
+      ["an image without data", { type: "image", mimeType: "image/png" }],
+      ["an image without a MIME type", { type: "image", data: "AAAA" }],
+      ["audio without data", { type: "audio", mimeType: "audio/wav" }],
+      ["audio without a MIME type", { type: "audio", data: "AAAA" }],
     ])("a content block %s gives nothing and is dropped", (_kind, content) => {
       const run = start(hooks);
       run.feed(note({ sessionUpdate: "agent_message_chunk", content }), message("fine"));
@@ -680,6 +686,14 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         ]);
       });
 
+      test("a call added at the turn's end shows its whole output", () => {
+        const run = start(hooks);
+        const long = "o".repeat(maxOtherStringLength * 2);
+        run.feed(toolCall("t1", { kind: "edit", content: [output(long)] }));
+        run.mapping.endTurn({ outcome: "done" });
+        expect(run.events[0]).toEqual(added("1/tool/t1", toolItem(other({ output: long }))));
+      });
+
       test("text goes on in a new item after the call starts, and ends when the call is added", () => {
         const run = start(hooks);
         run.feed(
@@ -825,6 +839,66 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         expect(tool?.kind === "command" && tool.outputTruncated).toBe(true);
         expect(tool?.kind === "command" && tool.output?.endsWith("THE END")).toBe(true);
         expect(JSON.stringify(event).length).toBeLessThanOrEqual(maxContentBytes + 100);
+      });
+
+      test("raw output shown for want of content keeps its end too, and says it was cut", () => {
+        const run = start(hooks);
+        const long = `${"A".repeat(1_100_000)}THE END`;
+        run.feed(
+          toolCall("t1", { kind: "other", rawOutput: long }),
+          toolUpdate("t1", { status: "completed" }),
+        );
+        for (const event of run.events) {
+          const tool = toolOf(event);
+          if (tool?.kind !== "other") throw new Error("expected an other");
+          expect(tool.output?.endsWith('THE END"')).toBe(true);
+          expect(tool.output?.length).toBeGreaterThan(1_000_000);
+          expect(tool.outputTruncated).toBe(true);
+        }
+        expect(run.events).toHaveLength(2);
+      });
+
+      test("a hook is told when the output it is given was cut, also by a later update", () => {
+        const flags: (boolean | null)[] = [];
+        const run = start({
+          name,
+          tool: (_call, mapped) => {
+            flags.push("outputTruncated" in mapped ? mapped.outputTruncated : null);
+            return undefined;
+          },
+        });
+        const long = "o".repeat(maxItemBytes * 2);
+        for (const [id, fields] of [
+          ["t1", { content: [output(long)] }],
+          ["t2", { rawOutput: long }],
+        ] as const) {
+          run.feed(
+            toolCall(id, fields),
+            toolUpdate(id, { status: "in_progress" }),
+            toolUpdate(id, { content: [output("short")], rawOutput: "short" }),
+          );
+        }
+        expect(flags).toEqual([true, true, false, true, true, false]);
+      });
+
+      test("a kind or a status that is not in the schema leaves the call's own", () => {
+        const seen: unknown[] = [];
+        const run = start({
+          name,
+          tool: (call) => {
+            seen.push([call.kind, call.status]);
+            return undefined;
+          },
+        });
+        run.feed(
+          toolCall("t1", { kind: "execute", status: "in_progress" }),
+          toolUpdate("t1", { kind: "future", status: "weird", content: [output("out")] }),
+        );
+        expect(seen).toEqual([
+          ["execute", "in_progress"],
+          ["execute", "in_progress"],
+        ]);
+        expect(run.events.at(-1)).toMatchObject({ content: { tool: { output: "out" } } });
       });
 
       test("every text of a tool call is cut to the limit of a string in an item, before the call is kept", () => {
@@ -1052,22 +1126,19 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         "a thought whose content is a list",
         note({ sessionUpdate: "agent_thought_chunk", content: [] }),
       ],
-      [
-        "a chunk whose message id is a number",
-        note({ sessionUpdate: "agent_message_chunk", content: textBlock("x"), messageId: 5 }),
-      ],
       ["a tool call with no id", note({ sessionUpdate: "tool_call", title: "x" })],
       ["a tool call whose id is empty", toolCall("")],
       ["a tool call whose id is a number", toolCall(5 as never)],
       ["a tool call whose id is over 256 characters", toolCall("i".repeat(257))],
-      ["a tool call whose title is a number", toolCall("t1", { title: 5 })],
-      ["a tool call whose kind is a number", toolCall("t1", { kind: 5 })],
-      ["a tool call with a status that is not known", toolCall("t1", { status: "weird" })],
-      ["a tool call whose content is text", toolCall("t1", { content: "x" })],
-      ["a tool call whose locations are an object", toolCall("t1", { locations: {} })],
+      ["a new tool call whose title is a number", toolCall("t1", { title: 5 })],
+      ["a new tool call without a title", toolCall("t1", { title: undefined })],
       ["a tool update with no id", note({ sessionUpdate: "tool_call_update", status: "failed" })],
       ["a notice with no title", note({ sessionUpdate: "notice", severity: "info" })],
-      ["a notice whose description is a number", noticeUpdate("Hi", 5 as never)],
+      ["a notice with no severity", note({ sessionUpdate: "notice", title: "Hi" })],
+      [
+        "a notice whose severity is a number",
+        note({ sessionUpdate: "notice", title: "Hi", severity: 1 }),
+      ],
     ])("%s is dropped, reports nothing, and the turn goes on", (_label, params) => {
       const run = start(hooks);
       run.feed(params);
@@ -1075,6 +1146,22 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       expect(run.drops).toHaveLength(1);
       run.feed(message("fine"));
       expect(run.events).toEqual([added("1/text/0", agentItem(name, "fine", true))]);
+    });
+
+    test("an optional field of the wrong kind counts as absent, as in the library's schema", () => {
+      const run = start(hooks);
+      run.feed(
+        note({ sessionUpdate: "agent_message_chunk", content: textBlock("x"), messageId: 5 }),
+        toolCall("t1", { kind: 5, status: "weird", content: "x", locations: {}, name: 5 }),
+        noticeUpdate("Hi", 5 as never),
+      );
+      expect(run.events).toEqual([
+        added("1/text/0", agentItem(name, "x", true)),
+        changed("1/text/0", agentItem(name, "x", false)),
+        added("1/tool/t1", toolItem(other())),
+        added("1/notice/0", { kind: "notice", text: "Hi" }),
+      ]);
+      expect(run.drops).toEqual([]);
     });
 
     test("tool call content that cannot be read is skipped with one drop, and the rest is used", () => {
@@ -1146,6 +1233,26 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       run.mapping.beginTurn();
       expect(run.logs).toHaveLength(1);
       expect(run.drops).toEqual([]);
+    });
+
+    test("a late change of an ended turn's tool call never enters the next turn, and a new call with its id does", () => {
+      const run = start(hooks);
+      run.feed(toolCall("open"), toolCall("done", { status: "completed" }));
+      run.mapping.endTurn({ outcome: "done" });
+      run.mapping.beginTurn();
+      const before = run.events.length;
+      run.feed(
+        toolUpdate("open", { status: "completed" }),
+        toolUpdate("done", { status: "completed" }),
+      );
+      expect(run.events).toHaveLength(before);
+      run.feed(toolCall("open"), toolUpdate("open", { status: "completed" }));
+      expect(run.events.slice(before)).toEqual([
+        added("2/tool/open", toolItem(other())),
+        changed("2/tool/open", toolItem(other(), "done")),
+      ]);
+      run.mapping.close();
+      expect(run.logs).toEqual(["2 updates came after the turn ended and were dropped"]);
     });
 
     test("updates before the first turn are counted the same way", () => {
@@ -1238,31 +1345,50 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
 
     test("a message of exactly the limit is finished with its whole text when the next item starts", () => {
       const run = start(hooks);
-      const first = chunkOf(maxOpenTextUnits - 10, "a");
+      const first = chunkOf(maxTextUnitsPerItem - 10, "a");
       run.feed(message(first, "m"), message("0123456789", "m"), toolCall("t1"));
       const change = run.events.find((event) => event.type === "item-changed");
       expect(change).toEqual(changed("1/text/0", agentItem(name, `${first}0123456789`, false)));
     });
 
-    test("a message one unit over the limit is left streaming for the server, with nothing lost", () => {
+    test.each([
+      [
+        "in small chunks",
+        (text: string) => [text.slice(0, -2), text.slice(-2, -1), text.slice(-1)],
+      ],
+      ["in one chunk", (text: string) => [text]],
+    ])("a message over the limit %s goes on in a new item, and both are finished", (_how, cut) => {
       const run = start(hooks);
-      const first = chunkOf(maxOpenTextUnits - 10, "a");
-      run.feed(message(first, "m"), message("0123456789", "m"), message("!", "m"), toolCall("t1"));
-      expect(run.events.filter((event) => event.type === "item-changed")).toEqual([]);
-      expect(run.events.filter((event) => event.type === "text-appended")).toEqual([
-        appended("1/text/0", "0123456789"),
-        appended("1/text/0", "!"),
+      const whole = `${chunkOf(maxTextUnitsPerItem - 1, "a")}bc`;
+      for (const chunk of cut(whole)) run.feed(message(chunk, "m"));
+      run.feed(toolCall("t1"));
+      expect(run.events.filter((event) => event.type === "item-changed")).toEqual([
+        changed("1/text/0", agentItem(name, whole.slice(0, -1), false)),
+        changed("1/text/1", agentItem(name, "c", false)),
       ]);
-      run.feed(message("next"));
-      expect(run.events.at(-1)).toEqual(added("1/text/1", agentItem(name, "next", true)));
+      expect(run.events.at(-1)).toEqual(added("1/tool/t1", toolItem(other())));
     });
 
-    test("a first chunk over the limit is added whole and left streaming", () => {
+    test("a message over the limit is never cut inside a surrogate pair", () => {
       const run = start(hooks);
-      const huge = chunkOf(maxOpenTextUnits + 1, "h");
-      run.feed(message(huge), toolCall("t1"));
-      expect(run.events[0]).toEqual(added("1/text/0", agentItem(name, huge, true)));
-      expect(run.events.filter((event) => event.type === "item-changed")).toEqual([]);
+      const first = chunkOf(maxTextUnitsPerItem - 1, "a");
+      run.feed(message(`${first}\u{1f988}!`), toolCall("t1"));
+      expect(run.events.filter((event) => event.type === "item-changed")).toEqual([
+        changed("1/text/0", agentItem(name, first, false)),
+        changed("1/text/1", agentItem(name, "\u{1f988}!", false)),
+      ]);
+    });
+
+    test("two long message ids that differ only at their end are two messages", () => {
+      const run = start(hooks);
+      const long = "m".repeat(300);
+      run.feed(message("a", `${long}1`), message("b", `${long}1`), message("c", `${long}2`));
+      expect(run.events).toEqual([
+        added("1/text/0", agentItem(name, "a", true)),
+        appended("1/text/0", "b"),
+        changed("1/text/0", agentItem(name, "ab", false)),
+        added("1/text/1", agentItem(name, "c", true)),
+      ]);
     });
   });
 
@@ -1337,6 +1463,7 @@ describe("the generic files", () => {
     "acp-texts.ts",
     "acp-hooks.ts",
     "acp-answers.ts",
+    "acp-updates.ts",
   ];
 
   test.each(generic)("%s names neither hook set's id, name nor program", (file) => {
@@ -1349,7 +1476,7 @@ describe("the generic files", () => {
   });
 });
 
-describe("what the mapping remembers", () => {
+describe.each(hookSets)("what the mapping remembers with the %s hook set", (_label, hooks) => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
   const heapUsed = () => {
@@ -1364,11 +1491,11 @@ describe("what the mapping remembers", () => {
     log: () => {},
   };
 
-  test("1,001 tool calls that never end, each with 4 MiB of input, keep its memory under 160 MiB, and the 1,001st is not reported", () => {
-    // 1,000 stored copies of 65,536 two-byte characters (the cut text ends in "…") are 125 MiB.
-    const bound = 160 * 1024 * 1024;
+  test("1,001 tool calls that never end, each with 4 MiB of input, keep its memory under 64 MiB, and the 1,001st is not reported", () => {
+    // V8 keeps a text that holds "…" in two bytes a character.
+    const bound = 64 * 1024 * 1024;
     const reported = new Set<string>();
-    const mapping = new AcpMapping(acpTest, {
+    const mapping = new AcpMapping(hooks, {
       ...silent,
       report: (event) => {
         if (event.type === "item-added") reported.add(event.key);
@@ -1392,9 +1519,98 @@ describe("what the mapping remembers", () => {
     expect(reported.has(`2/tool/t${maxToolCalls - 1}`)).toBe(true);
   }, 120_000);
 
+  const filled = (lines: number) => Array.from({ length: lines }, () => "a".repeat(200)).join("\n");
+
+  test("one call with four diffs of 900 KiB is kept within the size of one item, like what is shown of it", () => {
+    let kept: AcpToolCall | undefined;
+    let shown: Tool | null = null;
+    const mapping = new AcpMapping(
+      { name: hooks.name, tool: (call) => void (kept = call) },
+      { ...silent, report: (event) => (shown = toolOf(event)) },
+    );
+    mapping.setSession(session);
+    mapping.beginTurn();
+    const content = ["a", "b", "c", "d"].map((path) => diff(path, null, filled(4500)));
+    mapping.update(toolCall("t1", { kind: "edit", content }));
+    expect(kept?.changes).toHaveLength(4);
+    expect(JSON.stringify(kept?.changes).length).toBeLessThanOrEqual(maxItemBytes);
+    expect(shown).toMatchObject({ kind: "edit", changes: kept?.changes, changesOmitted: 0 });
+  });
+
+  test("all open calls together keep at most 16 Mi characters, and a call past them keeps the end of its output and says so", () => {
+    const mebi = 1024 * 1024;
+    const kept = new Map<string, AcpToolCall>();
+    let shown: Tool | null = null;
+    const mapping = new AcpMapping(
+      { name: hooks.name, tool: (call) => void kept.set(call.title, call) },
+      { ...silent, report: (event) => (shown = toolOf(event)) },
+    );
+    mapping.setSession(session);
+    mapping.beginTurn();
+    const long = `${"A".repeat(2 * mebi)}THE END`;
+    for (let call = 0; call < 40; call++) {
+      mapping.update(
+        toolCall(`t${call}`, {
+          title: `call ${call}`,
+          kind: "execute",
+          content: [output(long), diff("a", null, filled(4500))],
+          rawOutput: long,
+        }),
+      );
+      expect(shown).toMatchObject({ kind: "command", outputTruncated: true });
+      expect((shown as { output?: string } | null)?.output?.endsWith("THE END")).toBe(true);
+    }
+    const size = [...kept.values()].reduce((sum, call) => sum + JSON.stringify(call).length, 0);
+    expect(size).toBeLessThan(16 * mebi);
+  });
+
+  test.each([
+    ["text", (long: string) => ({ content: [output(long)] })],
+    ["raw output", (long: string) => ({ rawOutput: long })],
+  ])("%s within one item's size that is cut to the room left says so", (_kind, fields) => {
+    const flags: boolean[] = [];
+    const mapping = new AcpMapping(hooks, {
+      ...silent,
+      report: (event) => {
+        const tool = toolOf(event);
+        if (tool?.kind === "other") flags.push(tool.outputTruncated);
+      },
+    });
+    mapping.setSession(session);
+    mapping.beginTurn();
+    const open = (calls: number) => {
+      for (let call = 0; call < calls; call++) {
+        mapping.update(toolCall(`t${call}`, fields("o".repeat(600 * 1024))));
+      }
+    };
+    open(40);
+    expect(flags[0]).toBe(false);
+    expect(flags.at(-1)).toBe(true);
+    mapping.endTurn({ outcome: "done" });
+    mapping.beginTurn();
+    open(1);
+    expect(flags.at(-1)).toBe(false);
+  });
+
+  test("a call that ends gives back its place in what the open calls keep", () => {
+    const seen: number[] = [];
+    const mapping = new AcpMapping(
+      { name: hooks.name, tool: (call) => void seen.push(call.text?.length ?? 0) },
+      silent,
+    );
+    mapping.setSession(session);
+    mapping.beginTurn();
+    const long = "A".repeat(maxItemBytes);
+    for (let call = 0; call < 40; call++) {
+      mapping.update(toolCall(`t${call}`, { kind: "execute", content: [output(long)] }));
+      mapping.update(toolUpdate(`t${call}`, { status: "completed" }));
+    }
+    expect(new Set(seen)).toEqual(new Set([maxContentBytes]));
+  });
+
   test("20 tool calls with output of 8 MiB keep its memory under 40 MiB, because the kept end is a copy", () => {
     const bound = 40 * 1024 * 1024;
-    const mapping = new AcpMapping(acpTest, silent);
+    const mapping = new AcpMapping(hooks, silent);
     mapping.setSession(session);
     mapping.beginTurn();
     mapping.update(toolCall("warm", { content: [output("warm")] }));
@@ -1406,23 +1622,32 @@ describe("what the mapping remembers", () => {
     expect(heapUsed() - before).toBeLessThan(bound);
   }, 60_000);
 
-  test("a message of 64 MiB in chunks of 1 MiB keeps its memory under 8 MiB, and every chunk is appended", () => {
+  test("a message of 64 MiB in chunks of 1 MiB keeps its memory under 8 MiB, loses nothing, and goes on in items of 512 Ki characters", () => {
     const bound = 8 * 1024 * 1024;
-    let appendedChunks = 0;
-    const mapping = new AcpMapping(acpTest, {
+    const mebi = 1024 * 1024;
+    let units = 0;
+    const finished = new Set<number>();
+    const mapping = new AcpMapping(hooks, {
       ...silent,
       report: (event) => {
-        if (event.type === "text-appended") appendedChunks++;
+        if (event.type === "text-appended") units += event.text.length;
+        if (event.type === "item-added") units += String(event.content.text).length;
+        if (event.type === "item-changed") finished.add(String(event.content.text).length);
       },
     });
     mapping.setSession(session);
     mapping.beginTurn();
-    mapping.update(message("first"));
+    mapping.update(message("a"));
     const before = heapUsed();
-    for (let chunk = 0; chunk < 64; chunk++) {
-      mapping.update(message(Buffer.alloc(1024 * 1024, String(chunk % 10)).toString()));
-    }
+    const send = (size: number, fill: string) =>
+      mapping.update(message(Buffer.alloc(size, fill).toString()));
+    for (let chunk = 0; chunk < 64; chunk++) send(mebi, String(chunk % 10));
     expect(heapUsed() - before).toBeLessThan(bound);
-    expect(appendedChunks).toBe(64);
+    expect(units).toBe(64 * mebi + 1);
+    expect([...finished]).toEqual([mebi / 2]);
+    send(16 * mebi + 1000, "z");
+    // V8 keeps the last text a regular expression was run on.
+    /x/u.test("x");
+    expect(heapUsed() - before).toBeLessThan(bound);
   }, 60_000);
 });

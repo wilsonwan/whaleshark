@@ -9,7 +9,7 @@ import {
   type Stream,
 } from "@agentclientprotocol/sdk";
 import { LineSplitter } from "./agent-process.ts";
-import { StreamBatch } from "./claude-code.ts";
+import { StreamBatch } from "./stream-batch.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -36,6 +36,8 @@ export class TooManyRequests extends Error {
 
 export interface AcpLinkOptions {
   write: (text: string) => void;
+  pauseOutput: () => void;
+  resumeOutput: () => void;
   rawLog: (text: string) => void;
   /** The reason holds none of the agent's text. */
   drop: (reason: string) => void;
@@ -57,10 +59,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isId = (value: unknown): value is string | number =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
+/** No looser than the library's own rules, so that it takes every line it is given. */
 function classify(value: unknown): Classified | undefined {
   if (!isRecord(value) || value.jsonrpc !== "2.0") return undefined;
   const hasId = Object.hasOwn(value, "id");
-  if (typeof value.method === "string") {
+  if (Object.hasOwn(value, "method")) {
+    if (typeof value.method !== "string") return undefined;
     if (!hasId) {
       return value.method === updateMethod
         ? { kind: "update", params: value.params }
@@ -74,7 +78,7 @@ function classify(value: unknown): Classified | undefined {
   if (hasResult === hasError) return undefined;
   if (hasError) {
     const { error } = value;
-    if (!isRecord(error) || typeof error.code !== "number" || typeof error.message !== "string") {
+    if (!isRecord(error) || !Number.isInteger(error.code) || typeof error.message !== "string") {
       return undefined;
     }
   }
@@ -96,10 +100,11 @@ export class AcpLink {
   #ended = false;
   #waiting: string[] = [];
   #holding = false;
-  #answerPulled = false;
-  #gone = false;
+  #delivered = false;
+  #paused = false;
   #endFinished = false;
   #onFinished: () => void = () => {};
+  #settled: (() => void)[] = [];
   #encoder = new TextEncoder();
   #decoder = new TextDecoder();
 
@@ -139,12 +144,14 @@ export class AcpLink {
   }
 
   push(text: string): void {
-    if (!this.#closed && !this.#ended) this.#lines.push(text);
+    if (this.#closed || this.#ended) return;
+    this.#lines.push(text);
+    this.#pace();
   }
 
   /**
-   * What was pushed before is still read. `onFinished` is called once every answer in it has been
-   * handled: before `end` returns when none waits, and never when the link is closed first.
+   * What was pushed before is still read. `onFinished` is called once all of it has been
+   * handled: before `end` returns when nothing waits, and never when the link is closed first.
    */
   end(onFinished: () => void = () => {}): void {
     if (this.#closed || this.#ended) return;
@@ -154,11 +161,19 @@ export class AcpLink {
     this.#drain();
   }
 
+  /** Resolves once everything pushed before has been handled, or the link is closed. */
+  async settled(): Promise<void> {
+    while (this.#holding && !this.#closed) {
+      await new Promise<void>((resolve) => this.#settled.push(resolve));
+    }
+  }
+
   /** Rejects the pending requests. Nothing more is read. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     this.#waiting = [];
+    this.#release();
     this.#batch.flush();
     this.#connection.close();
     try {
@@ -225,8 +240,8 @@ export class AcpLink {
     const readable = new ReadableStream<AnyMessage>(
       {
         pull: async (controller) => {
-          if (this.#answerPulled) {
-            this.#answerPulled = false;
+          if (this.#delivered) {
+            this.#delivered = false;
             this.#holding = false;
             this.#drain();
           }
@@ -235,15 +250,10 @@ export class AcpLink {
             controller.close();
             return;
           }
-          if (!("method" in value)) this.#answerPulled = true;
+          this.#delivered = true;
           controller.enqueue(value);
         },
-        cancel: (reason) => {
-          this.#gone = true;
-          this.#holding = false;
-          this.#drain();
-          return reader.cancel(reason);
-        },
+        cancel: (reason) => reader.cancel(reason),
       },
       { highWaterMark: 0 },
     );
@@ -272,17 +282,30 @@ export class AcpLink {
   }
 
   /**
-   * The library reads its next message only once it has handled an answer and the code that awaited
-   * it has run. The lines behind an answer wait for that read, or an update after the answer would
-   * be mapped before it.
+   * The library reads its next message only once it has handled the one before and the code that
+   * awaited an answer has run. The lines behind a message wait for that read: an update after an
+   * answer would otherwise be mapped before it, and the library queues without a bound.
    */
   #drain(): void {
     while (!this.#holding && !this.#closed) {
       const next = this.#waiting.shift();
       if (next === undefined) break;
-      if (this.#handle(next)) this.#holding = !this.#gone;
+      if (this.#passToLibrary(next)) this.#holding = true;
     }
+    if (!this.#holding) this.#release();
     if (this.#ended && !this.#holding && this.#waiting.length === 0) this.#finishEnd();
+    this.#pace();
+  }
+
+  #release(): void {
+    for (const resolve of this.#settled.splice(0)) resolve();
+  }
+
+  #pace(): void {
+    if (this.#holding === this.#paused || this.#closed) return;
+    this.#paused = this.#holding;
+    if (this.#paused) this.#options.pauseOutput();
+    else this.#options.resumeOutput();
   }
 
   #finishEnd(): void {
@@ -295,7 +318,7 @@ export class AcpLink {
     this.#onFinished();
   }
 
-  #handle(line: string): boolean {
+  #passToLibrary(line: string): boolean {
     if (line.trim() === "") return false;
     if (Buffer.byteLength(line) > maxLineBytes) {
       this.#tooLong();
@@ -325,8 +348,8 @@ export class AcpLink {
       this.#options.drop("a response to a request that was not sent or is answered already");
     } else {
       this.writeRaw(line);
-      if (!this.#gone) this.#input?.enqueue(this.#encoder.encode(`${line}\n`));
-      return message.kind === "response";
+      this.#input?.enqueue(this.#encoder.encode(`${line}\n`));
+      return true;
     }
     return false;
   }

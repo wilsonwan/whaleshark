@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { chooseMode, readId, readInitialize, readSessionId } from "./acp-answers.ts";
+import { chooseMode, noFacts, readId, readInitialize, readSessionId } from "./acp-answers.ts";
 
 describe("readId", () => {
   test("takes a string of 1 to 1,024 characters and nothing else", () => {
@@ -25,22 +25,50 @@ describe("readInitialize", () => {
     expect(
       readInitialize({
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } },
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          mcpCapabilities: { http: false, sse: true },
+          sessionCapabilities: { resume: {}, close: {}, list: {}, fork: null },
+        },
       }),
-    ).toEqual({ protocolVersion: 1, facts: { resume: true, load: true, close: true } });
+    ).toEqual({
+      protocolVersion: 1,
+      facts: {
+        resume: true,
+        load: true,
+        close: true,
+        prompt: { image: true, audio: false, embeddedContext: true },
+        mcp: { http: false, sse: true },
+        sessionCapabilities: ["resume", "close", "list"],
+      },
+    });
   });
 
-  test("an agent that advertises nothing has no resume, load or close", () => {
-    expect(readInitialize({ protocolVersion: 1 })).toEqual({
-      protocolVersion: 1,
-      facts: { resume: false, load: false, close: false },
-    });
+  test("an agent that advertises nothing, or something that is not a capability, has none", () => {
+    expect(readInitialize({ protocolVersion: 1 })).toEqual({ protocolVersion: 1, facts: noFacts });
     expect(
       readInitialize({
         protocolVersion: 1,
-        agentCapabilities: { loadSession: "yes", sessionCapabilities: { resume: null, close: 1 } },
+        agentCapabilities: {
+          loadSession: "yes",
+          promptCapabilities: { image: "yes", audio: 1, embeddedContext: {} },
+          mcpCapabilities: ["http", "sse"],
+          sessionCapabilities: { resume: null, close: 1 },
+        },
       })?.facts,
-    ).toEqual({ resume: false, load: false, close: false });
+    ).toEqual(noFacts);
+  });
+
+  test("at most 64 session capabilities are kept, and none with a name over 1,024 characters", () => {
+    const names = ["x".repeat(1025), ...Array.from({ length: 70 }, (_, index) => `c${index}`)];
+    const facts = readInitialize({
+      protocolVersion: 1,
+      agentCapabilities: {
+        sessionCapabilities: Object.fromEntries(names.map((name) => [name, {}])),
+      },
+    })?.facts;
+    expect(facts?.sessionCapabilities).toEqual(names.slice(1, 65));
   });
 
   test("an answer that is not an object is not read", () => {

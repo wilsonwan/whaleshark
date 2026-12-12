@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { historyText } from "./acp-stand-in-scripts.ts";
+import { historyText, waitingKinds, waitingTitle } from "./acp-stand-in-scripts.ts";
 import {
   agentText,
   begin,
@@ -125,26 +125,18 @@ describe.each(hookSets)("a conversation only loaded by $name", (hooks) => {
 });
 
 describe.each(hookSets)("an agent of $name that can neither resume nor load", (hooks) => {
-  test("the first turn runs, and after a restart the open fails with the text", async () => {
-    const first = await begin("acp-neither");
-    let client = await connect();
-    const session = await startSession(client, hooks.id);
-    expect(await turn(client, session, "default")).toBe("done");
-    await stop(first);
-
-    const second = await begin("acp-neither");
-    client = await connect();
-    expect(await turn(client, session, "history")).toBe("error");
-    expect((await itemsOf(client, session)).at(-1)).toMatchObject({
-      kind: "turn-end",
-      outcome: "failed",
-      error: acpTexts.noResume(hooks.name),
-    });
-    expect(second.stderr()).toContain(
+  test("is refused at its first open, and starts no conversation", async () => {
+    const { server, client, session } = await openSession(hooks, "acp-neither");
+    expect(await turn(client, session, "default")).toBe("error");
+    const items = await itemsOf(client, session);
+    expect(kinds(items)).toEqual(["user", "turn-end"]);
+    expect(items[1]).toMatchObject({ outcome: "failed", error: acpTexts.noResume(hooks.name) });
+    expect(server.stderr()).toContain(
       `${hooks.id} in session ${session} advertises neither resume nor load`,
     );
-    expect(storedReference(session)).not.toBeNull();
-    await waitUntilGroupGone(agentPids(second, session)[0] as number);
+    expect(standInSessions()).toEqual([]);
+    expect(storedReference(session)).toBeNull();
+    await waitUntilGroupGone(agentPids(server, session)[0] as number);
   });
 });
 
@@ -246,6 +238,36 @@ describe.each(hookSets)("stop with $name", (hooks) => {
     expect(methods).not.toContain("session/prompt");
     expect(methods).not.toContain("session/cancel");
     expect(methods).toContain("session/new");
+  });
+});
+
+describe.each(hookSets)("tool calls of $name that still wait for their details", (hooks) => {
+  const expectCancelled = async (client: ProtocolClient, session: string) => {
+    const tools = (await itemsOf(client, session)).filter((item) => item.kind === "tool");
+    expect(tools.map((item) => [item.tool, item.status])).toEqual(
+      waitingKinds.map((kind) => [
+        expect.objectContaining({ kind: "other", name: waitingTitle(kind) }),
+        "cancelled",
+      ]),
+    );
+  };
+
+  test.each(["waiting", "waiting-deaf"])("%s: a stop shows each as cancelled", async (script) => {
+    const { client, session } = await openSession(hooks);
+    await client.client.call("sessions.send", { session, text: script });
+    await waitForAgentItem(client, session);
+    await client.client.call("sessions.stop", { session });
+    expect(states(client, session).at(-1)).toBe("stopped");
+    await expectCancelled(client, session);
+  });
+
+  test("a stop of the server keeps each, and the next start shows them as cancelled", async () => {
+    const { server, client, session } = await openSession(hooks);
+    await client.client.call("sessions.send", { session, text: "waiting-deaf" });
+    await waitForAgentItem(client, session);
+    await stop(server);
+    await begin();
+    await expectCancelled(await connect(), session);
   });
 });
 

@@ -37,6 +37,8 @@ export interface ProgramRunOptions {
   timeoutMs?: number;
   /** Ends the program's process group with `SIGKILL` when aborted. */
   signal?: AbortSignal;
+  /** `stdout` is then empty. */
+  discardOutput?: boolean;
 }
 
 /** What a program that ended wrote to stdout, at most 64 KiB of it. */
@@ -78,7 +80,7 @@ export function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | 
         env: options.env,
         detached: true,
         shell: false,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: options.discardOutput ? ["ignore", "ignore", "ignore"] : ["ignore", "pipe", "pipe"],
       });
     } catch {
       settle(undefined);

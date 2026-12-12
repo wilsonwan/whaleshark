@@ -366,6 +366,30 @@ describe("checkResumeWord", () => {
     expect(checked.passed).toBe(false);
     expect(checked.reason).toContain("2 item(s) appear twice");
   });
+
+  test("fails when a tool call, thinking or a notice is repeated, and not when a new one is added", () => {
+    const item = (fields: object) =>
+      ({ id: "x", seq: 1, rev: 1, time: 1, ...fields }) as unknown as TimelineItem;
+    const tool = (command: string, seq: number) =>
+      item({
+        seq,
+        kind: "tool",
+        status: "done",
+        duration: seq,
+        tool: { kind: "command", command, output: null, outputTruncated: false, exitCode: 0 },
+      });
+    const thinking = (text: string) => item({ kind: "thinking", text, streaming: false });
+    const notice = (text: string) => item({ kind: "notice", text });
+    const before = [tool("ls", 1), thinking("hm"), notice("Heads up")];
+    const reply = agentItem(changedWord);
+    for (const repeated of [tool("ls", 2), thinking("hm"), notice("Heads up")]) {
+      expect(checkResumeWord(before, [repeated, reply], "done").reason).toContain(
+        "1 item(s) appear twice",
+      );
+    }
+    const fresh = [tool("pwd", 2), thinking("so"), notice("Done"), reply];
+    expect(checkResumeWord(before, fresh, "done").passed).toBe(true);
+  });
 });
 
 describe("toolCallShapes", () => {

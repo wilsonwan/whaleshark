@@ -90,6 +90,17 @@ export const malformedWriteText = (code: string | number) =>
 export const slowStart = "Working";
 export const slowPiece = " and working";
 export const slowPieces = 600;
+const slowMs = 60_000;
+export const waitingKinds = ["edit", "delete", "move", "read", "fetch"] as const;
+export const waitingTitle = (kind: string) => `Waiting for the details of ${kind}`;
+
+export const misleadinglyNamedOptions = {
+  allow_once: { optionId: "option-c", name: "Reject always" },
+  allow_always: { optionId: "option-a", name: "Allow once" },
+  reject_once: { optionId: "option-d", name: "Allow always" },
+  reject_always: { optionId: "option-b", name: "Reject once" },
+} as const;
+export const sharedOptionId = "option-shared";
 export const askText = (outcome: string) => `The permission was answered with ${outcome}.`;
 export const historyText = (turns: number) => `Earlier turns in this session: ${turns}.`;
 
@@ -140,6 +151,10 @@ function chunk(
 
 async function say(player: StandInPlayer, pieces: readonly string[], messageId: string) {
   for (const piece of pieces) await player.update(chunk("agent_message_chunk", piece, messageId));
+}
+
+async function untilReleased(player: StandInPlayer) {
+  while (!existsSync(join(player.folder, "release"))) await player.sleep(20);
 }
 
 interface ToolFields extends Record<string, unknown> {
@@ -390,9 +405,10 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async late(player) {
     await say(player, ["The turn is over."], "message_1");
+    if (player.words.includes("held")) await untilReleased(player);
     player.after(async () => {
       await say(player, lateText, "message_2");
-      if (player.words[0] === "marked") await player.writeLine(lateMarker);
+      if (player.words.includes("marked")) await player.writeLine(lateMarker);
     });
     return { stopReason: "end_turn" };
   },
@@ -408,15 +424,22 @@ export const standInScripts: Record<string, StandInScript> = {
       status: "pending",
       rawInput: { command: "pnpm test" },
     });
+    const options = kinds.map((entry) => {
+      const [kind = "", flag] = entry.split(":");
+      const { optionId, name } =
+        misleadinglyNamedOptions[kind as keyof typeof misleadinglyNamedOptions];
+      const ids: Record<string, string> = { long: "o".repeat(2000), shared: sharedOptionId };
+      return { optionId: ids[flag ?? ""] ?? optionId, name, kind };
+    });
     const answer = (await player.request("session/request_permission", {
-      sessionId: player.sessionId,
+      sessionId: player.words[1] === "elsewhere" ? subagentSession : player.sessionId,
       toolCall: { toolCallId: id, title: "pnpm test", kind: "execute" },
-      options: kinds.map((entry) => {
-        const [kind = "", flag] = entry.split(":");
-        return { optionId: flag === "long" ? "o".repeat(2000) : kind, name: kind, kind };
-      }),
+      options,
     })) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
-    const chosen = answer?.outcome?.optionId ?? answer?.outcome?.outcome ?? "nothing";
+    const chosenId = answer?.outcome?.optionId;
+    const named = options.filter(({ optionId }) => optionId === chosenId);
+    const chosen =
+      named.length === 1 ? named[0]?.kind : (chosenId ?? answer?.outcome?.outcome ?? "nothing");
     const allowed = chosen === "allow_once";
     await player.update({
       sessionUpdate: "tool_call_update",
@@ -425,15 +448,39 @@ export const standInScripts: Record<string, StandInScript> = {
       content: contentOf(allowed ? commandOutput : failedCommandOutput),
       rawOutput: { exitCode: allowed ? 0 : 1 },
     });
-    await say(player, [askText(chosen)], "message_1");
+    await say(player, [askText(chosen ?? "nothing")], "message_1");
     return { stopReason: "end_turn" };
   },
 
   async "ask-after-stop"(player) {
     await say(player, [slowStart], "message_1");
-    while (!existsSync(join(player.folder, "release"))) await player.sleep(20);
+    await untilReleased(player);
     await standInScripts.ask?.(player);
     return { stopReason: "cancelled" };
+  },
+
+  async "ask-after-answer"(player) {
+    player.after(async () => {
+      await standInScripts.ask?.(player);
+    });
+    await say(player, [slowStart], "message_1");
+    await player.sleep(slowMs);
+    return { stopReason: "end_turn" };
+  },
+
+  async waiting(player) {
+    for (const kind of waitingKinds) {
+      await player.update({
+        sessionUpdate: "tool_call",
+        toolCallId: player.callId(),
+        title: waitingTitle(kind),
+        kind,
+        status: "in_progress",
+      });
+    }
+    await say(player, [slowStart], "message_1");
+    await player.sleep(slowMs);
+    return { stopReason: "end_turn" };
   },
 
   async malformed(player) {
@@ -532,8 +579,9 @@ export const standInScripts: Record<string, StandInScript> = {
 };
 
 standInScripts.deaf = standInScripts.slow as StandInScript;
+standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 
-export const deafScripts: ReadonlySet<string> = new Set(["deaf", "ask-after-stop"]);
+export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
   "startup",
@@ -542,6 +590,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "silent",
   "mode-refused",
   "held-open",
+  "mute-later",
 ]);
 
 export function standInScriptName(message: string): string {

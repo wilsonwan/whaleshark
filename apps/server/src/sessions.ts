@@ -945,9 +945,12 @@ export class Sessions implements ToolSessions {
    */
   async close(): Promise<void> {
     if (this.#closed) return;
+    const closing: Promise<void>[] = [];
+    for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
+      if (live.adapter) closing.push(live.adapter.close());
+    }
     this.#closed = true;
     this.#clock.clearTimeout(this.#wakeTimer);
-    const closing: Promise<void>[] = [];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
@@ -958,7 +961,6 @@ export class Sessions implements ToolSessions {
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
       live.hold = undefined;
       live.generation++;
-      if (live.adapter) closing.push(live.adapter.close());
       if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
       live.adapter = undefined;
     }
@@ -1782,10 +1784,9 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Closed the agent of session ${live.record.id}: it did not end its turn within ${stopTimeoutMs / 1000} seconds of the stop`,
     );
-    const adapter = live.adapter;
+    void live.adapter?.close();
     live.adapter = undefined;
     live.generation++;
-    void adapter?.close();
     this.#settle(live, { kind: "stopped" });
   }
 

@@ -253,6 +253,15 @@ describe.each(hookSets)("the check of $name", (hooks) => {
     },
   );
 
+  test.runIf(hasSignIn)("the sign-in check gives the program nowhere to print to", async () => {
+    const body = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 9.9.9; exit; fi
+[ /dev/stdout -ef /dev/null ] && [ /dev/stderr -ef /dev/null ] || exit 7
+`;
+    const program = { command: install(onPath, "silent", body), args: [] };
+    expect(await checker(program).check()).toEqual({ state: "ready", version: "9.9.9" });
+  });
+
   test.runIf(!hasSignIn)(
     "with no sign-in check, ready once the version is good, whatever the program says",
     async () => {
@@ -480,6 +489,13 @@ const sent = (run: Opened, method: string) =>
     (entry) => entry.startsWith("to the agent: ") && entry.includes(`"method":"${method}"`),
   );
 
+const muteLater = {
+  startScript: "mute-later",
+  program: acpStandIn({ capabilities: ["resume"] }),
+};
+
+const turnEnds = (run: Opened) => run.events.filter((event) => event.type === "turn-ended");
+
 const exits = (run: Opened) => run.events.filter((event) => event.type === "exited");
 
 const itemsOf = (run: Opened, kind: string) =>
@@ -586,6 +602,64 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
     ]);
   });
 
+  test("updates written after a turn's end never enter the next turn, though its prompt waits already", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("late", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    await run.session.startTurn("history", []);
+    await turnEnd(run, since);
+    expect(JSON.stringify(run.events)).not.toContain("Late chunk");
+    expect(agentTexts(run)).toEqual(["The turn is over.", "Earlier turns in this session: 1."]);
+    expect(run.logs.filter((line) => line.startsWith("2 updates came after"))).toHaveLength(1);
+  });
+
+  test("an agent that answers nothing between two turns holds the second for 1 second, and is not asked again", async () => {
+    const clock = new CountingClock();
+    const run = await openWith(hooks, { ...muteLater, clock });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    const started = clock.started;
+    const second = run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.started).toBe(started + 1), wait);
+    clock.advance(999);
+    expect(clock.pending).toBe(1);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+    clock.advance(1);
+    await second;
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(2), wait);
+    await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(2), wait);
+    await run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(3), wait);
+    expect(clock.started).toBe(started + 1);
+  });
+
+  test("a stop between two turns sends no prompt for the second and ends it as interrupted, and a close ends nothing", async () => {
+    const clock = new TestClock();
+    const run = await openWith(hooks, { ...muteLater, clock });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    const second = run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    run.session.interrupt();
+    clock.advance(1_000);
+    await second;
+    expect(run.events.slice(since)).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+    expect(sent(run, "session/cancel")).toEqual([]);
+
+    const other = await openWith(hooks, { ...muteLater, clock });
+    await other.session.startTurn("history", []);
+    await turnEnd(other);
+    const waiting = other.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    await other.session.close();
+    await waiting;
+    expect(sent(other, "session/prompt")).toHaveLength(1);
+    expect(turnEnds(other)).toHaveLength(1);
+  });
+
   test("updates of another session show nothing", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("subagent", []);
@@ -653,6 +727,43 @@ describe.each(hookSets)("permission requests to $name", (hooks) => {
     await turnEnd(run);
     expect(agentTexts(run)).toEqual([acpTextsAsked("allow_once")]);
     expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
+  test("the option is chosen by its kind, not by its place or its name", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_always,reject_always,reject_once,allow_once", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("allow_once")]);
+  });
+
+  test.each([
+    ["allow_once:shared,allow_always:shared,reject_once", "reject_once"],
+    ["allow_once:shared,allow_always:shared", "cancelled"],
+    ["allow_always,reject_once:shared,reject_always:shared", "cancelled"],
+  ])("an option whose id another one has too is never chosen: %s", async (options, chosen) => {
+    const run = await openWith(hooks);
+    await run.session.startTurn(`ask ${options}`, []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked(chosen)]);
+  });
+
+  test("a request of another session is cancelled, with no notice", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_once,reject_once elsewhere", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("cancelled")]);
+    expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
+  test("a request that comes after the agent answered a stop is cancelled", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask-after-answer", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    const answers = () => run.raw.filter((entry) => /^to the agent: .*"outcome"/u.test(entry));
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), wait);
+    expect(answers()[0]).toContain('{"outcome":{"outcome":"cancelled"}}');
   });
 
   test("a request that offers only an always option is rejected once, with a notice", async () => {
@@ -923,13 +1034,14 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
     expect(run.drops).toEqual([]);
   });
 
-  test("an agent that cannot resume or load fails the turn with one log line", async () => {
-    const { reference } = await earlier(["resume", "close"]);
-    const run = await openWith(hooks, {
-      program: acpStandIn({ capabilities: [] }),
-      reference,
-    });
+  test.each([
+    ["at its first open", undefined],
+    ["with a conversation to go on with", "stand-in-session-1"],
+  ])("an agent that cannot resume or load is refused %s", async (_when, reference) => {
+    const program = acpStandIn({ capabilities: [] });
+    const run = await openWith(hooks, { program, ...(reference ? { reference } : {}) });
     expect(await failure(run, "history")).toBe(acpTexts.noResume(name));
+    expect(sent(run, "session/new")).toEqual([]);
     expect(run.logs.filter((line) => line.includes("neither resume nor load"))).toHaveLength(1);
     expect(sent(run, "session/prompt")).toEqual([]);
   });

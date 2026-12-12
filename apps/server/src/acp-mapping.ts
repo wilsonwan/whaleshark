@@ -1,12 +1,27 @@
+import { createHash } from "node:crypto";
 import type { StopReason, ToolCallStatus } from "@agentclientprotocol/sdk";
-import { maxItemBytes, maxNoticeLength, type FileChange, type Tool } from "@whaleshark/protocol";
+import {
+  maxNoticeLength,
+  type FileChange,
+  type ItemContent,
+  type Tool,
+} from "@whaleshark/protocol";
 import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
 import { fileChange, ownString } from "./acp-diff.ts";
 import type { AcpHooks, AcpToolCall } from "./acp-hooks.ts";
 import { acpTexts } from "./acp-texts.ts";
 import {
+  blockText,
+  isObject,
+  readNotice,
+  readToolCall,
+  type Fields,
+  type ToolCallFields,
+} from "./acp-updates.ts";
+import {
   cutString,
   fitContent,
+  jsonBytes,
   keepEnd,
   maxContentBytes,
   maxOtherStringLength,
@@ -21,11 +36,7 @@ export interface AcpMappingSink {
   log(line: string): void;
 }
 
-/**
- * Past this many code units the open text is let go, and its item is left streaming for the server
- * to finish at the turn's end.
- */
-export const maxOpenTextUnits = maxItemBytes;
+export const maxTextUnitsPerItem = 512 * 1024;
 
 export const maxToolCalls = 1000;
 
@@ -33,35 +44,37 @@ export const maxFinishedToolCalls = 2048;
 
 export const maxChangesPerToolCall = 100;
 
+const maxUnitsOfOpenCalls = 16 * 1024 * 1024;
+
+const minUnitsPerCall = 16 * 1024;
+
 const maxIdLength = 256;
 
-type Fields = Readonly<Record<string, unknown>>;
 type Group = "agent" | "thinking";
 
 interface OpenText {
   key: string;
   group: Group;
   messageId: string | null;
-  text: string | null;
+  text: string;
 }
 
 interface StoredCall {
   call: AcpToolCall;
   shown?: Tool;
   textCut: boolean;
+  outputCut: boolean;
   changesOmitted: number;
+  changesBytes: number;
+  size: number;
 }
 
-interface ToolFields {
-  id: string;
-  title?: string;
-  name?: string | null;
-  kind?: string | null;
-  status?: ToolCallStatus;
-  content?: { text: string | null; textCut: boolean; changes: FileChange[]; omitted: number };
-  path?: string | null;
-  input?: AcpToolCall["input"];
-  output?: AcpToolCall["output"];
+interface ParsedContent {
+  text: string | null;
+  textCut: boolean;
+  changes: FileChange[];
+  changesBytes: number;
+  omitted: number;
 }
 
 const silentTypes = new Set([
@@ -83,8 +96,6 @@ const silentTypes = new Set([
 
 const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
 
-const statuses = new Set<string>(["pending", "in_progress", "completed", "failed"]);
-
 export class AcpMapping {
   readonly #hooks: Pick<AcpHooks, "name" | "tool">;
   readonly #sink: AcpMappingSink;
@@ -97,6 +108,8 @@ export class AcpMapping {
   #notices = 0;
   #tools = new Map<string, StoredCall>();
   #finished = new Set<string>();
+  #past = new Set<string>();
+  #kept = 0;
   #capLogged = false;
 
   constructor(hooks: Pick<AcpHooks, "name" | "tool">, sink: AcpMappingSink) {
@@ -143,6 +156,7 @@ export class AcpMapping {
     if (!this.#running) return;
     this.#addWaiting();
     this.#running = false;
+    for (const id of [...this.#finished, ...this.#tools.keys()]) remember(this.#past, id);
     this.#forgetTurn();
     this.#sink.report({ type: "turn-ended", ...end });
   }
@@ -166,6 +180,7 @@ export class AcpMapping {
     this.#notices = 0;
     this.#tools.clear();
     this.#finished.clear();
+    this.#kept = 0;
     this.#capLogged = false;
   }
 
@@ -199,24 +214,32 @@ export class AcpMapping {
   #chunk(group: Group, update: Fields): void {
     const { content, messageId } = update;
     if (!isObject(content)) return this.#sink.drop("a chunk without content");
-    if (messageId !== undefined && messageId !== null && typeof messageId !== "string") {
-      return this.#sink.drop("a chunk with a message id that is not text");
-    }
     const text = blockText(content);
     if (text === undefined) return this.#sink.drop("a content block that could not be read");
-    if (text === "") return;
-    const id = typeof messageId === "string" ? ownString(cutString(messageId, maxIdLength)) : null;
-    const open = this.#open;
-    if (open && open.group === group && open.messageId === id) {
-      this.#sink.report({ type: "text-appended", key: open.key, text });
-      if (open.text !== null) {
-        open.text = open.text.length + text.length <= maxOpenTextUnits ? open.text + text : null;
-      }
-      return;
+    const id = typeof messageId === "string" ? wholeId(messageId) : null;
+    if (this.#open && (this.#open.group !== group || this.#open.messageId !== id)) {
+      if (text !== "") this.#finishText();
     }
-    this.#finishText();
+    for (let rest = text; rest !== "";) {
+      let room = maxTextUnitsPerItem - (this.#open?.text.length ?? 0);
+      if (rest.length > room && isHighSurrogate(rest.charCodeAt(room - 1))) room--;
+      if (room <= 0) {
+        this.#finishText();
+        continue;
+      }
+      const part = rest.slice(0, room);
+      this.#addText(group, id, part === text ? part : ownString(part));
+      rest = rest.slice(room);
+    }
+  }
+
+  #addText(group: Group, messageId: string | null, text: string): void {
+    if (this.#open) {
+      this.#open.text += text;
+      return this.#sink.report({ type: "text-appended", key: this.#open.key, text });
+    }
     const key = `${this.#turn}/text/${this.#texts++}`;
-    this.#open = { key, group, messageId: id, text: text.length <= maxOpenTextUnits ? text : null };
+    this.#open = { key, group, messageId, text };
     this.#sink.report({ type: "item-added", key, content: this.#textContent(group, text, true) });
   }
 
@@ -229,7 +252,7 @@ export class AcpMapping {
   #finishText(): void {
     const open = this.#open;
     this.#open = null;
-    if (open === null || open.text === null) return;
+    if (open === null) return;
     this.#sink.report({
       type: "item-changed",
       key: open.key,
@@ -238,16 +261,11 @@ export class AcpMapping {
   }
 
   #noticeUpdate(update: Fields): void {
-    const { title, description } = update;
-    if (
-      typeof title !== "string" ||
-      (description !== undefined && description !== null && typeof description !== "string")
-    ) {
+    const text = readNotice(update);
+    if (text === undefined) {
       return this.#sink.drop("a notice that does not match its schema");
     }
-    this.#addNotice(
-      typeof description === "string" && description !== "" ? `${title}\n${description}` : title,
-    );
+    this.#addNotice(text);
   }
 
   #addNotice(text: string): void {
@@ -262,12 +280,21 @@ export class AcpMapping {
   }
 
   #toolCall(update: Fields): void {
-    const id = update.toolCallId;
-    if (typeof id !== "string" || id.length === 0 || id.length > maxIdLength) {
+    const fields = readToolCall(update);
+    if (fields === undefined) {
+      return this.#sink.drop("a tool call that does not match its schema");
+    }
+    const { id } = fields;
+    if (id.length === 0 || id.length > maxIdLength) {
       return this.#sink.drop("a tool call without a usable id");
     }
     if (this.#finished.has(id)) return;
     const existing = this.#tools.get(id);
+    const changesPast = update.sessionUpdate === "tool_call_update" && this.#past.has(id);
+    if (existing === undefined && changesPast) {
+      this.#late++;
+      return;
+    }
     if (existing === undefined && this.#tools.size >= maxToolCalls) {
       if (!this.#capLogged) {
         this.#capLogged = true;
@@ -277,10 +304,10 @@ export class AcpMapping {
       }
       return;
     }
-    const fields = this.#parseTool(update, existing);
-    if (fields === undefined) return;
-    const stored = merge(existing, fields);
-    this.#tools.set(id, stored);
+    const others = this.#kept - (existing?.size ?? 0);
+    const room = this.#roomBeside(others);
+    const stored = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
+    this.#tools.set(ownString(id), stored);
     if (existing === undefined) this.#finishText();
     const ended = stored.call.status === "completed" || stored.call.status === "failed";
     const tool = this.#toolOf(stored);
@@ -289,42 +316,44 @@ export class AcpMapping {
       !ended &&
       tool.kind === "other" &&
       detailedKinds.has(stored.call.kind);
-    if (!waiting) this.#showTool(id, stored, tool);
+    if (!waiting) this.#showTool(id, stored, tool, room);
+    this.#kept = others + stored.size;
     if (ended) {
       this.#tools.delete(id);
-      this.#remember(ownString(id));
+      this.#kept = others;
+      remember(this.#finished, ownString(id));
     }
   }
 
+  #roomBeside(others: number): number {
+    return Math.max(minUnitsPerCall, maxUnitsOfOpenCalls - others) / 2;
+  }
+
   /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
-  #showTool(id: string, stored: StoredCall, mapped: Tool): void {
+  #showTool(id: string, stored: StoredCall, mapped: Tool, room: number): void {
     const { shown } = stored;
     let tool = mapped;
     if (shown !== undefined && shown.kind !== mapped.kind) {
-      tool = shown.kind === "other" ? otherTool(stored.call, stored.textCut) : shown;
+      tool = shown.kind === "other" ? otherTool(stored) : shown;
     }
-    stored.shown = tool;
+    const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
+    stored.shown = content.tool;
+    stored.size += jsonBytes(content);
     if (shown === undefined) this.#finishText();
     this.#sink.report({
       type: shown === undefined ? "item-added" : "item-changed",
       key: `${this.#turn}/tool/${id}`,
-      content: toolContent(tool, stored.call.status),
+      content,
     });
   }
 
   #addWaiting(): void {
     if (!this.#running) return;
     for (const [id, stored] of this.#tools) {
-      if (stored.shown === undefined) this.#showTool(id, stored, this.#toolOf(stored));
+      if (stored.shown === undefined) {
+        this.#showTool(id, stored, this.#toolOf(stored), this.#roomBeside(this.#kept));
+      }
     }
-  }
-
-  #remember(id: string): void {
-    if (this.#finished.size >= maxFinishedToolCalls) {
-      const [oldest] = this.#finished;
-      if (oldest !== undefined) this.#finished.delete(oldest);
-    }
-    this.#finished.add(id);
   }
 
   #toolOf(stored: StoredCall): Tool {
@@ -337,46 +366,13 @@ export class AcpMapping {
     }
   }
 
-  #parseTool(update: Fields, existing: StoredCall | undefined): ToolFields | undefined {
-    const { toolCallId, title, name, kind, status, content, locations, rawInput, rawOutput } =
-      update;
-    if (
-      !isTextOrAbsent(title) ||
-      !isTextOrAbsent(name) ||
-      !isTextOrAbsent(kind) ||
-      !(
-        status === undefined ||
-        status === null ||
-        (typeof status === "string" && statuses.has(status))
-      ) ||
-      !isListOrAbsent(content) ||
-      !isListOrAbsent(locations)
-    ) {
-      this.#sink.drop("a tool call that does not match its schema");
-      return undefined;
-    }
-    const fields: ToolFields = { id: ownString(toolCallId as string) };
-    if (typeof title === "string") fields.title = own(title);
-    if (typeof name === "string") fields.name = own(name);
-    if (typeof kind === "string") fields.kind = own(kind);
-    if (typeof status === "string") fields.status = status as ToolCallStatus;
-    if (Array.isArray(content)) {
-      const effectiveKind = typeof kind === "string" ? kind : (existing?.call.kind ?? null);
-      fields.content = this.#parseContent(content, effectiveKind);
-    }
-    if (Array.isArray(locations)) {
-      const first: unknown = locations[0];
-      fields.path = isObject(first) && typeof first.path === "string" ? own(first.path) : null;
-    }
-    if (rawInput !== undefined) fields.input = parseInput(rawInput);
-    if (rawOutput !== undefined) fields.output = parseOutput(rawOutput);
-    return fields;
-  }
-
   #parseContent(
-    content: readonly unknown[],
-    kind: string | null,
-  ): NonNullable<ToolFields["content"]> {
+    fields: ToolCallFields,
+    existing: StoredCall | undefined,
+  ): ParsedContent | undefined {
+    const { content } = fields;
+    if (content === undefined) return undefined;
+    const kind = fields.kind ?? existing?.call.kind ?? null;
     const parts: string[] = [];
     const changes: FileChange[] = [];
     let omitted = 0;
@@ -407,46 +403,98 @@ export class AcpMapping {
       }
     }
     if (unreadable) this.#sink.drop("tool call content that could not be read");
-    if (parts.length === 0) return { text: null, textCut: false, changes, omitted };
+    const fitted = fitChanges(changes, omitted, maxContentBytes);
+    if (parts.length === 0) return { text: null, textCut: false, ...fitted };
     const joined = parts.join("\n");
     const kept = keepEnd(joined, maxContentBytes);
-    return { text: ownString(kept), textCut: kept.length < joined.length, changes, omitted };
+    return { text: ownString(kept), textCut: kept.length < joined.length, ...fitted };
   }
 }
 
-function isObject(value: unknown): value is Fields {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function remember(ids: Set<string>, id: string): void {
+  if (ids.size >= maxFinishedToolCalls) {
+    const [oldest] = ids;
+    if (oldest !== undefined) ids.delete(oldest);
+  }
+  ids.add(id);
 }
 
-function isTextOrAbsent(value: unknown): boolean {
-  return value === undefined || value === null || typeof value === "string";
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+
+const shortTextParts = 32;
+const longTextParts = 8;
+
+function wholeId(id: string): string {
+  if (id.length <= maxIdLength) return ownString(id);
+  return `\0sha256 ${createHash("sha256").update(id, "utf16le").digest("hex")}`;
 }
 
-function isListOrAbsent(value: unknown): boolean {
-  return value === undefined || value === null || Array.isArray(value);
+function fitChanges(changes: FileChange[], omitted: number, budget: number) {
+  if (changes.length === 0) return { changes, omitted, changesBytes: 0 };
+  const tool: Tool = { kind: "edit", changes, changesOmitted: omitted };
+  const fitted = toolContent(tool, "pending", budget).tool as typeof tool;
+  return {
+    changes: fitted.changes,
+    omitted: fitted.changesOmitted,
+    changesBytes: jsonBytes(fitted.changes),
+  };
+}
+
+const unitsOf = ({ call, changesBytes }: StoredCall): number =>
+  changesBytes +
+  [
+    call.title,
+    call.name,
+    call.kind,
+    call.path,
+    call.text,
+    call.output.json,
+    ...Object.values(call.input),
+  ].reduce((sum, text) => sum + (text?.length ?? 0), 0);
+
+function cutCall(stored: StoredCall, units: number): StoredCall {
+  const size = unitsOf(stored);
+  if (size <= units) return { ...stored, size };
+  const { call } = stored;
+  const short = <T extends string | null>(text: T) =>
+    (text === null ? null : ownString(cutString(text, Math.floor(units / shortTextParts)))) as T;
+  const end = (text: string | null) =>
+    text === null ? null : ownString(keepEnd(text, Math.floor(units / longTextParts)));
+  const text = end(call.text);
+  const json = end(call.output.json);
+  const { changes, omitted, changesBytes } = fitChanges(
+    [...call.changes],
+    stored.changesOmitted,
+    Math.floor(units / longTextParts),
+  );
+  const { input } = call;
+  const cut: StoredCall = {
+    ...stored,
+    call: {
+      ...call,
+      title: short(call.title),
+      name: short(call.name),
+      path: short(call.path),
+      input: {
+        json: short(input.json),
+        command: short(input.command),
+        query: short(input.query),
+        url: short(input.url),
+      },
+      output: { ...call.output, json },
+      text,
+      changes,
+    },
+    textCut: stored.textCut || text?.length !== call.text?.length,
+    outputCut: stored.outputCut || json?.length !== call.output.json?.length,
+    changesOmitted: omitted,
+    changesBytes,
+  };
+  return { ...cut, size: unitsOf(cut) };
 }
 
 function own(text: string): string {
   return ownString(cutString(text, maxOtherStringLength));
-}
-
-function blockText(block: Fields): string | undefined {
-  switch (block.type) {
-    case "text":
-      return typeof block.text === "string" ? block.text : undefined;
-    case "image":
-      return "[image]";
-    case "audio":
-      return "[audio]";
-    case "resource_link":
-      return typeof block.uri === "string" ? block.uri : undefined;
-    case "resource":
-      return isObject(block.resource) && typeof block.resource.uri === "string"
-        ? block.resource.uri
-        : undefined;
-    default:
-      return undefined;
-  }
 }
 
 function parseInput(raw: unknown): AcpToolCall["input"] {
@@ -467,10 +515,14 @@ function parseInput(raw: unknown): AcpToolCall["input"] {
   };
 }
 
-function parseOutput(raw: unknown): AcpToolCall["output"] {
+function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolean } {
   const fields = isObject(raw) ? raw : {};
   const code = fields.exitCode ?? fields.exit_code;
-  return { json: json(raw), exitCode: Number.isSafeInteger(code) ? (code as number) : null };
+  const exitCode = Number.isSafeInteger(code) ? (code as number) : null;
+  const text = raw === null ? undefined : JSON.stringify(raw);
+  if (text === undefined) return { output: { json: null, exitCode }, cut: false };
+  const kept = keepEnd(text, maxContentBytes);
+  return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
 }
 
 function json(value: unknown): string | null {
@@ -479,38 +531,50 @@ function json(value: unknown): string | null {
   return text === undefined ? null : own(text);
 }
 
-function merge(existing: StoredCall | undefined, fields: ToolFields): StoredCall {
+function merge(
+  existing: StoredCall | undefined,
+  fields: ToolCallFields,
+  content: ParsedContent | undefined,
+): StoredCall {
   const before = existing?.call;
-  const content = fields.content;
-  const call: AcpToolCall = {
-    title: fields.title ?? before?.title ?? "",
-    name: fields.name === undefined ? (before?.name ?? null) : fields.name,
-    kind: fields.kind === undefined ? (before?.kind ?? null) : fields.kind,
-    status: fields.status ?? before?.status ?? "pending",
-    input: fields.input ?? before?.input ?? { json: null, command: null, query: null, url: null },
-    output: fields.output ?? before?.output ?? { json: null, exitCode: null },
-    text: content ? content.text : (before?.text ?? null),
-    changes: content ? content.changes : (before?.changes ?? []),
-    path: fields.path === undefined ? (before?.path ?? null) : fields.path,
-  };
+  const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput);
+  const text = (value: string | undefined) => (value === undefined ? undefined : own(value));
   return {
-    call,
+    call: {
+      title: text(fields.title) ?? before?.title ?? "",
+      name: text(fields.name) ?? before?.name ?? null,
+      kind: fields.kind ?? before?.kind ?? null,
+      status: fields.status ?? before?.status ?? "pending",
+      input:
+        fields.rawInput === undefined
+          ? (before?.input ?? { json: null, command: null, query: null, url: null })
+          : parseInput(fields.rawInput),
+      output: output?.output ?? before?.output ?? { json: null, exitCode: null },
+      text: content ? content.text : (before?.text ?? null),
+      changes: content?.changes ?? before?.changes ?? [],
+      path: fields.path === undefined ? (before?.path ?? null) : fields.path && own(fields.path),
+    },
     shown: existing?.shown,
-    textCut: content ? content.textCut : (existing?.textCut ?? false),
-    changesOmitted: content ? content.omitted : (existing?.changesOmitted ?? 0),
+    textCut: content?.textCut ?? existing?.textCut ?? false,
+    outputCut: output?.cut ?? existing?.outputCut ?? false,
+    changesOmitted: content?.omitted ?? existing?.changesOmitted ?? 0,
+    changesBytes: content?.changesBytes ?? existing?.changesBytes ?? 0,
+    size: 0,
   };
 }
 
-function toolContent(tool: Tool, status: ToolCallStatus) {
-  return fitContent({
+function toolContent(tool: Tool, status: ToolCallStatus, budget: number) {
+  const content = {
     kind: "tool",
     tool,
     status: status === "completed" ? "done" : status === "failed" ? "failed" : "running",
     duration: null,
-  }).content;
+  } as const;
+  return fitContent(content, budget).content as Extract<ItemContent, { kind: "tool" }>;
 }
 
-function genericTool({ call, textCut, changesOmitted }: StoredCall): Tool {
+function genericTool(stored: StoredCall): Tool {
+  const { call, textCut, changesOmitted } = stored;
   const output = { output: call.text, outputTruncated: textCut };
   switch (call.kind) {
     case "execute":
@@ -525,10 +589,10 @@ function genericTool({ call, textCut, changesOmitted }: StoredCall): Tool {
     case "move":
       return call.changes.length > 0
         ? { kind: "edit", changes: [...call.changes], changesOmitted }
-        : otherTool(call, textCut);
+        : otherTool(stored);
     case "read":
       return call.path === null
-        ? otherTool(call, textCut)
+        ? otherTool(stored)
         : { kind: "read", path: call.path, lines: null };
     case "search":
       return {
@@ -540,14 +604,14 @@ function genericTool({ call, textCut, changesOmitted }: StoredCall): Tool {
       };
     case "fetch":
       return call.input.url === null
-        ? otherTool(call, textCut)
+        ? otherTool(stored)
         : { kind: "fetch", url: call.input.url, ...output };
     default:
-      return otherTool(call, textCut);
+      return otherTool(stored);
   }
 }
 
-function otherTool(call: AcpToolCall, textCut: boolean): Tool {
+function otherTool({ call, textCut, outputCut }: StoredCall): Tool {
   const named = call.name !== null && call.name !== "";
   return {
     kind: "other",
@@ -555,7 +619,7 @@ function otherTool(call: AcpToolCall, textCut: boolean): Tool {
     summary: named && call.title !== "" ? call.title : null,
     input: call.input.json,
     output: call.text ?? call.output.json,
-    outputTruncated: call.text !== null && textCut,
+    outputTruncated: call.text === null ? outputCut : textCut,
   };
 }
 

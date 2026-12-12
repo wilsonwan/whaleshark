@@ -738,7 +738,7 @@ describe("the production entry", () => {
     expect(production.stderr()).not.toContain("Started the agent process");
   });
 
-  test("the production entry imports the Claude Code adapter, and neither the fake agent, the test adapters nor the stand-in", () => {
+  test("the production entry imports the Claude Code and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -753,6 +753,8 @@ describe("the production entry", () => {
     expect(seen.has("cli.ts")).toBe(true);
     expect(seen.has("sessions.ts")).toBe(true);
     expect(seen.has("claude-code.ts")).toBe(true);
+    expect(seen.has("acp.ts")).toBe(true);
+    expect(seen.has("antigravity.ts")).toBe(true);
     for (const file of [
       "fake-agent.ts",
       "fake-scripts.ts",
@@ -760,7 +762,11 @@ describe("the production entry", () => {
       "test-setups.ts",
       "claude-code-stand-in.ts",
       "claude-code-stand-in-scripts.ts",
+      "acp-stand-in.ts",
+      "acp-stand-in-scripts.ts",
+      "test-acp-hooks.ts",
     ]) {
+      expect(existsSync(join(import.meta.dirname, file)), file).toBe(true);
       expect(seen.has(file), file).toBe(false);
     }
   });

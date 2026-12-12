@@ -10,11 +10,25 @@ export function readId(value: unknown): string | undefined {
     : undefined;
 }
 
+const maxCapabilityNames = 64;
+
 export interface AgentFacts {
   resume: boolean;
   load: boolean;
   close: boolean;
+  prompt: { image: boolean; audio: boolean; embeddedContext: boolean };
+  mcp: { http: boolean; sse: boolean };
+  sessionCapabilities: readonly string[];
 }
+
+export const noFacts: AgentFacts = {
+  resume: false,
+  load: false,
+  close: false,
+  prompt: { image: false, audio: false, embeddedContext: false },
+  mcp: { http: false, sse: false },
+  sessionCapabilities: [],
+};
 
 export interface Initialized {
   protocolVersion: unknown;
@@ -24,15 +38,25 @@ export interface Initialized {
 export function readInitialize(result: unknown): Initialized | undefined {
   if (!isRecord(result)) return undefined;
   const capabilities = isRecord(result.agentCapabilities) ? result.agentCapabilities : {};
-  const session = isRecord(capabilities.sessionCapabilities)
-    ? capabilities.sessionCapabilities
-    : {};
+  const part = (value: unknown) => (isRecord(value) ? value : {});
+  const session = part(capabilities.sessionCapabilities);
+  const prompt = part(capabilities.promptCapabilities);
+  const mcp = part(capabilities.mcpCapabilities);
   return {
     protocolVersion: result.protocolVersion,
     facts: {
       resume: isRecord(session.resume),
       load: capabilities.loadSession === true,
       close: isRecord(session.close),
+      prompt: {
+        image: prompt.image === true,
+        audio: prompt.audio === true,
+        embeddedContext: prompt.embeddedContext === true,
+      },
+      mcp: { http: mcp.http === true, sse: mcp.sse === true },
+      sessionCapabilities: Object.keys(session)
+        .filter((name) => isRecord(session[name]) && readId(name) !== undefined)
+        .slice(0, maxCapabilityNames),
     },
   };
 }

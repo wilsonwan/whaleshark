@@ -37,6 +37,8 @@ function harness(options: Partial<AcpLinkOptions> = {}): Harness {
   };
   made.link = new AcpLink({
     write: (text) => made.written.push(text),
+    pauseOutput: () => {},
+    resumeOutput: () => {},
     rawLog: (text) => made.raw.push(text),
     drop: (reason) => made.drops.push(reason),
     log: (line) => made.logs.push(line),
@@ -346,6 +348,32 @@ describe("requests of the adapter's own", () => {
     ]);
   });
 
+  test.each([
+    ["a method that is null", { method: null, result: {} }],
+    ["a fractional error code", { error: { code: 1.5, message: "m" } }],
+    ["an error code that is text", { error: { code: "1", message: "m" } }],
+    ["an error without a message", { error: { code: 1 } }],
+    ["both a result and an error", { result: {}, error: { code: 1, message: "m" } }],
+    ["neither", {}],
+  ])(
+    "an answer with %s is dropped, and the request still waits for a good one, with updates read meanwhile",
+    async (_name, broken) => {
+      const made = harness();
+      const result = made.link.request("session/prompt", {});
+      const [request] = await sent(made, 1);
+      const line = JSON.stringify({ jsonrpc: "2.0", id: request?.id, ...broken });
+      made.link.push(`${line}\n${update({ n: 1 })}\n`);
+      expect(made.drops).toEqual([
+        "a line from the agent that is not a request, a response or a notification",
+      ]);
+      expect(made.updates).toHaveLength(1);
+      expect(made.link.unanswered).toBe(1);
+      made.link.push(response(request?.id as number, { stopReason: "end_turn" }));
+      expect(await result).toEqual({ stopReason: "end_turn" });
+      expect(sentRequests(made.written)).toHaveLength(made.written.length);
+    },
+  );
+
   test("an error answer rejects with the agent's code and message", async () => {
     const made = harness();
     const result = made.link.request("session/new", {});
@@ -426,6 +454,43 @@ describe("requests of the adapter's own", () => {
     made.link.end();
     expect(await answered).toEqual({ first: true });
     await expect(unanswered).rejects.toBeInstanceOf(Error);
+  });
+});
+
+describe("reading", () => {
+  test("pauses at a message for the library and resumes once the last one pushed is handled", async () => {
+    const paces: string[] = [];
+    const made = harness({
+      pauseOutput: () => paces.push("pause"),
+      resumeOutput: () => paces.push(`resume after ${made.permissions.length}`),
+    });
+    const permission = (id: number) =>
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: `p${id}`,
+        method: "session/request_permission",
+        params: { sessionId: "s", toolCall: { toolCallId: "c1" }, options: [] },
+      })}\n`;
+    made.link.push(`${update()}\n`);
+    expect(paces).toEqual([]);
+    made.link.push(`${permission(1)}${permission(2)}${permission(3)}`);
+    expect(paces).toEqual(["pause"]);
+    await made.link.settled();
+    expect(paces).toEqual(["pause", "resume after 3"]);
+  });
+
+  test("settled waits for what was pushed before it, and for nothing when all is handled", async () => {
+    const made = harness();
+    await made.link.settled();
+    const refused = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fs/read_text_file" });
+    made.link.push(`${refused}\n${update()}\n`);
+    expect(made.updates).toEqual([]);
+    await made.link.settled();
+    expect(made.updates).toHaveLength(1);
+    made.link.push(`${refused}\n`);
+    const closed = made.link.settled();
+    made.link.close();
+    await closed;
   });
 });
 

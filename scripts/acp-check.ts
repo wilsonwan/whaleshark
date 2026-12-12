@@ -427,18 +427,20 @@ export function checkCommand(
   return result("turn 2: a command", problems, "a command item that is done, and the state done");
 }
 
-const textKinds = ["user", "agent"] as const;
-
-function textOf(item: TimelineItem): string | undefined {
-  return (textKinds as readonly string[]).includes(item.kind) && "text" in item
-    ? String(item.text)
-    : undefined;
+function contentOf(item: TimelineItem): string | undefined {
+  switch (item.kind) {
+    case "user":
+    case "agent":
+    case "thinking":
+    case "notice":
+      return `${item.kind}\n${item.text}`;
+    case "tool":
+      return `tool\n${JSON.stringify(item.tool)}`;
+    default:
+      return undefined;
+  }
 }
 
-/**
- * A new user or agent item that repeats the text of an earlier one fails: a replayed conversation
- * would do that.
- */
 export function checkResumeWord(
   earlier: readonly TimelineItem[],
   items: readonly TimelineItem[],
@@ -449,12 +451,12 @@ export function checkResumeWord(
   if (!items.some((item) => item.kind === "agent" && word.test(item.text))) {
     problems.push(`no agent item holding the word ${changedWord}`);
   }
-  const held = new Set(earlier.map((item) => `${item.kind}\n${textOf(item)}`));
-  const repeated = items.filter((item) => {
-    const text = textOf(item);
-    return text !== undefined && held.has(`${item.kind}\n${text}`);
+  const held = new Set(earlier.map(contentOf));
+  const replayed = items.filter((item) => {
+    const content = contentOf(item);
+    return content !== undefined && held.has(content);
   });
-  if (repeated.length > 0) problems.push(`${repeated.length} item(s) appear twice in the timeline`);
+  if (replayed.length > 0) problems.push(`${replayed.length} item(s) appear twice in the timeline`);
   if (state !== "done") problems.push(describeFailure([...items], state));
   return result(
     "turn 5: resume after a restart",

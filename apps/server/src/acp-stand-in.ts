@@ -112,6 +112,7 @@ interface Running {
 }
 
 let running: Running | undefined;
+let prompted = false;
 let modeSet: string | undefined;
 let initializeParams: unknown;
 let counter = 0;
@@ -207,6 +208,7 @@ async function untilReleased(): Promise<void> {
 }
 
 async function handle(id: unknown, method: string, params: Params): Promise<void> {
+  if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "initialize") {
     initializeParams = params;
     if (startScript === "startup") {
@@ -246,6 +248,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     modeSet = String(params?.modeId ?? params?.value);
     await respond(id, method === "session/set_mode" ? {} : { configOptions: [] });
   } else if (method === "session/prompt") {
+    prompted = true;
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     const blocks = Array.isArray(params?.prompt) ? params.prompt : [];

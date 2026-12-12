@@ -4,12 +4,8 @@ import { join } from "node:path";
 import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
-import {
-  claudeCodeAdapter,
-  installedClaudeCode,
-  readSignedIn,
-  StreamBatch,
-} from "./claude-code.ts";
+import { claudeCodeAdapter, installedClaudeCode, readSignedIn } from "./claude-code.ts";
+import { StreamBatch } from "./stream-batch.ts";
 import { modeErrorText, startupError } from "./claude-code-stand-in-scripts.ts";
 import { entryText, maxEntryTextBytes } from "./raw-log.ts";
 import { standIn, standInVersion } from "./test-setups.ts";

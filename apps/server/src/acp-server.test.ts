@@ -48,6 +48,7 @@ import {
   hookSets,
   lastAgentText,
   rawEntries,
+  releaseStartScript,
   sentMethods,
   standInSessions,
   waitUntilGroupGone,
@@ -67,6 +68,7 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForAgentItem,
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
@@ -404,6 +406,28 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
       );
     expect(logged).toHaveLength(1);
     expect(JSON.stringify(await itemsOf(client, session))).not.toContain(lateText[1]);
+  });
+
+  test("late: with the next message queued, the chunks enter neither turn", async () => {
+    const { server, client, session } = await openSession(hooks);
+    await client.client.call("sessions.send", { session, text: "late marked held" });
+    await waitForAgentItem(client, session);
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "history", delivery: "queue" });
+    releaseStartScript();
+    await server.waitForLog(
+      new RegExp(
+        `^2 updates came after the turn ended and were dropped in session ${session}$`,
+        "m",
+      ),
+    );
+    await vi.waitFor(() => expect(states(client, session, from).at(-1)).toBe("done"), {
+      timeout: 10_000,
+    });
+    const items = await itemsOf(client, session);
+    expect(kinds(items)).toEqual(["user", "agent", "user", "agent"]);
+    expect(lastAgentText(items)).toBe(historyText(1));
+    for (const text of lateText) expect(JSON.stringify(items)).not.toContain(text);
   });
 
   test("ask: the stand-in is answered with allow_once, and the tool runs", async () => {
