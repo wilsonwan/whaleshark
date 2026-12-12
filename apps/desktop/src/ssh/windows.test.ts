@@ -136,6 +136,28 @@ test("the first hung child cannot consume another five seconds per candidate", a
   expect(spawned[1]!.child.signals).toEqual(["SIGKILL"]);
   expect(spawned).toHaveLength(2);
 });
+test("an exact 1 KiB native version succeeds only on a clean exit", async () => {
+  const { gate, version, spawned } = fixture();
+  const line = "OpenSSH_for_Windows_9.5p2, ".padEnd(1024, "x");
+  await version(line, 1);
+  await version(line + "x");
+  await version(line);
+  expect(spawned.map(({ child }) => child.signals)).toEqual([[], ["SIGKILL"], []]);
+  expect(await gate.current()).toEqual({ ok: true, program: "E:\\bin\\ssh.exe" });
+});
+
+test("a version process that fails to start cannot affect the next candidate", async () => {
+  const { gate, version, spawned } = fixture();
+  await advance();
+  const child = spawned[0]!.child;
+  child.emit("error", Object.assign(new Error(), { code: "ENOENT" }));
+  child.err("OpenSSH_for_Windows_9.5p2");
+  child.end(0);
+  await version("OpenSSH_for_Windows_8.4");
+  expect(await gate.current()).toEqual({ ok: true, program: fallback });
+  expect(child.signals).toEqual(["SIGKILL"]);
+});
+
 test("version output is limited to 1024 bytes across both streams", async () => {
   const { gate, spawned } = fixture({ SystemRoot: "C:/Windows" });
   await advance();

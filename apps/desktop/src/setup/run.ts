@@ -172,6 +172,7 @@ function collect(
     let child: ChildProcess;
     let failure: SetupError | undefined;
     let settled = false;
+    const directWindows = remote?.deps.platform?.sshMultiplexing === false;
     let signIn: SignIn | undefined;
     function end() {
       const attempt = signIn;
@@ -183,7 +184,7 @@ function collect(
       failure = new SetupError(message);
       end();
       stopChild(child);
-      if (remote?.deps.platform?.sshMultiplexing === false) finish(null);
+      if (directWindows && (child.exitCode !== null || child.signalCode !== null)) finish(null);
     }
     const interrupted = (reason: string) =>
       stop(`${output.step} was interrupted. The result is unknown. ${reason}`);
@@ -225,7 +226,7 @@ function collect(
             for (const address of banner.push(chunk)) {
               if (!signIn)
                 return stop(
-                  remote?.deps.platform?.sshMultiplexing === false
+                  directWindows
                     ? "Tailscale asks you to sign in. Press Check again."
                     : "Tailscale asks you to sign in. Press Connect.",
                 );
@@ -247,14 +248,15 @@ function collect(
     child.stderr?.on("data", (chunk: Buffer) => read(chunk, true));
     child.stdin?.on("error", () => {});
     child.once("error", () => {
-      if (failure || settled) return;
-      failure = new SetupError("Could not start the setup command.");
-      if (remote?.deps.platform?.sshMultiplexing === false) stopChild(child);
+      if (settled) return;
+      failure ??= new SetupError("Could not start the setup command.");
+      if (directWindows) stopChild(child);
       finish(null);
     });
     child.once("exit", () => {
       end();
-      if (!settled && !failure && timer === undefined) resume();
+      if (directWindows && failure) finish(null);
+      else if (!settled && !failure && timer === undefined) resume();
     });
     child.once("close", finish);
     function finish(code: number | null) {
@@ -275,9 +277,7 @@ function collect(
             ? "The SSH channel closed."
             : outcome.state === "needs-person" && outcome.reason !== "host-key-changed"
               ? "SSH needs you to sign in or check the host key." +
-                (!remote.person && remote.deps.platform?.sshMultiplexing === false
-                  ? " Press Check again."
-                  : "")
+                (!remote.person && directWindows ? " Press Check again." : "")
               : "message" in outcome
                 ? outcome.message
                 : "";

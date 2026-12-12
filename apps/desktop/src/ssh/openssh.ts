@@ -35,7 +35,7 @@ export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promi
 }
 
 function incompatible(output: string, platform: Platform): OpenSshCheck {
-  const first = plainText(output.split("\n")[0] ?? "").replace(/\r$/, "");
+  const first = plainText((output.split("\n")[0] ?? "").replace(/\r$/, ""));
   const shown = Array.from(first).slice(0, maxVersionLineCharacters).join("");
   return {
     ok: false,
@@ -108,6 +108,7 @@ async function checkWindows(
         signal,
         timeoutMs: opensshTimeoutMs,
         maxBytes: opensshMaxBytes,
+        requireCompleteOutput: true,
       });
       if (run.kind === "missing") return;
       const output = run.kind === "done" ? run.output : "";

@@ -211,3 +211,30 @@ test("a setup exit during a question still bounds the wait for inherited pipes",
   child.emit("close", 255, null);
   expect(child.signals).toEqual([]);
 });
+
+test("the next command waits for the stopped child to exit, not for its descendants", async () => {
+  const { run, spawned } = await fixture(false);
+  const stop = new AbortController();
+  const first = run({ signal: stop.signal });
+  const cancelled = expect(first).rejects.toThrow("cancelled");
+  const next = run();
+  await advance();
+  const child = spawned[0]!.child;
+  child.endsOn = [];
+  stop.abort();
+  await advance();
+  expect(child.signals).toEqual(["SIGKILL"]);
+  expect(child.stdin.destroyed).toBe(true);
+  expect(spawned).toHaveLength(1);
+  child.signalCode = "SIGKILL";
+  child.emit("exit", null, "SIGKILL");
+  await cancelled;
+  await advance();
+  expect(spawned).toHaveLength(2);
+  child.emit("close", null, "SIGKILL");
+  child.emit("error", new Error());
+  spawned[1]!.child.out("WHALESHARK-SETUP\n");
+  spawned[1]!.child.end(0);
+  expect((await next).code).toBe(0);
+  expect(child.signals).toEqual(["SIGKILL"]);
+});

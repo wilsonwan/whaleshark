@@ -18,6 +18,7 @@ export interface LimitedRunOptions {
   signal?: AbortSignal;
   /** Ignore stderr. On overflow, require the whole output or keep only complete lines. */
   stdout?: "complete" | "lines";
+  requireCompleteOutput?: boolean;
 }
 
 export function runLimited(
@@ -58,7 +59,7 @@ export function runLimited(
       const room = options.maxBytes - bytes;
       if (room > 0) chunks.push(chunk.length > room ? chunk.subarray(0, room) : chunk);
       bytes += chunk.length;
-      if (options.stdout === "complete") {
+      if (options.requireCompleteOutput || options.stdout === "complete") {
         if (bytes > options.maxBytes) abort();
       } else if (bytes >= options.maxBytes) {
         const text = Buffer.concat(chunks).toString("utf8");
@@ -77,7 +78,9 @@ export function runLimited(
     child.stdout?.on("data", take);
     if (!options.stdout) child.stderr?.on("data", take);
     child.once("error", (error: NodeJS.ErrnoException) => {
+      if (settled) return;
       finish(error.code === "ENOENT" ? { kind: "missing" } : { kind: "failed" });
+      if (options.platform?.sshMultiplexing === false) stop();
     });
     child.once("close", (exitCode) => {
       finish({ kind: "done", output: Buffer.concat(chunks).toString("utf8"), exitCode });
