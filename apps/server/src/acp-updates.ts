@@ -55,6 +55,7 @@ export function blockText(block: Fields): string | undefined {
 /** An absent field leaves the tool call's own as it was. */
 export interface ToolCallFields {
   id: string;
+  meta: Fields;
   title?: string;
   name?: string;
   kind?: string;
@@ -69,7 +70,21 @@ export function readToolCall(update: Fields): ToolCallFields | undefined {
   const { toolCallId: id, title, locations, content, status, kind } = update;
   if (typeof id !== "string") return undefined;
   if (update.sessionUpdate === "tool_call" && typeof title !== "string") return undefined;
-  const fields: ToolCallFields = { id, rawInput: update.rawInput, rawOutput: update.rawOutput };
+  const meta: Record<string, unknown> = {};
+  const details = isObject(update._meta) ? update._meta : {};
+  for (const key of ["secret", "sensitive", "writeOnly"]) {
+    if (update[key] === true || details[key] === true) meta[key] = true;
+  }
+  for (const key of ["kind", "type"]) {
+    const value = details[key] ?? (key === "kind" && !kinds.has(kind) ? kind : undefined);
+    if (typeof value === "string") meta[key] = value.length <= 256 ? value : "(unknown)";
+  }
+  const fields: ToolCallFields = {
+    id,
+    meta,
+    rawInput: update.rawInput,
+    rawOutput: update.rawOutput,
+  };
   if (typeof title === "string") fields.title = title;
   if (typeof update.name === "string") fields.name = update.name;
   if (kinds.has(kind)) fields.kind = kind as string;

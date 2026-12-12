@@ -17,7 +17,11 @@ export const acpTexts = {
   signedOutTurn: (name: string) =>
     `You are not signed in to ${name}. Sign in to ${name} in a terminal, then send the message again.`,
   unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
-  onlyFullAccess: (name: string) => `${name} runs in full access only for now.`,
+  modeUnavailable: (name: string) => `${name} does not offer this mode now.`,
+  modeChanged: (name: string) =>
+    `${name} changed its permission mode. Whaleshark is restoring the session’s mode.`,
+  unshown: (name: string) => `${name} asked a question Whaleshark cannot show.`,
+  overflow: (name: string) => `${name} exceeded the limit for open requests.`,
   conversationGone: (name: string) => `${name} no longer has this conversation.`,
   didNotAnswer: (name: string) => `${name} did not answer in time.`,
   modelSwitch: (name: string) => `${name} does not switch its model through Whaleshark yet`,
@@ -39,3 +43,10 @@ export const acpTexts = {
   unknownSignIn: (name: string, program: string, check: AcpSignInCheck) =>
     `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[program, ...check.args].join(" ")}\` runs, then check again.`,
 };
+
+export function markedText(text: string): string {
+  return text.replace(
+    /(?!\r\n|\n|\t)[\p{Cc}\p{Cf}]/gu,
+    (character) => `[U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+}

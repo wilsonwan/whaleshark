@@ -168,3 +168,24 @@ describe("chooseMode", () => {
     ).toBeUndefined();
   });
 });
+
+test("ambiguous, plan and oversized mode ids never identify a usable target", () => {
+  const base = "x".repeat(1024);
+  const option = {
+    id: "mode",
+    category: "mode",
+    type: "select",
+    currentValue: base,
+    options: [{ value: base, name: "Normal" }],
+  };
+  expect(chooseMode({ configOptions: [option] }, base)?.current).toBe(true);
+  expect(chooseMode({ configOptions: [option, option] }, base)).toBeUndefined();
+  const modes = (id: string, name: string) => ({
+    availableModes: [{ id, name }],
+    currentModeId: id,
+  });
+  expect(chooseMode({ modes: modes(base + "x", "Normal") }, base + "x")).toBeUndefined();
+  expect(
+    chooseMode({ configOptions: [option], modes: modes(base, "Planning") }, base),
+  ).toBeUndefined();
+});

@@ -170,6 +170,19 @@ test("a token echoed on failed startup is scrubbed and revoked", async () => {
   await privateOutput();
 });
 
+test("a dialog shows the question and options without the tools token", async () => {
+  const { client, session, grant, privateOutput } = await open();
+  await client.client.call("timeline.subscribe", { session });
+  await client.client.call("sessions.send", { session, text: "mcp-dialog" });
+  const [request] = await waitForOpenRequests(client, session);
+  await grant();
+  await privateOutput();
+  expect(request?.details).toMatchObject({
+    kind: "question",
+    questions: [{ text: "Pick [secret]", options: [{ label: "Option [secret]" }] }],
+  });
+});
+
 test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay private", async () => {
   const { client, session, items, grant, privateOutput } = await open();
   await client.client.call("timeline.subscribe", { session });
@@ -182,4 +195,23 @@ test("stdout, stderr, decoded keys, split deltas, tool data and shutdown stay pr
   ]);
   expect(readdirSync(join(home, "pi-sessions"))).toHaveLength(1);
   await privateOutput();
+});
+
+test("a secret and fifteen Pi dialogs fill the shared request limit", async () => {
+  const { client, session, items } = await open();
+  await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
+  const [secret] = await waitForOpenRequests(client, session);
+  expect(secret?.details.kind).toBe("secret");
+  await client.client.call("sessions.send", { session, text: "ask-flood", delivery: "steer" });
+  await waitForState(client, session, "error");
+  const all = await items();
+  const requests = all.filter((item) => item.kind === "request");
+  expect(requests).toHaveLength(16);
+  expect(requests.every((item) => item.outcome === "cancelled")).toBe(true);
+  expect(requests.slice(1).every((item) => item.details.kind === "question")).toBe(true);
+  expect(all.at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    error: "The agent asked for more than 16 answers at once",
+  });
 });

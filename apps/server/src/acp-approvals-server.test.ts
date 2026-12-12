@@ -1,0 +1,525 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { addedPath, askText, secretCanary } from "./acp-stand-in-scripts.ts";
+import {
+  agentText,
+  begin,
+  chooseStartScript,
+  lastAgentText,
+  rawEntries,
+  releaseStartScript,
+  sentMethods,
+  standInSessions,
+  storedReference,
+  waitForExit,
+} from "./acp-server-support.ts";
+import { acpTexts } from "./acp-texts.ts";
+import { antigravity } from "./antigravity.ts";
+import {
+  addProject,
+  agentPids,
+  connect,
+  dataDir,
+  entityData,
+  home,
+  kinds,
+  known,
+  refusal,
+  startSession,
+  states,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForAgentItem,
+  waitForOpenRequests,
+  waitForState,
+  type RequestItem,
+} from "./test-session-server.ts";
+import type { ProtocolClient } from "./test-support.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+useSessionServers();
+
+afterEach(() => {
+  expect(readdirSync(home).filter((name) => name !== ".acp-stand-in")).toEqual([]);
+});
+
+async function openSession(mode: PermissionMode = "ask", setup = "acp") {
+  const server = await begin(setup);
+  const client = await connect();
+  const project = await addProject(client);
+  const session = await startSession(client, antigravity.id, project, mode);
+  const items = async () => known(await timeline(client, session));
+  const ask = async (text: string, count = 1) => {
+    await client.client.call("sessions.send", { session, text });
+    return waitForOpenRequests(client, session, count);
+  };
+  const finish = async (request: RequestItem, answer: Answer) => {
+    const from = client.events.length;
+    await client.client.call("sessions.answer", { session, request: request.request, answer });
+    await waitForState(client, session, "done", from);
+    return items();
+  };
+  return { client, server, session, project, items, ask, finish };
+}
+
+function approval(item: RequestItem) {
+  if (item.details.kind !== "approval") throw new Error("Expected an approval");
+  return item.details;
+}
+
+function choose(item: RequestItem, allows: boolean): Answer {
+  const choice = approval(item).choices.find((option) => option.allows === allows);
+  if (!choice) throw new Error("The approval is missing a choice");
+  return { kind: "approval", choice: choice.id };
+}
+
+describe("permissions", () => {
+  test("the two once choices follow their kinds and denying the command declines its tool", async () => {
+    const { client, session, ask, finish } = await openSession();
+    const from = client.events.length;
+    const [request] = await ask("ask");
+    expect(approval(request)).toMatchObject({
+      title: "pnpm test",
+      reason: null,
+      subject: { kind: "command", command: "pnpm test" },
+      choices: [{ allows: true }, { allows: false }],
+    });
+    const items = await finish(request, choose(request, false));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({ status: "declined" });
+    expect(lastAgentText(items)).toBe(askText("reject_once"));
+    expect(states(client, session, from)).toEqual(["working", "needs-you", "working", "done"]);
+  });
+
+  test("the approval gets the edit's diff from the earlier tool update", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("ask-edit");
+    expect(approval(request).subject).toMatchObject({
+      kind: "edit",
+      changes: [{ path: addedPath }],
+      changesOmitted: 0,
+    });
+    const items = await finish(request, choose(request, true));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({
+      status: "done",
+      tool: { kind: "edit", changes: [{ path: addedPath }] },
+    });
+    expect(lastAgentText(items)).toBe(askText("allow_once"));
+  });
+
+  test("only a person can pick the remembered allow choice", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("ask-always-only");
+    expect(approval(request).choices).toMatchObject([
+      { allows: true, label: expect.stringMatching(/ \(the agent will remember this\)$/u) },
+      { allows: false },
+    ]);
+    const items = await finish(request, choose(request, true));
+    expect(lastAgentText(items)).toBe(askText("allow_always"));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({ status: "done" });
+  });
+
+  test("the only denial survives the eight-choice limit", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("ask-many");
+    const { choices } = approval(request);
+    expect(choices).toHaveLength(8);
+    expect(choices.filter((choice) => choice.allows)).toHaveLength(7);
+    expect(lastAgentText(await finish(request, choose(request, false)))).toBe(
+      askText("reject_once"),
+    );
+  });
+
+  test("a one-sided request is cancelled with a notice and no approval", async () => {
+    const { client, session, items, server } = await openSession();
+    expect(await turn(client, session, "ask-one-sided")).toBe("done");
+    const all = await items();
+    expect(kinds(all)).toEqual(["user", "tool:command", "notice", "agent"]);
+    expect(all[2]).toMatchObject({ text: acpTexts.unshown(antigravity.name) });
+    expect(lastAgentText(all)).toBe(askText("cancelled"));
+    expect(
+      server
+        .stderr()
+        .split("\n")
+        .filter((line) => line.includes(acpTexts.unshown(antigravity.name))),
+    ).toHaveLength(1);
+  });
+
+  test("a verified child asks on the parent, and an unrelated session gets cancelled", async () => {
+    const { ask, finish } = await openSession();
+    const [request] = await ask("subagent-ask");
+    expect(approval(request).reason).toBe("From a subagent.");
+    const all = await finish(request, choose(request, true));
+    expect(all.filter((item) => item.kind === "request")).toHaveLength(1);
+    expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual([
+      askText("allow_once"),
+      askText("cancelled"),
+    ]);
+  });
+
+  test("the second decision runs its command while the first request stays open", async () => {
+    const { client, session, ask, finish, items } = await openSession();
+    const [first, second] = await ask("ask-twice", 2);
+    await client.client.call("sessions.answer", {
+      session,
+      request: second.request,
+      answer: choose(second, true),
+    });
+    await waitForAgentItem(client, session);
+    const open = await items();
+    expect(open.filter((item) => item.kind === "tool")).toMatchObject([
+      { status: "running", tool: { command: "pnpm lint" } },
+      { status: "done", tool: { command: "pnpm test" } },
+    ]);
+    expect(lastAgentText(open)).toBe(askText("allow_once"));
+    expect((await waitForOpenRequests(client, session)).map((item) => item.request)).toEqual([
+      first.request,
+    ]);
+    expect(lastAgentText(await finish(first, choose(first, false)))).toBe(askText("reject_once"));
+  });
+});
+
+test("reconnect, reject an invalid choice, then commit just one of two simultaneous decisions", async () => {
+  const { client, session, ask } = await openSession();
+  const [first] = await ask("ask");
+  client.close();
+  const one = await connect();
+  const two = await connect();
+  expect(await waitForOpenRequests(one, session)).toEqual([first]);
+  const answer = (peer: ProtocolClient, given: Answer) =>
+    peer.client.call("sessions.answer", { session, request: first.request, answer: given });
+  expect(await refusal(answer(one, { kind: "approval", choice: "missing" }))).toMatchObject({
+    code: "invalid_params",
+  });
+  expect(await waitForOpenRequests(two, session)).toEqual([first]);
+  const results = await Promise.allSettled([
+    answer(one, choose(first, true)),
+    answer(two, choose(first, false)),
+  ]);
+  expect(results.filter((result) => result.status === "rejected")).toMatchObject([
+    { reason: { failure: { code: "request_closed" } } },
+  ]);
+  await waitForState(one, session, "done");
+  const all = known(await timeline(one, session));
+  expect(lastAgentText(all)).toBe(
+    askText(results[0]?.status === "fulfilled" ? "allow_once" : "reject_once"),
+  );
+  expect(all.filter((item) => item.kind === "request")).toMatchObject([{ outcome: "answered" }]);
+});
+
+test("a withdrawal cancels the request and leaves the stream usable", async () => {
+  const { client, session, items } = await openSession();
+  await client.client.call("sessions.send", { session, text: "ask-withdraw" });
+  await waitForState(client, session, "done");
+  const all = await items();
+  expect(all.filter((item) => item.kind === "request")).toMatchObject([{ outcome: "cancelled" }]);
+  expect(lastAgentText(all)).toBe(askText("cancelled"));
+  expect(await turn(client, session, "mode")).toBe("done");
+});
+
+test.each([
+  ["ask", 1],
+  ["ask-twice", 2],
+  ["question", 1],
+] as const)("stop settles all of %s and keeps the same process", async (text, count) => {
+  const { client, server, session, ask, items } = await openSession();
+  await ask(text, count);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  const all = await items();
+  expect(all.filter((item) => item.kind === "request").map((item) => item.outcome)).toEqual(
+    Array(count).fill("cancelled"),
+  );
+  expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual(
+    Array(count).fill(text === "question" ? '{"action":"cancel"}' : askText("cancelled")),
+  );
+  expect(sentMethods(session)).toContain("session/cancel");
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(agentPids(server, session)).toHaveLength(1);
+});
+
+test.each([
+  ["ask-ending", "done"],
+  ["ask-ending exit", "error"],
+  ["ask-ending eof", "error"],
+] as const)("%s cancels an open approval and question", async (script, state) => {
+  const { client, session, ask, items } = await openSession();
+  const pending = await ask(script, 2);
+  expect(pending.map((item) => item.details.kind)).toEqual(["approval", "question"]);
+  releaseStartScript();
+  await waitForState(client, session, state);
+  const all = await items();
+  expect(all.filter((item) => item.kind === "request").map((item) => item.outcome)).toEqual([
+    "cancelled",
+    "cancelled",
+  ]);
+  if (state === "done") {
+    await vi.waitFor(
+      () => {
+        const sent = rawEntries(session).filter((entry) => entry.startsWith("to the agent: "));
+        expect(sent.filter((entry) => entry.includes('"outcome":"cancelled"'))).toHaveLength(1);
+        expect(sent.filter((entry) => entry.includes('"action":"cancel"'))).toHaveLength(1);
+      },
+      { timeout: 10_000 },
+    );
+  }
+  expect(await turn(client, session, "mode")).toBe("done");
+});
+
+test("the seventeenth simultaneous permission fails the turn and cancels all sixteen requests", async () => {
+  const { client, session, items } = await openSession();
+  await client.client.call("sessions.send", { session, text: "ask-flood" });
+  await waitForState(client, session, "error");
+  const all = await items();
+  expect(all.filter((item) => item.kind === "request").map((item) => item.outcome)).toEqual(
+    Array(16).fill("cancelled"),
+  );
+  expect(all.at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    error: acpTexts.overflow(antigravity.name),
+  });
+});
+
+test("SIGTERM cancels the approval and the next send resumes the same session", async () => {
+  const { server, session, ask } = await openSession();
+  const [pending] = await ask("ask");
+  const reference = storedReference(session);
+  await stop(server);
+  await begin();
+  const client = await connect();
+  expect(
+    known(await timeline(client, session)).find((item) => item.kind === "request"),
+  ).toMatchObject({ request: pending.request, outcome: "cancelled" });
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(sentMethods(session)).toContain("session/resume");
+  expect(standInSessions()).toEqual([reference]);
+  expect(lastAgentText(known(await timeline(client, session)))).toBe("default");
+});
+
+describe("questions in full access", () => {
+  test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
+    const { ask, finish } = await openSession("full-access");
+    const [request] = await ask("question");
+    expect(request.details).toMatchObject({
+      kind: "question",
+      questions: [
+        {
+          header: "Choose the finish",
+          text: "Colour",
+          multiple: false,
+          options: [{ label: "Red" }, { label: "Blue" }],
+        },
+        {
+          header: null,
+          text: "features",
+          multiple: true,
+          options: [{ label: "matte" }, { label: "striped" }],
+        },
+        { header: null, text: "bright", options: [{ label: "Yes" }, { label: "No" }] },
+        { header: null, text: "note\nAdd a note", written: true, options: [] },
+      ],
+    });
+    const answers = [
+      { chosen: ["Blue"], written: null },
+      { chosen: ["striped", "matte"], written: null },
+      { chosen: ["No"], written: null },
+      { chosen: [], written: "Leave to dry" },
+    ];
+    const answered = await finish(request, { kind: "question", answers });
+    expect(JSON.parse(lastAgentText(answered))).toEqual({
+      action: "accept",
+      content: { colour: "b", features: ["striped", "matte"], bright: false, note: "Leave to dry" },
+    });
+    const [next] = await ask("question");
+    expect(
+      JSON.parse(lastAgentText(await finish(next, { kind: "question", answers: null }))),
+    ).toEqual({ action: "decline" });
+  });
+
+  test("an unsupported property and a URL are cancelled with one notice each", async () => {
+    const { client, session, items } = await openSession("full-access");
+    expect(await turn(client, session, "question-other")).toBe("done");
+    const all = await items();
+    expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
+    expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual([
+      '{"action":"cancel"}',
+      '{"action":"cancel"}',
+    ]);
+  });
+
+  test.each(["question-secret", "question-secret form", "question-secret field"])(
+    "%s is cancelled and its contents reach neither the app nor the logs",
+    async (script) => {
+      const { client, server, session, items } = await openSession("full-access");
+      expect(await turn(client, session, script)).toBe("done");
+      const all = await items();
+      expect(all.some((item) => item.kind === "request")).toBe(false);
+      expect(lastAgentText(all)).toBe('{"action":"cancel"}');
+      await stop(server);
+      for (const text of [
+        server.stdout(),
+        server.stderr(),
+        JSON.stringify(client.events),
+        JSON.stringify(all),
+      ])
+        expect(text.includes(secretCanary)).toBe(false);
+      for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+        expect(file.name.includes(secretCanary)).toBe(false);
+        if (file.isFile())
+          expect(readFileSync(join(file.parentPath, file.name)).includes(secretCanary)).toBe(false);
+      }
+    },
+  );
+});
+
+describe("switching permission modes", () => {
+  test.each(["acp", "acp-modes-only"])(
+    "stored, live, and between-turn switches in %s",
+    async (setup) => {
+      const { client, session, items, server, ask, finish } = await openSession("ask", setup);
+      const switchTo = (mode: PermissionMode) =>
+        client.client.call("sessions.setMode", { session, mode });
+      await switchTo("auto");
+      expect(agentPids(server, session)).toEqual([]);
+      expect(await turn(client, session, "mode")).toBe("done");
+      expect(lastAgentText(await items())).toBe("auto");
+      await switchTo("full-access");
+      expect(await turn(client, session, "mode")).toBe("done");
+      expect(lastAgentText(await items())).toBe("accept-edits");
+      await client.client.call("sessions.send", { session, text: "slow" });
+      const messages = async () =>
+        (await items()).filter((item) => item.kind === "agent").map(agentText);
+      await vi.waitFor(async () => expect((await messages()).at(-1)).toMatch(/^Working/u), {
+        timeout: 10_000,
+      });
+      await switchTo("ask");
+      await vi.waitFor(async () => expect(await messages()).toContain("default"), {
+        timeout: 10_000,
+      });
+      await client.client.call("sessions.stop", { session });
+      const [pending] = await ask("ask");
+      expect(lastAgentText(await finish(pending, choose(pending, true)))).toBe(
+        askText("allow_once"),
+      );
+      expect(agentPids(server, session)).toHaveLength(1);
+    },
+  );
+
+  test("switching to full access leaves the current approval open, then grants the next command once", async () => {
+    const { client, session, ask, finish, items } = await openSession("accept-edits");
+    const [pending] = await ask("ask");
+    await client.client.call("sessions.setMode", { session, mode: "full-access" });
+    expect(await waitForOpenRequests(client, session)).toEqual([pending]);
+    expect(lastAgentText(await finish(pending, choose(pending, false)))).toBe(
+      askText("reject_once"),
+    );
+    expect(await turn(client, session, "ask")).toBe("done");
+    const all = await items();
+    expect(all.filter((item) => item.kind === "request")).toHaveLength(1);
+    expect(lastAgentText(all)).toBe(askText("allow_once"));
+  });
+
+  test.each(["acp", "acp-modes-only"])(
+    "a spontaneous change to plan is reversed before work continues in %s",
+    async (setup) => {
+      const { client, session, items } = await openSession("auto", setup);
+      expect(await turn(client, session, "mode-self")).toBe("done");
+      const all = await items();
+      expect(kinds(all)).toEqual(["user", "notice", "agent"]);
+      expect(all[1]).toMatchObject({ text: acpTexts.modeChanged(antigravity.name) });
+      expect(lastAgentText(all)).toBe("auto");
+    },
+  );
+
+  test("an omitted mode uses the server default, then only the missing mode is narrowed until restart", async () => {
+    const server = await begin();
+    chooseStartScript("modes-without-auto");
+    const client = await connect();
+    const project = await addProject(client);
+    await client.client.call("settings.update", { defaultPermissionMode: "auto" });
+    const session = await startSession(client, antigravity.id, project);
+    expect((await entityData(client, "session", session)).mode).toBe("auto");
+    expect(await turn(client, session, "mode")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: acpTexts.modeUnavailable(antigravity.name),
+    });
+    expect(sentMethods(session)).not.toContain("session/prompt");
+    const modes = async (peer: ProtocolClient) =>
+      (await peer.client.call("agents.list", {})).agents
+        .find((agent) => agent.id === antigravity.id)
+        ?.permissionModes?.map((entry) => entry.mode);
+    expect(await modes(client)).toEqual(["ask", "accept-edits", "full-access"]);
+    expect(await refusal(startSession(client, antigravity.id, project, "auto"))).toMatchObject({
+      code: "mode_unavailable",
+    });
+    const next = await startSession(client, antigravity.id, project);
+    expect((await entityData(client, "session", next)).mode).toBe("accept-edits");
+    await stop(server);
+    await begin();
+    expect(await modes(await connect())).toEqual(["ask", "accept-edits", "auto", "full-access"]);
+  });
+});
+
+test("agent trust questions during opening and prompting both reach a person in full access", async () => {
+  const { session, client, project, ask, finish } = await openSession("full-access");
+  chooseStartScript("trust-ask");
+  const [opening] = await ask("trust-ask");
+  expect(approval(opening).title).toBe("Trust this folder?");
+  expect(sentMethods(session)).not.toContain("session/prompt");
+  await client.client.call("sessions.answer", {
+    session,
+    request: opening.request,
+    answer: choose(opening, true),
+  });
+  const [prompt] = await waitForOpenRequests(client, session);
+  expect(prompt.request).not.toBe(opening.request);
+  expect(approval(prompt).title).toBe("Trust this folder?");
+  const all = await finish(prompt, choose(prompt, false));
+  expect(lastAgentText(all)).toBe(askText("reject_once"));
+  expect((await entityData(client, "project", project)).trust).toBe("trusted");
+});
+
+test("a trust change lets the current turn finish, refuses untrusted work and resumes after trust returns", async () => {
+  const { client, server, project, session, ask, finish, items } = await openSession();
+  const [approval] = await ask("ask");
+  await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+  expect(lastAgentText(await finish(approval, choose(approval, true)))).toBe(askText("allow_once"));
+  await waitForExit(server, session);
+  expect(await turn(client, session, "mode")).toBe("error");
+  expect((await items()).at(-1)).toMatchObject({ error: acpTexts.untrusted(antigravity.name) });
+  expect(agentPids(server, session)).toHaveLength(1);
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(sentMethods(session)).toContain("session/resume");
+  expect(standInSessions()).toHaveLength(1);
+  expect(agentPids(server, session)).toHaveLength(2);
+});
+
+test("a late mode change closes the process without committing the new mode", async () => {
+  const { client, session, server, items } = await openSession();
+  chooseStartScript("held-switch");
+  await client.client.call("sessions.send", { session, text: "slow" });
+  await waitForAgentItem(client, session);
+  const switching = refusal(client.client.call("sessions.setMode", { session, mode: "auto" }));
+  await vi.waitFor(() => expect(sentMethods(session)).toContain("session/set_config_option"), {
+    timeout: 10000,
+  });
+  expect(
+    await refusal(client.client.call("sessions.setMode", { session, mode: "full-access" })),
+  ).toMatchObject({ code: "session_busy" });
+  expect(await switching).toMatchObject({ code: "timed_out" });
+  releaseStartScript();
+  await waitForExit(server, session);
+  await waitForState(client, session, "error");
+  expect((await items()).at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed" });
+  expect((await entityData(client, "session", session)).mode).toBe("ask");
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(lastAgentText(await items())).toBe("default");
+});
