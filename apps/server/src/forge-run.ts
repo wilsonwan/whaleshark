@@ -103,7 +103,8 @@ export interface GhOptions {
   environment: EnvironmentReader;
   clock: SessionClock;
   log: (line: string) => void;
-  onSignedOut?: () => void;
+  onSignedOut?: (reason: MethodError) => void;
+  onRateLimit?: (reason: MethodError) => void;
 }
 
 function environment(base: AgentEnvironment) {
@@ -238,6 +239,10 @@ export class GhRunner {
     }
   }
 
+  checkJobDeadline(request: ForgeRequest) {
+    if (this.#options.clock.now() >= request.startedAt + timeLimitMs) throw timedOut();
+  }
+
   stream(request: ForgeRequest, endpoint: string, sink: LogSink) {
     return this.api(request, "downloadLog", endpoint, () => {}, undefined, undefined, sink);
   }
@@ -296,6 +301,7 @@ export class GhRunner {
                     await sink(chunk);
                   }),
               );
+              if (operation === "readJob") this.checkJobDeadline(request);
               if (sink && clock.now() >= request.startedAt + logDeadlineMs) throw logTimeout();
               return parse(
                 apiReply(
@@ -314,13 +320,14 @@ export class GhRunner {
               if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until)) {
                 this.#limit = error;
                 this.#slots.refuseWaiting(error);
+                this.#options.onRateLimit?.(error);
               }
               if (
                 operation !== "account" &&
                 error instanceof MethodError &&
                 error.code === errorCode.forgeSignedOut
               )
-                this.#options.onSignedOut?.();
+                this.#options.onSignedOut?.(error);
               if (mutation && sent && error instanceof MethodError)
                 throw new MethodError(
                   error.code,

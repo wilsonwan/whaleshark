@@ -20,10 +20,12 @@ export function outputOverflow() {
 
 function successHeaders(block: Buffer) {
   const [status, ...headers] = block.toString("latin1").split(/\r?\n/);
+  if (/(?!\t)\p{Cc}/u.test(status!)) throw badLog();
   if (!/^HTTP\/\d+(?:\.\d+)? 200(?: [^\r\n]*)?$/.test(status!)) return;
   let length: number | undefined;
   for (const line of headers) {
     if (!line) continue;
+    if (/(?!\t)\p{Cc}/u.test(line)) throw badLog();
     if (/^content-range:/i.test(line)) throw badLog();
     if (/^content-length:/i.test(line)) {
       const count = /^content-length:\s*(\d+)\s*$/i.exec(line);

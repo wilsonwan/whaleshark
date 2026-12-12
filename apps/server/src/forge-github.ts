@@ -106,9 +106,10 @@ export class GitHub extends GitHubPullWrites implements Forge {
     super(
       new GhRunner({
         ...options,
-        onSignedOut: () => {
+        onRateLimit: (reason) => this.cache.rateLimited(reason),
+        onSignedOut: (reason) => {
           this.#account.clear();
-          this.cache.signedInAs();
+          this.cache.signedInAs(undefined, reason);
         },
       }),
     );
@@ -160,8 +161,8 @@ export class GitHub extends GitHubPullWrites implements Forge {
   ) {
     if (!validRunId(job)) throw new MethodError(errorCode.invalidParams, "Use a positive job id.");
     const endpoint = pathOf(repository) + "/actions/jobs/" + job;
-    const check = () =>
-      this.runner.api(request, "readJob", endpoint, (json) => {
+    const check = (signal: AbortSignal) =>
+      this.runner.api({ ...request, signal }, "readJob", endpoint, (json) => {
         const info = record(json);
         if (runOrJobId(info.id) !== job) throw unreadable();
         if (runStatus(info.status) !== "completed") {
@@ -173,9 +174,15 @@ export class GitHub extends GitHubPullWrites implements Forge {
         return true;
       });
     const login = this.cache.login;
-    if (!login) await check();
-    else if (!(await this.cache.read(repository, login, ["forge.log", job], !!sink, check)))
-      throw new MethodError(errorCode.forgeFailed, "Access to this job changed. Load it again.");
+    if (!login) await check(request.signal);
+    else {
+      const allowed = await this.runner.withinDeadline(request, (signal) =>
+        this.cache.read(repository, login, ["forge.log", job], !!sink, check, signal),
+      );
+      this.runner.checkJobDeadline(request);
+      if (!allowed)
+        throw new MethodError(errorCode.forgeFailed, "Access to this job changed. Load it again.");
+    }
     if (sink) await this.runner.stream(request, endpoint + "/logs", sink);
   }
 

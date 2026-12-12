@@ -71,6 +71,7 @@ interface Entry {
   users: number;
   controller: AbortController;
   pending?: Promise<void>;
+  providerStarted: boolean;
   index?: LogIndex;
   inode?: bigint;
 }
@@ -116,9 +117,9 @@ export class LogCache {
     this.#directory = undefined;
   }
 
-  #drop(entry: Entry) {
+  #drop(entry: Entry, reason = changed()) {
     if (this.#entries.get(entry.key) === entry) this.#entries.delete(entry.key);
-    entry.controller.abort(changed());
+    entry.controller.abort(reason);
     if (!entry.users && this.#files.has(entry)) {
       try {
         rmSync(entry.path, { force: true });
@@ -156,10 +157,10 @@ export class LogCache {
     if (!this.#listeners.has(forge)) {
       this.#listeners.set(
         forge,
-        forge.cache.onInvalidate((repository) => {
-          for (const entry of this.#entries.values())
+        forge.cache.onInvalidate((repository, reason) => {
+          for (const entry of this.#files)
             if (entry.forge === forge && (!repository || entry.repository === repository))
-              this.#drop(entry);
+              this.#drop(entry, reason);
         }),
       );
     }
@@ -167,12 +168,12 @@ export class LogCache {
     const key = JSON.stringify([forge.id, repository, login, job]);
     const previous = this.#entries.get(key);
     if (previous) {
-      if (!refresh || previous.pending) {
+      if (!refresh) {
         this.#entries.delete(key);
         this.#entries.set(key, previous);
         return previous;
       }
-      this.#drop(previous);
+      if (!previous.users) this.#drop(previous);
     }
     this.#reserve(0, 1);
     const entry: Entry = {
@@ -181,6 +182,7 @@ export class LogCache {
       repository,
       path: "/proc/self/fd/" + this.#directory + "/" + randomUUID(),
       bytes: 0,
+      providerStarted: false,
       users: 0,
       controller: new AbortController(),
     };
@@ -217,6 +219,7 @@ export class LogCache {
         this.#limits.capacity,
       );
       check();
+      entry.providerStarted = true;
       await forge.downloadLog(repo, job, (chunk) => writer.write(chunk), request);
       check();
       entry.index = await writer.finish();
@@ -225,8 +228,21 @@ export class LogCache {
     }
   }
 
+  async #access(entry: Entry, { forge, repo, job, request }: Context) {
+    try {
+      await forge.downloadLog(repo, job, null, request);
+    } catch (error) {
+      if (
+        error instanceof MethodError &&
+        (error.code === errorCode.notFound || error.code === errorCode.forgeNoPermission)
+      )
+        this.#drop(entry);
+      throw error;
+    }
+  }
+
   async use<T>(context: Context, read: LogReader<T>) {
-    const { request, forge, repo, job } = context;
+    const { request, forge } = context;
     const signal = request.signal;
     signal.throwIfAborted();
     const entry = this.#entry(context);
@@ -239,22 +255,14 @@ export class LogCache {
     let acquired = false;
     try {
       const pending = entry.pending;
+      if (pending && entry.providerStarted) await this.#access(entry, context);
       if (pending) await untilAborted(pending, signal);
-      await this.#slots.acquire(AbortSignal.any([signal, entry.controller.signal]));
+      await this.#slots.acquire(
+        AbortSignal.any([signal, entry.controller.signal, forge.cache.rateLimitSignal]),
+      );
       acquired = true;
       valid();
-      if (!pending) {
-        try {
-          await forge.downloadLog(repo, job, null, request);
-        } catch (error) {
-          if (
-            error instanceof MethodError &&
-            (error.code === errorCode.notFound || error.code === errorCode.forgeNoPermission)
-          )
-            this.#drop(entry);
-          throw error;
-        }
-      }
+      if (!pending) await this.#access(entry, context);
       valid();
       const file = await open(
         entry.path,
@@ -284,7 +292,10 @@ export class LogCache {
       throw error;
     } finally {
       if (acquired) this.#slots.release();
-      if (!--entry.users && (entry.pending || entry.controller.signal.aborted)) {
+      if (
+        !--entry.users &&
+        (entry.pending || entry.controller.signal.aborted || this.#entries.get(entry.key) !== entry)
+      ) {
         entry.controller.abort(signal.reason ?? changed());
         await entry.pending?.catch(() => {});
         this.#drop(entry);

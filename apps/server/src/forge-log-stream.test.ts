@@ -1,3 +1,4 @@
+import { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, vi } from "vite-plus/test";
 import { LogResponse, maxLogInput } from "./forge-log-stream.ts";
@@ -93,6 +94,20 @@ test("only a matching completed job opens its log and the provider passes just t
   expect(gh.logs.at(-1)).toBe("gh downloadLog ended with ok after 0 ms");
 });
 
+test.each([
+  { kind: "a NUL in a header", stdout: "HTTP/2 200 OK\r\nX-Test: a\0b\r\n\r\nbody" },
+  { kind: "a NUL in the status", stdout: "HTTP/2 200 O\0K\r\n\r\nbody" },
+  { kind: "HTTP 206", stdout: "HTTP/2 206 Partial Content\r\n\r\nbody" },
+])("$kind fails before any log bytes reach the sink", async ({ stdout }) => {
+  const gh = standIn(root);
+  gh.answer({ stdout }, { [endpoint]: metadata });
+  const sink = vi.fn(ignore);
+  await expect(gh.forge.downloadLog(repository, "23", sink, gh.request())).rejects.toMatchObject(
+    failed,
+  );
+  expect(sink).not.toHaveBeenCalled();
+});
+
 const secret = "https://example.test/private-link?key=" + token;
 test.each([
   [{ status: 200, headers: { "content-range": "bytes 100-299/300" } }, "forge_failed"],
@@ -132,6 +147,7 @@ test.each([
 
 test("200 MiB from a bounded recipe waits for the sink, even while the child can still write", async () => {
   const gh = standIn(root);
+  const events = vi.spyOn(ChildProcess.prototype, "emit");
   const chunkSize = 64 * 1024;
   gh.answer(
     { status: 200, repeat: { chunk: "x".repeat(chunkSize), count: 3200, progress: true } },
@@ -157,10 +173,19 @@ test("200 MiB from a bounded recipe waits for the sink, even while the child can
   );
   try {
     await withTimeout(started.promise, 10000, "first bytes");
-    await vi.waitFor(() => expect(existsSync(gh.env.GH_CONFIG_DIR + "/written-2")).toBe(true));
+    const pid = gh.api().at(-1)!.pid;
+    const stdout = events.mock.instances
+      .filter((child): child is ChildProcess => child instanceof ChildProcess)
+      .find((child) => child.pid === pid)!.stdout!;
+    await vi.waitFor(
+      () => expect(stdout.readableLength).toBeGreaterThanOrEqual(stdout.readableHighWaterMark),
+      { timeout: 10000 },
+    );
+    expect(stdout.readableLength + pending).toBeLessThanOrEqual(1024 * 1024);
     expect(existsSync(gh.env.GH_CONFIG_DIR + "/written-32")).toBe(false);
     expect(total).toBe(0);
   } finally {
+    events.mockRestore();
     stall.resolve();
     await work;
   }
@@ -256,4 +281,23 @@ test("the metadata check uses the ordinary deadline from arrival", async () => {
   gh.clock.advance(1);
   await expect(work).rejects.toMatchObject({ code: "timed_out" });
   expect(gh.api()).toHaveLength(1);
+});
+
+test("metadata arriving at 30 seconds never starts a download", async () => {
+  const gh = standIn(root);
+  gh.answer(success, { [endpoint]: { ...metadata, wait: "file" } });
+  const read = gh.forge.downloadLog(repository, "23", ignore, gh.request());
+  await gh.waitFor(1);
+  gh.clock.jump(30000);
+  gh.release();
+  await expect(read).rejects.toMatchObject({ code: "timed_out" });
+  expect(gh.api()).toHaveLength(1);
+});
+
+test("the last write must finish before the streaming deadline", async () => {
+  const gh = standIn(root);
+  gh.answer(success, { [endpoint]: metadata });
+  await expect(
+    gh.forge.downloadLog(repository, "23", async () => gh.clock.jump(120000), gh.request()),
+  ).rejects.toMatchObject({ code: "timed_out" });
 });

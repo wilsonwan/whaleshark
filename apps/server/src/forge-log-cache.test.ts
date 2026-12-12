@@ -1,7 +1,9 @@
 import {
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -9,7 +11,7 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { LogCache, logLimits } from "./forge-log-cache.ts";
-import { logRange } from "./forge-log-lines.ts";
+import { logRange, logSearch } from "./forge-log-lines.ts";
 import { job, path } from "./forge-runs-test-support.ts";
 import { holdLog, repository, standIn } from "./forge-test-support.ts";
 import { dataDir, root, useSessionServers } from "./test-session-server.ts";
@@ -283,4 +285,152 @@ test("a cache hit cannot serve a truncated file and a new download repairs the e
   expect(files()).toEqual([]);
   expect(await read()).toBe("word");
   expect(downloads).toHaveLength(2);
+});
+
+test("a search joining a download after 15 seconds rechecks job access", async () => {
+  cache = new LogCache(dataDir, uid);
+  gh.answer(
+    {},
+    { [endpoint]: [metadata, { status: 403, code: 1 }], [log]: { ...answer, wait: "file" } },
+  );
+  const first = read().catch((error) => error);
+  await gh.waitFor(2);
+  gh.clock.advance(15000);
+  const search = cache.use(context(), (file, index, check) =>
+    logSearch(file, index, "last", check, gh.clock),
+  );
+  gh.release();
+  await Promise.all([first, expect(search).rejects.toMatchObject({ code: "forge_no_permission" })]);
+  expect(gh.api().map((call) => call.args[1])).toEqual([endpoint, log, endpoint]);
+  expect(files()).toEqual([]);
+});
+
+async function heldAccess() {
+  cache = new LogCache(dataDir, uid);
+  gh.answer({}, { [endpoint]: [metadata, { ...metadata, wait: "file" }], [log]: answer });
+  await read();
+  gh.clock.advance(15000);
+  return vi.spyOn(gh.forge, "downloadLog");
+}
+
+test.each([0, 1])(
+  "cancelling reader %i leaves the shared access check to the other reader",
+  async (cancelled) => {
+    const access = await heldAccess();
+    const controllers = [new AbortController(), new AbortController()];
+    const start = (i: number) =>
+      read({ request: gh.request(controllers[i]!.signal) }).catch((error) => error);
+    const readers = [start(0)];
+    await gh.waitFor(3);
+    readers.push(start(1));
+    await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+    const reason = new Error("reader left");
+    controllers[cancelled]!.abort(reason);
+    try {
+      expect(await withTimeout(readers[cancelled]!, 2000, "cancelled reader")).toBe(reason);
+    } finally {
+      gh.release();
+      await Promise.all(readers);
+    }
+    expect(await readers[1 - cancelled]).toBe("last");
+    expect(gh.api()).toHaveLength(3);
+  },
+);
+
+test("a reader joining a metadata check has its own 30-second deadline", async () => {
+  const access = await heldAccess();
+  const first = read();
+  await gh.waitFor(3);
+  const second = read({ request: { ...gh.request(), startedAt: gh.clock.now() - 29999 } }).catch(
+    (error) => error,
+  );
+  await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
+  gh.clock.advance(1);
+  try {
+    expect(await withTimeout(second, 2000, "metadata timeout")).toMatchObject({
+      code: "timed_out",
+    });
+  } finally {
+    gh.release();
+    await Promise.all([first, second]);
+  }
+  expect(await first).toBe("last");
+});
+
+test("a rate limit refuses queued local readers before a slot becomes free", async () => {
+  cache = new LogCache(dataDir, uid);
+  gh.answer(
+    {},
+    { [endpoint]: metadata, [log]: answer, user: { status: 429, headers: { "Retry-After": "1" } } },
+  );
+  await read();
+  const gate = holdLog();
+  let active = 0;
+  const running = Array.from({ length: 4 }, () =>
+    cache.use(context(), async () => {
+      active++;
+      await gate.promise;
+    }),
+  );
+  await vi.waitFor(() => expect(active).toBe(4));
+  const queued = read().catch((error) => error);
+  try {
+    await expect(gh.forge.account(gh.request(), true)).rejects.toMatchObject({
+      code: "forge_rate_limited",
+    });
+    gh.clock.advance(1000);
+    expect(await withTimeout(queued, 2000, "queued reader")).toMatchObject({
+      code: "forge_rate_limited",
+    });
+  } finally {
+    gate.resolve();
+    await Promise.all([...running, queued]);
+  }
+});
+
+test("refresh starts a new download while the previous one is in progress", async () => {
+  cache = new LogCache(dataDir, uid);
+  gh.answer(
+    {},
+    {
+      [endpoint]: metadata,
+      [log]: [
+        { ...answer, wait: "file" },
+        { status: 200, stdout: "new" },
+      ],
+    },
+  );
+  const first = read();
+  await gh.waitFor(2);
+  const fresh = read({ refresh: true });
+  gh.release();
+  expect(await first).toBe("last");
+  expect(await fresh).toBe("new");
+  expect(await read()).toBe("new");
+  expect(gh.api().filter((call) => call.args[1] === log)).toHaveLength(2);
+  expect(files()).toHaveLength(1);
+});
+
+test.each(["replacement", "hard link"])(
+  "a same-size %s cannot supply a cached log",
+  async (kind) => {
+    cache = new LogCache(dataDir, uid);
+    synthetic("data");
+    await read();
+    const file = join(folder, files()[0]!);
+    const other = join(root, "other");
+    if (kind === "replacement") {
+      writeFileSync(other, "fake");
+      renameSync(other, file);
+    } else linkSync(file, other);
+    await expect(read()).rejects.toMatchObject(failed);
+  },
+);
+
+test("sign-out during the first metadata check keeps its refusal and drops the file", async () => {
+  cache = new LogCache(dataDir, uid);
+  gh.answer({ status: 401, code: 1 });
+  await expect(read()).rejects.toMatchObject({ code: "forge_signed_out" });
+  expect(files()).toEqual([]);
+  expect(gh.forge.cache.login).toBeUndefined();
 });

@@ -162,10 +162,10 @@ export async function logSearch(
     if (clock.now() >= stop) throw logTimeout();
   };
   const matches: number[] = [];
-  const query = text.toLowerCase();
+  const query = new RegExp(text.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"), "iu");
   let more = false;
   await visit(file, index, 1, index.total, check, (entry) => {
-    if (entry.text.toLowerCase().includes(query)) {
+    if (query.test(entry.text)) {
       if (matches.length === 200) {
         more = true;
         return false;

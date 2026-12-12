@@ -9,6 +9,7 @@ import { forgeReads } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { git, initRepository, testGitEnvironment } from "./git-test-support.ts";
+import { MethodError } from "./method-error.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { folder, root, useSessionServers } from "./test-session-server.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -529,3 +530,23 @@ test.each([119999, 120000])(
     }
   },
 );
+
+test("a rate limit that begins during a cache hit stops the log handler", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  try {
+    const params = { target, job: "2", from: 1, count: 1 };
+    await logs.handlers["forge.log"](params);
+    vi.spyOn(forge, "downloadLog").mockImplementationOnce(async () => {
+      vi.spyOn(forge.cache, "checkLimit").mockImplementation(() => {
+        throw new MethodError("forge_rate_limited", "Wait.");
+      });
+    });
+    await expect(logs.handlers["forge.log"](params)).rejects.toMatchObject({
+      code: "forge_rate_limited",
+    });
+  } finally {
+    await logs.close();
+    db.close();
+  }
+});

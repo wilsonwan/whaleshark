@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { errorCode } from "@whaleshark/protocol";
 import type { ForgeRepository } from "./forge.ts";
+import { untilAborted } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -15,14 +16,24 @@ interface Entry {
   bytes: number;
 }
 
+type Invalidate = (repository?: string, reason?: MethodError) => void;
+
+interface Pending {
+  repository: string;
+  result: Promise<unknown>;
+  controller: AbortController;
+  readers: number;
+}
+
 export class ForgeCache {
   #clock: SessionClock;
   #login?: string;
-  #listeners = new Set<(repository?: string) => void>();
+  #listeners = new Set<Invalidate>();
 
   #bytes = 0;
   #values = new Map<string, Entry>();
-  #pending = new Map<string, { repository: string; result: Promise<unknown> }>();
+  #pending = new Map<string, Pending>();
+  #limit = new AbortController();
 
   readonly checkLimit: () => void;
 
@@ -31,13 +42,13 @@ export class ForgeCache {
     this.#clock = clock;
   }
 
-  onInvalidate(listener: (repository?: string) => void) {
+  onInvalidate(listener: Invalidate) {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
-  signedInAs(login?: string) {
-    if (!login || login !== this.#login) this.invalidate();
+  signedInAs(login?: string, reason?: MethodError) {
+    if (!login || login !== this.#login) this.invalidate(undefined, reason);
     this.#login = login;
   }
 
@@ -45,9 +56,18 @@ export class ForgeCache {
     return this.#login;
   }
 
-  invalidate(repository?: ForgeRepository) {
+  get rateLimitSignal() {
+    return this.#limit.signal;
+  }
+
+  rateLimited(reason: MethodError) {
+    this.#limit.abort(reason);
+    this.#limit = new AbortController();
+  }
+
+  invalidate(repository?: ForgeRepository, reason?: MethodError) {
     const id = repository && repositoryKey(repository);
-    for (const listener of this.#listeners) listener(id);
+    for (const listener of this.#listeners) listener(id, reason);
     for (const [key, entry] of this.#values) if (!id || entry.repository === id) this.#remove(key);
     for (const [key, entry] of this.#pending)
       if (!id || entry.repository === id) this.#pending.delete(key);
@@ -61,19 +81,33 @@ export class ForgeCache {
     }
   }
 
+  async #join<T>(key: string, pending: Pending, signal?: AbortSignal): Promise<T | undefined> {
+    const result = pending.result as Promise<T | undefined>;
+    pending.readers++;
+    try {
+      return await (signal ? untilAborted(result, signal) : result);
+    } finally {
+      if (!--pending.readers && signal?.aborted) {
+        if (this.#pending.get(key) === pending) this.#pending.delete(key);
+        pending.controller.abort(signal.reason);
+      }
+    }
+  }
+
   /** Returns undefined to all callers when a pending read is invalidated. */
   async read<T>(
     repo: ForgeRepository,
     login: string,
     params: readonly unknown[],
     refresh: boolean,
-    load: () => Promise<T>,
+    load: (shared: AbortSignal) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T | undefined> {
     if (this.#login !== login) return;
     const repository = repositoryKey(repo);
     const key = JSON.stringify([repository, login, ...params]);
     const pending = this.#pending.get(key);
-    if (pending) return pending.result as Promise<T | undefined>;
+    if (pending) return this.#join<T>(key, pending, signal);
     const entry = this.#values.get(key);
     if (!refresh && entry && entry.expires > this.#clock.now()) {
       this.#values.delete(key);
@@ -81,7 +115,8 @@ export class ForgeCache {
       return entry.value as T;
     }
     this.#remove(key);
-    const result = load()
+    const controller = new AbortController();
+    const result = load(controller.signal)
       .then((value) => {
         if (this.#pending.get(key)?.result !== result) return;
         const [method] = params;
@@ -104,8 +139,9 @@ export class ForgeCache {
       .finally(() => {
         if (this.#pending.get(key)?.result === result) this.#pending.delete(key);
       });
-    this.#pending.set(key, { repository, result });
-    return result;
+    const reading = { repository, result, controller, readers: 0 };
+    this.#pending.set(key, reading);
+    return this.#join<T>(key, reading, signal);
   }
 }
 
