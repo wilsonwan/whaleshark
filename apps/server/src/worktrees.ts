@@ -1306,12 +1306,11 @@ export class Worktrees {
     if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
       throw new MethodError(errorCode.notAllowed, submodulesMessage);
     }
-    if (present && output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) {
+    if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) {
       if (!(await asChecked())) return false;
       output = await remove(true);
     }
     checkExit(output, { folders });
-    await rmdir(worktree.folder).catch(() => {});
     return true;
   }
 

@@ -198,15 +198,15 @@ function commitToRemote(remote: string, branch = "main"): string {
   return head(other);
 }
 
-/** Shell that puts another worktree, with a file of its own, in the place of `made`. */
+/** Shell that puts another worktree, with an ignored file of its own, in the place of `made`. */
 function replacing(made: CreatedWorktree): string {
   return `"$real" -C '${repo}' worktree remove --force '${made.folder}' >/dev/null 2>&1
 "$real" -C '${repo}' worktree add -q '${made.folder}' '${made.branch}' >/dev/null 2>&1
-echo mine > '${made.folder}/mine.txt'`;
+echo mine > '${made.folder}/.env'`;
 }
 
 function expectReplacement(made: CreatedWorktree): void {
-  expect(readFileSync(join(made.folder, "mine.txt"), "utf8")).toBe("mine\n");
+  expect(readFileSync(join(made.folder, ".env"), "utf8")).toBe("mine\n");
   expect(worktreeList()).toEqual([repo, made.folder]);
   expect(branches()).toEqual(["main", made.branch]);
 }
