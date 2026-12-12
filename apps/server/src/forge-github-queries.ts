@@ -54,6 +54,7 @@ const pull = `${summary} headRefName baseRefName headRefOid isDraft
 const checkCounts = `commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:1) {
   checkRunCountsByState { state count } statusContextCountsByState { state count }
 } } } } }`;
+export const pullSummaryFields = `${pull} ${checkCounts} comments { totalCount }`;
 const metadata = "id createdAt updatedAt author { login } viewerCanUpdate";
 const comments = `comments(first:50, after:$after) { totalCount ${page} nodes { ${metadata} } }`;
 const detail = `body locked viewerCanUpdate ${comments}`;

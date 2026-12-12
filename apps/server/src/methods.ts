@@ -26,6 +26,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
+import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
@@ -574,6 +575,7 @@ function serverHandlers(
     "forge.account": (params) => forges.account(params),
     ...forgeReads(forges, parts.db),
     ...forgeWrites(forges),
+    ...forgePullWrites(forges, parts.db, pullRequests),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),
