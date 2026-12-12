@@ -28,6 +28,7 @@ async function setup(browser = false, items = [page()]) {
     sessions: [session("s1"), session("s2")],
     timelines: { s1: items },
   });
+  const subscriptions = vi.spyOn(source, "subscribeTimeline");
   let update: (value: PageEvent) => void = () => {};
   const desktop = {
     open: vi.fn<(key: PageKey) => void>(),
@@ -49,7 +50,16 @@ async function setup(browser = false, items = [page()]) {
     status: PageStatus | { state: "shortcut"; shortcut: "escape" | number },
     key = current(),
   ) => act(() => update({ ...status, load: key.load }));
-  return { user, desktop, source, current, report };
+  const reset = (items: ReturnType<typeof page>[]) =>
+    act(() => {
+      for (const [id, listener] of subscriptions.mock.calls)
+        if (id === "s1")
+          listener.reload({
+            items: items.map((item, i) => ({ ...item, seq: i + 1, rev: i + 1 })),
+            hasOlder: true,
+          });
+    });
+  return { user, desktop, source, current, report, reset };
 }
 
 test("the browser shows a fixed card, reveals titles, and only opens a placeholder", async () => {
@@ -109,6 +119,9 @@ test("the menu opens by id outside fetched history and disables removed pages", 
   await user.click(button("Pages"));
   const option = await screen.findByRole("menuitem", { name: "Outside" });
   expect(screen.getAllByRole("menuitem")).toHaveLength(50);
+  expect(option.closest(".overflow-y-auto")?.classList.contains("max-h-(--available-height)")).toBe(
+    true,
+  );
   expect(screen.getByRole("menuitem", { name: "Old 1" }).getAttribute("aria-disabled")).toBe(
     "true",
   );
@@ -231,17 +244,10 @@ test("leaving ends all views, returning reopens the chosen tab and archive forge
 });
 
 test("a timeline reset without the page forces a new read and evicted hidden tabs load on selection", async () => {
-  const { source, desktop, current, report } = await setup(false, [page(), page("b", "Other")]);
-  const subscribe = vi.spyOn(source, "subscribeTimeline");
-  await openSession("s2");
-  await openSession("s1");
+  const { reset, desktop, current, report } = await setup(false, [page(), page("b", "Other")]);
   fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
   const first = current();
-  act(() => {
-    for (const [id, listener] of subscribe.mock.calls)
-      if (id === "s1")
-        listener.reload({ items: [{ ...page("b", "Other"), seq: 2, rev: 2 }], hasOlder: true });
-  });
+  reset([page("b", "Other")]);
   expect(current().load).toBeGreaterThan(first.load);
   expect(current().rev).toBeUndefined();
   expect(desktop.close).toHaveBeenCalledWith(first);
@@ -265,4 +271,147 @@ test("a recognized shortcut reaches the registry and respects the palette", asyn
   expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
   report({ state: "shortcut", shortcut });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+});
+
+test.each(["blocked", "stopped"] as const)(
+  "%s waits for Reload across resets and session changes",
+  async (state) => {
+    const { desktop, report, reset, source } = await setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+    report({ state });
+    reset([page()]);
+    expect(desktop.open).toHaveBeenCalledOnce();
+    reset([]);
+    expect(desktop.open).toHaveBeenCalledOnce();
+    await openSession("s2");
+    await openSession("s1");
+    expect(desktop.open).toHaveBeenCalledOnce();
+    fireEvent.click(button("Reload"));
+    expect(desktop.open).toHaveBeenCalledTimes(2);
+    report({ state });
+    act(() => {
+      source.write("s1", page());
+    });
+    expect(desktop.open).toHaveBeenCalledTimes(3);
+  },
+);
+
+test("the view follows the tools pane when the width transition moves its body", async () => {
+  const { desktop, report, current } = await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  const body = screen.getByText("Loading…");
+  const tools = body.closest('[data-region="tools"]')!;
+  const bounds = vi.spyOn(body, "getBoundingClientRect");
+  bounds.mockReturnValue(new DOMRect(1400, 80, 640, 500));
+  report({ state: "ready" });
+  expect(desktop.place).toHaveBeenLastCalledWith(current(), {
+    x: 1400,
+    y: 80,
+    width: 640,
+    height: 500,
+  });
+  bounds.mockReturnValue(new DOMRect(760, 80, 640, 500));
+  fireEvent.transitionEnd(tools, { propertyName: "width" });
+  expect(desktop.place).toHaveBeenLastCalledWith(current(), {
+    x: 760,
+    y: 80,
+    width: 640,
+    height: 500,
+  });
+});
+
+test("a page restored while away opens from the list with its new title", async () => {
+  const { source, user, current, desktop } = await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  act(() => {
+    source.write("s1", page("a", "Chart", true));
+  });
+  expect(screen.getByText("This page was removed to make room.")).toBeTruthy();
+  await openSession("s2");
+  act(() => {
+    source.write("s1", page("a", "Restored"));
+  });
+  await openSession("s1");
+  await user.click(button("Pages"));
+  await user.click(await screen.findByRole("menuitem", { name: "Restored" }));
+  expect(desktop.open).toHaveBeenCalledTimes(2);
+  expect(current().page).toBe("a");
+  expect(tab("Restored").getAttribute("aria-selected")).toBe("true");
+});
+
+test("selecting a page outside reset history uses the listed title", async () => {
+  const { source, user, reset } = await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  reset([]);
+  vi.spyOn(source, "listPages").mockResolvedValue({
+    ok: true,
+    value: [
+      {
+        id: "a",
+        title: "New title",
+        size: 6,
+        removed: false,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+  });
+  await user.click(button("Pages"));
+  await user.click(await screen.findByRole("menuitem", { name: "New title" }));
+  expect(tab("New title").getAttribute("aria-selected")).toBe("true");
+});
+
+test("reopening focuses the tab and a hidden replacement waits for selection", async () => {
+  const { desktop, source, current, user } = await setup(false, [page(), page("b", "Other")]);
+  const open = await screen.findByRole("button", { name: "Open page Chart" });
+  await user.click(open);
+  const first = current();
+  await user.click(button("Open page Other"));
+  act(() => {
+    source.write("s1", page());
+  });
+  expect(desktop.close).toHaveBeenCalledExactlyOnceWith(first);
+  expect(desktop.open).toHaveBeenCalledTimes(2);
+  await user.click(open);
+  expect(document.activeElement).toBe(tab("Chart"));
+  expect(current()).toMatchObject({ page: "a", rev: 3 });
+  expect(desktop.open).toHaveBeenCalledTimes(3);
+});
+
+test("returning reads the selected page's current title even after removal", async () => {
+  const { desktop, source, report, current } = await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  const old = current();
+  act(() => {
+    source.write("s1", page("a", "Chart", true));
+  });
+  await openSession("s2");
+  await openSession("s1");
+  expect(desktop.open).toHaveBeenCalledTimes(2);
+  report({ state: "ready", title: "Back" });
+  report({ state: "ready", title: "Old" }, old);
+  expect(tab("Back")).toBeTruthy();
+});
+
+test("a stopped page opened from the menu stays stopped when its revision first appears in a reset", async () => {
+  const { desktop, user, report, reset } = await setup(false, [page(), page("b", "Other")]);
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  await user.click(button("Pages"));
+  await user.click(await screen.findByRole("menuitem", { name: "Other" }));
+  report({ state: "stopped" });
+  reset([page(), page("b", "Other")]);
+  expect(desktop.open).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("This page stopped.")).toBeTruthy();
+});
+
+test.each([
+  { state: "removed" },
+  { state: "error", code: "page_removed", message: "Removed" },
+] as const)("a listed page can be read again after a $state reply", async (status) => {
+  const { desktop, user, report } = await setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Open page Chart" }));
+  report(status);
+  await user.click(button("Pages"));
+  await user.click(await screen.findByRole("menuitem", { name: "Chart" }));
+  expect(desktop.open).toHaveBeenCalledTimes(2);
 });

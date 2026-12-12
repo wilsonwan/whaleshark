@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { EventEmitter } from "node:events";
 import { expect, test, vi, beforeEach } from "vite-plus/test";
 import type { BrowserWindow } from "electron";
@@ -29,6 +30,7 @@ const partition = Object.assign(new EventEmitter(), {
 const register = vi.fn();
 const fromPartition = vi.fn(() => partition);
 const views: View[] = [];
+const navigate = vi.fn(async (_url: string) => {});
 class View {
   options: unknown;
   setBackgroundColor = vi.fn();
@@ -37,7 +39,7 @@ class View {
   webContents = Object.assign(new EventEmitter(), {
     setWebRTCIPHandlingPolicy: vi.fn(),
     setWindowOpenHandler: vi.fn(),
-    loadURL: vi.fn(async (_url: string) => {}),
+    loadURL: vi.fn((url: string) => navigate(url)),
     executeJavaScriptInIsolatedWorld: vi.fn(async () => {}),
     setZoomMode: vi.fn(),
     setZoomFactor: vi.fn(),
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const title = "🦈".repeat(119) + "\u202e";
 const key = { machine: "local", session: "s", page: "p", load: 1, rev: 1 };
 function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
   return {
@@ -76,7 +79,7 @@ function answer(id = "p", html = "hello", machine = "local"): RequestOutcome {
       html,
       page: {
         id,
-        title: "🦈".repeat(119) + "\u202e",
+        title,
         size: 5,
         removed: false,
         createdAt: 0,
@@ -314,7 +317,7 @@ test("machine, connection, page, revision, and load identify a read", async () =
   late.resolve(answer());
   await late.promise;
   expect(views).toHaveLength(1);
-  expect(status()).toEqual({ load: 2, state: "ready" });
+  expect(status()).toEqual({ load: 2, state: "ready", title });
   send("place", key, { x: 0, y: 0, width: 50, height: 50 });
   expect(views[0]!.setBounds).not.toHaveBeenCalled();
   request.mockResolvedValueOnce({
@@ -334,7 +337,7 @@ test("validates multibyte HTML at the byte limit, matching ids and errors before
   const html = "🦈".repeat(1024 * 1024);
   request.mockResolvedValueOnce(answer("p", html));
   await open({ ...key, session: "🦈".repeat(200) });
-  expect(status()).toEqual({ load: 1, state: "ready" });
+  expect(status()).toEqual({ load: 1, state: "ready", title });
   let load = 1;
   for (const reply of [answer("different"), answer("p", html + "a")]) {
     request.mockResolvedValueOnce(reply);
@@ -379,6 +382,8 @@ test("the fifth page ends the least recently shown and the window closes the oth
 test.each([
   "reload",
   "window",
+  "shell crash",
+  "shell destroyed",
   "session",
   "disconnect",
   "gone",
@@ -401,6 +406,8 @@ test.each([
   expect(wc.close).not.toHaveBeenCalled();
   if (reason === "reload")
     win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  else if (reason === "shell crash") win.webContents.emit("render-process-gone");
+  else if (reason === "shell destroyed") win.webContents.emit("destroyed");
   else if (reason === "window") win.emit("closed");
   else if (reason === "session") send("open", { ...key, session: "s2", load: 2 });
   else if (reason === "disconnect") machines.emit("change", [{ id: "local", active: false }]);
@@ -430,6 +437,10 @@ test("clip the view, follow zoom, and release focus before hiding or closing", a
   win.emit("resize");
   expect(view.setBounds).toHaveBeenLastCalledWith({ x: 2, y: 4, width: 98, height: 76 });
   expect(wc.setZoomFactor).toHaveBeenLastCalledWith(2);
+  win.webContents.getZoomFactor.mockReturnValue(1);
+  win.webContents.emit("zoom-changed");
+  expect(view.setBounds).toHaveBeenLastCalledWith(rect);
+  expect(wc.setZoomFactor).toHaveBeenLastCalledWith(1);
   expect(clipped({ x: -1, y: 1, width: 10, height: 8 }, 1.5, [100, 80])).toEqual({
     x: 0,
     y: 2,
@@ -458,12 +469,12 @@ test("only a focused visible page reports registered keys and Escape, once", asy
   expect(shortcuts([padded])).toEqual([padded]);
   expect(shortcuts([{ ...padded, key: padded.key + "x" }])).toEqual([]);
   send("shortcuts", [combo]);
-  const press = (key: string, isAutoRepeat = false) => {
+  const press = (key: string, isAutoRepeat = false, type = "keyDown") => {
     const preventDefault = vi.fn();
     wc.emit(
       "before-input-event",
       { preventDefault },
-      { key, control: true, alt: false, shift: false, type: "keyDown", isAutoRepeat },
+      { key, control: true, alt: false, shift: false, type, isAutoRepeat },
     );
     return preventDefault.mock.calls.length;
   };
@@ -480,11 +491,15 @@ test("only a focused visible page reports registered keys and Escape, once", asy
   expect(press("k")).toBe(0);
   send("focus");
   expect(press("a")).toBe(0);
+  win.webContents.send.mockClear();
   expect(press("k", true)).toBe(1);
+  expect(press("k", false, "keyUp")).toBe(1);
+  expect(win.webContents.send).not.toHaveBeenCalled();
   expect(press("k")).toBe(1);
   expect(status()).toEqual({ load: 1, state: "shortcut", shortcut: 0 });
   expect(press("Escape")).toBe(1);
   expect(status().shortcut).toBe("escape");
+  expect(win.webContents.send).toHaveBeenCalledTimes(2);
   expect(win.webContents.focus).toHaveBeenCalledOnce();
   send("place", key, null);
   expect(press("k")).toBe(0);
@@ -543,4 +558,113 @@ test("rejects malformed shortcut data before serializing any nested values", () 
   ]) {
     expect(shortcuts(bad)).toEqual([]);
   }
+});
+
+test("only newer loads can replace a view or switch its session", async () => {
+  const { open, send, request } = setup();
+  await open({ ...key, session: "new", load: 3 });
+  for (const load of [3, 2]) {
+    send("open", { ...key, session: "new", load });
+    expect(request).toHaveBeenCalledOnce();
+    send("open", { ...key, page: "different", load });
+    expect(views[0]!.webContents.close).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledOnce();
+  }
+});
+
+test("a new shell can start its own load numbers", async () => {
+  const { win, open, request } = setup();
+  await open({ ...key, load: 4 });
+  win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  await open();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test("a connection change retires the pending response before navigation finishes", async () => {
+  const { server, machines, send, status } = setup();
+  const loading = deferred<void>();
+  navigate.mockReturnValueOnce(loading.promise);
+  send("open");
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  const url = navigate.mock.calls[0]![0];
+  server.state = { ...server.state, connection: 2 };
+  machines.emit("change", [{ id: "local", active: true }]);
+  const response = partition.protocol.handle.mock.calls[0]![1]({ url });
+  loading.resolve();
+  expect(response).toMatchObject({ status: 404, body: null });
+  expect(views[0]!.webContents.close).toHaveBeenCalledOnce();
+  expect(status()).toEqual({ load: 1, state: "offline" });
+});
+
+test.each(["closed", "reconnected", "different machine"])(
+  "check the read before preparing a view when %s",
+  async (reason) => {
+    const { request, send, server, status } = setup();
+    const read = deferred<RequestOutcome>();
+    request.mockReturnValueOnce(read.promise);
+    send("open");
+    if (reason === "closed") send("close");
+    if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
+    read.resolve(answer("p", "hello", reason === "different machine" ? "abcdef123456" : "local"));
+    await setImmediate();
+    expect(fromPartition).not.toHaveBeenCalled();
+    expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
+  },
+);
+
+test.each(["closed", "reconnected", "connecting", "switched"])(
+  "check the load after session setup when %s",
+  async (reason) => {
+    const { send, server, status } = setup();
+    const proxy = deferred<void>();
+    partition.setProxy.mockReturnValueOnce(proxy.promise);
+    send("open");
+    await vi.waitFor(() => expect(partition.setProxy).toHaveBeenCalledOnce());
+    if (reason === "closed") send("close");
+    if (reason === "reconnected") server.state = { ...server.state, connection: 2 };
+    if (reason === "connecting") server.state.state = "connecting";
+    if (reason === "switched") server.state.machine = "abcdef123456";
+    proxy.resolve();
+    await setImmediate();
+    expect(partition.protocol.handle).toHaveBeenCalledOnce();
+    expect(views).toHaveLength(0);
+    expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
+  },
+);
+
+test.each(["closed", "reconnected"])("check the load after navigation when %s", async (reason) => {
+  const { send, server, status } = setup();
+  const loading = deferred<void>();
+  navigate.mockReturnValueOnce(loading.promise);
+  send("open");
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  if (reason === "closed") send("close");
+  else server.state = { ...server.state, connection: 2 };
+  loading.resolve();
+  await setImmediate();
+  const wc = views[0]!.webContents;
+  expect(wc.setVisualZoomLevelLimits).toHaveBeenCalledTimes(reason === "closed" ? 0 : 1);
+  expect(wc.close).toHaveBeenCalledOnce();
+  expect(status()).toEqual(reason === "closed" ? undefined : { load: 1, state: "offline" });
+});
+
+test("closing during link setup leaves the view detached", async () => {
+  const { send, status } = setup();
+  const loading = deferred<void>();
+  const links = deferred<void>();
+  navigate.mockReturnValueOnce(loading.promise);
+  send("open");
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  const view = views[0]!;
+  const install = view.webContents.executeJavaScriptInIsolatedWorld;
+  install.mockReturnValueOnce(links.promise);
+  send("place", key, rect);
+  loading.resolve();
+  await vi.waitFor(() => expect(install).toHaveBeenCalledOnce());
+  send("close");
+  links.resolve();
+  await setImmediate();
+  expect(view.webContents.close).toHaveBeenCalledOnce();
+  expect(view.setBounds).not.toHaveBeenCalled();
+  expect(status()).toBeUndefined();
 });

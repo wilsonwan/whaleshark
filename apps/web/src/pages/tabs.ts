@@ -26,6 +26,10 @@ export interface PageTab extends Summary {
   status: PageStatus | { state: "idle" | "loading" };
 }
 
+function stopped(tab: PageTab) {
+  return tab.status.state === "blocked" || tab.status.state === "stopped";
+}
+
 let serial = 0;
 
 export class PageTabs {
@@ -52,9 +56,12 @@ export class PageTabs {
     this.#tabs = [...this.#tabs];
     for (const listener of this.#listeners) listener();
   }
-  #reset(tab: PageTab) {
+  #release(tab: PageTab) {
     if (tab.key) this.desktop?.close(tab.key);
     tab.key = undefined;
+  }
+  #reset(tab: PageTab) {
+    this.#release(tab);
     tab.status = { state: tab.removed ? "removed" : "idle" };
   }
   show(summary: Summary) {
@@ -70,9 +77,19 @@ export class PageTabs {
         status: { state: "idle" },
       };
       this.#tabs.push(tab);
-    } else if (summary.rev !== undefined && summary.rev > (tab.rev ?? 0)) {
-      Object.assign(tab, summary);
-      this.#reset(tab);
+    } else if (summary.rev !== undefined) {
+      this.#update(tab, summary, true);
+    } else {
+      tab.title = summary.title;
+      if (
+        tab.removed ||
+        tab.status.state === "removed" ||
+        (tab.status.state === "error" && tab.status.code === "page_removed")
+      ) {
+        tab.removed = false;
+        tab.rev = undefined;
+        this.#reset(tab);
+      }
     }
     tab.used = ++this.#used;
     this.#publish();
@@ -85,28 +102,34 @@ export class PageTabs {
     });
   }
   close(tab: PageTab) {
-    this.#reset(tab);
+    this.#release(tab);
     this.#tabs = this.#tabs.filter((t) => t !== tab);
     if (this.selected === tab.value) selectToolsTab("git");
     this.#publish();
   }
   load(tab: PageTab) {
     if (!this.desktop || !this.#tabs.includes(tab)) return;
-    this.#reset(tab);
+    this.#release(tab);
     const { machine, session } = this;
     tab.key = { machine, session, page: tab.page, load: ++serial, rev: tab.rev };
     tab.status = { state: "loading" };
     this.desktop.open(tab.key);
     this.#publish();
   }
-  #changed(item: TimelineItem) {
-    if (item.kind !== "page") return;
-    const tab = this.#tabs.find((t) => t.page === item.page);
-    if (!tab || item.rev <= (tab.rev ?? 0)) return;
+  #update(tab: PageTab, item: Summary, snapshot: boolean) {
+    if (item.rev === undefined || item.rev <= (tab.rev ?? 0)) return;
+    const firstRevision = tab.rev === undefined;
     tab.title = item.title;
     tab.rev = item.rev;
     tab.removed = item.removed;
+    if (snapshot && firstRevision && stopped(tab) && !item.removed) return;
     this.#reset(tab);
+  }
+  #changed(item: TimelineItem, snapshot = false) {
+    if (item.kind !== "page") return;
+    const tab = this.#tabs.find((t) => t.page === item.page);
+    if (!tab) return;
+    this.#update(tab, item, snapshot);
     this.#publish();
   }
   attach(source: SessionSource) {
@@ -120,11 +143,12 @@ export class PageTabs {
       item: (item) => this.#changed(item),
       reload: (page) => {
         for (const tab of this.#tabs) {
+          if (stopped(tab)) continue;
           tab.rev = undefined;
           tab.removed = false;
           this.#reset(tab);
         }
-        for (const item of page.items) this.#changed(item);
+        for (const item of page.items) this.#changed(item, true);
         this.#publish();
       },
     });
@@ -156,6 +180,7 @@ export class PageTabs {
         }
         return;
       }
+      if (event.state === "ready" && event.title !== undefined) tab.title = event.title;
       if (event.state === "evicted") this.#reset(tab);
       else tab.status = event;
       this.#publish();
@@ -164,7 +189,13 @@ export class PageTabs {
       unwatch();
       unselect();
       unlisten?.();
-      for (const tab of this.#tabs) this.#reset(tab);
+      for (const tab of this.#tabs) {
+        if (stopped(tab)) this.#release(tab);
+        else {
+          tab.removed = false;
+          this.#reset(tab);
+        }
+      }
       this.#publish();
       selectToolsTab("git");
     };

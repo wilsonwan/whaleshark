@@ -20,6 +20,7 @@ interface Live {
   view?: ReturnType<typeof placeView>;
   rect: Rectangle | null;
   ready: boolean;
+  connection?: number;
   discard?: () => void;
 }
 
@@ -47,6 +48,7 @@ export function installPages(
 ) {
   let prepared: ReturnType<typeof preparePages> | undefined;
   let bindings: ReturnType<typeof shortcuts> = [];
+  let lastLoad = 0;
   const live = new Map<string, Live>();
   const current = (row: Live) => live.get(row.key.page) === row;
   function report(row: Live, state: string, details: object = {}) {
@@ -67,17 +69,22 @@ export function installPages(
     live.delete(row.key.page);
     live.set(row.key.page, row);
   }
+  function connected(row: Live) {
+    const state = server.state;
+    return (
+      state.machine === row.key.machine &&
+      state.state === "connected" &&
+      state.connection === row.connection
+    );
+  }
   async function load(row: Live) {
     const { machine, session, page } = row.key;
     const state = server.state;
     if (state.machine !== machine || state.state !== "connected") return end(row, "offline");
+    row.connection = state.connection;
     const reply = await server.request("pages.read", { session, page }, undefined, machine);
     if (!current(row)) return;
-    const connected = () =>
-      server.state.machine === machine &&
-      server.state.state === "connected" &&
-      server.state.connection === state.connection;
-    if (!connected() || reply.machine !== machine) return end(row, "offline");
+    if (!connected(row) || reply.machine !== machine) return end(row, "offline");
     if (reply.outcome === "error")
       return end(row, "error", { code: bound(reply.code), message: bound(reply.message) });
     if (reply.outcome === "failure") {
@@ -85,7 +92,7 @@ export function installPages(
         return end(row, "error", { code: "timeout", message: "The server did not answer in time" });
       return end(row, "offline");
     }
-    if (reply.connection !== state.connection) return end(row, "offline");
+    if (reply.connection !== row.connection) return end(row, "offline");
     const parsed = pagesReadResultSchema.safeParse(reply.result);
     if (!parsed.success || parsed.data.page.id !== page)
       return end(row, "error", {
@@ -96,7 +103,7 @@ export function installPages(
     const pages = await (prepared ??= preparePages()).catch(() => null);
     if (!current(row)) return;
     if (!pages) return end(row, "unsafe");
-    if (!connected()) return end(row, "offline");
+    if (!connected(row)) return end(row, "offline");
     const view = pageView(pages.partition);
     const wc = view.webContents;
     row.view = placeView(
@@ -117,21 +124,19 @@ export function installPages(
     await wc.setVisualZoomLevelLimits(1, 1);
     await suppressLinks(wc);
     if (!current(row)) return;
-    if (!connected()) return end(row, "offline");
+    if (!connected(row)) return end(row, "offline");
     row.ready = true;
     row.view.place(row.rect);
-    report(row, "ready");
+    report(row, "ready", { title: parsed.data.page.title });
   }
   function open(key: PageKey) {
-    if (key.machine !== server.state.machine) return;
+    if (key.machine !== server.state.machine || key.load <= lastLoad) return;
+    lastLoad = key.load;
     for (const row of live.values()) {
       if (row.key.machine !== key.machine || row.key.session !== key.session) end(row);
     }
     const old = live.get(key.page);
-    if (old) {
-      if (key.load <= old.key.load) return;
-      end(old);
-    }
+    if (old) end(old);
     const first = live.values().next().value;
     if (live.size >= 4 && first) end(first, "evicted");
     const row: Live = { key, ready: false, rect: null };
@@ -169,10 +174,14 @@ export function installPages(
         !list.some((m) => m.id === row.key.machine && m.active)
       )
         end(row);
+      else if (!row.ready && !connected(row)) end(row, "offline");
     }
   });
   win.webContents.on("did-start-navigation", (event) => {
-    if (event.isMainFrame && !event.isSameDocument) clear();
+    if (event.isMainFrame && !event.isSameDocument) {
+      lastLoad = 0;
+      clear();
+    }
   });
   win.webContents.on("render-process-gone", clear);
   win.webContents.on("destroyed", clear);

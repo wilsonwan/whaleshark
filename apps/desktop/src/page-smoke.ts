@@ -339,7 +339,7 @@ const requests: Record<string, string> = {
   beacon: 'navigator.sendBeacon(url,"probe")',
   preconnect:
     'const l=document.createElement("link");l.rel="preconnect";l.href=url;document.head.append(l)',
-  link: 'const a=document.createElement("a");a.href=url;document.body.append(a);a.click()',
+  link: 'const a=document.createElement("a");a.href=url;document.body.append(a);let cancelled=false;a.addEventListener("click",event=>cancelled=event.defaultPrevented);a.click();return cancelled',
   form: 'const f=document.createElement("form");f.action=url;f.method="post";document.body.append(f);f.submit()',
   location: "location.href=url",
   meta: 'const m=document.createElement("meta");m.httpEquiv="refresh";m.content="0;url="+url;document.head.append(m)',
@@ -374,7 +374,7 @@ async function exercise(wc: WebContents, probe: string, mode: string, url: strin
     });
   });
   if (mode === "all" && probe === "link") {
-    assert(await wc.executeJavaScript(program));
+    assert.equal(await wc.executeJavaScript(program), true, "The link click was cancelled");
     assert.equal(wc.getURL(), url);
   } else {
     void wc.executeJavaScript(program).catch(() => {});

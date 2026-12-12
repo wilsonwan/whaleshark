@@ -36,16 +36,18 @@ function PagesMenu({ book }: { book: PageTabs }) {
       }}
     >
       {list?.ok ? (
-        list.value.map((page) => (
-          <MenuItem
-            key={page.id}
-            disabled={page.removed}
-            aria-label={plainText(page.title)}
-            onClick={() => book.show({ page: page.id, title: page.title, removed: page.removed })}
-          >
-            <Revealed text={page.title} />
-          </MenuItem>
-        ))
+        <div className="max-h-(--available-height) overflow-y-auto">
+          {list.value.map((page) => (
+            <MenuItem
+              key={page.id}
+              disabled={page.removed}
+              aria-label={plainText(page.title)}
+              onClick={() => book.show({ page: page.id, title: page.title, removed: page.removed })}
+            >
+              <Revealed text={page.title} />
+            </MenuItem>
+          ))}
+        </div>
       ) : (
         <MenuItem disabled>{list ? plainText(list.failure.message) : "Loading…"}</MenuItem>
       )}
@@ -122,6 +124,9 @@ export function PagePanel({ book, tab }: Props) {
     };
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     resize?.observe(element);
+    const pane = element.closest('[data-region="tools"]');
+    if (pane) resize?.observe(pane);
+    pane?.addEventListener("transitionend", update);
     const layers = new MutationObserver(update);
     layers.observe(document.body, {
       childList: true,
@@ -135,6 +140,7 @@ export function PagePanel({ book, tab }: Props) {
     return () => {
       stop();
       resize?.disconnect();
+      pane?.removeEventListener("transitionend", update);
       layers.disconnect();
       window.removeEventListener("resize", update);
       desktop.place(key, null);

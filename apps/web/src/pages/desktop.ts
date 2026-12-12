@@ -1,3 +1,4 @@
+import { pageTitleSchema } from "@whaleshark/protocol";
 import type { KeyCombo } from "../commands/shortcuts";
 
 export interface PageKey {
@@ -8,16 +9,9 @@ export interface PageKey {
   rev?: number;
 }
 export type PageStatus =
+  | { state: "ready"; title?: string }
   | {
-      state:
-        | "ready"
-        | "offline"
-        | "removed"
-        | "unsafe"
-        | "stopped"
-        | "blocked"
-        | "unresponsive"
-        | "evicted";
+      state: "offline" | "removed" | "unsafe" | "stopped" | "blocked" | "unresponsive" | "evicted";
     }
   | { state: "error"; code: string; message: string };
 export type PageEvent = { load: number } & (
@@ -48,7 +42,11 @@ export function readPages(raw: unknown): DesktopPages | undefined {
       const off = pages.onChange((event) => {
         if (!event || !Number.isSafeInteger(event.load) || event.load <= 0) return;
         switch (event.state) {
-          case "ready":
+          case "ready": {
+            const title = pageTitleSchema.safeParse(event.title);
+            listener({ load: event.load, state: "ready", title: title.data });
+            break;
+          }
           case "offline":
           case "removed":
           case "unsafe":
