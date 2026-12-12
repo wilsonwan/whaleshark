@@ -54,6 +54,9 @@ internal class ProtocolSession(
         client.addEventMessageListener { undelivered.add(it) }
     }
 
+    val isOpen: Boolean
+        get() = client.state.value is ConnectionState.Open && !carrier.hasEnded
+
     suspend fun start(directory: DirectoryStore): ConnectionState.Open? {
         directory.follow(client)
         client.open()

@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import java.io.Closeable
-import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.KeyPair
@@ -74,8 +73,47 @@ data class Keyboard(
     val answers: List<String>,
 )
 
-class RemoteCommand(val stdin: InputStream, val stdout: OutputStream, val stderr: OutputStream) {
+class RemoteCommand(
+    val stdin: InputStream,
+    val stdout: OutputStream,
+    val stderr: OutputStream,
+    private val channel: ChannelSession,
+) {
     private val exit = LinkedBlockingQueue<Int>()
+
+    fun disconnect() {
+        channel.session.close(true)
+    }
+
+    fun sendEof() {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_EOF)
+        packet.putUInt(channel.recipient)
+        session.writePacket(packet)
+    }
+
+    fun sendStatus(status: Int) {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST)
+        packet.putUInt(channel.recipient)
+        packet.putString("exit-status")
+        packet.putBoolean(false)
+        packet.putUInt(status.toLong())
+        session.writePacket(packet)
+    }
+
+    fun exitBySignal() {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST)
+        packet.putUInt(channel.recipient)
+        packet.putString("exit-signal")
+        packet.putBoolean(false)
+        packet.putString("TERM")
+        packet.putBoolean(false)
+        packet.putString("")
+        packet.putString("")
+        session.writePacket(packet)
+    }
 
     fun write(text: String) {
         stdout.write(text.toByteArray())
@@ -91,7 +129,7 @@ class RemoteCommand(val stdin: InputStream, val stdout: OutputStream, val stderr
 
 typealias CommandBehaviour = (RemoteCommand) -> Int
 
-private fun copy(from: InputStream, to: OutputStream) {
+fun copyFlushing(from: InputStream, to: OutputStream) {
     val buffer = ByteArray(32 * 1024)
     while (true) {
         val read = from.read(buffer)
@@ -101,7 +139,7 @@ private fun copy(from: InputStream, to: OutputStream) {
     }
 }
 
-fun echoInput(command: RemoteCommand) = copy(command.stdin, command.stdout)
+fun echoInput(command: RemoteCommand) = copyFlushing(command.stdin, command.stdout)
 
 val echo: CommandBehaviour = { command ->
     echoInput(command)
@@ -129,7 +167,8 @@ class TestSshServer(
     val auth: ServerAuth = ServerAuth(none = true),
     keyExchanges: List<BuiltinDHFactories>? = null,
     rekeyBytes: Long? = null,
-    @Volatile var behaviour: CommandBehaviour = scripted(),
+    @Volatile var behaviour: CommandBehaviour? = scripted(),
+    @Volatile var setup: CommandBehaviour? = null,
 ) : Closeable {
     private val server = SshServer.setUpDefaultServer()
     private val unexpectedCommands = CopyOnWriteArrayList<String>()
@@ -178,8 +217,14 @@ class TestSshServer(
         server.keyboardInteractiveAuthenticator = keyboardAuthenticator()
         server.channelFactories = listOf(RecordingSessions())
         server.commandFactory = CommandFactory { _, text ->
-            if (text != ATTACH_COMMAND) unexpectedCommands.add(text)
-            BehaviourCommand(if (text == ATTACH_COMMAND) behaviour else { _ -> 127 })
+            val handler =
+                when (text) {
+                    ATTACH_COMMAND -> behaviour
+                    "sh -s" -> setup
+                    else -> null
+                }
+            if (handler == null) unexpectedCommands.add(text)
+            BehaviourCommand(handler ?: { _ -> 127 })
         }
         server.addSessionListener(Sessions())
         server.start()
@@ -191,7 +236,7 @@ class TestSshServer(
     }
 
     fun nextRemoteCommand(): RemoteCommand =
-        remoteCommands.poll(30, TimeUnit.SECONDS) ?: error("No command was started")
+        remoteCommands.poll(WAIT_SECONDS, TimeUnit.SECONDS) ?: error("No command was started")
 
     fun openSessionCount() = openSessions.get()
 
@@ -208,7 +253,7 @@ class TestSshServer(
     override fun close() {
         server.stop(true)
         assertEquals(
-            "Commands other than the attach command",
+            "Unexpected commands",
             emptyList<String>(),
             unexpectedCommands,
         )
@@ -335,7 +380,7 @@ private class BehaviourCommand(private val behaviour: CommandBehaviour) : Comman
                     {
                         val status =
                             try {
-                                behaviour(RemoteCommand(stdin, stdout, stderr))
+                                behaviour(RemoteCommand(stdin, stdout, stderr, channel))
                             } catch (_: Exception) {
                                 -1
                             }
@@ -352,50 +397,11 @@ private class BehaviourCommand(private val behaviour: CommandBehaviour) : Comman
         quietly { stdin.close() }
         quietly { stdout.close() }
         quietly { stderr.close() }
-        ended.await(30, TimeUnit.SECONDS)
+        ended.await(WAIT_SECONDS, TimeUnit.SECONDS)
     }
 }
 
-fun realCommand(
-    home: File,
-    xdgDataHome: String? = null,
-    workFolder: File = home,
-): CommandBehaviour = { command ->
-    val builder = ProcessBuilder("/bin/sh", "-c", ATTACH_COMMAND).directory(workFolder)
-    builder.environment().clear()
-    builder.environment()["HOME"] = home.path
-    if (xdgDataHome != null) builder.environment()["XDG_DATA_HOME"] = xdgDataHome
-    val process = builder.start()
-    try {
-        val input =
-            Thread(
-                    {
-                        quietly {
-                            process.outputStream.use { copy(command.stdin, it) }
-                        }
-                    },
-                    "test-real-stdin",
-                )
-                .apply { start() }
-        val errors =
-            Thread(
-                    {
-                        quietly { copy(process.errorStream, command.stderr) }
-                    },
-                    "test-real-stderr",
-                )
-                .apply { start() }
-        copy(process.inputStream, command.stdout)
-        errors.join()
-        val status = process.waitFor()
-        input.interrupt()
-        status
-    } finally {
-        process.destroyForcibly()
-    }
-}
-
-private fun quietly(block: () -> Unit) {
+fun quietly(block: () -> Unit) {
     try {
         block()
     } catch (_: Exception) {

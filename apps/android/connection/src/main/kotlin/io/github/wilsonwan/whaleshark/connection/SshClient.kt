@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 
 fun interface SshClient {
     /**
@@ -40,7 +44,7 @@ sealed interface SshConnectResult {
     data object Failed : SshConnectResult
 }
 
-/** One connection, used for one command. */
+/** Each successive command uses a fresh channel on the signed-in connection. */
 interface SshConnection {
     /**
      * Offers "none", then [SignInHandler.publicKey], keyboard-interactive and password, in that
@@ -52,8 +56,26 @@ interface SshConnection {
     /** Null when the server refuses it. */
     suspend fun run(command: String): SshCommand?
 
+    /** Unblocks pending I/O immediately. The owner must still call [close]. */
+    fun abort()
+
     /** Ends the socket and every coroutine and thread this connection started. */
     suspend fun close()
+}
+
+internal suspend fun <T> SshConnection.abortOnCancellation(
+    work: suspend CoroutineScope.() -> T
+): T = coroutineScope {
+    val breaker = Job(coroutineContext.job)
+    breaker.invokeOnCompletion { if (it != null) abort() }
+    try {
+        work()
+    } catch (e: Throwable) {
+        breaker.cancel()
+        throw e
+    } finally {
+        breaker.complete()
+    }
 }
 
 interface SignInHandler {
@@ -96,6 +118,15 @@ interface SshCommand {
 
     /** Suspends until the server's window takes [bytes]. Throws when the channel is gone. */
     suspend fun write(bytes: ByteArray)
+
+    /** Ends input once, leaving both streams and the exit status readable. */
+    suspend fun finishInput()
+
+    /** Waits for the peer to close this channel. Throws if the connection ends first. */
+    suspend fun awaitClose()
+
+    /** Releases just this channel. Unread output can be lost. */
+    fun release()
 
     /** Sends a request the server must answer. Returns when it did, or when the channel ended. */
     suspend fun probe()

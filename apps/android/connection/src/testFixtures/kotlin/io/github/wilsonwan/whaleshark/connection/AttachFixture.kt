@@ -74,9 +74,9 @@ class AttachFixture(temporary: TemporaryFolder) : Closeable {
     fun attacher(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
         Attacher(scope, client, keys, knownHosts, prompts, log, APP_VERSION, limits)
 
-    fun parts(limits: AttachLimits = AttachLimits()) =
+    fun parts(limits: AttachLimits = AttachLimits(), client: SshClient = SshlibClient()) =
         ConnectionParts(
-            SshlibClient(),
+            client,
             keys,
             knownHosts,
             prompts,

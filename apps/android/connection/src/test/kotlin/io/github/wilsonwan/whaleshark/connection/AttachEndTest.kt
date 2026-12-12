@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,7 +52,9 @@ class AttachEndTest {
         runBlocking<Unit> {
             server.behaviour = scripted(peer = { it.awaitExit() })
             val carrier = phone.carrier(server.address)
-            assertTrue(ClientThreads.running().isNotEmpty())
+            withTimeout(WAIT_SECONDS.seconds) {
+                while (ClientThreads.running().isEmpty()) yield()
+            }
             carrier.close()
             carrier.close()
             withTimeout(WAIT_SECONDS.seconds) { carrier.awaitEnd() }
