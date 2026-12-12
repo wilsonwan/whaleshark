@@ -574,3 +574,31 @@ test("a recovered message larger than the retained text budget stays whole throu
   expect(events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
   expect(events[0].type === "item-added" && events[0].content.text === whole).toBe(true);
 });
+
+test.each(["live", "rebuilt"])("a denial matches only its own failed tool in %s output", (mode) => {
+  for (const [source, status] of [
+    [{ messageID: "msg_1", id: "call" }, "declined"],
+    [{ id: "call" }, "declined"],
+    [{ messageID: "msg_2", id: "call" }, "failed"],
+    [{ messageID: "msg_1", id: "other" }, "failed"],
+    [undefined, "failed"],
+  ] as const) {
+    const { turn, events, start, send } = run();
+    turn.declined(source);
+    if (mode === "live") {
+      start("shell", { command: "pwd" });
+      send("tool.failed", { ...call, error });
+    } else
+      turn.rebuild([
+        snapshot([
+          {
+            type: "tool",
+            id: "call",
+            name: "shell",
+            state: { input: { command: "pwd" }, status: "error", error },
+          },
+        ]),
+      ]);
+    expect(events.at(-1)).toMatchObject({ content: { status } });
+  }
+});

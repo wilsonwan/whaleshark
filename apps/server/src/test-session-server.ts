@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   maxItemBytes,
   type ProjectEntity,
@@ -127,17 +128,34 @@ export async function startSession(
   return (await client.client.call("sessions.start", params)).session.id;
 }
 
+export function withoutTitleChanges(client: ProtocolClient, from: number) {
+  const last = new Map<string, SessionEntity["data"]>();
+  return client.events.filter((event, index) => {
+    const entity =
+      event.name === "directory.changed" && event.data.entities.length === 1
+        ? event.data.entities[0]
+        : undefined;
+    if (entity?.kind !== "session") return index >= from;
+    const previous = last.get(entity.id);
+    last.set(entity.id, entity.data);
+    if (index < from) return false;
+    return (
+      !previous ||
+      previous.title === entity.data.title ||
+      !isDeepStrictEqual({ ...previous, title: entity.data.title }, entity.data)
+    );
+  });
+}
+
 /** The states a session went through in the directory, as one client saw them. */
 export function states(client: ProtocolClient, session: string, from = 0): SessionState[] {
-  return client.events
-    .slice(from)
-    .flatMap((event) =>
-      event.name === "directory.changed"
-        ? event.data.entities.flatMap((entity) =>
-            entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
-          )
-        : [],
-    );
+  return withoutTitleChanges(client, from).flatMap((event) =>
+    event.name === "directory.changed"
+      ? event.data.entities.flatMap((entity) =>
+          entity.kind === "session" && entity.id === session ? [entity.data.state] : [],
+        )
+      : [],
+  );
 }
 
 /** Waits until a session reaches a state, in a change after the client's `from`-th event. */
@@ -276,7 +294,7 @@ export function directoryChanges(
   from: number,
   sessions: readonly string[] = [],
 ): string[] {
-  return client.events.slice(from).flatMap((event) => {
+  return withoutTitleChanges(client, from).flatMap((event) => {
     if (event.name !== "directory.changed") return [];
     return event.data.entities.flatMap((entity) => {
       if (entity.kind === "project") return [`project:${entity.data.trust}`];
