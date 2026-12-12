@@ -33,6 +33,7 @@ import {
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
+  withoutTitleChanges,
 } from "../test-session-server.ts";
 import {
   startTestServer,
@@ -634,17 +635,14 @@ describe("the scripts", () => {
   });
 });
 
-/** The session's data in every directory change a client saw from its `from`-th event on. */
 function sessionChanges(client: ProtocolClient, session: string, from = 0) {
-  return client.events
-    .slice(from)
-    .flatMap((event) =>
-      event.name === "directory.changed"
-        ? event.data.entities.flatMap((entity) =>
-            entity.kind === "session" && entity.id === session ? [entity.data] : [],
-          )
-        : [],
-    );
+  return withoutTitleChanges(client, from).flatMap((event) =>
+    event.name === "directory.changed"
+      ? event.data.entities.flatMap((entity) =>
+          entity.kind === "session" && entity.id === session ? [entity.data] : [],
+        )
+      : [],
+  );
 }
 
 /** Holds the session working through the token its fake received, as the agent would. */
