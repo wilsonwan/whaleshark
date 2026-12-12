@@ -82,6 +82,7 @@ test.each([
   ["woke before now", session("working", { snoozedUntil: now - 1 }), done, finished],
   ["wakes now", session("working", { snoozedUntil: now }), done, finished],
   ["wakes after now", session("working", { snoozedUntil: now + 1 }), done, none],
+  ["snoozing without a notification", done, session("done", { snoozedUntil: now + 1 }), none],
   ["snoozed before a request", session("working", { snoozedUntil: now + 1 }), waiting, none],
   ["wakes with the same request", session("needs-you", { snoozedUntil: now }), waiting, none],
   ["a hold begins", done, session("working", { hold }), none],
@@ -97,4 +98,26 @@ test.each([
   ["queue", waiting, session("needs-you", { queue: { count: 1, version: 1 } }), none],
 ] as const)("%s", (_, before, after, expected) => {
   expect(notificationFor(before, after, now)).toEqual(expected);
+});
+
+test.each([
+  ["reading a finished session", done, session("done", { unread: false }), finished, "end"],
+  ["renaming a finished session", done, session("done", { title: "new" }), finished, none],
+  ["archiving a session", done, session("done", { archivedAt: 0 }), finished, "end"],
+  ["snoozing a session", done, session("done", { snoozedUntil: now + 1 }), finished, "end"],
+  ["a snooze expiring now", done, session("done", { snoozedUntil: now }), finished, none],
+  ["starting another turn", done, working, finished, none],
+  ["answering the request", waiting, working, needs, "end"],
+  ["stopping with a request open", waiting, session("stopped"), needs, "end"],
+  ["keeping the same request", waiting, waiting, needs, none],
+  [
+    "a new request in a read session",
+    waiting,
+    session("needs-you", { request: next, unread: false }),
+    needs,
+    "end",
+  ],
+  ["finishing with a request open", waiting, done, needs, finished],
+] as const)("%s with a standing notification", (_, before, after, standing, expected) => {
+  expect(notificationFor(before, after, now, standing)).toEqual(expected);
 });

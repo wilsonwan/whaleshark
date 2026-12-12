@@ -25,20 +25,12 @@ export function observeNotifications(
     log,
     changed(previous, current) {
       const at = clock.now();
-      const { id: session, data } = current;
-      const decision = notificationFor(previous, current, at);
-      const open = standing.get(session)?.request;
-      if (
-        decision ||
-        !data.unread ||
-        data.archivedAt != null ||
-        (data.snoozedUntil != null && data.snoozedUntil > at) ||
-        (open && open.id !== data.request?.id)
-      ) {
-        standing.delete(session);
-      }
+      const session = current.id;
+      const decision = notificationFor(previous, current, at, standing.get(session));
+      if (decision === undefined) return;
+      standing.delete(session);
+      if (decision === "end") return;
 
-      if (!decision) return;
       const notification = { id: randomUUID(), session, ...decision, at };
       standing.set(session, notification);
       if (standing.size > maxStandingNotifications) {

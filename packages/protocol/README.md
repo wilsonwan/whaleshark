@@ -250,6 +250,8 @@ A notification never includes a title, project or machine name, path, message, c
 
 The server sends the event after the corresponding `directory.changed` on connections that follow both. The subscription starts with the reply, with no gap. `ClientConnection` can deliver the next event before the code awaiting the reply runs. Buffer events while the call is in flight and process them after the reply's list.
 
+When you subscribe again on the same connection, an event already in flight from the earlier subscription can also appear in the new snapshot. Remove duplicates across the snapshot and buffered events using the pair of `epoch` and notification `id`.
+
 The reply includes only notifications that still stand. Reading, snoozing or archiving the session ends one permanently. A `needs-you` also ends when its request is no longer the oldest open request. A new notification replaces the session's previous one. Starting another turn alone leaves the previous finish or failure in place. Follow the directory to dismiss notifications. There is no withdrawal event or acknowledgement.
 
 The server keeps the latest 100 standing notifications in memory. The 101st displaces the oldest. On reconnect within the same `epoch`, compare the ids with those already handled to find missed notifications. A new `epoch` starts empty and includes only changes since the restart. One notification fits in 3 KiB of JSON, an event in 4 KiB and a reply in 300 KiB. The usual 32 MiB limit on unsent output applies.
