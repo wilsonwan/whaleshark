@@ -1,3 +1,5 @@
+import { piExtension } from "./pi-grant.ts";
+import type { PiOutput } from "./pi-output.ts";
 import type { Writable } from "node:stream";
 import type {
   AdapterAttachment,
@@ -40,7 +42,12 @@ const moved =
 const unanswered = "Pi stopped answering. Send the message again.";
 const ambiguous = "Pi could not confirm whether it took the steered message.";
 
+const toolsUnavailable = "Pi could not load Whaleshark's tools for this session.";
+
 export class PiConversation {
+  #privacy?: PiOutput;
+  #handover?: Promise<void>;
+  #toolsNotice: "pending" | "shown" | undefined;
   #output: Output;
   #rpc: PiRpc;
   #shutdown: () => void;
@@ -71,12 +78,28 @@ export class PiConversation {
     clock: SessionClock,
     shutdown: () => void,
     defaults?: (model: string | null) => Promise<Selection>,
+    tools?: { output: PiOutput; handover: Promise<boolean> },
   ) {
     this.#output = output;
     this.#shutdown = shutdown;
     this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
     this.#selection = new PiSelection(this.#rpc, (error) => this.#fail(error));
     this.#defaults = defaults;
+    this.#privacy = tools?.output;
+    this.#handover = tools?.handover.then((accepted) => {
+      if (!accepted && !this.#closed) this.#toolsFailed();
+    });
+  }
+
+  #toolsFailed() {
+    if (!this.#toolsNotice) {
+      this.#output.log(toolsUnavailable);
+      this.#toolsNotice = "pending";
+    }
+    if (this.#active && this.#toolsNotice === "pending") {
+      this.#toolsNotice = "shown";
+      this.#active.turn.notice(toolsUnavailable);
+    }
   }
 
   async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
@@ -135,6 +158,7 @@ export class PiConversation {
       observed: false,
     };
     this.#active = active;
+    if (this.#toolsNotice === "pending") this.#toolsFailed();
     const prompt = () => {
       if (this.#active !== active) return;
       if (this.#selection.switching) {
@@ -181,13 +205,17 @@ export class PiConversation {
         );
       if (validSessionId(id)) this.#openedId = id;
       this.#selection.current = selection(record.data);
-      const ready = () => {
-        if (this.#closed) return;
+      const activate = () => {
+        if (this.#closed || this.#active !== active) return;
         this.#ready = true;
         this.#opened(true);
         this.#diagnostic = "";
         this.#readCommands(true);
         prompt();
+      };
+      const ready = () => {
+        if (this.#handover) void this.#handover.then(activate);
+        else activate();
       };
       const { model, thinkingLevel } = this.#output;
       const current = this.#selection.current;
@@ -416,6 +444,11 @@ export class PiConversation {
     let record: unknown;
     try {
       record = JSON.parse(line);
+      if (this.#privacy) {
+        const safe = this.#privacy.record(record);
+        record = safe.record;
+        line = safe.line;
+      }
       if (
         fields(record) &&
         (record.type === "compaction_end" ||
@@ -430,7 +463,7 @@ export class PiConversation {
       this.#output.rawLog(line);
       if (fields(record) && this.#handle(record)) return;
     } catch {
-      if (record === undefined) this.#output.rawLog(line);
+      if (record === undefined) this.#output.rawLog(this.#privacy?.scrub(line) ?? line);
       this.#output.drop("an unreadable Pi record");
       return;
     }
@@ -454,6 +487,15 @@ export class PiConversation {
   #handle(record: Fields): boolean {
     if (record.type === "response") return this.#rpc.receive(record);
     const active = this.#active;
+    if (
+      this.#privacy &&
+      record.type === "extension_error" &&
+      (record.extensionPath === piExtension ||
+        (typeof record.error === "string" && /\bwhaleshark\b/iu.test(record.error)))
+    ) {
+      this.#toolsFailed();
+      return true;
+    }
     if (record.type === "thinking_level_changed") {
       const level = thinkingLevelIdSchema.safeParse(record.level).data;
       if (!level) return false;

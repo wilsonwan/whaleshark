@@ -1,3 +1,6 @@
+import { piTitle } from "./pi-title.ts";
+import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
+import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
 import type { AgentAdapter, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
@@ -16,6 +19,7 @@ export function piAdapter(
     id: "pi",
     name: "Pi",
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    tools: "http",
     capabilities: {
       models: true,
       compact: true,
@@ -24,6 +28,11 @@ export function piAdapter(
       images: true,
       files: true,
       commands: true,
+    },
+    async title(options) {
+      const program = locate(options.env);
+      if (!program) throw new Error("Pi is not installed.");
+      return piTitle(program, options, clock);
     },
     async listModels(options) {
       const program = locate(options.env);
@@ -44,7 +53,7 @@ export function piAdapter(
 }
 
 async function startPi(
-  open: AdapterOpenOptions,
+  { tools, ...open }: AdapterOpenOptions,
   program: PiProgram,
   clock: SessionClock,
 ): Promise<AdapterSession> {
@@ -52,6 +61,8 @@ async function startPi(
   const ended = new Promise<void>((resolve) => {
     end = resolve;
   });
+  const extension = tools && extensionExists(piExtension) ? piExtension : undefined;
+  const output = tools && new PiOutput(tools.token, open.report);
   const lines = new PiLines(
     (line) => conversation.line(line),
     (bytes) => {
@@ -62,9 +73,11 @@ async function startPi(
   const process = await startAgentProcess({
     ...open,
     command: program.command,
-    args: [...program.args, ...piArguments(open)],
+    args: [...program.args, ...piArguments(open), ...(extension ? ["--extension", extension] : [])],
+    extraPipe: !!extension,
+    rawLog: (line) => open.rawLog(output?.scrub(line) ?? line),
     onOutput: (text) => lines.push(text),
-    onStderr: (line) => conversation.stderr(line),
+    onStderr: (line) => conversation.stderr(output?.scrub(line) ?? line),
     onExit: (exit) => {
       lines.end();
       conversation.exited(exit);
@@ -74,11 +87,17 @@ async function startPi(
   let closing: Promise<void> | undefined;
   const controller = new AbortController();
   const conversation = new PiConversation(
-    open,
+    { ...open, report: output ? (event) => output.report(event) : open.report },
     process.stdin,
     clock,
     () => void close(),
     (model) => piDefaults(program, { env: open.env, signal: controller.signal }, clock, model),
+    tools && {
+      output: output!,
+      handover: process.extraPipe
+        ? giveTools(process.extraPipe, tools, clock)
+        : Promise.resolve(false),
+    },
   );
 
   function close() {
@@ -89,6 +108,7 @@ async function startPi(
   async function shutdown() {
     controller.abort();
     conversation.close();
+    process.extraPipe?.destroy();
     process.stdin.end();
     const timer = setTimeout(() => {
       if (process.pid !== undefined) killProcessGroup(process.pid);

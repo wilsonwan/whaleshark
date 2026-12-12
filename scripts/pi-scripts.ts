@@ -1,3 +1,7 @@
+import { testTitle } from "../apps/server/src/test-title.ts";
+import { digest, loadExtension, playTools } from "./pi-stand-in-tools.ts";
+import { fstatSync, closeSync } from "node:fs";
+import type { FakeTools } from "../apps/server/src/fake-tool-scripts.ts";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -231,7 +235,32 @@ function describeInput(record: RecordData) {
   ].join("\n");
 }
 
-export async function runStandIn([version, auth, ...args]: string[]) {
+export async function runStandIn([version, auth, scenario, ...args]: string[]) {
+  const path = args.includes("--extension") ? args[args.indexOf("--extension") + 1] : undefined;
+  let pipe = false;
+  try {
+    pipe = fstatSync(3).isSocket();
+  } catch {
+    pipe = false;
+  }
+  if (pipe !== !!path || (pipe && (args.includes("--no-session") || !args.includes("--mode"))))
+    process.exit(98);
+  if (path && scenario === "early-close") closeSync(3);
+  if (path && scenario === "exit-pipe") return;
+  let access =
+    path && scenario !== "stall" && scenario !== "early-close" && scenario !== "late-read"
+      ? await loadExtension(path, scenario!)
+      : undefined;
+  let tools: FakeTools | undefined;
+  if (access && process.env.WHALESHARK_FAKE_SINK) {
+    const { tell } = await import("../apps/server/src/fake-tool-scripts.ts");
+    await tell({ type: "tools", pid: process.pid, ...access });
+  }
+  if (access && scenario === "failed-start") {
+    console.error(access.token);
+    process.exitCode = 1;
+    return;
+  }
   if (args[0] === "--version") {
     if (version === "hang") setInterval(() => {}, 60000);
     else console.log(version);
@@ -251,10 +280,12 @@ export async function runStandIn([version, auth, ...args]: string[]) {
     console.log("synthetic-private-auth-output");
     return;
   }
-  const store = join(process.env.HOME!, "pi-sessions");
-  const listing = args.includes("--no-session");
-  if (!listing) mkdirSync(store, { recursive: true });
-  else {
+  const store = process.env.PI_CODING_AGENT_SESSION_DIR ?? join(process.env.HOME!, "pi-sessions");
+  const title = args.includes("--no-tools");
+  const listing = args.includes("--no-session") && !title;
+  let titleText: string | null = null;
+  if (!listing && !title) mkdirSync(store, { recursive: true });
+  else if (listing) {
     const trace = join(process.env.HOME!, "pi-listings");
     appendFileSync(
       trace,
@@ -330,11 +361,46 @@ export async function runStandIn([version, auth, ...args]: string[]) {
   let tick: NodeJS.Timeout | undefined;
   let pending = false;
   let referenced = false;
+  let toolRun: Promise<void> | undefined;
   async function run() {
     pending = false;
     send("agent_start");
     send("message_start", { message: { role: "user", content: prompt.message } });
     switch (script) {
+      case "mcp-echo": {
+        const token = access!.token;
+        const escaped = token.replace(/./gu, (c) => "\\u00" + c.charCodeAt(0).toString(16));
+        process.stderr.write(token.slice(0, 21));
+        process.stderr.write(token.slice(21) + "\n");
+        process.stdout.write("malformed " + token + "\n");
+        process.stdout.write(
+          JSON.stringify({ type: token, toolName: token }).replaceAll(token, escaped) + "\n",
+        );
+        tool("sample", { [token]: token }, token);
+        for (const [contentIndex, type] of ["text_delta", "thinking_delta"].entries()) {
+          update(type, { contentIndex, delta: "part " + token.slice(0, 21) });
+          update(type, { contentIndex, delta: token.slice(21) + "." });
+        }
+        return void settle();
+      }
+      case "mcp-info":
+        message(JSON.stringify({ path, pipe, digest: access && digest(access.token) }));
+        return void settle();
+      case "mcp-message":
+      case "mcp-find-secret":
+      case "mcp-length":
+      case "mcp-hold": {
+        if (!access) throw new Error("Missing grant");
+        const { FakeTools } = await import("../apps/server/src/fake-tool-scripts.ts");
+        tools ??= new FakeTools(access);
+        toolRun = playTools(tools, script, tool).then((answer) => {
+          if (answer !== undefined) {
+            message(answer);
+            settle();
+          }
+        });
+        return;
+      }
       case "models":
         message(model.provider + "/" + model.id + " " + thinkingLevel + " " + JSON.stringify(args));
         return void settle();
@@ -389,14 +455,36 @@ export async function runStandIn([version, auth, ...args]: string[]) {
       send("response", { id, command: type, success: true, data });
     switch (type) {
       case "get_state":
-        respond({ sessionId, model, thinkingLevel, isStreaming: false });
+        respond({
+          sessionId,
+          sessionFile: listing || title ? undefined : file,
+          model: title && scenario === "no-default" ? null : model,
+          thinkingLevel: title && scenario === "unconfirmed" ? "medium" : thinkingLevel,
+          isStreaming: false,
+        });
+        if (scenario === "late-read" && path && !access)
+          access = await loadExtension(path, scenario);
+        if (scenario === "disabled" && path)
+          send("extension_error", {
+            extensionPath: path,
+            event: "session_start",
+            error: "Disabled",
+          });
         if (pending) {
           referenced = true;
           await run();
         }
         break;
       case "get_available_models":
-        respond({ models });
+        respond({
+          models:
+            title && scenario !== "unpriced"
+              ? models.map((model, index) => ({
+                  ...model,
+                  cost: { input: 1, output: [5, 0, 2, 0][index] },
+                }))
+              : models,
+        });
         break;
       case "get_available_thinking_levels":
         respond({ levels });
@@ -440,9 +528,37 @@ export async function runStandIn([version, auth, ...args]: string[]) {
         respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
         break;
       case "prompt":
+        if (title) {
+          const text = JSON.parse(String(record.message).split("\n").at(-1)!) as string;
+          const answer = testTitle(scenario!, text, {
+            args,
+            model: model.provider + "/" + model.id,
+            thinkingLevel,
+            points: Array.from(text).length,
+          });
+          if (scenario !== "early")
+            respond({ disposition: scenario === "refused" ? "handled" : "started" });
+          titleText = await answer;
+          if (scenario === "dialog" || scenario === "bad-dialog") {
+            send("extension_ui_request", {
+              method: "confirm",
+              id: scenario === "dialog" ? "q" : null,
+            });
+            break;
+          }
+          if (scenario === "retry") send("auto_retry_start");
+          if (scenario === "error")
+            send("message_end", { message: { role: "assistant", stopReason: "error" } });
+          if (scenario === "unicode") titleText = "🐋".repeat(10001);
+          settle(scenario === "aborted");
+          if (scenario === "early") respond({ disposition: "started" });
+          break;
+        }
         if (listing) throw new Error("Unexpected prompt during listing");
         prompt = record;
         script = String(record.message).split(/\s/)[0]!;
+        if (script === "Show") script = "mcp-message";
+        if (script === "Find") script = "mcp-length";
         writeFileSync(file, JSON.stringify({ history: ++history, model, thinkingLevel }));
         if (script === "refused")
           send("response", { id, command: type, success: false, error: "Prompt refused" });
@@ -455,7 +571,21 @@ export async function runStandIn([version, auth, ...args]: string[]) {
           else pending = true;
         }
         break;
+      case "get_last_assistant_text":
+        respond({
+          text:
+            scenario === "no-text"
+              ? null
+              : scenario === "bad-text"
+                ? 42
+                : scenario === "missing-text"
+                  ? undefined
+                  : titleText,
+        });
+        break;
       case "extension_ui_response":
+        if (title && id === "q" && record.cancelled)
+          writeFileSync(join(process.env.HOME!, "title-cancelled"), "yes");
         if (id === "q" && script === "ui") {
           message(record.cancelled ? "cancelled" : "accepted");
           settle();
@@ -485,11 +615,17 @@ export async function runStandIn([version, auth, ...args]: string[]) {
     for await (const chunk of process.stdin) {
       const lines = (rest + String(chunk)).split("\n");
       rest = lines.pop()!;
-      for (const line of lines) await handle(JSON.parse(line) as RecordData);
+      for (const line of lines) {
+        if (access && line.includes(access.token)) process.exit(98);
+        await handle(JSON.parse(line) as RecordData);
+      }
       if (!pending && ["exit", "crash", "idle-crash", "fast-exit", "unfinished"].includes(script))
         return;
     }
   } finally {
+    if (script === "mcp-echo") process.stderr.write(access!.token);
+    await toolRun;
+    if (tools) await (await tools.client()).close();
     clearInterval(tick);
   }
 }

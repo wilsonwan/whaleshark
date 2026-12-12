@@ -194,7 +194,32 @@ async function probe<T>(
   }
 }
 
-async function available(rpc: PiRpc) {
+export function titleModel(state: Fields, rows: unknown[]) {
+  const start = identity(state.model);
+  if (!start) return;
+  const { provider } = modelParts(start.id);
+  let best: { id: string; output: number; input: number } | undefined;
+  for (const row of rows) {
+    if (!fields(row) || row.provider !== provider || !fields(row.cost)) continue;
+    const model = identity(row);
+    if (!model) continue;
+    const { output, input } = row.cost;
+    if (
+      typeof output !== "number" ||
+      typeof input !== "number" ||
+      !Number.isFinite(output) ||
+      !Number.isFinite(input) ||
+      output < 0 ||
+      input < 0
+    )
+      continue;
+    if (!best || output < best.output || (output === best.output && input < best.input))
+      best = { id: model.id, output, input };
+  }
+  return best?.id;
+}
+
+export async function available(rpc: PiRpc) {
   const { data, success } = await rpc.request("get_available_models");
   if (!success || !fields(data) || !Array.isArray(data.models))
     throw new Error("Pi could not list its models.");
