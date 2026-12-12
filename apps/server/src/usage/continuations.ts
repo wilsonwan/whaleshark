@@ -42,13 +42,14 @@ export type LimitSettings = Pick<SettingsValues, "continueAfterLimit" | "snoozeU
 export function planContinue(record: SessionRecord, settings: LimitSettings) {
   const reset = record.limit?.resetsAt;
   if (reset === null) return "Whaleshark does not know when the usage limit will reset.";
-  if (reset === undefined || !settings.continueAfterLimit) return;
+  if (record.parent != null || reset === undefined || !settings.continueAfterLimit) return;
   if (record.continueCount >= 3)
     return "Whaleshark has continued this session three times in a row. Send a message to continue again.";
   record.continueAt = reset + minute;
 }
 
 export function dropReason(record: SessionRecord, now: number) {
+  if (record.parent != null) return "the session is a subagent";
   if (record.archivedAt !== null) return "the session was archived";
   if (record.state === "working" || record.state === "needs-you") return "a turn was running";
   if (

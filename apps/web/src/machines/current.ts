@@ -7,5 +7,5 @@ export function setCommandMachines(next: MachinesStore | null) {
 }
 
 export function pickerAvailable(): boolean {
-  return store !== null && store.get().machines.length > 0;
+  return store !== null && !!store.get().loaded;
 }

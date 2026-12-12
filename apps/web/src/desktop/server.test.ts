@@ -943,3 +943,68 @@ test("binary frames share the event subscription and follow only their own live 
   expect(remote).toHaveBeenCalledTimes(3);
   expect(retired).not.toHaveBeenCalled();
 });
+
+test("a client has no implicit target before selection or after removal", async () => {
+  const { raw, pushState, pushEvent } = rawServer();
+  const fake = fakeMachines([]);
+  const denial = vi.fn(async () => true);
+  const api = readDesktop({
+    platform: "windows",
+    localServer: false,
+    microphoneDenied: denial,
+    instance: { kind: "default" },
+    carriedServer: { version: "1.0.0" },
+    pairing: { read: vi.fn(), cancel: vi.fn() },
+    machines: fake.part,
+    server: { ...raw, install: vi.fn() },
+  });
+  expect(api.platform).toBe("windows");
+  expect(api.localServer).toBe(false);
+  expect(api.carriedServer).toBeUndefined();
+  expect(api.pairing).toBeUndefined();
+  expect(denial).not.toHaveBeenCalled();
+  expect(await api.microphoneDenied!()).toBe(true);
+  expect(denial).toHaveBeenCalledExactlyOnceWith();
+  expect(
+    readDesktop({ platform: "linux", microphoneDenied: denial }).microphoneDenied,
+  ).toBeUndefined();
+  const server = api.server!;
+  const machines = api.machines!;
+  const listener = vi.fn();
+  server.onEvent(listener);
+  const empty = async () => {
+    expect(await machines.chosen()).toBeNull();
+    expect(await server.getState()).toEqual({ state: "no-machine", machine: null, socket: "" });
+    expect(server.install).toBeUndefined();
+    expect(await server.request("ping", {})).toEqual(offline);
+    expect(
+      await server.upload({ name: "n", size: 1 }, new Uint8Array(1), new AbortController().signal),
+    ).toEqual(offline);
+    expect(await machines.server("local").getState()).toEqual(await server.getState());
+    expect(await machines.server("local").request("ping", {})).toEqual(offline);
+    server.retry();
+    expect(raw.retry).not.toHaveBeenCalled();
+    expect(raw.upload).not.toHaveBeenCalled();
+  };
+  pushState(connected);
+  await empty();
+  expect(raw.getState).not.toHaveBeenCalled();
+  const row = sshSummary(
+    forge,
+    "Box",
+    { ...connected, state: "connected", machine: forge },
+    { route: 3, selection: 7 },
+  );
+  fake.set([row]);
+  const reply = deferred();
+  raw.request.mockReturnValueOnce(reply.promise);
+  const pending = server.request("ping", {});
+  expect(raw.request).toHaveBeenCalledExactlyOnceWith("ping", {}, undefined, forge, 2, 7);
+  fake.set([]);
+  pushState(row.state);
+  pushEvent(changed(forge, 2));
+  reply.resolve({ ...ping, machine: forge, connection: 2 });
+  expect(await pending).toEqual(lost);
+  expect(listener).not.toHaveBeenCalled();
+  await empty();
+});

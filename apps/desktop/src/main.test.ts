@@ -17,6 +17,7 @@ let userData: string;
 const app = Object.assign(new EventEmitter(), {
   commandLine: { getSwitchValue: () => "", hasSwitch: () => false, appendSwitch: vi.fn() },
   requestSingleInstanceLock: () => true,
+  setAppUserModelId: vi.fn(),
   setDesktopName: vi.fn(),
   setPath: (_key: string, path: string) => {
     userData = path;
@@ -214,10 +215,29 @@ test.each([
     try {
       vi.spyOn(app, "whenReady").mockResolvedValue();
       Object.defineProperty(process, "platform", { ...original, value: platform });
+      const socket = vi.spyOn(await import("./socket-carrier"), "socketCarrier");
+      const path = vi.spyOn(await import("./data-dir"), "socketPathFor");
+      const bundle = vi.spyOn(await import("./carried-server"), "carriedServer");
+      const start = vi.spyOn(
+        (await import("./server-connection")).ServerConnection.prototype,
+        "start",
+      );
+      if (!enabled) vi.stubEnv("SystemRoot", "");
       await startPackaged();
       const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
       const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
-      expect(JSON.parse(startup.slice(startupSwitch.length)).pairing).toBe(enabled);
+      expect(JSON.parse(startup.slice(startupSwitch.length))).toMatchObject({
+        pairing: enabled,
+        localServer: enabled,
+        platform: enabled ? "linux" : "windows",
+      });
+      for (const action of [path, socket, bundle, menu, installer, start])
+        expect(action).toHaveBeenCalledTimes(Number(enabled));
+      if (!enabled) {
+        expect(app.setAppUserModelId).toHaveBeenCalledBefore(openWindow);
+        expect(app.setDesktopName).not.toHaveBeenCalled();
+        expect(JSON.parse(startup.slice(startupSwitch.length))).not.toHaveProperty("carriedServer");
+      }
       expect(JSON.parse(startup.slice(startupSwitch.length)).sshMultiplexing).toBe(
         platform !== "win32",
       );

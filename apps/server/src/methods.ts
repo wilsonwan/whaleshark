@@ -293,6 +293,7 @@ function serverHandlers(
   const sessions = new Sessions({
     limits,
     limitSettings: () => settings.values,
+    subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
     db: parts.db,
@@ -515,10 +516,10 @@ function serverHandlers(
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
-      sessions.inWorktree(params.session, () => sessions.compact(params)),
+      sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
     "sessions.send": (params) =>
-      sessions.inWorktree(params.session, () => sessions.send(params), params),
+      sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),

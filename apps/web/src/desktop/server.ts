@@ -29,11 +29,10 @@ export interface ServerApp {
 
 export type NeedsPersonReason = "auth" | "host-key-unknown" | "host-key-changed";
 
-/**
-  The main process's connection state. `socket` is the address for people, and `machine` is
-  "local" or the id of a saved connection.
-*/
-export type ServerState = (
+export const noMachine = { state: "no-machine", machine: null, socket: "" } as const;
+
+export type ServerState = typeof noMachine | MachineState;
+export type MachineState = (
   | { state: "connecting" }
   | {
       state: "connected";
@@ -109,7 +108,7 @@ export interface DesktopServer {
 export const localMachine = "local";
 
 /** The state that stands for one the page could not read. */
-export const unreadableState: ServerState = {
+export const unreadableState: MachineState = {
   state: "unavailable",
   message: "The desktop app reported a connection state that this page cannot read",
   connectedBefore: false,
@@ -150,7 +149,7 @@ const needsPersonReasons: readonly unknown[] = ["auth", "host-key-unknown", "hos
 const notInstalledReasons: readonly unknown[] = ["missing", "old"];
 
 /** Reads a state from the bridge. Undefined when it is malformed. */
-export function readState(value: unknown): ServerState | undefined {
+export function readState(value: unknown): MachineState | undefined {
   const state = record(value);
   const machine = machineOf(value);
   if (!state || !isText(state.socket) || machine === undefined) return undefined;
@@ -339,9 +338,12 @@ const serverMethods = [
 const lost = { outcome: "failure", reason: "connection_lost" } as const;
 const offline = { outcome: "failure", reason: "not_connected" } as const;
 
-export function unavailableServer(machine: string): DesktopServer {
+export function unavailableServer(machine: string | null): DesktopServer {
   return {
-    getState: async () => ({ ...unreadableState, machine: validMachine(machine) ? machine : "" }),
+    getState: async () =>
+      machine === null
+        ? noMachine
+        : { ...unreadableState, machine: validMachine(machine) ? machine : "" },
     request: async () => offline,
     upload: async () => offline,
     onStateChange: () => () => {},
@@ -402,6 +404,7 @@ export function readServers(
   value: unknown,
   canInstall: boolean,
   machines?: Pick<DesktopMachines, "list" | "onChange">,
+  localServer = true,
 ) {
   const source = record(value);
   if (!source) return undefined;
@@ -434,6 +437,7 @@ export function readServers(
           },
         }
       : {};
+  const missing = localServer ? unreadableState : noMachine;
   const links = new Map<string, Link>();
   const chosen = channels();
   let current: Link | undefined;
@@ -481,16 +485,19 @@ export function readServers(
     if (next === current && selection === selected?.selection) return;
     current = next;
     selection = selected?.selection;
-    chosen.states.send(current?.state ?? unreadableState);
+    chosen.states.send(current?.state ?? missing);
   }
 
   function find(id: string) {
-    if (!listed && links.size < maxEntries + 1) return linkFor(id);
+    if (!localServer && id === localMachine) return;
+    if (!listed && links.size < maxEntries + Number(localServer)) return linkFor(id);
     return links.get(id);
   }
 
-  const local = linkFor(localMachine);
-  if (!machines) current = local;
+  if (localServer) {
+    const local = linkFor(localMachine);
+    if (!machines) current = local;
+  }
   machines?.onChange(update);
   const initial = machines?.list().then((list) => {
     if (!listed) update(list);
@@ -569,6 +576,7 @@ export function readServers(
       async getState() {
         if (initial && !listed) await initial;
         const link = fixed ?? current;
+        if (!link && !localServer) return noMachine;
         if (!link || links.get(link.id) !== link)
           return { ...unreadableState, machine: link?.id ?? "" };
         if (link.pushed && link.state) return link.state;
@@ -580,8 +588,7 @@ export function readServers(
         } catch {
           value = undefined;
         }
-        if (!fixed && (current !== link || selection !== choice))
-          return current?.state ?? unreadableState;
+        if (!fixed && (current !== link || selection !== choice)) return current?.state ?? missing;
         if (before !== link.state) return link.state ?? unreadableState;
         const state = readState(value);
         link.state =

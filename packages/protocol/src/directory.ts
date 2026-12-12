@@ -19,6 +19,12 @@ export const maxMachineNameLength = 255;
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
+export const subagentSettings = {
+  subagentDepth: z.int().min(1).max(8),
+  subagentsRunning: z.int().min(1).max(16),
+  subagentFailures: z.int().min(1).max(10),
+};
+
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
@@ -216,6 +222,7 @@ export const entityKinds = {
       /** The id of the project it belongs to. */
       project: entityIdSchema,
       startedBy: entityIdSchema.nullable().optional(),
+      parent: entityIdSchema.nullable().optional(),
       /** The id of its agent. */
       agent: agentIdSchema,
       /** Its title, for people. Empty in this version. */
@@ -259,8 +266,8 @@ export const entityKinds = {
       /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
       archivedAt: safeCount().nullable().optional(),
       /**
-       * The worktree it runs in, or null when it runs in its project's folder. Absent from older
-       * servers: read as null.
+       * The session's own worktree, or null when it uses its project's folder or inherits its
+       * parent's folder. Read an absent field from an older server as null.
        */
       worktree: sessionWorktreeSchema.nullable().optional(),
       pullRequest: pullRequestSummarySchema.nullable().optional(),
@@ -277,6 +284,9 @@ export const entityKinds = {
       /** The prefix of the branch names the server forms. Absent from older servers. */
       branchPrefix: z.string().max(maxPathLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
+      subagentDepth: subagentSettings.subagentDepth.optional(),
+      subagentsRunning: subagentSettings.subagentsRunning.optional(),
+      subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),

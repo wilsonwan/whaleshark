@@ -200,7 +200,7 @@ The directory is the latest state of each entity the server owns. A client subsc
 
 The `session` kind also carries `unread`, a boolean, see [Read marks](#read-marks), and `pinnedAt`, `snoozedUntil` and `archivedAt`, each a time in milliseconds since the epoch or `null`, see [Pins](#pins), [Snoozes](#snoozes) and [Archiving](#archiving). The server always sends all four; a client reads a missing one, from an older server, as `false` or `null`.
 
-The `session` kind also carries `worktree`: `null` for a session in its project's folder, or the session's worktree as `branch`, 1 to 255 bytes with no control character, and `state`, `ready`, `missing` or `removed`; see [Sessions in worktrees](#sessions-in-worktrees). An older server leaves it out, and a client reads that as `null`. A `state` a client does not know reads as `missing`.
+The `session` kind also carries `worktree`. A session using its project’s folder or inheriting its parent’s folder has `worktree` set to `null`. A session with its own worktree has a `branch` of 1 to 255 bytes with no control character and a `state` of `ready`, `missing` or `removed`. See [Sessions in worktrees](#sessions-in-worktrees). An older server leaves it out, and a client reads that as `null`. A `state` a client does not know reads as `missing`.
 
 ### Epoch, sequence numbers and cursors
 
@@ -248,6 +248,8 @@ The server makes a notification when an unread session changes as follows.
 | The session becomes `needs-you`, or stays there with a different oldest request id. | `needs-you` |
 | The session goes from `working` or `needs-you` to `done`.                           | `finished`  |
 | The session goes from `working` or `needs-you` to `error`.                          | `failed`    |
+
+A session with a non-null `parent` can make a `needs-you` notification under the usual rules. It never makes a `finished` or `failed` notification, even after a hold ends.
 
 The server skips first versions, stops and changes whose new version is already read. It also skips a `needs-you` without an open request. It skips changes if either version is archived or the previous version was snoozed past the server's current time. The previous version matters because a turn's end clears a snooze. A hold keeps the state at `working`. Its release can give another finish or failure even if the hold began after the turn ended.
 
@@ -437,10 +439,12 @@ A session is a conversation with one agent, in one project's folder. The server 
 
 A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
 
-- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A session started by an agent belongs to the user. Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
+- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user. A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
+- Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
+- Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
-- `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. The reply comes once the turn has ended, as `stopped`, which is within 6 seconds. On a session that is neither it changes nothing and succeeds.
+- `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
 - `sessions.rename`, `sessions.pin`, `sessions.snooze`, `sessions.archive`, `sessions.markRead` and `sessions.markUnread` fail with `not_found` when no session has the id. One that changes nothing makes no directory change. Each that archives or unarchives a session is followed by the `machine`'s change, before the reply. The server logs each archive, unarchive and snooze woken by its time, and never a title or a query.
 - A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
@@ -510,9 +514,11 @@ A session holds the id of its chosen `model`, or `null` for the agent's default,
 
 ### Subagents
 
+A session started through `subagent_start` belongs to its parent. Each turn creates a `subagent` item on the parent’s timeline and revises it on completion. When all 64 tracking slots are in use the parent gets an omission notice and still receives the result. A person can stop the current turn and its descendants through `sessions.stopSubagent` with that item’s id, regardless of the parent agent’s capabilities. A previous turn’s id gives `invalid_params`. The result arrives as a `user` message from the child, queued if the parent is busy. Refused delivery or recovery after a crash leaves a notice. Only ordinary questions that an agent may answer are forwarded.
+
 An agent with `subagents` reports subagents it starts itself. Each run has a timeline item in the turn that started it. Progress and reports can arrive between turns and change its revision. An older reader keeps an unknown item. Both `subagents` and `stopSubagent` default to false.
 
-With `stopSubagent`, a person can call `sessions.stopSubagent` for one running item without interrupting the turn. The server checks the session and item kind (`not_found`), capability (`unsupported`), running state (`invalid_params`) and a stop already in progress (`session_busy`), in order. The agent has ten seconds to confirm (`timed_out`). A refusal or other failure gives `agent_unavailable`. Only a reported end or cleanup ends the item.
+For an adapter with `stopSubagent`, a person can call `sessions.stopSubagent` for one running item without interrupting the turn. The server checks the session and item kind (`not_found`), capability (`unsupported`), running state (`invalid_params`) and a stop already in progress (`session_busy`), in order. The agent has ten seconds to confirm (`timed_out`). A refusal or other failure gives `agent_unavailable`. Only a reported end or cleanup ends the item.
 
 ### Compaction
 
@@ -585,6 +591,7 @@ Each session has one read mark, on the server, which every client sees: `unread`
 ### Archiving
 
 - `sessions.archive` with `archived` `true` sets `archivedAt` to now and clears `pinnedAt` and `snoozedUntil`. It fails with `session_busy` while the session is `working` or `needs-you`, including while a tool holds it working. It closes the session's agent process, as the idle close does, and its terminals; a project's terminals stay. With `archived` `false` it clears `archivedAt`, and fails with `too_many_sessions` when that would pass the cap.
+- Archiving includes all unarchived descendants in the same transaction. Any running turn or hold in the group prevents the archive. Restoring a session also restores descendants archived with it, subject to the cap. Sending to an archived child restores that child alone.
 - An archived session never runs a turn: a `sessions.send` unarchives it first, and a `sessions.compact` fails with `session_archived`.
 - The server holds at most 2,000 sessions that are not archived. Archived sessions do not count, and have no cap apart from the disk.
 - Archiving or unarchiving is a session change like any other: the session comes in `directory.changed` with its `archivedAt`, followed by the machine with its new `archivedSessions`. A client that holds an archived session keeps or drops it as it needs. A reset leaves out archived sessions. An older client, which does not know `archivedAt`, keeps showing an archived session until its next reset.
