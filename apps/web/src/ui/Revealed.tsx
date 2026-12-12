@@ -37,11 +37,19 @@ function HiddenMark({ character }: { character: string }) {
 }
 
 /** Text with each hidden character drawn as a mark holding its code point. */
-export function Revealed({ text }: { text: string }): ReactNode {
+export function Revealed({
+  text,
+  controls = false,
+}: {
+  text: string;
+  controls?: boolean;
+}): ReactNode {
   const parts: ReactNode[] = [];
   let start = 0;
   for (let index = 0; index < text.length; index++) {
-    if (!isHidden(text.charCodeAt(index))) continue;
+    const code = text.charCodeAt(index);
+    const markControl = controls && code !== 10 && (code < 32 || (code >= 127 && code <= 159));
+    if (!markControl && !isHidden(code)) continue;
     if (index > start) parts.push(text.slice(start, index));
     parts.push(<HiddenMark key={index} character={text[index]!} />);
     start = index + 1;

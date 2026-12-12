@@ -1,7 +1,15 @@
+import { providerNames } from "./display";
 import type { Microphone } from "./microphone";
-import { errorCode, type DictationModel, type ModelDownload } from "@whaleshark/protocol";
+import {
+  cloudProviders,
+  errorCode,
+  type CloudProvider,
+  type DictationModel,
+  type ModelDownload,
+} from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import type {
+  CloudSettings,
   DictationEvent,
   DictationListener,
   DictationSource,
@@ -93,6 +101,14 @@ export const sampleModels: readonly SampleModel[] = [
 
 const downloadedAtStart = new Set(["cohere-2-nano", "parakeet-unified-en"]);
 
+const sampleCloudModels: Record<CloudProvider, string | null> = {
+  openai: "gpt-transcribe",
+  xai: "grok-voice-transcribe-2.0",
+  groq: "whisper-large-v3-turbo",
+  openrouter: "openai/whisper-large-v3",
+  custom: null,
+};
+
 export function sampleDictation(): MachineDictation {
   return {
     models: sampleModels.map((model) => ({
@@ -105,6 +121,18 @@ export function sampleDictation(): MachineDictation {
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cloud: {
+      provider: "local",
+      cloudFallback: false,
+      customAddress: null,
+      voiceDetection: { state: "ready" },
+      providers: cloudProviders.map((id) => ({
+        id,
+        model: sampleCloudModels[id],
+        keySet: false,
+        consented: false,
+      })),
+    },
   };
 }
 
@@ -132,7 +160,13 @@ export function createMockDictationSource({
 }): MockDictationSource {
   let sequence = 0;
   let recording:
-    | { id: string; listener: DictationListener; stop: () => void; finishing: boolean }
+    | {
+        id: string;
+        provider: CloudSettings["provider"];
+        listener: DictationListener;
+        stop: () => void;
+        finishing: boolean;
+      }
     | undefined;
   let machine = initial;
   let unavailable: UnavailableReason | null = null;
@@ -212,16 +246,64 @@ export function createMockDictationSource({
     listener(event);
   }
 
+  function setCloud(cloud: CloudSettings) {
+    machine = { ...machine, cloud };
+    if (
+      recording &&
+      recording.provider !== "local" &&
+      !cloud.providers.find((entry) => entry.id === recording?.provider)?.consented
+    ) {
+      emit({
+        name: "dictation.ended",
+        data: { dictation: recording.id, reason: "cancelled", message: null },
+      });
+    } else publish();
+  }
+
+  function updateProvider(
+    provider: CloudProvider,
+    change: { keySet: boolean } | { consented: boolean },
+  ) {
+    return act<void>(() => {
+      const { cloud } = machine;
+      if (!cloud) return failed("Cloud dictation is unavailable.");
+      setCloud({
+        ...cloud,
+        providers: cloud.providers.map((entry) =>
+          entry.id === provider ? { ...entry, ...change } : entry,
+        ),
+      });
+      return ok(undefined);
+    });
+  }
+
   return {
     emit,
     begin: (listener) =>
       act(() => {
         if (machine.dictating) return failed("Already in use", errorCode.dictationBusy);
+        const provider = machine.cloud?.provider ?? "local";
         const model = find(machine.model);
-        if (model?.download.state !== "ready")
-          return failed("Not downloaded", errorCode.modelMissing);
+        if (provider === "local") {
+          if (model?.download.state !== "ready")
+            return failed("Not downloaded", errorCode.modelMissing);
+        } else {
+          const entry = machine.cloud?.providers.find((item) => item.id === provider);
+          if (!entry?.model || (provider === "custom" && !machine.cloud?.customAddress))
+            return failed(
+              "Set the custom address and model in Dictation settings.",
+              errorCode.invalidParams,
+            );
+          const name = providerNames[provider];
+          if (!entry.consented)
+            return failed(
+              `Allow ${name} in Dictation settings before dictating.`,
+              errorCode.cloudConsentNeeded,
+            );
+          if (!entry.keySet) return failed(`No key is set for ${name}.`, errorCode.cloudKeyMissing);
+        }
         const dictation = `sample-${++sequence}`;
-        const liveText = model.liveText;
+        const liveText = provider === "local" && model?.liveText === true;
         let piece = 0;
         let previewed = false;
         const stop = ticker(() => {
@@ -252,10 +334,14 @@ export function createMockDictationSource({
               data: { dictation, reason: "finished", message: null },
             });
         });
-        recording = { id: dictation, listener, stop, finishing: false };
+        recording = { id: dictation, provider, listener, stop, finishing: false };
         machine = { ...machine, dictating: true };
         publish();
-        return ok({ dictation, model: model.id, liveText });
+        return ok({
+          dictation,
+          model: provider === "local" ? machine.model : `cloud.${provider}`,
+          liveText,
+        });
       }),
     audio: () => act(() => ok(undefined)),
     finish: (id) =>
@@ -288,9 +374,33 @@ export function createMockDictationSource({
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.device === undefined ? {} : { device: change.device }),
         };
-        publish();
+        const { cloud } = machine;
+        if (cloud) {
+          const { customAddress = cloud.customAddress, cloudModels } = change;
+          setCloud({
+            ...cloud,
+            provider: change.provider ?? cloud.provider,
+            cloudFallback: change.cloudFallback ?? cloud.cloudFallback,
+            customAddress,
+            providers: cloud.providers.map((entry) => ({
+              ...entry,
+              model: cloudModels?.[entry.id] ?? entry.model,
+              consented:
+                entry.consented && (entry.id !== "custom" || customAddress === cloud.customAddress),
+            })),
+          });
+        } else publish();
         return ok(undefined);
       }),
+    setKey: ({ provider }) => updateProvider(provider, { keySet: true }),
+    removeKey: ({ provider }) => updateProvider(provider, { keySet: false }),
+    consent: ({ provider, address, given = true }) => {
+      if (given && provider === "custom" && address !== machine.cloud?.customAddress)
+        return Promise.resolve(
+          failed("Consent must name the current custom address.", errorCode.invalidParams),
+        );
+      return updateProvider(provider, { consented: given });
+    },
     download: (id) =>
       act(() => {
         const model = find(id);

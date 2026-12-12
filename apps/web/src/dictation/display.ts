@@ -1,5 +1,24 @@
-import type { DictationModel } from "@whaleshark/protocol";
+import {
+  maxDictationEndMessageLength,
+  type CloudProvider,
+  type DictationModel,
+} from "@whaleshark/protocol";
 import type { MachineDictation, UnavailableReason } from "./source";
+
+export const providerNames: Record<CloudProvider, string> = {
+  openai: "OpenAI",
+  xai: "xAI",
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  custom: "Custom",
+};
+
+export function dictationMessage(text: string): string {
+  const message = Array.from(text.replace(/\p{Cc}/gu, ""))
+    .slice(0, maxDictationEndMessageLength)
+    .join("");
+  return message.trim() ? message : "Dictation failed.";
+}
 
 /** Sizes in decimal units: MB below 1 GB, and GB to two places from 1 GB up. */
 export function formatSize(bytes: number): string {
