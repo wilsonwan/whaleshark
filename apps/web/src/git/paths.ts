@@ -6,6 +6,13 @@ const isControl = (code: number) => code < 0x20 || (code >= 0x7f && code <= 0x9f
 
 const isHidden = (code: number) => hiddenRanges.some(([low, high]) => code >= low && code <= high);
 
+export function hasHiddenCharacters(text: string): boolean {
+  for (const character of text) {
+    if (isHidden(character.codePointAt(0)!)) return true;
+  }
+  return false;
+}
+
 function controlCode(code: number): string {
   return (
     namedControls[code] ??

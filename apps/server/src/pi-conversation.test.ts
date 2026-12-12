@@ -205,6 +205,8 @@ test("a malformed response cannot clear a stop or abort the next turn", () => {
   settle();
   expect(events.slice(1)).toEqual([
     { type: "turn-ended", outcome: "interrupted" },
+    expect.objectContaining({ type: "usage", totalsOnly: true }),
+    expect.objectContaining({ type: "usage", totalsOnly: true }),
     { type: "turn-ended", outcome: "done" },
   ]);
 });
@@ -559,6 +561,7 @@ test("only the latest valid context is reported, before the final settlement", (
   reply(9, { contextUsage: { tokens: 3, contextWindow: 2 } });
   expect(events.slice(1)).toEqual([
     { type: "context", used: 3, limit: 2 },
+    expect.objectContaining({ type: "usage", totalsOnly: true }),
     { type: "turn-ended", outcome: "done" },
   ]);
 });
@@ -572,9 +575,10 @@ test("manual compaction joins events to a single reply and hides both summaries"
   send({ type: "compaction_end", reason: "manual", result });
   settle();
   reply(1, result);
-  expect(events).toHaveLength(2);
+  expect(events).toHaveLength(3);
   reply(2, { contextUsage: null });
   expect(events).toMatchObject([
+    { type: "usage", totalsOnly: true },
     { type: "item-added", key: "1/compact/1", content: { status: "running", tokensBefore: null } },
     {
       type: "item-changed",
@@ -603,6 +607,7 @@ test("a refusal fails manual compaction, a stop leaves the unfinished item for c
   reply(4);
   reply(2, {}, { success: false, error: "aborted" });
   expect(events.slice(3)).toMatchObject([
+    { type: "usage", totalsOnly: true },
     { content: { status: "running" } },
     { outcome: "interrupted" },
   ]);

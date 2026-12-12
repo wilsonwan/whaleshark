@@ -422,10 +422,45 @@ export async function exercisePiConversation(
   out("Passed image and file");
 }
 
-export async function runPiCheck(conversation = false, tools = false) {
+export async function exercisePiUsage(root: string, connection: Connection, out: Out) {
+  const { client } = connection;
+  const { agents } = await client.call("agents.list", {});
+  const pi = agents.find((agent) => agent.id === "pi");
+  requireResult(pi?.state === "ready", `Skipped the usage check. Pi is ${pi?.state ?? "missing"}.`);
+  const folder = join(root, "usage");
+  await mkdir(folder);
+  const session = await project(connection, folder, true);
+  await client.call("sessions.rename", { session, title: "Pi usage check" });
+  const since = Date.now();
+  await turns(connection, session, out).check("reply", "Return just ok.", repliesOk);
+  const { rows } = await client.call("usage.report", {
+    agent: "pi",
+    by: "model",
+    since,
+    until: Date.now() + 1,
+  });
+  const [row] = rows;
+  requireResult(
+    rows.length === 1 &&
+      !!row &&
+      "model" in row &&
+      !!row.model &&
+      row.turns === 1 &&
+      row.priced === "reported" &&
+      !!(row.input || row.output || row.cacheRead || row.cacheWrite),
+    "Expected one model with tokens and a cost reported by Pi.",
+  );
+  out(
+    `Pi ${pi.version} ${row.model} used ${row.input} input, ${row.output} output, ${row.cacheRead} cache read and ${row.cacheWrite} cache write tokens for ${row.reportedCostMicros} millionths of a dollar.`,
+  );
+}
+
+export async function runPiCheck(mode?: string) {
+  const tools = mode === "--tools";
+  const usage = mode === "--usage";
   const out: Out = (text) => console.log(text);
   const folder = piFolder(process.env as Record<string, string>);
-  const before = tools ? undefined : await piHashes(folder);
+  const before = tools || usage ? undefined : await piHashes(folder);
   const toolsLog = new PiCheckLog();
   const controller = new AbortController();
   const root = await mkdtemp(join(tmpdir(), "ws-pi-"));
@@ -459,7 +494,7 @@ export async function runPiCheck(conversation = false, tools = false) {
       {
         ...process.env,
         WHALESHARK_TERMINAL_HOST: "detached",
-        ...(tools && { PI_CODING_AGENT_SESSION_DIR: store }),
+        ...((tools || usage) && { PI_CODING_AGENT_SESSION_DIR: store }),
       },
       log,
     );
@@ -484,7 +519,8 @@ export async function runPiCheck(conversation = false, tools = false) {
         out,
         ask: (signal) => dummyValue(AbortSignal.any([controller.signal, signal])),
       });
-    } else if (conversation) {
+    } else if (usage) await exercisePiUsage(root, await connect(), out);
+    else if (mode === "--conversation") {
       const env = process.env as Record<string, string>;
       const program = installedPi(env);
       requireResult(!!program, "Pi is missing. Skipped the conversation check.");
