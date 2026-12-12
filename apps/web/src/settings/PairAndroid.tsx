@@ -18,7 +18,7 @@ const samplePairing: DesktopPairing = {
     const text =
       "whaleshark-pair 1\nname studio\nuser sam\n" +
       addresses.map(({ address, type }) => `addr ${address} ${port} ${type} ${key}\n`).join("");
-    return { kind: "code", name: "studio", text, addresses, omitted: [] };
+    return { kind: "code", name: "studio", text, addresses, omitted: [], retryAfterMs: 5000 };
   },
   cancel() {},
 };
@@ -117,9 +117,12 @@ function PairingDialog({
     let cooldown: ReturnType<typeof setTimeout>;
     const start = () => {
       nextRead.current = performance.now() + 5000;
-      cooldown = setTimeout(() => setReady(true), 5000);
       void pairing.read(request.port).then((result) => {
-        if (active) setReply(result);
+        if (!active) return;
+        setReply(result);
+        nextRead.current = performance.now() + result.retryAfterMs;
+        if (result.retryAfterMs === 0) setReady(true);
+        else cooldown = setTimeout(() => setReady(true), result.retryAfterMs);
       });
     };
     const delay = Math.ceil(nextRead.current - performance.now());
@@ -144,6 +147,8 @@ function PairingDialog({
     if (port !== request.port) refresh();
   };
   const messages = {
+    "too-large":
+      "An SSH server answered on this computer, but none of its host keys fits in a pairing code. Add this computer by hand in the Android app.",
     "no-answer": `No SSH server answered on this computer at port ${request.port}. The phone connects over SSH, so turn on the SSH server, then refresh. If this computer uses only Tailscale SSH, add it by hand in the Android app.`,
     "no-address": "This computer has no network address a phone could reach.",
     missing: "The ssh-keyscan program was not found. Install the OpenSSH client programs.",
@@ -190,7 +195,7 @@ function PairingDialog({
           ) : (
             <p role="status">{messages[reply.kind]}</p>
           )}
-          {"omitted" in reply
+          {reply.kind === "code" || reply.kind === "too-large"
             ? reply.omitted.map((address) => (
                 <p key={address}>{address} was left out, so that the code stays readable.</p>
               ))

@@ -196,10 +196,15 @@ export function installPairingBridge(
   ipc: ServerIpc,
   window: Pick<PromptWindow, "webContents" | "isDestroyed">,
   log: (line: string) => void,
-  read = readPairing,
+  read = (port: number, signal: AbortSignal, onScanStart: () => void) =>
+    readPairing(port, signal, process.env, undefined, onScanStart),
 ) {
   let current: AbortController | undefined;
   let nextRead = 0;
+  const started = () => {
+    nextRead = performance.now() + 5000;
+  };
+  const remaining = () => Math.max(0, Math.ceil(nextRead - performance.now()));
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     !window.isDestroyed() && fromOwnPage(window, event);
   const cancel = () => {
@@ -219,7 +224,7 @@ export function installPairingBridge(
     current = new AbortController();
     const { signal } = current;
     try {
-      const wait = Math.ceil(nextRead - performance.now());
+      const wait = remaining();
       if (wait > 0)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, wait);
@@ -233,16 +238,17 @@ export function installPairingBridge(
           );
         });
       if (signal.aborted) return;
-      nextRead = performance.now() + 5000;
-      const reply = await read(port, signal, process.env);
+      started();
+      const reply = await read(port, signal, started);
       if (signal.aborted) return;
       log(
         `Pairing: ${reply.kind}, ${reply.kind === "code" ? reply.addresses.length : 0} addresses`,
       );
-      return reply;
+      return { ...reply, retryAfterMs: remaining() };
     } catch {
-      if (!signal.aborted) log("Pairing: failed");
-      return;
+      if (signal.aborted) return;
+      log("Pairing: failed");
+      return { kind: "failed", retryAfterMs: remaining() };
     } finally {
       if (current?.signal === signal) current = undefined;
     }

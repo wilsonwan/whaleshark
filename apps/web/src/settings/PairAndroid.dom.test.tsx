@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { readPairingQr } from "./read-pairing-qr";
 import { readDesktop } from "../desktop/desktop";
-import type { DesktopPairing, PairingCode, PairingReply } from "../desktop/pairing";
+import type { DesktopPairing, PairingReply } from "../desktop/pairing";
 import { createServerSource } from "../sessions/server-source";
 import { renderApp } from "../test/app";
 import { connectedState } from "../test/machines";
@@ -13,7 +14,8 @@ const encoded = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE
 const header = "whaleshark-pair 1\nname studio\nuser sam\n";
 const lan = `addr 192.168.1.20 22 ssh-ed25519 ${encoded}\n`;
 const example = header + `addr 100.101.102.103 22 ssh-ed25519 ${encoded}\n` + lan;
-const code: PairingCode = {
+const code: PairingReply = {
+  retryAfterMs: 5000,
   kind: "code",
   name: "studio",
   addresses: [{ address: "192.168.1.20", type: "ssh-ed25519", fingerprint, tailnet: false }],
@@ -121,10 +123,11 @@ const advance = (ms: number) =>
 test("Refresh is unavailable for five seconds, then replaces each failure with a new read", async () => {
   const read = vi
     .fn<DesktopPairing["read"]>()
-    .mockResolvedValueOnce({ kind: "no-address" })
-    .mockResolvedValueOnce({ kind: "missing" })
-    .mockResolvedValueOnce({ kind: "invalid-user" })
-    .mockResolvedValueOnce({ kind: "no-answer", omitted: [] })
+    .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "no-address" })
+    .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "missing" })
+    .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "invalid-user" })
+    .mockResolvedValueOnce({ retryAfterMs: 5000, kind: "no-answer" })
+    .mockResolvedValueOnce({ kind: "too-large", omitted: ["192.168.1.20"], retryAfterMs: 5000 })
     .mockResolvedValueOnce(code);
   const dialog = await open({ read, cancel: vi.fn() });
   const refresh = dialog.getByRole<HTMLButtonElement>("button", { name: "Refresh" });
@@ -133,6 +136,7 @@ test("Refresh is unavailable for five seconds, then replaces each failure with a
     "The ssh-keyscan program was not found. Install the OpenSSH client programs.",
     "Your user name cannot be put in a code. Add this computer by hand in the Android app.",
     "No SSH server answered on this computer at port 22. The phone connects over SSH, so turn on the SSH server, then refresh. If this computer uses only Tailscale SSH, add it by hand in the Android app.",
+    "An SSH server answered on this computer, but none of its host keys fits in a pairing code. Add this computer by hand in the Android app.",
   ]) {
     expect(dialog.getByText(message)).toBeTruthy();
     expect(dialog.queryByRole("img")).toBeNull();
@@ -145,7 +149,7 @@ test("Refresh is unavailable for five seconds, then replaces each failure with a
       fireEvent.click(refresh);
     });
   }
-  expect(read).toHaveBeenCalledTimes(5);
+  expect(read).toHaveBeenCalledTimes(6);
   expect(
     dialog.getByRole("img", { name: "Pairing code for studio, with 1 addresses" }),
   ).toBeTruthy();
@@ -164,7 +168,7 @@ test("Refresh is unavailable for five seconds, then replaces each failure with a
 test("Enter and blur commit a valid port once and collapse changes until five seconds pass", async () => {
   const read = vi
     .fn<DesktopPairing["read"]>()
-    .mockResolvedValue({ kind: "no-answer", omitted: [] });
+    .mockResolvedValue({ retryAfterMs: 5000, kind: "no-answer" });
   const dialog = await open({ read, cancel: vi.fn() });
   const field = dialog.getByRole<HTMLInputElement>("textbox", { name: "SSH port" });
   expect(field.value).toBe("22");
@@ -200,11 +204,90 @@ test("discard malformed replies and a bridge without cancellation", async () => 
   for (const bad of [
     null,
     { kind: "other" },
+    { ...code, retryAfterMs: -1 },
+    { ...code, retryAfterMs: 5001 },
+    { ...code, retryAfterMs: NaN },
     { ...code, text: "x".repeat(998) },
     { ...code, addresses: [null] },
     { ...code, omitted: ["\n"] },
   ]) {
     const pairing = readDesktop({ pairing: { read: async () => bad, cancel: vi.fn() } }).pairing!;
-    expect(await pairing.read(22)).toEqual({ kind: "failed" });
+    expect(await pairing.read(22)).toEqual({ retryAfterMs: 5000, kind: "failed" });
   }
+});
+
+test("after reopening, Refresh waits for the deadline reported by the delayed read", async () => {
+  const read = vi
+    .fn<DesktopPairing["read"]>()
+    .mockResolvedValueOnce(code)
+    .mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(code), 4900)));
+  const first = await open({ read, cancel: vi.fn() });
+  await advance(100);
+  fireEvent.click(first.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  await advance(5000);
+  const dialog = within(screen.getByRole("dialog", { name: "Pair Android device" }));
+  const refresh = dialog.getByRole<HTMLButtonElement>("button", { name: "Refresh" });
+  expect(refresh.disabled).toBe(true);
+  fireEvent.click(refresh);
+  expect(dialog.getByRole("img")).toBeTruthy();
+  await advance(4899);
+  expect(refresh.disabled).toBe(true);
+  await advance(1);
+  expect(refresh.disabled).toBe(false);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("copy the exact QR text after changing port and warn only about the included tailnet address", async () => {
+  const hosts = ["100.64.2.3", "10.0.0.2", "192.168.1.20"];
+  const text = header + hosts.map((host) => `addr ${host} 65535 ssh-ed25519 ${encoded}\n`).join("");
+  const addresses = hosts.map((address, i) => ({
+    address,
+    tailnet: i === 0,
+    type: "ssh-ed25519",
+    fingerprint,
+  }));
+  const read = vi
+    .fn<DesktopPairing["read"]>()
+    .mockResolvedValueOnce({ ...code, omitted: [hosts[0]!] })
+    .mockResolvedValueOnce({ ...code, text, addresses, omitted: [], retryAfterMs: 1200 })
+    .mockResolvedValueOnce({
+      ...code,
+      text: header + text.split("\n").slice(4).join("\n"),
+      addresses: addresses.slice(1),
+      omitted: [hosts[0]!],
+      retryAfterMs: 0,
+    });
+  const dialog = await open({ read, cancel: vi.fn() });
+  expect(dialog.queryByText(/If Tailscale SSH is on/)).toBeNull();
+  const port = dialog.getByRole("textbox", { name: "SSH port" });
+  fireEvent.change(port, { target: { value: "65535" } });
+  fireEvent.blur(port);
+  await advance(5000);
+  expect(read).toHaveBeenLastCalledWith(65535);
+  const warning =
+    "If Tailscale SSH is on, it may answer your phone with a host key of its own, which this app cannot see. Your phone then says the host key of 100.64.2.3 changed, and does not connect. To fix it, compare the fingerprint the phone was offered with the one another machine in your tailnet has for this computer. Only if they are the same: in the Android app, open this machine's settings, choose Forget host key for that address, connect again, and trust that fingerprint.";
+  expect(dialog.getByText(warning)).toBeTruthy();
+  const decoded = readPairingQr(dialog.getByRole("img"));
+  expect(decoded?.data).toBe(text);
+  expect(dialog.getByRole<HTMLTextAreaElement>("textbox", { name: "Pairing text" }).value).toBe(
+    text,
+  );
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: "Copy" }));
+  });
+  expect(await navigator.clipboard.readText()).toBe(decoded!.data);
+  const refresh = dialog.getByRole<HTMLButtonElement>("button", { name: "Refresh" });
+  await advance(1199);
+  expect(refresh.disabled).toBe(true);
+  await advance(1);
+  expect(refresh.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(refresh);
+  });
+  expect(dialog.queryByText(/If Tailscale SSH is on/)).toBeNull();
+  expect(
+    dialog.getByText("100.64.2.3 was left out, so that the code stays readable."),
+  ).toBeTruthy();
+  expect(refresh.disabled).toBe(false);
 });

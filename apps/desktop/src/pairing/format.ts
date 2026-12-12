@@ -119,5 +119,5 @@ export function pairingCode(
     }
     omitted.unshift(pins.pop()!.address);
   }
-  return { kind: "no-answer" as const, omitted };
+  return omitted.length ? { kind: "too-large" as const, omitted } : { kind: "no-answer" as const };
 }

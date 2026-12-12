@@ -1,9 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import jsQR from "jsqr";
-import { expect, test } from "vite-plus/test";
+import { encode } from "uqr";
+import { readPairingQr } from "./read-pairing-qr";
+import { expect, test, vi } from "vite-plus/test";
 import type { PairingCode } from "../desktop/pairing";
 import { PairingQr } from "./PairingQr";
 
+vi.mock("uqr", { spy: true });
 const ed = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
 const hosts = ["100.101.102.103", "192.168.1.20", "10.0.0.1", "fd00::1"];
 
@@ -35,39 +37,6 @@ function code(count: number, key = ed, name = "studio"): PairingCode {
   return { kind: "code", text, name, addresses, omitted: [] };
 }
 
-function raster(svg: HTMLElement) {
-  const width = Number(svg.getAttribute("width"));
-  const size = Number(svg.getAttribute("viewBox")!.split(" ")[2]);
-  const scale = width / size;
-  expect(Number(svg.getAttribute("height"))).toBe(width);
-  expect(svg.getAttribute("viewBox")).toBe(`0 0 ${size} ${size}`);
-  expect(scale).toBe(Math.floor(384 / size));
-  expect(svg.getAttribute("shape-rendering")).toBe("crispEdges");
-  expect(svg.classList.contains("bg-(--qr-light)")).toBe(true);
-  const paths = svg.querySelectorAll("path");
-  expect(paths).toHaveLength(1);
-  expect(paths[0]!.getAttribute("fill")).toBe("var(--qr-dark)");
-  const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
-  const d = paths[0]!.getAttribute("d")!;
-  const runs = [...d.matchAll(/M(\d+) (\d+)h(\d+)v1H\1z/g)];
-  expect(runs.map((run) => run[0]).join("")).toBe(d);
-  const bounds = [size, size, size, size];
-  for (const run of runs) {
-    const [x, y, length] = run.slice(1).map(Number);
-    bounds[0] = Math.min(bounds[0]!, x!);
-    bounds[1] = Math.min(bounds[1]!, y!);
-    bounds[2] = Math.min(bounds[2]!, size - x! - length!);
-    bounds[3] = Math.min(bounds[3]!, size - y! - 1);
-    for (let row = y! * scale; row < (y! + 1) * scale; row++)
-      for (let col = x! * scale; col < (x! + length!) * scale; col++) {
-        const offset = (row * width + col) * 4;
-        pixels.fill(0, offset, offset + 3);
-      }
-  }
-  expect(bounds).toEqual([4, 4, 4, 4]);
-  return jsQR(pixels, width, width, { inversionAttempts: "dontInvert" });
-}
-
 const largeKey = rsa(690);
 const atLimit = code(1, largeKey, "s".repeat(997 - code(1, largeKey, "s").text.length + 1));
 test.each([
@@ -77,7 +46,11 @@ test.each([
   ["the version 25 limit", atLimit],
 ] as const)("%s decodes from the SVG at its displayed size", (_label, value) => {
   render(<PairingQr code={value} />);
-  const decoded = raster(
+  expect(encode).toHaveBeenLastCalledWith(
+    value.text,
+    expect.objectContaining({ maxVersion: 25, ecc: "M", boostEcc: true }),
+  );
+  const decoded = readPairingQr(
     screen.getByRole("img", {
       name: `Pairing code for ${value.name}, with ${value.addresses.length} addresses`,
     }),

@@ -377,12 +377,17 @@ test("only the main frame can change a machine or receive progress", async () =>
   expect(install).not.toHaveBeenCalled();
 });
 
+function pairingWindow() {
+  const { send, ipc, window, own } = setup();
+  const events = new EventEmitter();
+  const webContents = Object.assign(window.webContents, { on: events.on.bind(events) });
+  return { send, ipc, window: { ...window, webContents }, own, events };
+}
+
 test("pairing is local to the main frame and limits read starts across cancellation", async () => {
   vi.useFakeTimers();
   try {
-    const { send, ipc, window, own } = setup();
-    const events = new EventEmitter();
-    const webContents = Object.assign(window.webContents, { on: events.on.bind(events) });
+    const { send, ipc, window, own, events } = pairingWindow();
     const log = vi.fn();
     const read = vi.fn(async (_port: number, _signal: AbortSignal) => ({
       kind: "code" as const,
@@ -391,7 +396,7 @@ test("pairing is local to the main frame and limits read starts across cancellat
       omitted: [],
       addresses: [{ address: "10.1.2.3", type: "ssh-rsa", fingerprint: "key", tailnet: false }],
     }));
-    installPairingBridge(ipc, { ...window, webContents }, log, read);
+    installPairingBridge(ipc, window, log, read);
     const other = { ...own, senderFrame: {} };
     const { read: channel, cancel } = pairingChannels;
     for (const port of [0, -1, 1.5, 65536, "22", null])
@@ -401,13 +406,14 @@ test("pairing is local to the main frame and limits read starts across cancellat
     expect(read).not.toHaveBeenCalled();
     expect(await send(channel, own, 22)).toMatchObject({ kind: "code" });
     expect(log.mock.calls).toEqual([["Pairing: code, 1 addresses"]]);
-    const delayed = send(channel, own, 2222);
+    send(cancel, own);
+    const delayed = send(channel, own, 65535);
     send(cancel, other);
     await vi.advanceTimersByTimeAsync(4999);
     expect(read).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
-    expect(await delayed).toMatchObject({ kind: "code" });
-    expect(read.mock.calls[1]![0]).toBe(2222);
+    expect(await delayed).toMatchObject({ kind: "code", retryAfterMs: 5000 });
+    expect(read.mock.calls[1]![0]).toBe(65535);
     const pending = send(channel, own, 23);
     send(cancel, own);
     expect(await pending).toBeUndefined();
@@ -423,6 +429,55 @@ test("pairing is local to the main frame and limits read starts across cancellat
       expect(await response).toBeUndefined();
       await vi.advanceTimersByTimeAsync(5000);
     }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a slow status lookup does not let two batches of key scans start together", async () => {
+  vi.useFakeTimers();
+  try {
+    const { send, ipc, window, own } = pairingWindow();
+    const starts: number[] = [];
+    const read = async (_port: number, _signal: AbortSignal, scanStarted: () => void) => {
+      if (!starts.length) await new Promise((resolve) => setTimeout(resolve, 5000));
+      starts.push(performance.now());
+      scanStarted();
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return { kind: "no-answer" as const };
+    };
+    installPairingBridge(ipc, window, vi.fn(), read);
+    const first = send(pairingChannels.read, own, 22);
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(await first).toMatchObject({ retryAfterMs: 3800 });
+    const second = send(pairingChannels.read, own, 22);
+    await vi.advanceTimersByTimeAsync(3799);
+    expect(starts).toEqual([5000]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(starts).toEqual([5000, 10000]);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(await second).toMatchObject({ retryAfterMs: 3800 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("cancel a running read and reopen without shortening the five-second wait", async () => {
+  vi.useFakeTimers();
+  try {
+    const { send, ipc, window, own } = pairingWindow();
+    const read = vi.fn(async () => ({ kind: "no-address" as const }));
+    installPairingBridge(ipc, window, vi.fn(), read);
+    const first = send(pairingChannels.read, own, 22);
+    send(pairingChannels.cancel, own);
+    const second = send(pairingChannels.read, own, 22);
+    expect(await first).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(read).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await second).toMatchObject({ kind: "no-address", retryAfterMs: 5000 });
+    expect(read).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

@@ -114,6 +114,7 @@ test("key type, length prefix, payload and base64 must all match", () => {
   for (const [type, value] of [
     ["ssh-dss", key("ssh-dss")],
     [ed, key(rsa)],
+    ["ecdsa-sha2-nistp256", key("ecdsa-sha2-nistp384")],
     [ed, encoded + "!"],
     [ed, badLength.toString("base64")],
     [ed, key(ed, 15)],
@@ -154,7 +155,25 @@ test("one address fits at 997 bytes and is omitted at 998", () => {
   const limit = pairingCode({ ...computer, name }, scans);
   expect(limit.kind === "code" && limit.text.length).toBe(997);
   expect(pairingCode({ ...computer, name: name + "x" }, scans)).toEqual({
-    kind: "no-answer",
+    kind: "too-large",
     omitted: [address],
+  });
+});
+
+test("distinguish an oversized RSA key from a server that did not answer", () => {
+  const bytes = Buffer.alloc(791, 1);
+  bytes.writeUInt32BE(7);
+  bytes.write("ssh-rsa", 4);
+  bytes.writeUInt32BE(3, 11);
+  bytes.writeUIntBE(65537, 15, 3);
+  bytes.writeUInt32BE(769, 18);
+  bytes[22] = 0;
+  bytes[23] = 255;
+  const output = `${lan.address} ssh-rsa ${bytes.toString("base64")}`;
+  const silent = { ...pin, output: "" };
+  expect(pairingCode(computer, [silent])).toMatchObject({ kind: "no-answer" });
+  expect(pairingCode(computer, [silent, { ...lan, output }])).toEqual({
+    kind: "too-large",
+    omitted: [lan.address],
   });
 });

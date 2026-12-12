@@ -13,10 +13,11 @@ export interface PairingCode {
   omitted: string[];
 }
 
-export type PairingReply =
+export type PairingReply = { retryAfterMs: number } & (
   | PairingCode
-  | { kind: "no-answer"; omitted: string[] }
-  | { kind: "invalid-user" | "missing" | "no-address" | "failed" };
+  | { kind: "too-large"; omitted: string[] }
+  | { kind: "invalid-user" | "missing" | "no-address" | "failed" | "no-answer" }
+);
 
 export interface DesktopPairing {
   read(port: number): Promise<PairingReply>;
@@ -29,13 +30,21 @@ const address = (value: unknown) =>
 function validReply(value: unknown): value is PairingReply {
   if (!value || typeof value !== "object") return false;
   const reply = value as PairingReply;
-  if (reply.kind === "invalid-user" || reply.kind === "no-address" || reply.kind === "missing")
+  if (!Number.isInteger(reply.retryAfterMs) || reply.retryAfterMs < 0 || reply.retryAfterMs > 5000)
+    return false;
+  if (
+    reply.kind === "no-answer" ||
+    reply.kind === "failed" ||
+    reply.kind === "invalid-user" ||
+    reply.kind === "no-address" ||
+    reply.kind === "missing"
+  )
     return true;
-  if (reply.kind !== "code" && reply.kind !== "no-answer") return false;
+  if (reply.kind !== "code" && reply.kind !== "too-large") return false;
   if (!Array.isArray(reply.omitted) || reply.omitted.length > 8 || !reply.omitted.every(address))
     return false;
   return (
-    reply.kind === "no-answer" ||
+    reply.kind === "too-large" ||
     (typeof reply.name === "string" &&
       /^[ -~]{1,64}$/.test(reply.name) &&
       typeof reply.text === "string" &&
@@ -65,9 +74,9 @@ export function readPairing(value: unknown): DesktopPairing | undefined {
         const result: unknown = await source.read(port);
         if (validReply(result)) return result;
       } catch {
-        return { kind: "failed" };
+        return { kind: "failed", retryAfterMs: 5000 };
       }
-      return { kind: "failed" };
+      return { kind: "failed", retryAfterMs: 5000 };
     },
     cancel: () => source.cancel(),
   };

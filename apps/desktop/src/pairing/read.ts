@@ -24,6 +24,7 @@ export async function readPairing(
   signal: AbortSignal,
   env: NodeJS.ProcessEnv,
   spawn?: Spawn,
+  onScanStart?: () => void,
 ) {
   const user = os.userInfo().username;
   if (!validUser(user)) return { kind: "invalid-user" } as const;
@@ -47,6 +48,7 @@ export async function readPairing(
     status?.kind === "done" && status.exitCode === 0 ? status.output : "",
   );
   if (!addresses.length) return { kind: "no-address" } as const;
+  onScanStart?.();
   const scans = await Promise.all(
     addresses.map(async (candidate) => {
       const result = await runLimited(
