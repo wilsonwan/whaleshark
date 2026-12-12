@@ -1214,6 +1214,13 @@ export class Sessions implements ToolSessions {
     return this.#options.projects.get(live.record.project);
   }
 
+  hasRunningTurn(agent: string): boolean {
+    for (const live of this.#sessions.values()) {
+      if (live.record.agent === agent && live.turn !== undefined) return true;
+    }
+    return false;
+  }
+
   /** Fails with `unknown_agent` when no adapter has the id. */
   adapter(agent: string): AgentAdapter {
     const adapter = this.#adapters.get(agent);

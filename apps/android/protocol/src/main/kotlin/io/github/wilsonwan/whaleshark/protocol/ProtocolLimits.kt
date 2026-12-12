@@ -22,6 +22,7 @@ object ProtocolLimits {
     const val MAX_REQUEST_KIND_LENGTH = 64
     const val MAX_REQUEST_ID_LENGTH = 64
     const val MAX_ITEM_ID_LENGTH = 100
+    const val MAX_NOTICE_LENGTH = 4000
     const val MAX_HOLD_REASON_LENGTH = 80
     const val MAX_REQUEST_TITLE_LENGTH = 200
     const val MAX_REQUEST_REASON_LENGTH = 4000
