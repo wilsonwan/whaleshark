@@ -24,7 +24,7 @@ describe("the security and session defaults", () => {
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(titles).toEqual(["Appearance", "Security and session defaults"]);
+    expect(titles).toEqual(["Appearance", "Security and session defaults", "Worktrees"]);
     expect(
       within(group).getByText(
         "New sessions start in this mode, or in the nearest mode their agent offers.",

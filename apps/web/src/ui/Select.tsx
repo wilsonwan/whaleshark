@@ -7,6 +7,8 @@ import { Revealed } from "./Revealed";
 export interface SelectItem<Value extends string> {
   value: Value;
   label: string;
+  group?: string;
+  accessibleName?: string;
   disabled?: boolean;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
@@ -46,6 +48,41 @@ export function Select<Value extends string>({
   className,
   ...triggerProps
 }: SelectProps<Value>) {
+  const option = (item: SelectItem<Value>) => (
+    <BaseSelect.Item
+      key={item.value}
+      aria-label={item.accessibleName}
+      value={item.value}
+      disabled={item.disabled}
+      className={cx(
+        "flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-small outline-none",
+        "data-highlighted:bg-hover",
+        disabledLook,
+      )}
+    >
+      <span className="flex size-3.5 shrink-0 text-accent">
+        <BaseSelect.ItemIndicator className="flex">
+          <Check className="size-3.5" strokeWidth={2} />
+        </BaseSelect.ItemIndicator>
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <BaseSelect.ItemText className="min-w-0 truncate">
+          <Revealed text={item.label} />
+        </BaseSelect.ItemText>
+        {item.detail ? (
+          <span className="text-meta wrap-anywhere text-muted">
+            <Revealed text={item.detail} />
+          </span>
+        ) : null}
+      </span>
+    </BaseSelect.Item>
+  );
+  const groups = new Map<string | undefined, SelectItem<Value>[]>();
+  for (const item of items) {
+    const group = groups.get(item.group);
+    if (group) group.push(item);
+    else groups.set(item.group, [item]);
+  }
   return (
     <BaseSelect.Root
       items={items.map(drawn)}
@@ -89,34 +126,18 @@ export function Select<Value extends string>({
         >
           <BaseSelect.Popup className="floating-layer max-w-[min(var(--available-width),--spacing(80))] min-w-(--anchor-width) rounded-md">
             <BaseSelect.List className="max-h-(--available-height) overflow-y-auto p-1">
-              {items.map((item) => (
-                <BaseSelect.Item
-                  key={item.value}
-                  value={item.value}
-                  disabled={item.disabled}
-                  className={cx(
-                    "flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-small outline-none",
-                    "data-highlighted:bg-hover",
-                    disabledLook,
-                  )}
-                >
-                  <span className="flex size-3.5 shrink-0 text-accent">
-                    <BaseSelect.ItemIndicator className="flex">
-                      <Check className="size-3.5" strokeWidth={2} />
-                    </BaseSelect.ItemIndicator>
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <BaseSelect.ItemText className="min-w-0 truncate">
-                      <Revealed text={item.label} />
-                    </BaseSelect.ItemText>
-                    {item.detail ? (
-                      <span className="text-meta wrap-anywhere text-muted">
-                        <Revealed text={item.detail} />
-                      </span>
-                    ) : null}
-                  </span>
-                </BaseSelect.Item>
-              ))}
+              {Array.from(groups, ([group, entries]) =>
+                group === undefined ? (
+                  entries.map(option)
+                ) : (
+                  <BaseSelect.Group key={group}>
+                    <BaseSelect.GroupLabel className="px-2 py-1 text-meta text-muted">
+                      {group}
+                    </BaseSelect.GroupLabel>
+                    {entries.map(option)}
+                  </BaseSelect.Group>
+                ),
+              )}
             </BaseSelect.List>
             {notice}
           </BaseSelect.Popup>

@@ -14,25 +14,43 @@ export function extensionExists(path: string) {
   }
 }
 
-export function giveTools(pipe: Duplex, { url, token }: AdapterTools, clock: SessionClock) {
+export function giveTools(
+  pipe: Duplex,
+  { url, token, servers, confirmServers }: AdapterTools,
+  clock: SessionClock,
+  clash?: (name: string) => void,
+) {
   return new Promise<boolean>((resolve) => {
-    let accepted = false;
+    let reply = "";
+    let settled = false;
+    const offered = servers.map((server) => [server.name, server.url.slice(url.length + 3)]);
     const timer = clock.setTimeout(() => finish(false), 30000);
     function finish(success: boolean) {
+      if (settled) return;
+      settled = true;
       clock.clearTimeout(timer);
+      if (success) {
+        const names = servers.flatMap(({ name }, index) => {
+          if (reply[index + 1] === "1") return [name];
+          clash?.(name);
+          return [];
+        });
+        confirmServers?.(names);
+      } else confirmServers?.([]);
       resolve(success);
       pipe.destroy();
     }
     pipe.on("error", () => finish(false));
     pipe.on("data", (bytes: Buffer) => {
-      if (accepted || bytes.length !== 1 || bytes.toString() !== "1") finish(false);
-      else accepted = true;
+      if (reply.length + bytes.length > 1 + servers.length) return finish(false);
+      reply += bytes.toString();
+      if (!/^1[01]*$/.test(reply)) finish(false);
     });
     pipe.once("end", () => {
-      if (pipe.writableFinished) finish(accepted);
-      else pipe.once("finish", () => finish(accepted));
+      if (pipe.writableFinished) finish(reply.length === 1 + servers.length);
+      else pipe.once("finish", () => finish(reply.length === 1 + servers.length));
     });
     pipe.once("close", () => finish(false));
-    pipe.end(JSON.stringify({ url, token }));
+    pipe.end(JSON.stringify({ url, token, ...(servers.length && { servers: offered }) }));
   });
 }

@@ -16,6 +16,7 @@ import {
 /** A listing of one folder's folders, as `folders.list` returns it. */
 export type FolderListing = FoldersListResult;
 export type { FolderEntry };
+export { entryPath } from "@whaleshark/protocol";
 
 /** What went wrong, for people. `code` is the server's error code, when it gave one. */
 export interface Failure {

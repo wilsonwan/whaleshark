@@ -28,18 +28,21 @@ import {
   turnStoppedText,
 } from "./calls.ts";
 import { Refusals, type RefusalReason } from "./refusals.ts";
+import { CommandRelay, type RelaySession, type RelayOptions } from "./command-relay.ts";
+import { maxBodyBytes } from "./relay-buffers.ts";
+import { decodeMessage } from "./relay-message.ts";
 import { TokenStore, type Grant, type McpLink } from "./tokens.ts";
 
 export const endpointHost = "127.0.0.1";
 export const endpointPath = "/mcp";
 export const serverName = "whaleshark";
 
-export const maxConnections = 64;
+export const maxConnections = 256;
 export const headersMs = 10_000;
 export const bodyMs = 10_000;
 export const idleMs = 60_000;
 export const maxHeaderBytes = 16 * 1024;
-export const maxBodyBytes = 256 * 1024;
+export { maxBodyBytes };
 export const maxMcpSessionsPerToken = 4;
 /** How long ending a token's calls waits for their answers to be written before it closes their streams. */
 export const answerWaitMs = 1000;
@@ -57,11 +60,13 @@ const bodyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const parseErrorBody = jsonRpcError(-32700, "Parse error: the body is not JSON");
 
 export interface SessionTools {
+  relay?: (options: RelayOptions) => void;
+  trustChanged?: (project: string) => void;
   /**
    * `revoke` must be called when that adapter session closes. A new grant for the same session
    * revokes the earlier one.
    */
-  grant(session: string): { tools: AdapterTools; revoke: () => void };
+  grant(session: string, context?: RelaySession): { tools: AdapterTools; revoke: () => void };
   /** Ends the running calls of tools that work only during a turn. */
   turnEnded(session: string, stopped: boolean): void;
 }
@@ -81,12 +86,14 @@ export function readBody(
   limit: number,
   timeoutMs: number,
   clock: SessionClock = systemSessionClock,
+  signal?: AbortSignal,
 ): Promise<BodyRead> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const finish = (read: BodyRead) => {
       clock.clearTimeout(timer);
+      signal?.removeEventListener("abort", onClose);
       stream.off("data", onData);
       stream.off("end", onEnd);
       stream.off("close", onClose);
@@ -106,6 +113,7 @@ export function readBody(
       finish({ kind: "timed-out" });
       stream.destroy();
     }, timeoutMs);
+    signal?.addEventListener("abort", onClose, { once: true });
     stream.on("data", onData);
     stream.on("end", onEnd);
     stream.on("close", onClose);
@@ -148,10 +156,12 @@ export class ToolsEndpoint {
   #host: string;
   #options: ToolsEndpointOptions;
   #clock: SessionClock;
+  #relay?: CommandRelay;
   #tokens = new TokenStore();
   #refusals: Refusals;
   #served: Served | undefined;
   #stopped: Promise<void> | undefined;
+  #reading = new AbortController();
 
   private constructor(http: HttpServer, port: number, options: ToolsEndpointOptions) {
     const host = options.host ?? endpointHost;
@@ -196,7 +206,8 @@ export class ToolsEndpoint {
     const endpoint = new ToolsEndpoint(http, address.port, options);
     http.on("request", (req, res) => {
       endpoint.#handle(req, res).catch((error: unknown) => {
-        options.log(`A request to the tools endpoint failed: ${osReason(error)}`);
+        if (req.url?.startsWith("/mcp/s/")) options.log("An MCP relay request failed.");
+        else options.log(`A request to the tools endpoint failed: ${osReason(error)}`);
         if (!res.headersSent) res.writeHead(500).end();
         else res.destroy();
       });
@@ -210,7 +221,11 @@ export class ToolsEndpoint {
     const calls = new ToolCalls({ ...options, log: this.#options.log });
     this.#served = { catalogue: options.catalogue, calls };
     return {
-      grant: (session) => {
+      relay: (options) => {
+        this.#relay = new CommandRelay(options);
+      },
+      trustChanged: (project) => this.#relay?.trustChanged(project),
+      grant: (session, context) => {
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());
@@ -220,6 +235,8 @@ export class ToolsEndpoint {
             url: this.url,
             token,
             preAllowed: options.catalogue.preAllowed,
+            servers: [],
+            ...(context && this.#relay?.offer(grant, context, this.url)),
             release: revoke,
           },
           revoke,
@@ -240,15 +257,19 @@ export class ToolsEndpoint {
   stop(): Promise<void> {
     if (this.#stopped) return this.#stopped;
     this.#http.close();
+    this.#reading.abort();
     this.#refusals.stop();
     const ending = this.#tokens.all().map((grant) => this.#end(grant, stoppingText));
-    this.#stopped = Promise.all(ending).then(() => this.#http.closeAllConnections());
+    this.#stopped = Promise.all([...ending, this.#relay?.stop()]).then(() =>
+      this.#http.closeAllConnections(),
+    );
     return this.#stopped;
   }
 
   #revoke(grant: Grant): void {
     if (grant.revoked) return;
     this.#tokens.remove(grant);
+    this.#relay?.revoke(grant);
     void this.#end(grant, agentClosedText);
   }
 
@@ -271,7 +292,7 @@ export class ToolsEndpoint {
     headers: Record<string, string> = {},
     body = "",
   ): void {
-    this.#refusals.count(reason);
+    if (!this.#stopped) this.#refusals.count(reason);
     res.writeHead(status, headers).end(body);
   }
 
@@ -282,7 +303,9 @@ export class ToolsEndpoint {
     }
     if (req.headers.host !== this.#host) return this.#refuse(res, 403, "host");
     if (req.headers.origin !== undefined) return this.#refuse(res, 403, "origin");
-    if (req.url?.split("?")[0] !== endpointPath) return this.#refuse(res, 404, "path");
+    const since = this.#clock.now();
+    const serverId = /^\/mcp\/s\/([a-zA-Z0-9_-]{1,64})$/.exec(req.url ?? "")?.[1];
+    if (!serverId && req.url?.split("?")[0] !== endpointPath) return this.#refuse(res, 404, "path");
     if (req.method === undefined || !methods.has(req.method)) {
       return this.#refuse(res, 405, "method", { Allow: [...methods].join(", ") });
     }
@@ -290,9 +313,12 @@ export class ToolsEndpoint {
     if (grant === undefined) {
       return this.#refuse(res, 401, "token", { "WWW-Authenticate": "Bearer" }, unauthorizedBody);
     }
+    const route = serverId ? this.#relay?.find(grant, serverId) : undefined;
+    if (serverId && !route) return this.#refuse(res, 404, "path");
+    const reading = route?.reading.signal ?? this.#reading.signal;
     const sessionId = req.headers["mcp-session-id"];
     const link = typeof sessionId === "string" ? grant.links.get(sessionId) : undefined;
-    if (sessionId !== undefined && link === undefined) {
+    if (sessionId !== undefined && (route ? route.link?.id !== sessionId : link === undefined)) {
       return this.#refuse(
         res,
         404,
@@ -302,27 +328,60 @@ export class ToolsEndpoint {
       );
     }
     let body: unknown;
+    let decoded: ReturnType<typeof decodeMessage>;
     if (req.method === "POST") {
       if (!isJson(req.headers["content-type"])) return this.#refuse(res, 415, "type");
       const declared = Number(req.headers["content-length"]);
+      const budget = route ? this.#relay?.budget : undefined;
+      const reserved =
+        Number.isSafeInteger(declared) && declared >= 0
+          ? Math.min(declared, maxBodyBytes)
+          : maxBodyBytes;
+      const readingLink = route?.link;
+      const release = readingLink?.reserveBody(reserved);
+      if (readingLink && !release) {
+        res.writeHead(503, { Connection: "close" }).end();
+        return;
+      }
+      if (!readingLink && budget && !budget.take(reserved)) {
+        return this.#refuse(res, 503, "budget", { Connection: "close" });
+      }
       const read: BodyRead =
         declared > maxBodyBytes
           ? { kind: "too-large" }
-          : await readBody(req, maxBodyBytes, bodyMs, this.#clock);
+          : await readBody(req, maxBodyBytes, bodyMs, this.#clock, reading);
+      if (release) release();
+      else budget?.release(reserved);
       if (read.kind === "too-large") {
         res.on("finish", () => req.socket.destroy());
         return this.#refuse(res, 413, "size", { Connection: "close" });
       }
-      if (read.kind !== "read") return;
-      try {
-        body = JSON.parse(bodyDecoder.decode(read.bytes));
-      } catch {
-        res.writeHead(400, { "Content-Type": "application/json" }).end(parseErrorBody);
-        return;
-      }
+      if (read.kind !== "read" && !reading.aborted) return;
+      if (reading.aborted) res.setHeader("Connection", "close");
+      else if (read.kind === "read")
+        try {
+          if (route) decoded = decodeMessage(read.bytes);
+          else body = JSON.parse(bodyDecoder.decode(read.bytes));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" }).end(parseErrorBody);
+          return;
+        }
     }
-    if (grant.revoked) {
+    if (grant.revoked || this.#stopped) {
       return this.#refuse(res, 401, "token", { "WWW-Authenticate": "Bearer" }, unauthorizedBody);
+    }
+    if (route) {
+      if (this.#relay?.find(grant, route.id) !== route) return this.#refuse(res, 404, "path");
+      if (reading.aborted || (sessionId !== undefined && route.link?.id !== sessionId))
+        return this.#refuse(
+          res,
+          404,
+          "session",
+          { "Content-Type": "application/json" },
+          sessionNotFoundBody,
+        );
+      this.#relay.handle(route, req, res, decoded, since);
+      return;
     }
     const target = link ?? (req.method === "POST" ? await this.#link(grant) : undefined);
     if (target === undefined) {

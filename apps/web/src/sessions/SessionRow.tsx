@@ -5,6 +5,7 @@ import {
   CircleDashed,
   CircleX,
   Clock,
+  GitBranch,
   GitMerge,
   GitPullRequestClosed,
   LoaderCircle,
@@ -12,6 +13,9 @@ import {
   Square,
 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { plainText } from "../git/paths";
+import { Tooltip } from "../ui/Tooltip";
+import { PathText } from "../git/PathText";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -176,6 +180,7 @@ function DetailLine({ session, project }: { session: Session; project: string })
           <Revealed text={cut(session.agentName, agentNameBound)} />
         </span>
       </span>
+      {session.worktree && <GitBranch aria-hidden className="size-3 shrink-0 text-muted" />}
       {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
       <StateDisplay session={session} />
     </span>
@@ -209,6 +214,7 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
+  const tree = session.worktree ? "Worktree · " + plainText(session.worktree.branch) : undefined;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!plain) return;
@@ -223,12 +229,12 @@ export function SessionRow({
       keys.onMenuKey(event.currentTarget);
     }
   };
-  return (
+  const row = (
     <button
       type="button"
       data-row-id={session.id}
       aria-label={rowName(session, project)}
-      aria-describedby={session.pullRequest ? descriptionId : undefined}
+      aria-describedby={session.pullRequest || tree ? descriptionId : undefined}
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
       onClick={onOpen}
@@ -250,12 +256,28 @@ export function SessionRow({
         </span>
       </TitleLine>
       <DetailLine session={session} project={project} />
-      {session.pullRequest ? (
+      {session.pullRequest || tree ? (
         <span id={descriptionId} className="sr-only">
-          {pullRequestDescription(session.pullRequest)}
+          {[session.pullRequest && pullRequestDescription(session.pullRequest), tree]
+            .filter(Boolean)
+            .join(", ")}
         </span>
       ) : null}
     </button>
+  );
+  return session.worktree ? (
+    <Tooltip
+      side="right"
+      content={
+        <span className="wrap-anywhere">
+          Worktree · <PathText text={session.worktree.branch} />
+        </span>
+      }
+    >
+      {row}
+    </Tooltip>
+  ) : (
+    row
   );
 }
 

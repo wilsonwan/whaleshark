@@ -152,6 +152,7 @@ describe("the adapter's members", () => {
         spendReset: false,
         subagents: false,
         stopSubagent: false,
+        relayedServers: false,
         steer: false,
         commands: false,
         images: false,

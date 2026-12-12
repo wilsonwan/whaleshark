@@ -1,3 +1,4 @@
+import { MachineWorktrees } from "./MachineWorktrees";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import {
@@ -164,6 +165,7 @@ export function GeneralPage() {
         />
       </SettingsGroup>
       <SecurityDefaults />
+      <MachineWorktrees />
     </SettingsPageBody>
   );
 }

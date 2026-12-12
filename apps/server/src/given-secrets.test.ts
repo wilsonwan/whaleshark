@@ -273,3 +273,25 @@ describe("what the holder shows", () => {
     expect(shown).not.toContain("wörd");
   });
 });
+
+test("message checks follow new session values and keep each direction separate", () => {
+  const secrets = holding();
+  const left = secrets.messageChecks([value]);
+  const right = secrets.messageChecks([value]);
+  const first = left();
+  expect(first("prefix " + value.slice(0, 4))).toBe(false);
+  expect(first("other")).toBe(false);
+  expect(right()(value.slice(4))).toBe(false);
+  expect(left()(value.slice(4, 7))).toBe(false);
+  expect(left()(value.slice(7) + " suffix")).toBe(true);
+  secrets.add(1, awkward);
+  expect(right()(awkward)).toBe(true);
+  secrets.forget(1);
+  expect(right()(awkward)).toBe(false);
+});
+
+test("adjacent fragments in the same message are checked before delivery", () => {
+  const check = holding(value).messageChecks([])();
+  expect(check(value.slice(0, 6))).toBe(false);
+  expect(check(value.slice(6))).toBe(true);
+});

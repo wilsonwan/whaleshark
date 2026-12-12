@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
+  readSync,
   fchmodSync,
   fstatSync,
   lstatSync,
@@ -15,6 +17,8 @@ import { join } from "node:path";
 import {
   errorCode,
   maxMcpSecretBytes,
+  mcpSecretSchema,
+  minSecretLength,
   type McpDefinition,
   type McpServer,
 } from "@whaleshark/protocol";
@@ -51,6 +55,12 @@ export function privateFile(stat: Stats, uid: number) {
   return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600 && stat.nlink === 1;
 }
 
+export function shortCredential(value: string) {
+  let count = 0;
+  for (const _ of value) if (++count === minSecretLength) return false;
+  return true;
+}
+
 export class Secrets {
   #dataDir: string;
   #uid: number;
@@ -75,9 +85,63 @@ export class Secrets {
     return path;
   }
 
+  #read(id: string, name: string) {
+    const opened: number[] = [];
+    try {
+      let folder = this.#dataDir;
+      const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      for (const part of ["mcp", "secrets", id]) {
+        const fd = openSync(join(folder, part), flags | constants.O_DIRECTORY);
+        opened.push(fd);
+        const stat = fstatSync(fd);
+        if (stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700) return;
+        folder = "/proc/self/fd/" + fd;
+      }
+      const path = join(folder, "env-" + name);
+      if (!privateFile(lstatSync(path), this.#uid)) return;
+      const fd = openSync(path, flags);
+      opened.push(fd);
+      if (!privateFile(fstatSync(fd), this.#uid)) return;
+      const bytes = Buffer.alloc(maxMcpSecretBytes + 1);
+      let size = 0;
+      while (size < bytes.length) {
+        const count = readSync(fd, bytes, size, bytes.length - size, null);
+        if (!count) break;
+        size += count;
+      }
+      if (size > maxMcpSecretBytes || !privateFile(fstatSync(fd), this.#uid)) return;
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        bytes.subarray(0, size),
+      );
+      return mcpSecretSchema.safeParse(text).data;
+    } catch {
+      return;
+    } finally {
+      for (const fd of opened) closeSync(fd);
+    }
+  }
+
+  hasShortCredential(id: string, names: readonly string[]) {
+    return names.some((name) => {
+      const value = this.#read(id, name);
+      return value !== undefined && shortCredential(value);
+    });
+  }
+
+  environment(id: string, transport: Extract<Transport, { kind: "command" }>) {
+    const entries: [string, string][] = [];
+    for (const name of transport.secretEnv) {
+      const value = this.#read(id, name);
+      if (value === undefined) return;
+      entries.push([name, value]);
+    }
+    return Object.fromEntries(entries);
+  }
+
   list(id: string, transport: Transport) {
     const { kind, names } = credentials(transport);
     if (!names.length) return marked(transport, () => false);
+    if (kind === "env") return marked(transport, (name) => this.#read(id, name) !== undefined);
     try {
       const folder = this.#folder(id, false);
       return marked(transport, (name) => {
