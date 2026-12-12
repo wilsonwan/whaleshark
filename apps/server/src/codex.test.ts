@@ -164,10 +164,39 @@ if (args[0] === "--version") {
   const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
   const thread = env.FAKE_THREAD_ID ?? "thread-1";
   let turns = 0;
+  let skillReads = 0;
+  let lateSwitch;
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
     if (method === "initialize") send({ id, result: { userAgent: "fake" } });
+    else if (method === "model/list") {
+      if (env.FAKE_LIST_THREAD) send({method:"thread/started",params:{}});
+      const data = ["model-1","model-2"].map(model=>({model,isDefault:model==="model-1",defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"},{reasoningEffort:"high"}]}));
+      send({id,result:{data,nextCursor:null}});
+    }
+    else if(method==="thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
+    else if (method === "skills/list") {
+      if (env.FAKE_REFRESH) {
+        const first=++skillReads===1;
+        if (first) send({method:"skills/changed",params:{}});
+        const reply=()=>send({id,result:{data:[{cwd:process.cwd(),skills:[{name:"example",enabled:true,path:first?"/old":"/fresh"}]}]}});
+        if (first) reply();
+        else {
+          const timer=setInterval(()=>{
+            if(!fs.existsSync(env.FAKE_REFRESH)) return;
+            clearInterval(timer);
+            reply();
+          },10);
+        }
+      } else if (env.FAKE_SKILLS && ++skillReads === 1) {
+        for (let i = 0; i < 10; i++) send({method:"skills/changed",params:{}});
+        send({id,result:{data:[{cwd:"/wrong",skills:[]}]}});
+      } else {
+        const skills = env.FAKE_SKILLS ? [{enabled:true,name:"example",path:"/skill",description:""}] : [];
+        send({id,result:{data:[{cwd:process.cwd(),skills}]}});
+      }
+    }
     else if (method === "thread/start" || method === "thread/resume") {
       if (method === "thread/resume" && env.FAKE_RESUME_ERROR) {
         send({ id, error: { code: -32600, message: env.FAKE_RESUME_ERROR } });
@@ -176,12 +205,48 @@ if (args[0] === "--version") {
       send({
         id,
         result: {
-          thread: { id: thread },
-          model: "model-1",
+          thread: { id: message.params.ephemeral ? "temporary" : thread },
+          model: message.params.model ?? env.FAKE_DEFAULT ?? "model-1",
           approvalPolicy: env.FAKE_POLICY ?? "never",
           sandbox: { type: env.FAKE_SANDBOX ?? "dangerFullAccess" },
         },
       });
+    } else if (method === "thread/compact/start") {
+      const event=(name,t,status)=>send({method:name,params:{threadId:thread,turn:{id:t,status}}});
+      const compact=(phase,t)=>send({method:"item/"+phase,params:{threadId:thread,turnId:t,item:{id:"c",type:"contextCompaction"}}});
+      if (env.FAKE_STALE) {
+        send({id,result:{}});
+        event("turn/started","turn-1","inProgress");
+        if(env.FAKE_STALE==="end") event("turn/completed","turn-1","completed");
+        if(env.FAKE_STALE==="only") return;
+      }
+      event("turn/started","turn-3","inProgress");
+      compact("started","turn-3");
+      compact("completed","turn-3");
+      event("turn/completed","turn-3","completed");
+      if(env.FAKE_COMPACT==="reject") send({id,error:{code:-32600,message:"Cannot compact"}});
+    } else if(method==="turn/settings/update"){
+      const scope={threadId:thread,turnId:"turn-"+turns};
+      const item=(phase,key)=>({method:"item/"+phase,params:{...scope,item:{id:key,type:"agentMessage",text:key}}});
+      const end={method:"turn/completed",params:{threadId:thread,turn:{id:scope.turnId,status:"completed"}}};
+      if(env.FAKE_SWITCH==="late"){
+        lateSwitch=id;
+        send(end);
+        return;
+      }
+      const answer=env.FAKE_SWITCH==="missing"?{id,error:{code:-32601,message:"no such method"}}:{id,result:{status:"applied"}};
+      process.stdout.write([item("started","old"),answer,item("completed","old"),item("started","new"),item("completed","new"),end].map(m=>JSON.stringify(m)+"\\n").join(""));
+    } else if (method==="turn/steer"){
+      if (lateSwitch) {
+        send({id:lateSwitch,result:{status:"applied"}});
+        send({id,error:{code:-32600,message:"too late"}});
+        send({method:"item/completed",params:{threadId:thread,turnId:"turn-2",item:{type:"agentMessage",id:"reply",text:"reply"}}});
+        send({method:"turn/completed",params:{threadId:thread,turn:{id:"turn-2",status:"completed"}}});
+        return;
+      }
+      send({id,error:null,result:{turnId:"turn-1"}});
+      send({method:"item/started",params:{threadId:thread,turnId:"turn-1",item:{type:"userMessage",id:"user",clientId:message.params.clientUserMessageId,content:[]}}});
+      send({method:"turn/completed",params:{threadId:thread,turn:{id:"turn-1",status:"completed"}}});
     } else if (method === "turn/start") {
       const turn = "turn-" + ++turns;
       const answer = { id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } };
@@ -190,7 +255,20 @@ if (args[0] === "--version") {
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
       };
       const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
-      if (!env.FAKE_TURN_WAIT) reply();
+      if (env.FAKE_EXIT_COMPACT) {
+        send(answer);
+        send({method:"item/started",params:{threadId:thread,turnId:turn,item:{type:"contextCompaction",id:"c"}}});
+        process.stdout.end(()=>process.exit(1));
+      } else if(env.FAKE_SWITCH || env.FAKE_CONTRADICTION) {
+        if (!env.FAKE_TURN_WAIT) send(answer);
+        else {
+          const timer=setInterval(()=>{
+            if(!fs.existsSync(env.FAKE_TURN_WAIT)) return;
+            clearInterval(timer);
+            send(answer);
+          },10);
+        }
+      } else if (!env.FAKE_TURN_WAIT) reply();
       else {
         const released = setInterval(() => {
           if (!fs.existsSync(env.FAKE_TURN_WAIT)) return;
@@ -279,21 +357,23 @@ const wait = { timeout: 20_000 };
 describe("the adapter's description", () => {
   const adapter = codexAdapter({ locate: () => undefined });
 
-  test("is Codex, in full access only, enforced by the agent, with no capability and no tools", async () => {
+  test("is Codex, in full access only, enforced by the agent, with conversation capabilities and no tools", async () => {
     expect(adapter.id).toBe("codex");
     expect(adapter.name).toBe("Codex");
     expect(adapter.permissionModes).toEqual([{ mode: "full-access", enforcedBy: "agent" }]);
     expect(adapter.capabilities).toEqual({
-      models: false,
-      compact: false,
-      contextUsage: false,
-      steer: false,
-      images: false,
-      files: false,
-      commands: false,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
     });
     expect(adapter.tools).toBeUndefined();
-    expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual([]);
+    await expect(
+      adapter.listModels({ env: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow(notInstalledText);
   });
 });
 
@@ -513,6 +593,7 @@ describe("open", () => {
       );
       expect(events).toEqual([
         { type: "reference", reference: "thread-1" },
+        { type: "commands", commands: [] },
         { type: "turn-ended", outcome: "done" },
       ]);
       expect(h.received()).toEqual([
@@ -521,20 +602,29 @@ describe("open", () => {
           method: "initialize",
           params: {
             clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-            capabilities: null,
+            capabilities: { experimentalApi: true, requestAttestation: false },
           },
         },
         { method: "initialized" },
+        { id: 2, method: "model/list", params: { limit: 100 } },
         {
-          id: 2,
+          id: 3,
           method: "thread/start",
           params: { approvalPolicy: "never", sandbox: "danger-full-access" },
         },
         {
-          id: 3,
+          id: 4,
+          method: "skills/list",
+          params: { cwds: [project] },
+        },
+        {
+          id: 5,
           method: "turn/start",
           params: {
             threadId: "thread-1",
+            model: "model-1",
+            effort: "low",
+            clientUserMessageId: expect.any(String),
             input: [{ type: "text", text: "hello there", text_elements: [] }],
           },
         },
@@ -559,7 +649,9 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).toEqual([
         "initialize",
         "initialized",
+        "model/list",
         "thread/start",
+        "skills/list",
         "turn/start",
         "turn/start",
       ]);
@@ -597,11 +689,22 @@ describe("open", () => {
         () => expect(events.map((event) => event.type)).toContain("turn-ended"),
         wait,
       );
-      expect(h.received()[2]).toEqual({
-        id: 2,
+      expect(h.received()[3]).toEqual({
+        id: 3,
+        method: "thread/start",
+        params: { approvalPolicy: "never", sandbox: "danger-full-access", ephemeral: true },
+      });
+      expect(h.received()[4]).toEqual({
+        id: 4,
+        method: "thread/unsubscribe",
+        params: { threadId: "temporary" },
+      });
+      expect(h.received()[5]).toEqual({
+        id: 5,
         method: "thread/resume",
         params: {
           threadId: "old-thread",
+          model: "model-1",
           approvalPolicy: "never",
           sandbox: "danger-full-access",
           excludeTurns: true,
@@ -622,6 +725,9 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).toEqual([
         "initialize",
         "initialized",
+        "model/list",
+        "thread/start",
+        "thread/unsubscribe",
         "thread/resume",
       ]);
     });
@@ -731,7 +837,219 @@ describe("open", () => {
     );
   });
 
-  describe("the members that do nothing yet", () => {
+  describe("conversation ordering", () => {
+    const ended = async (events: AdapterEvent[], count = 1) =>
+      vi.waitFor(
+        () => expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(count),
+        wait,
+      );
+    test.each(["start", "end", "only"])(
+      "an older turn cannot claim a manual compaction (%s)",
+      async (mode) => {
+        const clock = new TestClock();
+        const h = harness();
+        const { session, events, raw } = await open(h, { FAKE_STALE: mode }, {}, clock);
+        for (let i = 1; i <= 2; i++) {
+          await session.startTurn("x", []);
+          await ended(events, i);
+        }
+        await session.compact();
+        if (mode === "only") {
+          await vi.waitFor(() => expect(raw.at(-1)).toContain("turn-1"), wait);
+          clock.advance(60001);
+        }
+        await ended(events, 3);
+        expect(events.filter((e) => e.type === "turn-ended").at(-1)?.outcome).toBe(
+          mode === "only" ? "failed" : "done",
+        );
+        expect(
+          events.filter((e) => e.type === "item-changed" || e.type === "item-added").at(-1)
+            ?.content,
+        ).toMatchObject({ kind: "compaction", status: mode === "only" ? "failed" : "done" });
+      },
+    );
+    test.each(["silent", "reject"])(
+      "an early compaction end and a %s request produce one failed item",
+      async (mode) => {
+        const clock = new TestClock();
+        const { session, events, raw } = await open(harness(), { FAKE_COMPACT: mode }, {}, clock);
+        await session.compact();
+        if (mode === "silent") {
+          await vi.waitFor(() => expect(raw.at(-1)).toContain("turn/completed"), wait);
+          clock.advance(30000);
+        }
+        await ended(events);
+        expect(events.find((e) => e.type === "turn-ended")?.outcome).toBe("failed");
+        expect(events.filter((e) => e.type === "item-changed").map((e) => e.content)).toEqual([
+          expect.objectContaining({ kind: "compaction", status: "failed" }),
+        ]);
+      },
+    );
+    test("an automatic compaction fails if Codex exits before completion", async () => {
+      const { session, events } = await open(harness(), { FAKE_EXIT_COMPACT: "yes" });
+      await session.startTurn("x", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+      expect(events.at(-2)).toMatchObject({
+        type: "item-changed",
+        content: { kind: "compaction", trigger: "auto", status: "failed" },
+      });
+    });
+    test("a contradictory steer response cannot drain the text again", async () => {
+      const { session, events } = await open(harness(), { FAKE_CONTRADICTION: "yes" });
+      await session.startTurn("x", []);
+      session.steer("key", "more", []);
+      await ended(events);
+      expect(events.find((e) => e.type === "turn-ended")?.outcome).toBe("failed");
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+    });
+    test.each(["live", "waiting", "missing"])(
+      "the active pair is applied in wire order (%s)",
+      async (mode) => {
+        const h = harness();
+        const release = join(root, "release");
+        const { session, events, raw } = await open(h, {
+          FAKE_SWITCH: mode,
+          ...(mode === "waiting" && { FAKE_TURN_WAIT: release }),
+        });
+        await session.startTurn("x", []);
+        await vi.waitFor(
+          () => expect(raw.at(-1)).toContain(mode === "waiting" ? "turn/start" : "turn-1"),
+          wait,
+        );
+        const switching = session.setModel("model-2", "high");
+        writeFileSync(release, "");
+        expect(await switching).toEqual({ outcome: "switched" });
+        await ended(events);
+        expect(h.received().find((m) => m.method === "turn/settings/update")?.params).toEqual({
+          model: "model-2",
+          effort: "high",
+          threadId: "thread-1",
+          turnId: "turn-1",
+        });
+        const after = mode === "missing" ? "model-1" : "model-2";
+        expect(
+          events
+            .filter((e) => e.type === "item-added" || e.type === "item-changed")
+            .map((e) => e.content.kind === "agent" && e.content.model),
+        ).toEqual(["model-1", "model-1", after, after]);
+      },
+    );
+    test("an acknowledgement from an ended turn cannot relabel the following turn", async () => {
+      const { session, events, raw } = await open(harness(), { FAKE_SWITCH: "late" });
+      await session.startTurn("first", []);
+      await vi.waitFor(() => expect(raw.at(-1)).toContain("turn-1"), wait);
+      const switching = session.setModel("model-2", "high");
+      await ended(events);
+      await session.startTurn("second", []);
+      session.steer("signal", "release", []);
+      await ended(events, 2);
+      expect(await switching).toEqual({ outcome: "switched" });
+      expect(events.find((e) => e.type === "item-added")?.content).toMatchObject({
+        model: "model-1",
+      });
+    });
+    test("an unresolved default refuses a reset and preserves the last selection", async () => {
+      const h = harness();
+      const { session, events } = await open(h, { FAKE_DEFAULT: "unlisted" }, { model: "model-1" });
+      await session.startTurn("first", []);
+      await ended(events);
+      expect(await session.setModel(null, null)).toMatchObject({ outcome: "refused" });
+      await session.startTurn("again", []);
+      await ended(events, 2);
+      expect(h.received().at(-1)?.params).toMatchObject({ model: "model-1" });
+    });
+    test.each(["fresh", "reset", "resume"])(
+      "uses the configured model over the catalogue default (%s)",
+      async (mode) => {
+        const h = harness();
+        const { session, events } = await open(
+          h,
+          { FAKE_DEFAULT: "model-2" },
+          {
+            model: mode === "reset" ? "model-1" : null,
+            reference: mode === "resume" ? "thread-1" : undefined,
+          },
+        );
+        if (mode === "reset") {
+          await session.startTurn("first", []);
+          await ended(events);
+          expect(await session.setModel(null, null)).toEqual({ outcome: "switched" });
+        }
+        await session.startTurn("default", []);
+        await ended(events, mode === "reset" ? 2 : 1);
+        expect(
+          h
+            .received()
+            .filter((m) => m.method === "turn/start")
+            .at(-1)?.params,
+        ).toMatchObject({ model: "model-2" });
+        expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
+      },
+    );
+    test("the first invocation on resume waits for an outstanding skills refresh", async () => {
+      const h = harness();
+      const release = join(root, "release");
+      const { session, events } = await open(
+        h,
+        { FAKE_REFRESH: release },
+        { reference: "thread-1" },
+      );
+      await session.startTurn("/example", []);
+      await vi.waitFor(
+        () => expect(h.received().filter((m) => m.method === "skills/list")).toHaveLength(2),
+        wait,
+      );
+      writeFileSync(release, "");
+      await ended(events);
+      expect(h.received().find((m) => m.method === "turn/start")?.params).toMatchObject({
+        input: [{ text: "$example" }, { type: "skill", path: "/fresh" }],
+      });
+    });
+    test("a thread notification from the listing process fails the listing", async () => {
+      const h = harness();
+      const adapter = codexAdapter({ locate: () => h.program });
+      await expect(
+        adapter.listModels({
+          env: h.environment({ FAKE_LIST_THREAD: "1" }),
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("switching and idle calls", () => {
+    test("a burst during a failed skill read queues one refresh and never publishes the other folder", async () => {
+      const h = harness();
+      const { session, events, logs } = await open(h, { FAKE_SKILLS: "yes" });
+      await session.startTurn("first", []);
+      await vi.waitFor(
+        () => expect(events.some((event) => event.type === "commands")).toBe(true),
+        wait,
+      );
+      expect(logs).toContain("Whaleshark could not read the skills of Codex");
+      expect(events.filter((event) => event.type === "commands")).toEqual([
+        { type: "commands", commands: [{ name: "example", description: null, hint: null }] },
+      ]);
+      expect(h.received().filter((message) => message.method === "skills/list")).toHaveLength(2);
+    });
+
+    test("an unavailable stored choice fails the turn until replaced", async () => {
+      const h = harness();
+      const { session, events } = await open(h, {}, { model: "gone" });
+      await session.startTurn("first", []);
+      await vi.waitFor(
+        () => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" }),
+        wait,
+      );
+      expect(h.received().map((message) => message.method)).not.toContain("turn/start");
+      expect(await session.setModel("model-1", null)).toEqual({ outcome: "switched" });
+      await session.startTurn("again", []);
+      await vi.waitFor(
+        () => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "done" }),
+        wait,
+      );
+    });
+
     test("setMode switches to full access without asking Codex", async () => {
       const h = harness();
       const { session, events } = await open(h);
@@ -748,22 +1066,24 @@ describe("open", () => {
       expect(await session.setMode("full-access")).toMatchObject({ outcome: "failed" });
     });
 
-    test("setModel refuses, with a text that says Codex does not switch its model yet", async () => {
+    test("refuses either unavailable value without changing the choice, and fails after close", async () => {
       const h = harness();
-      const { session } = await open(h);
-      expect(await session.setModel("gpt-x", "high")).toEqual({
-        outcome: "refused",
-        text: "Codex does not switch its model through Whaleshark yet",
-      });
-      expect(await session.setModel(null, null)).toMatchObject({ outcome: "refused" });
-      expect(h.received()).toEqual([]);
+      const { session, events } = await open(h);
+      await session.startTurn("first", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+      expect(await session.setModel("wrong", null)).toMatchObject({ outcome: "refused" });
+      expect(await session.setModel("model-1", "wrong")).toMatchObject({ outcome: "refused" });
+      expect(
+        await Promise.all([session.setModel(null, null), session.setMode("full-access")]),
+      ).toEqual([{ outcome: "switched" }, { outcome: "switched" }]);
+      await session.close();
+      expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
     });
 
-    test("steer, compact and answer do nothing and never throw", async () => {
+    test("an idle steer and answer do nothing and never throw", async () => {
       const h = harness();
       const { session, events } = await open(h);
       expect(() => session.steer("k", "more", [])).not.toThrow();
-      expect(await session.compact()).toBeUndefined();
       expect(() =>
         session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
       ).not.toThrow();
