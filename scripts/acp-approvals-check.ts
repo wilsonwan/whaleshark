@@ -532,6 +532,13 @@ export async function askPerson({ details }: RequestItem, ask: Ask): Promise<Ans
     );
     return { kind: "approval", choice: details.choices[index].id };
   }
+  if (details.kind === "secret" && details.label === "check") {
+    const value = await ask(
+      "Enter a disposable test value of 12 to 64 letters or digits. The agent may save it. Never enter a real secret. ",
+    );
+    if (!/^[a-zA-Z0-9]{12,64}$/u.test(value)) throw new Error("Invalid test value");
+    return { kind: "secret", value };
+  }
   if (details.kind !== "question") throw new Error("Unexpected request");
   const answers = [];
   for (const question of details.questions) {
@@ -552,14 +559,20 @@ export async function askPerson({ details }: RequestItem, ask: Ask): Promise<Ans
 }
 
 async function answerAtTerminal(request: RequestItem, signal: AbortSignal): Promise<Answer> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: false });
+  const hidden = request.details.kind === "secret";
+  const rl = createInterface({
+    input: process.stdin,
+    output: hidden ? undefined : process.stderr,
+    terminal: hidden,
+  });
   try {
-    return await askPerson(request, (text) =>
-      rl.question(
+    return await askPerson(request, (text) => {
+      if (hidden) process.stderr.write(text);
+      return rl.question(
         text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? c : " ")),
         { signal },
-      ),
-    );
+      );
+    });
   } finally {
     rl.close();
   }
@@ -585,11 +598,27 @@ export async function answerUntil(
   since: number,
   settled: () => boolean,
   { signal, timing, answer = answerAtTerminal }: AnswerOptions,
+  disposable?: (length: number) => void,
 ) {
   const answered = new Set<string>();
   const end = Date.now() + timing.turnMs;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timing.turnMs)]);
-  const pending = () => nextRequestToAnswer(view.itemsAfter(since), answered);
+  const pending = () => {
+    const items = view.itemsAfter(since);
+    return (
+      nextRequestToAnswer(items, answered) ??
+      (disposable
+        ? items.find(
+            (item): item is RequestItem =>
+              item.kind === "request" &&
+              item.outcome === "open" &&
+              item.details.kind === "secret" &&
+              item.details.label === "check" &&
+              !answered.has(item.request),
+          )
+        : undefined)
+    );
+  };
   while (!settled()) {
     await view.waitFor(
       "an answer or the turn to end",
@@ -600,6 +629,12 @@ export async function answerUntil(
     if (!request || settled()) break;
     deadline.throwIfAborted();
     const decision = await answer(request, deadline);
+    if (decision.kind === "secret") {
+      if (!disposable || request.details.kind !== "secret" || !decision.value)
+        throw new Error("Unexpected secret");
+      disposable(Array.from(decision.value).length);
+      disposable = undefined;
+    }
     deadline.throwIfAborted();
     answered.add(request.request);
     await client.call("sessions.answer", {

@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { messageEvidence, refined, secretResult, checkTools } from "./acp-tools-check.ts";
+import { askPerson, answerUntil } from "./acp-approvals-check.ts";
 import { CheckView } from "./claude-code-check.ts";
 import { acpTest, conversationHooks } from "../apps/server/src/test-acp-hooks.ts";
 import { describe, expect, test } from "vite-plus/test";
@@ -662,3 +664,188 @@ test.each([false, true])(
     }
   },
 );
+
+describe("the tools and titles check", () => {
+  const start = logged("to", {
+    id: 7,
+    method: "session/prompt",
+    params: { sessionId: "a1", prompt: [{ type: "text", text: "show" }] },
+  });
+  const end = logged("from", { id: 7, result: { stopReason: "end_turn" } });
+  const once = { kind: "allow_once", optionId: "private-option", name: "Allow once" };
+  const call = { toolCallId: "action", rawInput: { text: "match" }, origin: true };
+  const request = (params: object = {}) =>
+    logged("from", {
+      method: "session/request_permission",
+      id: "private",
+      params: { toolCall: call, sessionId: "a1", options: [once], ...params },
+    });
+  const selected = logged("to", {
+    id: "private",
+    result: { outcome: { outcome: "selected", optionId: "private-option" } },
+  });
+  const check = (...entries: AcpLogged[]) =>
+    messageEvidence(entries, "s1", "show", "match", {
+      ...acpTest,
+      mcpTool: (call) => (call.origin ? { server: "whaleshark", tool: "show_message" } : undefined),
+    });
+  test("an advance decision needs exactly the observed turn, action and allow-once answer", () => {
+    expect(check(start, request(), selected, end)).toEqual({
+      advance: true,
+      endpoint: true,
+      collision: false,
+      requested: true,
+    });
+    for (const wrong of [
+      { ...request(), session: "other" },
+      request({ sessionId: "else" }),
+      request({ requestId: 6 }),
+      request({ _meta: { requestId: 6 } }),
+      request({ toolCall: { ...call, origin: false } }),
+      request({ toolCall: { ...call, toolCallId: "" } }),
+      request({ toolCall: { ...call, rawInput: { text: "wrong" } } }),
+      request({ options: [once, once] }),
+      request({ options: [once, { ...once, kind: "allow_always" }] }),
+      request({ options: [{ ...once, kind: "allow_always" }] }),
+    ])
+      expect(check(start, wrong, selected, end).advance).toBe(false);
+    expect(check(start, request(), request(), selected, end).advance).toBe(false);
+    expect(check(start, end, request(), selected).requested).toBe(false);
+    expect(check(start, request(), end)).toMatchObject({ requested: true, advance: false });
+    expect(check(start, request(), selected).endpoint).toBe(false);
+    expect(check(start, update({ sessionUpdate: "notice", title: "match" }), end).endpoint).toBe(
+      false,
+    );
+    const evidence = check(
+      start,
+      update({ sessionUpdate: "notice", title: "Name collision private" }),
+      request(),
+      selected,
+      end,
+    );
+    expect(evidence.collision).toBe(true);
+    expect(JSON.stringify(evidence)).not.toContain("private");
+  });
+
+  test("a cancelled permission cannot borrow the reply to a reused RPC id", () => {
+    const other = request({
+      toolCall: { ...call, toolCallId: "other", rawInput: { text: "other" } },
+    });
+    for (const cancel of [
+      logged("to", { id: "private", result: { outcome: { outcome: "cancelled" } } }),
+      logged("from", { method: "$/cancel_request", params: { requestId: "private" } }),
+      logged("to", { id: "private", error: { code: -32603, message: "cancelled" } }),
+    ]) {
+      expect(check(start, request(), cancel, other, selected, end).advance).toBe(false);
+      expect(check(start, request(), cancel, selected, end).advance).toBe(false);
+    }
+    expect(check(start, request(), other, selected, end).advance).toBe(false);
+    for (const id of ["", undefined, 0]) {
+      const withId = (row: AcpLogged) => ({ ...row, message: { ...row.message, id } });
+      expect(check(start, withId(request()), withId(selected), end).advance).toBe(id === 0);
+    }
+  });
+  const secret = item({
+    kind: "request",
+    request: "r",
+    details: { kind: "secret", label: "check", reason: null },
+    outcome: "answered",
+  });
+  test("the length alone cannot confirm discovery or scrubbing", () => {
+    const tool = (
+      name: string,
+      output: string,
+      input: unknown = name === "find_tools" ? { query: "ask_for_secret" } : { label: "check" },
+    ) =>
+      item({
+        kind: "tool",
+        status: "done",
+        duration: 1,
+        tool: {
+          kind: "other",
+          name: "whaleshark__" + name,
+          summary: null,
+          input: JSON.stringify(input),
+          output,
+          outputTruncated: false,
+        },
+      });
+    const find = tool("find_tools", "found");
+    const ask = tool("ask_for_secret", "[secret]");
+    const rows = [find, ask, secret, agentItem("12")];
+    if (ask.kind !== "tool" || ask.tool.kind !== "other") throw new Error("Expected a tool");
+    for (const input of [null, "{"]) {
+      const invalid = { ...ask, tool: { ...ask.tool, input } };
+      expect(secretResult([find, invalid, secret, agentItem("12")], 12)).toBe(false);
+    }
+    expect(secretResult(rows, 12)).toBe(true);
+    for (const row of rows)
+      expect(
+        secretResult(
+          rows.filter((each) => each !== row),
+          12,
+        ),
+      ).toBe(false);
+    expect(secretResult(rows, 13)).toBe(false);
+    expect(secretResult([agentItem("12"), find, ask, secret], 12)).toBe(false);
+    for (const unrelated of [
+      [ask, find, secret],
+      [find, secret, ask],
+      [secret, find, ask],
+      [find, tool("ask_for_secret", "[secret]", { label: "other" }), secret],
+      [tool("find_tools", "found", { query: "other" }), ask, secret],
+      [find, ask, ask, secret],
+      [find, ask, secret, secret],
+      [find, tool("ask_for_secret", "[secret]", null), secret],
+    ])
+      expect(secretResult([...unrelated, agentItem("12")], 12)).toBe(false);
+    expect(
+      secretResult([find, tool("ask_for_secret", "hidden"), secret, agentItem("12")], 12),
+    ).toBe(false);
+  });
+  test("a title must refine the initial text", () => {
+    expect(refined(prompts.reply, prompts.reply)).toBe(false);
+    expect(refined("ok", prompts.reply)).toBe(false);
+    expect(refined(undefined, prompts.reply)).toBe(false);
+    expect(refined("Confirm the reply", prompts.reply)).toBe(true);
+  });
+  test("the person gives a disposable value only for the matching check", async () => {
+    const request = { ...secret, outcome: "open" } as Extract<TimelineItem, { kind: "request" }>;
+    for (const size of [11, 12, 64, 65]) {
+      const decision = askPerson(request, async () => "x".repeat(size));
+      if (size === 11 || size === 65) await expect(decision).rejects.toThrow();
+      else await expect(decision).resolves.toMatchObject({ kind: "secret" });
+    }
+    const view = new CheckView();
+    view.applyItems([request]);
+    const options = {
+      timing: { turnMs: 2000, stopMs: 1000 },
+      signal: new AbortController().signal,
+      answer: () => askPerson(request, async () => "testonly1234"),
+    };
+    let answered = false;
+    let count = 0;
+    const client = {
+      call: async () => {
+        answered = true;
+      },
+    } as unknown as Parameters<typeof answerUntil>[0];
+    await answerUntil(
+      client,
+      view,
+      "s1",
+      0,
+      () => answered,
+      options,
+      (n) => {
+        count = n;
+      },
+    );
+    expect(count).toBe(12);
+    answered = false;
+    expect(
+      await checkTools(client, view, acpTest, "s1", options, async () => [], false),
+    ).toMatchObject([{ status: "unsupported" }, { status: "unsupported" }]);
+    expect(answered).toBe(false);
+  });
+});

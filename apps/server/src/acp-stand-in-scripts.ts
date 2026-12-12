@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { isObject } from "./acp-updates.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { maxItemBytes } from "@whaleshark/protocol";
@@ -8,6 +11,8 @@ export type StandInOutcome = { stopReason: string } | { error: { code: number; m
 
 export interface StandInPlayer {
   readonly sessionId: string;
+  readonly handover?: ReturnType<typeof inspectServers>;
+  readonly signal: AbortSignal;
   readonly prompt: string;
   readonly blocks: readonly Record<string, unknown>[];
   model(): string;
@@ -317,7 +322,292 @@ export const standInCommands = [
   { name: "clear", description: "" },
 ];
 
+function interrupted(signal: AbortSignal) {
+  return new Promise<undefined>((resolve) => {
+    if (signal.aborted) resolve(undefined);
+    else signal.addEventListener("abort", () => resolve(undefined), { once: true });
+  });
+}
+
+export async function playTitle(
+  title: string,
+  player: StandInPlayer,
+  report: (event: string, extra: Record<string, unknown>) => void,
+  release: () => Promise<void>,
+): Promise<StandInOutcome> {
+  const { sessionId } = player;
+  async function cancelled() {
+    await interrupted(player.signal);
+    return { stopReason: "cancelled" };
+  }
+  switch (title) {
+    case "terminal":
+      await player
+        .request("terminal/create", { sessionId, command: "stand-in" })
+        .catch(() => report("refused", {}));
+      break;
+    case "wrong-content":
+      await player.update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "image", text: "Other data" },
+      });
+      break;
+    case "wrong-update":
+      await player.write({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: [] },
+      });
+      break;
+    case "permission":
+    case "question": {
+      const answer =
+        title === "permission"
+          ? await player.request(
+              "session/request_permission",
+              trustPermission(sessionId, player.folder),
+            )
+          : await player.request("elicitation/create", {
+              sessionId,
+              message: "Which colour?",
+              mode: "form",
+              requestedSchema: { type: "object", properties: { colour: { type: "string" } } },
+            });
+      report(title, { answer });
+      return cancelled();
+    }
+    case "tool":
+    case "tool-update":
+      await player.update({
+        sessionUpdate: title === "tool" ? "tool_call" : "tool_call_update",
+        toolCallId: "unexpected",
+        title: "Unexpected tool",
+      });
+      return cancelled();
+    case "broken":
+      await player.write({
+        jsonrpc: "2.0",
+        id: {},
+        method: "session/request_permission",
+        params: trustPermission(sessionId, player.folder),
+      });
+      return cancelled();
+    case "malformed":
+      await player.update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: null },
+      });
+      return cancelled();
+    case "drift":
+      await player.reroute();
+      return cancelled();
+    case "hang":
+      return cancelled();
+    case "exit":
+      return player.exit(1);
+    case "held":
+      await release();
+      break;
+  }
+  await player.update(chunk("agent_thought_chunk", "private thoughts"));
+  await player.update(chunk("agent_message_chunk", "wrong session"), "another-session");
+  if (title === "long") await say(player, ["🌊".repeat(9999), "🌊".repeat(10000), "🌊"], "title");
+  else if (title !== "empty") await say(player, ["Repair the ", "pipeline"], "title");
+  return title === "failure"
+    ? { error: { code: -32603, message: "Title failed" } }
+    : { stopReason: title === "cancelled" ? "cancelled" : "end_turn" };
+}
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+export function inspectServers(
+  method: string,
+  servers: unknown,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+) {
+  if (!Array.isArray(servers) || servers.length > 51) return;
+  const names: string[] = [];
+  let access: { url: string; token: string } | undefined;
+  for (const server of servers) {
+    if (
+      !isObject(server) ||
+      typeof server.name !== "string" ||
+      typeof server.url !== "string" ||
+      !Array.isArray(server.headers)
+    )
+      return;
+    const { name, url, headers } = server;
+    if (!/^[a-z][a-z0-9_-]{0,31}$/u.test(name) || names.includes(name)) return;
+    if (!access) {
+      const value: unknown = headers[0]?.value;
+      if (
+        name !== "whaleshark" ||
+        !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/u.test(url) ||
+        typeof value !== "string" ||
+        !/^Bearer [a-zA-Z0-9_-]{43}$/u.test(value)
+      )
+        return;
+      const token = value.slice(7);
+      if ([...args, ...Object.values(env)].some((entry) => entry?.includes(token))) return;
+      access = { url, token };
+    } else if (!url.startsWith(access.url + "/s/")) return;
+    if (
+      !isDeepStrictEqual(server, {
+        type: "http",
+        name,
+        url,
+        headers: [{ name: "Authorization", value: "Bearer " + access.token }],
+      })
+    )
+      return;
+    names.push(name);
+  }
+  return {
+    access,
+    report: {
+      method,
+      names,
+      count: names.length,
+      digest: digest(JSON.stringify(servers)),
+      toolArgs: args.includes("--with-tools"),
+    },
+  };
+}
+
+async function playMcp(player: StandInPlayer, script: string): Promise<StandInOutcome> {
+  const access = player.handover?.access;
+  if (!access) return { error: { code: -32602, message: "Missing test endpoint" } };
+  const { FakeTools } = await import("./fake-tool-scripts.ts");
+  const tools = new FakeTools(access);
+  const client = await tools.client();
+  const { signal } = player;
+  let waiting: Promise<string | undefined> | undefined;
+  async function call(tool: string, rawInput: Record<string, unknown>) {
+    const toolCallId = player.callId();
+    const name = "whaleshark__" + tool;
+    await player.update({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      name,
+      title: name,
+      kind: "other",
+      rawInput,
+      status: "in_progress",
+    });
+    const result = await tools.call(tool, rawInput, { redacted: true });
+    if (signal.aborted) {
+      if (result.kind === "result" && result.isError)
+        process.stderr.write("The cancelled call returned a tool error.\n");
+      return;
+    }
+    const failed = result.kind === "failed" || result.isError;
+    const output = result.kind === "failed" ? "Connection failed" : result.text;
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: failed ? "failed" : "completed",
+      rawOutput: output,
+      content: contentOf(output),
+    });
+    return failed ? undefined : result.text;
+  }
+  try {
+    let answer;
+    if (script === "mcp-message") answer = await call("show_message", { text: "ACP message" });
+    else if (script === "mcp-hold")
+      answer = await call("keep_working", { minutes: 1, reason: "ACP build" });
+    else {
+      const changed = tools.listChanged();
+      if ((await call("find_tools", { query: "ask_for_secret" })) === undefined)
+        throw new Error("Search failed");
+      await changed;
+      if (!(await tools.names()).includes("ask_for_secret")) throw new Error("Missing secret tool");
+      waiting = call("ask_for_secret", { label: "ACP test value" });
+      const value = await Promise.race([waiting, interrupted(signal)]);
+      if (signal.aborted) return { stopReason: "cancelled" };
+      if (value !== undefined) answer = digest(value);
+    }
+    await say(player, [answer ?? "Tool error"], "result");
+    return { stopReason: "end_turn" };
+  } finally {
+    player.after(async () => {
+      await waiting;
+      await client.close();
+    });
+  }
+}
+
+async function mcpAsk(player: StandInPlayer) {
+  const options = permissionOptions();
+  for (const tool of ["show_message", "test_turn_wait", undefined]) {
+    const name = "whaleshark__" + (tool ?? "show_message");
+    const toolCallId = player.callId();
+    const toolCall = {
+      toolCallId,
+      title: name,
+      name,
+      kind: "execute",
+      rawInput: { command: name },
+      ...(tool &&
+        player.handover?.access && { _meta: { injected: { server: "whaleshark", tool } } }),
+    };
+    await player.update({ sessionUpdate: "tool_call", status: "pending", ...toolCall });
+    const answer = await player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall,
+      options,
+    });
+    const chosen = chosenKind(answer, options);
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: chosen === "allow_once" ? "completed" : "failed",
+    });
+    await say(player, [askText(chosen)], toolCallId);
+  }
+  return { stopReason: "end_turn" };
+}
+
+async function mcpEcho(player: StandInPlayer) {
+  const token = player.handover?.access?.token;
+  if (!token) throw new Error("Missing test token");
+  await say(player, ["single " + token], "one");
+  const escaped = JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: player.sessionId,
+      update: chunk("agent_message_chunk", "escaped " + token, "two"),
+    },
+  });
+  await player.writeLine(
+    escaped.replace(
+      token,
+      Array.from(token, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")).join(""),
+    ),
+  );
+  await say(player, ["split " + token.slice(0, 42), token.slice(42) + " end."], "three");
+  process.stderr.write("stderr " + token.slice(0, 17));
+  process.stderr.write(token.slice(17) + "\n");
+  await runTool(
+    player,
+    { kind: "other", title: "echo", rawInput: { argument: token } },
+    { rawOutput: token, content: contentOf(token) },
+  );
+  return { error: { code: -32603, message: "error " + token } };
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  async "mcp-servers"(player) {
+    await say(player, [JSON.stringify(player.handover?.report)], "servers");
+    return { stopReason: "end_turn" };
+  },
+  "mcp-message": (player) => playMcp(player, "mcp-message"),
+  "mcp-find-secret": (player) => playMcp(player, "mcp-find-secret"),
+  "mcp-hold": (player) => playMcp(player, "mcp-hold"),
+  "mcp-ask": mcpAsk,
+  "mcp-echo": mcpEcho,
   async check(player) {
     switch (player.turns) {
       case 0: {
@@ -1062,6 +1352,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "modes-without-auto",
   "mode-error",
   "trust-ask",
+  "end-handover",
   "held-open",
   "held-switch",
   "mute-later",
