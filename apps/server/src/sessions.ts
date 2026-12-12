@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { isInside } from "./folders.ts";
 import { defaultSubagentSettings } from "./settings.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -1982,10 +1983,15 @@ export class Sessions implements ToolSessions {
   #movingSources = new Map<string, Set<string>>();
 
   #folder(live: Live) {
-    return (
+    const path =
       this.#owner(live.record.id).record.worktree?.sessionFolder ??
-      this.#options.projects.get(live.record.project)?.path
-    );
+      this.#options.projects.get(live.record.project)?.path;
+    if (!path) return;
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
   }
 
   #refuseSource(live: Live) {
@@ -2061,7 +2067,7 @@ export class Sessions implements ToolSessions {
       );
     return {
       project: live.record.project,
-      scrub: (text: string) => live.secrets.scrub(text),
+      scrub: live.secrets.snapshot(),
       title: live.record.title,
       close: async () => {
         for (const member of users) {
@@ -2099,8 +2105,9 @@ export class Sessions implements ToolSessions {
   }
 
   async #moveAfterTurn(live: Live, move: NonNullable<Turn["move"]>) {
+    const scrub = live.secrets.snapshot();
     const notice = (text: string) =>
-      this.addNotice(live.record.id, cutString(live.secrets.scrub(text), maxNoticeLength));
+      this.addNotice(live.record.id, cutString(scrub(text), maxNoticeLength));
     let result;
     try {
       result = await move();

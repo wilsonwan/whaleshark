@@ -113,6 +113,8 @@ export interface WorktreeCreation {
    * at `held`. When it throws, the creation fails with its error and nothing was made.
    */
   planned?: (plan: PlannedWorktree) => void | Promise<void>;
+  copied?: (path: Buffer, identity: string) => void;
+  madeBranch?: (plan: PlannedWorktree) => Promise<void>;
   /** Called in the same turn when the creation failed and nothing that `planned` announced is left. */
   undone?: () => void;
 }
@@ -121,7 +123,7 @@ export interface MoveTurn {
   source: Located;
   locate(): Promise<Located>;
   create(params: Omit<WorktreeCreation, "project" | "base">): Promise<CreatedWorktree>;
-  undo(plan: PlannedWorktree, cleanup: RunGit): Promise<void>;
+  undo(plan: PlannedWorktree, cleanup: RunGit, confirm: () => Promise<void>): Promise<void>;
 }
 
 export interface CreatedWorktree extends WorktreeRecord {
@@ -386,6 +388,7 @@ export class Worktrees {
     try {
       result = await this.#makeBranch(budget, located, plan);
       if (result.code === 0) {
+        await params.madeBranch?.(plan);
         await this.#add(budget, located, plan, params.check);
         params.check?.();
       }
@@ -397,7 +400,7 @@ export class Worktrees {
       throw error;
     }
     if (result.code !== 0) {
-      params.undone?.();
+      if (!moving) params.undone?.();
       if ((await commitAt(budget, located.root, `refs/heads/${branch}`)) !== null)
         throw branchExists(branch);
       throw new MethodError(errorCode.gitFailed, gitMessage(result.stderr, [], located.folders));
@@ -443,11 +446,18 @@ export class Worktrees {
               { ...params, project, base: { kind: "current" }, check },
               true,
             );
-            const copy = await this.#copy(source, plan.sessionFolder, project, check, creation.run);
+            const copy = await this.#copy(
+              source,
+              plan.sessionFolder,
+              project,
+              check,
+              creation.run,
+              params.copied,
+            );
             check();
             return { ...plan, copy };
           },
-          undo: async (plan, cleanup) => {
+          undo: async (plan, cleanup, confirm) => {
             if (plan.repository !== source.common) throw folderLeft();
             await this.#undo(
               new Budget(
@@ -458,6 +468,7 @@ export class Worktrees {
               ),
               source,
               plan,
+              confirm,
             );
           },
         });
@@ -1019,9 +1030,11 @@ export class Worktrees {
     budget: Budget,
     located: Located,
     plan: WorktreeRecord & { commit: string },
+    confirm?: () => Promise<void>,
   ): Promise<void> {
     const { folder, branch, commit } = plan;
-    if (await isLinked(plan)) {
+    if (confirm && (await exists(folder))) throw folderLeft();
+    if (!confirm && (await isLinked(plan))) {
       const removed = await budget.git({
         cwd: located.root,
         args: ["worktree", "remove", "--force", "--force", "--end-of-options", folder],
@@ -1035,7 +1048,7 @@ export class Worktrees {
     }
     const record = await findRecord(plan);
     if (record !== null) await removeFolderTree(record).catch(() => {});
-    await rmdir(folder).catch(() => {});
+    if (!confirm) await rmdir(folder).catch(() => {});
     if ((record !== null && (await exists(record))) || (await isEmptyFolder(folder))) {
       throw folderLeft();
     }
@@ -1043,7 +1056,11 @@ export class Worktrees {
     if (tip === null) return;
     const kept =
       tip === commit ? await this.#branchUse(budget, located, plan, false) : "it moved on";
-    if (kept !== null) return this.#logKept(plan, kept);
+    if (kept !== null) {
+      if (confirm) throw folderLeft();
+      return this.#logKept(plan, kept);
+    }
+    await confirm?.();
     await budget.git({
       cwd: located.root,
       args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
@@ -1106,6 +1123,7 @@ export class Worktrees {
     project: string,
     check?: () => void,
     run?: Run,
+    copied?: WorktreeCreation["copied"],
   ): Promise<CopyResult> {
     const { files, clock, log, projects, runGit } = this.#options;
     const ignored = ignoredIn(
@@ -1118,6 +1136,7 @@ export class Worktrees {
     try {
       return await copyIgnored({
         check,
+        copied,
         ...(run && { protectedFolders: [this.#options.dataDir, located.common, located.gitDir] }),
         files,
         clock,
@@ -1770,7 +1789,7 @@ function lockReason(id: string): string {
   return `Whaleshark is making the worktree ${id}`;
 }
 
-async function findRecord(worktree: WorktreeRecord): Promise<string | null> {
+export async function findRecord(worktree: WorktreeRecord): Promise<string | null> {
   const records = join(worktree.repository, "worktrees");
   let folder;
   try {

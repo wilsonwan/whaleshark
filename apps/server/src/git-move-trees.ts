@@ -1,4 +1,5 @@
-import { copyFile, mkdir, link, rename, unlink } from "node:fs/promises";
+import { constants, copyFile, mkdir, link, rename } from "node:fs/promises";
+import { indexToken, releaseIndex, type IndexScratch } from "./git-move-scratch.ts";
 import { join } from "node:path";
 import { errorCode, isGitPath } from "@whaleshark/protocol";
 import { isInside } from "./folders.ts";
@@ -6,6 +7,7 @@ import { maxStatusOutputBytes, readOperation } from "./git-status.ts";
 import { decodeLine, maxSmallOutputBytes, outputLines, type Run } from "./git-target.ts";
 import {
   changed,
+  stamp,
   maxMovePaths,
   maxUntrackedBytes,
   MoveFiles,
@@ -105,6 +107,30 @@ export class MoveGit {
         throw unsafe();
       result.set(path, { mode, oid });
     }
+    if (!tree && result.size) {
+      const empty = await this.oid(
+        ["hash-object", "-t", "tree", "--stdin"],
+        indexFile,
+        Buffer.alloc(0),
+      );
+      const staged = await this.records(
+        [
+          "diff",
+          "--cached",
+          "--name-only",
+          "--no-renames",
+          "--no-ext-diff",
+          "--ita-invisible-in-index",
+          "--ignore-submodules=none",
+          "-z",
+          empty,
+          "--",
+          ...(prefix ? [prefix] : []),
+        ],
+        indexFile,
+      );
+      if (staged.length !== result.size || staged.some((path) => !result.has(path))) throw unsafe();
+    }
     return result;
   }
 
@@ -170,7 +196,9 @@ export async function inspect(
   commit: string,
   dataDir: string,
   files: MoveFiles,
+  conversions: readonly [string, BlobEntry][] = [],
 ) {
+  const converted = new Map(conversions);
   const prefix = prefixOf(source);
   const base = await git.entries(prefix, commit);
   const index = await git.entries(prefix);
@@ -198,23 +226,6 @@ export async function inspect(
     untrackedBytes += bytes;
     if (untrackedBytes > maxUntrackedBytes) throw tooManyBytes();
   }
-  if ([...index].some(([path, entry]) => !base.has(path) && entry.mode !== "160000")) {
-    const staged = new Set(
-      await git.records([
-        "diff",
-        "--cached",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "--ita-invisible-in-index",
-        "-z",
-        commit,
-        "--",
-        ...(prefix ? [prefix] : []),
-      ]),
-    );
-    for (const path of index.keys()) if (!base.has(path) && !staged.has(path)) throw unsafe();
-  }
   const paths = new Set([...base.keys(), ...index.keys(), ...others]);
   const changes: Change[] = [];
   const submodules: string[] = [];
@@ -236,9 +247,10 @@ export async function inspect(
       staged || sizes.has(path)
         ? await files.read(git.cwd, path, undefined, sizes.get(path))
         : null;
-    if (same(original, staged) && same(staged, work)) continue;
+    const clean = converted.get(path) ?? original;
+    if (same(original, staged) && same(clean, work)) continue;
     if (changes.length >= maxMovePaths) throw tooMany();
-    changes.push({ path, base: original, index: staged, work, clean: original });
+    changes.push({ path, base: original, index: staged, work, clean });
   }
   return {
     changes: changes.sort((a, b) => (a.path < b.path ? -1 : 1)),
@@ -283,12 +295,17 @@ export async function save(
   files: MoveFiles,
   head: Snapshot["head"],
 ) {
-  const snapshot = await inspect(git, source, head.commit, dataDir, files);
+  const tracked: Change[] = [];
+  for (const [path, base] of await git.entries("", head.commit)) {
+    if (base.mode !== "160000") tracked.push({ path, base, index: base, clean: base, work: base });
+  }
+  await checkoutBase(git, head.commit, tracked, temp, files);
+  const conversions: [string, BlobEntry][] = [];
+  for (const { path, base, clean } of tracked)
+    if (clean && !same(base, clean)) conversions.push([path, clean]);
+  const snapshot = await inspect(git, source, head.commit, dataDir, files, conversions);
   const { changes } = snapshot;
   if (!changes.length)
-    throw new MethodError(errorCode.invalidParams, "There are no uncommitted changes to move");
-  await checkoutBase(git, head.commit, changes, temp, files);
-  if (!changes.some((c) => !same(c.index, c.base) || !same(c.work, c.clean)))
     throw new MethodError(errorCode.invalidParams, "There are no uncommitted changes to move");
   let remaining = maxUntrackedBytes;
   const blobs = new Set<string>();
@@ -319,7 +336,7 @@ export async function save(
   const workTree = await git.tree(head.commit, changes, "work", indexFile);
   const parent = await git.commit(indexTree, [head.commit]);
   const tip = await git.commit(workTree, [head.commit, parent]);
-  return { ...snapshot, head, indexTree, workTree, tip };
+  return { ...snapshot, head, indexTree, workTree, tip, conversions };
 }
 
 export function matches(changes: Change[], other: Change[]) {
@@ -341,15 +358,20 @@ export async function replaceIndex(
   check: () => void,
   scratch: string,
   confirm?: () => Promise<void>,
+  record?: (item: IndexScratch) => void,
 ) {
   const index = join(gitDir, "index");
   const lock = index + ".lock";
-  let held = false;
+  let owned: IndexScratch | undefined;
   const skipped = new Set<string>();
   try {
-    const before = await statAt(index);
-    if (!before?.isFile()) throw unsafe();
-    await copyFile(index, scratch);
+    const before = await stamp(index);
+    if (!before || !(await statAt(index))?.isFile()) throw unsafe();
+    await copyFile(index, scratch, constants.COPYFILE_EXCL);
+    const initial = await indexToken(scratch);
+    if (!initial) throw unsafe();
+    owned = { name: scratch, gitDir, token: initial };
+    record?.(owned);
     const current = await git.entries(prefix, undefined, scratch);
     const updates: Change[] = [];
     for (const change of snapshot.changes) {
@@ -362,7 +384,12 @@ export async function replaceIndex(
       updates.push(change);
     }
     if (field === "index" && skipped.size) throw unsafe();
+    if ((await indexToken(scratch)) !== initial) throw unsafe();
     await git.update(updates, field, snapshot.head.commit.length, scratch);
+    const token = await indexToken(scratch);
+    if (!token) throw unsafe();
+    owned = { name: scratch, gitDir, token };
+    record?.(owned);
     const result = await git.entries(prefix, undefined, scratch);
     for (const change of updates) {
       if (change[field]) current.set(change.path, change[field]);
@@ -374,16 +401,13 @@ export async function replaceIndex(
     )
       throw unsafe();
     await confirm?.();
+    if ((await indexToken(scratch)) !== token) throw changed();
     await link(scratch, lock);
-    held = true;
-    const after = await statAt(index);
-    if (after?.ino !== before.ino || after.ctimeMs !== before.ctimeMs) throw changed();
     check();
+    if ((await indexToken(lock)) !== token || (await stamp(index)) !== before) throw changed();
     await rename(lock, index);
     return skipped;
   } finally {
-    if (held && (await statAt(lock))?.ino === (await statAt(scratch))?.ino) await unlink(lock);
-    await unlink(scratch).catch(() => {});
-    await unlink(scratch + ".lock").catch(() => {});
+    if (owned) await releaseIndex(owned);
   }
 }

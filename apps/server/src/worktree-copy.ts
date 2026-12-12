@@ -398,6 +398,7 @@ async function closeQuietly(file: OpenFile | OpenFolder | undefined): Promise<vo
 interface CopyOptions {
   check?: () => void;
   protectedFolders?: readonly string[];
+  copied?: (path: Buffer, identity: string) => void;
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;
@@ -627,6 +628,10 @@ class Copier implements Sink {
     try {
       size = await this.#pump(source, handle);
       await handle.chmod(stat.mode);
+      if (this.#options.copied) {
+        const own = await handle.stat();
+        this.#options.copied(path, own.dev + "/" + own.ino);
+      }
       await handle.close();
       complete = true;
     } catch (error) {
@@ -664,6 +669,7 @@ class Copier implements Sink {
 export async function copyIgnored(options: {
   check?: () => void;
   protectedFolders?: readonly string[];
+  copied?: (path: Buffer, identity: string) => void;
   files: FilesSystem;
   clock: SessionClock;
   log: (line: string) => void;

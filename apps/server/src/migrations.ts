@@ -419,6 +419,10 @@ export const migrations: readonly Migration[] = [
           session_id TEXT NOT NULL REFERENCES sessions (id),
           phase TEXT NOT NULL CHECK (phase IN ('saving','saved','applied','done','failed')),
           saved TEXT NOT NULL,
+          displacement TEXT,
+          applied_files INTEGER NOT NULL DEFAULT 0,
+          applied_index INTEGER NOT NULL DEFAULT 0,
+          rolled_back INTEGER NOT NULL DEFAULT 0,
           index_cleared INTEGER NOT NULL DEFAULT 0,
           cleared INTEGER NOT NULL DEFAULT 0,
           leftovers TEXT NOT NULL DEFAULT '[]'

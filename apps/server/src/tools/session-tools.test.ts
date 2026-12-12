@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { SessionStore } from "../session-store.ts";
 import { MethodError } from "../method-error.ts";
 import { everyMode } from "../test-sessions.ts";
 import { agentClosedText, cancelledText, endCalls, stoppingText } from "./calls.ts";
@@ -1192,6 +1193,7 @@ test("worktree pages include self, archived, missing and removed records, with a
   } while (cursor);
   expect(seen).toEqual(expected.map(({ session, state }) => ({ session, state })));
   db.exec("UPDATE worktrees SET folder='/' || id, branch=id; UPDATE sessions SET title='short'");
+  expect(new SessionStore(db).listWorktrees(project)).toHaveLength(21);
   const full = await result<Page>("worktree_list", {});
   expect(full.worktrees).toHaveLength(20);
   expect(full.next).toBeTruthy();

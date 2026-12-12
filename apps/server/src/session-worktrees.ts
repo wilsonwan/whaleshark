@@ -79,9 +79,11 @@ export class SessionWorktrees {
   ): Promise<Result<"sessions.moveToWorktree">> {
     const { moves } = this.#options;
     if (!moves) throw new Error("Moves are unavailable");
-    if (this.#starting.size >= maxWorktreeStarts)
-      throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
     const id = randomUUID();
+    if (this.#starting.size >= maxWorktreeStarts) {
+      moves.refused(id, params.session);
+      throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
+    }
     this.#starting.add(id);
     try {
       return await moves.move(id, params, this.#rolledBack);

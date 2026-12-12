@@ -1,9 +1,19 @@
-import { mkdtemp, realpath, rm, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { opendir, realpath, rmdir, unlink } from "node:fs/promises";
+import { join, dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
 import { sqliteResultCode } from "./database.ts";
-import { MoveFiles, changed, same, statAt, unsafe } from "./git-move-files.ts";
+import {
+  MoveFiles,
+  changed,
+  same,
+  statAt,
+  unsafe,
+  stamp,
+  fileIdentity,
+  type Displacement,
+  type BlobEntry,
+} from "./git-move-files.ts";
 import {
   checkoutBase,
   inspect,
@@ -13,6 +23,13 @@ import {
   replaceIndex,
   save,
 } from "./git-move-trees.ts";
+import {
+  checkScratch,
+  createScratch,
+  inventory,
+  cleanScratch,
+  type Scratch,
+} from "./git-move-scratch.ts";
 import type { RunGit } from "./git-run.ts";
 import { maxSmallOutputBytes, type GitTargets, type Run } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
@@ -23,6 +40,7 @@ import { linkedRecord } from "./worktree-presence.ts";
 import {
   cleanUpTimeLimitMs,
   isLinked,
+  findRecord,
   notARepositoryMessage,
   readTimeLimitMs,
   type Located,
@@ -39,19 +57,25 @@ const pending = () => new MethodError(errorCode.gitFailed, pendingMessage);
 type Params = ParsedParams<"sessions.moveToWorktree">;
 type ResultOfMove = Result<"sessions.moveToWorktree">;
 type Phase = "saving" | "saved" | "applied" | "failed" | "done";
-type Saved = Awaited<ReturnType<typeof save>> & {
-  project: string;
-  source: Located;
-  plan: PlannedWorktree;
-  ref: string;
-  temp: string;
-  tempInode: number;
-};
+type Saved = Awaited<ReturnType<typeof save>> &
+  Scratch & {
+    project: string;
+    source: Located;
+    plan: PlannedWorktree;
+    ref: string;
+    refRejected?: boolean;
+    branchStamp?: string;
+    repositoryId: string;
+    checkout?: string;
+    folders?: [string, string][];
+    copies?: [string, string][];
+  };
 interface RecordOfMove {
   id: string;
   session: string;
   saved: Saved;
   phase: Phase;
+  displacement?: Displacement;
   indexCleared: number;
   cleared: number;
   leftovers: number[];
@@ -93,7 +117,7 @@ function safeError(error: unknown) {
   }
 }
 
-function listed(paths: string[]) {
+export function listedMovePaths(paths: string[]) {
   return { count: paths.length, paths: paths.slice(0, 20).map((path) => path.slice(0, 4096)) };
 }
 
@@ -159,9 +183,19 @@ function identical(a: Located, b: Located) {
   );
 }
 
+async function repositoryId(source: Located) {
+  const ids = await Promise.all([source.gitDir, source.common, source.root].map(fileIdentity));
+  if (ids.some((id) => !id)) throw unsafe();
+  return ids.join(":");
+}
+
 async function unchanged(turn: MoveTurn, budget: Budget, saved: Saved) {
   const git = new MoveGit(budget.run, saved.source.root);
-  if (!identical(await turn.locate(), saved.source)) throw changed();
+  if (
+    !identical(await turn.locate(), saved.source) ||
+    (await repositoryId(saved.source)) !== saved.repositoryId
+  )
+    throw changed();
   const head = await git.head();
   if (head.branch !== saved.head.branch || head.commit !== saved.head.commit) throw changed();
   await git.idle();
@@ -170,7 +204,13 @@ async function unchanged(turn: MoveTurn, budget: Budget, saved: Saved) {
 async function destination(budget: Budget, saved: Saved) {
   const { plan } = saved;
   const record = await linkedRecord(plan);
-  if (!record || (await realpath(plan.sessionFolder)) !== plan.sessionFolder) throw unsafe();
+  if (
+    !record ||
+    !saved.checkout ||
+    (await fileIdentity(plan.folder)) !== saved.checkout ||
+    (await realpath(plan.sessionFolder)) !== plan.sessionFolder
+  )
+    throw unsafe();
   const repo = await budget.options.targets.repository(budget.run, plan.folder);
   if (repo?.root !== plan.folder || repo.gitDir !== record) throw unsafe();
   const git = new MoveGit(budget.run, plan.folder);
@@ -183,7 +223,14 @@ async function destination(budget: Budget, saved: Saved) {
 async function verify(budget: Budget, saved: Saved) {
   const { git } = await destination(budget, saved);
   const files = new MoveFiles(saved.head.commit, budget.check);
-  const result = await inspect(git, saved.source, saved.head.commit, budget.options.dataDir, files);
+  const result = await inspect(
+    git,
+    saved.source,
+    saved.head.commit,
+    budget.options.dataDir,
+    files,
+    saved.conversions,
+  );
   if (!matches(saved.changes, result.changes) || result.untrackedBytes !== saved.untrackedBytes)
     throw unsafe();
 }
@@ -227,11 +274,6 @@ async function verifySaved(budget: Budget, saved: Saved) {
   }
 }
 
-async function stamp(file: string) {
-  const stat = await statAt(file);
-  return stat && [stat.dev, stat.ino, stat.ctimeMs, stat.size, stat.mode].join("/");
-}
-
 function replacedFolders(saved: Saved, field: "work" | "clean") {
   const folders = new Set<string>();
   for (const change of saved.changes) {
@@ -242,23 +284,50 @@ function replacedFolders(saved: Saved, field: "work" | "clean") {
   return folders;
 }
 
-async function apply(
-  budget: Budget,
-  saved: Saved,
-  temp: string,
-  written: Map<string, string | null>,
-) {
+function publishing(saved: Saved) {
+  const changed = saved.changes.filter((c) => !same(c.clean, c.work));
+  return [
+    ...changed.filter((c) => c.clean).map((c) => ({ path: c.path, from: c.clean, to: null })),
+    ...changed.filter((c) => c.work).map((c) => ({ path: c.path, from: null, to: c.work })),
+  ];
+}
+
+async function rememberFolders(budget: Budget, saved: Saved, field: "work" | "clean") {
+  const folders = replacedFolders(saved, field);
+  for (const [path] of saved.copies ?? [])
+    for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) folders.add(folder);
+  const ids = new Map(saved.folders);
+  for (const folder of folders) {
+    budget.check();
+    const path = join(saved.plan.folder, folder);
+    const id = await fileIdentity(path);
+    if (!id || (await realpath(path)) !== path || (ids.has(folder) && ids.get(folder) !== id))
+      throw unsafe();
+    ids.set(folder, id);
+  }
+  saved.folders = [...ids];
+}
+
+async function apply(budget: Budget, saved: Saved) {
   const { git, record } = await destination(budget, saved);
   const folders = replacedFolders(saved, "clean");
+  const parents = new Map(saved.folders);
   const files = new MoveFiles(saved.head.commit, budget.check);
-  for (const { path, clean, work } of saved.changes) {
-    if (clean && !same(clean, work)) await files.replace(git.cwd, path, clean, null, "", false);
-  }
-  for (const { path, clean, work } of saved.changes) {
-    if (work && !same(clean, work)) {
-      await files.replace(git.cwd, path, null, work, join(temp, work.oid), true, folders.has(path));
-      written.set(path, await stamp(join(git.cwd, path)));
-    }
+  const db = budget.options.db;
+  const progress = db.prepare("UPDATE worktree_moves SET applied_files=applied_files+1 WHERE id=?");
+  for (const { path, from, to } of publishing(saved)) {
+    await checkScratch(saved);
+    await files.replace(
+      git.cwd,
+      path,
+      from,
+      to,
+      to ? join(saved.temp, to.oid) : "",
+      !!to,
+      folders.has(path),
+      parents.get(dirname(path)) ?? (dirname(path) === "." ? saved.checkout : undefined),
+    );
+    progress.run(saved.plan.id);
   }
   await replaceIndex(
     git,
@@ -267,8 +336,165 @@ async function apply(
     "index",
     prefixOf(saved.source),
     budget.check,
-    join(temp, "destination-index"),
+    join(saved.temp, "destination-index"),
+    () => checkScratch(saved),
+    (item) => {
+      saved.indexScratch = item;
+      db.prepare("UPDATE worktree_moves SET saved=? WHERE id=?").run(
+        JSON.stringify(saved),
+        saved.plan.id,
+      );
+    },
   );
+  db.prepare("UPDATE worktree_moves SET applied_index=1 WHERE id=?").run(saved.plan.id);
+}
+
+async function undoFiles(budget: Budget, saved: Saved) {
+  const { plan, source } = saved;
+  const db = budget.options.db;
+  const progress = db
+    .prepare("SELECT applied_files,applied_index,rolled_back FROM worktree_moves WHERE id=?")
+    .get(plan.id)!;
+  const git = new MoveGit(budget.run, plan.folder);
+  const files = new MoveFiles(plan.commit, budget.check);
+  const folderId = await fileIdentity(plan.folder);
+  const checkFolder = async () => {
+    if (
+      !folderId ||
+      (saved.checkout && saved.checkout !== folderId) ||
+      (await fileIdentity(plan.folder)) !== folderId ||
+      (await realpath(plan.folder)) !== plan.folder ||
+      !(await isLinked(plan)) ||
+      (saved.checkout && !(await linkedRecord(plan)))
+    )
+      throw unsafe();
+  };
+  await checkFolder();
+  const head = await git.head();
+  if (head.commit !== plan.commit || head.branch !== "refs/heads/" + plan.branch) throw unsafe();
+  const adding = !(await linkedRecord(plan));
+  const base = await git.entries("", plan.commit);
+  const expectedIndex = new Map(base);
+  const work = new Map<string, BlobEntry>(base);
+  const known = new Map(saved.folders);
+  const checkDirectory = async (path: string) => {
+    const folder = join(plan.folder, path);
+    const stat = await statAt(folder);
+    if (!stat?.isDirectory()) return false;
+    if (
+      (await realpath(folder)) !== folder ||
+      (known.has(path) && (await fileIdentity(folder)) !== known.get(path))
+    )
+      throw unsafe();
+    return true;
+  };
+  for (const path of known.keys()) await checkDirectory(path);
+  const directories = new Set<string>();
+  for (const path of base.keys())
+    for (let folder = dirname(path); folder !== "."; folder = dirname(folder))
+      directories.add(folder);
+  for (const [path, entry] of base)
+    if (entry.mode === "160000") {
+      work.delete(path);
+      directories.add(path);
+    }
+  for (const [path, entry] of saved.conversions) work.set(path, entry);
+  for (const { path, to } of publishing(saved).slice(0, Number(progress.applied_files))) {
+    if (to) work.set(path, to);
+    else work.delete(path);
+  }
+  if (progress.applied_index)
+    for (const { path, index } of saved.changes) {
+      if (index) expectedIndex.set(path, index);
+      else expectedIndex.delete(path);
+    }
+  const index = await git.entries("");
+  if (!adding || index.size) {
+    if (
+      index.size !== expectedIndex.size ||
+      [...expectedIndex].some(([path, entry]) => !same(entry, index.get(path) ?? null))
+    )
+      throw unsafe();
+  }
+  const others = await git.records(["ls-files", "--others", "-z"]);
+  const copies = new Map(saved.copies);
+  if (others.some((path) => !work.has(path) && !copies.has(path))) throw unsafe();
+  const paths = [...new Set([...work.keys(), ...copies.keys()])].sort();
+  const cleared = Number(progress.rolled_back);
+  const removed = new Set(paths.slice(0, cleared));
+  const parents = new Map<string, string>();
+  for (const [path, copy] of copies) {
+    if (removed.has(path)) continue;
+    if ((await fileIdentity(join(git.cwd, path))) !== copy) throw unsafe();
+    const entry = await files.read(source.root, path);
+    if (!entry) throw unsafe();
+    work.set(path, entry);
+  }
+  for (const path of new Set([...index.keys(), ...paths])) {
+    if (base.get(path)?.mode === "160000") {
+      if (await files.submodule(git.cwd, path)) throw unsafe();
+      continue;
+    }
+    const entry = await files.read(git.cwd, path);
+    if (adding && !entry) {
+      removed.add(path);
+      continue;
+    }
+    if (!same(entry, removed.has(path) ? null : (work.get(path) ?? null))) throw unsafe();
+    if (entry) {
+      const parent = await files.folder(git.cwd, path);
+      if (!parent) throw unsafe();
+      parents.set(path, parent);
+    }
+  }
+  await checkFolder();
+  const admin = await findRecord(plan);
+  if (!admin) throw unsafe();
+  const indexFile = join(admin, "index");
+  const current = await git.head();
+  if (current.commit !== head.commit || current.branch !== head.branch) throw unsafe();
+  const headStamp = await stamp(join(admin, "HEAD"));
+  const indexStamp = await stamp(indexFile);
+  const confirm = async () => {
+    budget.check();
+    if (
+      (await fileIdentity(plan.folder)) !== folderId ||
+      (await stamp(indexFile)) !== indexStamp ||
+      (await stamp(join(admin, "HEAD"))) !== headStamp ||
+      (await stamp(join(source.common, "refs/heads", plan.branch))) !== saved.branchStamp ||
+      (await statAt(indexFile + ".lock"))
+    )
+      throw unsafe();
+  };
+  const advance = db.prepare("UPDATE worktree_moves SET rolled_back=? WHERE id=?");
+  for (const [i, path] of paths.entries()) {
+    for (let folder = dirname(path); folder !== "."; folder = dirname(folder))
+      directories.add(folder);
+    if (removed.has(path)) continue;
+    await files.replace(
+      git.cwd,
+      path,
+      work.get(path)!,
+      null,
+      "",
+      false,
+      false,
+      parents.get(path),
+      confirm,
+    );
+    advance.run(i + 1, plan.id);
+  }
+  for (const path of [...directories].sort((a, b) => b.length - a.length)) {
+    if (await checkDirectory(path)) await rmdir(join(plan.folder, path));
+  }
+  await checkFolder();
+  await confirm();
+  if ((await git.records(["ls-files", "--others", "-z"])).length) throw unsafe();
+  for await (const entry of await opendir(plan.folder)) if (entry.name !== ".git") throw unsafe();
+  await checkFolder();
+  await confirm();
+  await unlink(join(plan.folder, ".git"));
+  await rmdir(plan.folder);
 }
 
 export class SessionMoves {
@@ -312,13 +538,14 @@ export class SessionMoves {
         for (const row of rows) {
           const record = db
             .prepare(
-              "SELECT saved, index_cleared, cleared, leftovers FROM worktree_moves WHERE id=?",
+              "SELECT saved, displacement, index_cleared, cleared, leftovers FROM worktree_moves WHERE id=?",
             )
             .get(row.id)!;
           const saved = JSON.parse(String(record.saved)) as Saved;
           const move: RecordOfMove = {
             ...row,
             saved,
+            displacement: record.displacement ? JSON.parse(String(record.displacement)) : undefined,
             indexCleared: Number(record.index_cleared),
             cleared: Number(record.cleared),
             leftovers: JSON.parse(String(record.leftovers)),
@@ -328,22 +555,12 @@ export class SessionMoves {
           let outcome: string = "ok";
           try {
             await this.#inTurn(budget, saved.project, async (turn) => {
-              if (!identical(turn.source, saved.source)) throw unsafe();
-              const temp = await statAt(saved.temp);
-              if (temp) {
-                if (
-                  temp.ino !== saved.tempInode ||
-                  !temp.isDirectory() ||
-                  !saved.temp.startsWith(join(saved.source.gitDir, "whaleshark-move-")) ||
-                  (await realpath(saved.temp)) !== saved.temp
-                )
-                  throw unsafe();
-                const lock = join(saved.source.gitDir, "index.lock");
-                const held = await statAt(lock);
-                if (held && held.ino === (await statAt(join(saved.temp, "source-index")))?.ino)
-                  await unlink(lock);
-                await rm(saved.temp, { recursive: true, force: true });
-              }
+              if (
+                !identical(turn.source, saved.source) ||
+                (await repositoryId(turn.source)) !== saved.repositoryId
+              )
+                throw unsafe();
+              await cleanScratch(saved.source.gitDir, saved);
               if (row.phase === "applied") {
                 await verifySaved(budget, saved);
                 await verify(budget, saved);
@@ -362,6 +579,10 @@ export class SessionMoves {
         }
       },
     };
+  }
+
+  refused(id: string, session: string) {
+    this.#log(id, session, errorCode.gitBusy, this.#options.clock.now());
   }
 
   #log(id: string, session: string, outcome: string, start: number, record?: RecordOfMove) {
@@ -420,11 +641,14 @@ export class SessionMoves {
         await budget.wait(owner.close());
         await git.idle();
         const head = await git.head();
+        const identity = await repositoryId(source);
         const files = new MoveFiles(head.commit, budget.check);
-        const written = new Map<string, string | null>();
-        const temp = await mkdtemp(join(source.gitDir, "whaleshark-move-"));
+        const copies: [string, string][] = [];
+        const scratch = await createScratch(source.gitDir, "move");
+        const { temp } = scratch;
         try {
           const snapshot = await save(git, source, dataDir, temp, files, head);
+          await inventory(scratch, budget.check);
           const made = await turn.create({
             id,
             branch,
@@ -435,12 +659,12 @@ export class SessionMoves {
               const ref = "refs/whaleshark/moves/" + id;
               const saved: Saved = {
                 ...snapshot,
+                repositoryId: identity,
                 source,
                 project: owner.project,
                 plan,
                 ref,
-                temp,
-                tempInode: (await statAt(temp))!.ino,
+                ...scratch,
               };
               inTransaction(db, () => {
                 this.#store.insertWorktree({
@@ -467,27 +691,54 @@ export class SessionMoves {
                 cleared: 0,
                 leftovers: [],
               };
-              await git.command([
-                "update-ref",
-                "--no-deref",
-                ref,
-                saved.tip,
-                "0".repeat(head.commit.length),
-              ]);
+              const created = await budget.run({
+                cwd: source.root,
+                args: ["update-ref", "--no-deref", ref, saved.tip, "0".repeat(head.commit.length)],
+                maxStdout: maxSmallOutputBytes,
+                overflow: "fail",
+              });
+              if (created.code !== 0) {
+                saved.refRejected = true;
+                this.#persist(record);
+                throw unsafe();
+              }
               this.#phase(record, "saved");
             },
-            undone: () => {
-              if (record) this.#phase(record, "failed");
+            copied: (path, identity) =>
+              copies.push([
+                prefixOf(source) + new TextDecoder("utf-8", { fatal: true }).decode(path),
+                identity,
+              ]),
+            madeBranch: async (plan) => {
+              if (!record) throw unsafe();
+              const branchStamp = await stamp(join(source.common, "refs/heads", plan.branch));
+              if (!branchStamp) throw unsafe();
+              record.saved.branchStamp = branchStamp;
+              this.#persist(record);
+              await checkScratch(record.saved);
             },
           });
           if (!record) throw unsafe();
           const { saved } = record;
-          await apply(budget, saved, temp, written);
+          saved.checkout = (await fileIdentity(saved.plan.folder)) ?? undefined;
+          saved.copies = copies;
+          await rememberFolders(budget, saved, "clean");
+          this.#persist(record);
+          await apply(budget, saved);
+          await rememberFolders(budget, saved, "work");
+          this.#persist(record);
           await verify(budget, saved);
           await verifySaved(budget, saved);
           try {
             await unchanged(turn, budget, saved);
-            const current = await inspect(git, source, head.commit, dataDir, files);
+            const current = await inspect(
+              git,
+              source,
+              head.commit,
+              dataDir,
+              files,
+              saved.conversions,
+            );
             if (
               !matches(snapshot.changes, current.changes) ||
               snapshot.untrackedBytes !== current.untrackedBytes
@@ -507,6 +758,7 @@ export class SessionMoves {
           this.#phase(record, "applied");
           if (clock.now() < budget.deadline) {
             try {
+              await verifySaved(budget, saved);
               await verify(budget, saved);
             } catch (error) {
               if (clock.now() < budget.deadline) throw error;
@@ -520,7 +772,7 @@ export class SessionMoves {
             if (record.phase !== "done") {
               try {
                 if (record.phase === "failed") await this.#cleanup(record);
-                else await this.#undo(turn, record, written);
+                else await this.#undo(turn, record);
               } catch (rollback) {
                 this.#databaseFailure(rollback);
                 throw pending();
@@ -529,7 +781,9 @@ export class SessionMoves {
           }
           throw error;
         } finally {
-          await rm(temp, { recursive: true, force: true }).catch(() => {});
+          if (!record && !scratch.inventory) await inventory(scratch, () => {}).catch(() => {});
+          if (!record || record.phase !== "done")
+            await cleanScratch(source.gitDir, record?.saved ?? scratch).catch(() => {});
         }
       });
     } catch (error) {
@@ -540,6 +794,12 @@ export class SessionMoves {
       if (!record || record.phase === "done" || record.phase === "failed") release?.();
       this.#log(id, session, outcome, start, record);
     }
+  }
+
+  #persist(record: RecordOfMove) {
+    this.#options.db
+      .prepare("UPDATE worktree_moves SET saved=? WHERE id=?")
+      .run(JSON.stringify(record.saved), record.id);
   }
 
   #phase(record: RecordOfMove, phase: Phase) {
@@ -556,61 +816,34 @@ export class SessionMoves {
     return new Budget(this.#options, this.#options.clock.now() + cleanUpTimeLimitMs);
   }
 
-  async #undo(turn: MoveTurn, record: RecordOfMove, written?: Map<string, string | null>) {
+  async #undo(turn: MoveTurn, record: RecordOfMove) {
     const { saved } = record;
     const { plan, source } = saved;
     const cleanup = this.#cleanupBudget();
+    if ((await repositoryId(source)) !== saved.repositoryId) throw unsafe();
     if (record.phase === "saved") {
       await verifySaved(cleanup, saved);
-      if (await statAt(plan.folder)) {
-        if (!(await isLinked(plan)) || (await realpath(plan.folder)) !== plan.folder)
-          throw unsafe();
-        const git = new MoveGit(cleanup.run, plan.folder);
-        const head = await git.head();
-        if (head.commit !== plan.commit || head.branch !== "refs/heads/" + plan.branch)
-          throw unsafe();
-        const files = new MoveFiles(plan.commit, cleanup.check);
-        const found = await inspect(
-          git,
-          { ...source, sessionPath: "" },
-          plan.commit,
-          this.#options.dataDir,
-          files,
-        );
-        const ignored = await git.records([
-          "ls-files",
-          "--others",
-          "--ignored",
-          "--exclude-standard",
-          "-z",
-        ]);
-        for (const path of ignored) {
-          if (
-            !path.startsWith(prefixOf(source)) ||
-            !same(await files.read(git.cwd, path), await files.read(source.root, path))
-          )
-            throw unsafe();
-        }
-        if (found.submodules.length) throw unsafe();
-        const adding = !(await linkedRecord(plan));
-        const wanted = new Map(saved.changes.map((c) => [c.path, c]));
-        for (const change of found.changes) {
-          if (adding && !change.work && (!change.index || same(change.index, change.base)))
-            continue;
-          const c = wanted.get(change.path);
-          if (
-            !c ||
-            (!same(c.index, change.index) && !same(c.base, change.index)) ||
-            (change.work &&
-              !same(c.work, change.work) &&
-              !same(c.clean, change.work) &&
-              written?.get(c.path) !== (await stamp(join(plan.folder, c.path))))
-          )
-            throw unsafe();
-        }
+      const branch = await stamp(join(source.common, "refs/heads", plan.branch));
+      if (!saved.branchStamp || branch !== saved.branchStamp) {
+        const ref = await cleanup.run({
+          cwd: source.root,
+          args: ["show-ref", "--verify", "--quiet", "refs/heads/" + plan.branch],
+          maxStdout: maxSmallOutputBytes,
+          overflow: "fail",
+        });
+        if (ref.code !== 1 || (await statAt(plan.folder))) throw unsafe();
       }
-      await turn.undo(plan, cleanup.git);
-    }
+      await cleanScratch(source.gitDir, saved);
+      if (await statAt(plan.folder)) await undoFiles(cleanup, saved);
+      if (branch && saved.branchStamp)
+        await turn.undo(plan, cleanup.git, async () => {
+          if (
+            (await stamp(join(source.common, "refs/heads", plan.branch))) !== saved.branchStamp ||
+            (await statAt(plan.folder))
+          )
+            throw unsafe();
+        });
+    } else await cleanScratch(source.gitDir, saved);
     this.#phase(record, "failed");
     await this.#cleanup(record);
   }
@@ -620,6 +853,7 @@ export class SessionMoves {
     const budget = this.#cleanupBudget();
     const git = new MoveGit(budget.run, source.root);
     try {
+      if ((await repositoryId(source)) !== record.saved.repositoryId) throw unsafe();
       const exists = await budget.run({
         cwd: source.root,
         args: ["show-ref", "--verify", "--quiet", ref],
@@ -633,7 +867,7 @@ export class SessionMoves {
           maxStdout: maxSmallOutputBytes,
           overflow: "fail",
         });
-        if (symbolic.code !== 1) throw unsafe();
+        if (record.saved.refRejected || symbolic.code !== 1) throw unsafe();
         await git.command(["update-ref", "--no-deref", "-d", ref, tip]);
       } else if (exists.code !== 1) throw unsafe();
       this.#options.db.prepare("DELETE FROM worktree_moves WHERE id=?").run(record.id);
@@ -655,13 +889,30 @@ export class SessionMoves {
     const ordered = changes
       .map((_, i) => i)
       .sort((i, j) => Number(!!changes[i].clean) - Number(!!changes[j].clean));
-    let scratch: string | undefined;
+    const journal = (item: Displacement | null) => {
+      db.prepare("UPDATE worktree_moves SET displacement=? WHERE id=?").run(
+        item && JSON.stringify(item),
+        id,
+      );
+      record.displacement = item ?? undefined;
+    };
+    let scratch: Scratch | undefined;
     try {
       await unchanged(turn, budget, saved);
+      if (record.displacement) {
+        await files.resume(source.root, record.displacement, changes[ordered[record.cleared]]);
+        journal(null);
+      }
       if (!temp) {
-        scratch = await mkdtemp(join(source.gitDir, "whaleshark-clear-"));
+        scratch = await createScratch(source.gitDir, "clear");
+        Object.assign(saved, scratch, { inventory: undefined, indexScratch: undefined });
+        this.#persist(record);
+        await checkScratch(saved);
         const clean = changes.map((c) => ({ ...c }));
-        await checkoutBase(git, head.commit, clean, scratch, files);
+        await checkoutBase(git, head.commit, clean, scratch.temp, files);
+        await inventory(scratch, budget.check);
+        saved.inventory = scratch.inventory;
+        this.#persist(record);
         if (changes.some((c, i) => !same(c.clean, clean[i].clean))) throw unsafe();
       }
       if (!record.indexCleared) {
@@ -672,8 +923,15 @@ export class SessionMoves {
           "base",
           prefix,
           budget.check,
-          join(temp ?? scratch!, "source-index"),
-          () => unchanged(turn, budget, saved),
+          join(saved.temp, "source-index"),
+          async () => {
+            await checkScratch(saved);
+            await unchanged(turn, budget, saved);
+          },
+          (item) => {
+            saved.indexScratch = item;
+            this.#persist(record);
+          },
         );
         changes.forEach((c, i) => {
           if (skipped.has(c.path)) left.add(i);
@@ -691,11 +949,14 @@ export class SessionMoves {
         const c = changes[i];
         if (!same(current.get(c.path) ?? null, c.base)) left.add(i);
       }
+      const headFile = join(source.gitDir, "HEAD");
+      const headStamp = await stamp(headFile);
       const confirm = async () => {
         budget.check();
+        if ((await stamp(headFile)) !== headStamp) throw changed();
         if ((await statAt(index + ".lock")) || (await stamp(index)) !== indexStamp) throw changed();
       };
-      const base = join(temp ?? scratch!, "base");
+      const base = join(saved.temp, "base");
       for (let at = record.cleared; at < ordered.length; at++) {
         budget.check();
         const i = ordered[at];
@@ -712,10 +973,16 @@ export class SessionMoves {
               folders.has(path),
               changes[i].sourceFolder,
               confirm,
+              journal,
             );
           }
         } catch (error) {
-          if (error instanceof MethodError && error.code === errorCode.timedOut) throw error;
+          if (
+            record.displacement ||
+            sqliteResultCode(error) !== undefined ||
+            (error instanceof MethodError && error.code === errorCode.timedOut)
+          )
+            throw error;
           left.add(i);
         }
         db.prepare("UPDATE worktree_moves SET cleared=?,leftovers=? WHERE id=?").run(
@@ -726,13 +993,15 @@ export class SessionMoves {
         record.cleared = at + 1;
       }
     } catch (error) {
-      if (sqliteResultCode(error) !== undefined) throw error;
+      if (record.displacement || sqliteResultCode(error) !== undefined) throw error;
       for (const i of ordered.slice(record.cleared)) left.add(i);
     } finally {
-      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => {});
+      await cleanScratch(source.gitDir, saved);
     }
     record.leftovers = [...left];
-    await verify(this.#cleanupBudget(), saved);
+    const finalCheck = this.#cleanupBudget();
+    await verifySaved(finalCheck, saved);
+    await verify(finalCheck, saved);
     this.#phase(record, "done");
     const result = owner.publish({
       id,
@@ -749,8 +1018,8 @@ export class SessionMoves {
         paths: changes.filter((c) => !same(c.index, c.base) || !same(c.work, c.clean)).length,
         untrackedBytes: saved.untrackedBytes,
       },
-      left: listed([...left].map((i) => changes[i].path.slice(prefix.length))),
-      submodules: listed(saved.submodules),
+      left: listedMovePaths([...left].map((i) => changes[i].path.slice(prefix.length))),
+      submodules: listedMovePaths(saved.submodules),
     };
   }
 }
