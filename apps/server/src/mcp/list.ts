@@ -15,7 +15,8 @@ import {
 import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import type { ServerParts } from "../methods.ts";
-import { inTransaction } from "../session-store.ts";
+import { pruneHourly } from "../stored-files.ts";
+import type { SessionClock } from "../timeline.ts";
 import { credentials, Secrets } from "./secrets.ts";
 
 type Stored = McpDefinition & { id: string; createdAt: number; updatedAt: number };
@@ -41,6 +42,13 @@ function checkSize(server: Stored) {
     throw new MethodError(errorCode.invalidParams, "The MCP server exceeds 64 KiB.");
 }
 
+export function newServer(definition: McpDefinition): Stored {
+  const now = Date.now();
+  const server = { ...definition, id: randomUUID(), createdAt: now, updatedAt: now };
+  checkSize(server);
+  return server;
+}
+
 export class McpList {
   #db: DatabaseSync;
   #directory: Directory;
@@ -52,10 +60,12 @@ export class McpList {
     directory,
     dataDir,
     uid,
-  }: Pick<ServerParts, "db" | "directory" | "dataDir" | "uid">) {
+    log,
+  }: Pick<ServerParts, "db" | "directory" | "dataDir" | "uid"> &
+    Partial<Pick<ServerParts, "log">>) {
     this.#db = db;
     this.#directory = directory;
-    this.#secrets = new Secrets(dataDir, uid);
+    this.#secrets = new Secrets(dataDir, uid, log);
     for (const row of db.prepare("SELECT * FROM mcp_servers ORDER BY rowid").all()) {
       const id = String(row.id);
       const definition = mcpDefinitionSchema.parse({
@@ -88,6 +98,15 @@ export class McpList {
         ? "needs-sign-in"
         : "ok";
     return { ...server, transport, status };
+  }
+
+  startPruning(clock: SessionClock, fail: ServerParts["fail"]) {
+    return pruneHourly({ clock, fail }, () => this.prune());
+  }
+
+  prune() {
+    this.#secrets.prune(this.#servers);
+    this.refresh();
   }
 
   refresh() {
@@ -124,10 +143,8 @@ export class McpList {
     this.#checkName(definition.name);
     if (this.#servers.size >= maxMcpServers)
       throw new MethodError(errorCode.limitReached, "The machine already has 50 MCP servers.");
-    const now = Date.now();
-    const server = { ...definition, id: randomUUID(), createdAt: now, updatedAt: now };
-    checkSize(server);
-    const { id, name, enabled, transport } = server;
+    const server = newServer(definition);
+    const { id, name, enabled, transport, createdAt, updatedAt } = server;
     try {
       if (values) {
         const { kind, names } = credentials(transport);
@@ -138,7 +155,7 @@ export class McpList {
         .prepare(
           "INSERT INTO mcp_servers (id,name,enabled,transport,created_at,updated_at) VALUES (?,?,?,?,?,?)",
         )
-        .run(id, name, Number(enabled), JSON.stringify(transport), now, now);
+        .run(id, name, Number(enabled), JSON.stringify(transport), createdAt, updatedAt);
     } catch (error) {
       if (values) this.#secrets.remove(id);
       throw error;
@@ -153,29 +170,21 @@ export class McpList {
     const { id, name, enabled, transport, updatedAt } = server;
     this.#checkName(name, id);
     checkSize(server);
-    inTransaction(this.#db, () => {
-      this.#db
-        .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
-        .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
-      const before = credentials(old.transport);
-      const after = credentials(transport);
-      for (const key of before.names) {
-        if (before.kind !== after.kind || !after.names.includes(key))
-          this.#secrets.set(id, before.kind, key, null);
-      }
-    });
+    if (params.transport) this.#secrets.checkChange(id, old.transport, transport);
+    this.#db
+      .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
+      .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
     this.#servers.set(id, server);
+    if (params.transport) this.#secrets.pruneServer(id, transport);
     this.refresh();
     return this.#listed(server);
   }
 
   remove(id: string) {
     this.#get(id);
-    inTransaction(this.#db, () => {
-      this.#db.prepare("DELETE FROM mcp_servers WHERE id=?").run(id);
-      this.#secrets.remove(id);
-    });
+    this.#db.prepare("DELETE FROM mcp_servers WHERE id=?").run(id);
     this.#servers.delete(id);
+    this.#secrets.pruneServer(id);
     this.refresh();
   }
 

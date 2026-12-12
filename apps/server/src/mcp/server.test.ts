@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -19,6 +20,7 @@ import {
   folder,
   home,
   refusal,
+  root,
   socketPath,
   start,
   stop,
@@ -309,9 +311,82 @@ test("repository files are read-only previews for a person even before trust, wi
   rmSync(path);
   writeFileSync(join(home, "outside"), contents);
   symlinkSync(join(home, "outside"), path);
-  expect(await read()).toMatchObject({ files: [{ reason: expect.any(String) }] });
+  expect((await refusal(read())).code).toBe("outside_folder");
   expect((await refusal(client.client.call("mcp.repoFiles", { project: "missing" }))).code).toBe(
     "not_found",
   );
   expect((await snapshot(client)).servers).toEqual([]);
+});
+
+test("the files methods treat the server's data folder as outside a containing project", async () => {
+  await launch();
+  const { client } = await connect();
+  const {
+    project: { id: project },
+  } = await client.call("projects.add", { path: root });
+  const target = { project };
+  const {
+    server: { id },
+  } = await client.call("mcp.add", notes);
+  await client.call("mcp.setSecret", { id, kind: "env", name: "TOKEN", value: randomUUID() });
+  const file = "mcp/secrets/" + id + "/env-TOKEN";
+  symlinkSync(dataDir, join(root, "alias"));
+  symlinkSync(join(dataDir, file), join(root, ".mcp.json"));
+  for (const path of ["data", "alias"]) {
+    expect(
+      (await refusal(client.call("files.read", { target, path: path + "/" + file }))).code,
+    ).toBe("outside_folder");
+    expect((await refusal(client.call("files.list", { target, path }))).code).toBe(
+      "outside_folder",
+    );
+    expect((await refusal(client.call("files.search", { target, path, query: "test" }))).code).toBe(
+      "outside_folder",
+    );
+  }
+  const { entries } = await client.call("files.list", { target });
+  expect(entries.some((entry) => entry.name === "data")).toBe(false);
+  expect(entries.find((entry) => entry.name === "alias")).toMatchObject({
+    link: { to: "outside", target: null },
+  });
+  expect((await client.call("files.find", { target, query: "env-TOKEN" })).paths).toEqual([]);
+  expect((await refusal(client.call("mcp.repoFiles", { project }))).code).toBe("outside_folder");
+});
+
+test("a failed change keeps the saved values and a later change drops only the retired name", async () => {
+  await launch();
+  const peer = await connect();
+  const { client } = peer;
+  const transport = {
+    kind: "command" as const,
+    command: "tool",
+    args: [],
+    env: {},
+    secretEnv: ["FIRST", "SECOND"],
+  };
+  const {
+    server: { id },
+  } = await client.call("mcp.add", { ...notes, transport });
+  const value = randomUUID();
+  await client.call("mcp.setSecret", { id, kind: "env", name: "FIRST", value });
+  const folder = join(dataDir, "mcp", "secrets", id);
+  const first = join(folder, "env-FIRST");
+  const second = join(folder, "env-SECOND");
+  mkdirSync(second);
+  const error = await refusal(
+    client.call("mcp.update", { id, transport: { ...transport, secretEnv: [] } }),
+  );
+  expect(existsSync(first)).toBe(true);
+  expect(readFileSync(first, "utf8") === value).toBe(true);
+  expect(error.code).toBe("invalid_params");
+  expect((await snapshot(peer)).servers[0]?.transport).toMatchObject({
+    secretEnv: [
+      { name: "FIRST", set: true },
+      { name: "SECOND", set: false },
+    ],
+  });
+  rmSync(second, { recursive: true });
+  await client.call("mcp.setSecret", { id, kind: "env", name: "SECOND", value: randomUUID() });
+  await client.call("mcp.update", { id, transport: { ...transport, secretEnv: ["SECOND"] } });
+  expect(existsSync(first)).toBe(false);
+  expect(existsSync(second)).toBe(true);
 });

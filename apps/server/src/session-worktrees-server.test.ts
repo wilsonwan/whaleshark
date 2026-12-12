@@ -64,6 +64,11 @@ describe("a session in a worktree, on a running server", () => {
     const terminals = await terminalClient();
     const project = await addProject(terminals, folder);
     const { session, copied } = await startInWorktree(client, project);
+    const file = await client.client.call("files.read", {
+      target: { session: session.id },
+      path: "a.txt",
+    });
+    expect(file.content).toMatchObject({ kind: "text", text: "one\n" });
     expect(copied).toEqual({ files: 1, bytes: 9, skipped: [], skippedCount: 0, limit: null });
     expect((await entityData(client, "session", session.id)).worktree).toEqual({
       branch: "ws/fix-login",

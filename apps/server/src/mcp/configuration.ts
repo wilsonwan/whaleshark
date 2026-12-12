@@ -1,10 +1,10 @@
 import {
   jsonObject,
-  maxMcpServerBytes,
   mcpDefinitionSchema,
   mcpSecretSchema,
   type McpDefinition,
 } from "@whaleshark/protocol";
+import { newServer } from "./list.ts";
 import { marked } from "./secrets.ts";
 
 export interface Candidate {
@@ -36,8 +36,7 @@ function candidate(name: string, raw: unknown): Candidate {
       .filter(([, value]) => value !== "")
       .map(([key, value]) => [key, mcpSecretSchema.parse(value)]),
   );
-  if (Buffer.byteLength(JSON.stringify(definition)) > maxMcpServerBytes)
-    throw new Error("Oversized MCP server.");
+  newServer(definition);
   return { definition, values };
 }
 

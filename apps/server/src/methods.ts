@@ -286,7 +286,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     log: parts.log,
   });
   const files = new Files({
-    folder: (target) => gitTargets.folder(target),
+    dataDir: parts.dataDir,
+    folder: (target) => gitTargets.workingFolder(target),
     runGit,
     clock: sessionClock,
     log: parts.log,
@@ -330,7 +331,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     await sessions.close();
     rawLog.close();
   });
-  const mcp = createMcpHandlers(parts, projects, files, options.adapters, () => sessionClock.now());
+  const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   parts.directory.beforeSubscribe = mcp.refresh;
   const dictation = createDictationHandlers(parts, options.dictation);
   return {

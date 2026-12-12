@@ -1,4 +1,13 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +17,7 @@ import { Directory } from "../directory.ts";
 import { migrations } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
 import { memoryDatabase } from "../test-connection.ts";
+import { TestClock } from "../test-sessions.ts";
 import { enabledFor, McpList } from "./list.ts";
 
 const definition: McpDefinition = {
@@ -125,6 +135,131 @@ test("migration 14 backs up version 13 and preserves projects and pages", async 
       expect(db.prepare("SELECT * FROM " + table).all()).toEqual([]);
     db.close();
   } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test.each(["UPDATE", "DELETE"])(
+  "a deferred constraint rejecting %s keeps every credential",
+  (statement) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+    const db = memoryDatabase();
+    try {
+      const list = new McpList({ db, dataDir, directory: new Directory(), uid: process.getuid!() });
+      const transport = {
+        kind: "command" as const,
+        command: "tool",
+        env: {},
+        args: [],
+        secretEnv: ["TOKEN"],
+      };
+      const { id } = list.add({ ...definition, transport });
+      list.setSecret({ id, kind: "env", name: "TOKEN", value: randomUUID() });
+      db.exec(`CREATE TABLE guard (server TEXT REFERENCES mcp_servers(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER refuse AFTER ${statement} ON mcp_servers BEGIN INSERT INTO guard VALUES ('missing'); END;`);
+      expect(() =>
+        statement === "DELETE"
+          ? list.remove(id)
+          : list.update({ id, transport: definition.transport }),
+      ).toThrow(/FOREIGN KEY/);
+      expect(existsSync(join(dataDir, "mcp", "secrets", id, "env-TOKEN"))).toBe(true);
+      expect(db.prepare("SELECT id FROM mcp_servers").get()?.id).toBe(id);
+    } finally {
+      db.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a partial cleanup is retried without reusing a retired value", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  const db = memoryDatabase();
+  try {
+    const directory = new Directory();
+    const list = new McpList({ db, dataDir, directory, uid: process.getuid!() });
+    const transport = {
+      kind: "command" as const,
+      command: "tool",
+      env: {},
+      args: [],
+      secretEnv: ["FIRST", "SECOND", "KEEP"],
+    };
+    const { id } = list.add({ ...definition, transport });
+    for (const name of transport.secretEnv)
+      list.setSecret({ id, kind: "env", name, value: randomUUID() });
+    const folder = join(dataDir, "mcp", "secrets", id);
+    const second = join(folder, "env-SECOND");
+    const moved = join(dataDir, "moved");
+    db.function("interrupt_cleanup", () => {
+      renameSync(second, moved);
+      mkdirSync(second);
+      return 0;
+    });
+    db.exec(
+      "CREATE TRIGGER interrupt AFTER UPDATE ON mcp_servers BEGIN SELECT interrupt_cleanup(); END",
+    );
+    list.update({ id, transport: { ...transport, secretEnv: ["KEEP"] } });
+    db.exec("DROP TRIGGER interrupt");
+    expect(directory.get("mcp", "machine")?.data.servers[0]?.transport).toMatchObject({
+      secretEnv: [{ name: "KEEP", set: true }],
+    });
+    expect(existsSync(join(folder, "env-FIRST"))).toBe(false);
+    rmSync(second, { recursive: true });
+    renameSync(moved, second);
+    expect(() => list.update({ id, transport })).toThrow();
+    list.prune();
+    expect(readdirSync(folder)).toEqual(["env-KEEP"]);
+    expect(list.update({ id, transport }).transport).toMatchObject({
+      secretEnv: [
+        { name: "FIRST", set: false },
+        { name: "SECOND", set: false },
+        { name: "KEEP", set: true },
+      ],
+    });
+  } finally {
+    db.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("startup and hourly pruning remove abandoned server folders and refresh missing credentials", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  const db = memoryDatabase();
+  try {
+    const directory = new Directory();
+    const list = new McpList({ db, dataDir, directory, uid: process.getuid!() });
+    const { id } = list.add({
+      ...definition,
+      transport: { kind: "command", command: "tool", args: [], env: {}, secretEnv: ["TOKEN"] },
+    });
+    list.setSecret({ id, kind: "env", name: "TOKEN", value: randomUUID() });
+    const root = join(dataDir, "mcp", "secrets");
+    const orphan = join(root, randomUUID());
+    const other = join(root, "other");
+    mkdirSync(other, { mode: 0o700 });
+    const abandon = () => {
+      mkdirSync(orphan, { mode: 0o700 });
+      writeFileSync(join(orphan, "env-OLD"), randomUUID(), { mode: 0o600 });
+    };
+    abandon();
+    const sessionClock = new TestClock();
+    const stop = list.startPruning(sessionClock, (error) => {
+      throw error;
+    });
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+    expect(directory.get("mcp", "machine")?.data.servers[0]?.status).toBe("ok");
+    abandon();
+    rmSync(join(root, id, "env-TOKEN"));
+    sessionClock.advance(60 * 60_000);
+    stop();
+    expect(sessionClock.pending).toBe(0);
+    expect(existsSync(orphan)).toBe(false);
+    expect(directory.get("mcp", "machine")?.data.servers[0]?.transport).toMatchObject({
+      secretEnv: [{ name: "TOKEN", set: false }],
+    });
+  } finally {
+    db.close();
     rmSync(dataDir, { recursive: true, force: true });
   }
 });

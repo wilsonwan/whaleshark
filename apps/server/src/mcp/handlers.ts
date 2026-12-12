@@ -4,6 +4,7 @@ import type { Files } from "../files-methods.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers, ServerParts } from "../methods.ts";
 import type { Projects } from "../projects.ts";
+import type { SessionClock } from "../timeline.ts";
 import { parseConfiguration, preview } from "./configuration.ts";
 import { Imports } from "./imports.ts";
 import { McpList } from "./list.ts";
@@ -28,6 +29,7 @@ export async function repoFiles(
       files.push({ file, servers: parseConfiguration(page.content.text).map(preview) });
     } catch (error) {
       if (error instanceof MethodError && error.code === errorCode.notFound) continue;
+      if (error instanceof MethodError && error.code === errorCode.outsideFolder) throw error;
       files.push({ file, reason: "Expected a readable MCP JSON file of at most 256 KiB." });
     }
   }
@@ -41,10 +43,12 @@ export function createMcpHandlers(
   projects: Projects,
   files: Files,
   adapters: readonly AgentAdapter[],
-  now: () => number,
+  clock: SessionClock,
 ) {
   const list = new McpList(parts);
-  const imports = new Imports(parts.home, adapters, now);
+  const stopPrune = list.startPruning(clock, parts.fail);
+  parts.onStop(async () => stopPrune());
+  const imports = new Imports(parts.home, adapters, () => clock.now());
   function checkProject(id: string) {
     if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No project has this id.");
   }

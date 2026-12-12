@@ -31,6 +31,9 @@ test("names, commands, arguments and URLs have character bounds", () => {
   expect(add({ ...http, url }).success).toBe(true);
   for (const address of [
     url + "a",
+    url + "/..",
+    "https://name@example.org",
+    "https://:password@example.org",
     url.slice(0, -1) + "🐋",
     "ftp://localhost",
     "http://example.org",

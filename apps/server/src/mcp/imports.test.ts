@@ -179,3 +179,35 @@ test("a changed command or unreadable source imports nothing, and concurrent cha
   ).toBe("needs-secret");
   db.close();
 });
+
+test("an offer and an insert count the same 64 KiB including the id and timestamps", async () => {
+  const imports = new Imports(home, [adapter], Date.now);
+  const args = Array<string>(15).fill("x".repeat(4096));
+  const definition = {
+    name: "notes",
+    enabled: false,
+    transport: { kind: "command", command: "tool", args, env: {}, secretEnv: [] },
+  };
+  const stored = { ...definition, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() };
+  const scan = async () => {
+    writeFileSync(path, JSON.stringify({ mcpServers: { notes: { command: "tool", args } } }));
+    return ids(await imports.scan());
+  };
+  args.push("x".repeat(65536 - JSON.stringify(stored).length - 3));
+  expect(JSON.stringify(stored)).toHaveLength(65536);
+  const found = await scan();
+  expect(found).toHaveLength(1);
+  const db = memoryDatabase();
+  const list = new McpList({
+    db,
+    directory: new Directory(),
+    dataDir: home,
+    uid: process.getuid!(),
+  });
+  expect((await imports.import(found, list)).servers[0]).toHaveProperty("server");
+  db.close();
+  args[15] += "x";
+  expect(await scan()).toEqual([]);
+  args[15] += "x".repeat(65536 - JSON.stringify(definition).length);
+  expect(await scan()).toEqual([]);
+});

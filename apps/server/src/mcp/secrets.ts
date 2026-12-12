@@ -5,6 +5,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -25,6 +26,11 @@ export function credentials(transport: Transport) {
   return transport.kind === "command"
     ? { kind: "env" as const, names: transport.secretEnv }
     : { kind: "header" as const, names: transport.secretHeaders };
+}
+
+function filenames(transport: Transport) {
+  const { kind, names } = credentials(transport);
+  return new Set(names.map((name) => kind + "-" + name));
 }
 
 export function marked(
@@ -48,15 +54,18 @@ export function privateFile(stat: Stats, uid: number) {
 export class Secrets {
   #dataDir: string;
   #uid: number;
+  #log: (line: string) => void;
 
-  constructor(dataDir: string, uid: number) {
+  constructor(dataDir: string, uid: number, log: (line: string) => void = () => {}) {
+    this.#log = log;
     this.#dataDir = dataDir;
     this.#uid = uid;
   }
 
-  #folder(id: string, create: boolean) {
+  #folder(id: string | undefined, create: boolean) {
     let path = this.#dataDir;
     for (const part of ["mcp", "secrets", id]) {
+      if (part === undefined) break;
       path = join(path, part);
       if (create) makePrivateFolder(path);
       const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -106,6 +115,55 @@ export class Secrets {
       renameSync(temp, path);
     } finally {
       rmSync(temp, { force: true });
+    }
+  }
+
+  checkChange(id: string, old: Transport, next: Transport) {
+    const folder = this.#folder(id, false);
+    if (!folder) return;
+    const before = filenames(old);
+    const after = filenames(next);
+    for (const file of before) {
+      if (
+        !after.has(file) &&
+        lstatSync(join(folder, file), { throwIfNoEntry: false })?.isDirectory()
+      )
+        unsafe();
+    }
+    for (const file of after) {
+      if (!before.has(file) && lstatSync(join(folder, file), { throwIfNoEntry: false })) unsafe();
+    }
+  }
+
+  prune(servers: ReadonlyMap<string, { transport: Transport }>) {
+    try {
+      const root = this.#folder(undefined, false);
+      if (!root) return;
+      for (const id of readdirSync(root)) {
+        if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))
+          this.pruneServer(id, servers.get(id)?.transport);
+      }
+    } catch {
+      this.#log("Cannot list the MCP credential folders.");
+    }
+  }
+
+  pruneServer(id: string, transport?: Transport) {
+    try {
+      if (!transport) return this.remove(id);
+      const folder = this.#folder(id, false);
+      if (!folder) return;
+      const kept = filenames(transport);
+      for (const file of readdirSync(folder)) {
+        if (kept.has(file)) continue;
+        try {
+          rmSync(join(folder, file), { force: true });
+        } catch {
+          this.#log("Cannot remove an unused MCP credential.");
+        }
+      }
+    } catch {
+      this.#log("Cannot clean up the MCP credential folder.");
     }
   }
 
