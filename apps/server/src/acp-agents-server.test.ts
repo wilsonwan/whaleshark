@@ -83,7 +83,10 @@ function listing(
         : []),
       { mode: "full-access", enforcedBy: "app" },
     ],
-    capabilities: noCapabilities,
+    capabilities:
+      hooks === antigravity
+        ? { ...noCapabilities, images: true, contextUsage: true }
+        : noCapabilities,
     state,
     version,
     message,
@@ -97,7 +100,7 @@ async function listed(setup: string) {
 }
 
 describe("agents.list", () => {
-  test("a ready stand-in is ready, with its version, full access enforced by the app and no other capability", async () => {
+  test("a ready stand-in is ready, with its version, full access enforced by the app and its declared capabilities", async () => {
     const { agents } = await listed("acp");
     expect(agents).toEqual([
       listing(antigravity, "ready", acpStandInVersion),
