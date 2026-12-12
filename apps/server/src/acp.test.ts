@@ -1,0 +1,1087 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AgentAdapter, AdapterEvent, AdapterSession } from "./adapter.ts";
+import { acpAdapter, clientCapabilities, locateProgram, type AcpProgram } from "./acp.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
+import { acpTexts } from "./acp-texts.ts";
+import { antigravity } from "./antigravity.ts";
+import { formatVersion, type Version } from "./agent-versions.ts";
+import { acpTest } from "./test-acp-hooks.ts";
+import { TestClock } from "./test-sessions.ts";
+import {
+  acpOldStandInVersion,
+  acpStandIn,
+  acpStandInVersion,
+  acpVersions,
+  type AcpStandInCapability,
+} from "./test-setups.ts";
+
+let root: string;
+let onPath: string;
+let home: string;
+let native: string;
+let project: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ws-acp-"));
+  onPath = join(root, "bin");
+  home = join(root, "home");
+  native = join(home, ".local", "bin");
+  project = join(root, "project");
+  mkdirSync(onPath);
+  mkdirSync(native, { recursive: true });
+  mkdirSync(project);
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function install(folder: string, file: string, body = "#!/bin/sh\n"): string {
+  const path = join(folder, file);
+  writeFileSync(path, body);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+class CountingClock extends TestClock {
+  started = 0;
+
+  override setTimeout(callback: () => void, ms: number): unknown {
+    this.started++;
+    return super.setTimeout(callback, ms);
+  }
+}
+
+const hookSets: readonly AcpHooks[] = [antigravity, acpTest];
+
+const minimumOf = (hooks: AcpHooks) =>
+  formatVersion(
+    (acpVersions as Readonly<Record<string, Version>>)[hooks.minimumVersion] as Version,
+  );
+
+const env = () => ({ PATH: `${onPath}:${process.env.PATH ?? ""}`, HOME: home });
+
+describe.each(hookSets)("finding the program of $name", (hooks) => {
+  const file = hooks.program.file;
+
+  test("a program on the PATH is found", () => {
+    const path = install(onPath, file);
+    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
+  });
+
+  test("a program only in ~/.local/bin is found, though the PATH does not hold it", () => {
+    const path = install(native, file);
+    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toEqual({ command: path, args: [] });
+    expect(locateProgram(hooks, { HOME: home })).toEqual({ command: path, args: [] });
+  });
+
+  test("a program in a folder of the hook set's own is found after the other two", () => {
+    const own = join(root, "own");
+    mkdirSync(own);
+    const own_hooks = { ...hooks, program: { file, folders: [own] } };
+    const path = install(own, file);
+    expect(locateProgram(own_hooks, { PATH: onPath, HOME: home })).toEqual({
+      command: path,
+      args: [],
+    });
+    const later = install(native, file);
+    expect(locateProgram(own_hooks, { PATH: onPath, HOME: home })?.command).toBe(later);
+  });
+
+  test("a program in none of them is not found", () => {
+    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
+  });
+
+  test("a folder with the program's name, or a file that is not executable, does not count", () => {
+    mkdirSync(join(onPath, file));
+    writeFileSync(join(native, file), "#!/bin/sh\n");
+    chmodSync(join(native, file), 0o644);
+    expect(locateProgram(hooks, { PATH: onPath, HOME: home })).toBeUndefined();
+  });
+
+  test("a program on the PATH comes before one in ~/.local/bin, and an earlier PATH folder before a later", () => {
+    install(native, file);
+    const second = join(root, "second");
+    mkdirSync(second);
+    install(second, file);
+    const first = install(onPath, file);
+    expect(locateProgram(hooks, { PATH: `${onPath}:${second}`, HOME: home })?.command).toBe(first);
+    expect(locateProgram(hooks, { PATH: `${second}:${onPath}`, HOME: home })?.command).toBe(
+      join(second, file),
+    );
+  });
+});
+
+describe("the adapter's members", () => {
+  test.each(hookSets)(
+    "$name is offered in full access only, enforced by the app, with no capability",
+    async (hooks) => {
+      const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
+      expect(adapter.id).toBe(hooks.id);
+      expect(adapter.name).toBe(hooks.name);
+      expect(adapter.permissionModes).toEqual([{ mode: "full-access", enforcedBy: "app" }]);
+      expect(adapter.capabilities).toEqual({
+        models: false,
+        compact: false,
+        contextUsage: false,
+        steer: false,
+        commands: false,
+        images: false,
+        files: false,
+      });
+      expect(adapter.tools).toBeUndefined();
+      expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual(
+        [],
+      );
+    },
+  );
+
+  test("a hook set whose minimum version has no entry is refused at construction", () => {
+    const entry = new RegExp(`no entry ${acpTest.minimumVersion}`, "u");
+    expect(() => acpAdapter(acpTest)).toThrow(entry);
+    expect(() => acpAdapter(acpTest, { versions: {} })).toThrow(entry);
+    expect(() => acpAdapter(antigravity)).not.toThrow();
+  });
+});
+
+describe.each(hookSets)("the check of $name", (hooks) => {
+  const signal = () => new AbortController().signal;
+
+  function checker(program: AcpProgram | undefined, clock = new TestClock()) {
+    const adapter = acpAdapter(hooks, { locate: () => program, clock, versions: acpVersions });
+    return { clock, check: (abort = signal()) => adapter.check({ env: env(), signal: abort }) };
+  }
+
+  const name = hooks.name;
+  const hasSignIn = hooks.signedIn !== undefined;
+
+  test("no program is missing", async () => {
+    expect(await checker(undefined).check()).toEqual({
+      state: "missing",
+      version: null,
+      message: acpTexts.missing(name),
+    });
+  });
+
+  test("the minimum version is ready, and a newer one too", async () => {
+    const found = await checker(acpStandIn()).check();
+    expect(found).toEqual({ state: "ready", version: acpStandInVersion });
+    expect(await checker(acpStandIn({ version: "9.0.1" })).check()).toEqual({
+      state: "ready",
+      version: "9.0.1",
+    });
+  });
+
+  test("an older version is outdated, naming both", async () => {
+    const result = await checker(acpStandIn({ version: acpOldStandInVersion })).check();
+    const minimum = minimumOf(hooks);
+    expect(result).toEqual({
+      state: "outdated",
+      version: acpOldStandInVersion,
+      message: acpTexts.outdated(name, acpOldStandInVersion, minimum),
+    });
+    expect(result).toMatchObject({
+      message: expect.stringContaining(`${acpOldStandInVersion} is older than ${minimum}`),
+    });
+  });
+
+  test("a version that cannot be read is unknown", async () => {
+    expect(await checker(acpStandIn({ version: "unreadable" })).check()).toEqual({
+      state: "unknown",
+      version: null,
+      message: acpTexts.unknownVersion(name),
+    });
+  });
+
+  test("a version that does not come in 10 seconds is unknown, and its program is ended", async () => {
+    const made = checker(acpStandIn({ version: "hang" }));
+    const result = made.check();
+    made.clock.advance(10_000);
+    expect(await result).toEqual({
+      state: "unknown",
+      version: null,
+      message: acpTexts.unknownVersion(name),
+    });
+  });
+
+  test("an aborted check gives unknown at once", async () => {
+    const controller = new AbortController();
+    const made = checker(acpStandIn({ version: "hang" }));
+    const result = made.check(controller.signal);
+    controller.abort();
+    expect(await result).toMatchObject({ state: "unknown", version: null });
+  });
+
+  test.runIf(hasSignIn)(
+    "exit code 0 of the sign-in check is ready, and what it printed shows nowhere",
+    async () => {
+      const result = await checker(acpStandIn()).check();
+      expect(result).toEqual({ state: "ready", version: acpStandInVersion });
+      expect(JSON.stringify(result)).not.toContain("secret");
+    },
+  );
+
+  test.runIf(hasSignIn)("exit code 1 is signed out", async () => {
+    const result = await checker(acpStandIn({ signInExit: 1 })).check();
+    expect(result).toEqual({
+      state: "signed-out",
+      version: acpStandInVersion,
+      message: acpTexts.signedOut(name),
+    });
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  test.runIf(hasSignIn)(
+    "any other code, a program that cannot run and a hang are unknown",
+    async () => {
+      const result = await checker(acpStandIn({ signInExit: 2 })).check();
+      expect(result).toEqual({
+        state: "unknown",
+        version: acpStandInVersion,
+        message: `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[hooks.program.file, ...(hooks.signedIn?.args ?? [])].join(" ")}\` runs, then check again.`,
+      });
+      const clock = new CountingClock();
+      const made = checker(acpStandIn({ signInExit: "hang" }), clock);
+      const hung = made.check();
+      await vi.waitFor(() => expect(clock.started).toBe(2));
+      expect(clock.pending).toBe(1);
+      clock.advance(10_000);
+      expect(await hung).toMatchObject({ state: "unknown", version: acpStandInVersion });
+    },
+  );
+
+  test.runIf(hasSignIn)("the sign-in check gives the program nowhere to print to", async () => {
+    const body = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 9.9.9; exit; fi
+[ /dev/stdout -ef /dev/null ] && [ /dev/stderr -ef /dev/null ] || exit 7
+`;
+    const program = { command: install(onPath, "silent", body), args: [] };
+    expect(await checker(program).check()).toEqual({ state: "ready", version: "9.9.9" });
+  });
+
+  test.runIf(!hasSignIn)(
+    "with no sign-in check, ready once the version is good, whatever the program says",
+    async () => {
+      expect(await checker(acpStandIn({ signInExit: 1 })).check()).toEqual({
+        state: "ready",
+        version: acpStandInVersion,
+      });
+    },
+  );
+});
+
+interface Opened {
+  session: AdapterSession;
+  events: AdapterEvent[];
+  logs: string[];
+  drops: string[];
+  raw: string[];
+  clock: TestClock;
+  folder: string;
+}
+
+interface OpenOptions {
+  reference?: string;
+  trusted?: boolean;
+  program?: AcpProgram | undefined;
+  clock?: TestClock;
+  startScript?: string;
+  hooks?: AcpHooks;
+  folder?: string;
+  onLog?: (line: string) => void;
+}
+
+const sessions: AdapterSession[] = [];
+
+afterEach(async () => {
+  await Promise.all(sessions.splice(0).map((session) => session.close()));
+});
+
+async function openWith(
+  hooks: AcpHooks,
+  options: OpenOptions = {},
+): Promise<Opened & { adapter: AgentAdapter }> {
+  const clock = options.clock ?? new TestClock();
+  const program = "program" in options ? options.program : acpStandIn();
+  const adapter = acpAdapter(hooks, { locate: () => program, clock, versions: acpVersions });
+  const folder = options.folder ?? join(project, `s${sessions.length}`);
+  mkdirSync(folder, { recursive: true });
+  if (options.startScript !== undefined) {
+    writeFileSync(join(folder, "stand-in-script"), options.startScript);
+  }
+  const events: AdapterEvent[] = [];
+  const logs: string[] = [];
+  const drops: string[] = [];
+  const raw: string[] = [];
+  const session = await adapter.open({
+    sessionId: `s${sessions.length}`,
+    folder,
+    mode: "full-access",
+    model: null,
+    thinkingLevel: null,
+    trusted: options.trusted ?? true,
+    reference: options.reference,
+    report: (event) => events.push(event),
+    drop: (reason) => drops.push(reason),
+    rawLog: (text) => raw.push(text),
+    log: (line) => {
+      logs.push(line);
+      options.onLog?.(line);
+    },
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    processes: { add: () => {}, remove: () => {} },
+  });
+  sessions.push(session);
+  return { adapter, session, events, logs, drops, raw, clock, folder };
+}
+
+const wait = { timeout: 20_000 };
+
+function turnEnd(run: Opened, since = 0) {
+  return vi.waitFor(() => {
+    const found = run.events.slice(since).find((event) => event.type === "turn-ended");
+    expect(found).toBeDefined();
+    return found as AdapterEvent;
+  }, wait);
+}
+
+const agentTexts = (run: Opened) =>
+  run.events.flatMap((event) =>
+    event.type === "item-added" && event.content.kind === "agent"
+      ? [String(event.content.text)]
+      : [],
+  );
+
+function failure(run: Opened, text: string) {
+  return Promise.resolve(run.session.startTurn(text, [])).then(
+    () => undefined,
+    (error: unknown) => (error as Error).message,
+  );
+}
+
+describe.each(hookSets)("opening a session of $name", (hooks) => {
+  const name = hooks.name;
+
+  test("a program that is not found fails the open with the text, and starts nothing", async () => {
+    await expect(openWith(hooks, { program: undefined })).rejects.toThrow(
+      acpTexts.notInstalled(name),
+    );
+  });
+
+  test("a project that is not trusted fails the open, and the program is not run at all", async () => {
+    const marker = join(root, "ran");
+    const program = {
+      command: install(onPath, "fake", `#!/bin/sh\ntouch ${marker}\necho 1.5.29\n`),
+      args: [],
+    };
+    await expect(openWith(hooks, { program, trusted: false })).rejects.toThrow(
+      acpTexts.untrusted(name),
+    );
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("a folder that is not there fails the open", async () => {
+    const adapter = acpAdapter(hooks, { locate: () => acpStandIn(), versions: acpVersions });
+    await expect(
+      adapter.open({
+        sessionId: "s",
+        folder: join(root, "nowhere"),
+        trusted: true,
+        env: env(),
+      } as unknown as Parameters<AgentAdapter["open"]>[0]),
+    ).rejects.toThrow("Cannot start the agent in");
+  });
+
+  test("an older version fails the open naming both versions, a newer one does not", async () => {
+    const minimum = minimumOf(hooks);
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: acpOldStandInVersion }) }),
+    ).rejects.toThrow(acpTexts.tooOld(name, acpOldStandInVersion, minimum));
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: "9.9.9" }) }),
+    ).resolves.toBeDefined();
+  });
+
+  test("a version that cannot be read, or that does not come in 10 seconds, fails the open", async () => {
+    await expect(
+      openWith(hooks, { program: acpStandIn({ version: "unreadable" }) }),
+    ).rejects.toThrow(acpTexts.unreadableVersion(name));
+    const clock = new TestClock();
+    const opening = openWith(hooks, { program: acpStandIn({ version: "hang" }), clock });
+    await vi.waitFor(() => expect(clock.pending).toBe(1));
+    clock.advance(10_000);
+    await expect(opening).rejects.toThrow(acpTexts.unreadableVersion(name));
+  });
+
+  test("it logs one line with the id, the version and the path, and no command line", async () => {
+    const program = acpStandIn({ version: "3.2.1" });
+    const run = await openWith(hooks, { program });
+    expect(run.logs).toEqual([
+      `Starting ${hooks.id} 3.2.1 at ${program.command} for session s${sessions.length - 1}`,
+    ]);
+    expect(run.logs.join("\n")).not.toContain("--disable-sigusr1");
+  });
+
+  test("no process starts before the first turn", async () => {
+    const run = await openWith(hooks);
+    expect(run.logs.some((line) => line.includes("Started the agent process"))).toBe(false);
+    await run.session.close();
+    expect(run.events).toEqual([{ type: "exited", code: null, signal: null }]);
+  });
+});
+
+describe.each(hookSets)("the client's offer to $name", (hooks) => {
+  test("initialize carries the protocol version, the client information and exactly the capabilities", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("env", []);
+    await turnEnd(run);
+    const [text] = agentTexts(run);
+    const line = (text ?? "").split("\n").find((each) => each.startsWith("initialize: "));
+    const params = JSON.parse((line ?? "").slice("initialize: ".length)) as Record<string, unknown>;
+    expect(params).toEqual({
+      protocolVersion: 1,
+      clientInfo: {
+        name: "whaleshark",
+        title: "Whaleshark",
+        version: expect.stringMatching(/^\d+\.\d+\.\d+/u),
+      },
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        auth: { terminal: false },
+        session: { notices: {} },
+      },
+    });
+    expect(clientCapabilities).toEqual(params.clientCapabilities);
+  });
+
+  test("the process runs in the session's folder with the hook set's arguments only", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("env", []);
+    await turnEnd(run);
+    const [text] = agentTexts(run);
+    expect(text).toContain(`cwd: ${run.folder}`);
+    expect(text).toContain(`args: ${hooks.args.join(" ")}\n`);
+  });
+
+  test("the mode is the hook set's full-access base, or none when it has none", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("env", []);
+    await turnEnd(run);
+    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase ?? "none"}`);
+  });
+
+  test("the agent's mode is set through its modes when it reports no config option", async () => {
+    const run = await openWith(hooks, {
+      program: acpStandIn({ capabilities: ["resume", "modes-only"] }),
+    });
+    await run.session.startTurn("env", []);
+    await turnEnd(run);
+    expect(agentTexts(run)[0]).toContain(`mode: ${hooks.fullAccessBase ?? "none"}`);
+  });
+});
+
+const sent = (run: Opened, method: string) =>
+  run.raw.filter(
+    (entry) => entry.startsWith("to the agent: ") && entry.includes(`"method":"${method}"`),
+  );
+
+const muteLater = {
+  startScript: "mute-later",
+  program: acpStandIn({ capabilities: ["resume"] }),
+};
+
+const turnEnds = (run: Opened) => run.events.filter((event) => event.type === "turn-ended");
+
+const exits = (run: Opened) => run.events.filter((event) => event.type === "exited");
+
+const itemsOf = (run: Opened, kind: string) =>
+  run.events.flatMap((event) =>
+    event.type === "item-added" && event.content.kind === kind ? [event.content] : [],
+  );
+
+describe.each(hookSets)("a turn of $name", (hooks) => {
+  const name = hooks.name;
+
+  test("the reference is reported once, with the session's id, and the exit once after a close", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("default", []);
+    expect((await turnEnd(run)).type).toBe("turn-ended");
+    await run.session.startTurn("default", []);
+    await vi.waitFor(
+      () => expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(2),
+      wait,
+    );
+    const references = run.events.filter((event) => event.type === "reference");
+    expect(references).toHaveLength(1);
+    expect(references[0]).toMatchObject({
+      reference: expect.stringMatching(/^stand-in-session-\d+$/u),
+    });
+    expect(run.events.filter((e) => e.type === "turn-ended")).toEqual([
+      { type: "turn-ended", outcome: "done" },
+      { type: "turn-ended", outcome: "done" },
+    ]);
+    expect(exits(run)).toEqual([]);
+    await run.session.close();
+    await run.session.close();
+    expect(exits(run)).toHaveLength(1);
+  });
+
+  test("the first message of a turn is shown with the hook set's name as its author", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("default", []);
+    await turnEnd(run);
+    expect(itemsOf(run, "agent")[0]).toMatchObject({ author: name, model: null, streaming: true });
+  });
+
+  test("a turn that ends the process by itself reports the exit once, after the turn's end", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("exit", []);
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(
+      run.events
+        .map((event) => event.type)
+        .filter((type) => type !== "item-added" && type !== "text-appended"),
+    ).toEqual(["reference", "turn-ended", "exited"]);
+    await run.session.close();
+    expect(exits(run)).toHaveLength(1);
+  });
+
+  test("a crash reports the exit with its code and no turn end, and the next turn is refused", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("crash", []);
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(exits(run)[0]).toEqual({ type: "exited", code: 1, signal: null });
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+    expect(await failure(run, "default")).toBe(acpTexts.didNotStart(name));
+  });
+
+  test("an exit between turns is reported as soon as the process has ended, so that no turn can start in between", async () => {
+    let reported: number | undefined;
+    const run = await openWith(hooks, {
+      onLog: (line) => {
+        if (line.includes(" ended with ")) queueMicrotask(() => (reported = exits(run).length));
+      },
+    });
+    await run.session.startTurn("exit", []);
+    await vi.waitFor(() => expect(reported).toBeDefined(), wait);
+    expect(reported).toBe(1);
+  });
+
+  test("a crash during an edit that has no diff yet adds the edit before the exit", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("crash edit", []);
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(run.events.slice(-2)).toMatchObject([
+      { type: "item-added", content: { tool: { kind: "other" }, status: "running" } },
+      { type: "exited" },
+    ]);
+  });
+
+  test("updates after the turn's end are not shown, and one line counts them", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("late marked", []);
+    await turnEnd(run);
+    await vi.waitFor(
+      () => expect(run.drops).toEqual(["a line from the agent that is not JSON"]),
+      wait,
+    );
+    await run.session.startTurn("history", []);
+    await vi.waitFor(
+      () => expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(2),
+      wait,
+    );
+    expect(agentTexts(run).join("")).not.toContain("Late chunk");
+    expect(run.logs.filter((line) => line.includes("came after the turn ended"))).toEqual([
+      expect.stringMatching(
+        /^2 updates came after the turn ended and were dropped in session s\d+$/u,
+      ),
+    ]);
+  });
+
+  test("updates written after a turn's end never enter the next turn, though its prompt waits already", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("late", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    await run.session.startTurn("history", []);
+    await turnEnd(run, since);
+    expect(JSON.stringify(run.events)).not.toContain("Late chunk");
+    expect(agentTexts(run)).toEqual(["The turn is over.", "Earlier turns in this session: 1."]);
+    expect(run.logs.filter((line) => line.startsWith("2 updates came after"))).toHaveLength(1);
+  });
+
+  test("an agent that answers nothing between two turns holds the second for 1 second, and is not asked again", async () => {
+    const clock = new CountingClock();
+    const run = await openWith(hooks, { ...muteLater, clock });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    const started = clock.started;
+    const second = run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.started).toBe(started + 1), wait);
+    clock.advance(999);
+    expect(clock.pending).toBe(1);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+    clock.advance(1);
+    await second;
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(2), wait);
+    await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(2), wait);
+    await run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(3), wait);
+    expect(clock.started).toBe(started + 1);
+  });
+
+  test("a stop between two turns sends no prompt for the second and ends it as interrupted, and a close ends nothing", async () => {
+    const clock = new TestClock();
+    const run = await openWith(hooks, { ...muteLater, clock });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    const since = run.events.length;
+    const second = run.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    run.session.interrupt();
+    clock.advance(1_000);
+    await second;
+    expect(run.events.slice(since)).toEqual([{ type: "turn-ended", outcome: "interrupted" }]);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+    expect(sent(run, "session/cancel")).toEqual([]);
+
+    const other = await openWith(hooks, { ...muteLater, clock });
+    await other.session.startTurn("history", []);
+    await turnEnd(other);
+    const waiting = other.session.startTurn("history", []);
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    await other.session.close();
+    await waiting;
+    expect(sent(other, "session/prompt")).toHaveLength(1);
+    expect(turnEnds(other)).toHaveLength(1);
+  });
+
+  test("updates of another session show nothing", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("subagent", []);
+    await turnEnd(run);
+    expect(
+      run.events.filter((event) => event.type.startsWith("item") || event.type === "text-appended"),
+    ).toEqual([]);
+  });
+
+  test.each([
+    ["max_tokens", acpTexts.maxTokens],
+    ["refusal", acpTexts.refusal],
+    ["max_turn_requests", acpTexts.maxTurnRequests],
+    ["something_new", acpTexts.unknownStopReason],
+  ])("the stop reason %s fails the turn with its text", async (reason, text) => {
+    const run = await openWith(hooks);
+    await run.session.startTurn(`reasons ${reason}`, []);
+    expect(await turnEnd(run)).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: text(name),
+    });
+  });
+
+  test("an error answer to the prompt fails the turn with the agent's text, and the sign-in error with the sign-in text", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("prompt-error", []);
+    expect(await turnEnd(run)).toMatchObject({
+      outcome: "failed",
+      error: "The stand-in failed on purpose",
+    });
+    await run.session.startTurn("prompt-error auth", []);
+    await vi.waitFor(
+      () => expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(2),
+      wait,
+    );
+    expect(run.events.filter((e) => e.type === "turn-ended")[1]).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: acpTexts.signedOutTurn(name),
+    });
+  });
+
+  test("a line that is not JSON, an unknown id and a 17 MiB line each drop, the file write is refused, and the turn goes on", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("malformed", []);
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(agentTexts(run)).toEqual([
+      "Only this message is valid.",
+      "The file write was answered with -32601.",
+    ]);
+    expect(run.drops).toHaveLength(5);
+    expect(run.drops).toContain("a line from the agent that is not JSON");
+    expect(run.drops).toContain("a line from the agent over 16 MiB");
+    expect(run.drops).toContain("a response to a request that was not sent or is answered already");
+    expect(run.logs.filter((line) => line.includes("Refused a request"))).toHaveLength(1);
+    expect(run.raw).toContain("(a line over 16 MiB was left out)");
+  });
+});
+
+describe.each(hookSets)("permission requests to $name", (hooks) => {
+  test("a request with an allow-once option is answered with it", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("allow_once")]);
+    expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
+  test("the option is chosen by its kind, not by its place or its name", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_always,reject_always,reject_once,allow_once", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("allow_once")]);
+  });
+
+  test.each([
+    ["allow_once:shared,allow_always:shared,reject_once", "reject_once"],
+    ["allow_once:shared,allow_always:shared", "cancelled"],
+    ["allow_always,reject_once:shared,reject_always:shared", "cancelled"],
+  ])("an option whose id another one has too is never chosen: %s", async (options, chosen) => {
+    const run = await openWith(hooks);
+    await run.session.startTurn(`ask ${options}`, []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked(chosen)]);
+  });
+
+  test("a request of another session is cancelled, with no notice", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_once,reject_once elsewhere", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("cancelled")]);
+    expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
+  test("a request that comes after the agent answered a stop is cancelled", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask-after-answer", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    const answers = () => run.raw.filter((entry) => /^to the agent: .*"outcome"/u.test(entry));
+    await vi.waitFor(() => expect(answers()).toHaveLength(1), wait);
+    expect(answers()[0]).toContain('{"outcome":{"outcome":"cancelled"}}');
+  });
+
+  test("a request that offers only an always option is rejected once, with a notice", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_always,reject_once", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("reject_once")]);
+    expect(itemsOf(run, "notice")).toEqual([
+      { kind: "notice", text: acpTexts.permissionNotGranted(hooks.name) },
+    ]);
+  });
+
+  test("a request that offers no once option is cancelled, and never an always option chosen", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_always,reject_always", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("cancelled")]);
+    expect(itemsOf(run, "notice")).toHaveLength(1);
+  });
+
+  test("a request that arrives after the stop is cancelled, with no notice", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask-after-stop", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    writeFileSync(join(run.folder, "release"), "");
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(agentTexts(run)).toContain(acpTextsAsked("cancelled"));
+    expect(itemsOf(run, "notice")).toEqual([]);
+  });
+
+  test("an option id that is too long is not chosen", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("ask allow_once:long,reject_once", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual([acpTextsAsked("reject_once")]);
+  });
+});
+
+function acpTextsAsked(outcome: string): string {
+  return `The permission was answered with ${outcome}.`;
+}
+
+describe.each(hookSets)("failing to open the process of $name", (hooks) => {
+  const name = hooks.name;
+
+  test("an error answer to initialize fails the turn with the agent's text, and the exit comes after", async () => {
+    const run = await openWith(hooks, { startScript: "startup" });
+    const rejected = failure(run, "default").then((text) => ({
+      text,
+      exitsBefore: exits(run).length,
+    }));
+    expect(await rejected).toEqual({
+      text: "The stand-in cannot start: it was told to fail",
+      exitsBefore: 0,
+    });
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+  });
+
+  test("another protocol version fails the turn", async () => {
+    const run = await openWith(hooks, { startScript: "version2" });
+    expect(await failure(run, "default")).toBe(acpTexts.protocolVersion(name));
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+  });
+
+  test("the authentication error to session/new fails the turn with the sign-in text", async () => {
+    const run = await openWith(hooks, { startScript: "auth" });
+    expect(await failure(run, "default")).toBe(acpTexts.signedOutTurn(name));
+  });
+
+  test("a session/new that gets no answer in 30 seconds fails the turn, and the process ends", async () => {
+    const clock = new TestClock();
+    const run = await openWith(hooks, { startScript: "silent", clock });
+    const failed = failure(run, "default");
+    await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+    expect(clock.pending).toBe(1);
+    clock.advance(29_999);
+    expect(clock.pending).toBe(1);
+    clock.advance(1);
+    expect(await failed).toBe(acpTexts.didNotAnswer(name));
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+  });
+
+  test("an initialize that gets no answer in 10 seconds fails the turn as the agent not starting", async () => {
+    const program = {
+      command: install(
+        onPath,
+        "mute",
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 9.9.9; else exec sleep 300; fi\n',
+      ),
+      args: [],
+    };
+    const clock = new TestClock();
+    const run = await openWith(hooks, { program, clock });
+    const failed = failure(run, "default");
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    clock.advance(9_999);
+    expect(clock.pending).toBe(1);
+    clock.advance(1);
+    expect(await failed).toBe(acpTexts.didNotStart(name));
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+  });
+
+  test("a program that cannot be started fails the turn with the reason", async () => {
+    const program = { command: install(onPath, "broken", "#!/bin/sh\necho 9.9.9\n"), args: [] };
+    const run = await openWith(hooks, { program });
+    rmSync(program.command);
+    install(onPath, "broken", "#!/nonexistent-interpreter\n");
+    expect(await failure(run, "default")).toContain("Cannot start the agent broken");
+    await run.session.close();
+  });
+
+  test("a stop asked while the session opens sends no prompt, and the turn ends as interrupted", async () => {
+    const run = await openWith(hooks, { startScript: "held-open" });
+    const started = run.session.startTurn("default", []);
+    await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+    run.session.interrupt();
+    writeFileSync(join(run.folder, "release"), "");
+    await started;
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(sent(run, "session/prompt")).toEqual([]);
+    expect(sent(run, "session/cancel")).toEqual([]);
+    await run.session.startTurn("default", []);
+    await vi.waitFor(
+      () => expect(run.events.filter((e) => e.type === "turn-ended")).toHaveLength(2),
+      wait,
+    );
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+  });
+
+  test("a close while the session opens is no failure and starts nothing", async () => {
+    const run = await openWith(hooks, { startScript: "held-open" });
+    const started = run.session.startTurn("default", []);
+    await vi.waitFor(() => expect(sent(run, "session/new")).toHaveLength(1), wait);
+    await run.session.close();
+    await expect(started).resolves.toBeUndefined();
+    expect(sent(run, "session/prompt")).toEqual([]);
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+    expect(exits(run)).toHaveLength(1);
+  });
+});
+
+describe.each(hookSets)("closing during a turn of $name", (hooks) => {
+  test("a close while a prompt is unanswered reports no end of the turn, and the exit once", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("slow", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    await run.session.close();
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+    expect(exits(run)).toHaveLength(1);
+  });
+});
+
+describe.each(hookSets)("stopping a turn of $name", (hooks) => {
+  test("a stop sends session/cancel once, and the agent's answer ends the turn as interrupted", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("slow", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    run.session.interrupt();
+    expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(sent(run, "session/cancel")).toHaveLength(1);
+  });
+
+  test("a stop with no prompt of the adapter's own unanswered sends no cancel", async () => {
+    const run = await openWith(hooks);
+    run.session.interrupt();
+    await run.session.startTurn("default", []);
+    await turnEnd(run);
+    run.session.interrupt();
+    expect(sent(run, "session/cancel")).toEqual([]);
+  });
+
+  test("a deaf agent keeps the turn running, and a close ends its process group", async () => {
+    const run = await openWith(hooks);
+    await run.session.startTurn("deaf", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toHaveLength(1), wait);
+    run.session.interrupt();
+    await vi.waitFor(() => expect(sent(run, "session/cancel")).toHaveLength(1));
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+    await run.session.close();
+    expect(exits(run)).toHaveLength(1);
+    expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
+  });
+});
+
+describe.each(hookSets)("setting the mode of $name", (hooks) => {
+  test("full access is switched before the process starts, and while it runs", async () => {
+    const run = await openWith(hooks);
+    expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+    await run.session.startTurn("default", []);
+    await turnEnd(run);
+    expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+    expect(sent(run, "session/set_config_option")).toHaveLength(
+      hooks.fullAccessBase === undefined ? 0 : 2,
+    );
+  });
+
+  test("a mode the agent refuses is refused with its text, and after a close the switch fails", async () => {
+    const run = await openWith(hooks, { startScript: "mode-refused" });
+    if (hooks.fullAccessBase === undefined) {
+      await run.session.startTurn("default", []);
+      await turnEnd(run);
+      expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
+    } else {
+      expect(await failure(run, "default")).toBe("This agent refuses to change its mode.");
+    }
+    await run.session.close();
+    expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
+  });
+
+  test("the mode refused while opening is reported, and the agent's text fails the turn", async () => {
+    if (hooks.fullAccessBase === undefined) return;
+    const run = await openWith(hooks, { startScript: "mode-refused" });
+    expect(await failure(run, "default")).toBe("This agent refuses to change its mode.");
+    expect(run.events.filter((event) => event.type === "mode-refused")).toEqual([
+      { type: "mode-refused", mode: "full-access", text: "This agent refuses to change its mode." },
+    ]);
+  });
+
+  test("a model switch is refused with its text, and the operations that do nothing do not throw", async () => {
+    const run = await openWith(hooks);
+    expect(await run.session.setModel(null, null)).toEqual({
+      outcome: "refused",
+      text: acpTexts.modelSwitch(hooks.name),
+    });
+    await run.session.compact();
+    run.session.steer("k", "text", []);
+    run.session.answer("k", { kind: "approval", choice: "allow" });
+    expect(run.events).toEqual([]);
+  });
+});
+
+describe.each(hookSets)("the conversation of $name", (hooks) => {
+  const name = hooks.name;
+
+  async function earlier(capabilities: readonly AcpStandInCapability[]) {
+    const program = acpStandIn({ capabilities });
+    const first = await openWith(hooks, { program });
+    await first.session.startTurn("default", []);
+    await turnEnd(first);
+    await first.session.close();
+    const reference = first.events.find((event) => event.type === "reference");
+    return { program, reference: (reference as { reference: string }).reference };
+  }
+
+  test("a conversation is resumed, and the reference is not reported again", async () => {
+    const { program, reference } = await earlier(["resume", "close"]);
+    const run = await openWith(hooks, { program, reference });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["Earlier turns in this session: 1."]);
+    expect(sent(run, "session/resume")).toHaveLength(1);
+    expect(sent(run, "session/load")).toEqual([]);
+    expect(run.events.some((event) => event.type === "reference")).toBe(false);
+  });
+
+  test("a conversation is loaded when the agent cannot resume, and its replay is counted, not shown", async () => {
+    const { program, reference } = await earlier(["load", "close"]);
+    const run = await openWith(hooks, { program, reference });
+    await run.session.startTurn("history", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["Earlier turns in this session: 1."]);
+    expect(sent(run, "session/load")).toHaveLength(1);
+    expect(run.raw).toContain("(2 updates of a replayed conversation were left out)");
+    expect(run.raw.join("\n")).not.toContain("Earlier reply");
+    expect(run.drops).toEqual([]);
+  });
+
+  test.each([
+    ["at its first open", undefined],
+    ["with a conversation to go on with", "stand-in-session-1"],
+  ])("an agent that cannot resume or load is refused %s", async (_when, reference) => {
+    const program = acpStandIn({ capabilities: [] });
+    const run = await openWith(hooks, { program, ...(reference ? { reference } : {}) });
+    expect(await failure(run, "history")).toBe(acpTexts.noResume(name));
+    expect(sent(run, "session/new")).toEqual([]);
+    expect(run.logs.filter((line) => line.includes("neither resume nor load"))).toHaveLength(1);
+    expect(sent(run, "session/prompt")).toEqual([]);
+  });
+
+  test("a session the agent does not know is reported as gone, and the turn fails", async () => {
+    const run = await openWith(hooks, { reference: "stand-in-session-404" });
+    expect(await failure(run, "history")).toBe(acpTexts.conversationGone(name));
+    expect(run.events.filter((event) => event.type === "conversation-gone")).toHaveLength(1);
+    expect(sent(run, "session/close")).toEqual([]);
+  });
+
+  test("session/close is sent first when the agent advertises it, and not when it does not", async () => {
+    const withClose = await openWith(hooks);
+    await withClose.session.startTurn("default", []);
+    await turnEnd(withClose);
+    await withClose.session.close();
+    expect(sent(withClose, "session/close")).toHaveLength(1);
+    const without = await openWith(hooks, {
+      program: acpStandIn({ capabilities: ["resume"] }),
+    });
+    await without.session.startTurn("default", []);
+    await turnEnd(without);
+    await without.session.close();
+    expect(sent(without, "session/close")).toEqual([]);
+  });
+
+  test("a close waits at most 2 seconds for the answer to session/close", async () => {
+    const clock = new TestClock();
+    const run = await openWith(hooks, {
+      program: acpStandIn({ capabilities: ["resume", "deaf-close"] }),
+      clock,
+    });
+    await run.session.startTurn("default", []);
+    await turnEnd(run);
+    const closing = run.session.close();
+    await vi.waitFor(() => expect(clock.pending).toBe(1), wait);
+    clock.advance(1_999);
+    expect(clock.pending).toBe(1);
+    clock.advance(1);
+    await closing;
+    expect(exits(run)).toHaveLength(1);
+  });
+});
