@@ -50,8 +50,11 @@ class SshlibClient : SshClient {
         hostKeyType: String?,
         trusts: (HostKey) -> Boolean,
     ): SshConnectResult {
+        lateinit var transport: SocketTransport
         val config = SshClientConfig {
-            transportFactory = TransportFactory { SocketTransport.open(address) }
+            transportFactory = TransportFactory {
+                SocketTransport.open(address).also { transport = it }
+            }
             hostKeyVerifier =
                 object : HostKeyVerifier {
                     override suspend fun verify(key: PublicKey): Boolean =
@@ -68,7 +71,7 @@ class SshlibClient : SshClient {
         }
         val client = LibraryClient(config)
         return when (val result = client.connect()) {
-            ConnectResult.Success -> SshConnectResult.Connected(SshlibConnection(client))
+            ConnectResult.Success -> SshConnectResult.Connected(SshlibConnection(client, transport))
             is ConnectResult.HostKeyRejected -> SshConnectResult.HostKeyRefused
             is ConnectResult.AlgorithmMismatch ->
                 if (hostKeyType != null && result.message.startsWith(NO_HOST_KEY_ALGORITHM)) {
@@ -149,7 +152,9 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
         }
     }
 
-    override suspend fun close() {
+    override suspend fun close() = abort()
+
+    fun abort() {
         channel.close()
     }
 
@@ -190,7 +195,12 @@ private class SocketTransport(private val channel: SocketChannel) : Transport {
     }
 }
 
-private class SshlibConnection(private val client: LibraryClient) : SshConnection {
+private class SshlibConnection(
+    private val client: LibraryClient,
+    private val transport: SocketTransport,
+) : SshConnection {
+    override fun abort() = transport.abort()
+
     override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
         val callbacks = Callbacks(handler)
         var result = client.authenticate(user, callbacks)
@@ -220,11 +230,10 @@ private class SshlibConnection(private val client: LibraryClient) : SshConnectio
     }
 
     override suspend fun run(command: String): SshCommand? {
-        val session = client.openSession()
-        currentCoroutineContext().ensureActive()
-        if (session == null) return null
+        val session = client.openSession() ?: return null
         val started =
             try {
+                currentCoroutineContext().ensureActive()
                 session.requestExec(command)
             } catch (e: Throwable) {
                 session.close()

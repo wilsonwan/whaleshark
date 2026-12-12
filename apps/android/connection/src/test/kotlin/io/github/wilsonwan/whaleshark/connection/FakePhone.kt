@@ -39,6 +39,8 @@ class FakeSshLink(server: ScriptedServer) : SshConnection, SshCommand {
 
     override suspend fun exitStatus() = 0
 
+    override fun abort() = Unit
+
     override suspend fun close() {
         closed++
     }

@@ -78,6 +78,8 @@ class AttachLimitsTest {
 
         override suspend fun exitStatus(): Int? = stop()
 
+        override fun abort() = Unit
+
         override suspend fun close() {
             closed++
         }

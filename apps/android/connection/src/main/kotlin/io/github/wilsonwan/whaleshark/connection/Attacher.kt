@@ -134,21 +134,24 @@ class Attacher(
         private suspend fun open(stored: HostKey?): Opened {
             var exchanged: HostKey? = null
             var result: SshConnectResult? = null
-            try {
-                withTimeoutOrNull(limits.connect) {
-                    result =
-                        client.connect(address, stored?.type) { offered ->
-                            exchanged = offered
-                            offered == stored
-                        }
+            val settled =
+                try {
+                    withTimeoutOrNull(limits.connect) {
+                        client
+                            .connect(address, stored?.type) { offered ->
+                                exchanged = offered
+                                offered == stored
+                            }
+                            .also { result = it }
+                    }
+                } catch (e: CancellationException) {
+                    closeLate(result)
+                    throw e
+                } catch (_: Exception) {
+                    return failed("The SSH connection to $address failed.")
                 }
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) {
-                    (result as? SshConnectResult.Connected)?.connection?.close()
-                }
-                throw e
-            }
-            return when (val settled = result) {
+            if (settled == null) closeLate(result)
+            return when (settled) {
                 null -> Opened.Failed(AttachResult.Unreachable(address, UnreachableKind.TimeOut))
                 is SshConnectResult.Connected -> {
                     val key = exchanged
@@ -171,6 +174,11 @@ class Attacher(
             }
         }
 
+        private suspend fun closeLate(result: SshConnectResult?) {
+            if (result is SshConnectResult.Connected)
+                withContext(NonCancellable) { result.connection.close() }
+        }
+
         private fun refusedHostKey(stored: HostKey?, refused: HostKey?): Opened =
             when {
                 refused == null -> failed("$address sent a host key this app cannot use.")
@@ -179,15 +187,7 @@ class Attacher(
             }
 
         private fun hostKeyChanged(stored: HostKey, offered: HostKey) =
-            Opened.Failed(
-                AttachResult.NeedsPerson(
-                    NeedsPersonReason.HostKeyChanged(
-                        address,
-                        stored.fingerprint,
-                        offered.fingerprint,
-                    )
-                )
-            )
+            Opened.Failed(AttachResult.NeedsPerson(pinMismatch(address, stored, offered)))
 
         private fun failed(message: String) =
             Opened.Failed(AttachResult.Failed(cutMessage(message)))

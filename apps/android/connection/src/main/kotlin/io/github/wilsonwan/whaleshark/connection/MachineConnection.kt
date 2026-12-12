@@ -14,6 +14,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,8 +22,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -127,6 +130,7 @@ internal constructor(
     private var reader: Job? = null
     @Volatile private var session: ProtocolSession? = null
 
+    private val setupSlot = Mutex()
     private val identity = Any()
     @Volatile private var evidence: VerifiedAttach? = null
 
@@ -137,6 +141,80 @@ internal constructor(
                 state.value === it.state &&
                 (it.state !is MachineState.Connected || session?.isOpen == true)
         }
+
+    /**
+     * Opens a separate SSH connection only for [block]. Pass [required] to forbid a change of
+     * owner, address or key. Cancelling either the caller or this machine ends the block.
+     */
+    suspend fun <T> withSetup(
+        person: Boolean,
+        required: VerifiedTarget? = null,
+        block: suspend (SetupConnection) -> T,
+    ): SetupResult<T> = coroutineScope {
+        ensureActive()
+        if (required != null && (!scope.isActive || !required.belongsTo(identity, entry))) {
+            return@coroutineScope SetupResult.TargetLost()
+        }
+        scope.ensureActive()
+        if (!setupSlot.tryLock()) return@coroutineScope SetupResult.Busy
+        val caller = coroutineContext.job
+        val lifetime = Job(scope.coroutineContext.job)
+        lifetime.invokeOnCompletion { if (it != null) caller.cancel() }
+        try {
+            val routes = if (required == null) addresses() else listOf(required.address)
+            val changed = mutableListOf<NeedsPersonReason.HostKeyChanged>()
+            var last: AttachResult.Failure? = null
+            for (address in routes) {
+                ensureActive()
+                when (val login = attacher.signIn(entry, address, person, required?.key)) {
+                    is Login.Ready -> {
+                        val target = VerifiedTarget(identity, entry, address, login.key)
+                        val setup =
+                            SetupConnection(
+                                login.connection,
+                                parts.knownHosts,
+                                target,
+                                changed.toList(),
+                                caller,
+                            ) {
+                                scope.isActive && target.belongsTo(identity, entry)
+                            }
+                        try {
+                            ensureActive()
+                            return@coroutineScope SetupResult.Completed(block(setup))
+                        } finally {
+                            setup.close()
+                        }
+                    }
+                    is Login.Refused -> {
+                        last = login.failure
+                        val reason = (last as? AttachResult.NeedsPerson)?.reason
+                        if (
+                            reason is NeedsPersonReason.HostKeyChanged ||
+                                reason is NeedsPersonReason.HostKeyUnknown
+                        ) {
+                            if (required != null)
+                                return@coroutineScope SetupResult.TargetLost(reason)
+                            if (reason is NeedsPersonReason.HostKeyChanged) {
+                                changed.add(reason)
+                                continue
+                            }
+                        }
+                        if (last !is AttachResult.Unreachable) break
+                    }
+                }
+            }
+            val failure =
+                changed.firstOrNull()?.let { AttachResult.NeedsPerson(it) } ?: checkNotNull(last)
+            SetupResult.Failed(
+                failure,
+                (failure as? AttachResult.Unreachable)?.let { unreachableMessage(it, parts.vpn) },
+            )
+        } finally {
+            lifetime.complete()
+            setupSlot.unlock()
+        }
+    }
 
     private fun publish(state: MachineState, target: VerifiedTarget? = null) {
         evidence = target?.let { VerifiedAttach(state, it) }

@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 
 fun interface SshClient {
     /**
@@ -52,8 +56,26 @@ interface SshConnection {
     /** Null when the server refuses it. */
     suspend fun run(command: String): SshCommand?
 
+    /** Unblocks pending I/O immediately. The owner must still call [close]. */
+    fun abort()
+
     /** Ends the socket and every coroutine and thread this connection started. */
     suspend fun close()
+}
+
+internal suspend fun <T> SshConnection.abortOnCancellation(
+    work: suspend CoroutineScope.() -> T
+): T = coroutineScope {
+    val breaker = Job(coroutineContext.job)
+    breaker.invokeOnCompletion { if (it != null) abort() }
+    try {
+        work()
+    } catch (e: Throwable) {
+        breaker.cancel()
+        throw e
+    } finally {
+        breaker.complete()
+    }
 }
 
 interface SignInHandler {

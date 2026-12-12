@@ -77,9 +77,26 @@ class RemoteCommand(
     val stdin: InputStream,
     val stdout: OutputStream,
     val stderr: OutputStream,
-    val disconnect: () -> Unit,
+    private val channel: ChannelSession,
 ) {
     private val exit = LinkedBlockingQueue<Int>()
+
+    fun disconnect() {
+        channel.session.close(true)
+    }
+
+    fun exitBySignal() {
+        val session = channel.session
+        val packet = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST)
+        packet.putUInt(channel.recipient)
+        packet.putString("exit-signal")
+        packet.putBoolean(false)
+        packet.putString("TERM")
+        packet.putBoolean(false)
+        packet.putString("")
+        packet.putString("")
+        session.writePacket(packet)
+    }
 
     fun write(text: String) {
         stdout.write(text.toByteArray())
@@ -346,11 +363,7 @@ private class BehaviourCommand(private val behaviour: CommandBehaviour) : Comman
                     {
                         val status =
                             try {
-                                behaviour(
-                                    RemoteCommand(stdin, stdout, stderr) {
-                                        channel.session.close(true)
-                                    }
-                                )
+                                behaviour(RemoteCommand(stdin, stdout, stderr, channel))
                             } catch (_: Exception) {
                                 -1
                             }
