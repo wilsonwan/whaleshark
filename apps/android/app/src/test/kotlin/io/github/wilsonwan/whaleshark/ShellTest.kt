@@ -755,6 +755,113 @@ class ShellTest {
     }
 
     @Test
+    fun draftsAndBusyWritesSurviveRotationAndSessionChanges() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("message").performTextReplacement("one")
+        tap("back")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tap("session-s2")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("message").performTextReplacement("two")
+        tap("back")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tap("session-s1")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("message").assertTextContains("one")
+        fun rotate() {
+            compose.activityRule.scenario.recreate()
+            awaitTag("message")
+            testScheduler.runCurrent()
+            tag("message").assertTextContains("one")
+        }
+        for (method in listOf("sessions.setMode", "sessions.send", "sessions.stop")) {
+            val gate = fake.hold(method)
+            fake.failNext(method, "internal", "try later")
+            val button =
+                when (method) {
+                    "sessions.setMode" -> "permission-mode"
+                    "sessions.send" -> "send"
+                    else -> {
+                        fake.play("s1", Turn.QUESTION)
+                        testScheduler.runCurrent()
+                        "stop"
+                    }
+                }
+            tap(button)
+            if (button == "permission-mode") tap("mode-auto")
+            testScheduler.runCurrent()
+            rotate()
+            tag(button).assertIsNotEnabled()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(1, fake.params(method).size)
+        }
+        tag("written-0").performTextReplacement("half written")
+        rotate()
+        tag("written-0").assertTextContains("half written")
+        compose
+            .onNodeWithText("Question from the agent")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        val answer = fake.hold("sessions.answer")
+        fake.failNext("sessions.answer", "internal", "echoed")
+        tap("send-answer")
+        testScheduler.runCurrent()
+        rotate()
+        tag("send-answer").assertIsNotEnabled()
+        tag("dismiss-request").assertIsNotEnabled()
+        tag("written-0").assertIsNotEnabled()
+        fake.drop()
+        testScheduler.runCurrent()
+        compose
+            .onNodeWithText("The connection was lost before the answer was confirmed.")
+            .assertExists()
+        fake.connect()
+        answer.complete(Unit)
+        testScheduler.runCurrent()
+        tag("send-answer").assertIsEnabled()
+        assertEquals(1, fake.params("sessions.answer").size)
+        tap("send-answer")
+        testScheduler.runCurrent()
+        tag("request").assertDoesNotExist()
+        assertEquals(2, fake.params("sessions.answer").size)
+    }
+
+    @Test
+    fun rowMarksBackgroundWorkUntilTheHoldClears() = runTest {
+        val fake = openList()
+        fake.change(
+            FakeMachine.session("s1").sessionData {
+                put("state", "working")
+                putJsonObject("hold") {
+                    put("reason", "wait\u200b")
+                    put("until", 1000)
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        tag("session-s1")
+            .assertContentDescriptionEquals(
+                "New session, Demo, Working, working in the background: waithidden character U+200B"
+            )
+        compose
+            .onNodeWithText(
+                "In the background: waithidden character U+200B",
+                useUnmergedTree = true,
+            )
+            .assertExists()
+        fake.change(FakeMachine.session("s1"))
+        testScheduler.runCurrent()
+        tag("session-s1").assertContentDescriptionEquals("New session, Demo, Idle")
+    }
+
+    @Test
     fun sessionOfflineAndReset() = runTest {
         val fake = openList()
         tap("project")
@@ -774,6 +881,25 @@ class ShellTest {
         assertEquals(listOf("timeline.subscribe s2"), fake.timelineCalls())
         tap("back")
         tag("project").assertTextEquals("Project: Demo (2)")
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun onlyThePanelAnnouncesTheOpenSessionsQuestion() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        compose.waitForIdle()
+        testScheduler.runCurrent()
+        tag("session-s1").assertIsSelected()
+        fake.play("s1", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val polite =
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        compose.onNodeWithText("Question from the agent").assert(polite)
+        compose.onAllNodes(polite).assertCountEquals(1)
+        fake.play("s2", Turn.TRUST)
+        testScheduler.runCurrent()
+        compose.onNodeWithText("New session needs you: Trust").assertIsDisplayed()
     }
 
     @Test

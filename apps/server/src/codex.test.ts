@@ -382,6 +382,8 @@ describe("the adapter's description", () => {
       limits: false,
       limitStop: false,
       spendReset: false,
+      subagents: false,
+      stopSubagent: false,
       steer: true,
       images: true,
       files: true,

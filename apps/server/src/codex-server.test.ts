@@ -1196,6 +1196,8 @@ describe("agents.list", () => {
       limits: false,
       limitStop: false,
       spendReset: false,
+      subagents: false,
+      stopSubagent: false,
       steer: true,
       images: true,
       files: true,

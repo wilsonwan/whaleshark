@@ -37,10 +37,20 @@ open class WhalesharkApp : Application() {
 
     internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
 
+    private val drafts = Drafts()
+
     internal open fun createSessions(
         connection: MachineConnection,
         project: MutableStateFlow<String?>,
-    ) = MachineSessions(ConnectionLink(connection), connection.entry.name, scope, project)
+    ) =
+        MachineSessions(
+            ConnectionLink(connection),
+            connection.entry.name,
+            scope,
+            project,
+            machineId = connection.entry.id,
+            drafts = drafts,
+        )
 
     override fun onCreate() {
         super.onCreate()

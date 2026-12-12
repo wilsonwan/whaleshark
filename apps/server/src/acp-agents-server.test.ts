@@ -52,6 +52,8 @@ const noCapabilities = {
   limits: false,
   limitStop: false,
   spendReset: false,
+  subagents: false,
+  stopSubagent: false,
   commands: false,
   images: false,
   files: false,

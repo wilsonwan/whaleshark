@@ -25,13 +25,13 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-class ConversationHistoryTest {
+abstract class ConversationFixture {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    private lateinit var sessions: MachineSessions
-    private val missing = mutableStateOf(false)
-    private val visible = mutableStateOf(true)
+    internal lateinit var sessions: MachineSessions
+    internal val missing = mutableStateOf(false)
+    internal val visible = mutableStateOf(true)
 
-    private fun row(i: Int, rev: Int = i) = buildJsonObject {
+    internal fun row(i: Int, rev: Int = i) = buildJsonObject {
         put("kind", "user")
         put("id", "u$i")
         put("seq", i)
@@ -40,10 +40,10 @@ class ConversationHistoryTest {
         put("text", "message $rev")
     }
 
-    private suspend fun TestScope.open(
+    internal suspend fun TestScope.open(
         count: Int,
         rowAt: (Int) -> JsonObject = { row(it) },
-        setup: FakeMachine.() -> Unit = {},
+        setup: suspend FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val machine = FakeMachine(backgroundScope, timelines = mapOf("s" to (1..count).map(rowAt)))
         machine.connect()
@@ -86,21 +86,23 @@ class ConversationHistoryTest {
         return machine
     }
 
-    private val timeline
+    internal val timeline
         get() = compose.onNodeWithTag("timeline")
 
-    private fun text(value: String) = compose.onNodeWithText(value)
+    internal fun text(value: String) = compose.onNodeWithText(value)
 
-    private fun await(matcher: SemanticsMatcher) {
+    internal fun await(matcher: SemanticsMatcher) {
         compose.waitUntil(10000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun TestScope.settle() {
+    internal fun TestScope.settle() {
         compose.waitForIdle()
         testScheduler.runCurrent()
         compose.waitForIdle()
     }
+}
 
+class ConversationHistoryTest : ConversationFixture() {
     @Test
     fun loadingEmptyOfflineResumeAndMissingSession() = runTest {
         lateinit var gate: kotlinx.coroutines.CompletableDeferred<Unit>
