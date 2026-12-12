@@ -14,7 +14,7 @@ import { appFailures } from "../sessions/project-actions";
 import { createServerSource } from "../sessions/server-source";
 import { getOverlays } from "../shell/overlays";
 import { renderApp } from "../test/app";
-import { connectedState, fakeServer, socket } from "../test/server";
+import { connectedState, fakeServer, onLocal } from "../test/server";
 import { project } from "../test/sessions";
 import { loadingDelayMs, typedParent } from "./AddProjectDialog";
 
@@ -596,7 +596,7 @@ describe("long messages", () => {
 
 describe("when the app is not connected", () => {
   test("the dialog opens, a listing fails with the app's own message, and works once connected", async () => {
-    const fake = fakeServer({ state: "not-running", connectedBefore: true, socket });
+    const fake = fakeServer({ state: "not-running", connectedBefore: true, ...onLocal });
     const source = createServerSource(fake.server);
     const { user } = renderApp({ source });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));

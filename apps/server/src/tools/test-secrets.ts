@@ -3,11 +3,18 @@ import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
 import { AgentModes } from "../agent-modes.ts";
 import { Directory } from "../directory.ts";
+import type { PageStorage } from "../pages/pages.ts";
 import { maxProjects, Projects } from "../projects.ts";
 import { entryText } from "../raw-log.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions } from "../sessions.ts";
 import { memoryDatabase } from "../test-connection.ts";
-import { MemoryProcesses, TestClock, testAdapter, testAttachments } from "../test-sessions.ts";
+import {
+  MemoryProcesses,
+  TestClock,
+  testAdapter,
+  testAttachments,
+  testPages,
+} from "../test-sessions.ts";
 import {
   agentClosedText,
   endCalls,
@@ -31,7 +38,7 @@ export const given = 'tok"en\\ wörd-7 🐋';
 
 export type RequestItem = Extract<KnownItem, { kind: "request" }>;
 
-export function setup(options: { db?: DatabaseSync; clock?: TestClock } = {}) {
+export function setup(options: { db?: DatabaseSync; clock?: TestClock; pages?: PageStorage } = {}) {
   const db = options.db ?? memoryDatabase();
   if (!options.db) {
     db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
@@ -114,6 +121,7 @@ export function setup(options: { db?: DatabaseSync; clock?: TestClock } = {}) {
     idleCloseMs,
     models: { checkChoice: async () => {} },
     attachments: testAttachments(db, clock),
+    pages: options.pages ?? testPages,
     clock,
   });
   const calls = new ToolCalls({

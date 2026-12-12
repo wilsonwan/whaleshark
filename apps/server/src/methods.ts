@@ -28,6 +28,7 @@ import { GitTargets } from "./git-target.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
 import type { Machine } from "./machine.ts";
 import { MethodError } from "./method-error.ts";
+import { notificationHandlers } from "./notifications/handlers.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
 import { maxQueued, Sessions } from "./sessions.ts";
@@ -184,6 +185,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   });
   const rawLog = new RawLog({ dataDir: parts.dataDir, uid: parts.uid, log: parts.log });
   const sessionClock = options.sessionClock ?? systemSessionClock;
+  const notifications = notificationHandlers(parts.directory, sessionClock, parts.log);
   const environments = new AgentEnvironments({
     read: options.environment,
     fallback: () => process.env,
@@ -237,6 +239,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
     models,
     clock: sessionClock,
     attachments,
+    pages: {
+      dataDir: parts.dataDir,
+      uid: parts.uid,
+      readPage: (id, path, signal) => files.readPage(id, path, signal),
+    },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
     presence: new WorktreePresence({
@@ -313,9 +320,11 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   sessions.load();
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
+  sessions.pages.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
     attachments.stop();
+    sessions.pages.stop();
     terminals.stop();
     await sessions.close();
     rawLog.close();
@@ -323,6 +332,7 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
   const dictation = createDictationHandlers(parts, options.dictation);
   return {
     ...directoryHandlers(parts.directory),
+    ...notifications,
     ...handlers,
     ...dictation.handlers,
     ...createTerminalHandlers(terminals),
@@ -413,6 +423,8 @@ export function createHandlers(parts: ServerParts, options: HandlerOptions): Han
       projects.setWorktreeSettings(params);
       return {};
     },
+    "pages.list": (params) => sessions.pages.list(params),
+    "pages.read": (params) => sessions.pages.read(params),
     "attachments.upload": (params, call) => attachments.upload(params, call.transfers),
     "files.search": async (params, call) => {
       const search = new AbortController();

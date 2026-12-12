@@ -1,4 +1,5 @@
 import { byeReason, describeEnd, protocolMajor, type ConnectionEnd } from "@whaleshark/protocol";
+import { oneLine } from "./ssh/text";
 
 /*
   What the main process reports about its connection to the server, and how it turns each
@@ -18,7 +19,7 @@ export type StateBody =
   /** Hellos exchanged and the majors match. */
   | {
       state: "connected";
-      /** Grows by one with each connection. */
+      /** Unique across all the app's machines. Later connections have higher numbers. */
       connection: number;
       server: ServerApp;
       /** The server's protocol major. */
@@ -31,12 +32,29 @@ export type StateBody =
   /** The server's major differs from the app's. */
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
   /** Any other failure, with a message for people. */
-  | { state: "unavailable"; message: string; connectedBefore: boolean };
+  | { state: "unavailable"; message: string; connectedBefore: boolean }
+  /** No attempt is made until the person asks for one. */
+  | {
+      state: "needs-person";
+      reason: "auth" | "host-key-unknown" | "host-key-changed";
+      message: string;
+    }
+  /** `old`: the server there cannot `attach`. */
+  | { state: "not-installed"; reason: "missing" | "old" };
 
 export type ConnectionState = StateBody & {
-  /** The socket's path, with the home folder shown as `~`. */
+  /** The socket's path, with the home folder shown as `~`; `ssh://[user@]host[:port]` for SSH. */
   socket: string;
+  /** `local` for this computer, else the saved connection's id. */
+  machine: string;
 };
+
+export const localMachine = "local";
+
+export type FailureOutcome =
+  | Extract<StateBody, { state: "needs-person" | "not-installed" }>
+  | { state: "unavailable"; message: string }
+  | { state: "not-running" };
 
 /** How connecting to the socket failed, before any byte was exchanged. */
 export interface ConnectFailure {
@@ -47,6 +65,8 @@ export interface ConnectFailure {
     writes with the socket's path as people see it.
   */
   message: string;
+  /** Decides over `code`. */
+  outcome?: FailureOutcome;
 }
 
 /** The state after an attempt that failed to connect. */
@@ -60,6 +80,12 @@ export function connectFailureState(
     message,
     connectedBefore,
   });
+  const { outcome } = failure;
+  if (outcome) {
+    return outcome.state === "unavailable" || outcome.state === "not-running"
+      ? { ...outcome, connectedBefore }
+      : outcome;
+  }
   switch (failure.code) {
     case "ENOENT":
     case "ECONNREFUSED":
@@ -88,13 +114,14 @@ export function endBeforeHelloState(
   end: ConnectionEnd,
   timedOut: boolean,
   connectedBefore: boolean,
+  noHelloMessage = "The server did not send its hello within 10 seconds",
 ): StateBody {
   const unavailable = (message: string): StateBody => ({
     state: "unavailable",
     message,
     connectedBefore,
   });
-  if (timedOut) return unavailable("The server did not send its hello within 10 seconds");
+  if (timedOut) return unavailable(noHelloMessage);
   switch (end.kind) {
     case "incompatible":
       return {
@@ -123,6 +150,10 @@ export function endBeforeHelloState(
 
 /** One line about a state for the log. It holds no message content from the protocol. */
 export function describeState(state: ConnectionState): string {
+  return oneLine(describe(state));
+}
+
+function describe(state: ConnectionState): string {
   switch (state.state) {
     case "connecting":
       return `connecting to ${state.socket}`;
@@ -133,6 +164,11 @@ export function describeState(state: ConnectionState): string {
     case "incompatible":
       return `incompatible (${state.server.name} ${state.server.version} speaks protocol ${state.serverProtocol}, this app speaks protocol ${state.appProtocol})`;
     case "unavailable":
-      return `unavailable: ${state.message}`;
+      // An SSH machine's message can hold what `ssh` printed, which is never logged.
+      return state.machine === localMachine ? `unavailable: ${state.message}` : "unavailable";
+    case "needs-person":
+      return `needs the person (${state.reason})`;
+    case "not-installed":
+      return `no usable server is installed (${state.reason})`;
   }
 }

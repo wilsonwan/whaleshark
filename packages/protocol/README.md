@@ -84,6 +84,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `worktree_removed`       | The same, and a `worktrees.check` or `worktrees.remove`, on a session whose worktree was removed.                                                                                                                                                                                                                                                                                                                                                              |
 | `too_many_uploads`       | An `attachments.upload` when the connection already has 4 uploads open or the server has 16.                                                                                                                                                                                                                                                                                                                                                                   |
 | `storage_full`           | An `attachments.upload` when the attachments would take more than 2 GiB on the machine and none can be removed to make room, or when the disk is full.                                                                                                                                                                                                                                                                                                         |
+| `page_removed`           | The server removed the page requested by `pages.read` to make room.                                                                                                                                                                                                                                                                                                                                                                                            |
 
 Every `message` is written for people, and names the folder where there is one.
 
@@ -221,6 +222,40 @@ The server sends events whether or not a client reads them. When a connection's 
 - A client ignores fields of `data` it does not know, as for every message.
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
+
+## Session notifications
+
+`notifications.subscribe` takes no params. The reply holds the directory's `epoch` and an array called `notifications`, oldest first. Each later `notifications.sent` event holds the same `epoch` and one `notification`. A second subscription on the same connection replaces the first. Closing the connection ends it.
+
+The server makes a notification when an unread session changes as follows.
+
+| Change                                                                              | `cause`     |
+| ----------------------------------------------------------------------------------- | ----------- |
+| The session becomes `needs-you`, or stays there with a different oldest request id. | `needs-you` |
+| The session goes from `working` or `needs-you` to `done`.                           | `finished`  |
+| The session goes from `working` or `needs-you` to `error`.                          | `failed`    |
+
+The server skips first versions, stops and changes whose new version is already read. It also skips a `needs-you` without an open request. It skips changes if either version is archived or the previous version was snoozed past the server's current time. The previous version matters because a turn's end clears a snooze. A hold keeps the state at `working`. Its release can give another finish or failure even if the hold began after the turn ended.
+
+A notification has five fields.
+
+| Field     | Value                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | A fresh UUID. Readers accept 1 to 64 ASCII letters, digits and hyphens.                                                                                                                                              |
+| `session` | The session id, 1 to 200 characters.                                                                                                                                                                                 |
+| `cause`   | Lowercase ASCII words joined by hyphens, 1 to 64 characters in all. Ignore a notification with an unknown cause.                                                                                                     |
+| `request` | For `needs-you`, the oldest open request's `id` and `kind` as in the directory, each 1 to 64 characters. The kind can be new. The server sends `null` for other causes. Readers accept either form for those causes. |
+| `at`      | When the server made the notification, in milliseconds since the epoch.                                                                                                                                              |
+
+A notification never includes a title, project or machine name, path, message, command, question, label, reason or secret value. A secret request carries only its id and the kind `secret`. Use the directory and connection for names and the timeline for request details.
+
+The server sends the event after the corresponding `directory.changed` on connections that follow both. The subscription starts with the reply, with no gap. `ClientConnection` can deliver the next event before the code awaiting the reply runs. Buffer events while the call is in flight and process them after the reply's list.
+
+When you subscribe again on the same connection, an event already in flight from the earlier subscription can also appear in the new snapshot. Remove duplicates across the snapshot and buffered events using the pair of `epoch` and notification `id`.
+
+The reply includes only notifications that still stand. Reading, snoozing or archiving the session ends one permanently. A `needs-you` also ends when its request is no longer the oldest open request. A new notification replaces the session's previous one. Starting another turn alone leaves the previous finish or failure in place. Follow the directory to dismiss notifications. There is no withdrawal event or acknowledgement.
+
+The server keeps the latest 100 standing notifications in memory. The 101st displaces the oldest. On reconnect within the same `epoch`, compare the ids with those already handled to find missed notifications. A new `epoch` starts empty and includes only changes since the restart. One notification fits in 3 KiB of JSON, an event in 4 KiB and a reply in 300 KiB. The usual 32 MiB limit on unsent output applies.
 
 ## Paths a client sends
 
@@ -588,6 +623,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `tool`       | `tool`: an object described below. `status`: `running`, `done`, `failed`, `declined` or `cancelled`. `duration`: how long it ran, in milliseconds, once it is no longer running, or `null`.                                                                                                                                                                           |
 | `turn-end`   | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`.                                                                                                                                                                                                                                                          |
 | `compaction` | `trigger`: `manual`, when the user asked for it, or `auto`, when the agent did it on its own. `status`: `running`, `done`, `failed` or `cancelled`. `tokensBefore` and `tokensAfter`: how many tokens the conversation held before and after, each an integer or `null`. `error`: a text for people of 1 to 4,000 characters, present only when `status` is `failed`. |
+| `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                        |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                           |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                             |
 
@@ -732,7 +768,7 @@ A session holds at most 16 open requests. When the agent asks for a 17th, or ask
 
 ## Agent tools
 
-An agent whose adapter takes tools is given Whaleshark's tools by the server, over MCP, on a loopback endpoint. A client never talks to that endpoint. It sees two things: the `notice` item, and the session's `hold`. `agents.list` says which agents are given tools, in `tools`.
+An agent whose adapter takes tools is given Whaleshark's tools by the server, over MCP, on a loopback endpoint. A client never talks to that endpoint. It sees `notice`, `request` and `page` items on the timeline and the session's `hold` in the directory. `agents.list` says which agents are given tools, in `tools`.
 
 - While a session is held, its `state` is `working`, also between turns. `hold.reason` is 1 to 80 characters, with control characters replaced by spaces, and `hold.until` is when the hold ends, in milliseconds since the epoch. A client shows `reason` with the visible-mark rule for bidirectional and zero-width characters, as it does a tool name.
 - A hold lasts at most 60 minutes per call and lives in the server's memory only. It ends when its time passes, when the agent ends it, when the user stops the session, when the agent's process ends, or when the server stops. A stop with no turn running closes the agent's process, and the session becomes `stopped`.
@@ -743,6 +779,21 @@ An agent whose adapter takes tools is given Whaleshark's tools by the server, ov
 ### Adding a tool
 
 A later version adds a tool by adding one entry to the server's catalogue, with its schema, its handler, `core`, `askFirst` and `needsTurn`, and its tests. It never adds a listener, a path, a token or a way of loading.
+
+## Pages
+
+An agent calls `show_page` with a title and either inline HTML or a path to an HTML file in its working folder. The server stores a snapshot with the session and adds a `page` item to its timeline. It replaces given secrets in the title and HTML with `[secret]` at that point. A later change to the source file or a secret given later leaves the snapshot alone.
+
+| Method       | Params            | Result                                                            |
+| ------------ | ----------------- | ----------------------------------------------------------------- |
+| `pages.list` | `session`         | `pages`, up to 50 records, newest first, including removed pages. |
+| `pages.read` | `session`, `page` | `page`, the record, and `html`, the page's content.               |
+
+Each record has an `id` of 1 to 64 ASCII letters, digits and hyphens, a single-line `title` of 1 to 120 Unicode code points, the `size` in UTF-8 bytes, `createdAt` and `updatedAt` in milliseconds since the epoch, and a boolean `removed`. A missing session or a page outside that session gives `not_found`.
+
+Replacing a page keeps its id and gives its item a new `rev`. A client showing that page reads it again. To stay within 512 MiB the server may remove pages of archived sessions, oldest change first. It updates each item's `removed` to `true` and gives it a new `rev`. Reading that page gives `page_removed`. Older clients keep a page item as an unknown item.
+
+A page holds at most 4 MiB of UTF-8. The only control characters allowed are tab, line feed and carriage return. Even if every byte needs escaping, the HTML takes at most 8 MiB inside the JSON string, so the reply fits in one 16 MiB frame. Clients treat the HTML as untrusted and show it in a sandbox with no network access or navigation. Only the desktop runs scripts.
 
 ## Fetching a timeline
 

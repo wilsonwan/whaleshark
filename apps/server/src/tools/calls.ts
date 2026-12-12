@@ -85,7 +85,8 @@ export class ToolCalls {
       return end({ unknownTool: cutString(request.name, maxUnknownNameLength) }, "refused");
     }
     const parsed = entry.input.safeParse(request.args ?? {});
-    if (!parsed.success) return end({ error: invalidInputText(parsed.error.issues) }, "refused");
+    if (!parsed.success)
+      return end({ error: entry.invalidInput ?? invalidInputText(parsed.error.issues) }, "refused");
     if (entry.needsTurn && !sessions().turnRunning(grant.session)) {
       return end({ error: needsTurnText }, "refused");
     }

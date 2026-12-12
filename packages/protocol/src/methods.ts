@@ -38,6 +38,7 @@ import {
   directorySubscribeParamsSchema,
   directorySubscribeResultSchema,
 } from "./directory.ts";
+import { notificationsSubscribeResultSchema, notificationsSentSchema } from "./notifications.ts";
 import {
   filesListParamsSchema,
   filesListResultSchema,
@@ -62,6 +63,12 @@ import {
   gitTargetParamsSchema,
   gitWriteResultSchema,
 } from "./git.ts";
+import {
+  pagesListParamsSchema,
+  pagesListResultSchema,
+  pagesReadParamsSchema,
+  pagesReadResultSchema,
+} from "./pages.ts";
 import {
   projectsAddParamsSchema,
   projectsAddResultSchema,
@@ -174,6 +181,7 @@ export const methods = {
     params: directorySubscribeParamsSchema,
     result: directorySubscribeResultSchema,
   },
+  "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
   /** Lists the folders inside one folder of the server's machine, for the folder browser. */
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
   /** Adds a folder as a project. */
@@ -240,6 +248,8 @@ export const methods = {
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
   /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
+  "pages.list": { params: pagesListParamsSchema, result: pagesListResultSchema },
+  "pages.read": { params: pagesReadParamsSchema, result: pagesReadResultSchema },
   /**
    * Gives a session's newest page, or what changed since the client's cursor, and starts sending
    * every later version of its items as a `timeline.changed` event.
@@ -399,6 +409,7 @@ export interface EventSpec {
 export const events = {
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
+  "notifications.sent": { data: notificationsSentSchema },
   /** New versions of a session's items, sent to a connection that subscribed to its timeline. */
   "timeline.changed": { data: timelineChangedSchema },
   /** The whole dictation state, sent to a connection that subscribed to it after each change. */

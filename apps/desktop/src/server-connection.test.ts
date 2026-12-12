@@ -1,10 +1,4 @@
-import {
-  encodeMessage,
-  MessageReader,
-  preamble,
-  protocolMajor,
-  type Message,
-} from "@whaleshark/protocol";
+import { preamble, protocolMajor } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   backoffWait,
@@ -18,64 +12,10 @@ import {
   requestTimeoutMs,
   ServerConnection,
   stableMs,
-  type CarrierEvents,
   type ServerEvent,
 } from "./server-connection";
+import { FakeSocket } from "./fake-socket";
 import type { ConnectionState } from "./server-state";
-
-/** One attempt the connection made, driven by the test as the server would drive a socket. */
-class FakeSocket {
-  readonly events: CarrierEvents;
-  readonly openedAt = Date.now();
-  readonly received: Message[] = [];
-  closed = false;
-  #reader = new MessageReader();
-
-  constructor(events: CarrierEvents) {
-    this.events = events;
-  }
-
-  write(bytes: Uint8Array) {
-    this.#reader.push(bytes);
-    for (let result = this.#reader.next(); result; result = this.#reader.next()) {
-      if (result.kind !== "message") throw new Error(`The app broke the stream: ${result.kind}`);
-      this.received.push(result.message);
-      if (result.message.type === "hello") this.#reader.helloAccepted();
-    }
-  }
-
-  requests() {
-    return this.received.filter((message) => message.type === "request");
-  }
-
-  /** Accepts the connection. */
-  accept() {
-    this.events.connected();
-  }
-
-  send(...messages: Message[]) {
-    for (const message of messages) this.events.data(encodeMessage(message));
-  }
-
-  /** Accepts, and sends the preamble and a hello. */
-  hello(protocol = protocolMajor, version = "2.0.0") {
-    this.accept();
-    this.events.data(preamble);
-    this.send({
-      type: "hello",
-      protocol,
-      features: [],
-      app: { name: "whaleshark-server", version },
-    });
-  }
-
-  /** The server ends the connection. */
-  end() {
-    if (this.closed) return;
-    this.closed = true;
-    this.events.closed();
-  }
-}
 
 function setup({ random = () => 0 }: { random?: () => number } = {}) {
   const sockets: FakeSocket[] = [];
@@ -130,6 +70,7 @@ describe("hello and states", () => {
       protocol: protocolMajor,
       features: [],
       socket: "~/.whaleshark/server.sock",
+      machine: "local",
     });
     expect(states).toEqual([connection.state]);
     const hello = last().received[0];
@@ -407,6 +348,7 @@ describe("requests", () => {
     const { connection, last } = await connected();
     expect(await connection.request("files.delete", {})).toEqual({
       outcome: "error",
+      machine: "local",
       code: "unknown_method",
       message: "This app has no such method",
     });
@@ -428,7 +370,12 @@ describe("requests", () => {
     const [request] = last().requests();
     expect(request).toMatchObject({ method: "ping", params: {} });
     last().send({ type: "reply", id: request!.id, result: {} });
-    expect(await outcome).toEqual({ outcome: "result", connection: 1, result: {} });
+    expect(await outcome).toEqual({
+      outcome: "result",
+      connection: 1,
+      machine: "local",
+      result: {},
+    });
   });
 
   test("a server error is returned with its code and message", async () => {
@@ -441,13 +388,19 @@ describe("requests", () => {
       id: request!.id,
       error: { code: "internal", message: "Broken" },
     });
-    expect(await outcome).toEqual({ outcome: "error", code: "internal", message: "Broken" });
+    expect(await outcome).toEqual({
+      outcome: "error",
+      machine: "local",
+      code: "internal",
+      message: "Broken",
+    });
   });
 
   test("a request with no connection gives not_connected", async () => {
     const { connection, last } = setup();
     expect(await connection.request("ping", {})).toEqual({
       outcome: "failure",
+      machine: "local",
       reason: "not_connected",
     });
     last().events.failed({ code: "ENOENT", message: "gone" });
@@ -459,7 +412,11 @@ describe("requests", () => {
     const outcome = connection.request("ping", {});
     await settle();
     last().end();
-    expect(await outcome).toEqual({ outcome: "failure", reason: "connection_lost" });
+    expect(await outcome).toEqual({
+      outcome: "failure",
+      machine: "local",
+      reason: "connection_lost",
+    });
     expect(await connection.request("ping", {})).toMatchObject({ reason: "not_connected" });
   });
 
@@ -467,7 +424,7 @@ describe("requests", () => {
     const { connection, last } = await connected();
     const outcome = connection.request("ping", {});
     await vi.advanceTimersByTimeAsync(requestTimeoutMs);
-    expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
     expect(last().closed).toBe(false);
     expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
     const next = connection.request("ping", {});
@@ -488,7 +445,7 @@ describe("requests", () => {
     await vi.advanceTimersByTimeAsync(135_000 - 1);
     expect(outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
   });
 
   test("a time limit outside the range, or not a whole number, gives the default", async () => {
@@ -503,7 +460,7 @@ describe("requests", () => {
     ]) {
       const outcome = connection.request("ping", {}, options);
       await vi.advanceTimersByTimeAsync(requestTimeoutMs);
-      expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+      expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
     }
   });
 
@@ -511,7 +468,7 @@ describe("requests", () => {
     const { connection, last } = await connected();
     const outcome = connection.request("ping", {});
     await vi.advanceTimersByTimeAsync(requestTimeoutMs);
-    expect(await outcome).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(await outcome).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
     last().send({ type: "reply", id: last().requests()[0]!.id, result: {} });
     await settle();
     expect(connection.state).toMatchObject({ state: "connected", connection: 1 });
@@ -533,7 +490,7 @@ describe("requests", () => {
     expect(last().closed).toBe(false);
     const one = connection.request("ping", {});
     await vi.advanceTimersByTimeAsync(requestTimeoutMs);
-    expect(await one).toEqual({ outcome: "failure", reason: "timeout" });
+    expect(await one).toEqual({ outcome: "failure", machine: "local", reason: "timeout" });
     expect(last().closed).toBe(true);
     await vi.advanceTimersByTimeAsync(firstWaitMs);
     expect(sockets).toHaveLength(2);
@@ -576,7 +533,7 @@ describe("a slow page", () => {
     await settle();
     last().send(changed(0), { type: "event", name: "unknown.event", data: {} });
     const { name, data } = changed(0);
-    expect(events).toEqual([{ connection: 1, name, data }]);
+    expect(events).toEqual([{ machine: "local", connection: 1, name, data }]);
   });
 
   test("past 1,000 unacknowledged events, forwarding stops and the connection closes", async () => {
