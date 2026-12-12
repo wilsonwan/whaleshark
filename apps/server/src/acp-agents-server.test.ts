@@ -65,6 +65,7 @@ function listing(
   return {
     id: hooks.id,
     name: hooks.name,
+    ...(hooks.setup && { setup: { install: hooks.setup.install, signIn: null } }),
     tools: false,
     permissionModes: [{ mode: "full-access", enforcedBy: "app" }],
     capabilities: noCapabilities,

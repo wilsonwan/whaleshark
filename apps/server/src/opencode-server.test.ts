@@ -100,6 +100,7 @@ test.each([
     expect(agents.find((agent) => agent.id === "opencode")).toEqual({
       id: "opencode",
       name: "OpenCode",
+      setup: expect.objectContaining({ install: expect.any(Object) }),
       tools: false,
       permissionModes: [
         { mode: "ask", enforcedBy: "agent" },

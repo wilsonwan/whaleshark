@@ -41,6 +41,10 @@ export interface AcpSignInCheck {
 }
 
 export interface AcpHooks {
+  readonly setup?: {
+    install?: { command: string | null; docs: string };
+    signIn?: { args: readonly string[] };
+  };
   /** A lowercase ASCII word of 1 to 64 characters. */
   readonly id: string;
   readonly name: string;

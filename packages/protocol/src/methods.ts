@@ -1,3 +1,4 @@
+import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { mcpMethods } from "./mcp.ts";
 import { boundedText } from "./messages.ts";
@@ -182,6 +183,7 @@ export const methods = {
   ...mcpMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
+  ...setupMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
   /** Lists the models an agent offers, each with its thinking levels. */
@@ -438,6 +440,7 @@ export interface EventSpec {
  * entry.
  */
 export const events = {
+  ...setupEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */
   "directory.changed": { data: directoryChangedSchema },
   "notifications.sent": { data: notificationsSentSchema },

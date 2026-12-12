@@ -327,3 +327,32 @@ test("a check that finds another state logs nothing", async () => {
   await result;
   expect(logs).toEqual([]);
 });
+
+test("forget waits for a pending check and shares a fresh check with its own deadline", async () => {
+  const { adapter, pending } = adapterWith("one");
+  const { clock, checks } = setup([adapter]);
+  const old = checks.get(adapter);
+  await settled();
+  clock.advance(9999);
+  checks.forget("one");
+  const fresh = checks.get(adapter);
+  expect(checks.get(adapter)).toBe(fresh);
+  await settled();
+  expect(pending).toHaveLength(1);
+  clock.advance(1);
+  expect((await old).state).toBe("unknown");
+  await settled();
+  expect(pending).toHaveLength(2);
+  clock.advance(9999);
+  pending[1].resolve(ready);
+  expect(await fresh).toEqual(ready);
+  pending[0].resolve({ state: "missing", version: null, message: "old" });
+  await settled();
+  expect(await checks.get(adapter)).toEqual(ready);
+  checks.forget("one");
+  const again = checks.get(adapter);
+  await settled();
+  expect(pending).toHaveLength(3);
+  clock.advance(10000);
+  expect((await again).state).toBe("unknown");
+});

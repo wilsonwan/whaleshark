@@ -5306,6 +5306,16 @@ describe("usage recorded in the session's event order", () => {
   });
 });
 
+test("a setup update is blocked only by a running turn of the same agent", async () => {
+  const { sessions, running, report } = setup();
+  expect(sessions.hasRunningTurn("test")).toBe(false);
+  await running();
+  expect(sessions.hasRunningTurn("test")).toBe(true);
+  expect(sessions.hasRunningTurn("other")).toBe(false);
+  report({ type: "turn-ended", outcome: "done" });
+  expect(sessions.hasRunningTurn("test")).toBe(false);
+});
+
 describe("subagents of the open adapter session", () => {
   const capabilities = { subagents: true, stopSubagent: true };
   const content = {

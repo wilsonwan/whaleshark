@@ -40,6 +40,7 @@ const claudeCodeModes = [
 const codexRow = {
   id: "codex",
   name: "Codex",
+  setup: expect.objectContaining({ install: expect.any(Object) }),
   tools: false,
   permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
   capabilities: {
@@ -94,6 +95,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -121,6 +123,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -147,6 +150,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -182,6 +186,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -209,6 +214,7 @@ describe("agents.list", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -330,6 +336,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "claudecode",
         name: "Claude Code",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: true,
         permissionModes: claudeCodeModes,
         capabilities: {
@@ -357,6 +364,7 @@ describe("the production server on a machine without Claude Code", () => {
       {
         id: "opencode",
         name: "OpenCode",
+        setup: expect.objectContaining({ install: expect.any(Object) }),
         tools: false,
         permissionModes: [
           { mode: "ask", enforcedBy: "agent" },
