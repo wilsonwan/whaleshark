@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { itemContentSchema, maxCompactionErrorLength } from "@whaleshark/protocol";
@@ -1085,10 +1086,35 @@ describe("the mode Claude Code reports", () => {
       { type: "system", subtype: "permission_denied", tool_use_id: "a", message: "m" },
       { type: "not-a-message" },
     );
-    expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: text }]);
+    expect(run.events).toEqual([
+      { type: "turn-ended", outcome: "failed", error: text, usagePending: true },
+    ]);
     expect(run.drops).toEqual([]);
     run.feed({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["x"] });
     expect(run.events).toHaveLength(1);
+  });
+
+  test("a late result after a refused mode accounts for usage without ending the turn again", () => {
+    const run = start(text);
+    const result = (n: number) => ({
+      ...success,
+      total_cost_usd: n,
+      modelUsage: {
+        m: {
+          inputTokens: n,
+          outputTokens: n,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      },
+    });
+    run.feed(init(), result(2), result(5));
+    expect(run.events).toMatchObject([
+      { type: "turn-ended", outcome: "failed" },
+      { type: "usage", input: 2, cost: 2000000 },
+      { type: "usage", input: 3, cost: 3000000 },
+      { type: "turn-ended", outcome: "done" },
+    ]);
   });
 
   test("after the discarded result the next turn maps as any other", () => {
@@ -1110,7 +1136,12 @@ describe("the mode Claude Code reports", () => {
     run.feed(init(), success);
     run.feed(user([toolResult("a", "late")]));
     expect(run.events.map((event) => event.type)).toEqual(["item-added", "turn-ended"]);
-    expect(run.events[1]).toEqual({ type: "turn-ended", outcome: "failed", error: text });
+    expect(run.events[1]).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: text,
+      usagePending: true,
+    });
     expect(run.drops).toEqual(["a tool result for a tool call never seen"]);
   });
 
@@ -1727,4 +1758,128 @@ describe("consumed messages", () => {
     );
     expect(run.consumed).toEqual([]);
   });
+});
+
+test("bad usage cannot prevent settlement or replace the last valid totals", () => {
+  const run = start();
+  const model = {
+    inputTokens: 10,
+    outputTokens: 4,
+    cacheReadInputTokens: 1,
+    cacheCreationInputTokens: 0,
+  };
+  run.feed(
+    { ...success, total_cost_usd: 0.0000005, modelUsage: { m: model } },
+    { ...success, total_cost_usd: 1, modelUsage: { m: { ...model, inputTokens: -1 } } },
+    { ...success, total_cost_usd: -1, modelUsage: {} },
+    { ...success, total_cost_usd: 0.00000149, modelUsage: { m: { ...model, inputTokens: 11 } } },
+  );
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { input: 10, cost: 1 },
+    { input: 1, cost: 0 },
+  ]);
+  expect(run.drops).toHaveLength(2);
+  expect(run.events.filter((event) => event.type === "turn-ended")).toHaveLength(4);
+});
+
+test("a cost without a model is recorded up to the adapter limit", () => {
+  const run = start();
+  run.feed(
+    { ...success, total_cost_usd: 1000000, modelUsage: {} },
+    { ...success, total_cost_usd: 2000001, modelUsage: {} },
+  );
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { model: null, cost: 1000000000000 },
+  ]);
+  expect(run.drops).toHaveLength(1);
+});
+
+test("a resumed model uses the id as stored even when the SDK sends a longer one", () => {
+  const events: AdapterEvent[] = [];
+  const mapping = new ClaudeCodeMapping({
+    ...quiet,
+    usageSoFar: {
+      cost: "0.000001",
+      models: [
+        {
+          key: hash("sha256", "m".repeat(101)),
+          input: 3,
+          output: 1,
+          cacheRead: 0,
+          cacheWrite: 0,
+          reasoning: null,
+          cost: "0.000001",
+        },
+      ],
+    },
+    report: (event) => events.push(event),
+    drop: () => {},
+    init: () => undefined,
+    startupFailed: () => {},
+  });
+  mapping.message({
+    ...success,
+    total_cost_usd: 0.000003,
+    modelUsage: {
+      ["m".repeat(101)]: {
+        inputTokens: 8,
+        outputTokens: 2,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        costUSD: 0.000003,
+      },
+    },
+  });
+  expect(events).toMatchObject([
+    { type: "usage", input: 5, output: 1, cost: 2 },
+    { type: "turn-ended" },
+  ]);
+});
+
+test("Claude Code bounds a result at 1,024 models and refuses the next one whole", () => {
+  const run = start();
+  const model = {
+    inputTokens: 1,
+    outputTokens: 1,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+    costUSD: Number.MIN_VALUE,
+  };
+  const modelUsage = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [String(i), model]));
+  run.feed(
+    { ...success, total_cost_usd: 1, modelUsage: { ...modelUsage, extra: model } },
+    { ...success, total_cost_usd: 1, modelUsage },
+  );
+  expect(run.drops).toEqual(["too many Claude Code usage models"]);
+  const events = run.events.filter((e) => e.type === "usage");
+  expect(events).toHaveLength(1024);
+  expect(events.at(-1)?.totals?.models).toHaveLength(1024);
+  expect(events.reduce((sum, e) => sum + (e.cost ?? 0), 0)).toBe(1000000);
+});
+
+test("a bad thinking difference refuses the whole result before any model is reported", () => {
+  const run = start();
+  const model = {
+    inputTokens: 1,
+    outputTokens: 10,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+    thinkingTokens: 1,
+  };
+  const result = (n: number, thinkingTokens: number) => ({
+    ...success,
+    total_cost_usd: n,
+    modelUsage: {
+      first: { ...model, inputTokens: n },
+      second: { ...model, outputTokens: n, thinkingTokens },
+    },
+  });
+  run.feed(result(10, 1), result(11, 3), result(12, 2));
+  expect(run.drops).toHaveLength(1);
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 10 },
+    { model: "second", output: 10 },
+    { model: "first", input: 2 },
+    { model: "second", output: 2, reasoning: 1 },
+  ]);
 });

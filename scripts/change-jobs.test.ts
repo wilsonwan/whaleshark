@@ -46,12 +46,18 @@ test.each(["", "0".repeat(40), "refs/heads/unresolvable:base"])(
   },
 );
 
-test.each([
-  "apps/android/app/build.gradle.kts",
-  "apps/android/README.md",
-  "apps/android/version.txt",
-])("%s sets only android", (path) => {
-  expect(jobsForPaths([path])).toEqual({ ...none, android: true });
+test.each(["apps/android/app/build.gradle.kts", "apps/android/README.md"])(
+  "%s sets only android",
+  (path) => {
+    expect(jobsForPaths([path])).toEqual({ ...none, android: true });
+  },
+);
+test("the Android version alone runs both the version comparison and Android", () => {
+  expect(jobsForPaths(["apps/android/version.txt"])).toEqual({
+    ...none,
+    test: true,
+    android: true,
+  });
 });
 test("the protocol package's source sets android and test", () => {
   expect(jobsForPaths(["packages/protocol/src/examples.ts"])).toEqual({ ...all, android: true });
@@ -65,6 +71,13 @@ test("the tokens set android and the web jobs", () => {
   });
 });
 test.each([
+  "scripts/verify-apk.ts",
+  "scripts/apk-certificate.ts",
+  "scripts/release-version.ts",
+  "scripts/android-signing.ts",
+  "scripts/android-release.ts",
+  "scripts/android-sdk-install.ts",
+  ".github/workflows/android-release.yml",
   "scripts/android-tokens.ts",
   "scripts/android-sdk.ts",
   "scripts/android-tokens-convert.test.ts",

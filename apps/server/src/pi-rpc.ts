@@ -1,0 +1,188 @@
+import type { Writable } from "node:stream";
+import { LineSplitter } from "./agent-process.ts";
+import type { SessionClock } from "./timeline.ts";
+
+export type Fields = Record<string, unknown>;
+export function fields(value: unknown): value is Fields {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const maxLine = 16 * 1024 * 1024;
+
+export class PiLines {
+  #splitter: LineSplitter;
+  #length = 0;
+  #overflow: (bytes: number) => void;
+  #skipping = false;
+
+  constructor(line: (line: string) => void, overflow: (bytes: number) => void) {
+    this.#overflow = overflow;
+    this.#splitter = new LineSplitter(
+      maxLine + 1,
+      (record) => {
+        const data = record.endsWith("\r") ? record.slice(0, -1) : record;
+        if (Buffer.byteLength(data) > maxLine) overflow(Buffer.byteLength(data));
+        else line(data);
+      },
+      () => {
+        this.#skipping = true;
+      },
+      (piece) => Buffer.byteLength(piece),
+    );
+  }
+
+  push(text: string) {
+    let start = 0;
+    while (start < text.length) {
+      const end = text.indexOf("\n", start);
+      if (end < 0) {
+        this.#length += Buffer.byteLength(text.slice(start));
+        this.#splitter.push(text.slice(start));
+        return;
+      }
+      this.#length += Buffer.byteLength(text.slice(start, end));
+      this.#splitter.push(text.slice(start, end + 1));
+      if (this.#skipping) this.#overflow(this.#length);
+      this.#skipping = false;
+      this.#length = 0;
+      start = end + 1;
+    }
+  }
+
+  end() {
+    if (this.#skipping) this.#overflow(this.#length);
+  }
+}
+
+function texts(value: unknown) {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+function validReply(command: Command, record: Fields) {
+  const { success, data, error } = record;
+  if (success === false) return typeof error === "string";
+  if (success !== true || error !== undefined) return false;
+  switch (command) {
+    case "abort":
+      return data === undefined;
+    case "get_state":
+      return (
+        fields(data) &&
+        typeof data.sessionId === "string" &&
+        (data.isStreaming === undefined || typeof data.isStreaming === "boolean") &&
+        (data.isCompacting === undefined || typeof data.isCompacting === "boolean")
+      );
+    case "clear_queue":
+      return fields(data) && texts(data.steering) && texts(data.followUp);
+    case "prompt":
+      return (
+        fields(data) &&
+        typeof data.disposition === "string" &&
+        ["started", "handled", "queued"].includes(data.disposition)
+      );
+  }
+}
+
+type Command = "prompt" | "get_state" | "abort" | "clear_queue";
+interface Pending {
+  type: Command;
+  reply: (record: Fields) => void;
+  timer?: unknown;
+}
+
+export class PiRpc {
+  #input: Writable;
+  #clock: SessionClock;
+  #failed: () => void;
+  #pending = new Map<string, Pending>();
+  #next = 0;
+  #queue: string[] = [];
+  #blocked = false;
+  #drainTimer?: unknown;
+  #closed = false;
+
+  constructor(input: Writable, clock: SessionClock, failed: () => void) {
+    this.#input = input;
+    this.#clock = clock;
+    this.#failed = failed;
+  }
+
+  send(type: Command, reply: (record: Fields) => void, message?: string) {
+    if (this.#closed) return;
+    if (this.#pending.size >= 16) {
+      this.#fail();
+      return;
+    }
+    const id = String(++this.#next);
+    const pending: Pending = { type, reply };
+    if (type !== "abort") pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    this.#pending.set(id, pending);
+    this.#write({ id, type, message });
+    return id;
+  }
+
+  cancel(id: string) {
+    this.#write({ id, type: "extension_ui_response", cancelled: true });
+  }
+
+  #write(value: Fields) {
+    if (this.#closed) return;
+    if (this.#queue.length >= 16) return this.#fail();
+    this.#queue.push(JSON.stringify(value) + "\n");
+    this.#flush();
+  }
+
+  #flush() {
+    if (this.#blocked && this.#drainTimer === undefined)
+      this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    while (!this.#blocked && this.#queue.length) {
+      if (!this.#input.writable) return this.#fail();
+      if (!this.#input.write(this.#queue.shift()!)) {
+        this.#blocked = true;
+        this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
+        this.#input.once("drain", () => {
+          this.#clearDrainTimer();
+          this.#blocked = false;
+          this.#flush();
+        });
+      }
+    }
+  }
+
+  #clearDrainTimer() {
+    if (this.#drainTimer !== undefined) this.#clock.clearTimeout(this.#drainTimer);
+    this.#drainTimer = undefined;
+  }
+
+  receive(record: Fields): boolean {
+    const { id, command } = record;
+    if (typeof id !== "string") return false;
+    const pending = this.#pending.get(id);
+    if (!pending || command !== pending.type || !validReply(pending.type, record)) return false;
+    this.discard(id);
+    pending.reply(record);
+    return true;
+  }
+
+  discard(id: string) {
+    const pending = this.#pending.get(id);
+    this.#pending.delete(id);
+    if (pending?.timer !== undefined) this.#clock.clearTimeout(pending.timer);
+  }
+
+  #fail() {
+    this.close();
+    this.#failed();
+  }
+
+  close() {
+    this.#closed = true;
+    this.finishTurn();
+  }
+
+  finishTurn() {
+    this.#clearDrainTimer();
+    for (const id of this.#pending.keys()) this.discard(id);
+    this.#queue = [];
+  }
+}

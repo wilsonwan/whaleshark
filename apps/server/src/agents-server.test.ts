@@ -43,13 +43,13 @@ const codexRow = {
   tools: false,
   permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
   capabilities: {
-    models: false,
-    compact: false,
-    contextUsage: false,
-    steer: false,
-    images: false,
-    files: false,
-    commands: false,
+    models: true,
+    compact: true,
+    contextUsage: true,
+    steer: true,
+    images: true,
+    files: true,
+    commands: true,
   },
 };
 
@@ -337,6 +337,25 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: expect.stringContaining("not installed"),
       },
+      expect.objectContaining({ id: "pi", state: "missing" }),
+      {
+        id: "opencode",
+        name: "OpenCode",
+        tools: false,
+        permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+        capabilities: {
+          models: false,
+          compact: false,
+          contextUsage: false,
+          steer: false,
+          images: false,
+          files: false,
+          commands: false,
+        },
+        state: "missing",
+        version: null,
+        message: "OpenCode is not installed on this machine. Install it, then check again.",
+      },
     ]);
     const project = await addProject(client);
     expect(
@@ -365,7 +384,13 @@ describe("the production server with Codex installed", () => {
     });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex", "antigravity"]);
+    expect(agents.map((agent) => agent.id)).toEqual([
+      "claudecode",
+      "codex",
+      "antigravity",
+      "pi",
+      "opencode",
+    ]);
     expect(agents[1]).toEqual({
       ...codexRow,
       state: "ready",

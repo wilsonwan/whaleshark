@@ -180,7 +180,7 @@ export function readManifest(dir: string): BundleManifest {
   }
 }
 
-function readBounded(path: string, max: number): Buffer {
+export function readBounded(path: string, max: number): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (!fstatSync(fd).isFile()) throw new Error("it is not a regular file");

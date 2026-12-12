@@ -115,11 +115,14 @@ const mcpExamples = {
     ],
   },
 };
+const priceOverrides = [
+  { agent: null, model: "fake-small", input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25 },
+];
 const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrust: string) => ({
   kind: "settings",
   id: "machine",
   seq,
-  data: { defaultPermissionMode, defaultProjectTrust },
+  data: { defaultPermissionMode, defaultProjectTrust, priceOverrides },
 });
 
 const sessionId = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -985,6 +988,8 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: null },
     { branchPrefix: "" },
+    { priceOverrides },
+    { priceOverrides: [] },
   ],
   result: [{}],
 };
@@ -1863,6 +1868,49 @@ const timelineChanged = [
   },
 ];
 
+const usageFigures = {
+  input: 10,
+  output: 4,
+  cacheRead: 0,
+  cacheWrite: 0,
+  turns: 1,
+  reportedCostMicros: 0,
+  estimatedCostMicros: 26,
+  unpricedTokens: 0,
+  cacheHitRate: 0,
+  priced: "estimated",
+};
+const usageRange = { offset: 0, since: 1765400000000, until: 1765500000000 };
+const usageReport = {
+  params: [
+    { ...usageRange, by: "model", agent: "fake", project: apiId },
+    { ...usageRange, by: "project" },
+    { ...usageRange, by: "session" },
+  ],
+  result: [
+    { agent: "fake", model: "fake-small" },
+    { project: apiId, name: "api" },
+    { session: sessionId, title: "Add a test", agent: "fake" },
+  ].map((key) => {
+    const totals =
+      "session" in key
+        ? {
+            ...usageFigures,
+            input: "9007199254740992",
+            estimatedCostMicros: "9007199254741008",
+            turns: 2,
+          }
+        : usageFigures;
+    return {
+      totals,
+      rows: [{ ...key, ...totals }],
+      next: null,
+      pricesAsOf: "2026-07-01",
+      overridden: 1,
+    };
+  }),
+};
+
 const pagesList = {
   params: [{ session: sessionId }],
   result: [{ pages: [page] }, { pages: [{ ...page, removed: true }] }, { pages: [] }],
@@ -2687,6 +2735,23 @@ function replies(firstId: number, results: readonly unknown[]) {
   return results.map((result, index) => ({ type: "reply", id: firstId + index, result }));
 }
 
+const forgeAccount = {
+  params: [{ forge: "github" }, { forge: "github", refresh: true }],
+  result: [
+    { state: "signed-in", login: "octocat" },
+    {
+      state: "signed-out",
+      message:
+        "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.",
+    },
+    {
+      state: "unavailable",
+      message:
+        "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
+    },
+  ],
+};
+
 /**
  * Example messages, as the JSON a peer sends. The tests parse each one against its schema, and the
  * Kotlin parser's fixtures are generated from them. Each example is valid. Keep at least one per
@@ -2765,8 +2830,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
+    ...requests("usage.report", 1370, usageReport.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -2829,8 +2896,19 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(1700, forgeAccount.result),
+    refusal(1703, "forge_unavailable", forgeAccount.result[2]!.message!),
+    refusal(1704, "forge_signed_out", forgeAccount.result[1]!.message!),
+    refusal(
+      1705,
+      "forge_busy",
+      "The server is making too many GitHub calls. Try again in a moment.",
+    ),
+    refusal(1706, "forge_failed", "GitHub gave a pull request the server cannot read."),
+    refusal(1707, "not_on_forge", "This repository's remote is not on GitHub."),
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
+    ...replies(1370, usageReport.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
@@ -3628,6 +3706,7 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "forge.account": forgeAccount,
   "files.list": filesList,
   "files.read": filesRead,
   "files.search": filesSearch,
@@ -3660,6 +3739,7 @@ export const methodExamples: Record<
   "attachments.upload": attachmentsUpload,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "usage.report": usageReport,
 };
 
 /** Example data of each event in the event table. */

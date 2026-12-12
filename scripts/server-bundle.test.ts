@@ -173,6 +173,13 @@ describe("the modules only tests use", () => {
   });
 });
 
+test("the server build refuses an invalid shipped price table", async () => {
+  put(root, { "apps/server/src/usage/prices.json": "{}" });
+  await expect(buildLib(root, join(root, "lib"), "x64")).rejects.toThrow(
+    "The model price table is missing, too large or invalid.",
+  );
+});
+
 describe("the built server", () => {
   let lib: string;
   beforeEach(async () => {

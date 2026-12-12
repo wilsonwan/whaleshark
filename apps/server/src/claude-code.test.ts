@@ -133,6 +133,7 @@ interface Opened {
 }
 
 interface OpenChoices {
+  usageSoFar?: AdapterOpenOptions["usageSoFar"];
   model?: string | null;
   thinkingLevel?: string | null;
   flags?: StandInFlag[];
@@ -161,6 +162,7 @@ async function openSession(
     choices.adapter ??
     claudeCodeAdapter({ locate: () => standIn(standInVersion, ...(choices.flags ?? [])) });
   const session = await adapter.open({
+    usageSoFar: choices.usageSoFar,
     sessionId: "s1",
     folder: project,
     mode,
@@ -518,6 +520,7 @@ describe("a mode Claude Code will not run in", () => {
       type: "turn-ended",
       outcome: "failed",
       error: (refusal as { text: string }).text,
+      usagePending: true,
     });
     expect(withoutBookkeeping(run.events)).toEqual(["mode-refused", "turn-ended"]);
     expect(run.drops).toEqual([]);
@@ -1363,3 +1366,51 @@ describe("attachments", () => {
     expect(compactionItems(run).map((item) => item.trigger)).toEqual(["auto", "auto"]);
   });
 });
+
+test("Claude Code reports only each turn's increments and gives the rounding remainder to the largest share", async () => {
+  const run = await openSession("full-access");
+  for (const text of ["usage-one", "usage-two", "usage-zero", "usage-three", "usage-reset"]) {
+    expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+  }
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "first", input: 10, output: 4, reasoning: 3, cost: 8 },
+    { model: "second", input: 10, output: 5, reasoning: null, cost: 3 },
+    { model: "first", input: 10, output: 2, cacheRead: 10, cacheWrite: 10, reasoning: 2, cost: 2 },
+    { model: "second", input: 10, output: 2, cost: 5 },
+    { model: "first", input: 15, output: 3, reasoning: 3, cost: 3 },
+    { model: "second", input: 15, output: 3, cost: 2 },
+    { model: "first", input: 1, output: 2, reasoning: 1, cost: 0 },
+    { model: "second", input: 1, output: 3, cost: 4 },
+  ]);
+  expect(run.drops).toEqual([]);
+});
+
+test("a zeroed first result after a resume leaves the stored totals in place", async () => {
+  const original = await openSession("full-access");
+  await turn(original, "usage-one");
+  const last = original.events.filter((e) => e.type === "usage").at(-1);
+  expect(last?.totals).toBeDefined();
+  const run = await openSession("full-access", true, { usageSoFar: last?.totals });
+  await turn(run, "usage-zero");
+  await turn(run, "usage-resumed");
+  await turn(run, "usage-two");
+  expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+    { model: "second", input: 0, output: 2, cost: 4 },
+    { model: "first", input: 10, output: 2, reasoning: 2, cost: 3 },
+    { model: "second", input: 10, output: 0, cost: 0 },
+  ]);
+});
+
+test.each(["usage-too-much", "usage-bad-thinking"])(
+  "%s cannot replace the last accepted totals",
+  async (bad) => {
+    const run = await openSession("full-access");
+    for (const text of ["usage-10", bad, "usage-15"])
+      expect(await turn(run, text)).toMatchObject({ outcome: "done" });
+    expect(run.events.filter((e) => e.type === "usage")).toMatchObject([
+      { input: 10, cost: 10 },
+      { input: 5, cost: 5 },
+    ]);
+    expect(run.drops).toHaveLength(1);
+  },
+);

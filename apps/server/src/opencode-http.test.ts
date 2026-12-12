@@ -1,0 +1,793 @@
+import { randomBytes } from "node:crypto";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
+import { maxEventBytes, OpenCodeHttp, readEvents } from "./opencode-http.ts";
+import { OpenCodeSession, Reconnects } from "./opencode.ts";
+import { MemoryProcesses, TestClock } from "./test-sessions.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function stream(...chunks: Buffer[]) {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+}
+
+test("reads split UTF-8, CRLF and multiline data, skips heartbeats and discards an incomplete event", async () => {
+  const bytes = Buffer.from(
+    ": heartbeat\r\n\r\nevent: done\r\ndata: 🐋\r\ndata: second\r\n\r\ndata:3\n\ndata:4\n\ndata:partial",
+  );
+  const at = bytes.indexOf("🐋") + 2;
+  const events: string[] = [];
+  await readEvents(
+    stream(bytes.subarray(0, at), bytes.subarray(at, at + 3), bytes.subarray(at + 3)),
+    (text) => events.push(text),
+    () => {
+      throw new Error("Unexpected overflow");
+    },
+  );
+  expect(events).toEqual(["🐋\nsecond", "3", "4"]);
+});
+
+test("accepts exactly 16 MiB, drops one byte more across fields or on one line, and reads on", async () => {
+  const first = Buffer.from("data: " + "é".repeat((maxEventBytes - 6) / 2));
+  const last = Buffer.from("\n\ndata: ok\n\n");
+  const sizes: number[] = [];
+  const dropped: number[] = [];
+  await readEvents(
+    stream(
+      first,
+      Buffer.from("\n\n"),
+      first,
+      Buffer.from("x\n\n"),
+      first.subarray(0, -6),
+      Buffer.from("\ndata:x"),
+      last,
+    ),
+    (text) => sizes.push(Buffer.byteLength(text)),
+    (bytes) => dropped.push(bytes),
+  );
+  expect(sizes).toEqual([maxEventBytes - 6, 2]);
+  expect(dropped).toEqual([maxEventBytes + 1, maxEventBytes + 1]);
+});
+
+test("rotates a stream at its byte budget", async () => {
+  const chunk = Buffer.from("data: é\n\n");
+  const got: string[] = [];
+  await readEvents(stream(chunk, chunk), (text) => got.push(text), vi.fn(), chunk.length);
+  expect(got).toEqual(["é"]);
+});
+
+test("allows five reconnects in a rolling minute", () => {
+  const limit = new Reconnects();
+  for (let i = 0; i < 5; i++) expect(limit.take(i)).toBe(true);
+  expect(limit.take(59999)).toBe(false);
+  expect(limit.take(60000)).toBe(true);
+  expect(limit.take(60000)).toBe(false);
+});
+
+const origin = "http://127.0.0.1:40001";
+function setup() {
+  const raw: string[] = [],
+    drops: string[] = [],
+    logs: string[] = [];
+  const events: AdapterEvent[] = [];
+  const clock = new TestClock();
+  const open: AdapterOpenOptions = {
+    env: {},
+    folder: "/project",
+    trusted: true,
+    mode: "full-access",
+    model: null,
+    thinkingLevel: null,
+    sessionId: "a",
+    reference: undefined,
+    processes: new MemoryProcesses(),
+    log: (line) => logs.push(line),
+    rawLog: (line) => raw.push(line),
+    drop: (reason) => drops.push(reason),
+    report: (event) => events.push(event),
+  };
+  const password = randomBytes(32).toString("base64url");
+  const credential = Buffer.from("opencode:" + password).toString("base64");
+  const http = new OpenCodeHttp(origin, password, open, clock);
+  return { http, open, clock, raw, drops, logs, events, password, credential };
+}
+
+test("only the probe is anonymous and the server must identify the launched process and address", async () => {
+  const { http, credential } = setup();
+  let calls = 0;
+  const seen: boolean[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const anonymous = ++calls % 2 === 1;
+    seen.push(
+      url === origin + "/api/info" &&
+        init.redirect === "manual" &&
+        new Headers(init.headers).get("Authorization") ===
+          (anonymous ? null : "Basic " + credential),
+    );
+    if (anonymous) return new Response(null, { status: 401 });
+    return Response.json({
+      version: "2.5.1",
+      pid: calls === 2 ? 13 : 12,
+      urls: calls === 4 ? ["http://127.0.0.1:1"] : [origin],
+    });
+  });
+  await expect(http.ready(12)).rejects.toThrow("could not start");
+  await expect(http.ready(12)).rejects.toThrow("could not start");
+  await http.ready(12);
+  expect(seen).toEqual(Array(6).fill(true));
+});
+
+test("bounds pending requests, aborts them on close and removes timers", async () => {
+  const { http, clock } = setup();
+  vi.stubGlobal(
+    "fetch",
+    (_url: string, { signal }: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error())),
+      ),
+  );
+  const pending = Array.from({ length: 16 }, () => http.get("/session"));
+  await expect(http.get("/session")).rejects.toThrow("too many");
+  expect(clock.pending).toBe(16);
+  http.close();
+  expect((await Promise.allSettled(pending)).every((r) => r.status === "rejected")).toBe(true);
+  expect(clock.pending).toBe(0);
+});
+
+test("stops reading a response over the limit before EOF", async () => {
+  const { http } = setup();
+  const cancel = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(Buffer.alloc(maxEventBytes));
+            controller.enqueue(Buffer.from("!"));
+          },
+          cancel,
+        }),
+      ),
+  );
+  await expect(http.get("/info")).rejects.toThrow("over 16 MiB");
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
+});
+
+test("bounds error replies, ignores the wrong success status and refuses a non-event stream", async () => {
+  const { http, drops, raw, password, credential } = setup();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ message: password + credential + "x".repeat(2000) }, { status: 500 }),
+      )
+      .mockResolvedValueOnce(Response.json({ data: 1 }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({})),
+  );
+  const message = await http.get("/session").catch((error: Error) => error.message);
+  expect(
+    typeof message === "string" &&
+      message.startsWith("[hidden][hidden]") &&
+      message.length === 2000,
+  ).toBe(true);
+  expect(raw.some((line) => line.includes(password) || line.includes(credential))).toBe(false);
+  expect(await http.get("/session")).toBeUndefined();
+  await expect(http.events()).rejects.toThrow("lost touch");
+  expect(drops).toEqual([
+    "unexpected OpenCode reply status",
+    "unexpected OpenCode reply to /event",
+  ]);
+});
+
+test("ignores foreign, early, malformed and repeated ends and scrubs echoes before reporting", async () => {
+  const { http, open, events, raw, logs, drops, clock, password, credential } = setup();
+  const id = "ses_1";
+  let feed!: ReadableStreamDefaultController<Uint8Array>;
+  const input = new ReadableStream<Uint8Array>({
+    start(controller) {
+      feed = controller;
+    },
+  });
+  const close = vi.fn(async () => feed.close());
+  const session = new OpenCodeSession(open, { http, events: input, process: { close } }, clock);
+  let inbox = "";
+  const send = (type: string, data: Record<string, unknown> = {}) =>
+    feed.enqueue(
+      Buffer.from("data: " + JSON.stringify({ type, data: { sessionID: id, ...data } }) + "\n\n"),
+    );
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    const body = JSON.parse(init.body as string);
+    if (body.location) return Response.json({ data: { id } });
+    inbox = body.id;
+    return Response.json({ data: { id: body.id, type: "user", sessionID: id } });
+  });
+  await session.startTurn("test");
+  send("session.execution.succeeded");
+  send("session.inbox.enqueued", { inboxID: inbox });
+  send("session.execution.started");
+  send("session.execution.succeeded", { sessionID: "ses_other" });
+  send("session.execution.failed", { error: 1 });
+  const part = { assistantMessageID: "msg_1", ordinal: 0 };
+  send("session.text.delta", { ...part, delta: password.slice(0, 20) });
+  send("session.text.delta", { ...part, delta: password.slice(20) });
+  send("session.text.ended", { ...part, text: password + credential });
+  send("session.execution.succeeded");
+  send("session.execution.succeeded");
+  send("session.text.ended", { ...part, text: "late" });
+  await vi.waitFor(() => expect(logs.length).toBe(1));
+  await session.close();
+  expect(drops).toHaveLength(3);
+  expect(events.filter((e) => e.type === "turn-ended")).toEqual([
+    { type: "turn-ended", outcome: "done" },
+  ]);
+  expect(
+    events
+      .filter((e) => e.type === "text-appended")
+      .map((e) => e.text)
+      .join("") === "[hidden]",
+  ).toBe(true);
+  const out = JSON.stringify({ events, raw, logs, drops });
+  expect(out.includes(password) || out.includes(credential)).toBe(false);
+  expect(
+    raw.some((line) => line.includes(password.slice(0, 20)) || line.includes(password.slice(20))),
+  ).toBe(false);
+  expect(JSON.stringify(events).includes("late")).toBe(false);
+});
+
+test("a rebuild has a single byte budget across message pages", async () => {
+  const { http } = setup();
+  const budget = { remaining: 5 };
+  vi.stubGlobal("fetch", () => new Response("[]"));
+  expect(await http.get("/message", budget)).toEqual([]);
+  expect(await http.get("/message", budget)).toEqual([]);
+  await expect(http.get("/message", budget)).rejects.toThrow("over 16 MiB");
+});
+
+test("a failed resume keeps the reference and never sends a prompt", async () => {
+  const { http, open, events, clock } = setup();
+  const close = vi.fn(async () => {});
+  const input = new ReadableStream<Uint8Array>();
+  const session = new OpenCodeSession(
+    { ...open, reference: "ses_known" },
+    { http, events: input, process: { close } },
+    clock,
+  );
+  const fetch = vi.fn(() => Response.json({ message: "Store unavailable" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  await session.startTurn("test");
+  expect(events).toEqual([{ type: "turn-ended", outcome: "failed", error: "Store unavailable" }]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalled();
+});
+
+test("a plan switch needs a 204 response before a prompt can be submitted", async () => {
+  const { http, open, events, drops, clock } = setup();
+  const close = vi.fn(async () => {});
+  const input = new ReadableStream<Uint8Array>();
+  const session = new OpenCodeSession(open, { http, events: input, process: { close } }, clock);
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: { id: "ses_a", agent: "plan" } }))
+    .mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  await session.startTurn("test");
+  expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(drops).toEqual(["unexpected OpenCode reply status"]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+function pendingReply() {
+  let resolve!: (value: Response) => void;
+  const promise = new Promise<Response>((accept) => {
+    resolve = accept;
+  });
+  return { promise, resolve };
+}
+
+function channel() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const input = new ReadableStream<Uint8Array>({
+    start(value) {
+      controller = value;
+    },
+  });
+  return {
+    input,
+    send(type: string, data: Record<string, unknown> = {}) {
+      controller.enqueue(
+        Buffer.from(
+          "data: " + JSON.stringify({ type, data: { sessionID: "ses_a", ...data } }) + "\n\n",
+        ),
+      );
+    },
+    disconnect: () => controller.close(),
+  };
+}
+
+function transport(
+  options: {
+    prompt?: () => Response | Promise<Response>;
+    request?: () => Response | Promise<Response>;
+    page?: (id: string, page: number) => Response | Promise<Response>;
+  } = {},
+) {
+  const state = setup();
+  const { open, clock, http } = state;
+  let active = channel();
+  let id = "";
+  const paths: string[] = [];
+  let pages = 0;
+  const close = vi.fn(async () => active.disconnect());
+  const session = new OpenCodeSession(
+    open,
+    { http, events: active.input, process: { close } },
+    clock,
+  );
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    const path = url.slice(origin.length + 4);
+    paths.push(path);
+    if (path === "/session") return Response.json({ data: { id: "ses_a" } });
+    if (path === "/event") {
+      active = channel();
+      return new Response(active.input, { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (path.includes("/message?")) {
+      pages++;
+      return (
+        options.page?.(id, pages) ?? Response.json({ data: [{ type: "user", id: "msg_old" }] })
+      );
+    }
+    if (path.endsWith("/prompt")) {
+      id = JSON.parse(init.body as string).id;
+      return (
+        options.prompt?.() ?? Response.json({ data: { id, type: "user", sessionID: "ses_a" } })
+      );
+    }
+    if (path.includes("/interrupt")) return Response.json({ interrupted: true });
+    return options.request?.() ?? new Response(null, { status: 204 });
+  });
+  const send = (type: string, data?: Record<string, unknown>) => active.send(type, data);
+  const enqueue = () => send("session.inbox.enqueued", { inboxID: id });
+  const begin = () => {
+    enqueue();
+    send("session.execution.started");
+  };
+  const reconnect = async () => {
+    active.disconnect();
+    await vi.waitFor(() => expect(pages).toBeGreaterThan(0));
+  };
+  return {
+    ...state,
+    session,
+    paths,
+    close,
+    send,
+    enqueue,
+    begin,
+    reconnect,
+    id: () => id,
+    pages: () => pages,
+  };
+}
+
+const livePart = { assistantMessageID: "msg_current", ordinal: 0 };
+
+test.each(["session.idle", "session.execution.failed"])(
+  "only the current enqueue admits events after the acknowledgement (%s)",
+  async (end) => {
+    const { session, send, begin, events, id } = transport();
+    await session.startTurn("first");
+    begin();
+    const previous = id();
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    events.length = 0;
+    await session.startTurn("second");
+    send("session.inbox.enqueued", { inboxID: previous });
+    send("session.inbox.delivered", { inboxID: previous });
+    if (end !== "session.idle") {
+      send("session.execution.started");
+      send("session.text.ended", { ...livePart, text: "old" });
+    }
+    send(end, { error: { type: "old", message: "old" } });
+    begin();
+    send("session.text.ended", { ...livePart, text: "current" });
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    await session.close();
+    expect(events).toMatchObject([
+      { type: "item-added", content: { text: "current" } },
+      { type: "turn-ended", outcome: "done" },
+    ]);
+  },
+);
+
+test.each(["delivered", "interrupted"])(
+  "reconnect before the user message is stored (%s)",
+  async (action) => {
+    const { session, send, enqueue, events, reconnect, id } = transport();
+    await session.startTurn("test");
+    enqueue();
+    await reconnect();
+    if (action === "delivered") {
+      send("session.inbox.delivered", { inboxID: id() });
+      send("session.text.ended", { ...livePart, text: "current" });
+      send("session.execution.succeeded");
+    } else send("session.execution.interrupted", { reason: "user" });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"));
+    await session.close();
+    expect(events.slice(1)).toMatchObject(
+      action === "delivered"
+        ? [
+            { type: "item-added", content: { text: "current" } },
+            { type: "turn-ended", outcome: "done" },
+          ]
+        : [{ type: "turn-ended", outcome: "interrupted" }],
+    );
+  },
+);
+
+test.each(["pending", "malformed"])(
+  "a stop follows the enqueue once with a %s acknowledgement",
+  async (kind) => {
+    const reply = pendingReply();
+    const { session, id, enqueue, send, paths, events, drops } = transport({
+      prompt: () => reply.promise,
+    });
+    const starting = session.startTurn("stop");
+    await vi.waitFor(() => expect(id()).not.toBe(""));
+    if (kind === "malformed") {
+      reply.resolve(new Response("{"));
+      await starting;
+      session.interrupt();
+      enqueue();
+      send("session.execution.started");
+    } else {
+      session.interrupt();
+      enqueue();
+    }
+    await vi.waitFor(() =>
+      expect(paths.filter((path) => path.endsWith("/interrupt?resume=false"))).toHaveLength(1),
+    );
+    send("session.execution.interrupted", { reason: "user" });
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+    reply.resolve(Response.json({ data: { id: id(), type: "user", sessionID: "ses_a" } }));
+    await starting;
+    await session.close();
+    expect(drops).toHaveLength(kind === "malformed" ? 1 : 0);
+    expect(paths.filter((path) => path.includes("/interrupt"))).toHaveLength(1);
+  },
+);
+
+test.each(["prompt", "permission"])(
+  "a 401 on a late %s answer closes the connection",
+  async (kind) => {
+    const late = pendingReply();
+    const { session, id, begin, send, paths, events, close } = transport({
+      [kind === "prompt" ? "prompt" : "request"]: () => late.promise,
+    });
+    const pending = session.startTurn("test");
+    await vi.waitFor(() => expect(id()).not.toBe(""));
+    begin();
+    if (kind === "permission") send("permission.asked", { id: "per_1" });
+    send("session.execution.succeeded");
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    if (kind === "permission") expect(paths.at(-1)).toContain("/permission/");
+    late.resolve(new Response(null, { status: 401 }));
+    await pending;
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(1);
+  },
+);
+
+test("answers each early request once and drops unexpected success replies without ending the turn", async () => {
+  const { session, enqueue, send, paths, drops, logs, events } = transport({
+    request: () => Response.json({}),
+  });
+  await session.startTurn("test");
+  enqueue();
+  for (let i = 0; i < 2; i++) {
+    send("permission.asked", { id: "per_1" });
+    send("form.created", { form: { sessionID: "ses_a", id: "frm_1" } });
+  }
+  await vi.waitFor(() =>
+    expect(drops.filter((line) => line.includes("reply status"))).toHaveLength(2),
+  );
+  send("session.execution.started");
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(
+    paths.filter((path) => path.includes("/permission/") || path.includes("/form/")),
+  ).toHaveLength(2);
+  expect(logs).toHaveLength(2);
+});
+
+test("stops paging when a cursor repeats and continues reading the stream", async () => {
+  const { session, begin, reconnect, send, events, pages, drops } = transport({
+    page: (_id, n) =>
+      Response.json({ data: [{ type: "assistant" }], cursor: n < 4 ? { next: "again" } : {} }),
+  });
+  await session.startTurn("test");
+  begin();
+  await reconnect();
+  await vi.waitFor(() => expect(drops).toContain("unexpected OpenCode reply to the message list"));
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(pages()).toBe(2);
+});
+
+test("reads requests on the new stream while paging and discards a page for a settled turn", async () => {
+  const page = pendingReply();
+  const { session, begin, reconnect, send, paths, events, id, raw } = transport({
+    page: () => page.promise,
+  });
+  await session.startTurn("first");
+  const old = id();
+  begin();
+  await reconnect();
+  send("permission.asked", { id: "per_2" });
+  await vi.waitFor(() => expect(paths.at(-1)).toContain("/permission/"));
+  send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  await session.startTurn("second");
+  begin();
+  page.resolve(
+    Response.json({
+      data: [
+        { type: "idle", outcome: "failed" },
+        { type: "user", id: old },
+      ],
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(raw.some((line) => line.includes('"outcome":"failed"'))).toBe(true),
+  );
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(events.filter((e) => e.type === "turn-ended")).toHaveLength(2);
+});
+
+test("rejects a page above 200 messages", async () => {
+  const { session, begin, reconnect, drops, send, events } = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          ...Array(199).fill({ type: "other" }),
+          { type: "idle", outcome: "failed" },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await session.startTurn("test");
+  begin();
+  await reconnect();
+  await vi.waitFor(() => expect(drops).toContain("unexpected OpenCode reply to the message list"));
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+});
+
+test("rejects a second advertised address on another interface", async () => {
+  const { http } = setup();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(
+        Response.json({ version: "2.5.1", pid: 12, urls: [origin, "http://0.0.0.0:40001"] }),
+      ),
+  );
+  await expect(http.ready(12)).rejects.toThrow("could not start");
+});
+
+test("counts both CRLF bytes between fields and reports an oversized unterminated line", async () => {
+  const first = Buffer.from("data: " + "a".repeat(maxEventBytes - 13));
+  const lengths: number[] = [];
+  const sizes: number[] = [];
+  await readEvents(
+    stream(
+      first,
+      Buffer.from("\r"),
+      Buffer.from("\ndata:x\r\n\r\n"),
+      first,
+      Buffer.from("12345678"),
+    ),
+    (text) => sizes.push(text.length),
+    (bytes) => lengths.push(bytes),
+  );
+  expect(sizes).toEqual([]);
+  expect(lengths).toEqual([maxEventBytes + 1, maxEventBytes + 1]);
+});
+
+test("scrubs JSON escapes in keys, errors and raw logs and omits split delta values from the log", async () => {
+  const { http, raw, password, credential } = setup();
+  const escaped = (value: string) =>
+    Array.from(value, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+  const key = escaped(password);
+  const value = escaped(credential);
+  vi.stubGlobal("fetch", () => new Response('{"data":{"' + key + '":"' + value + '"}}'));
+  const reply = await http.get("/session");
+  expect(JSON.stringify(reply) === '{"data":{"[hidden]":"[hidden]"}}').toBe(true);
+  expect(
+    raw.every(
+      (line) => ![password, credential, key, value].some((secret) => line.includes(secret)),
+    ),
+  ).toBe(true);
+});
+
+test("a recovery spends the same byte budget on both pages", async () => {
+  const first = { data: [{ type: "idle", outcome: "succeeded" }], cursor: { next: "more" } };
+  const { session, begin, reconnect, events, http } = transport({
+    page: (id, n) => Response.json(n === 1 ? first : { data: [{ type: "user", id }] }),
+  });
+  const get = vi.spyOn(http, "get");
+  await session.startTurn("test");
+  begin();
+  await reconnect();
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  const [a, b] = get.mock.calls;
+  expect(a[1]).toBeDefined();
+  expect(b[1]).toBe(a[1]);
+  expect(b[1]?.remaining).toBeLessThan(maxEventBytes - Buffer.byteLength(JSON.stringify(first)));
+  await session.close();
+});
+
+test("a waiting page does not delay live output past the recovery deadline", async () => {
+  const page = pendingReply();
+  const { session, begin, reconnect, send, events, clock, raw } = transport({
+    page: () => page.promise,
+  });
+  await session.startTurn("test");
+  begin();
+  await reconnect();
+  send("session.text.ended", { ...livePart, text: "after" });
+  send("session.execution.succeeded");
+  await vi.waitFor(() =>
+    expect(raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
+  );
+  clock.advance(999);
+  expect(events.at(-1)?.type).toBe("reference");
+  clock.advance(1);
+  expect(events.slice(1)).toMatchObject([
+    { type: "item-added", content: { text: "after" } },
+    { outcome: "done" },
+  ]);
+  page.resolve(Response.json({ data: [] }));
+  await session.close();
+});
+
+test("a recovered row masks a password that continues in a delta or a replacement", () => {
+  const { http, password, events } = setup();
+  for (const type of ["item-added", "item-changed"] as const) {
+    http.report({
+      type,
+      key: "a",
+      content: { kind: "thinking", streaming: true, text: password.slice(0, 20) },
+    });
+    http.report({ type: "text-appended", key: "a", text: password.slice(20) });
+  }
+  http.report({
+    type: "item-changed",
+    key: "a",
+    content: { kind: "thinking", streaming: false, text: password },
+  });
+  expect(events.every((event) => !JSON.stringify(event).includes(password.slice(0, 20)))).toBe(
+    true,
+  );
+  expect(events.filter((e) => e.type === "text-appended" && e.text === "[hidden]")).toHaveLength(2);
+});
+
+test("an acknowledgement permits a stop without accepting output from an old execution", async () => {
+  const { session, paths, enqueue, send, events } = transport();
+  await session.startTurn("test");
+  session.interrupt();
+  expect(paths.at(-1)).toContain("/interrupt?resume=false");
+  enqueue();
+  send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  await session.close();
+  expect(paths.filter((path) => path.includes("/interrupt"))).toHaveLength(1);
+});
+
+test("an exit while reporting an item prevents further reports from that turn", async () => {
+  const { session, open, begin, send, events } = transport();
+  const report = open.report;
+  open.report = (event) => {
+    report(event);
+    if (event.type === "item-added") session.exited({ code: 1, signal: null });
+  };
+  await session.startTurn("test");
+  begin();
+  send("session.text.delta", { ...livePart, delta: "late" });
+  await vi.waitFor(() => expect(events.some((event) => event.type === "exited")).toBe(true));
+  await session.close();
+  expect(events.map((e) => e.type)).toEqual(["reference", "item-added", "exited"]);
+});
+
+test("a turn records at most a thousand request ids", async () => {
+  const { session, http, begin, send, events, drops } = transport();
+  const answer = vi.spyOn(http, "empty").mockResolvedValue();
+  await session.startTurn("test");
+  begin();
+  for (let n = 0; n <= 1000; n++) send("permission.asked", { id: "per_" + n });
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(answer).toHaveBeenCalledTimes(1000);
+  expect(drops).toEqual(["too many OpenCode requests"]);
+});
+
+test("a full recovery buffer releases the events in order without waiting for another page", async () => {
+  const page = pendingReply();
+  const { session, begin, reconnect, send, events } = transport({ page: () => page.promise });
+  await session.startTurn("test");
+  begin();
+  await reconnect();
+  const padding = "x".repeat(maxEventBytes / 2);
+  send("session.text.ended", { ...livePart, text: "first", padding });
+  send("session.text.ended", { ...livePart, ordinal: 1, text: "second", padding });
+  send("session.execution.succeeded");
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }), {
+    timeout: 10000,
+  });
+  page.resolve(Response.json({ data: [] }));
+  await session.close();
+  expect(events.slice(1)).toMatchObject([
+    { content: { text: "first" } },
+    { content: { text: "second" } },
+    { outcome: "done" },
+  ]);
+});
+
+test.each([0, -1])(
+  "only a current interruption in the snapshot can settle an undelivered prompt (%i)",
+  async (offset) => {
+    const { session, enqueue, reconnect, send, clock, events, raw } = transport({
+      page: () =>
+        Response.json({
+          data: [
+            { type: "idle", time: { created: clock.now() + offset }, outcome: "interrupted" },
+            { type: "user", id: "msg_previous" },
+          ],
+        }),
+    });
+    await session.startTurn("test");
+    enqueue();
+    await reconnect();
+    await vi.waitFor(() => expect(raw.some((line) => line.includes("msg_previous"))).toBe(true));
+    if (offset < 0) send("session.idle");
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ outcome: offset < 0 ? "done" : "interrupted" }),
+    );
+    await session.close();
+  },
+);
+
+test("stop interrupts execution while its HTTP acknowledgement is pending", async () => {
+  const reply = pendingReply();
+  const { session, begin, id, paths, send, events } = transport({ prompt: () => reply.promise });
+  const pending = session.startTurn("test");
+  await vi.waitFor(() => expect(id()).not.toBe(""));
+  begin();
+  send("session.text.delta", { ...livePart, delta: "working" });
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("text-appended"));
+  session.interrupt();
+  expect(paths.at(-1)).toContain("interrupt?resume=false");
+  send("session.execution.interrupted", { reason: "user" });
+  await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  reply.resolve(Response.json({ data: { type: "user", id: id(), sessionID: "ses_a" } }));
+  await pending;
+  await session.close();
+  expect(paths.filter((path) => path.includes("/interrupt"))).toHaveLength(1);
+});

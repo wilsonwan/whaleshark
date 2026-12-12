@@ -1,4 +1,10 @@
-import type { ItemContent, Tool, ToolStatus } from "@whaleshark/protocol";
+import { randomUUID } from "node:crypto";
+import {
+  maxCompactionErrorLength,
+  type ItemContent,
+  type Tool,
+  type ToolStatus,
+} from "@whaleshark/protocol";
 import type { AdapterEvent, ReportedTurnEnd } from "./adapter.ts";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
 import { isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
@@ -18,6 +24,8 @@ const maxSummaryLength = 200;
 
 export interface MappingSink {
   report(event: AdapterEvent): void;
+  receipt?(id: string): void;
+  rerouted?(model: string): void;
   drop(reason: string): void;
 }
 
@@ -38,6 +46,7 @@ type ItemReader = (
 type DeltaTarget = "agentMessage" | "reasoning" | "commandExecution";
 
 interface OpenItem {
+  model: string | null;
   type: string;
   hasText: boolean;
 }
@@ -58,11 +67,9 @@ const itemReaders: ReadonlyMap<string, ItemReader> = new Map<string, ItemReader>
   ["collabAgentToolCall", readCollabCall],
   ["webSearch", readWebSearch],
   ["imageView", readImageView],
-  ["contextCompaction", readCompaction],
 ]);
 
 const unshownItems: ReadonlySet<string> = new Set([
-  "userMessage",
   "plan",
   "enteredReviewMode",
   "exitedReviewMode",
@@ -103,7 +110,6 @@ const unshownNotifications: ReadonlySet<string> = new Set([
   "mcpServer/event/stream/notification",
   "mcpServer/oauthLogin/completed",
   "mcpServer/startupStatus/updated",
-  "model/rerouted",
   "model/safetyBuffering/updated",
   "model/verification",
   "modelProvider/authRecoveryCompleted",
@@ -148,7 +154,6 @@ const unshownNotifications: ReadonlySet<string> = new Set([
   "thread/settings/updated",
   "thread/started",
   "thread/status/changed",
-  "thread/tokenUsage/updated",
   "thread/unarchived",
   "turn/diff/updated",
   "turn/moderationMetadata",
@@ -169,6 +174,14 @@ export class CodexMapping {
   #early = new Set<{ method: string; params: string }>();
   #earlyLength = 0;
   #error: string | undefined;
+  #manual = false;
+  #used: number | null = null;
+  #compaction:
+    | { key: string; before: number | null; after: number | null; completed: boolean }
+    | undefined;
+  #finishedCompactions = new Set<string>();
+  #waitingForReply = false;
+  #pendingEnd: ReportedTurnEnd | undefined;
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
@@ -176,11 +189,17 @@ export class CodexMapping {
 
   threadOpened(id: string, model: unknown): void {
     this.#thread = id;
-    this.#model = typeof model === "string" && model !== "" ? cutString(model) : null;
+    this.#model = typeof model === "string" && model !== "" ? ownCopy(cutString(model)) : null;
   }
 
-  turnStarting(): void {
+  setModel(model: string): void {
+    this.#model = model;
+  }
+
+  turnStarting(manual = false): void {
+    this.#manual = manual;
     this.#reset();
+    this.#waitingForReply = manual;
     this.#turn = { state: "starting" };
   }
 
@@ -194,12 +213,22 @@ export class CodexMapping {
     this.#earlyLength = 0;
   }
 
-  turnRefused(): void {
+  compactAcknowledged(): void {
+    this.#waitingForReply = false;
+    const end = this.#pendingEnd;
+    this.#pendingEnd = undefined;
+    if (end) this.#finishTurn(end);
+  }
+
+  turnRefused(error?: string): void {
+    if ((this.#manual || this.#compaction) && this.#turn.state !== "none" && error)
+      this.#failedCompaction(error);
     this.#turn = { state: "none" };
     this.#reset();
   }
 
   notification(method: string, params: unknown): void {
+    if (this.#pendingEnd) return;
     try {
       this.#map(method, params);
     } catch {
@@ -209,6 +238,9 @@ export class CodexMapping {
 
   #map(method: string, params: unknown): void {
     switch (method) {
+      case "model/rerouted":
+      case "thread/tokenUsage/updated":
+        return this.#turnUpdate(method, params);
       case "item/started":
         return this.#item(params, "started");
       case "item/completed":
@@ -237,12 +269,21 @@ export class CodexMapping {
     this.#early.clear();
     this.#earlyLength = 0;
     this.#error = undefined;
+    this.#used = null;
+    this.#compaction = undefined;
+    this.#finishedCompactions.clear();
+    this.#waitingForReply = false;
+    this.#pendingEnd = undefined;
   }
 
   #isCurrent(thread: string, turn: string, method: string, params: unknown): boolean {
     if (thread !== this.#thread) return false;
-    if (this.#turn.state === "starting") this.#hold(method, params);
+    if (this.#turn.state === "starting" && !this.#manual) this.#hold(method, params);
     return this.#turn.state === "running" && turn === this.#turn.id;
+  }
+
+  holdUsage(params: Fields): void {
+    this.#hold("thread/tokenUsage/updated", params);
   }
 
   #hold(method: string, params: unknown): void {
@@ -267,19 +308,104 @@ export class CodexMapping {
     }
     if (!this.#isCurrent(thread, turn, `item/${phase}`, params)) return;
     const { type } = item;
+    const key = itemKey(turn, id);
+    if (type === "userMessage") {
+      const client = boundedId(item.clientId);
+      if (client && !this.#open.has(key) && Array.isArray(item.content))
+        this.#sink.receipt?.(client);
+      return;
+    }
+    if (type === "contextCompaction") return this.#compact(key, phase);
     const reader = typeof type === "string" ? itemReaders.get(type) : undefined;
     if (typeof type !== "string" || reader === undefined) {
       if (typeof type === "string" && unshownItems.has(type)) return;
       return this.#sink.drop("an item from Codex of an unknown type");
     }
-    const read = reader(item, phase, this.#model);
+    const open = this.#open.get(key);
+    const read = reader(item, phase, open ? open.model : this.#model);
     if (read === undefined) {
       return this.#sink.drop("an item from Codex that does not match its schema");
     }
     if (read === "nothing") return;
-    const key = itemKey(turn, id);
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
+  }
+
+  #turnUpdate(method: string, params: unknown): void {
+    if (!isFields(params)) return;
+    const thread = boundedId(params.threadId);
+    const turn = boundedId(params.turnId);
+    if (!thread || !turn || !this.#isCurrent(thread, turn, method, params)) return;
+    if (method === "model/rerouted") {
+      const model = shownText(params.toModel)?.replace(/\p{Cc}/gu, " ");
+      if (model) {
+        this.#model = model;
+        this.#sink.rerouted?.(model);
+      }
+      return;
+    }
+    const usage = params.tokenUsage;
+    if (!isFields(usage) || !isFields(usage.last)) return;
+    const used = usage.last.totalTokens;
+    const limit = usage.modelContextWindow;
+    if (!isInteger(used) || used < 0 || !isInteger(limit) || limit < 1) return;
+    this.#used = used;
+    if (this.#compaction) {
+      // Codex recomputes usage immediately before completing the compaction item.
+      if (!this.#compaction.completed) this.#compaction.after = used;
+      else this.#compaction.after ??= used;
+    }
+    this.#sink.report({ type: "context", used, limit });
+  }
+
+  #compact(key: string, phase: ItemPhase): void {
+    if (this.#finishedCompactions.has(key)) return;
+    if (this.#finishedCompactions.size >= maxOpenItems)
+      return this.#sink.drop("too many compactions in one Codex turn");
+    const open = this.#open.get(key);
+    if (open && open.type !== "contextCompaction")
+      return this.#sink.drop("a compaction from Codex with another item's id");
+    if (this.#compaction && this.#compaction.key !== key) return;
+    if (!this.#compaction) {
+      if (this.#open.size >= maxOpenItems) return this.#sink.drop("too many open items from Codex");
+      this.#compaction = { key, before: this.#used, after: null, completed: false };
+      this.#started(key, "contextCompaction", { content: this.#compactContent("running") });
+    }
+    if (phase === "completed") {
+      this.#compaction.completed = true;
+      if (!this.#manual) this.#finishCompact();
+    }
+  }
+
+  #compactContent(status: "running" | "done" | "failed"): ItemContent {
+    return {
+      kind: "compaction",
+      trigger: this.#manual ? "manual" : "auto",
+      status,
+      tokensBefore: this.#compaction?.before ?? null,
+      tokensAfter: status === "done" ? (this.#compaction?.after ?? null) : null,
+    };
+  }
+
+  #finishCompact(): void {
+    const compact = this.#compaction;
+    if (!compact) return;
+    this.#completed(compact.key, "contextCompaction", { content: this.#compactContent("done") });
+    this.#finishedCompactions.add(compact.key);
+    this.#used = compact.after;
+    this.#compaction = undefined;
+  }
+
+  #failedCompaction(error: string): void {
+    const content = {
+      ...this.#compactContent("failed"),
+      error: ownCopy(cutString(error, maxCompactionErrorLength).replace(/\p{Cc}/gu, " ")),
+    };
+    this.#sink.report({
+      type: this.#compaction ? "item-changed" : "item-added",
+      key: this.#compaction?.key ?? randomUUID(),
+      content,
+    });
   }
 
   #started(key: string, type: string, read: ReadItem): void {
@@ -287,7 +413,7 @@ export class CodexMapping {
     if (this.#open.size >= maxOpenItems) {
       return this.#sink.drop(`an item from Codex past the ${maxOpenItems} open at once`);
     }
-    this.#open.set(key, { type, hasText: false });
+    this.#open.set(key, { type, hasText: false, model: this.#model });
     this.#sink.report({ type: "item-added", key, content: fit(read.content) });
   }
 
@@ -378,6 +504,25 @@ export class CodexMapping {
     const end = this.#endOf(turn);
     if (end === undefined) {
       return this.#sink.drop("a turn's end from Codex with an unknown status");
+    }
+    if (this.#waitingForReply) {
+      this.#pendingEnd ??= end;
+      return;
+    }
+    this.#finishTurn(end);
+  }
+
+  #finishTurn(end: ReportedTurnEnd): void {
+    if (end.outcome !== "interrupted" && (this.#manual || this.#compaction)) {
+      if (end.outcome === "done" && this.#compaction?.completed) this.#finishCompact();
+      else {
+        const error =
+          end.outcome === "failed" && end.error !== unknownErrorText
+            ? end.error
+            : (this.#error ?? "Compaction failed");
+        this.#failedCompaction(error);
+        if (this.#manual) end = { outcome: "failed", error };
+      }
     }
     this.#turn = { state: "none" };
     this.#reset();
@@ -573,18 +718,6 @@ function readWebSearch(item: Fields, phase: ItemPhase): ReadItem | undefined {
 function readImageView(item: Fields, phase: ItemPhase): ReadItem | undefined {
   if (typeof item.path !== "string") return undefined;
   return statuslessTool(phase, { kind: "read", path: item.path, lines: null });
-}
-
-function readCompaction(_item: Fields, phase: ItemPhase): ReadItem {
-  return {
-    content: {
-      kind: "compaction",
-      trigger: "auto",
-      status: phase === "started" ? "running" : "done",
-      tokensBefore: null,
-      tokensAfter: null,
-    },
-  };
 }
 
 function otherTool(name: string, input: unknown): Extract<Tool, { kind: "other" }> {
