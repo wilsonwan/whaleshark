@@ -7,8 +7,8 @@ import {
   maxImageBytes,
   maxMessageAttachments,
   maxMessageAttachmentBytes,
-  maxMessageLength,
 } from "@whaleshark/protocol";
+import { fitsPrompt } from "./handover.ts";
 import type { AdapterAttachment } from "./adapter.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxLine } from "./pi-rpc.ts";
@@ -47,11 +47,7 @@ export function piInput(
   attachments: readonly AdapterAttachment[],
   supportsImages: boolean,
 ) {
-  if (
-    attachments.length > maxMessageAttachments ||
-    text.length > 2 * maxMessageLength ||
-    Array.from(text).length > maxMessageLength
-  )
+  if (attachments.length > maxMessageAttachments || !fitsPrompt(text, type === "steer"))
     throw new Error(unreadable);
   const lines = text ? [text] : [];
   const images: { type: "image"; data: string; mimeType: string }[] = [];

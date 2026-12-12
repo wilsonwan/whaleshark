@@ -166,10 +166,11 @@ export async function usageReport(
       if ((agent && agent !== agentId) || (project && project !== projectId)) continue;
       const modelKey = agentId + ":" + (model ?? "");
       const key = by === "session" ? session : by === "project" ? projectId : modelKey;
-      let group = groups.get(key);
+      const groupId = by === "session" ? agentId + ":" + session : key;
+      let group = groups.get(groupId);
       if (!group) {
         group = { key, agent: agentId, model, figures: new Figures() };
-        groups.set(key, group);
+        groups.set(groupId, group);
       }
       const turn = session + ":" + seq;
       const first = !turnsAtTime.has(turn);

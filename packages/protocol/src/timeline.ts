@@ -1,3 +1,4 @@
+import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import { messageAttachmentsSchema } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
@@ -447,6 +448,9 @@ export const subagentSchema = z
 
 export type Subagent = z.output<typeof subagentSchema>;
 
+export const maxHandoverLength = 60_000;
+const switchAgent = z.object({ id: agentIdSchema, name: agentText });
+
 /**
  * The item kinds: an item's content, without `id`, `seq`, `rev` and `time`. A later version adds
  * a kind, or a value such as a tool status, by growth.
@@ -472,6 +476,13 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
   z.object({ kind: z.literal("notice"), text: boundedText(maxNoticeLength) }),
   pageItemSchema,
+  z.object({
+    kind: z.literal("agent-switch"),
+    from: switchAgent,
+    to: switchAgent,
+    handover: boundedText(maxHandoverLength),
+    leftOut: safeCount(),
+  }),
   subagentSchema,
   z.object({
     kind: z.literal("tool"),
