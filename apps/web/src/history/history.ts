@@ -65,8 +65,18 @@ export function withoutMissing(history: ViewHistory, exists: (id: string) => boo
 let history: ViewHistory = initialHistory;
 const listeners = new Set<() => void>();
 
+let onLeave: (() => void) | undefined;
+
+export function blockViewChange(ask: () => void) {
+  onLeave = ask;
+  return () => {
+    if (onLeave === ask) onLeave = undefined;
+  };
+}
+
 function publish(next: ViewHistory) {
   if (next === history) return;
+  if (onLeave && !sameView(currentView(history), currentView(next))) return onLeave();
   history = next;
   for (const listener of listeners) listener();
 }
