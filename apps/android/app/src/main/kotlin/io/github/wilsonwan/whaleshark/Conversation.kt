@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.*
 import java.time.Instant
 import java.time.ZoneId
@@ -51,6 +52,7 @@ internal fun Conversation(
     agent: String,
     connected: Boolean,
     epoch: String?,
+    openPage: (ItemContent.Page) -> Unit,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -155,7 +157,7 @@ internal fun Conversation(
                     if (state.current && displayed.rows.isEmpty()) Text("No messages yet.")
                 }
             items(displayed.rows, key = { it.item.id }) { row ->
-                ConversationItem(row, agent, cache) {
+                ConversationItem(row, agent, cache, openPage) {
                     if (near && !page.snapshot.detached) list.requestScrollToItem(page.end)
                 }
             }

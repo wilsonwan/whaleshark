@@ -273,6 +273,79 @@ describe("answer", () => {
 });
 
 describe("the scripted agent", () => {
+  test("the samples include a notice and tools-message adds one on its own", async () => {
+    expect(
+      Object.values(sampleSet(T0).timelines!)
+        .flat()
+        .some((item) => item.kind === "notice"),
+    ).toBe(true);
+    const { timeline, entry } = await reply("tools-message");
+    expect(kinds(await timeline())).toEqual(["user", "notice"]);
+    expect(last(await timeline())).toMatchObject({ text: "The **build** passed." });
+    expect(entry()?.state).toBe("done");
+  });
+
+  async function held() {
+    const context = setUp();
+    await context.source.send("a", "tools-hold", "start");
+    await vi.advanceTimersByTimeAsync(replyDelay + 1);
+    expect(context.entry()).toMatchObject({
+      state: "working",
+      hold: { reason: "pnpm build in the background", until: T0 + replyDelay + minute },
+    });
+    return context;
+  }
+
+  test.each(["steer", "queue"] as const)(
+    "during a hold %s starts a turn, which ends before the hold expires",
+    async (delivery) => {
+      const { source, entry, timeline } = await held();
+      expect((await source.send("a", "tools-message", delivery)).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(minute - 2);
+      expect(last(await timeline()).kind).toBe("notice");
+      expect(entry()).toMatchObject({ state: "working", queue: { count: 0 } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(entry()).toMatchObject({ state: "done", hold: null });
+    },
+  );
+
+  test("expiry during a request keeps the request open", async () => {
+    const { source, entry } = await held();
+    await source.send("a", "secret", "queue");
+    await vi.advanceTimersByTimeAsync(minute / 2);
+    expect(entry()).toMatchObject({
+      state: "needs-you",
+      hold: { reason: "pnpm build in the background" },
+    });
+    await playOut();
+    expect(entry()).toMatchObject({ state: "needs-you", hold: null, request: { kind: "secret" } });
+  });
+
+  test.each([true, false])(
+    "Stop ends the hold and interrupts only a running turn, running = %s",
+    async (running) => {
+      const { source, entry, timeline } = await held();
+      if (running) await source.send("a", "next", "steer");
+      await source.stop("a");
+      await playOut();
+      expect(entry()).toMatchObject({ state: "stopped", hold: null });
+      expect((await timeline()).filter((item) => item.kind === "turn-end")).toHaveLength(
+        running ? 1 : 0,
+      );
+    },
+  );
+
+  test("tools-release ends a renewed hold early", async () => {
+    const { source, entry } = await held();
+    await vi.advanceTimersByTimeAsync(replyDelay);
+    await source.send("a", "tools-hold", "queue");
+    await vi.advanceTimersByTimeAsync(minute - replyDelay - 1);
+    expect(entry()?.hold?.until).toBe(T0 + replyDelay * 3 + 1 + minute);
+    await source.send("a", "tools-release", "queue");
+    await vi.advanceTimersByTimeAsync(replyDelay + 1);
+    expect(entry()).toMatchObject({ state: "done", hold: null });
+  });
+
   test("picks a script by a whole word, ignoring case; the first word in its list wins", () => {
     expect(scriptWord("Ask for APPROVAL")).toBe("approval");
     expect(scriptWord("please edit it")).toBe("edit");
