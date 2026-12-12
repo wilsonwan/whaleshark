@@ -1,5 +1,6 @@
 import { Square, SquareCheck } from "lucide-react";
 import { memo, useMemo, type ReactNode } from "react";
+import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { CodeBlock } from "./CodeBlock";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
@@ -25,44 +26,51 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-function inlines(nodes: readonly Inline[], breaks: boolean): ReactNode[] {
+interface Options {
+  breaks: boolean;
+  reveal: boolean;
+}
+
+function inlines(nodes: readonly Inline[], options: Options): ReactNode[] {
+  const text = (value: string, key?: number) =>
+    options.reveal ? <Revealed key={key} text={value} /> : value;
   return nodes.map((node, index) => {
     switch (node.type) {
       case "text":
-        return node.value;
+        return text(node.value, index);
       case "break":
         return <br key={index} />;
       case "softbreak":
-        return breaks ? <br key={index} /> : "\n";
+        return options.breaks ? <br key={index} /> : "\n";
       case "emphasis":
-        return <em key={index}>{inlines(node.children, breaks)}</em>;
+        return <em key={index}>{inlines(node.children, options)}</em>;
       case "strong":
         return (
           <strong key={index} className="font-semibold">
-            {inlines(node.children, breaks)}
+            {inlines(node.children, options)}
           </strong>
         );
       case "delete":
-        return <del key={index}>{inlines(node.children, breaks)}</del>;
+        return <del key={index}>{inlines(node.children, options)}</del>;
       case "code":
         return (
           <code key={index} className="rounded-sm bg-surface-2 px-1 py-px font-code text-[0.9em]">
-            {node.value}
+            {text(node.value)}
           </code>
         );
       case "link":
         return (
           <Link key={index} href={node.href}>
-            {inlines(node.children, breaks)}
+            {inlines(node.children, options)}
           </Link>
         );
       case "image":
         return node.href ? (
           <Link key={index} href={node.href}>
-            {node.text}
+            {text(node.text)}
           </Link>
         ) : (
-          node.text
+          text(node.text, index)
         );
     }
   });
@@ -97,22 +105,22 @@ const alignClass: Record<Exclude<Align, null>, string> = {
 const headingClass = (level: number) =>
   level <= 2 ? "text-title font-semibold" : "text-prose font-semibold";
 
-function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): ReactNode[] {
+function blocks(nodes: readonly Block[], streaming: boolean, options: Options): ReactNode[] {
   return nodes.map((node, index) => {
     switch (node.type) {
       case "paragraph":
         return node.tight ? (
           <span key={index} className="block">
-            {inlines(node.children, breaks)}
+            {inlines(node.children, options)}
           </span>
         ) : (
-          <p key={index}>{inlines(node.children, breaks)}</p>
+          <p key={index}>{inlines(node.children, options)}</p>
         );
       case "heading": {
         const Tag = `h${node.level}` as const;
         return (
           <Tag key={index} className={headingClass(node.level)}>
-            {inlines(node.children, breaks)}
+            {inlines(node.children, options)}
           </Tag>
         );
       }
@@ -137,7 +145,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): R
               </span>
             ) : null}
             <div className="flex min-w-0 flex-col gap-1.5">
-              {blocks(item.children, streaming, breaks)}
+              {blocks(item.children, streaming, options)}
             </div>
           </li>
         ));
@@ -157,7 +165,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): R
             key={index}
             className="flex flex-col gap-2.5 border-l-2 border-line-strong pl-3 text-muted"
           >
-            {blocks(node.children, streaming, breaks)}
+            {blocks(node.children, streaming, options)}
           </blockquote>
         );
       case "table":
@@ -174,7 +182,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): R
                         node.align[column] && alignClass[node.align[column]],
                       )}
                     >
-                      {inlines(cell, breaks)}
+                      {inlines(cell, options)}
                     </th>
                   ))}
                 </tr>
@@ -190,7 +198,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): R
                           node.align[column] && alignClass[node.align[column]],
                         )}
                       >
-                        {inlines(row[column] ?? [], breaks)}
+                        {inlines(row[column] ?? [], options)}
                       </td>
                     ))}
                   </tr>
@@ -205,6 +213,7 @@ function blocks(nodes: readonly Block[], streaming: boolean, breaks: boolean): R
         return (
           <CodeBlock
             key={index}
+            reveal={options.reveal}
             lang={node.lang}
             text={node.text}
             highlightable={node.closed || !streaming}
@@ -219,17 +228,19 @@ export const Markdown = memo(function Markdown({
   text,
   streaming = false,
   breaks = false,
+  reveal = false,
 }: {
   text: string;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
   breaks?: boolean;
+  reveal?: boolean;
   /** While true, a fenced block whose closing fence has not arrived stays without colours. */
   streaming?: boolean;
 }) {
   const tree = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-      {blocks(tree, streaming, breaks)}
+      {blocks(tree, streaming, { breaks, reveal })}
     </div>
   );
 });

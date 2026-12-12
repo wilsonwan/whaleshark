@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
@@ -23,7 +24,6 @@ import {
   createServerSource,
   maxDetailFetches,
   modelCallTimeoutMs,
-  noSecretsYet,
   requestMissingText,
   requestUnshowableText,
   subscribeRetryMs,
@@ -696,7 +696,7 @@ describe("approvals through the directory", () => {
     ["approval", "approval"],
     ["question", "question"],
     ["trust", "trust"],
-    ["secret", "unknown"],
+    ["secret", "secret"],
     ["from-later", "unknown"],
   ])("a %s summary reads as %s", async (kind, read) => {
     const { source } = await withEntities(
@@ -781,13 +781,15 @@ describe("a request's details", () => {
     seq,
   });
 
-  async function needing(request = requestIdOf(openRequest)) {
+  async function needing(request = requestIdOf(openRequest), kind = "approval") {
     const context = await connected();
     context.fake.subscribed(1, {
       epoch: "e1",
       seq: 10,
       reset: true,
-      entities: [sessionEntity("s1", 1, { state: "needs-you", request: waitingFor(request) })],
+      entities: [
+        sessionEntity("s1", 1, { state: "needs-you", request: { ...waitingFor(request), kind } }),
+      ],
     });
     await flush();
     context.fake.requests.length = 0;
@@ -812,6 +814,64 @@ describe("a request's details", () => {
     expect(result).toMatchObject({ ok: true, value: { id: requestIdOf(openRequest) } });
     expect(result.ok && result.value.kind).toBe("approval");
   });
+
+  test.each(["provided", "declined", "refused", "closed", "lost"])(
+    "a %s secret answer leaves only the request details",
+    async (action) => {
+      const item = items.find(
+        (i) => i.kind === "request" && i.details.kind === "secret" && i.outcome === "open",
+      );
+      if (item?.kind !== "request" || item.details.kind !== "secret") throw new Error();
+      const id = item.request;
+      const { fake, source } = await needing(id, "secret");
+      const details = source.requestDetails("s1", id);
+      fake.reply(page(item));
+      const expected = {
+        ok: true,
+        value: { id, kind: "secret", what: item.details.label, why: item.details.reason },
+      };
+      expect(await details).toEqual(expected);
+      const invented = "  case 🐳 218  ";
+      const value = action === "declined" ? null : invented;
+      const result = source.answer("s1", id, { kind: "secret", value });
+      expect(fake.waiting()).toEqual(["sessions.answer"]);
+      expect(
+        isDeepStrictEqual(fake.requests[0]?.params, {
+          session: "s1",
+          request: id,
+          answer: { kind: "secret", value },
+        }),
+      ).toBe(true);
+      if (action === "closed")
+        fake.reply({ outcome: "error", code: "request_closed", message: invented });
+      else if (action === "lost") fake.reply({ outcome: "failure", reason: "connection_lost" });
+      else if (action === "refused")
+        fake.reply({ outcome: "error", code: "invalid_params", message: "Refused." });
+      else fake.reply({ outcome: "result", connection: 1, result: {} });
+      const outcome = await result;
+      expect(
+        JSON.stringify([
+          outcome,
+          source.getState(),
+          await source.requestDetails("s1", id),
+        ]).includes(invented),
+      ).toBe(false);
+      expect(outcome.ok).toBe(action === "provided" || action === "declined");
+      if (action === "closed")
+        expect(outcome).toEqual({
+          ok: false,
+          failure: { code: "request_closed", message: requestClosedText },
+        });
+      if (action === "lost") {
+        fake.setState(connectedState(2));
+        await flush();
+        fake.subscribed(2, { epoch: "e1", seq: 10, reset: false, entities: [] });
+        await listAgentsOnConnect(fake, 2);
+      }
+      expect(fake.waiting()).toEqual([]);
+      expect(await source.requestDetails("s1", id)).toEqual(expected);
+    },
+  );
 
   test("keeps the details until the request closes, and shares one fetch between callers", async () => {
     const { fake, source } = await needing();
@@ -946,14 +1006,6 @@ describe("answering and the other actions", () => {
       fake.reply({ outcome: "result", connection: 1, result: {} });
       expect(await result).toEqual({ ok: true, value: undefined });
     }
-  });
-
-  test("a secret answer fails with the app's own text and calls nothing", async () => {
-    const { fake, result } = await call((source) =>
-      source.answer("s1", "r1", { kind: "secret", value: "x" }),
-    );
-    expect(await result).toEqual({ ok: false, failure: { message: noSecretsYet } });
-    expect(fake.requests).toHaveLength(0);
   });
 
   test("a closed request fails with its own text and the server's code; other errors keep the server's message", async () => {

@@ -164,6 +164,17 @@ export const TimelineEntry = memo(function TimelineEntry({
     case "compaction":
       content = <CompactionLine item={item} />;
       break;
+    case "notice":
+      content = (
+        <div
+          role="note"
+          aria-label="Session notice"
+          className="min-w-0 rounded-md border-l-2 border-line-strong bg-surface px-3 py-2"
+        >
+          <Markdown text={item.text} reveal />
+        </div>
+      );
+      break;
     case "page":
       content = <PageCard item={item} now={now} />;
       break;

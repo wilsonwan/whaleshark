@@ -436,6 +436,46 @@ describe("a reload", () => {
 });
 
 describe("following the end", () => {
+  test("a tool revision stays before its independent notice, and notices respect scrolling", async () => {
+    const tool = {
+      kind: "other",
+      name: "show_message",
+      summary: "Check",
+      input: "scrubbed",
+      output: null,
+    } as const;
+    const { source } = setUp({ items: [toolItem(1, tool, "running")] });
+    const region = await open();
+    expect(within(region).queryByRole("note")).toBeNull();
+    const sizes = { scrollHeight: 1500, clientHeight: 500 };
+    fakeScroll(region, sizes);
+    source.write("a", { kind: "notice", id: "n1", time: T0, text: "First" });
+    await nextFrame();
+    expect(region.scrollTop).toBe(1000);
+    fireEvent.wheel(region, { deltaY: -200 });
+    region.scrollTop = 400;
+    fireEvent.scroll(region);
+    sizes.scrollHeight = 2000;
+    source.write("a", toolItem(1, { ...tool, output: "Finished", outputTruncated: true }));
+    source.write("a", { kind: "notice", id: "n2", time: T0, text: "Second" });
+    await nextFrame();
+    expect(region.scrollTop).toBe(400);
+    expect(
+      [...region.querySelectorAll("[data-seq]")].map((row) => row.getAttribute("data-seq")),
+    ).toEqual(["1", "2", "4"]);
+    expect(
+      within(region)
+        .getAllByRole("note")
+        .map((note) => note.textContent),
+    ).toEqual(["First", "Second"]);
+    const line = within(region).getByRole("button", { name: /show_message.*Check/ });
+    expect(line.querySelector('[data-status="done"]')).toBeTruthy();
+    expect(line.textContent).toContain("0.4s");
+    fireEvent.click(line);
+    const details = within(region).getByRole("region", { name: "Details" });
+    expect(details.textContent).toBe("scrubbedEarlier output not shownFinished");
+  });
+
   test('"Jump to latest" shows when the user scrolls away, gains a dot for a new item, and follows again', async () => {
     const { source } = setUp({ items: [userDraft("u1"), agentDraft("a1", "Reply")] });
     const region = await open();
