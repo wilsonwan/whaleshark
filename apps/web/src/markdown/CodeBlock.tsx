@@ -1,5 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { Revealed } from "../ui/Revealed";
 import { IconButton } from "../ui/IconButton";
 import { highlight, highlightedNow, languageName, type HighlightedCode } from "./highlight";
 
@@ -20,12 +21,16 @@ export const CodeBlock = memo(function CodeBlock({
   lang,
   text,
   highlightable,
+  reveal = false,
 }: {
   lang: string | null;
   text: string;
   /** False while the block's closing fence has not arrived. */
   highlightable: boolean;
+  reveal?: boolean;
 }) {
+  const renderText = (value: string, key?: number) =>
+    reveal ? <Revealed key={key} text={value} /> : value;
   const code = text.replace(/\n$/, "");
   const wanted = lang !== null && highlightable;
   const [result, setResult] = useState<Highlighted | null>(() => {
@@ -65,7 +70,7 @@ export const CodeBlock = memo(function CodeBlock({
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
       <div className="flex h-8 items-center justify-between gap-2 border-b border-line pr-0.5 pl-3">
-        <span className="truncate text-meta text-subtle">{languageName(lang)}</span>
+        <span className="truncate text-meta text-subtle">{renderText(languageName(lang))}</span>
         <IconButton
           label={copied ? "Copied" : "Copy code"}
           icon={copied ? <Check /> : <Copy />}
@@ -84,15 +89,15 @@ export const CodeBlock = memo(function CodeBlock({
                   {line.map((token, position) =>
                     token.className ? (
                       <span key={position} className={token.className}>
-                        {token.content}
+                        {renderText(token.content)}
                       </span>
                     ) : (
-                      token.content
+                      renderText(token.content, position)
                     ),
                   )}
                 </span>
               ))
-            : code}
+            : renderText(code)}
         </code>
       </pre>
     </div>

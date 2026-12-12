@@ -56,6 +56,7 @@ export function rowName(session: Session, project: string): string {
     project,
     session.agentName,
     stateText(session),
+    session.hold && `working in the background: ${session.hold.reason}`,
     session.unread && "unread",
     session.pinnedAt !== null && "pinned",
   ]
@@ -169,21 +170,28 @@ function PullRequestBadge({ summary }: { summary: Summary }) {
   );
 }
 
-function DetailLine({ session, project }: { session: Session; project: string }) {
+function Details({ session, project }: { session: Session; project: string }) {
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="flex min-w-0">
-          <Badge>{project}</Badge>
+    <>
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="flex min-w-0">
+            <Badge>{project}</Badge>
+          </span>
+          <span data-agent className="min-w-0 shrink-[1000] truncate text-meta text-subtle">
+            <Revealed text={cut(session.agentName, agentNameBound)} />
+          </span>
         </span>
-        <span data-agent className="min-w-0 shrink-[1000] truncate text-meta text-subtle">
-          <Revealed text={cut(session.agentName, agentNameBound)} />
-        </span>
+        {session.worktree && <GitBranch aria-hidden className="size-3 shrink-0 text-muted" />}
+        {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
+        <StateDisplay session={session} />
       </span>
-      {session.worktree && <GitBranch aria-hidden className="size-3 shrink-0 text-muted" />}
-      {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
-      <StateDisplay session={session} />
-    </span>
+      {session.hold ? (
+        <span className="text-meta text-muted wrap-anywhere">
+          In the background: <Revealed text={session.hold.reason} />
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -255,7 +263,7 @@ export function SessionRow({
           <TitleText title={session.title} />
         </span>
       </TitleLine>
-      <DetailLine session={session} project={project} />
+      <Details session={session} project={project} />
       {session.pullRequest || tree ? (
         <span id={descriptionId} className="sr-only">
           {[session.pullRequest && pullRequestDescription(session.pullRequest), tree]
@@ -327,7 +335,7 @@ export function RenamingRow({
           className="-my-px h-5 min-w-0 flex-1 rounded-sm border border-line-strong bg-elevated px-1 text-ui font-medium text-primary outline-none"
         />
       </TitleLine>
-      <DetailLine session={session} project={project} />
+      <Details session={session} project={project} />
     </div>
   );
 }
