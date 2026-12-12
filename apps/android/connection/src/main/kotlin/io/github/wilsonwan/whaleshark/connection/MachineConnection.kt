@@ -33,6 +33,8 @@ import kotlinx.serialization.json.JsonObject
 private val NOT_INSTALLED_CHECK = 5.minutes
 private val LASTING_CONNECTION = 60.seconds
 
+class AppVisibility internal constructor(val visible: Boolean)
+
 class NotConnectedException : Exception("Not connected")
 
 class ConnectionEndedException(override val message: String) : Exception(message)
@@ -87,12 +89,13 @@ internal constructor(
                 attacher.attachVerified(entry, address, person)
             }
 
-    private enum class Command {
-        Connect,
-        Start,
-        Close,
-        NetworkChanged,
-        Foreground,
+    private sealed interface Command {
+        data object Connect : Command
+        data object Start : Command
+        data object Close : Command
+        data object NetworkChanged : Command
+        data object Foreground : Command
+        class Retry(val expected: VerifiedAttach) : Command
     }
 
     private sealed interface Step {
@@ -133,6 +136,14 @@ internal constructor(
     private val setupSlot = Mutex()
     private val identity = Any()
     @Volatile private var evidence: VerifiedAttach? = null
+    private val mutableAttaches = MutableStateFlow<VerifiedAttach?>(null)
+    val attaches = mutableAttaches.asStateFlow()
+    private val visibility = MutableStateFlow(AppVisibility(true))
+    val appVisibility = visibility.asStateFlow()
+
+    internal fun visible(value: Boolean) {
+        if (visibility.value.visible != value) visibility.value = AppVisibility(value)
+    }
 
     /** Compare by reference at launch. Equal state fields can come from different attempts. */
     val currentAttach: VerifiedAttach?
@@ -219,13 +230,14 @@ internal constructor(
     private fun publish(state: MachineState, target: VerifiedTarget? = null) {
         evidence = target?.let { VerifiedAttach(state, it) }
         mutableState.value = state
+        mutableAttaches.value = evidence
     }
 
     val state: StateFlow<MachineState> = mutableState.asStateFlow()
 
     /**
-     * Kept across connections. It is current while [state] is [MachineState.Connected], and
-     * otherwise holds what it last was.
+     * Kept across connections. Check both [MachineState.Connected] and [DirectoryStore.activity]
+     * before relying on a current snapshot.
      */
     val directory = DirectoryStore(scope)
 
@@ -245,6 +257,14 @@ internal constructor(
      * nothing while connected or while an earlier one of the person runs.
      */
     fun connect() = tell(Command.Connect)
+
+    /** Only retries the verified attempt that was current when the change launched. */
+    fun retryAfterChange(expected: VerifiedAttach) {
+        if (visibility.value.visible) tell(Command.Retry(expected))
+    }
+
+    private fun retry(command: Command.Retry) =
+        visibility.value.visible && command.expected === currentAttach
 
     /** Starts an attempt in the background when [state] is [MachineState.Idle]. */
     fun start() = tell(Command.Start)
@@ -312,6 +332,7 @@ internal constructor(
             next = select {
                 commands.onReceive { command ->
                     when (command) {
+                        is Command.Retry -> Step.Attempt(false).takeIf { retry(command) }
                         Command.Connect -> personAttempt()
                         Command.Start ->
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
@@ -356,6 +377,9 @@ internal constructor(
                 }
                 commands.onReceive { command ->
                     when (command) {
+                        is Command.Retry ->
+                            if (session != null && retry(command)) stopFor(Step.Attempt(false))
+                            else null
                         Command.Connect ->
                             if (person || session != null) null else stopFor(personAttempt())
                         Command.Start -> null

@@ -31,8 +31,8 @@ sealed interface MachineState {
     data class NotRunning(val nextAttemptAt: Long) : MachineState
 
     /**
-     * The server speaks the major version [protocol], which this app does not. Only
-     * [MachineConnection.connect] ends this state.
+     * The server speaks the major version [protocol], which this app does not. Only a person attempt
+     * or [MachineConnection.retryAfterChange] for this attempt ends this state.
      */
     data class Incompatible(val server: AppInfo, val protocol: Long) : MachineState
 
