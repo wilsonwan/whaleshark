@@ -1,3 +1,4 @@
+import { checkConversation } from "./codex-conversation-check.ts";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -448,6 +449,9 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
       reports: { count: number };
       pending: Map<unknown, string>;
       beforeTurnId: Fields[] | undefined;
+      thread?: string;
+      compacting?: boolean;
+      steers: Set<string>;
     }
   >();
   const note = (mapping: CodexMapping, reports: { count: number }, message: Fields) => {
@@ -455,6 +459,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     const method = String(message.method);
     mapping.notification(method, message.params);
     if (reports.count > before) return;
+    if (method === "item/completed" && itemTypeOf(message.params) === "contextCompaction") return;
     bump(tally.droppedMethods, method);
     if (method === "item/started" || method === "item/completed") {
       bump(tally.droppedItemTypes, itemTypeOf(message.params));
@@ -464,11 +469,15 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     let held = sessions.get(session);
     if (!held) {
       const reports = { count: 0 };
+      const steers = new Set<string>();
       const mapping = new CodexMapping({
+        receipt: (id) => {
+          if (steers.delete(id)) reports.count++;
+        },
         report: () => reports.count++,
         drop: (reason) => bump(tally.unreadable, reason),
       });
-      held = { mapping, reports, pending: new Map(), beforeTurnId: undefined };
+      held = { mapping, reports, steers, pending: new Map(), beforeTurnId: undefined };
       sessions.set(session, held);
     }
     const { mapping, reports, pending } = held;
@@ -476,13 +485,38 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     if (fromAdapter) {
       if (typeof method !== "string" || id === undefined) continue;
       pending.set(id, method);
+      if (
+        method === "turn/steer" &&
+        isFields(message.params) &&
+        typeof message.params.clientUserMessageId === "string"
+      ) {
+        held.steers.add(message.params.clientUserMessageId);
+      }
+      if (method === "thread/compact/start") {
+        held.compacting = true;
+        mapping.turnStarting(true);
+      }
       if (method === "turn/start") {
+        held.steers.clear();
         mapping.turnStarting();
         held.beforeTurnId = [];
       }
       continue;
     }
     if (typeof method === "string") {
+      if (
+        method === "turn/started" &&
+        held.compacting &&
+        isFields(message.params) &&
+        message.params.threadId === held.thread &&
+        isFields(message.params.turn) &&
+        typeof message.params.turn.id === "string"
+      ) {
+        mapping.turnStarted(message.params.turn.id);
+        held.compacting = false;
+        continue;
+      }
+      if (method === "skills/changed") continue;
       if (id !== undefined) bump(tally.requests, method);
       else if (held.beforeTurnId !== undefined) held.beforeTurnId.push(message);
       else note(mapping, reports, message);
@@ -504,6 +538,7 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     if (answered === "thread/start" || answered === "thread/resume") {
       const thread = isFields(result.thread) ? result.thread : {};
       if (typeof thread.id !== "string") continue;
+      held.thread = thread.id;
       mapping.threadOpened(thread.id, result.model);
       tally.answers.push({
         session,
@@ -711,6 +746,7 @@ export interface CodexCheckOptions {
   root?: string;
   timing?: Timing;
   probeMs?: number;
+  conversation?: boolean;
 }
 
 /**
@@ -778,6 +814,54 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       ).then((texts) => texts.filter((text) => text !== undefined));
     const results: CheckResult[] = [];
 
+    if (options.conversation) {
+      const read = async () => readCodexRawLog(await rawLogFiles()).entries;
+      const connect = async () => {
+        const server = await startListening(dataDir);
+        if (!server || interrupted) throw new Error("Cannot start the server");
+        connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
+        return { client: connection.client, view };
+      };
+      const finish = async () => {
+        connection?.close();
+        connection = undefined;
+        if (current.server?.running)
+          results.push(await stopServer(current.server, "server shutdown"));
+      };
+      try {
+        await checkConversation({
+          ...(await connect()),
+          project,
+          read,
+          timing: options.timing,
+          out: (line) => out(oneLine(line, 400)),
+          restart: async () => {
+            await finish();
+            view = new CheckView();
+            log = new ServerLog();
+            return connect();
+          },
+        });
+      } catch (error) {
+        results.push({
+          name: "conversation",
+          passed: false,
+          reason: error instanceof Error ? oneLine(error.message) : "unknown error",
+        });
+      } finally {
+        await finish();
+      }
+      const after = await hashConfig(configPath);
+      const same = checkConfigUnchanged(configPath, configBefore, after);
+      results.push({ ...same, reason: same.passed ? "same bytes" : "changed or unreadable" });
+      reported = true;
+      for (const result of results)
+        out(`${result.passed ? "Pass" : "FAIL"} ${result.name}, ${result.reason}`);
+      const tally = tallyCodexDropped(await read());
+      for (const line of countLines("Dropped methods", tally.droppedMethods).slice(0, 50))
+        out(oneLine(line, 200));
+      return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
+    }
     out("Running probe: resuming an unknown thread");
     const program = installedCodex(env as Record<string, string>);
     results.push(

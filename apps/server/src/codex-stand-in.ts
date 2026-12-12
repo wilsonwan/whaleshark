@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -113,7 +120,7 @@ function threadObject(id: string, turns: number, withTurns: boolean): Fields {
     projectId: null,
     historyMode: "legacy",
     modelProvider: "openai",
-    model: standInModel,
+    model: threadRequest?.params.model ?? standInModel,
     reasoningEffort: null,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -147,7 +154,7 @@ function threadAnswer(id: string, turns: number, withTurns: boolean): Fields {
       : { type: "dangerFullAccess" };
   return {
     thread: threadObject(id, turns, withTurns),
-    model: standInModel,
+    model: threadRequest?.params.model ?? standInModel,
     modelProvider: "openai",
     serviceTier: null,
     disabledPluginIds: [],
@@ -195,6 +202,8 @@ interface RunningTurn {
   controller: AbortController;
   deaf: boolean;
   over: boolean;
+  pending: Fields[];
+  script: string;
 }
 
 let running: RunningTurn | undefined;
@@ -242,7 +251,7 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
   void respond(id, threadAnswer(thread, turns, params.excludeTurns !== true));
 }
 
-function startTurn(id: unknown, params: Fields): void {
+function startTurn(id: unknown, params: Fields, manual = false): void {
   const thread = params.threadId;
   const input = params.input;
   const first = Array.isArray(input) ? (input[0] as Fields | undefined) : undefined;
@@ -250,7 +259,10 @@ function startTurn(id: unknown, params: Fields): void {
     void fail(id, invalidRequest, `thread not found: ${String(thread)}`);
     return;
   }
-  if (typeof first?.text !== "string" || threadRequest === undefined) {
+  if (
+    (!manual && typeof first?.text !== "string" && first?.type !== "localImage") ||
+    threadRequest === undefined
+  ) {
     void fail(id, invalidRequest, "Invalid request: input needs a text");
     return;
   }
@@ -259,7 +271,8 @@ function startTurn(id: unknown, params: Fields): void {
     return;
   }
   const prior = readTurns(thread) ?? 0;
-  void play(id, thread, `turn-${prior + 1}`, prior, first.text, threadRequest);
+  const text = manual ? "manual-compact" : typeof first?.text === "string" ? first.text : "look";
+  void play(id, thread, `turn-${prior + 1}`, prior, text, threadRequest, params, manual);
 }
 
 async function play(
@@ -269,11 +282,23 @@ async function play(
   priorTurns: number,
   text: string,
   request: ThreadRequest,
+  params: Fields,
+  manual: boolean,
 ): Promise<void> {
-  const name = standInScriptName(text);
+  const name = text.startsWith("$") ? "skills" : standInScriptName(text);
+  if (name === "manual-compact" && !manual)
+    return fail(requestId, invalidRequest, "Use thread/compact/start");
   const deaf = deafScripts.has(name);
   const controller = new AbortController();
-  const current: RunningTurn = { thread, turn, controller, deaf, over: false };
+  const current: RunningTurn = {
+    thread,
+    turn,
+    controller,
+    deaf,
+    over: false,
+    pending: [],
+    script: name,
+  };
   running = current;
   const signal = deaf ? undefined : controller.signal;
   let items = 0;
@@ -282,6 +307,9 @@ async function play(
     turn,
     folder: process.cwd(),
     priorTurns,
+    params,
+    mode: startMode,
+    take: () => current.pending.shift(),
     environmentNames: Object.keys(process.env).sort(),
     programArguments,
     threadRequest: request,
@@ -307,7 +335,7 @@ async function play(
     }),
     answerTurn() {
       saveTurns(thread, priorTurns + 1);
-      return respond(requestId, { turn: player.turnObject("inProgress", null) });
+      return respond(requestId, manual ? {} : { turn: player.turnObject("inProgress", null) });
     },
     refuseTurn: (message) => {
       current.over = true;
@@ -315,7 +343,7 @@ async function play(
     },
     sleep: (ms) => sleep(ms, undefined, signal ? { signal } : {}),
     async waitForFile(file) {
-      while (!existsSync(join(stateFolder, file))) await sleep(20);
+      while (!existsSync(join(stateFolder, file))) await player.sleep(20);
     },
     exit: (code) => process.exit(code),
     ask(method, params) {
@@ -354,13 +382,93 @@ function interrupt(id: unknown, params: Fields): void {
   if (!turn.deaf) turn.controller.abort();
 }
 
+let skillsReads = 0;
+
+function listModels(id: unknown, params: Fields): void {
+  if (!params.cursor)
+    appendFileSync(
+      join(stateFolder, "listings"),
+      JSON.stringify({ pid: process.pid, folder: process.cwd() }) + "\n",
+    );
+  if (startMode === "hang-models") return;
+  if (startMode === "fail-models") return void fail(id, internalError, "Listing failed");
+  const model = (model: string, levels: string[], effort: string) => ({
+    model,
+    displayName: model,
+    isDefault: model === standInModel,
+    hidden: model === "hidden",
+    description: "",
+    supportedReasoningEfforts: levels.map((reasoningEffort) => ({ reasoningEffort })),
+    defaultReasoningEffort: effort,
+    inputModalities: model === "small" ? ["text"] : ["text", "image"],
+  });
+  void respond(
+    id,
+    params.cursor === "next"
+      ? {
+          data: [model("small", [], "none"), model("large", ["low", "high"], "low")],
+          nextCursor: null,
+        }
+      : {
+          data: [
+            model(standInModel, ["low", "medium", "high"], "medium"),
+            model("hidden", ["high"], "high"),
+          ],
+          nextCursor: "next",
+        },
+  );
+}
+
+function steer(id: unknown, params: Fields): void {
+  const turn = running;
+  if (
+    !turn ||
+    turn.over ||
+    turn.turn !== params.expectedTurnId ||
+    turn.thread !== params.threadId
+  ) {
+    void fail(id, invalidRequest, "No such turn");
+    return;
+  }
+  appendFileSync(join(stateFolder, "steers"), "1");
+  if (turn.script === "steer-refuse") {
+    void fail(id, invalidRequest, "Too late");
+    return;
+  }
+  turn.pending.push(params);
+  if (startMode === "hang-steer") return;
+  void respond(id, { turnId: turn.turn });
+}
+
 function request(id: unknown, method: string, params: Fields): void {
   if (method === "initialize") {
     if (initializeAnswered) void fail(id, invalidRequest, "Already initialized");
     else initialize(id, params);
   } else if (!ready) {
     void fail(id, notInitialized, notInitializedText);
-  } else if (method === "thread/start" || method === "thread/resume") {
+  } else if (method === "model/list") listModels(id, params);
+  else if (method === "skills/list") {
+    skillsReads++;
+    const skills = (skillsReads === 1 ? ["example"] : ["example", "changed"]).map((name) => ({
+      name,
+      description: "A skill",
+      enabled: true,
+      scope: "repo",
+      path: join(process.cwd(), name, "SKILL.md"),
+    }));
+    void respond(id, { data: [{ cwd: process.cwd(), skills }] });
+  } else if (method === "turn/steer") steer(id, params);
+  else if (method === "turn/settings/update") {
+    if (startMode === "live-model") void respond(id, { status: "applied" });
+    else if (startMode === "refuse-model") void fail(id, invalidRequest, "Cannot switch models");
+    else
+      void fail(
+        id,
+        invalidRequest,
+        "turn settings updates require the step_model_switching feature",
+      );
+  } else if (method === "thread/compact/start") startTurn(id, params, true);
+  else if (method === "thread/start" || method === "thread/resume") {
     openThread(id, method, params);
   } else if (method === "turn/start") {
     startTurn(id, params);

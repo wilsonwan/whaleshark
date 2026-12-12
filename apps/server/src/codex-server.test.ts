@@ -355,15 +355,18 @@ describe("a turn", () => {
     expect(requests.map((request) => request.method)).toEqual([
       "initialize",
       "initialized",
+      "model/list",
+      "model/list",
       "thread/start",
+      "skills/list",
       "turn/start",
     ]);
     expect(requests[0]?.params).toEqual({
       clientInfo: { name: "whaleshark", title: "Whaleshark", version: expect.any(String) },
-      capabilities: null,
+      capabilities: { experimentalApi: true, requestAttestation: false },
     });
-    expect(requests[2]?.params).toEqual({ approvalPolicy: "never", sandbox: "danger-full-access" });
-    expect(requests[3]?.params).toMatchObject({
+    expect(requests[4]?.params).toEqual({ approvalPolicy: "never", sandbox: "danger-full-access" });
+    expect(requests[6]?.params).toMatchObject({
       input: [{ type: "text", text: "default", text_elements: [] }],
     });
     expect(entries).toContain(`stderr: ${standInStderrLine}`);
@@ -759,7 +762,7 @@ describe("a turn", () => {
     expect(started.get("approvalPolicy")).toBe("never");
     expect(started.get("sandbox")).toBe("danger-full-access");
     expect(started.get("client")).toBe("whaleshark, Whaleshark");
-    expect(started.get("experimental")).toBe("undefined");
+    expect(started.get("experimental")).toBe("true");
     const names = lastAgentText(await timeline(client, session)).split("\n");
     expect(names).toContain("WHALESHARK_CANARY");
     expect(names).toContain("HOME");
@@ -771,7 +774,7 @@ describe("a turn", () => {
     client = await connect();
     const again = await environment(client, session);
     expect(again.get("request")).toBe("thread/resume");
-    expect(again.get("fields")).toBe("approvalPolicy, excludeTurns, sandbox, threadId");
+    expect(again.get("fields")).toBe("approvalPolicy, excludeTurns, model, sandbox, threadId");
     expect(again.get("cwd")).toBe(folder);
     expect(again.get("arguments")).toBe("app-server --listen stdio://");
     expect(again.get("cwd named")).toBe("false");
@@ -974,11 +977,17 @@ describe("resume", () => {
     expect(sentRequests(session).map((request) => request.method)).toEqual([
       "initialize",
       "initialized",
+      "model/list",
+      "model/list",
       "thread/start",
+      "skills/list",
       "turn/start",
       "initialize",
       "initialized",
+      "model/list",
+      "model/list",
       "thread/resume",
+      "skills/list",
       "turn/start",
     ]);
   });
@@ -1145,6 +1154,8 @@ describe("the mode Codex would run in", () => {
       expect(sentRequests(session).map((request) => request.method)).toEqual([
         "initialize",
         "initialized",
+        "model/list",
+        "model/list",
         "thread/start",
       ]);
       expect(storedReference(session)).toBeNull();
@@ -1167,13 +1178,13 @@ describe("agents.list", () => {
     tools: false,
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     capabilities: {
-      models: false,
-      compact: false,
-      contextUsage: false,
-      steer: false,
-      images: false,
-      files: false,
-      commands: false,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
     },
   };
 
@@ -1183,7 +1194,7 @@ describe("agents.list", () => {
     return { server, client, agents: (await client.client.call("agents.list", {})).agents };
   }
 
-  test("a ready stand-in is ready, with its version, full-access enforced by the agent, no capabilities, no tools, and nothing started", async () => {
+  test("a ready stand-in is ready, with its version, full-access enforced by the agent, conversation capabilities, no tools, and nothing started", async () => {
     const { server, agents } = await listed("codex");
     expect(agents).toEqual([
       { ...codexRow, state: "ready", version: codexStandInVersion, message: null },
@@ -1401,6 +1412,10 @@ describe("trust", () => {
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "turn-end"]);
     expect(items[1]).toMatchObject({ outcome: "failed", error: untrustedText });
+    expect(await client.client.call("sessions.commands", { session })).toEqual({
+      known: true,
+      commands: [],
+    });
     expect(server.stderr()).not.toContain("Started the agent process");
     expect(server.stderr()).not.toContain("Starting Codex");
     expect(() => readdirSync(standInFolder())).toThrow();
@@ -1426,5 +1441,285 @@ describe("trust", () => {
       error: untrustedText,
     });
     expect(server.stderr()).not.toContain("Started the agent process");
+  });
+});
+
+describe("Codex conversations", () => {
+  const ready = async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    return { server, client, session };
+  };
+  const queue = async (client: ProtocolClient, session: string) =>
+    (await client.client.call("sessions.queue", { session })).entries;
+  const waitForSteers = async (count: number) => {
+    await vi.waitFor(
+      () => expect(readFileSync(join(standInFolder(), "steers"), "utf8")).toHaveLength(count),
+      { timeout: 10000 },
+    );
+  };
+  function step(n: number) {
+    writeFileSync(join(standInFolder(), "step-" + n), "");
+  }
+  test("two identical steers are taken once each at successive tools in the same turn", async () => {
+    const { client, session } = await ready();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    for (let i = 0; i < 2; i++)
+      await client.client.call("sessions.send", { session, delivery: "steer", text: "same" });
+    await waitForSteers(2);
+    expect(await queue(client, session)).toHaveLength(2);
+    step(1);
+    await vi.waitFor(async () => expect(await queue(client, session)).toHaveLength(1), {
+      timeout: 10000,
+    });
+    step(2);
+    await waitForState(client, session, "done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual([
+      "user",
+      "tool:command",
+      "user",
+      "agent",
+      "tool:command",
+      "user",
+      "agent",
+    ]);
+    expect(await queue(client, session)).toEqual([]);
+    const calls = sentRequests(session).filter((call) => call.method?.startsWith("turn/"));
+    expect(new Set(calls.map((call) => call.params?.clientUserMessageId)).size).toBe(3);
+    expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+  });
+  test.each(["stop", "hang-steer", "restart"])(
+    "%s with a steer still pending leaves a follow-up without starting it",
+    async (mode) => {
+      const { server, client, session } = await ready();
+      if (mode === "hang-steer") chooseStart("hang-steer");
+      await client.client.call("sessions.send", { session, text: "steer-drop" });
+      await client.client.call("sessions.send", { session, text: "pending", delivery: "steer" });
+      await waitForSteers(1);
+      let current = client;
+      if (mode === "restart") {
+        await stop(server);
+        await start("codex");
+        current = await connect();
+      } else await client.client.call("sessions.stop", { session });
+      expect((await entityData(current, "session", session)).state).toBe("stopped");
+      expect(await queue(current, session)).toEqual([
+        expect.objectContaining({ kind: "follow-up", text: "pending" }),
+      ]);
+      expect(kinds(known(await timeline(current, session)))).toEqual([
+        "user",
+        "tool:command",
+        "turn-end",
+      ]);
+      expect(sentRequests(session).filter((call) => call.method === "turn/start")).toHaveLength(1);
+    },
+  );
+  test("a refusal drains at done only, with the uploaded file still attached", async () => {
+    const { client, session } = await ready();
+    const file = (await client.client.upload({ name: "kept.txt", bytes: Buffer.from("notes") }))
+      .attachment;
+    await client.client.call("sessions.send", { session, text: "steer-refuse" });
+    await client.client.call("sessions.send", {
+      session,
+      text: "look",
+      delivery: "steer",
+      attachments: [file.id],
+    });
+    await waitForSteers(1);
+    step(1);
+    step(2);
+    await vi.waitFor(
+      async () => expect(lastAgentText(await timeline(client, session))).toContain(file.id),
+      { timeout: 10000 },
+    );
+    const calls = sentRequests(session).filter(
+      (call) => call.method === "turn/start" || call.method === "turn/steer",
+    );
+    expect(calls.map((c) => c.method)).toEqual(["turn/start", "turn/steer", "turn/start"]);
+    expect(calls[2]?.params?.input).toEqual(calls[1]?.params?.input);
+  });
+  test("one listing process for two calls, two pages and no thread", async () => {
+    const { client } = await ready();
+    const list = () => client.client.call("agents.models", { agent: codexId });
+    const first = await list();
+    expect(await list()).toEqual(first);
+    expect(first.models.map((m) => m.id)).toEqual([standInModel, "small", "large"]);
+    expect(first.models[1]).toMatchObject({ thinkingLevels: [], defaultThinkingLevel: null });
+    const record = JSON.parse(readFileSync(join(standInFolder(), "listings"), "utf8")) as {
+      pid: number;
+      folder: string;
+    };
+    await waitUntilGone(record.pid);
+    expect(() => readdirSync(record.folder)).toThrow();
+    expect(threadFiles()).toEqual([]);
+  });
+  test("starts high, switches to no levels, resets the default on resume and limits a reroute to one turn", async () => {
+    const server = await start("codex");
+    let client = await connect();
+    const project = await addProject(client);
+    const {
+      session: { id: session },
+    } = await client.client.call("sessions.start", {
+      agent: codexId,
+      project,
+      model: "large",
+      thinkingLevel: "high",
+    });
+    const models = async (text: string, model: string) => {
+      expect(await turn(client, session, "models")).toBe("done");
+      expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "agent",
+        text,
+        model,
+      });
+    };
+    await models("large high", "large");
+    await client.client.call("sessions.setModel", { session, model: "small", thinkingLevel: null });
+    await models("small none", "small");
+    await client.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+    await models(standInModel + " medium", standInModel);
+    await turn(client, session, "reroute");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({ model: "large" });
+    await models(standInModel + " medium", standInModel);
+    await stop(server);
+    await start("codex");
+    client = await connect();
+    await models(standInModel + " medium", standInModel);
+    expect(
+      sentRequests(session).find((call) => call.method === "thread/resume")?.params,
+    ).toMatchObject({ model: standInModel, excludeTurns: true });
+  });
+  test.each(["default", "live-model", "refuse-model"] as const)(
+    "switches an active turn only on confirmation (%s)",
+    async (mode) => {
+      const { client, session } = await ready();
+      if (mode !== "default") chooseStart(mode);
+      await client.client.call("sessions.send", { session, text: "steer" });
+      await client.client.call("sessions.send", { session, text: "reply", delivery: "steer" });
+      await waitForSteers(1);
+      const change = client.client.call("sessions.setModel", {
+        session,
+        model: "large",
+        thinkingLevel: "high",
+      });
+      if (mode === "refuse-model")
+        expect(await refusal(change)).toMatchObject({ code: errorCode.modelUnavailable });
+      else await change;
+      step(1);
+      step(2);
+      await waitForState(client, session, "done");
+      expect(
+        known(await timeline(client, session)).find((item) => item.kind === "agent"),
+      ).toMatchObject({ model: mode === "live-model" ? "large" : standInModel });
+      expect(await turn(client, session, "models")).toBe("done");
+      expect(lastAgentText(await timeline(client, session))).toBe(
+        mode === "refuse-model" ? standInModel + " medium" : "large high",
+      );
+    },
+  );
+  test.each(["normal", "early-compact", "fail-compact", "reject-compact", "stop-compact"] as const)(
+    "manual compaction (%s) runs without a user turn",
+    async (mode) => {
+      const { client, session } = await ready();
+      if (mode !== "normal") chooseStart(mode);
+      expect(await turn(client, session, "usage")).toBe("done");
+      const from = client.events.length;
+      const previous = (await timeline(client, session)).length;
+      const sent = sentRequests(session).length;
+      await client.client.call("sessions.compact", { session });
+      const failed = mode === "fail-compact" || mode === "reject-compact";
+      if (mode === "stop-compact") {
+        await vi.waitFor(
+          async () =>
+            expect(known(await timeline(client, session))[previous]).toMatchObject({
+              status: "running",
+            }),
+          { timeout: 10000 },
+        );
+        await client.client.call("sessions.send", { session, text: "pending", delivery: "steer" });
+        await client.client.call("sessions.stop", { session });
+        expect(await queue(client, session)).toMatchObject([{ kind: "follow-up" }]);
+      }
+      await waitForState(
+        client,
+        session,
+        failed ? "error" : mode === "stop-compact" ? "stopped" : "done",
+        from,
+      );
+      const items = known(await timeline(client, session)).slice(previous);
+      expect(items.filter((item) => item.kind === "compaction")).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        kind: "compaction",
+        trigger: "manual",
+        ...(failed
+          ? { status: "failed", error: "Cannot compact" }
+          : mode === "stop-compact"
+            ? { status: "cancelled" }
+            : { status: "done", tokensBefore: 2000, tokensAfter: 120 }),
+      });
+      expect(
+        sentRequests(session)
+          .slice(sent)
+          .filter((call) => call.method?.startsWith("turn/") && call.method !== "turn/interrupt"),
+      ).toEqual([]);
+    },
+  );
+  test("usage flushes the latest sample at settlement and skills refresh and run by exact name", async () => {
+    const { client, session } = await ready();
+    await turn(client, session, "usage");
+    expect((await entityData(client, "session", session)).context).toEqual({
+      used: 50,
+      limit: 4096,
+    });
+    const names = async () =>
+      (await client.client.call("sessions.commands", { session })).commands.map((c) => c.name);
+    expect(await names()).toEqual(["example"]);
+    await turn(client, session, "skills");
+    await vi.waitFor(async () => expect(await names()).toEqual(["example", "changed"]), {
+      timeout: 10000,
+    });
+    await turn(client, session, "/changed @notes");
+    expect(lastAgentText(await timeline(client, session))).toBe(
+      `$changed @notes\nskill changed ${join(folder, "changed", "SKILL.md")}`,
+    );
+  });
+  test("look receives stored paths in order on a start and an image alone on a steer", async () => {
+    const { client, session } = await ready();
+    const upload = async (name: string, bytes: Buffer) =>
+      (await client.client.upload({ name, bytes })).attachment.id;
+    const png = Buffer.from("89504e470d0a1a0a0000", "hex");
+    const first = await upload("one.png", png);
+    const second = await upload("two.png", png);
+    const file = await upload("memo.txt", Buffer.from("note"));
+    await client.client.call("sessions.send", {
+      session,
+      text: "look @note",
+      attachments: [first, file, second],
+    });
+    await waitForState(client, session, "done");
+    const lines = lastAgentText(await timeline(client, session)).split("\n");
+    expect(lines[0]).toBe("look @note");
+    expect(lines[1]).toContain("Attached file: " + join(dataDir, "attachments", file));
+    expect(lines[2]).toContain(first);
+    expect(lines[3]).toContain(second);
+    const next = await upload("next.png", png);
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", {
+      session,
+      text: "",
+      delivery: "steer",
+      attachments: [next],
+    });
+    await waitForSteers(1);
+    step(1);
+    step(2);
+    await waitForState(client, session, "done", from);
+    expect(lastAgentText(await timeline(client, session))).toContain(next);
+    expect(
+      sentRequests(session).find((call) => call.method === "turn/steer")?.params?.input,
+    ).toEqual([{ type: "localImage", path: expect.stringContaining(next) }]);
   });
 });

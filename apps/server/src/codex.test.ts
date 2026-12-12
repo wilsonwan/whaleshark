@@ -164,10 +164,21 @@ if (args[0] === "--version") {
   const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
   const thread = env.FAKE_THREAD_ID ?? "thread-1";
   let turns = 0;
+  let skillReads = 0;
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
     if (method === "initialize") send({ id, result: { userAgent: "fake" } });
+    else if (method === "model/list") send({id,result:{data:[{model:"model-1",isDefault:true,defaultReasoningEffort:"low",supportedReasoningEfforts:[{reasoningEffort:"low"}]}],nextCursor:null}});
+    else if (method === "skills/list") {
+      if (env.FAKE_SKILLS && ++skillReads === 1) {
+        for (let i = 0; i < 10; i++) send({method:"skills/changed",params:{}});
+        send({id,result:{data:[{cwd:"/wrong",skills:[]}]}});
+      } else {
+        const skills = env.FAKE_SKILLS ? [{enabled:true,name:"example",path:"/skill",description:""}] : [];
+        send({id,result:{data:[{cwd:process.cwd(),skills}]}});
+      }
+    }
     else if (method === "thread/start" || method === "thread/resume") {
       if (method === "thread/resume" && env.FAKE_RESUME_ERROR) {
         send({ id, error: { code: -32600, message: env.FAKE_RESUME_ERROR } });
@@ -279,21 +290,23 @@ const wait = { timeout: 20_000 };
 describe("the adapter's description", () => {
   const adapter = codexAdapter({ locate: () => undefined });
 
-  test("is Codex, in full access only, enforced by the agent, with no capability and no tools", async () => {
+  test("is Codex, in full access only, enforced by the agent, with conversation capabilities and no tools", async () => {
     expect(adapter.id).toBe("codex");
     expect(adapter.name).toBe("Codex");
     expect(adapter.permissionModes).toEqual([{ mode: "full-access", enforcedBy: "agent" }]);
     expect(adapter.capabilities).toEqual({
-      models: false,
-      compact: false,
-      contextUsage: false,
-      steer: false,
-      images: false,
-      files: false,
-      commands: false,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
     });
     expect(adapter.tools).toBeUndefined();
-    expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual([]);
+    await expect(
+      adapter.listModels({ env: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow(notInstalledText);
   });
 });
 
@@ -513,6 +526,7 @@ describe("open", () => {
       );
       expect(events).toEqual([
         { type: "reference", reference: "thread-1" },
+        { type: "commands", commands: [] },
         { type: "turn-ended", outcome: "done" },
       ]);
       expect(h.received()).toEqual([
@@ -521,20 +535,29 @@ describe("open", () => {
           method: "initialize",
           params: {
             clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-            capabilities: null,
+            capabilities: { experimentalApi: true, requestAttestation: false },
           },
         },
         { method: "initialized" },
+        { id: 2, method: "model/list", params: { limit: 100 } },
         {
-          id: 2,
+          id: 3,
           method: "thread/start",
           params: { approvalPolicy: "never", sandbox: "danger-full-access" },
         },
         {
-          id: 3,
+          id: 4,
+          method: "skills/list",
+          params: { cwds: [project] },
+        },
+        {
+          id: 5,
           method: "turn/start",
           params: {
             threadId: "thread-1",
+            model: "model-1",
+            effort: "low",
+            clientUserMessageId: expect.any(String),
             input: [{ type: "text", text: "hello there", text_elements: [] }],
           },
         },
@@ -559,7 +582,9 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).toEqual([
         "initialize",
         "initialized",
+        "model/list",
         "thread/start",
+        "skills/list",
         "turn/start",
         "turn/start",
       ]);
@@ -597,11 +622,12 @@ describe("open", () => {
         () => expect(events.map((event) => event.type)).toContain("turn-ended"),
         wait,
       );
-      expect(h.received()[2]).toEqual({
-        id: 2,
+      expect(h.received()[3]).toEqual({
+        id: 3,
         method: "thread/resume",
         params: {
           threadId: "old-thread",
+          model: "model-1",
           approvalPolicy: "never",
           sandbox: "danger-full-access",
           excludeTurns: true,
@@ -622,6 +648,7 @@ describe("open", () => {
       expect(h.received().map((message) => message.method)).toEqual([
         "initialize",
         "initialized",
+        "model/list",
         "thread/resume",
       ]);
     });
@@ -731,7 +758,39 @@ describe("open", () => {
     );
   });
 
-  describe("the members that do nothing yet", () => {
+  describe("switching and idle calls", () => {
+    test("a burst during a failed skill read queues one refresh and never publishes the other folder", async () => {
+      const h = harness();
+      const { session, events, logs } = await open(h, { FAKE_SKILLS: "yes" });
+      await session.startTurn("first", []);
+      await vi.waitFor(
+        () => expect(events.some((event) => event.type === "commands")).toBe(true),
+        wait,
+      );
+      expect(logs).toContain("Whaleshark could not read the skills of Codex");
+      expect(events.filter((event) => event.type === "commands")).toEqual([
+        { type: "commands", commands: [{ name: "example", description: null, hint: null }] },
+      ]);
+      expect(h.received().filter((message) => message.method === "skills/list")).toHaveLength(2);
+    });
+
+    test("an unavailable stored choice fails the turn until replaced", async () => {
+      const h = harness();
+      const { session, events } = await open(h, {}, { model: "gone" });
+      await session.startTurn("first", []);
+      await vi.waitFor(
+        () => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" }),
+        wait,
+      );
+      expect(h.received().map((message) => message.method)).not.toContain("turn/start");
+      expect(await session.setModel("model-1", null)).toEqual({ outcome: "switched" });
+      await session.startTurn("again", []);
+      await vi.waitFor(
+        () => expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "done" }),
+        wait,
+      );
+    });
+
     test("setMode switches to full access without asking Codex", async () => {
       const h = harness();
       const { session, events } = await open(h);
@@ -748,22 +807,24 @@ describe("open", () => {
       expect(await session.setMode("full-access")).toMatchObject({ outcome: "failed" });
     });
 
-    test("setModel refuses, with a text that says Codex does not switch its model yet", async () => {
+    test("refuses either unavailable value without changing the choice, and fails after close", async () => {
       const h = harness();
-      const { session } = await open(h);
-      expect(await session.setModel("gpt-x", "high")).toEqual({
-        outcome: "refused",
-        text: "Codex does not switch its model through Whaleshark yet",
-      });
-      expect(await session.setModel(null, null)).toMatchObject({ outcome: "refused" });
-      expect(h.received()).toEqual([]);
+      const { session, events } = await open(h);
+      await session.startTurn("first", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+      expect(await session.setModel("wrong", null)).toMatchObject({ outcome: "refused" });
+      expect(await session.setModel("model-1", "wrong")).toMatchObject({ outcome: "refused" });
+      expect(
+        await Promise.all([session.setModel(null, null), session.setMode("full-access")]),
+      ).toEqual([{ outcome: "switched" }, { outcome: "switched" }]);
+      await session.close();
+      expect(await session.setModel(null, null)).toMatchObject({ outcome: "failed" });
     });
 
-    test("steer, compact and answer do nothing and never throw", async () => {
+    test("an idle steer and answer do nothing and never throw", async () => {
       const h = harness();
       const { session, events } = await open(h);
       expect(() => session.steer("k", "more", [])).not.toThrow();
-      expect(await session.compact()).toBeUndefined();
       expect(() =>
         session.answer("k", { kind: "approval", choice: "allow" } as unknown as Answer),
       ).not.toThrow();
