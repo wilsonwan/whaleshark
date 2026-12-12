@@ -37,7 +37,8 @@ test("runs the check against a listening server, stops it and removes the folder
     expect(project).toBe(join(home, smokeProjectName));
     expect(session).toBe(join(home, smokeSessionName));
     expect(readdirSync(home).sort()).toEqual([smokeProjectName, smokeSessionName]);
-    expect(readdirSync(session)).toEqual([]);
+    expect(readdirSync(session)).toEqual(["notes.txt"]);
+    expect(statSync(join(session, "notes.txt")).isFile()).toBe(true);
     expect(statSync(project).isDirectory()).toBe(true);
     expect(readdirSync(project)).toEqual([]);
     expect(project.startsWith(`${dataDir}/`)).toBe(false);

@@ -1,3 +1,4 @@
+import type { Attachment } from "@whaleshark/protocol";
 import type { FileChange } from "../diff/model";
 import type { RequestRecord } from "../requests/model";
 
@@ -21,6 +22,7 @@ interface ItemFields {
 export interface UserMessage extends ItemFields {
   kind: "user";
   text: string;
+  attachments?: readonly Attachment[];
 }
 
 export interface AgentMessage extends ItemFields {

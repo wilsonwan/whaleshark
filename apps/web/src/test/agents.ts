@@ -21,6 +21,9 @@ export const allCapabilities: AgentCapabilities = {
   models: true,
   compact: true,
   contextUsage: true,
+  commands: true,
+  images: true,
+  files: true,
 };
 
 const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;

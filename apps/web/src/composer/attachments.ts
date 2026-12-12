@@ -1,0 +1,100 @@
+import {
+  maxAttachmentNameLength,
+  maxFileBytes,
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+} from "@whaleshark/protocol";
+import type { AgentCapabilities, SessionSource } from "../sessions/data";
+import { appFailures } from "../sessions/project-actions";
+import { cut } from "../ui/cut";
+import { machineOf, type Chip, type Draft, type FileInfo } from "./drafts";
+
+export function sizeText(bytes: number) {
+  if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  const mib = bytes >= 1024 * 1024;
+  const value = bytes / (mib ? 1024 * 1024 : 1024);
+  return `${value.toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${mib ? "MiB" : "KiB"}`;
+}
+
+export function blockedBy(chips: readonly Chip[], chosen?: AgentCapabilities) {
+  if (chips.some((chip) => chip.state === "uploading")) return "Waiting for uploads";
+  if (chips.some((chip) => chip.state === "failed")) return "Remove the attachments that failed";
+  if (
+    chosen &&
+    chips.some(({ file }) => (file.kind === "image" ? !chosen.images : !chosen.files))
+  ) {
+    return "Choose an agent that takes these attachments or remove them.";
+  }
+  return undefined;
+}
+
+function refusal(chips: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
+  if (chips.length >= maxMessageAttachments)
+    return `A message takes at most ${maxMessageAttachments} attachments.`;
+  if (Array.from(file.name).length > maxAttachmentNameLength)
+    return `A name can have at most ${maxAttachmentNameLength} characters.`;
+  const image = file.kind === "image";
+  const limit = image ? maxImageBytes : maxFileBytes;
+  if (file.size > limit)
+    return `The limit for ${image ? "an image" : "a file"} is ${sizeText(limit)}.`;
+  if (file.size + chips.reduce((sum, chip) => sum + chip.file.size, 0) > maxMessageAttachmentBytes)
+    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
+  if (image ? !capabilities.images : !capabilities.files)
+    return `The agent does not take ${image ? "images" : "files"}.`;
+  return null;
+}
+
+async function upload(
+  source: SessionSource,
+  draft: Draft,
+  file: File,
+  chip: Extract<Chip, { state: "uploading" }>,
+) {
+  const {
+    controller: { signal },
+    file: info,
+  } = chip;
+  const machine = machineOf(source.getConnection());
+  const fail = (message: string) => draft.finish(chip, { state: "failed", file: info, message });
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch {
+    fail("The file could not be read. Attach it again.");
+    return;
+  }
+  if (signal.aborted) return;
+  if (machineOf(source.getConnection()) !== machine) return fail(appFailures.connection_lost);
+  if (bytes.byteLength !== info.size) return fail("The file changed while it was being read.");
+  const outcome = await source.upload(info.name, bytes, signal);
+  if (!outcome.ok) return fail(outcome.failure.message);
+  draft.finish(chip, { state: "ready", file: outcome.value });
+}
+
+export function addFiles(
+  source: SessionSource,
+  draft: Draft,
+  files: FileList,
+  capabilities: AgentCapabilities,
+) {
+  if (!capabilities.images && !capabilities.files) return "The agent does not take attachments.";
+  const errors: string[] = [];
+  for (const file of files) {
+    const info: FileInfo = {
+      name: file.name,
+      size: file.size,
+      kind: file.type.startsWith("image/") ? "image" : "file",
+    };
+    const reason = refusal(draft.read().chips, info, capabilities);
+    if (reason) {
+      if (errors.length < maxMessageAttachments)
+        errors.push(`${cut(file.name, maxAttachmentNameLength)}: ${reason}`);
+      continue;
+    }
+    const chip = { state: "uploading", file: info, controller: new AbortController() } as const;
+    draft.update({ chips: [...draft.read().chips, chip] });
+    void upload(source, draft, file, chip);
+  }
+  return errors.join(" ");
+}
