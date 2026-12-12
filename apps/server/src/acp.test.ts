@@ -19,7 +19,7 @@ import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
-import { acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
+import { conversationHooks, acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
   acpOldStandInVersion,
@@ -146,7 +146,7 @@ describe("the adapter's members", () => {
       expect(adapter.capabilities).toEqual({
         models: false,
         compact: false,
-        contextUsage: false,
+        contextUsage: hooks === antigravity,
         limits: false,
         limitStop: false,
         spendReset: false,
@@ -155,7 +155,7 @@ describe("the adapter's members", () => {
         relayedServers: false,
         steer: false,
         commands: false,
-        images: false,
+        images: hooks === antigravity,
         files: false,
       });
       expect(adapter.tools).toBeUndefined();
@@ -481,7 +481,7 @@ describe.each(hookSets)("the client's offer to $name", (hooks) => {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
         auth: { terminal: false },
-        session: { notices: {} },
+        session: { notices: {}, compaction: {} },
         elicitation: { form: {} },
       },
     });
@@ -1422,4 +1422,139 @@ describe("GitHub Copilot CLI", () => {
     ).rejects.toThrow(acpTexts.untrusted(copilot.name));
     expect(existsSync(marker)).toBe(false);
   });
+});
+
+const conversation = (startScript?: string, hooks = conversationHooks) =>
+  openWith(hooks, {
+    startScript,
+    program: acpStandIn({ capabilities: ["resume", "conversation", "image"] }),
+  });
+
+test("a refused level restores the previous pair before the next prompt", async () => {
+  const run = await conversation("refuse-level");
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("two", "high")).toMatchObject({ outcome: "refused" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run)).toEqual(["one low", "one low"]);
+  expect(
+    sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
+  ).toEqual(["accept-edits", "two", "high", "one"]);
+});
+
+test.each(["restore-fails", "model-drift", "end-model", "hang-model"])(
+  "a running change closes on %s",
+  async (script) => {
+    const run = await conversation(script);
+    await run.session.startTurn("steer", []);
+    await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+    const switching = run.session.setModel("two", "high");
+    await vi.waitFor(
+      () => expect(sent(run, "session/set_config_option").length).toBeGreaterThan(1),
+      wait,
+    );
+    if (script === "hang-model") run.clock.advance(9500);
+    expect(await switching).toMatchObject({ outcome: "failed" });
+    await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
+    expect(turnEnds(run).some((event) => event.outcome === "done")).toBe(false);
+    expect(await run.session.setModel("one", null)).toMatchObject({ outcome: "failed" });
+  },
+);
+
+test("a mode switch waits for the entire running model switch", async () => {
+  const run = await conversation("held-model");
+  await run.session.startTurn("steer", []);
+  await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+  const change = run.session.setModel("two", "high");
+  const mode = run.session.setMode("ask");
+  await vi.waitFor(() => expect(sent(run, "session/set_config_option")).toHaveLength(2), wait);
+  writeFileSync(join(run.folder, "release"), "");
+  expect(await Promise.all([change, mode])).toEqual([
+    { outcome: "switched" },
+    { outcome: "switched" },
+  ]);
+  expect(
+    sent(run, "session/set_config_option").map((line) => JSON.parse(line.slice(14)).params.value),
+  ).toEqual(["accept-edits", "two", "high", "default"]);
+  run.session.interrupt();
+  expect(await turnEnd(run)).toMatchObject({ outcome: "interrupted" });
+});
+
+test("missing model options refuse a requested switch, and an unknown default cannot reset a level", async () => {
+  const missing = await conversation("no-model");
+  await missing.session.startTurn("models", []);
+  await turnEnd(missing);
+  expect(await missing.session.setModel("two", "high")).toMatchObject({ outcome: "refused" });
+  const run = await conversation(undefined, { ...conversationHooks, defaults: undefined });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("two", "high")).toEqual({ outcome: "switched" });
+  expect(await run.session.setModel("two", null)).toMatchObject({ outcome: "refused" });
+  expect(await run.session.setModel(null, null)).toEqual({ outcome: "switched" });
+});
+
+test("an image needs process support, and neither images nor private stored paths go in the outbound log", async () => {
+  const path = join(project, "private #%.png");
+  writeFileSync(path, "picture");
+  const image = { path, name: "photo", kind: "image", size: 7, mediaType: "image/png" } as const;
+  const missing = await conversation("no-image");
+  await expect(missing.session.startTurn("look", [image])).rejects.toThrow(/ACP test agent/);
+  expect(missing.logs.filter((text) => text.includes("cannot take images"))).toHaveLength(1);
+  expect(sent(missing, "session/prompt")).toHaveLength(0);
+  expect(missing.adapter.capabilities.images).toBe(true);
+  const run = await conversation();
+  await run.session.startTurn("look", [image, { ...image, kind: "file", mediaType: null }]);
+  await turnEnd(run);
+  expect(agentTexts(run)[0]).toContain("image/png 7\nfile:");
+  expect(agentTexts(run)[0]).toContain("private%20%23%25.png");
+  expect(sent(run, "session/prompt").join("")).not.toMatch(/private|cGljdHVyZQ/);
+  await expect(run.session.startTurn("/UnSaFe now", [])).rejects.toThrow(/cannot send/);
+  expect(sent(run, "session/prompt")).toHaveLength(1);
+});
+
+test("command authority is process-local even without a public command list", async () => {
+  const run = await conversation(undefined, { ...conversationHooks, commands: false });
+  await run.session.compact();
+  await turnEnd(run);
+  expect(itemsOf(run, "compaction")).toHaveLength(1);
+  expect(run.events.some((event) => event.type === "commands")).toBe(false);
+  const other = await conversation("no-commands");
+  await expect(other.session.compact()).rejects.toThrow(/ACP test agent/);
+  expect(sent(other, "session/prompt")).toEqual([]);
+});
+
+test("a stop during steer preparation prevents the write and any pending report", async () => {
+  const run = await conversation();
+  await run.session.startTurn("steer", []);
+  await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+  const path = join(run.folder, "test.jpg");
+  writeFileSync(path, "abc");
+  run.session.steer("a", "look", [
+    { path, name: "test.jpg", kind: "image", mediaType: "image/jpeg", size: 3 },
+  ]);
+  run.session.interrupt();
+  await turnEnd(run);
+  expect(sent(run, "session/prompt")).toHaveLength(1);
+  expect(run.events.some((e) => e.type === "message-pending")).toBe(false);
+});
+
+test("a saturated link leaves unsent work untaken and bounds unresolved receipts after the original reply", async () => {
+  const run = await conversation();
+  await run.session.startTurn("steer", []);
+  await vi.waitFor(() => expect(agentTexts(run)).toContain("ready"), wait);
+  run.session.steer("blocked", "/UNSAFE", []);
+  for (let i = 0; i < 21; i++) run.session.steer(String(i), "same", []);
+  await vi.waitFor(() => expect(sent(run, "session/prompt")).toHaveLength(16), wait);
+  expect(
+    run.events.filter((event) => event.type === "message-pending").map((event) => event.key),
+  ).toEqual(Array.from({ length: 15 }, (_, i) => String(i)));
+  for (let i = 1; i <= 4; i++) writeFileSync(join(run.folder, "step-" + i), "");
+  await vi.waitFor(() => expect(run.raw.join("")).toContain("stopReason"), wait);
+  expect(turnEnds(run)).toHaveLength(0);
+  run.clock.advance(30_000);
+  expect(await turnEnd(run)).toMatchObject({ outcome: "failed" });
+  expect(run.events.filter((event) => event.type === "message-taken")).toHaveLength(0);
+  await vi.waitFor(() => expect(exits(run)).toHaveLength(1), wait);
 });
