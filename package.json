@@ -7,6 +7,8 @@
     "dev:desktop": "node scripts/dev-desktop.ts",
     "dev:server": "node scripts/dev-server.ts",
     "build": "vp run -r build",
+    "package": "node scripts/package-desktop.ts",
+    "check:package": "node scripts/check-package.ts",
     "bundle:server": "node scripts/bundle-server.ts",
     "check:bundle": "node scripts/check-server-bundle.ts",
     "lint": "vp check --deny-warnings",

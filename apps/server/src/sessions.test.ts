@@ -5,6 +5,10 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   encodeMessage,
   maxFrameLength,
+  maxMcpServers,
+  maxMcpSwitches,
+  maxMcpServerBytes,
+  mcpDirectorySchema,
   maxHoldReasonLength,
   maxItemBytes,
   maxModeIdLength,
@@ -17,6 +21,7 @@ import {
   maxSettingsBytes,
   maxTitleLength,
   maxWorktreeBranchBytes,
+  maxBranchNameBytes,
   settingsEntityId,
   type AgentCapabilities,
   type Attachment,
@@ -83,6 +88,7 @@ function setup(
     offered?: readonly OfferedMode[];
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
+    turnEnded?: (session: string) => void;
     onEnvironment?: () => void;
     attachments?: Partial<AttachmentsOptions>;
   } = {},
@@ -112,6 +118,7 @@ function setup(
   });
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
+    ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
     db,
     directory,
     adapters: [test.adapter],
@@ -247,6 +254,7 @@ describe("starting and sending", () => {
       pinnedAt: null,
       snoozedUntil: null,
       archivedAt: null,
+      pullRequest: null,
       worktree: null,
     });
     expect(directory.get("session", session.id)?.data).toEqual(session.data);
@@ -883,6 +891,24 @@ describe("paging", () => {
   });
 });
 
+test("only the end of a committed turn triggers the pull request refresh", async () => {
+  const ends: string[] = [];
+  const { running, report, sessions, clock, state, db } = setup({
+    turnEnded: (id) => {
+      expect(db.isTransaction).toBe(false);
+      expect(db.prepare("SELECT state FROM sessions WHERE id=?").get(id)?.state).toBe("done");
+      ends.push(id + " " + state(id));
+    },
+  });
+  const id = await running();
+  sessions.setHold(id, { reason: "Waiting", until: clock.now() + 100 });
+  report({ type: "turn-ended", outcome: "done" });
+  expect(ends).toEqual([id + " working"]);
+  clock.advance(100);
+  expect(state(id)).toBe("done");
+  expect(ends).toHaveLength(1);
+});
+
 describe("the directory's snapshot", () => {
   /** The longest path of one character that the rules allow, as in the projects' test. */
   function longestPath(character: string): string {
@@ -896,11 +922,53 @@ describe("the directory's snapshot", () => {
     return path;
   }
 
-  test("1,000 projects, the settings, the machine and 2,000 sessions at their largest fit in one frame, as a reset, a catch-up, a page of archived sessions and a read", () => {
+  function largestMcp(uuid: (index: number) => string, max: number) {
+    const servers = Array.from({ length: maxMcpServers }, (_, index) => {
+      const secretEnv = Array.from({ length: 32 }, (_, i) => "VAR_" + i);
+      const args = Array<string>(15).fill("a".repeat(4096));
+      args.push("x");
+      const server = {
+        id: uuid(index),
+        name: "server" + index,
+        enabled: false,
+        createdAt: max,
+        updatedAt: max,
+        transport: { kind: "command", command: "tool", args, env: {}, secretEnv },
+      };
+      args[15] = "a".repeat(1 + maxMcpServerBytes - Buffer.byteLength(JSON.stringify(server)));
+      expect(Buffer.byteLength(JSON.stringify(server))).toBe(maxMcpServerBytes);
+      return {
+        ...server,
+        status: "needs-secret",
+        transport: {
+          ...server.transport,
+          secretEnv: secretEnv.map((name) => ({ name, set: false })),
+        },
+      };
+    });
+    const switches = Array.from({ length: maxMcpSwitches }, (_, i) => ({
+      scope: "project",
+      id: String(i).padStart(64, "a"),
+      server: uuid(0),
+      on: false,
+    }));
+    return mcpDirectorySchema.parse({ servers, switches });
+  }
+
+  test("1,000 projects, MCP, the settings, the machine and 2,000 sessions at their largest fit in one frame, as a reset, a catch-up, a page of archived sessions and a read", () => {
     expect(maxSessions).toBe(2000);
     expect(maxCatchUpSessions).toBe(maxSessions);
     const max = Number.MAX_SAFE_INTEGER;
     const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
+    const mcp = largestMcp(uuid, max);
+    const pullRequest = {
+      number: max,
+      state: "merged",
+      checks: "pending",
+      failed: 99_999,
+      pending: 99_999,
+    };
+    expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
     const settingsData = {
       defaultPermissionMode: "m".repeat(maxModeIdLength),
       defaultProjectTrust: "untrusted",
@@ -908,7 +976,11 @@ describe("the directory's snapshot", () => {
     const settingsPadding = maxSettingsBytes - Buffer.byteLength(JSON.stringify(settingsData)) - 20;
     for (const character of ["\\", '"', "🐋"]) {
       const path = longestPath(character);
-      for (const titleCharacter of ["🐋", '"']) {
+      for (const [titleCharacter, holdCharacter, branchBytes] of [
+        ["🐋", character, maxWorktreeBranchBytes],
+        ['"', character, maxWorktreeBranchBytes],
+        ["🐋", "🐋", maxBranchNameBytes],
+      ] as const) {
         const session = (index: number) => ({
           kind: "session",
           id: uuid(index),
@@ -926,15 +998,20 @@ describe("the directory's snapshot", () => {
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
             context: { used: max, limit: max },
             queue: { count: maxSessionQueue, version: max },
-            hold: { reason: character.repeat(maxHoldReasonLength), until: max },
+            hold: { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
             unread: true,
             pinnedAt: max,
             snoozedUntil: max,
             archivedAt: max,
-            worktree: { branch: '"'.repeat(maxWorktreeBranchBytes), state: "missing" },
+            pullRequest,
+            worktree: {
+              branch: '"'.repeat(branchBytes),
+              state: "missing",
+            },
           },
         });
         const entities: unknown[] = [
+          { kind: "mcp", id: "machine", seq: max, data: mcp },
           {
             kind: "machine",
             id: uuid(0),

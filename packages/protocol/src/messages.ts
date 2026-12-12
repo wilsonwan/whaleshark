@@ -161,6 +161,7 @@ export const errorCode = {
   forgeSignedOut: "forge_signed_out",
   forgeBusy: "forge_busy",
   forgeFailed: "forge_failed",
+  sameBranch: "same_branch",
   notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */
   gitUnavailable: "git_unavailable",
@@ -198,6 +199,9 @@ export const errorCode = {
   checksumMismatch: "checksum_mismatch",
   /** A download failed: the network, the reply or the file. */
   downloadFailed: "download_failed",
+  wordListFull: "word_list_full",
+  termExists: "term_exists",
+  heardAsTaken: "heard_as_taken",
   /** The model is loaded in a running dictation. */
   dictationBusy: "dictation_busy",
   /** The speech engine failed, or its process ended. */

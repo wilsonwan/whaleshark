@@ -1,6 +1,12 @@
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
-import { machinesChannels, promptChannels, serverChannels } from "./server-channels";
+import {
+  machinesChannels,
+  promptChannels,
+  serverChannels,
+  startupSwitch,
+  type Startup,
+} from "./server-channels";
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
@@ -37,11 +43,19 @@ ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
   ipcRenderer.send(serverChannels.acknowledge, 1);
 });
 
+const argument = process.argv.findLast((arg) => arg.startsWith(startupSwitch));
+const startup = argument
+  ? (JSON.parse(argument.slice(startupSwitch.length)) as Startup)
+  : undefined;
+
 /*
   The desktop interface. The web app reads it from window.whaleshark. Only plain functions
   cross the bridge: never ipcRenderer, an Electron object or a Node API.
 */
 contextBridge.exposeInMainWorld("whaleshark", {
+  app: startup?.app,
+  instance: startup?.instance,
+  carriedServer: startup?.carriedServer,
   window: {
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
@@ -81,6 +95,9 @@ contextBridge.exposeInMainWorld("whaleshark", {
     storeProblem: () => ipcRenderer.invoke(machinesChannels.storeProblem),
   },
   server: {
+    ...(startup?.carriedServer
+      ? { install: () => ipcRenderer.invoke(serverChannels.install) }
+      : {}),
     getState: () => ipcRenderer.invoke(serverChannels.getState),
     request: (method: unknown, params: unknown, options: unknown, machine: unknown) =>
       ipcRenderer.invoke(serverChannels.request, method, params, options, machine),
@@ -104,16 +121,20 @@ contextBridge.exposeInMainWorld("whaleshark", {
 });
 
 if (process.argv.includes("--smoke")) {
+  contextBridge.exposeInMainWorld("smokeMicrophone", true);
   // Install the listener before the parser reaches the document's scripts.
   document.addEventListener("securitypolicyviolation", (event) => {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);
   });
   window.addEventListener("load", () => {
-    checkShell({
-      setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
-      projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
-    }).then(
-      () => ipcRenderer.send("smoke-passed"),
+    checkShell(
+      {
+        setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
+        projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
+      },
+      startup?.packaged,
+    ).then(
+      (badge) => ipcRenderer.send("smoke-passed", badge),
       (error: unknown) =>
         ipcRenderer.send("smoke-failed", error instanceof Error ? error.message : String(error)),
     );

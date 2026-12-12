@@ -24,7 +24,17 @@ interface Call {
   bytes: number;
 }
 
+export function count(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export class PiTurn {
+  model: string | null = null;
+  #messageModel?: string | null;
+  #compactions = 0;
+  #compacting?: "auto" | "manual";
+  #manual?: { aborted: boolean; error: string; before: number | null; after: number | null };
+
   #number: number;
   #output: Output;
   #message = 0;
@@ -38,6 +48,66 @@ export class PiTurn {
   constructor(number: number, output: Output) {
     this.#number = number;
     this.#output = output;
+  }
+
+  compactStart(trigger: "manual" | "auto") {
+    if (this.#compacting || this.#manual) return;
+    this.#compacting = trigger;
+    this.#output.report({
+      type: "item-added",
+      key: `${this.#number}/compact/${++this.#compactions}`,
+      content: {
+        kind: "compaction",
+        trigger,
+        status: "running",
+        tokensBefore: null,
+        tokensAfter: null,
+      },
+    });
+  }
+
+  manualEvent(record: Fields) {
+    if (this.#manual) return;
+    this.compactStart("manual");
+    const result = fields(record.result) ? record.result : {};
+    this.#manual = {
+      aborted: record.aborted === true,
+      error: piError(record.errorMessage, ""),
+      before: count(result.tokensBefore),
+      after: count(result.estimatedTokensAfter),
+    };
+  }
+
+  compactEnd(
+    trigger: "manual" | "auto",
+    result: unknown,
+    aborted: boolean,
+    error: unknown,
+  ): ReportedTurnEnd {
+    const event = this.#manual;
+    aborted ||= !!event?.aborted;
+    this.compactStart(trigger);
+    const status = aborted ? "cancelled" : fields(result) ? "done" : "failed";
+    const failure = event?.error || piError(error, "Compaction failed");
+    this.#output.report({
+      type: "item-changed",
+      key: `${this.#number}/compact/${this.#compactions}`,
+      content: {
+        kind: "compaction",
+        trigger: this.#compacting,
+        status,
+        tokensBefore: (fields(result) ? count(result.tokensBefore) : null) ?? event?.before ?? null,
+        tokensAfter:
+          (fields(result) ? count(result.estimatedTokensAfter) : null) ?? event?.after ?? null,
+        ...(status === "failed" && { error: failure }),
+      },
+    });
+    this.#compacting = undefined;
+    return aborted
+      ? { outcome: "interrupted" }
+      : status === "done"
+        ? { outcome: "done" }
+        : { outcome: "failed", error: failure };
   }
 
   end(aborted: boolean): ReportedTurnEnd {
@@ -61,6 +131,7 @@ export class PiTurn {
     switch (record.type) {
       case "message_start":
         if (!fields(record.message) || typeof record.message.role !== "string") return false;
+        if (record.message.role === "assistant") this.#messageModel = this.model;
         if (record.message.role === "assistant" && this.#blocks.size) {
           this.#blocks.clear();
           this.#message++;
@@ -137,6 +208,7 @@ export class PiTurn {
   }
 
   #block(index: number, kind: BlockKind, text: string, action: "append" | "replace" | "finish") {
+    if (this.#messageModel === undefined) this.#messageModel = this.model;
     const previous = this.#blocks.get(index);
     if (previous && previous !== kind) return false;
     if (!previous && this.#blocks.size >= 1000) return false;
@@ -146,7 +218,7 @@ export class PiTurn {
       const streaming = action !== "finish";
       const content =
         kind === "text"
-          ? { kind: "agent", text, author: "Pi", model: null, streaming }
+          ? { kind: "agent", text, author: "Pi", model: this.#messageModel, streaming }
           : { kind: "thinking", text, streaming };
       this.#output.report({ type: previous ? "item-changed" : "item-added", key, content });
       this.#blocks.set(index, kind);
@@ -196,6 +268,7 @@ export class PiTurn {
         : undefined;
     for (const { index, kind, text } of blocks) this.#block(index, kind, text, "finish");
     this.#blocks.clear();
+    this.#messageModel = undefined;
     this.#message++;
     return true;
   }

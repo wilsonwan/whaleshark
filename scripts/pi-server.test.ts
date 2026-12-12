@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { redPng } from "./claude-code-conversation-check.ts";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -6,8 +7,11 @@ import {
   agentPids,
   connect,
   dataDir,
+  entityData,
+  refusal,
   folder,
   home,
+  isRunning,
   known,
   kinds,
   root,
@@ -55,6 +59,15 @@ test.each([
       name: "Pi",
       state,
       tools: false,
+      capabilities: {
+        models: true,
+        steer: true,
+        compact: true,
+        contextUsage: true,
+        commands: true,
+        images: true,
+        files: true,
+      },
       permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     },
   ]);
@@ -111,7 +124,7 @@ test("one Pi serves messages, all built-ins, failed tools and extension UI", asy
   expect(items[2]).toMatchObject({
     text: expect.stringContaining("```ts"),
     author: "Pi",
-    model: null,
+    model: "Vision",
   });
   expect(items[3]).toMatchObject({
     status: "done",
@@ -393,4 +406,256 @@ test("a settlement without a newline cannot hide an exit failure", async () => {
     outcome: "failed",
     error: expect.stringContaining("exit code 1"),
   });
+});
+
+test("listing leaves no session, shares a cache, and restores the chosen model and its defaults", async () => {
+  const { client, project, server } = await open();
+  const list = () => client.client.call("agents.models", { agent: "pi" });
+  const { models } = await list();
+  expect(
+    models.map((m) => [m.id, m.default, m.thinkingLevels.length, m.defaultThinkingLevel]),
+  ).toEqual([
+    ["example/vision", true, 5, "medium"],
+    ["other/reason/v2", false, 5, null],
+    ["example/plain", false, 1, null],
+  ]);
+  expect((await list()).models).toEqual(models);
+  expect(readdirSync(home)).toEqual(["pi-listings"]);
+  const listings = readFileSync(join(home, "pi-listings"), "utf8").trim().split("\n");
+  expect(listings).toHaveLength(1);
+  const listing = JSON.parse(listings[0]!) as { folder: string; pid: number };
+  expect(listing).toMatchObject({
+    mode: 0o700,
+    args: ["--mode", "rpc", "--no-session", "--no-approve", "--no-mcp", "--no-context-files"],
+  });
+  expect(existsSync(listing.folder)).toBe(false);
+  await waitUntilGone(listing.pid);
+  const choice = { model: "other/reason/v2", thinkingLevel: "high" };
+  const session = (await client.client.call("sessions.start", { project, agent: "pi", ...choice }))
+    .session.id;
+  const last = async () => known(await timeline(client, session)).at(-1);
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(await last()).toMatchObject({
+    model: "Reason",
+    text: 'other/reason/v2 high ["--mode","rpc","--approve","--model","other/reason/v2","--thinking","high"]',
+  });
+  expect(await turn(client, session, "refuse-model")).toBe("done");
+  const change = (model: string | null, thinkingLevel: string | null) =>
+    client.client.call("sessions.setModel", { session, model, thinkingLevel });
+  expect(await refusal(change("example/plain", "off"))).toMatchObject({
+    code: "model_unavailable",
+    message: expect.stringContaining("Model refused"),
+  });
+  expect(await entityData(client, "session", session)).toMatchObject(choice);
+  expect(await turn(client, session, "models")).toBe("done");
+  await change("other/reason/v2", null);
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(await last()).toMatchObject({ text: expect.stringContaining("other/reason/v2 medium") });
+  await change(null, null);
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(await last()).toMatchObject({
+    model: "Vision",
+    text: expect.stringContaining("example/vision medium"),
+  });
+  await change("other/reason/v2", "high");
+  expect(await turn(client, session, "models")).toBe("done");
+  await stop(server);
+  await start("pi");
+  const again = await connect();
+  await again.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  expect(await turn(again, session, "models")).toBe("done");
+  expect(known(await timeline(again, session)).at(-1)).toMatchObject({
+    model: "Vision",
+    text: expect.stringContaining("example/vision medium"),
+  });
+});
+
+test("manual and overflow compactions use one item each, and settlement flushes the latest stats", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "context")).toBe("done");
+  expect((await entityData(client, "session", session)).context).toEqual({
+    used: 300,
+    limit: 2000,
+  });
+  const from = client.events.length;
+  await client.client.call("sessions.compact", { session });
+  await waitForState(client, session, "done", from);
+  expect(await turn(client, session, "auto-compact")).toBe("done");
+  const items = known(await timeline(client, session));
+  expect(items).toMatchObject([
+    { kind: "user" },
+    { kind: "compaction", trigger: "manual", status: "done", tokensBefore: 3200, tokensAfter: 420 },
+    { kind: "user" },
+    { kind: "compaction", trigger: "auto", status: "done", tokensBefore: 3200, tokensAfter: 420 },
+    { kind: "agent", text: "retried" },
+  ]);
+  expect(readFileSync(join(dataDir, "logs/agents.log"), "utf8")).not.toContain("omitted summary");
+});
+
+const waitForSteers = (expected: string) =>
+  vi.waitFor(() => expect(readFileSync(join(home, "steers"), "utf8")).toBe(expected), {
+    timeout: 10000,
+  });
+
+test("each identical steer reaches a separate tool step while a trust change clears commands", async () => {
+  const { server, client, session, project } = await open();
+  const commands = () => client.client.call("sessions.commands", { session });
+  expect(await turn(client, session, "commands hello")).toBe("done");
+  expect(await commands()).toEqual({
+    known: true,
+    commands: [
+      { name: "example", description: null, hint: null },
+      { name: "quick", description: "Quick reply", hint: null },
+      { name: "skill:demo", description: null, hint: null },
+    ],
+  });
+  expect(await turn(client, session, "/example  as typed")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    text: "/example  as typed",
+  });
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text: "steer" });
+  for (let i = 0; i < 2; i++)
+    await client.client.call("sessions.send", { session, text: "same", delivery: "steer" });
+  await waitForSteers("s");
+  await client.client.call("projects.setTrust", { project, trust: "untrusted" });
+  expect(await commands()).toEqual({ known: false, commands: [] });
+  const step = () => process.kill(agentPids(server, session)[0]!, "SIGUSR2");
+  step();
+  await waitForSteers("ss");
+  step();
+  await vi.waitFor(
+    async () =>
+      expect((await client.client.call("sessions.queue", { session })).entries).toEqual([]),
+    { timeout: 10000 },
+  );
+  step();
+  await waitForState(client, session, "done", from);
+  const items = known(await timeline(client, session)).slice(4);
+  expect(items.map((i) => (i.kind === "user" ? i.text : i.kind))).toEqual([
+    "steer",
+    "tool",
+    "same",
+    "tool",
+    "same",
+    "tool",
+    "tool",
+    "agent",
+  ]);
+  expect(await commands()).toEqual({ known: false, commands: [] });
+  expect(await turn(client, session, "/quick hi")).toBe("done");
+  expect((await commands()).commands.map((c) => c.name)).toEqual(["quick", "skill:demo"]);
+});
+
+test.each(["stop", "restart"])(
+  "%s returns the untaken steer once without running it",
+  async (action) => {
+    const { server, client, session } = await open();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", { session, text: "pending", delivery: "steer" });
+    await waitForSteers("s");
+    let current = client;
+    if (action === "stop") {
+      await client.client.call("sessions.stop", { session });
+      await waitForSteers("sc");
+    } else {
+      await stop(server);
+      await start("pi");
+      current = await connect();
+    }
+    expect((await current.client.call("sessions.queue", { session })).entries).toMatchObject([
+      { kind: "follow-up", text: "pending" },
+    ]);
+    expect(known(await timeline(current, session)).filter((i) => i.kind === "user")).toMatchObject([
+      { text: "steer" },
+    ]);
+    expect((await entityData(current, "session", session)).state).not.toBe("working");
+  },
+);
+
+test("images and file paths reach Pi, and unsupported or oversized messages never reach its history", async () => {
+  const { client, session } = await open();
+  const upload = async (bytes: Buffer) =>
+    (await client.client.upload({ name: "file", bytes })).attachment.id;
+  const send = async (text: string, attachments: string[], state: "done" | "error") => {
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text, attachments });
+    await waitForState(client, session, state, from);
+    return known(await timeline(client, session)).at(-1);
+  };
+  const image = redPng();
+  expect(
+    await send(
+      "look",
+      [await upload(image), await upload(Buffer.from("notes")), await upload(image)],
+      "done",
+    ),
+  ).toMatchObject({
+    text: expect.stringContaining(
+      `image/png ${image.length}\nimage/png ${image.length}\nAttached file: ${dataDir}/attachments/`,
+    ),
+  });
+  expect(await send("", [await upload(image)], "done")).toMatchObject({
+    text: "image/png " + image.length,
+  });
+  const large = Buffer.alloc(4 * 1024 * 1024 - 1);
+  image.copy(large);
+  expect(
+    await send("look", [await upload(large), await upload(large), await upload(large)], "error"),
+  ).toMatchObject({
+    error: "These images are too large to send together. Try fewer or smaller images.",
+  });
+  await client.client.call("sessions.setModel", {
+    session,
+    model: "example/plain",
+    thinkingLevel: "off",
+  });
+  expect(await send("look", [await upload(image)], "error")).toMatchObject({
+    error: "The model this Pi session uses does not take images.",
+  });
+  expect(await turn(client, session, "history")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    model: "example/plain",
+    text: "2",
+  });
+});
+
+test("a default probe selecting another listed model refuses the switch", async () => {
+  const { client, session } = await open();
+  expect(await turn(client, session, "models")).toBe("done");
+  writeFileSync(join(home, "wrong-default"), "");
+  const result = await refusal(
+    client.client.call("sessions.setModel", {
+      session,
+      model: "other/reason/v2",
+      thinkingLevel: null,
+    }),
+  );
+  expect(result).toMatchObject({ code: "model_unavailable" });
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({ model: "Vision" });
+});
+
+test("server shutdown removes a running listing and its temporary folder even if it ignores EOF", async () => {
+  const server = await start("pi");
+  const client = await connect();
+  writeFileSync(join(home, "hold-listing"), "");
+  const listing = client.client.call("agents.models", { agent: "pi" }).catch(() => {});
+  const trace = await vi.waitFor(
+    () =>
+      JSON.parse(readFileSync(join(home, "pi-listings"), "utf8")) as {
+        pid: number;
+        folder: string;
+      },
+    { timeout: 10000 },
+  );
+  try {
+    await stop(server);
+    await listing;
+    expect(existsSync(trace.folder)).toBe(false);
+    await waitUntilGone(trace.pid);
+  } finally {
+    if (isRunning(trace.pid)) process.kill(trace.pid, "SIGKILL");
+    rmSync(trace.folder, { recursive: true, force: true });
+  }
 });

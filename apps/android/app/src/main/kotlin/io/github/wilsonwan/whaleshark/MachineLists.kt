@@ -4,7 +4,9 @@ import android.animation.ValueAnimator
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -22,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 private fun clock(period: Long, now: () -> Long = System::currentTimeMillis): Long {
@@ -35,7 +40,7 @@ private fun clock(period: Long, now: () -> Long = System::currentTimeMillis): Lo
     return time
 }
 
-@Composable private fun Machine.state() = connection?.state?.collectAsState()?.value
+@Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value
 
 @Composable
 private fun ConnectionStatus(state: MachineState?, stale: Boolean = false) {
@@ -127,21 +132,42 @@ internal fun MachinesList(
 private val emptyDirectory = DirectorySnapshot(null, emptyMap())
 
 @Composable
+internal fun Machine.directory() =
+    sessions?.link?.directory?.snapshot?.collectAsState()?.value ?: emptyDirectory
+
+internal fun DirectorySnapshot.machineName(savedName: String, connected: Boolean): String {
+    val server =
+        if (connected)
+            entities.values.firstNotNullOfOrNull {
+                (it.data as? EntityData.Machine)?.name
+            }
+        else null
+    return server?.oneLine() ?: savedName
+}
+
+@Composable
 internal fun MachinePane(
     machine: Machine,
-    back: () -> Unit,
+    back: (() -> Unit)?,
     connect: () -> Unit,
     settings: () -> Unit,
+    listState: LazyListState,
+    selected: String?,
+    open: (String) -> Unit,
 ) {
-    val directory =
-        machine.connection?.directory?.snapshot?.collectAsState()?.value ?: emptyDirectory
+    val project by machine.project.collectAsState()
     SessionPane(
         machine.entry.name,
         machine.state(),
-        directory,
+        machine.directory(),
         back,
         connect,
         settings,
+        listState,
+        selected,
+        open,
+        project,
+        { machine.project.value = it },
     )
 }
 
@@ -150,23 +176,20 @@ internal fun SessionPane(
     savedName: String,
     state: MachineState?,
     directory: DirectorySnapshot,
-    back: () -> Unit,
+    back: (() -> Unit)?,
     connect: () -> Unit,
     settings: () -> Unit,
+    listState: LazyListState,
+    selected: String?,
+    open: (String) -> Unit,
+    project: String?,
+    filter: (String?) -> Unit,
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val connected = state is MachineState.Connected
     val name =
-        remember(directory, connected, savedName) {
-            val server =
-                if (connected)
-                    directory.entities.values.firstNotNullOfOrNull {
-                        (it.data as? EntityData.Machine)?.name
-                    }
-                else null
-            server?.oneLine() ?: savedName
-        }
-    val rows = remember(directory) { directory.sessions() }
+        remember(directory, connected, savedName) { directory.machineName(savedName, connected) }
+    val list = remember(directory, project) { directory.sessionList(project) }
     val menu = buildMap {
         if (!connected) put("Connect", connect)
         put("Machine settings", settings)
@@ -174,64 +197,157 @@ internal fun SessionPane(
     Column(Modifier.fillMaxSize().testTag("machine")) {
         Header(name, back, menu)
         val now = clock(60000, currentTime)
-        LazyColumn(Modifier.fillMaxWidth()) {
-            item {
-                Column(Modifier.padding(16.dp)) {
-                    ConnectionStatus(state, !connected && directory.cursor != null)
-                    if (state is MachineState.Incompatible) {
-                        Text(
-                            "The server on $name speaks protocol ${state.protocol}, and this app speaks protocol 1."
+        ProjectFilter(list) {
+            filter(it)
+            listState.requestScrollToItem(0)
+        }
+        Box {
+            LazyColumn(Modifier.fillMaxWidth().testTag("sessions"), state = listState) {
+                item {
+                    Column(Modifier.padding(16.dp)) {
+                        ConnectionStatus(state, !connected && directory.cursor != null)
+                        if (state is MachineState.Incompatible) {
+                            Text(
+                                "The server on $name speaks protocol ${state.protocol}, and this app speaks protocol 1."
+                            )
+                            Text("Server version ${state.server.version.oneLine()}")
+                        }
+                        if (
+                            directory.cursor != null &&
+                                list.needsYou.isEmpty() &&
+                                list.others.isEmpty()
                         )
-                        Text("Server version ${state.server.version.oneLine()}")
+                            Text(list.emptyText(name))
                     }
-                    if (connected && rows.isEmpty()) Text("No sessions on $name yet.")
+                }
+                if (list.needsYou.isNotEmpty()) {
+                    item { SectionHeading("Needs you (${list.needsYou.size})") }
+                    items(list.needsYou, key = { it.id }) { row ->
+                        SessionItem(row, now, selected == row.id, open)
+                    }
+                }
+                if (list.others.isNotEmpty()) {
+                    item { SectionHeading("Sessions") }
+                    items(list.others, key = { it.id }) { row ->
+                        SessionItem(row, now, selected == row.id, open)
+                    }
                 }
             }
-            items(rows, key = { it.id }) { row ->
-                HorizontalDivider()
-                Column(
-                    Modifier.fillMaxWidth()
-                        .padding(16.dp)
-                        .testTag("session-${row.id}")
-                        .clearAndSetSemantics { contentDescription = row.label }
-                ) {
-                    Text(
-                        row.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        row.project,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val color = LocalWhalesharkColors.current[row.status.color]
-                        if (
-                            row.session.state == SessionState.WORKING ||
-                                row.session.state == SessionState.NEEDS_YOU
-                        ) {
-                            if (!ValueAnimator.areAnimatorsEnabled())
-                                CircularProgressIndicator(
-                                    progress = { 0.75f },
-                                    modifier = Modifier.size(16.dp),
-                                    color = color,
-                                    strokeWidth = 2.dp,
-                                )
-                            else
-                                CircularProgressIndicator(
-                                    Modifier.size(16.dp),
-                                    color = color,
-                                    strokeWidth = 2.dp,
-                                )
-                            Spacer(Modifier.width(8.dp))
+            SessionAnnouncements(list, listState)
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(text: String) {
+    Text(
+        text,
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+    )
+}
+
+@Composable
+private fun ProjectFilter(list: SessionList, choose: (String?) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("project"),
+        ) {
+            Text("Project: ${list.chosen.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            for (project in list.projects) {
+                DropdownMenuItem(
+                    text = { Text(project.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = {
+                        expanded = false
+                        choose(project.id)
+                    },
+                    modifier =
+                        Modifier.heightIn(min = 48.dp)
+                            .testTag(project.id?.let { "project-$it" } ?: "all-projects"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.SessionAnnouncements(list: SessionList, state: LazyListState) {
+    val host = remember { SnackbarHostState() }
+    val current by rememberUpdatedState(list)
+    LaunchedEffect(state) {
+        var previous = current
+        var visible = emptyList<Any>()
+        snapshotFlow { current to state.layoutInfo.visibleItemsInfo.map { it.key } }
+            .collect { (next, keys) ->
+                if (previous !== next) {
+                    for (row in next.needsYou) {
+                        if (row.id in visible && previous.others.any { it.id == row.id }) {
+                            launch { host.showSnackbar(row.announcement) }
                         }
-                        Text(row.status.words, Modifier.weight(1f), color = color)
-                        Text(ago(row.at, now), style = MaterialTheme.typography.labelMedium)
                     }
                 }
+                previous = next
+                visible = keys
+            }
+    }
+    SnackbarHost(host, Modifier.align(Alignment.BottomCenter))
+}
+
+@Composable
+private fun SessionItem(row: SessionRow, now: Long, selected: Boolean, open: (String) -> Unit) {
+    HorizontalDivider()
+    Surface(
+        color =
+            if (selected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("session-${row.id}")
+                .selectable(selected) { open(row.id) }
+                .clearAndSetSemantics { contentDescription = row.label }
+                .padding(16.dp)
+        ) {
+            Text(
+                row.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                row.project,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val color = LocalWhalesharkColors.current[row.status.color]
+                if (
+                    row.session.state == SessionState.WORKING ||
+                        row.session.state == SessionState.NEEDS_YOU
+                ) {
+                    if (!ValueAnimator.areAnimatorsEnabled())
+                        CircularProgressIndicator(
+                            progress = { 0.75f },
+                            modifier = Modifier.size(16.dp),
+                            color = color,
+                            strokeWidth = 2.dp,
+                        )
+                    else
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            color = color,
+                            strokeWidth = 2.dp,
+                        )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(row.status.words, Modifier.weight(1f), color = color)
+                Text(ago(row.at, now), style = MaterialTheme.typography.labelMedium)
             }
         }
     }

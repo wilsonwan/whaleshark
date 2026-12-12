@@ -134,7 +134,7 @@ export class GitWriter {
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
     return this.#write("git.stage", params.target, async (scene) => {
       if (params.paths === undefined) {
-        await git(scene, ["add", "--all"]);
+        await stageAll(scene);
       } else {
         await checkPaths(scene, params.paths);
         await git(scene, ["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], {
@@ -166,27 +166,8 @@ export class GitWriter {
     return this.#write("git.commit", params.target, async (scene) => {
       const before = await statusBefore(scene);
       checkNoOperation(before);
-      if (before.counts.staged === 0) {
-        throw new MethodError(errorCode.nothingToCommit, nothingStagedMessage);
-      }
-      if (before.counts.conflicted > 0) {
-        throw new MethodError(
-          errorCode.operationInProgress,
-          "Some files are in conflict. Resolve and stage them first.",
-        );
-      }
-      const output = await scene.run({
-        cwd: scene.repository.root,
-        args: ["commit", "--cleanup=whitespace", "--file=-"],
-        input: Buffer.from(params.message),
-        maxStdout: maxWriteStdoutBytes,
-        overflow: "drop",
-      });
-      if (output.code !== 0) throw await commitFailure(scene, output);
-      const commit = await headCommit(scene);
-      if (commit === null) {
-        throw new MethodError(errorCode.gitFailed, "Git made no commit, and gave no reason.");
-      }
+      checkCommit(before, false);
+      const commit = await commitStaged(scene, params.message);
       return { commit, status: await statusAfter(scene) };
     });
   }
@@ -240,7 +221,7 @@ export class GitWriter {
         }
         throw failed(scene, output.stderr);
       }
-      const head = await headCommit(scene);
+      const head = await refCommit(scene, "HEAD");
       return { updated: head !== before.head, status: await statusAfter(scene) };
     });
   }
@@ -251,25 +232,53 @@ export class GitWriter {
       checkNoOperation(before);
       const branch = checkBranch(before);
       const remote = await selectRemote(scene, branch, "push");
-      const ref = `refs/heads/${branch}`;
-      const output = await scene.run({
-        cwd: scene.repository.root,
-        args: [
-          "-c",
-          `remote.${remote}.mirror=false`,
-          "push",
-          "--porcelain",
-          ...(before.upstream === null ? ["--set-upstream"] : []),
-          "--end-of-options",
-          remote,
-          `${ref}:${ref}`,
-        ],
-        maxStdout: maxWriteStdoutBytes,
-        overflow: "drop",
-      });
-      if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
-      return { remote: name(remote), branch: name(branch), status: await statusAfter(scene) };
+      const pushed = await pushBranch(scene, remote, branch, before.upstream !== null);
+      return { ...pushed, status: await statusAfter(scene) };
     });
+  }
+
+  async publish(
+    location: Pick<Scene, "folder" | "repository" | "folders">,
+    {
+      signal,
+      branch,
+      remote,
+      upstream,
+      commit,
+      committed,
+      verify,
+    }: {
+      signal: AbortSignal;
+      branch: string;
+      remote: string;
+      upstream: boolean;
+      commit: ParsedParams<"pullRequests.publish">["commit"];
+      committed: (id: string) => void;
+      verify: () => Promise<void>;
+    },
+  ) {
+    const { clock, runGit } = this.#options;
+    const step = (method: WriteMethod): Scene => {
+      const startedAt = clock.now();
+      const run: Run = async (command) => {
+        try {
+          return await runGit({ ...command, startedAt, signal, timeLimitMs: limits[method].ms });
+        } catch (error) {
+          throw writeFailure(limits[method], error);
+        }
+      };
+      return { ...location, run, remoteUrls: [] };
+    };
+    if (commit) {
+      if (commit.all) {
+        await verify();
+        await stageAll(step("git.stage"));
+      }
+      await verify();
+      committed(await commitStaged(step("git.commit"), commit.message, `refs/heads/${branch}`));
+    }
+    await verify();
+    return pushBranch(step("git.push"), remote, branch, upstream);
   }
 
   async #write<T>(
@@ -297,12 +306,7 @@ export class GitWriter {
       };
       return await slots.hold(repository.gitDir, () => work(scene));
     } catch (error) {
-      const failure =
-        limit.timedOut !== undefined &&
-        error instanceof MethodError &&
-        error.code === errorCode.timedOut
-          ? new MethodError(errorCode.timedOut, limit.timedOut)
-          : error;
+      const failure = writeFailure(limit, error);
       outcome = failure instanceof MethodError ? failure.code : errorCode.internal;
       throw failure;
     } finally {
@@ -313,6 +317,73 @@ export class GitWriter {
       );
     }
   }
+}
+
+function writeFailure(limit: { timedOut?: string }, error: unknown) {
+  return limit.timedOut !== undefined &&
+    error instanceof MethodError &&
+    error.code === errorCode.timedOut
+    ? new MethodError(errorCode.timedOut, limit.timedOut)
+    : error;
+}
+
+export function checkCommit(before: GitRepository, all: boolean) {
+  if (
+    before.counts.staged === 0 &&
+    (!all || (before.counts.unstaged === 0 && before.counts.untracked === 0))
+  ) {
+    throw new MethodError(
+      errorCode.nothingToCommit,
+      all ? "There are no changes to commit." : nothingStagedMessage,
+    );
+  }
+  if (before.counts.conflicted > 0) {
+    throw new MethodError(
+      errorCode.operationInProgress,
+      "Some files are in conflict. Resolve and stage them first.",
+    );
+  }
+}
+
+async function stageAll(scene: Scene) {
+  await git(scene, ["add", "--all"]);
+}
+
+async function commitStaged(scene: Scene, message: string, ref = "HEAD") {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: ["commit", "--cleanup=whitespace", "--file=-"],
+    input: Buffer.from(message),
+    maxStdout: maxWriteStdoutBytes,
+    overflow: "drop",
+  });
+  if (output.code !== 0) throw await commitFailure(scene, output);
+  const commit = await refCommit(scene, ref);
+  if (commit === null) {
+    throw new MethodError(errorCode.gitFailed, "Git made no commit, and gave no reason.");
+  }
+  return commit;
+}
+
+async function pushBranch(scene: Scene, remote: string, branch: string, upstream: boolean) {
+  const ref = `refs/heads/${branch}`;
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: [
+      "-c",
+      `remote.${remote}.mirror=false`,
+      "push",
+      "--porcelain",
+      ...(!upstream ? ["--set-upstream"] : []),
+      "--end-of-options",
+      remote,
+      `${ref}:${ref}`,
+    ],
+    maxStdout: maxWriteStdoutBytes,
+    overflow: "drop",
+  });
+  if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
+  return { remote: name(remote), branch: name(branch) };
 }
 
 async function git(
@@ -373,7 +444,7 @@ async function statusAfter(scene: Scene): Promise<Result<"git.status"> | null> {
   }
 }
 
-function checkNoOperation(repository: GitRepository): void {
+export function checkNoOperation(repository: GitRepository): void {
   if (repository.operation === null) return;
   throw new MethodError(
     errorCode.operationInProgress,
@@ -381,7 +452,7 @@ function checkNoOperation(repository: GitRepository): void {
   );
 }
 
-function checkBranch(repository: GitRepository): string {
+export function checkBranch(repository: GitRepository): string {
   if (repository.branch !== null) return repository.branch;
   throw new MethodError(
     errorCode.noBranch,
@@ -447,10 +518,13 @@ class FolderFinder {
   }
 }
 
-async function headCommit(scene: Scene): Promise<string | null> {
+export async function refCommit(
+  scene: Pick<Scene, "run" | "repository">,
+  ref: string,
+): Promise<string | null> {
   const output = await scene.run({
     cwd: scene.repository.root,
-    args: ["rev-parse", "--verify", "-q", "HEAD"],
+    args: ["rev-parse", "--verify", "-q", ref],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });

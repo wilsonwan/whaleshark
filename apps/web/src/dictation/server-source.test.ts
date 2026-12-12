@@ -1,3 +1,4 @@
+import { record } from "./record";
 import type { DictationState } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readServer } from "../desktop/server";
@@ -240,3 +241,141 @@ describe("choosing the source", () => {
     expect(mock).toHaveBeenCalledOnce();
   });
 });
+
+test("a recording gets only its own events on its original connection through ended", async () => {
+  const { fake, source } = await subscribed();
+  const listener = vi.fn();
+  const begin = source.begin(listener);
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "dictation.ended",
+    data: { dictation: "theirs", reason: "finished", message: null },
+  });
+  const result = { dictation: "ours", model: "cohere-2-nano", liveText: false };
+  fake.replyTo("dictation.begin", { outcome: "result", connection: 1, result });
+  expect(await begin).toEqual({ ok: true, value: result });
+  const piece = { dictation: "ours", piece: 0, text: "Hello" };
+  const send = (connection: number, dictation: string) =>
+    fake.emit({ kind: "event", connection, name: "dictation.text", data: { ...piece, dictation } });
+  send(2, "ours");
+  send(1, "theirs");
+  expect(listener).not.toHaveBeenCalled();
+  send(1, "ours");
+  expect(listener).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "dictation.text", data: piece }),
+  );
+  const params = { dictation: "ours", seq: 0, pcm: "AAA=" };
+  const audio = source.audio(params);
+  expect(fake.requests.at(-1)).toMatchObject({ method: "dictation.audio", params });
+  fake.replyTo("dictation.audio", { outcome: "failure", reason: "timeout" });
+  expect(await audio).toEqual({ ok: false, failure: { message: appFailures.timeout } });
+  void source.finish("ours");
+  expect(fake.requests.at(-1)).toMatchObject({
+    method: "dictation.finish",
+    params: { dictation: "ours" },
+  });
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "dictation.ended",
+    data: { dictation: "ours", reason: "finished", message: null },
+  });
+  send(1, "ours");
+  expect(listener).toHaveBeenCalledTimes(2);
+});
+
+test("a new connection drops a recording even if the next server reuses the id", async () => {
+  const { fake, source } = await subscribed();
+  const listener = vi.fn();
+  const begin = source.begin(listener);
+  fake.replyTo("dictation.begin", {
+    outcome: "result",
+    connection: 1,
+    result: { dictation: "ours", model: "nano", liveText: true },
+  });
+  await begin;
+  fake.setState(withDictation(2));
+  for (const connection of [1, 2])
+    fake.emit({
+      kind: "event",
+      connection,
+      name: "dictation.preview",
+      data: { dictation: "ours", piece: 0, committed: "new", tentative: "" },
+    });
+  expect(listener).not.toHaveBeenCalled();
+  expect(source.state()).toEqual({ status: "unavailable", reason: "subscribing" });
+});
+
+async function capturing() {
+  const { source, fake } = await subscribed();
+  vi.useFakeTimers();
+  const release = vi.fn(async () => {});
+  let chunk!: () => void;
+  const started = vi.fn();
+  const ended = vi.fn();
+  const start = async (_device: string, emit: (pcm: Int16Array) => void) => {
+    chunk = () => emit(new Int16Array([1]));
+    return release;
+  };
+  record(
+    { ...source, microphone: { ...source.microphone, start } },
+    {
+      machine: "forge",
+      started,
+      ended,
+      preview: vi.fn(),
+      text: vi.fn(),
+      transcribing: vi.fn(),
+      missing: vi.fn(),
+    },
+  );
+  await Promise.resolve();
+  const answer = () =>
+    fake.replyTo("dictation.begin", {
+      outcome: "result",
+      connection: 1,
+      result: { dictation: "mine", model: "nano", liveText: false },
+    });
+  return { fake, answer, started, ended, release, chunk };
+}
+
+test("a failed end alongside the begin reply releases the microphone and reports the error", async () => {
+  const { fake, answer, started, ended, release } = await capturing();
+  answer();
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "dictation.ended",
+    data: { dictation: "mine", reason: "failed", message: "Cannot load the engine" },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(started).toHaveBeenCalledExactlyOnceWith("nano");
+  expect(ended).toHaveBeenCalledExactlyOnceWith("error", "Cannot load the engine");
+  expect(release).toHaveBeenCalledOnce();
+});
+
+test.each(["begin", "outstanding", "next"])(
+  "losing the socket during %s identifies the machine even before the state event",
+  async (where) => {
+    const { fake, answer, ended, release, chunk } = await capturing();
+    if (where === "begin")
+      fake.replyTo("dictation.begin", { outcome: "failure", reason: "connection_lost" });
+    else {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      chunk();
+      fake.replyTo("dictation.audio", {
+        outcome: "failure",
+        reason: where === "next" ? "not_connected" : "connection_lost",
+      });
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
+    expect(ended).toHaveBeenCalledExactlyOnceWith(
+      "error",
+      "Lost the connection to forge. Dictation stopped.",
+    );
+    expect(release).toHaveBeenCalledOnce();
+  },
+);

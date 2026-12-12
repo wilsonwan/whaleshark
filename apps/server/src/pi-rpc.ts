@@ -7,7 +7,15 @@ export function fields(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const maxLine = 16 * 1024 * 1024;
+export function dialog(record: Fields) {
+  return (
+    record.type === "extension_ui_request" &&
+    typeof record.method === "string" &&
+    ["confirm", "input", "editor", "select"].includes(record.method)
+  );
+}
+
+export const maxLine = 16 * 1024 * 1024;
 
 export class PiLines {
   #splitter: LineSplitter;
@@ -63,6 +71,7 @@ function validReply(command: Command, record: Fields) {
   if (success === false) return typeof error === "string";
   if (success !== true || error !== undefined) return false;
   switch (command) {
+    case "set_thinking_level":
     case "abort":
       return data === undefined;
     case "get_state":
@@ -74,20 +83,46 @@ function validReply(command: Command, record: Fields) {
       );
     case "clear_queue":
       return fields(data) && texts(data.steering) && texts(data.followUp);
+    case "get_commands":
+    case "get_session_stats":
+    case "compact":
+      return fields(data);
+    case "set_model":
+      return fields(data) && typeof data.provider === "string" && typeof data.id === "string";
+    case "get_available_models":
+      return fields(data) && Array.isArray(data.models);
+    case "get_available_thinking_levels":
+      return fields(data) && Array.isArray(data.levels);
+    case "steer":
     case "prompt":
       return (
         fields(data) &&
         typeof data.disposition === "string" &&
-        ["started", "handled", "queued"].includes(data.disposition)
+        (data.disposition === "handled" ||
+          data.disposition === "queued" ||
+          (command === "prompt" && data.disposition === "started"))
       );
   }
 }
 
-type Command = "prompt" | "get_state" | "abort" | "clear_queue";
+type Command =
+  | "get_commands"
+  | "get_session_stats"
+  | "set_model"
+  | "set_thinking_level"
+  | "get_available_models"
+  | "get_available_thinking_levels"
+  | "steer"
+  | "compact"
+  | "prompt"
+  | "get_state"
+  | "abort"
+  | "clear_queue";
 interface Pending {
   type: Command;
   reply: (record: Fields) => void;
   timer?: unknown;
+  reject?: () => void;
 }
 
 export class PiRpc {
@@ -96,7 +131,7 @@ export class PiRpc {
   #failed: () => void;
   #pending = new Map<string, Pending>();
   #next = 0;
-  #queue: string[] = [];
+  #queue: { line: string; id?: string }[] = [];
   #blocked = false;
   #drainTimer?: unknown;
   #closed = false;
@@ -107,28 +142,53 @@ export class PiRpc {
     this.#failed = failed;
   }
 
-  send(type: Command, reply: (record: Fields) => void, message?: string) {
+  request(type: Command, args: Fields = {}, observe?: (record: Fields) => void): Promise<Fields> {
+    return new Promise((resolve, reject) => {
+      const failed = () => reject(new Error("Pi stopped answering."));
+      const received = (record: Fields) => {
+        observe?.(record);
+        resolve(record);
+      };
+      if (!this.send(type, received, args, failed)) failed();
+    });
+  }
+
+  send(
+    type: Command,
+    reply: (record: Fields) => void,
+    args: Fields | ((id: string) => Fields) = {},
+    reject?: () => void,
+  ) {
     if (this.#closed) return;
     if (this.#pending.size >= 16) {
       this.#fail();
       return;
     }
     const id = String(++this.#next);
-    const pending: Pending = { type, reply };
-    if (type !== "abort") pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    const value = typeof args === "function" ? args(id) : args;
+    const pending: Pending = { type, reply, reject };
+    if (type !== "abort" && type !== "compact")
+      pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
     this.#pending.set(id, pending);
-    this.#write({ id, type, message });
+    this.#write({ id, type, ...value }, id);
     return id;
+  }
+
+  compactionEnded() {
+    for (const pending of this.#pending.values()) {
+      if (pending.type === "compact" && pending.timer === undefined)
+        pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    }
   }
 
   cancel(id: string) {
     this.#write({ id, type: "extension_ui_response", cancelled: true });
   }
 
-  #write(value: Fields) {
+  #write(value: Fields, id?: string) {
     if (this.#closed) return;
     if (this.#queue.length >= 16) return this.#fail();
-    this.#queue.push(JSON.stringify(value) + "\n");
+    this.#queue.push({ line: JSON.stringify(value) + "\n", id });
     this.#flush();
   }
 
@@ -137,7 +197,7 @@ export class PiRpc {
       this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
     while (!this.#blocked && this.#queue.length) {
       if (!this.#input.writable) return this.#fail();
-      if (!this.#input.write(this.#queue.shift()!)) {
+      if (!this.#input.write(this.#queue.shift()!.line)) {
         this.#blocked = true;
         this.#drainTimer = this.#clock.setTimeout(() => this.#fail(), 30000);
         this.#input.once("drain", () => {
@@ -164,9 +224,16 @@ export class PiRpc {
     return true;
   }
 
+  discardWaiting(id: string) {
+    if (!this.#queue.some((write) => write.id === id)) return false;
+    this.discard(id);
+    return true;
+  }
+
   discard(id: string) {
     const pending = this.#pending.get(id);
     this.#pending.delete(id);
+    this.#queue = this.#queue.filter((write) => write.id !== id);
     if (pending?.timer !== undefined) this.#clock.clearTimeout(pending.timer);
   }
 
@@ -177,12 +244,16 @@ export class PiRpc {
 
   close() {
     this.#closed = true;
-    this.finishTurn();
+    for (const pending of this.#pending.values()) pending.reject?.();
+    for (const id of this.#pending.keys()) this.discard(id);
+    this.#queue = [];
+    this.#clearDrainTimer();
   }
 
   finishTurn() {
-    this.#clearDrainTimer();
-    for (const id of this.#pending.keys()) this.discard(id);
-    this.#queue = [];
+    for (const [id, pending] of this.#pending) {
+      if (!pending.reject && pending.type !== "get_commands") this.discard(id);
+    }
+    if (!this.#pending.size && !this.#queue.length) this.#clearDrainTimer();
   }
 }

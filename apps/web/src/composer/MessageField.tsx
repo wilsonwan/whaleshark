@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import { maxMessageLength, type GitTarget } from "@whaleshark/protocol";
-import { ArrowUp, Paperclip } from "lucide-react";
+import { ArrowUp, LoaderCircle, Paperclip } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -28,11 +28,13 @@ export type SendLabel = "Send" | "Steer" | "Queue";
 export function SendButton({
   onClick,
   disabled,
+  finishing,
   reason,
   label = "Send",
 }: {
   onClick: () => void;
   disabled?: boolean;
+  finishing?: boolean;
   reason?: string;
   label?: SendLabel;
 }) {
@@ -48,14 +50,19 @@ export function SendButton({
       }
     >
       <BaseButton
-        aria-label={label}
+        aria-label={finishing ? "Finishing dictation…" : label}
+        aria-busy={finishing}
         onClick={onClick}
-        disabled={disabled || !!reason}
+        disabled={disabled || !!reason || finishing}
         aria-description={reason}
         focusableWhenDisabled={!!reason}
         className="flex size-7 shrink-0 items-center justify-center rounded-full bg-btn-primary text-btn-primary-fg transition-colors not-data-disabled:hover:bg-btn-primary-hover disabled:cursor-not-allowed disabled:opacity-45 data-disabled:cursor-not-allowed data-disabled:opacity-45 [&_svg]:size-4 [&_svg]:stroke-[2]"
       >
-        <ArrowUp aria-hidden />
+        {finishing ? (
+          <LoaderCircle className="animate-spin" aria-hidden />
+        ) : (
+          <ArrowUp aria-hidden />
+        )}
       </BaseButton>
     </Tooltip>
   );
@@ -93,7 +100,8 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure } = draft.read();
+  const { chips, taking, failure, insertion } = draft.read();
+  const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const suggestions = useSuggestions(
@@ -123,11 +131,32 @@ export function MessageField({
     if (!element) return;
     element.style.height = "auto";
     element.style.height = `${element.scrollHeight}px`;
-  }, [field, value]);
+    const undone = restore.current;
+    if (undone) {
+      restore.current = undefined;
+      element.setSelectionRange(undone.start, undone.end);
+      element.scrollTop = undone.scroll;
+    } else if (insertion) {
+      element.setSelectionRange(insertion.caret, insertion.caret);
+      element.scrollTop = insertion.scroll;
+    }
+  }, [field, value, insertion]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an input method composes text, its keys belong to it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      insertion &&
+      !readOnly &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "z"
+    ) {
+      event.preventDefault();
+      restore.current = insertion;
+      onChange(insertion.original);
+      return;
+    }
     if (suggestions.keyDown(event)) return;
     if (
       event.key === "ArrowUp" &&

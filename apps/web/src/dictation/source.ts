@@ -1,4 +1,10 @@
-import type { DictationDevice, DictationState } from "@whaleshark/protocol";
+import type {
+  DictationDevice,
+  DictationState,
+  KnownEvent,
+  Params,
+  Result,
+} from "@whaleshark/protocol";
 import {
   createContext,
   createElement,
@@ -6,12 +12,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { Microphone } from "./microphone";
 import type { Outcome } from "../sessions/project-actions";
 
-export interface MachineDictation extends DictationState {
-  /** True while a dictation runs on the machine. False when the server does not say. */
-  dictating: boolean;
-}
+export type MachineDictation = DictationState;
 
 export type UnavailableReason =
   | "not-connected"
@@ -24,6 +28,12 @@ export type DictationStatus =
   | { status: "available"; state: MachineDictation }
   | { status: "unavailable"; reason: UnavailableReason };
 
+export type DictationEvent = Extract<
+  KnownEvent,
+  { name: "dictation.preview" | "dictation.text" | "dictation.ended" }
+>;
+export type DictationListener = (event: DictationEvent) => void;
+
 export interface DictationChange {
   model?: string;
   device?: DictationDevice;
@@ -32,9 +42,14 @@ export interface DictationChange {
 /** No action changes the state itself: what it does reaches the UI as a new state. */
 export interface DictationSource {
   readonly sample: boolean;
+  readonly microphone: Microphone;
   /** The same object until the next change. */
   state: () => DictationStatus;
   subscribe: (listener: () => void) => () => void;
+  begin: (listener: DictationListener) => Promise<Outcome<Result<"dictation.begin">>>;
+  audio: (chunk: Params<"dictation.audio">) => Promise<Outcome<void>>;
+  finish: (dictation: string) => Promise<Outcome<void>>;
+  cancel: (dictation: string) => Promise<Outcome<void>>;
   configure: (change: DictationChange) => Promise<Outcome<void>>;
   download: (model: string) => Promise<Outcome<void>>;
   cancelDownload: (model: string) => Promise<Outcome<void>>;

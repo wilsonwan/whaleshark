@@ -1,3 +1,4 @@
+import type { Bar } from "./dictate";
 import type { Attachment, AttachmentKind } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { newSessionKey } from "../new-session/memory";
@@ -29,6 +30,8 @@ export function readyFiles(chips: readonly Chip[]) {
 }
 
 interface DraftState {
+  dictation?: Bar;
+  insertion?: { original: string; start: number; end: number; caret: number; scroll: number };
   text: string;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];
@@ -43,7 +46,14 @@ export class Draft {
   read = () => this.#state;
 
   get occupied() {
-    return !!this.#state.text || this.#state.chips.length > 0 || this.#state.taking !== null;
+    const kind = this.#state.dictation?.kind;
+    return (
+      kind === "listening" ||
+      kind === "transcribing" ||
+      !!this.#state.text ||
+      this.#state.chips.length > 0 ||
+      this.#state.taking !== null
+    );
   }
 
   subscribe = (listener: () => void) => {
@@ -54,7 +64,11 @@ export class Draft {
   };
 
   update(change: Partial<DraftState>) {
-    this.#state = { ...this.#state, ...change };
+    this.#state = {
+      ...this.#state,
+      ...(change.text !== undefined && { insertion: undefined }),
+      ...change,
+    };
     for (const listener of this.#listeners) listener();
   }
 

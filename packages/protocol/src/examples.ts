@@ -233,7 +233,7 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree", unknown>>,
+  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest", unknown>>,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -490,7 +490,18 @@ const directoryChanged = [
     epoch,
     previous: 21,
     seq: 22,
-    entities: [listedSession(22, sessionId, "done", { pinnedAt: 1765451200000 }, "Fix the build")],
+    entities: [
+      listedSession(
+        22,
+        sessionId,
+        "done",
+        {
+          pinnedAt: 1765451200000,
+          pullRequest: { number: 42, state: "draft", checks: "pending", failed: 0, pending: 1 },
+        },
+        "Fix the build",
+      ),
+    ],
   },
   // A turn ended while the session was snoozed: it woke, and is unread.
   {
@@ -550,7 +561,7 @@ const directoryChanged = [
     epoch,
     previous: 30,
     seq: 31,
-    entities: [listedSession(31, otherSessionId, "idle", { worktree: null })],
+    entities: [listedSession(31, otherSessionId, "idle", { worktree: null, pullRequest: null })],
   },
 ];
 
@@ -2375,6 +2386,32 @@ const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: 
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
 
+const term = { id: "term-1", term: "Whaleshark", heardAs: ["well shark"], updated: 1700000000000 };
+const wordListChanged = [{ project: null }, { project: apiId }];
+const wordList = {
+  params: wordListChanged,
+  result: [
+    { project: null, terms: [term], limit: 500 },
+    { project: apiId, terms: [], limit: 500 },
+  ],
+};
+const addTerm = {
+  params: [{ project: null, term: term.term, heardAs: term.heardAs }],
+  result: [term],
+};
+const updateTerm = {
+  params: [
+    { id: term.id, term: term.term },
+    { id: term.id, heardAs: term.heardAs },
+  ],
+  result: [term],
+};
+const removeTerm = { params: [{ id: term.id }], result: [{}] };
+const addHeardAs = {
+  params: [{ project: apiId, term: term.term, heardAs: "well shark" }],
+  result: [term],
+};
+
 const dictationId = "5d2f6a3e-8c1b-4e7a-9b04-1f3c2a6d7e90";
 const dictationBegin = {
   params: [{}],
@@ -2530,6 +2567,9 @@ const worktreeRefusals = [
 ];
 
 const dictationRefusals = [
+  refusal(8100, "word_list_full", "The list already holds 500 terms"),
+  refusal(8101, "term_exists", "The list already holds this term"),
+  refusal(8102, "heard_as_taken", "Another term uses this spelling"),
   refusal(600, "invalid_params", "This server has no dictation model with the id whisper-large"),
   refusal(601, "download_busy", "Another model is downloading, so this one cannot start"),
   refusal(
@@ -2735,6 +2775,62 @@ function replies(firstId: number, results: readonly unknown[]) {
   return results.map((result, index) => ({ type: "reply", id: firstId + index, result }));
 }
 
+const linkedPull = {
+  number: 42,
+  state: "draft",
+  title: "Fix login",
+  url: "https://github.com/acme/widget/pull/42",
+  head: "topic",
+  base: "main",
+  headCommit: "a".repeat(40),
+  linkedBy: "published",
+  checkedAt: 1765451200000,
+  checks: {
+    summary: "pending",
+    counts: { failed: 0, passed: 0, pending: 1, skipped: 0 },
+    items: [{ name: "build", state: "pending", url: null }],
+    truncated: false,
+  },
+};
+const pullReading = {
+  branch: "topic",
+  upstream: true,
+  suggestedBase: "main",
+  repository: { forge: "github", owner: "acme", name: "widget" },
+  pullRequest: linkedPull,
+};
+const pullGet = {
+  params: [{ session: sessionId }],
+  result: [
+    pullReading,
+    { branch: null, upstream: false, repository: null, suggestedBase: null, pullRequest: null },
+  ],
+};
+const pullRefresh = {
+  params: [{ session: sessionId, force: true }],
+  result: [{ ...pullReading, pullRequest: { ...linkedPull, linkedBy: "branch", url: null } }],
+};
+const pullPublish = {
+  params: [
+    {
+      session: sessionId,
+      title: "Fix login",
+      body: "Keep the cookie.",
+      base: "main",
+      draft: true,
+      commit: { message: "Fix login", all: true },
+    },
+  ],
+  result: [
+    {
+      created: true,
+      commit: linkedPull.headCommit,
+      pushed: { remote: "origin", branch: "topic" },
+      pullRequest: linkedPull,
+    },
+  ],
+};
+
 const forgeAccount = {
   params: [{ forge: "github" }, { forge: "github", refresh: true }],
   result: [
@@ -2818,6 +2914,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.setKey", 670, dictationSetKey.params),
     ...requests("dictation.removeKey", 673, dictationRemoveKey.params),
     ...requests("dictation.consent", 676, dictationConsent.params),
+    ...requests("dictation.begin", 683, [{ project: apiId }]),
+    ...requests("dictation.wordList", 8110, wordList.params),
+    ...requests("dictation.addTerm", 8120, addTerm.params),
+    ...requests("dictation.updateTerm", 8130, updateTerm.params),
+    ...requests("dictation.removeTerm", 8140, removeTerm.params),
+    ...requests("dictation.addHeardAs", 8150, addHeardAs.params),
     ...requests("dictation.begin", 680, dictationBegin.params),
     ...requests("dictation.audio", 690, dictationAudio.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
@@ -2830,6 +2932,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("pullRequests.get", 1810, pullGet.params),
+    ...requests("pullRequests.refresh", 1820, pullRefresh.params),
+    ...requests("pullRequests.publish", 1830, pullPublish.params),
     ...requests("forge.account", 1700, forgeAccount.params),
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
@@ -2884,6 +2989,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(670, dictationSetKey.result),
     ...replies(673, dictationRemoveKey.result),
     ...replies(676, dictationConsent.result),
+    ...replies(8110, wordList.result),
+    ...replies(8120, addTerm.result),
+    ...replies(8130, updateTerm.result),
+    ...replies(8140, removeTerm.result),
+    ...replies(8150, addHeardAs.result),
     ...replies(680, dictationBegin.result),
     ...replies(690, dictationAudio.result),
     ...replies(700, dictationFinish.result),
@@ -2896,6 +3006,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(1810, pullGet.result),
+    ...replies(1820, pullRefresh.result),
+    ...replies(1830, pullPublish.result),
+    refusal(
+      1831,
+      "same_branch",
+      "This branch is the base branch. Move the work to a branch of its own before you publish.",
+    ),
     ...replies(1700, forgeAccount.result),
     refusal(1703, "forge_unavailable", forgeAccount.result[2]!.message!),
     refusal(1704, "forge_signed_out", forgeAccount.result[1]!.message!),
@@ -2952,6 +3070,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
@@ -3706,6 +3825,9 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "pullRequests.get": pullGet,
+  "pullRequests.refresh": pullRefresh,
+  "pullRequests.publish": pullPublish,
   "forge.account": forgeAccount,
   "files.list": filesList,
   "files.read": filesRead,
@@ -3720,6 +3842,11 @@ export const methodExamples: Record<
   "dictation.setKey": dictationSetKey,
   "dictation.removeKey": dictationRemoveKey,
   "dictation.consent": dictationConsent,
+  "dictation.wordList": wordList,
+  "dictation.addTerm": addTerm,
+  "dictation.updateTerm": updateTerm,
+  "dictation.removeTerm": removeTerm,
+  "dictation.addHeardAs": addHeardAs,
   "dictation.begin": dictationBegin,
   "dictation.audio": dictationAudio,
   "dictation.finish": dictationFinish,
@@ -3747,6 +3874,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "directory.changed": directoryChanged,
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
+  "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
   "dictation.text": dictationText,
   "dictation.preview": dictationPreview,

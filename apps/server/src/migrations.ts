@@ -282,6 +282,55 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 16,
+    name: "store personal and project dictation word lists",
+    run(db) {
+      db.exec(`
+        CREATE TABLE word_list_terms (
+          id TEXT NOT NULL PRIMARY KEY,
+          project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
+          term TEXT NOT NULL,
+          term_key TEXT NOT NULL,
+          heard_as TEXT NOT NULL,
+          updated INTEGER NOT NULL
+        ) STRICT;
+        CREATE UNIQUE INDEX word_list_spelling ON word_list_terms (ifnull(project_id, ''), term_key);
+        CREATE INDEX word_list_project ON word_list_terms (project_id);
+      `);
+    },
+  },
+  {
+    number: 17,
+    name: "link sessions to pull requests",
+    run(db) {
+      db.exec(`
+        CREATE TABLE session_pull_requests (
+          session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+          forge TEXT NOT NULL,
+          host TEXT NOT NULL,
+          owner TEXT NOT NULL,
+          name TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          url TEXT,
+          title TEXT NOT NULL,
+          state TEXT NOT NULL,
+          head TEXT NOT NULL,
+          base TEXT NOT NULL,
+          head_commit TEXT NOT NULL,
+          checks TEXT NOT NULL,
+          linked_by TEXT NOT NULL,
+          linked_at INTEGER NOT NULL,
+          checked_at INTEGER NOT NULL,
+          summary TEXT GENERATED ALWAYS AS (json_object(
+            'number', number, 'state', state, 'checks', json_extract(checks, '$.summary'),
+            'failed', min(99999, json_extract(checks, '$.counts.failed')),
+            'pending', min(99999, json_extract(checks, '$.counts.pending'))
+          )) STORED
+        ) STRICT;
+      `);
+    },
+  },
 ];
 
 /**
