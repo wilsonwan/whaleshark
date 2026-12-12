@@ -33,7 +33,12 @@ const milestone = z.object({
 
 const times = { createdAt: safeCount(), updatedAt: safeCount() };
 const body = { body: codePointsUpTo(65_536), cut: z.boolean() };
+export function redactForgeTokens(text: string) {
+  return text.replace(/(?:gh[pousr]_|github_pat_)[\w.-]+/gi, "***");
+}
+
 const commentId = z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/);
+const threadId = commentId.refine((id) => redactForgeTokens(id) === id);
 const comment = z.object({
   id: commentId,
   author,
@@ -110,6 +115,7 @@ const thread = z.object({
   canResolve: z.boolean(),
   canReply: z.boolean(),
 });
+const mergeMethod = z.enum(["merge", "squash", "rebase"]);
 const pullRequest = pullSummary.extend({
   ...detail,
   checks,
@@ -119,7 +125,7 @@ const pullRequest = pullSummary.extend({
   requestedReviewers: z.array(person).max(20),
   threads: z.array(thread).max(100),
   threadsMore: z.boolean(),
-  mergeMethods: z.array(z.enum(["merge", "squash", "rebase"])).max(3),
+  mergeMethods: z.array(mergeMethod).max(3),
   viewer: z.object({ canEdit: z.boolean(), canMerge: z.boolean(), canReview: z.boolean() }),
 });
 
@@ -288,22 +294,114 @@ const subIssue = existing.extend({ child: number }).refine((value) => value.numb
 const counts = z.object({ subIssues: issueSummary.shape.subIssues.unwrap() });
 const accepted = z.object({ run: forgeRunSummarySchema });
 
-function fits(value: unknown) {
+const headCommit = pullRequestSchema.shape.headCommit;
+const lineFields = {
+  path: forgeFilePathSchema,
+  side: thread.shape.side,
+  line: number,
+  startLine: number.optional(),
+  body: commentText,
+};
+function validRange({ line, startLine }: { line: number; startLine?: number }) {
+  return startLine === undefined || startLine < line;
+}
+const reviewComment = z.object(lineFields).refine(validRange);
+const changedPull = z.object({ pullRequest: pullSummary });
+const submittedReview = z.object({
+  state: z.enum(["approved", "changes-requested", "commented"]),
+  submittedAt: safeCount(),
+});
+const autoMerge = z.discriminatedUnion("enabled", [
+  z.object({ enabled: z.literal(true), method: mergeMethod }),
+  z.object({ enabled: z.literal(false), method: z.null() }),
+]);
+
+export type ForgeReviewComment = z.output<typeof reviewComment>;
+export type ForgeSubmittedReview = z.output<typeof submittedReview>;
+export type ForgeMergeMethod = z.output<typeof mergeMethod>;
+export type ForgeAutoMerge = z.output<typeof autoMerge>;
+
+function fits(value: unknown, mib = 1) {
   try {
-    return byteLength(JSON.stringify(value)) <= 1024 * 1024;
+    return byteLength(JSON.stringify(value)) <= mib * 1024 * 1024;
   } catch {
     return false;
   }
 }
 
-function write<P, R>(params: z.ZodType<P, P>, result: z.ZodType<R, R>) {
+function write<P, R>(params: z.ZodType<P, P>, result: z.ZodType<R, R>, requestMiB = 1) {
   return {
-    params: z.custom<P>(fits).pipe(params),
+    params: z.custom<P>((value) => fits(value, requestMiB)).pipe(params),
     result: z.custom<R>(fits).pipe(result),
   };
 }
 
 export const forgeMethods = {
+  "forge.lineComment": write(
+    existing.extend({ ...lineFields, commit: headCommit }).refine(validRange),
+    z.object({ comment }),
+  ),
+  "forge.reply": write(
+    existing.extend({ thread: threadId, body: commentText }),
+    z.object({ comment }),
+  ),
+  "forge.review": write(
+    existing
+      .extend({
+        commit: headCommit,
+        event: z.enum(["approve", "request-changes", "comment"]),
+        body: z.union([z.literal(""), commentText]),
+        comments: z.array(reviewComment).max(50),
+      })
+      .refine(({ event, body }) => event === "approve" || body !== ""),
+    z.object({ review: submittedReview }),
+    14,
+  ),
+  "forge.resolveThread": write(
+    existing.extend({ thread: threadId, resolved: z.boolean() }),
+    z.object({ thread: z.object({ id: commentId, resolved: z.boolean() }) }),
+  ),
+  "forge.editPullRequest": write(
+    existing
+      .extend({
+        title: title.optional(),
+        body: description.optional(),
+        expectedUpdatedAt: safeCount(),
+      })
+      .refine(({ title, body }) => title !== undefined || body !== undefined),
+    changedPull,
+  ),
+  "forge.setDraft": write(existing.extend({ draft: z.boolean() }), changedPull),
+  "forge.updateBranch": write(
+    existing.extend({ expectedHead: headCommit }),
+    z.object({ accepted: z.literal(true) }),
+  ),
+  "forge.merge": write(
+    existing
+      .extend({
+        method: mergeMethod,
+        expectedHead: headCommit,
+        title: title.optional(),
+        message: description.optional(),
+      })
+      .refine(
+        ({ method, title, message }) =>
+          method !== "rebase" || (title === undefined && message === undefined),
+      ),
+    z.object({ merged: z.literal(true), commit: headCommit.nullable() }),
+  ),
+  "forge.setAutoMerge": write(
+    z.discriminatedUnion("enabled", [
+      existing.extend({ enabled: z.literal(true), method: mergeMethod, expectedHead: headCommit }),
+      existing.extend({
+        enabled: z.literal(false),
+        method: z.never().optional(),
+        expectedHead: z.never().optional(),
+      }),
+    ]),
+    z.object({ autoMerge }),
+  ),
+  "forge.setPullRequestState": write(existing.extend({ state: issueState }), changedPull),
   "forge.createIssue": write(
     destination.extend({
       title,

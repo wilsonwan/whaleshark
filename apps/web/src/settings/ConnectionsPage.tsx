@@ -1,3 +1,4 @@
+import { appVersionLabel } from "./app-version";
 import { protocolMajor } from "@whaleshark/protocol";
 import { useEffect, useState, type ReactNode } from "react";
 import { ServerSetup, SetupMessage, useDesktop } from "../connection/ServerSetup";
@@ -148,7 +149,7 @@ function MachineRow({
             <Detail term="Server protocol">{server.protocol}</Detail>
           </>
         ) : null}
-        {!entry && app ? <Detail term="App version">{app.version}</Detail> : null}
+        {!entry && app ? <Detail term="App version">{appVersionLabel(app.version)}</Detail> : null}
         {!entry && carriedServer ? (
           <Detail term="Server in this app">{carriedServer.version}</Detail>
         ) : null}

@@ -1,9 +1,9 @@
 import type { Notification } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
 
-type Kind = "approval" | "question" | "finished" | "failed";
-type Setting = "off" | "quiet" | "sound" | "quiet-away";
-const defaults: Record<Kind, Setting> = {
+export type Kind = "approval" | "question" | "finished" | "failed";
+export type Setting = "off" | "quiet" | "sound" | "quiet-away";
+export const defaults: Record<Kind, Setting> = {
   approval: "sound",
   question: "sound",
   finished: "quiet-away",

@@ -320,6 +320,16 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "usage.report": noSessions,
     "attachments.upload": noAttachments,
     "files.find": noProjects,
+    "forge.lineComment": noProjects,
+    "forge.reply": noProjects,
+    "forge.review": noProjects,
+    "forge.resolveThread": noProjects,
+    "forge.editPullRequest": noProjects,
+    "forge.setDraft": noProjects,
+    "forge.updateBranch": noProjects,
+    "forge.merge": noProjects,
+    "forge.setAutoMerge": noProjects,
+    "forge.setPullRequestState": noProjects,
   };
 };
 

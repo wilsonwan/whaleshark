@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { verifySchemes } from "./apk-certificate.ts";
-import { appVersion } from "./release-version.ts";
+import { readRelease } from "./android-setup-export.ts";
+import { appVersion, checkVersion } from "./release-version.ts";
 
 const apk = "apps/android/app/build/outputs/apk/release/app-release.apk";
 const signingFolder = "whaleshark-signing";
@@ -52,7 +53,15 @@ type RunGradle = (
   options: { cwd: string; env: NodeJS.ProcessEnv; stdio: "ignore" },
 ) => { status: number | null };
 
+export function signingList(env: NodeJS.ProcessEnv) {
+  if (env.SERVER_RELEASE !== "true") return;
+  const path = resolve(tempFile(env, "server-release"), "server-release.json");
+  checkVersion(readRelease(path).version);
+  return path;
+}
+
 export function buildSignedApk(env: NodeJS.ProcessEnv, run: RunGradle = spawnSync) {
+  const list = signingList(env);
   const signing = {
     WHALESHARK_SIGNING_KEYSTORE: tempFile(env, storeName),
     WHALESHARK_SIGNING_STORE_PASSWORD: secret(env, "ANDROID_RELEASE_STORE_PASSWORD"),
@@ -71,6 +80,7 @@ export function buildSignedApk(env: NodeJS.ProcessEnv, run: RunGradle = spawnSyn
   }
   const args = [
     ...gradleArgs,
+    ...(list ? [`-Pwhaleshark.serverRelease=${list}`] : []),
     `-Dorg.gradle.daemon.registry.base=${join(directory, "daemon")}`,
     `--project-cache-dir=${join(directory, "project")}`,
   ];
@@ -91,7 +101,8 @@ export async function packageApk(source = apk) {
   writeFileSync(target + ".sha256", `${hash.digest("hex")}  ${name}\n`);
 }
 
-export function checkSigning(env: NodeJS.ProcessEnv) {
+export async function checkSigning(env: NodeJS.ProcessEnv) {
+  const list = signingList(env);
   const expected = tempFile(env, "whaleshark-expected.txt");
   const testEnv = {
     ...env,
@@ -132,7 +143,7 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
     });
     if (debug.status !== 0) throw new Error("Release signing settings broke the debug build.");
   }
-  keytool([
+  const generate = [
     "-genkeypair",
     "-keyalg",
     "RSA",
@@ -144,7 +155,8 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
     "JKS",
     "-keypass:env",
     "ANDROID_RELEASE_KEY_PASSWORD",
-  ]);
+  ];
+  keytool(generate);
   buildSignedApk(testEnv, (command, args, options) =>
     spawnSync(command, [...args, ":app:testReleaseSigning"], options),
   );
@@ -161,7 +173,11 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
     });
   };
   if (verify(digest).status !== 0) throw new Error("The throwaway signature did not verify.");
-  const wrong = "0".repeat(64);
+  testEnv.ANDROID_RELEASE_KEY_ALIAS = "different";
+  keytool(generate);
+  const wrong = createHash("sha256")
+    .update(keytool(["-exportcert"]))
+    .digest("hex");
   const mismatch = verify(wrong);
   if (
     mismatch.status !== 1 ||
@@ -181,4 +197,5 @@ export function checkSigning(env: NodeJS.ProcessEnv) {
   if (partial.status !== 1 || !partial.stderr.includes(message)) {
     throw new Error("Gradle did not reject incomplete signing settings as expected.");
   }
+  if (list) await packageApk();
 }
