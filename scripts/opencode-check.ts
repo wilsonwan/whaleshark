@@ -4,8 +4,9 @@ import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { PlanLimits } from "../apps/server/src/usage/limits.ts";
 import { installedOpenCode, openCodeAdapter } from "../apps/server/src/opencode.ts";
 import { startOpenCode } from "../apps/server/src/opencode-process.ts";
-import { OpenCodeModels } from "../apps/server/src/opencode-models.ts";
-import { fields, type OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
+import { openCodeTokens } from "../apps/server/src/opencode-usage.ts";
+import { openCodeModelId, OpenCodeModels } from "../apps/server/src/opencode-models.ts";
+import { fields, maxEventBytes, type OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { createInterface } from "node:readline/promises";
 import { answerSchema } from "../packages/protocol/src/index.ts";
@@ -15,6 +16,7 @@ import { once } from "node:events";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { LineSplitter } from "../apps/server/src/agent-process.ts";
 import { serverArgs, socketPathFor } from "../apps/server/src/paths.ts";
 import {
@@ -410,7 +412,7 @@ async function snapshot(folder: string) {
     const usage = await http.get("/experimental/session/" + id + "/context/usage");
     const data =
       fields(usage) && fields(usage.data) && usage.data.sessionID === id ? usage.data : undefined;
-    return { id, model, assistant, seq: data?.throughSeq, window: data?.window };
+    return { id, model, seq: data?.throughSeq, window: data?.window };
   });
 }
 
@@ -602,36 +604,108 @@ async function conversationCheck(
   return session;
 }
 
-export function usageMatches(report: Result<"usage.report">, assistant: unknown) {
-  if (!fields(assistant) || !fields(assistant.model) || !fields(assistant.tokens)) return false;
-  const { tokens, model, cost } = assistant;
-  const row = report.rows[0];
+export function usageReference(dataDir: string, session: string) {
+  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+  try {
+    const reference = db
+      .prepare("SELECT agent_reference FROM sessions WHERE id = ? AND agent = 'opencode'")
+      .get(session)?.agent_reference;
+    if (typeof reference !== "string" || !/^ses_[a-zA-Z0-9_-]{1,1020}$/.test(reference))
+      throw new Error("Could not find the OpenCode session for this turn.");
+    return reference;
+  } finally {
+    db.close();
+  }
+}
+
+export async function usageMatches(
+  http: Pick<OpenCodeHttp, "get">,
+  reference: string,
+  session: string,
+  models: Result<"usage.report">,
+  sessions: Result<"usage.report">,
+) {
+  const model = models.rows[0];
+  const own = sessions.rows[0];
+  if (
+    models.rows.length !== 1 ||
+    !("model" in model) ||
+    model.agent !== "opencode" ||
+    sessions.rows.length !== 1 ||
+    !("session" in own) ||
+    own.session !== session ||
+    own.agent !== "opencode"
+  )
+    return false;
+  const budget = { remaining: maxEventBytes };
+  let input = 0,
+    output = 0,
+    cacheRead = 0,
+    cacheWrite = 0,
+    micros = 0;
+  const ids = new Set<string>();
+  let query = "type=assistant&order=desc&limit=200";
+  for (;;) {
+    const page = await http.get("/session/" + reference + "/message?" + query, budget);
+    if (!fields(page) || !Array.isArray(page.data) || !page.data.length || page.data.length > 200)
+      return false;
+    for (const message of page.data) {
+      if (
+        !fields(message) ||
+        message.type !== "assistant" ||
+        (message.sessionID !== undefined && message.sessionID !== reference) ||
+        typeof message.id !== "string" ||
+        !message.id.startsWith("msg_") ||
+        message.id.length > 1024 ||
+        ids.has(message.id) ||
+        ids.size >= 1000 ||
+        openCodeModelId(message.model) !== model.model
+      )
+        return false;
+      ids.add(message.id);
+      const { cost } = message;
+      const tokens = openCodeTokens.safeParse(message.tokens);
+      if (!tokens.success || typeof cost !== "number" || !Number.isFinite(cost) || cost < 0)
+        return false;
+      input += tokens.data.input;
+      output += tokens.data.output + (tokens.data.reasoning ?? 0);
+      cacheRead += tokens.data.cache.read;
+      cacheWrite += tokens.data.cache.write;
+      micros += Number(dollarMicros(cost));
+    }
+    const next = fields(page.cursor) ? page.cursor.next : undefined;
+    if (next === undefined || next === null) break;
+    if (typeof next !== "string" || !next || next.length > 4096) return false;
+    query = "cursor=" + encodeURIComponent(next) + "&limit=200";
+  }
   return (
-    report.rows.length === 1 &&
-    "model" in row &&
-    row.agent === "opencode" &&
-    row.model === model.providerID + "/" + model.id &&
-    row.turns === 1 &&
-    row.priced === "reported" &&
-    typeof cost === "number" &&
-    Number.isFinite(cost) &&
-    cost >= 0 &&
-    row.reportedCostMicros === Number(dollarMicros(cost)) &&
-    fields(tokens.cache) &&
-    row.cacheRead === tokens.cache.read &&
-    row.cacheWrite === tokens.cache.write &&
-    row.input === tokens.input &&
-    typeof tokens.output === "number" &&
-    typeof tokens.reasoning === "number" &&
-    row.output === tokens.output + tokens.reasoning &&
-    row.output > 0
+    output > 0 &&
+    [model, own].every(
+      (row) =>
+        row.turns === 1 &&
+        row.priced === "reported" &&
+        row.input === input &&
+        row.output === output &&
+        row.cacheRead === cacheRead &&
+        row.cacheWrite === cacheWrite &&
+        row.reportedCostMicros === micros,
+    )
   );
 }
 
-export function checkedLimits(reading: AgentLimits, before?: string, after?: string) {
+export function checkedLimits(
+  reading: AgentLimits,
+  started: number,
+  finished: number,
+  before?: string,
+  after?: string,
+) {
   return (
     reading.agent === "opencode" &&
     reading.state === "ok" &&
+    reading.readAt !== null &&
+    reading.readAt >= started &&
+    reading.readAt <= finished &&
     !!reading.limits?.windows.length &&
     !reading.spendReset &&
     before === after
@@ -651,11 +725,12 @@ async function checkLimits(folder: string, result: CheckResult) {
   try {
     await inspectHistory(folder, async (http) => {
       const before = await latestSession(http);
+      const started = Date.now();
       let reading = (await cache.list()).agents[0];
       while (reading.state === "waiting") reading = (await cache.list()).agents[0];
       result(
         "OpenCode plan limits without a new session",
-        checkedLimits(reading, before, await latestSession(http)),
+        checkedLimits(reading, started, Date.now(), before, await latestSession(http)),
       );
     });
   } finally {
@@ -759,15 +834,16 @@ export async function runOpenCodeCheck(
         }
         if (usage) {
           const until = Date.now() + 1;
-          const report = await client.call("usage.report", {
-            by: "model",
-            agent: "opencode",
-            since: until - 86400000,
-            until,
-          });
+          const range = { agent: "opencode", since: until - 86400000, until };
+          const models = await client.call("usage.report", { ...range, by: "model" });
+          const sessions = await client.call("usage.report", { ...range, by: "session" });
+          const id = session;
+          const reference = usageReference(dataDir, id);
           result(
-            "one model's tokens and reported cost",
-            usageMatches(report, (await snapshot(project)).assistant),
+            "this session's tokens and reported cost for one model",
+            await inspectHistory(project, (http) =>
+              usageMatches(http, reference, id, models, sessions),
+            ),
           );
         }
         history = (await client.call("timeline.fetch", { session })).items;

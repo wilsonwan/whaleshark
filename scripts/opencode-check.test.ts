@@ -1,12 +1,14 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../apps/server/src/test-support.ts";
-import type { TimelineItem } from "../packages/protocol/src/index.ts";
+import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
   checkedLimits,
   usageMatches,
+  usageReference,
   capabilityReport,
   freshContext,
   modelMatches,
@@ -233,9 +235,28 @@ test("the conversation check compares the assistant model, selected variant and 
   expect(freshContext(1, 2, window, { ...context, limit: 12 })).toBe(false);
 });
 
-test("the usage check compares the single reported row to the assistant's own figures", () => {
-  const row = {
-    model: "test/model",
+test("the usage check follows the saved reference for the requested OpenCode session", async () => {
+  const root = await temporaryFolder();
+  try {
+    const db = new DatabaseSync(join(root.path, "server.db"));
+    try {
+      db.exec(`CREATE TABLE sessions(id TEXT,agent TEXT,agent_reference TEXT);
+        INSERT INTO sessions VALUES ('mine','opencode','ses_mine'),('other','opencode','ses_other'),
+        ('bad','opencode','ses_/wrong'),('foreign','claude','ses_elsewhere');`);
+    } finally {
+      db.close();
+    }
+    expect(usageReference(root.path, "mine")).toBe("ses_mine");
+    expect(usageReference(root.path, "other")).toBe("ses_other");
+    for (const id of ["bad", "foreign", "absent"])
+      expect(() => usageReference(root.path, id)).toThrow("Could not find the OpenCode session");
+  } finally {
+    await root.remove();
+  }
+});
+
+test("the usage check compares both reports with the whole turn in its own session", async () => {
+  const figures = {
     agent: "opencode",
     input: 10,
     output: 6,
@@ -248,33 +269,126 @@ test("the usage check compares the single reported row to the assistant's own fi
     unpricedTokens: 0,
     priced: "reported" as const,
   };
+  const row = { ...figures, model: "test/model" };
+  const sessionRow = { ...figures, session: "mine", title: "" };
   const report = { totals: row, rows: [row], next: null, pricesAsOf: null, overridden: 0 };
+  const sessions = { ...report, rows: [sessionRow] };
   const assistant = {
+    type: "assistant",
+    id: "msg_1",
+    sessionID: "ses_mine",
     model: { providerID: "test", id: "model" },
     cost: 0.0000025,
     tokens: { input: 10, output: 4, reasoning: 2, cache: { read: 1, write: 2 } },
   };
-  expect(usageMatches(report, assistant)).toBe(true);
+  const check = (
+    data: unknown[],
+    models: Result<"usage.report"> = report,
+    bySession: Result<"usage.report"> = sessions,
+  ) =>
+    usageMatches(
+      {
+        get: async (path) => {
+          expect(path).toBe("/session/ses_mine/message?type=assistant&order=desc&limit=200");
+          return { data };
+        },
+      },
+      "ses_mine",
+      "mine",
+      models,
+      bySession,
+    );
+  expect(await check([assistant])).toBe(true);
   for (const changed of [
+    { agent: "claude" },
     { turns: 2 },
-    { model: null },
     { input: 11 },
     { output: 4 },
     { cacheRead: 0 },
     { cacheWrite: 0 },
     { priced: "estimated" as const },
     { reportedCostMicros: 2 },
-  ])
-    expect(usageMatches({ ...report, rows: [{ ...row, ...changed }] }, assistant)).toBe(false);
-  expect(usageMatches({ ...report, rows: [row, row] }, assistant)).toBe(false);
-  expect(usageMatches(report, { ...assistant, cost: undefined })).toBe(false);
-  expect(usageMatches(report, null)).toBe(false);
+  ]) {
+    expect(await check([assistant], { ...report, rows: [{ ...row, ...changed }] })).toBe(false);
+    expect(
+      await check([assistant], report, { ...sessions, rows: [{ ...sessionRow, ...changed }] }),
+    ).toBe(false);
+  }
+  expect(await check([assistant], { ...report, rows: [{ ...row, model: null }] })).toBe(false);
   expect(
-    usageMatches(
+    await check([assistant], report, { ...sessions, rows: [{ ...sessionRow, session: "other" }] }),
+  ).toBe(false);
+  expect(await check([assistant], { ...report, rows: [row, row] })).toBe(false);
+  expect(await check([assistant], report, { ...sessions, rows: [sessionRow, sessionRow] })).toBe(
+    false,
+  );
+  expect(await check([assistant], sessions, report)).toBe(false);
+  expect(await check([assistant], report, report)).toBe(false);
+  for (const changed of [
+    { sessionID: "ses_other" },
+    { type: "user" },
+    { id: "" },
+    { id: "msg_" + "x".repeat(1021) },
+    { model: null },
+    { cost: undefined },
+    { cost: -1 },
+    { cost: Infinity },
+    { tokens: null },
+    { tokens: { ...assistant.tokens, cache: null } },
+    { tokens: { ...assistant.tokens, output: 6.5, reasoning: -0.5 } },
+  ])
+    expect(await check([{ ...assistant, ...changed }])).toBe(false);
+  expect(await check([])).toBe(false);
+  expect(await check([null])).toBe(false);
+  expect(
+    await check(
+      [{ ...assistant, cost: 0 }],
       { ...report, rows: [{ ...row, reportedCostMicros: 0 }] },
-      { ...assistant, cost: 0 },
+      { ...sessions, rows: [{ ...sessionRow, reportedCostMicros: 0 }] },
     ),
   ).toBe(true);
+  const second = { ...assistant, id: "msg_2", sessionID: undefined };
+  const doubled = { input: 20, output: 12, cacheRead: 2, cacheWrite: 4, reportedCostMicros: 6 };
+  const models = { ...report, rows: [{ ...row, ...doubled }] };
+  const pair = { ...sessions, rows: [{ ...sessionRow, ...doubled }] };
+  expect(await check([assistant, second], models, pair)).toBe(true);
+  expect(await check([assistant, assistant], models, pair)).toBe(false);
+  const first = "/session/ses_mine/message?type=assistant&order=desc&limit=200";
+  const get = async (path: string) => {
+    if (path === first) return { data: [second], cursor: { next: "next&more" } };
+    expect(path).toBe("/session/ses_mine/message?cursor=next%26more&limit=200");
+    return { data: [assistant] };
+  };
+  expect(await usageMatches({ get }, "ses_mine", "mine", models, pair)).toBe(true);
+  const many = async (total: number, size: number, cursor = "x".repeat(4096)) => {
+    let sent = 0;
+    const get = async () => {
+      const data = Array.from({ length: Math.min(size, total - sent) }, () => ({
+        ...assistant,
+        id: "msg_" + String(++sent).padStart(1020, "0"),
+      }));
+      return { data, cursor: sent < total ? { next: cursor } : {} };
+    };
+    const totals = {
+      input: 10 * total,
+      output: 6 * total,
+      cacheRead: total,
+      cacheWrite: 2 * total,
+      reportedCostMicros: 3 * total,
+    };
+    return usageMatches(
+      { get },
+      "ses_mine",
+      "mine",
+      { ...report, rows: [{ ...row, ...totals }] },
+      { ...sessions, rows: [{ ...sessionRow, ...totals }] },
+    );
+  };
+  expect(await many(1000, 200)).toBe(true);
+  expect(await many(1001, 200)).toBe(false);
+  expect(await many(201, 201)).toBe(false);
+  expect(await many(2, 1, "x".repeat(4097))).toBe(false);
+  expect(await many(2, 1, "")).toBe(false);
 });
 
 test("the limits check needs fresh windows and unchanged OpenCode history", () => {
@@ -297,9 +411,13 @@ test("the limits check needs fresh windows and unchanged OpenCode history", () =
     spendReset: false,
     message: null,
   };
-  expect(checkedLimits(reading, "a", "a")).toBe(true);
-  expect(checkedLimits(reading, undefined, "a")).toBe(false);
-  expect(checkedLimits({ ...reading, state: "failed" })).toBe(false);
-  expect(checkedLimits({ ...reading, limits: { ...limits, windows: [] } })).toBe(false);
-  expect(checkedLimits({ ...reading, spendReset: true })).toBe(false);
+  expect(checkedLimits(reading, 1000, 1001, "a", "a")).toBe(true);
+  expect(checkedLimits(reading, 999, 1000)).toBe(true);
+  expect(checkedLimits(reading, 1000, 1001, undefined, "a")).toBe(false);
+  for (const readAt of [null, 999, 1002])
+    expect(checkedLimits({ ...reading, readAt }, 1000, 1001)).toBe(false);
+  expect(checkedLimits({ ...reading, agent: "claude" }, 1000, 1001)).toBe(false);
+  expect(checkedLimits({ ...reading, state: "failed" }, 1000, 1001)).toBe(false);
+  expect(checkedLimits({ ...reading, limits: { ...limits, windows: [] } }, 1000, 1001)).toBe(false);
+  expect(checkedLimits({ ...reading, spendReset: true }, 1000, 1001)).toBe(false);
 });
