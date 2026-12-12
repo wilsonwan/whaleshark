@@ -1,3 +1,4 @@
+import { canCheck, check, downloadAction } from "../update/current";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
@@ -103,6 +104,18 @@ export const commands: readonly Command[] = [
     words: ["settings", "folders", "workspace"],
     available: always,
     run: () => openSettings("projects"),
+  },
+  {
+    id: "update.check",
+    title: "Check for updates",
+    available: () => canCheck(),
+    run: check,
+  },
+  {
+    id: "update.download",
+    title: "Download and restart",
+    available: () => !!downloadAction(),
+    run: () => downloadAction()?.(),
   },
   {
     id: "project.add",

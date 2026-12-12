@@ -1,0 +1,302 @@
+import { newer, release, Unsigned, type Offer, type releaseFeed } from "./feed";
+import { applyImage, Collision, Mismatch, recover } from "./images";
+import type { LinuxImage } from "./installation";
+import { Unreadable } from "./requests";
+import type { UpdateStore } from "./store";
+
+export interface UpdateState {
+  revision: number;
+  automatic: boolean;
+  canDownload: boolean;
+  kind:
+    | "idle"
+    | "checking"
+    | "available"
+    | "waiting"
+    | "downloading"
+    | "verifying"
+    | "ready"
+    | "failed";
+  version?: string;
+  offerId?: number;
+  received?: number;
+  total?: number;
+  checked?: number;
+  result?: "current" | "available" | "failed";
+  reason?: "offline" | "unreadable" | "unsigned" | "checksum" | "exists" | "download";
+  problem?: "storage" | "interrupted";
+}
+
+interface Options {
+  version: string;
+  feed: ReturnType<typeof releaseFeed>;
+  store: UpdateStore;
+  image?: LinuxImage;
+  eligible: () => boolean;
+  restart: (path: string) => void;
+}
+
+type Activity = "dictation" | "upload";
+
+export class Updates {
+  private readonly options: Options;
+  private readonly pages = new Map<() => boolean, Set<Activity>>();
+  private readonly listeners = new Set<(state: UpdateState) => void>();
+  private state: UpdateState;
+  private offer?: Offer;
+  private next = 0;
+  private checkAbort?: AbortController;
+  private automaticCheck = false;
+  private attempt?: AbortController;
+  private stopped = false;
+  private locked = false;
+  private wake?: () => void;
+  private timer?: ReturnType<typeof setTimeout>;
+  private starting = true;
+  readonly pending: boolean;
+
+  constructor(options: Options) {
+    this.options = options;
+    this.state = { revision: 0, automatic: true, canDownload: !!options.image, kind: "idle" };
+    this.pending = false;
+    try {
+      const saved = options.store.read();
+      this.state.automatic = saved.automatic;
+      this.pending = !!saved.attempt;
+      if (saved.started !== undefined && saved.started > Date.now())
+        options.store.save({ started: Date.now() });
+    } catch {
+      this.state.problem = "storage";
+    }
+    const tick = () => {
+      if (this.stopped) return;
+      this.timer = setTimeout(tick, 3600000);
+      void this.check(true);
+    };
+    this.timer = setTimeout(tick, 30000);
+  }
+
+  async loaded(refresh: () => void) {
+    const { image, store, version } = this.options;
+    try {
+      if (this.pending && image) {
+        const result = await recover(image, store, version, () => this.ready());
+        if (result === "installed") refresh();
+        else this.change({ problem: "interrupted" });
+      }
+    } catch {
+      this.change({ problem: "interrupted" });
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.checkAbort?.abort();
+    this.cancel();
+    this.listeners.clear();
+  }
+
+  snapshot() {
+    return this.state;
+  }
+
+  private change(change: Partial<UpdateState>) {
+    this.state = { ...this.state, ...change, revision: this.state.revision + 1 };
+    for (const notify of this.listeners) notify(this.state);
+  }
+
+  private ready() {
+    return !this.stopped && this.pages.size > 0 && [...this.pages.keys()].every((live) => live());
+  }
+
+  private busy() {
+    return [...this.pages.values()].some((kinds) => kinds.size);
+  }
+
+  page(live: () => boolean, notify: (state: UpdateState) => void) {
+    const kinds = new Set<Activity>();
+    this.pages.set(live, kinds);
+    this.listeners.add(notify);
+    return {
+      detach: () => {
+        if (!this.pages.delete(live)) return;
+        this.listeners.delete(notify);
+        if (!this.locked) this.attempt?.abort("retired");
+        this.wake?.();
+      },
+      busy: (...args: unknown[]) => {
+        const [kind, on] = args;
+        if (
+          !this.pages.has(live) ||
+          this.stopped ||
+          this.locked ||
+          args.length !== 2 ||
+          (kind !== "dictation" && kind !== "upload") ||
+          typeof on !== "boolean"
+        )
+          return false;
+        if (on) kinds.add(kind);
+        else kinds.delete(kind);
+        this.wake?.();
+        return true;
+      },
+    };
+  }
+
+  automatic(on: boolean) {
+    if (this.stopped || this.locked) return;
+    if (!on && this.automaticCheck) this.checkAbort?.abort();
+    try {
+      this.options.store.save({ automatic: on });
+      this.change({ automatic: on });
+    } catch {
+      this.change({ automatic: on, problem: "storage" });
+    }
+  }
+
+  async check(automatic = false) {
+    if (this.starting || this.stopped || this.checkAbort || this.attempt) return;
+    const { store, feed, version } = this.options;
+    if (automatic) {
+      if (!this.state.automatic || this.state.problem === "storage") return;
+      try {
+        const { started, automatic: enabled } = store.read();
+        if (!enabled) return;
+        const now = Date.now();
+        if (started !== undefined && now - started < 86400000) {
+          if (started > now) store.save({ started: now });
+          return;
+        }
+        store.save({ started: now });
+      } catch {
+        this.change({ problem: "storage" });
+        return;
+      }
+    }
+    this.automaticCheck = automatic;
+    const abort = (this.checkAbort = new AbortController());
+    this.offer = undefined;
+    this.change({
+      kind: "checking",
+      result: undefined,
+      reason: undefined,
+      version: undefined,
+      offerId: undefined,
+      checked: undefined,
+    });
+    try {
+      const offer = await feed.check(abort.signal);
+      abort.signal.throwIfAborted();
+      if (offer && newer(offer.version, version)) {
+        this.offer = offer;
+        this.change({
+          kind: "available",
+          version: offer.version,
+          offerId: ++this.next,
+          checked: Date.now(),
+          result: "available",
+        });
+      } else this.change({ kind: "idle", checked: Date.now(), result: "current" });
+    } catch (error) {
+      if (abort.signal.aborted) this.change({ kind: "idle" });
+      else
+        this.change({
+          kind: "failed",
+          checked: Date.now(),
+          result: "failed",
+          reason:
+            error instanceof Unsigned
+              ? "unsigned"
+              : error instanceof Unreadable
+                ? "unreadable"
+                : "offline",
+        });
+    } finally {
+      this.checkAbort = undefined;
+      this.automaticCheck = false;
+    }
+  }
+
+  private async quiet(signal: AbortSignal) {
+    for (;;) {
+      signal.throwIfAborted();
+      if (!this.ready()) throw Error();
+      if (!this.busy()) return;
+      this.change({ kind: "waiting", reason: undefined, received: undefined, total: undefined });
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+      this.wake = undefined;
+    }
+  }
+
+  cancel() {
+    if (this.locked) return;
+    this.attempt?.abort();
+    this.wake?.();
+  }
+
+  async download(version: unknown, offerId: unknown) {
+    const { image, store, feed, restart } = this.options;
+    const offer = this.offer;
+    if (
+      !image ||
+      !offer ||
+      this.attempt ||
+      this.stopped ||
+      this.checkAbort ||
+      !release(version) ||
+      version !== offer.version ||
+      offerId !== this.state.offerId ||
+      !Number.isSafeInteger(offerId) ||
+      !newer(version, this.options.version)
+    )
+      return;
+    const { signal } = (this.attempt = new AbortController());
+    try {
+      await this.quiet(signal);
+      signal.throwIfAborted();
+      this.change({ kind: "downloading", received: 0, reason: undefined });
+      await applyImage(image, store, this.options.version, offer, signal, {
+        receive: (receive) => feed.image(offer, signal, receive),
+        progress: (received, total) => {
+          signal.throwIfAborted();
+          this.change({ received, total });
+        },
+        verifying: () => this.change({ kind: "verifying", received: undefined, total: undefined }),
+        quiet: () => this.quiet(signal),
+        guard: () => {
+          signal.throwIfAborted();
+          if (!this.ready() || this.offer !== offer || !this.options.eligible()) throw Error();
+          if (this.busy()) return false;
+          this.locked = true;
+          return true;
+        },
+        restart: (path) => {
+          this.change({ kind: "ready" });
+          restart(path);
+        },
+      });
+    } catch (error) {
+      this.locked = false;
+      this.attempt = undefined;
+      const cancelled = signal.aborted && signal.reason !== "retired" && this.ready();
+      this.change({
+        kind: cancelled ? "available" : "failed",
+        received: undefined,
+        total: undefined,
+        offerId: ++this.next,
+        reason: cancelled
+          ? undefined
+          : error instanceof Mismatch
+            ? "checksum"
+            : error instanceof Collision
+              ? "exists"
+              : "download",
+      });
+    }
+  }
+}

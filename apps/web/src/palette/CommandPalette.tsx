@@ -1,3 +1,4 @@
+import { downloadAction } from "../update/current";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
@@ -142,7 +143,13 @@ export function CommandPalette() {
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
-      setAvailable(commands.filter((command) => command.available()));
+      setAvailable(
+        commands
+          .filter((command) => command.available())
+          .map((command) =>
+            command.id === "update.download" ? { ...command, run: downloadAction()! } : command,
+          ),
+      );
       setQuery("");
     }
   }

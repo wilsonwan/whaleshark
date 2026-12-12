@@ -1,3 +1,4 @@
+import { UpdateSettings } from "../update/Updates";
 import { appVersionLabel } from "./app-version";
 import { useDesktop } from "../connection/ServerSetup";
 import { MachineWorktrees } from "./MachineWorktrees";
@@ -169,6 +170,7 @@ export function GeneralPage() {
       </SettingsGroup>
       <SecurityDefaults />
       <MachineWorktrees />
+      <UpdateSettings />
       {app && (
         <SettingsGroup title="About">
           <SettingsRow

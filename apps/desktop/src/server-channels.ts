@@ -34,6 +34,7 @@ export const machinesChannels = {
 export const microphoneDeniedChannel = "microphone:denied";
 
 export interface Startup {
+  update?: boolean;
   platform?: "linux" | "windows";
   localServer?: boolean;
   instance: { kind: "default" } | { kind: "other"; label: string };

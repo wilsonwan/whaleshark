@@ -1,3 +1,4 @@
+import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
 import { readPairing, type DesktopPairing } from "./pairing";
 import { readPages, type DesktopPages } from "../pages/desktop";
@@ -25,6 +26,7 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  update?: DesktopUpdate;
   platform?: "linux" | "windows";
   localServer?: boolean;
   microphoneDenied?: () => Promise<boolean>;
@@ -143,6 +145,7 @@ export function readDesktop(source: unknown): Desktop {
         ? unavailableServer(null)
         : (servers?.server(id) ?? unavailableServer(id)),
   };
+  const update = part((value) => readUpdate(value, platform, app?.version), "update");
   const notifications = part(readNotifications, "notifications");
   const pages = part(readPages, "pages");
   const prompts = part(readPrompts, "prompts");
@@ -163,6 +166,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(server ? { server } : {}),
+    ...(update && { update }),
     ...(notifications ? { notifications } : {}),
     ...(pages ? { pages } : {}),
     ...(prompts ? { prompts } : {}),

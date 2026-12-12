@@ -1,3 +1,4 @@
+import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
 import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
@@ -264,6 +265,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         />
       </div>
       <SessionLists fallbackFocus={() => search.current} />
+      <UpdateNotice />
       <div className="flex h-11.5 shrink-0 items-center gap-1 border-t border-line px-2">
         <IconButton
           label="Settings"
