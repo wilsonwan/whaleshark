@@ -19,6 +19,7 @@ import {
 } from "./codex-rpc.ts";
 import { cutString, jsonBytes } from "./item-size.ts";
 import { maxOpenRequests, tooManyRequestsText, unshownRequestText } from "./requests.ts";
+import { maxSubagents } from "./subagent-progress.ts";
 
 export const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const maxBytes = maxItemBytes * maxOpenRequests;
@@ -109,7 +110,7 @@ export class CodexRequests {
     if (
       validThread(thread) &&
       thread !== this.#thread &&
-      this.#children.size < 64 &&
+      this.#children.size < maxSubagents &&
       !this.#children.has(thread)
     )
       this.#children.set(structuredClone(thread), undefined);

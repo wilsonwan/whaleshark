@@ -166,6 +166,7 @@ if (args[0] === "--version") {
   let turns = 0;
   let skillReads = 0;
   let lateSwitch;
+  const changePermissions = () => send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{approvalPolicy:"never",approvalsReviewer:"auto_review",sandboxPolicy:{type:"dangerFullAccess"}}}});
   const handle = (message) => {
     note("received", message);
     const { id, method } = message;
@@ -243,6 +244,10 @@ if (args[0] === "--version") {
       const answer=env.FAKE_SWITCH==="missing"?{id,error:{code:-32601,message:"no such method"}}:{id,result:{status:"applied"}};
       process.stdout.write([item("started","old"),answer,item("completed","old"),item("started","new"),item("completed","new"),end].map(m=>JSON.stringify(m)+"\\n").join(""));
     } else if (method==="turn/steer"){
+      if (env.FAKE_RUNNING_CHANGE) {
+        changePermissions();
+        return;
+      }
       if (lateSwitch) {
         send({id:lateSwitch,result:{status:"applied"}});
         send({id,error:{code:-32600,message:"too late"}});
@@ -261,9 +266,10 @@ if (args[0] === "--version") {
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
       };
       const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
-      if(env.FAKE_CHANGED){
+      if(env.FAKE_RUNNING_CHANGE) send(answer);
+      else if(env.FAKE_CHANGED){
+        changePermissions();
         send(answer);
-        send({method:"thread/settings/updated",params:{threadId:thread,threadSettings:{approvalPolicy:"never",approvalsReviewer:"auto_review",sandboxPolicy:{type:"dangerFullAccess"}}}});
         send(end);
       } else if(env.FAKE_REFUSE_TURN){
         send({id,error:{code:-32600,message:"sandboxPolicy not allowed"}});
@@ -925,6 +931,24 @@ describe("open", () => {
         expect(events.some((e) => e.type === "mode-refused")).toBe(false);
       },
     );
+    test("a settings mismatch on a running turn interrupts it and discards further work", async () => {
+      const h = harness();
+      const { session, events, raw } = await open(h, { FAKE_RUNNING_CHANGE: "1" });
+      await session.startTurn("hi", []);
+      session.steer("first", "trigger the change", []);
+      await vi.waitFor(
+        () => expect(events.some((e) => e.type === "mode-refused")).toBe(true),
+        wait,
+      );
+      session.steer("late", "after the change", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+      expect(
+        raw.filter((line) => line.startsWith("sent: ") && line.includes("turn/interrupt")),
+      ).toHaveLength(1);
+      expect(h.received().filter((m) => m.method === "turn/steer")).toHaveLength(1);
+      expect(events.find((e) => e.type === "turn-ended")).toMatchObject({ outcome: "failed" });
+      expect(events.some((e) => e.type === "message-taken")).toBe(false);
+    });
     test.each(["FAKE_CHANGED", "FAKE_REFUSE_TURN"])(
       "a change or later policy rejection fails the turn before accepting a steer (%s)",
       async (name) => {
