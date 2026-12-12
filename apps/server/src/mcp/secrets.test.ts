@@ -1,0 +1,104 @@
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { privateFile, Secrets } from "./secrets.ts";
+
+let dataDir: string;
+let folder: string;
+let path: string;
+let store: Secrets;
+const transport = {
+  kind: "http" as const,
+  url: "https://example.org/",
+  headers: {},
+  auth: "oauth" as const,
+  secretHeaders: ["Authorization"],
+};
+const save = () => store.set("id", "header", "Authorization", randomUUID());
+const isSet = (secrets = store) => {
+  const shown = secrets.list("id", transport);
+  return shown.kind === "http" && shown.secretHeaders[0]!.set;
+};
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  store = new Secrets(dataDir, process.getuid!());
+  folder = join(dataDir, "mcp", "secrets", "id");
+  path = join(folder, "header-Authorization");
+});
+
+afterEach(() => rmSync(dataDir, { force: true, recursive: true }));
+
+test.each([0, 0o777])("private folders and atomic replacements under umask %i", (mask) => {
+  const previous = process.umask(mask);
+  try {
+    save();
+    const first = statSync(path);
+    const old = readFileSync(path);
+    save();
+    expect(statSync(path).ino).not.toBe(first.ino);
+    expect(old.equals(readFileSync(path))).toBe(false);
+    expect(readdirSync(folder)).toEqual(["header-Authorization"]);
+    for (const part of [join(dataDir, "mcp"), join(dataDir, "mcp", "secrets"), folder])
+      expect(statSync(part).mode & 0o7777).toBe(0o700);
+    expect(statSync(path).mode & 0o7777).toBe(0o600);
+    expect(isSet()).toBe(true);
+  } finally {
+    process.umask(previous);
+  }
+});
+
+test("permissions and ownership are required on reads and writes", () => {
+  save();
+  for (const part of [join(dataDir, "mcp"), join(dataDir, "mcp", "secrets"), folder, path]) {
+    chmodSync(part, 0o755);
+    expect(isSet()).toBe(false);
+    expect(save).toThrow();
+    chmodSync(part, part === path ? 0o600 : 0o700);
+    expect(isSet()).toBe(true);
+  }
+  expect(privateFile(statSync(path), process.getuid!() + 1)).toBe(false);
+  const foreign = new Secrets(dataDir, process.getuid!() + 1);
+  expect(isSet(foreign)).toBe(false);
+  expect(() => foreign.set("id", "header", "Authorization", randomUUID())).toThrow();
+  writeFileSync(path, "");
+  expect(isSet()).toBe(false);
+  writeFileSync(path, "a".repeat(16385));
+  expect(isSet()).toBe(false);
+  save();
+  linkSync(path, join(dataDir, "other"));
+  expect(isSet()).toBe(false);
+  expect(save).toThrow();
+});
+
+test("links and directories in a credential's place cannot be used or written through", () => {
+  save();
+  rmSync(path);
+  const other = join(dataDir, "other");
+  writeFileSync(other, randomUUID(), { mode: 0o600 });
+  symlinkSync(other, path);
+  expect(isSet()).toBe(false);
+  expect(save).toThrow();
+  rmSync(path);
+  mkdirSync(path, { mode: 0o600 });
+  expect(isSet()).toBe(false);
+  expect(save).toThrow();
+  rmSync(folder, { recursive: true });
+  symlinkSync(dataDir, folder);
+  expect(save).toThrow();
+  expect(() => store.remove("id")).toThrow();
+  expect(readdirSync(dataDir)).toEqual(["mcp", "other"]);
+});

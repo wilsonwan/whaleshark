@@ -97,7 +97,7 @@ export class Files {
     );
   }
 
-  read(params: ParsedParams<"files.read">): Promise<FilesReadResult> {
+  read(params: ParsedParams<"files.read">, maxBytes?: number): Promise<FilesReadResult> {
     return this.#call(
       "files.read",
       params.target,
@@ -106,7 +106,7 @@ export class Files {
         timedOutMessage: "The file took longer than 10 seconds to read.",
         unloggedCode: errorCode.notFound,
       },
-      (call) => readFile(call, params),
+      (call) => readFile(call, params, maxBytes),
     );
   }
 

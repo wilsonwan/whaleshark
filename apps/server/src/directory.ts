@@ -42,6 +42,7 @@ export interface DirectorySubscription {
  */
 export class Directory {
   readonly epoch: string;
+  beforeSubscribe?: () => void;
   #seq = 0;
   /** Each entity by its kind and id, in the order of their last change. */
   #entities = new Map<string, Entity>();
@@ -116,6 +117,7 @@ export class Directory {
     cursor: Cursor | undefined,
     listener: (change: DirectoryChanged) => void,
   ): DirectorySubscription {
+    this.beforeSubscribe?.();
     const caughtUp = cursor === undefined ? undefined : this.#catchUp(cursor);
     const reset = caughtUp === undefined;
     const entities =

@@ -1,0 +1,77 @@
+import { errorCode, type Result } from "@whaleshark/protocol";
+import type { AgentAdapter } from "../adapter.ts";
+import type { Files } from "../files-methods.ts";
+import { MethodError } from "../method-error.ts";
+import type { Handlers, ServerParts } from "../methods.ts";
+import type { Projects } from "../projects.ts";
+import { parseConfiguration, preview } from "./configuration.ts";
+import { Imports } from "./imports.ts";
+import { McpList } from "./list.ts";
+
+export async function repoFiles(
+  reader: Pick<Files, "read">,
+  project: string,
+  adapters: readonly AgentAdapter[],
+): Promise<Result<"mcp.repoFiles">> {
+  const names = new Set([
+    ".mcp.json",
+    ...adapters.flatMap((adapter) => adapter.projectMcpFiles?.() ?? []),
+  ]);
+  const files: Result<"mcp.repoFiles">["files"] = [];
+  for (const file of names) {
+    if (!/^[^/\p{Cc}\p{Cs}\p{Zl}\p{Zp}]{1,255}$/u.test(file) || file === "." || file === "..")
+      continue;
+    try {
+      const page = await reader.read({ target: { project }, path: file, offset: 0 }, 256 * 1024);
+      if (page.content.kind !== "text" || Buffer.byteLength(page.content.text) !== page.size)
+        throw new Error("Incomplete MCP text.");
+      files.push({ file, servers: parseConfiguration(page.content.text).map(preview) });
+    } catch (error) {
+      if (error instanceof MethodError && error.code === errorCode.notFound) continue;
+      files.push({ file, reason: "Expected a readable MCP JSON file of at most 256 KiB." });
+    }
+  }
+  return { files };
+}
+
+type McpHandlers = Pick<Handlers, Extract<keyof Handlers, `mcp.${string}`>>;
+
+export function createMcpHandlers(
+  parts: ServerParts,
+  projects: Projects,
+  files: Files,
+  adapters: readonly AgentAdapter[],
+  now: () => number,
+) {
+  const list = new McpList(parts);
+  const imports = new Imports(parts.home, adapters, now);
+  function checkProject(id: string) {
+    if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No project has this id.");
+  }
+  const handlers: McpHandlers = {
+    "mcp.add": (params) => ({ server: list.add(params) }),
+    "mcp.update": (params) => ({ server: list.update(params) }),
+    "mcp.remove": ({ id }) => {
+      list.remove(id);
+      return {};
+    },
+    "mcp.setSecret": (params) => {
+      list.setSecret(params);
+      return {};
+    },
+    "mcp.setSwitch": (params) => {
+      if (params.scope === "project") checkProject(params.id);
+      else if (!adapters.some((adapter) => adapter.id === params.id))
+        throw new MethodError(errorCode.notFound, "No agent has this id.");
+      list.setSwitch(params);
+      return {};
+    },
+    "mcp.scanImports": () => imports.scan(),
+    "mcp.importServers": ({ found }) => imports.import(found, list),
+    "mcp.repoFiles": ({ project }) => {
+      checkProject(project);
+      return repoFiles(files, project, adapters);
+    },
+  };
+  return { handlers, refresh: () => list.refresh() };
+}

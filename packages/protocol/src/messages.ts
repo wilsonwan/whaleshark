@@ -123,6 +123,8 @@ export const errorCode = {
   tooLarge: "too_large",
   /** The path, or a folder on the way to it, does not exist. So does the thing an id names. */
   notFound: "not_found",
+  conflict: "conflict",
+  limitReached: "limit_reached",
   /** The path is a file or anything else that is not a folder. */
   notAFolder: "not_a_folder",
   /** The user cannot list the folder, or cannot reach it. */

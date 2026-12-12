@@ -1,3 +1,4 @@
+import { mcpMethods } from "./mcp.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -160,6 +161,7 @@ export interface MethodSpec {
  * entry here and a handler in the server. Objects drop the fields they do not know.
  */
 export const methods = {
+  ...mcpMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
   /** Lists the agents the server offers, and whether each can start a session now. */
