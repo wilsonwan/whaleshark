@@ -411,7 +411,8 @@ async function play(
     }),
     client,
     write(message) {
-      if (message.method === "turn/completed") current.over = true;
+      if (message.method === "turn/completed" && (message.params as Fields).threadId === thread)
+        current.over = true;
       return write(message);
     },
     writeLine,

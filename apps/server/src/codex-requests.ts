@@ -43,7 +43,7 @@ type Call = {
   | { state: "open"; key: string; editKey?: string; reply: Parameters<typeof codexResult>[0] }
 );
 
-function validThread(value: unknown): value is string {
+export function validThread(value: unknown): value is string {
   return typeof value === "string" && threadIdPattern.test(value);
 }
 
@@ -137,6 +137,12 @@ export class CodexRequests {
       this.#children.set(structuredClone(thread), undefined);
   }
 
+  paired(thread: string, turn: string) {
+    if (!this.#turn || this.#children.get(thread) !== undefined) return;
+    this.#child(thread);
+    if (this.#children.has(thread)) this.#children.set(thread, turn);
+  }
+
   #endChild(thread: string) {
     this.#children.set(thread, undefined);
     for (const [id, call] of this.#pending)
@@ -150,7 +156,7 @@ export class CodexRequests {
 
   observe(method: string, params: Fields) {
     if (!this.#thread || !this.#turn) return;
-    const { threadId, thread, turn, requestId, item } = params;
+    const { threadId, thread, turn, requestId } = params;
     if (method === "serverRequest/resolved") {
       if (typeof requestId !== "string" && typeof requestId !== "number") return;
       const call = this.#pending.get(requestId);
@@ -162,18 +168,6 @@ export class CodexRequests {
       thread.parentThreadId === this.#thread
     ) {
       this.#child(thread.id);
-    } else if (
-      method === "item/completed" &&
-      threadId === this.#thread &&
-      params.turnId === this.#turn &&
-      isFields(item) &&
-      item.type === "collabAgentToolCall" &&
-      item.tool === "spawnAgent" &&
-      item.status === "completed" &&
-      item.senderThreadId === threadId &&
-      Array.isArray(item.receiverThreadIds)
-    ) {
-      for (const id of item.receiverThreadIds) this.#child(id);
     } else if (validThread(threadId) && this.#children.has(threadId)) {
       if (method === "thread/closed") {
         this.#endChild(threadId);

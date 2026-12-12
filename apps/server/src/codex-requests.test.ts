@@ -836,3 +836,65 @@ test("the permission scope on the wire survives every supported path shape", () 
   h.answer(allow);
   expect(h.sent).toEqual([{ id: 1, result: { permissions, scope: "turn" } }]);
 });
+
+test("early child turns can ask only after the spawn matches, and stale starts cannot reopen them", () => {
+  const h = setup(true);
+  const threadId = "child";
+  const turnId = "early";
+  const start = () =>
+    h.notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
+  start();
+  h.ask(commandApproval, { threadId, turnId }, 1);
+  h.notify("item/completed", {
+    item: {
+      id: "spawn",
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      senderThreadId: "parent",
+      status: "completed",
+      receiverThreadIds: [threadId],
+      agentsStates: {},
+    },
+  });
+  h.ask(commandApproval, { threadId, turnId }, "1");
+  h.start();
+  expect(h.prompt()).toMatchObject({ reason: "From a subagent." });
+  expect(h.sent).toMatchObject([{ id: 1, error: {} }]);
+  h.notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
+  expect(h.events).toContainEqual({ type: "request-withdrawn", key: h.open()[0]!.key });
+  start();
+  h.ask(commandApproval, { threadId, turnId }, 2);
+  expect(h.sent).toMatchObject([
+    { id: 1, error: {} },
+    { id: 2, error: {} },
+  ]);
+  expect(h.open()).toHaveLength(1);
+});
+
+test("a child item kept across turns never grants permission to ask", () => {
+  const h = setup();
+  const threadId = "child";
+  h.notify("item/completed", {
+    item: {
+      id: "spawn",
+      type: "collabAgentToolCall",
+      tool: "spawnAgent",
+      senderThreadId: "parent",
+      status: "completed",
+      receiverThreadIds: [threadId],
+      agentsStates: {},
+    },
+  });
+  h.notify("turn/started", { threadId, turn: { id: "first", status: "inProgress" } });
+  h.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  h.notify("turn/started", { threadId, turn: { id: "idle", status: "inProgress" } });
+  h.ask(commandApproval, { threadId, turnId: "idle" }, 1);
+  h.mapping.turnStarting();
+  h.mapping.turnStarted("next");
+  h.ask(commandApproval, { threadId, turnId: "idle" }, 2);
+  expect(h.sent).toMatchObject([
+    { id: 1, error: {} },
+    { id: 2, error: {} },
+  ]);
+  expect(h.open()).toHaveLength(0);
+});

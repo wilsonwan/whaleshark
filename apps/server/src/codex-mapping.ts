@@ -1,3 +1,5 @@
+import { CodexSubagents } from "./codex-subagents.ts";
+import type { SessionClock } from "./timeline.ts";
 import type { CodexRequests } from "./codex-requests.ts";
 import type { RpcId } from "./codex-rpc.ts";
 import { randomUUID } from "node:crypto";
@@ -35,6 +37,8 @@ const usageLimits = new Set<unknown>([
 export interface MappingSink {
   report(event: AdapterEvent): void;
   requests?: CodexRequests;
+  clock?: SessionClock;
+  scrubChild?: (text: string) => string;
   overflow?(): void;
   sandboxFailure?(text: string): string | undefined;
   receipt?(id: string): void;
@@ -54,6 +58,7 @@ type ItemReader = (
   item: Fields,
   phase: ItemPhase,
   model: string | null,
+  scrub?: (text: string) => string,
 ) => ReadItem | "nothing" | undefined;
 
 type DeltaTarget = "agentMessage" | "reasoning" | "commandExecution";
@@ -176,9 +181,10 @@ const unshownNotifications: ReadonlySet<string> = new Set([
   "windowsSandbox/setupCompleted",
 ]);
 
-/** Maps the notifications for one thread. Never throws. What it holds is bounded, and freed when the turn ends. */
+/** A normal main turn end leaves tracked child threads open for later notifications. */
 export class CodexMapping {
   #sink: MappingSink;
+  readonly subagents: CodexSubagents;
   #thread: string | undefined;
   #model: string | null = null;
   #turn: TurnState = { state: "none" };
@@ -204,6 +210,7 @@ export class CodexMapping {
 
   constructor(sink: MappingSink, open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference">) {
     this.#usage = new CodexUsage(sink, open);
+    this.subagents = new CodexSubagents(sink);
     this.#sink = sink;
   }
 
@@ -235,15 +242,18 @@ export class CodexMapping {
   turnStarted(id: string): void {
     this.#turn = { state: "running", id };
     this.#sink.requests?.running(id);
-    for (const early of this.#early) {
-      this.#early.delete(early);
+    if (this.#thread) this.subagents.start(this.#thread, id);
+    const replay = this.#early;
+    this.#early = new Set();
+    this.#earlyLength = 0;
+    for (const early of replay) {
+      replay.delete(early);
       if ("id" in early) this.#sink.requests?.replay(early.id);
       else {
         this.#sink.requests?.releaseEdit(early.editBytes);
         this.notification(early.method, JSON.parse(early.params));
       }
     }
-    this.#earlyLength = 0;
   }
 
   compactAcknowledged(): void {
@@ -271,8 +281,14 @@ export class CodexMapping {
   }
 
   holdRequestNotification(method: string, params: Fields): boolean {
-    if (this.#turn.state !== "starting" || !this.#sink.requests) return false;
+    if (this.#turn.state !== "starting") return false;
     if (
+      (params.threadId !== this.#thread &&
+        (method === "thread/tokenUsage/updated" ||
+          method === "item/completed" ||
+          (method === "item/started" &&
+            isFields(params.item) &&
+            params.item.type === "collabAgentToolCall"))) ||
       method === "serverRequest/resolved" ||
       method === "thread/closed" ||
       method === "thread/started" ||
@@ -290,11 +306,13 @@ export class CodexMapping {
   }
 
   notification(method: string, params: unknown): void {
-    if (this.#pendingEnd) return;
+    if (this.#pendingEnd && !(isFields(params) && params.threadId !== this.#thread)) return;
     try {
-      if (this.#sink.requests && isFields(params)) {
+      if (isFields(params)) {
         if (this.holdRequestNotification(method, params)) return;
-        this.#sink.requests.observe(method, params);
+        if (method === "turn/started" && this.subagents.repeated(params)) return;
+        this.#sink.requests?.observe(method, params);
+        this.subagents.observe(method, params);
       }
       this.#map(method, params);
     } catch {
@@ -427,7 +445,7 @@ export class CodexMapping {
       return this.#sink.drop("an item from Codex of an unknown type");
     }
     const open = this.#open.get(key);
-    const read = reader(item, phase, open ? open.model : this.#model);
+    const read = reader(item, phase, open ? open.model : this.#model, this.#sink.scrubChild);
     if (type === "fileChange" && this.#sink.requests) {
       if (phase === "started") {
         const edit = open || this.#open.size >= maxOpenItems ? null : approvalEdit(read);
@@ -437,6 +455,18 @@ export class CodexMapping {
     if (read === undefined)
       return this.#sink.drop("an item from Codex that does not match its schema");
     if (read === "nothing") return;
+    if (
+      type === "collabAgentToolCall" &&
+      (!open || item.tool === "wait") &&
+      this.subagents.call(
+        thread,
+        turn,
+        item,
+        phase === "completed",
+        this.#heldCall(key, phase, fit(read.content)),
+      )
+    )
+      return;
     if ((type === "agentMessage" || type === "reasoning") && !open) {
       this.#captured =
         this.#captured === undefined || this.#captured === this.#usageModel
@@ -445,6 +475,13 @@ export class CodexMapping {
     }
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);
+  }
+
+  #heldCall(key: string, phase: ItemPhase, content: ItemContent) {
+    return () => {
+      if (phase === "started") this.#started(key, "collabAgentToolCall", { content });
+      else this.#completed(key, "collabAgentToolCall", { content });
+    };
   }
 
   #turnUpdate(method: string, params: unknown): void {
@@ -649,6 +686,8 @@ export class CodexMapping {
         if (this.#manual) end = { ...end, outcome: "failed", error };
       }
     }
+    this.subagents.finish();
+    if (end.outcome === "interrupted") this.subagents.close();
     this.#turn = { state: "none" };
     this.#usage.flush();
     this.#reset();
@@ -825,20 +864,35 @@ function readDynamicCall(item: Fields, phase: ItemPhase): ReadItem | undefined {
   });
 }
 
-function readCollabCall(item: Fields, phase: ItemPhase): ReadItem | undefined {
+function readCollabCall(
+  item: Fields,
+  phase: ItemPhase,
+  _model: string | null,
+  scrub = (text: string) => text,
+): ReadItem | undefined {
   const { tool } = item;
   const prompt = nullable(item.prompt, isString);
   const agents = nullable(item.agentsStates, isFields);
   if (typeof tool !== "string" || prompt === undefined || agents === undefined) return undefined;
   const messages: string[] = [];
-  for (const agent of Object.values(agents ?? {})) {
+  const reports = tool === "wait" || tool === "closeAgent" || tool === "sendInput";
+  const ids =
+    reports && Array.isArray(item.receiverThreadIds)
+      ? new Set(item.receiverThreadIds.slice(0, maxEarlyNotifications))
+      : undefined;
+  for (const [id, agent] of Object.entries(agents ?? {})) {
     const message = isFields(agent) ? nullable(agent.message, isString) : undefined;
     if (message === undefined) return undefined;
-    if (message !== null) messages.push(message);
+    if (message === null) continue;
+    if (reports) {
+      if (!isFields(agent) || agent.status !== "completed" || !ids?.has(id)) continue;
+      messages.push(scrub(message).replaceAll(id, "…"));
+    } else messages.push(scrub(message));
   }
+  const input = prompt === null ? null : scrub(prompt);
   return toolItem(item, phase, {
-    ...otherTool(tool, prompt === null ? null : { prompt }),
-    summary: prompt === null ? null : firstLine(prompt),
+    ...otherTool(tool, input === null ? null : { prompt: input }),
+    summary: input === null ? null : firstLine(input),
     output: messages.length === 0 ? null : messages.join("\n"),
   });
 }

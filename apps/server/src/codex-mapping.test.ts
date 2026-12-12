@@ -713,6 +713,9 @@ describe("a call to another agent", () => {
         },
       }),
     );
+    expect(run.events).toEqual([]);
+    run.end("completed");
+    run.events.pop();
     const base = {
       input: JSON.stringify({ prompt: "Look at the tests\nand report" }),
       summary: "Look at the tests",
@@ -730,6 +733,8 @@ describe("a call to another agent", () => {
   test("with no prompt has no input and no summary", () => {
     const run = start();
     run.started(collab({ prompt: null }));
+    run.end("completed");
+    run.events.pop();
     expect(run.events).toEqual([added(key(turn, "k1"), toolContent(otherTool("spawnAgent")))]);
   });
 
