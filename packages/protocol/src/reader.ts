@@ -2,6 +2,7 @@ import { decodeStreamFrame, type StreamFrame } from "./forward-frames.ts";
 import {
   decodeDataBody,
   FrameDecoder,
+  frameHeaderLength,
   frameKind,
   maxFrameLength,
   maxFrameLengthBeforeHello,
@@ -37,6 +38,7 @@ export interface ReaderOptions {
 export class MessageReader {
   #decoder = new FrameDecoder(maxFrameLengthBeforeHello);
   #failure: ReadResult;
+  #lastMessageBytes = 0;
   #options: ReaderOptions;
 
   constructor(options: ReaderOptions = {}) {
@@ -46,6 +48,11 @@ export class MessageReader {
   /** Bytes received and not yet read, which is at most one incomplete frame after `next` returns undefined. */
   get bufferedBytes(): number {
     return this.#decoder.bufferedBytes;
+  }
+
+  /** Bytes received for the last message returned by next(), including length and kind. */
+  get lastMessageBytes(): number {
+    return this.#lastMessageBytes;
   }
 
   push(bytes: Uint8Array): void {
@@ -99,6 +106,7 @@ export class MessageReader {
       if (parsed.kind === "unknown_type") continue;
       if (parsed.kind === "invalid")
         return this.#fail({ kind: "protocol_error", problem: parsed.problem });
+      this.#lastMessageBytes = frameHeaderLength + 1 + result.frame.body.byteLength;
       return parsed;
     }
   }

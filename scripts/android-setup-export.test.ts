@@ -51,11 +51,19 @@ test("the generated release follows the file, including removal of the property"
     for (const arch of ["x64", "arm64"] as const) {
       expect(generated()).toContain(serverReleaseUrl(version, arch));
       expect(generated()).toContain(serverReleaseFileName(version, arch));
+      const { size, sha256 } = record.files[`linux-${arch}`];
+      expect(generated()).toContain(`, ${size}, "${sha256}"`);
     }
     writeFileSync(file, text + " ");
     expect(() => exportSetup(root, file)).toThrow("too large");
   }
+  expect(generated).toThrow();
+  writeFileSync(file, JSON.stringify(list("2.3.4")));
+  exportSetup(root, file, "2.3.4");
   expect(generated()).not.toContain("1.0.0+");
+  expect(() => exportSetup(root, file, "2.3.5")).toThrow(/version/);
+  expect(generated).toThrow();
+  exportSetup(root, file, "2.3.4");
   exportSetup(root);
   expect(generated()).toBe(empty);
 });

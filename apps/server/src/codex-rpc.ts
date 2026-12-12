@@ -61,6 +61,7 @@ export interface CodexRpcOptions {
   drop: (reason: string) => void;
   rawLog: (text: string) => void;
   scrub?: (line: string) => string;
+  mainThread?: () => string | undefined;
   clock: SessionClock;
 }
 
@@ -212,7 +213,18 @@ export class CodexRpc {
       (typeof id === "number" && Number.isSafeInteger(id)) ||
       (typeof id === "string" && id.length <= maxRequestIdLength);
     const reply = typeof id === "number" ? this.#pending.get(id)?.method : undefined;
+    const params = isFields(message.params) ? message.params : {};
     if (
+      this.#options.mainThread &&
+      typeof method === "string" &&
+      !incoming &&
+      (method === "thread/started" ||
+        (typeof params.threadId === "string" && params.threadId !== this.#options.mainThread()) ||
+        (isFields(params.item) &&
+          (params.item.type === "collabAgentToolCall" || params.item.type === "subAgentActivity")))
+    )
+      this.#options.rawLog(JSON.stringify({ method }));
+    else if (
       ((method === undefined && id !== undefined) || "result" in message || "error" in message) &&
       (!reply ||
         reply === "config/read" ||
@@ -223,7 +235,6 @@ export class CodexRpc {
     ) {
       this.#options.rawLog(JSON.stringify({ id: valid ? id : null }));
     } else if (this.#options.scrub && (method === "item/started" || method === "item/completed")) {
-      const params = isFields(message.params) ? message.params : {};
       const item = isFields(params.item) ? params.item : {};
       const name = (value: unknown) => (typeof value === "string" ? value : undefined);
       this.#options.rawLog(
@@ -243,7 +254,7 @@ export class CodexRpc {
     ) {
       this.#options.rawLog(JSON.stringify({ method }));
     } else if (incoming) this.#options.rawLog(JSON.stringify({ id: valid ? id : null, method }));
-    else if (this.#options.scrub && line.includes('"items"')) {
+    else if (method === "turn/completed" || line.includes('"items"')) {
       try {
         this.#options.rawLog(
           JSON.stringify(message, (key, value: unknown) =>

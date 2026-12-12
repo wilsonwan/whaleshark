@@ -1,4 +1,9 @@
-import type { BrowserWindowConstructorOptions, Session, WebContents } from "electron";
+import type {
+  BrowserWindowConstructorOptions,
+  MessageBoxOptions,
+  Session,
+  WebContents,
+} from "electron";
 import { pathToFileURL } from "node:url";
 import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -41,6 +46,8 @@ vi.mock("./carried-server", async (original) => ({
 }));
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
+const showMessageBox =
+  vi.fn<(parent: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>();
 const windowEvents = new EventEmitter();
 const loadFile = vi.fn<(file: string) => void>();
 const setPermissionCheckHandler = vi.fn<Session["setPermissionCheckHandler"]>();
@@ -62,6 +69,7 @@ vi.mock("electron", () => ({
     loadFile = loadFile;
   },
   ipcMain: { on: vi.fn(), handle },
+  dialog: { showMessageBox },
   nativeTheme: {},
   net: {},
   screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1440, height: 900 } }) },
@@ -247,3 +255,39 @@ test.each([
     }
   },
 );
+
+test("MCP confirmation defaults to Cancel, Escape declines and quitting stops sign-in", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  const shutdown = vi.fn();
+  const install = vi
+    .spyOn(await import("./server-bridge"), "installMcpSignInBridge")
+    .mockReturnValue(shutdown);
+  await startPackaged();
+  const [, parent, , , browser] = install.mock.calls[0]!;
+  const { signal } = new AbortController();
+  const issuer = "https://issuer.example";
+  const endpoint = "https://token.example/issue";
+  const confirm = () => browser.confirm(issuer, endpoint, signal);
+  showMessageBox
+    .mockResolvedValueOnce({ response: 0 })
+    .mockImplementationOnce(async (_, options) => ({ response: options.cancelId! }))
+    .mockImplementationOnce(async (_, options) => ({ response: options.defaultId! }))
+    .mockResolvedValueOnce({ response: 1 });
+  expect(await confirm()).toBe(false);
+  expect(showMessageBox).toHaveBeenCalledWith(
+    parent,
+    expect.objectContaining({
+      detail: `Issuer\n${issuer}\n\nToken endpoint\n${endpoint}`,
+      buttons: ["Cancel", "Continue"],
+      cancelId: 0,
+      defaultId: 0,
+      signal,
+    }),
+  );
+  expect(await confirm()).toBe(false);
+  expect(await confirm()).toBe(false);
+  expect(await confirm()).toBe(true);
+  expect(shutdown).not.toHaveBeenCalled();
+  app.emit("before-quit");
+  expect(shutdown).toHaveBeenCalledTimes(1);
+});

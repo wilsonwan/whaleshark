@@ -4,6 +4,7 @@ import {
   byeReason,
   describeIssue,
   encodeMessage,
+  errorCode,
   type Bye,
   type Hello,
   type Message,
@@ -399,6 +400,17 @@ export class ClientConnection {
         // A reply to no waiting call is ignored.
         if (!call) return;
         this.#pending.delete(message.id);
+        if (call.method === "mcp.signInStart" && this.#reader.lastMessageBytes > 32 * 1024) {
+          const problem = "The MCP sign-in reply exceeds 32 KiB";
+          call.reject(
+            new CallError(
+              message.error
+                ? { kind: "error", code: errorCode.tooLarge, message: problem }
+                : { kind: "invalid_result", problem },
+            ),
+          );
+          return;
+        }
         if (message.error) {
           call.reject(new CallError({ kind: "error", ...message.error }));
           return;

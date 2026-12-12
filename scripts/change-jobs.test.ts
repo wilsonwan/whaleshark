@@ -11,6 +11,7 @@ const all = {
   bundle: true,
   package: true,
   android: false,
+  release: false,
 };
 const none = {
   windows: false,
@@ -20,6 +21,7 @@ const none = {
   bundle: false,
   package: false,
   android: false,
+  release: false,
 };
 test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths(["README.md", "apps/web/README.md", "LICENSE"])).toEqual(none);
@@ -44,27 +46,40 @@ test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx"])(
   },
 );
 test.each(["package.json"])("%s requires all workspace jobs", (path) => {
-  expect(jobsForPaths([path])).toEqual(all);
+  expect(jobsForPaths([path])).toEqual({ ...all, android: true, release: true });
 });
 test("the workflow requires every job", () => {
-  expect(jobsForPaths([".github/workflows/check.yml"])).toEqual({ ...all, android: true });
+  expect(jobsForPaths([".github/workflows/check.yml"])).toEqual({
+    ...all,
+    android: true,
+    release: true,
+  });
 });
 test.each(["", "0".repeat(40), "refs/heads/unresolvable:base"])(
   "a missing base (%s) selects every job",
   (base) => {
-    expect(jobsForPaths(changedPaths(base, "HEAD"))).toEqual({ ...all, android: true });
+    expect(jobsForPaths(changedPaths(base, "HEAD"))).toEqual({
+      ...all,
+      android: true,
+      release: true,
+    });
   },
 );
 
 test.each(["apps/android/app/build.gradle.kts", "apps/android/README.md"])(
-  "%s sets only android",
+  "%s selects Android and rehearses build changes",
   (path) => {
-    expect(jobsForPaths([path])).toEqual({ ...none, android: true });
+    expect(jobsForPaths([path])).toEqual({
+      ...none,
+      android: true,
+      release: path.endsWith(".kts"),
+    });
   },
 );
 test("the Android version alone runs both the version comparison and Android", () => {
   expect(jobsForPaths(["apps/android/version.txt"])).toEqual({
     ...none,
+    release: true,
     test: true,
     android: true,
   });
@@ -152,8 +167,10 @@ test("gate depends on every job, including Windows", () => {
   expect(jobs).toContain("windows");
   expect(
     workflow
-      .match(/  gate:\n    needs:\s+\[(.+)\]/)?.[1]
-      .split(", ")
+      .match(/  gate:\n    needs:\s+\[([^\]]+)\]/)?.[1]
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean)
       .sort(),
   ).toEqual(jobs.sort());
 });
@@ -193,3 +210,42 @@ test("the independent Windows package job follows the package decision and uploa
   );
   expect(workflow.split("\n  gate:\n")[1]).toContain("package-windows");
 });
+
+test.each([
+  ".github/workflows/release.yml",
+  ".github/workflows/release-build.yml",
+  ".github/workflows/android-release.yml",
+  ".github/actions/install/action.yml",
+  "scripts/release-files.ts",
+  "scripts/set-version.ts",
+  "scripts/android-signing.ts",
+  "scripts/android-setup-export.ts",
+  "apps/server/package.json",
+  "apps/desktop/package.json",
+  "packages/server-release/src/release.ts",
+  "apps/android/signing-certificate.txt",
+  "apps/android/version.txt",
+  "package.json",
+  "pnpm-lock.yaml",
+])("%s selects the rehearsal and Android", (path) => {
+  expect(jobsForPaths([path])).toMatchObject({ release: true, android: true });
+});
+test.each([
+  "apps/desktop/src/update/signature.ts",
+  "apps/desktop/askpass.json",
+  "scripts/windows-helper.ts",
+  "apps/android/app/src/main/AndroidManifest.xml",
+  "apps/desktop/src/carried-server.ts",
+  "apps/desktop/release-key.pub",
+  "apps/desktop/src/packager.ts",
+  "scripts/desktop-package.ts",
+  "scripts/bundle-server.ts",
+  "scripts/server-tarball.ts",
+  "scripts/package-check.ts",
+  "apps/server/node-runtime.json",
+  "apps/android/gradle/libs.versions.toml",
+  "apps/android/setup/build.gradle.kts",
+  "apps/desktop/vite.config.ts",
+  "apps/web/package.json",
+  "apps/server/src/bundle/version.ts",
+])("%s rehearses the release", (path) => expect(jobsForPaths([path]).release).toBe(true));
