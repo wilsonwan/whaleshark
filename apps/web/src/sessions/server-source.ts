@@ -202,6 +202,15 @@ function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Fai
   return { message, code: outcome.code };
 }
 
+function secretAnswerOutcome(outcome: RequestOutcome<"sessions.answer">): Outcome<void> {
+  if (outcome.outcome === "result") return ok(undefined);
+  if (outcome.outcome === "failure" || outcome.code === errorCode.requestClosed)
+    return { ok: false, failure: failureOf(outcome) };
+  if (outcome.code === errorCode.invalidParams)
+    return failed("The secret answer is invalid.", outcome.code);
+  return failed("The server could not take this answer.");
+}
+
 function cutQuery(text: string): string {
   return Array.from(text).slice(0, maxArchivedQueryLength).join("");
 }
@@ -1155,6 +1164,8 @@ export function createServerSource(server: DesktopServer): ServerSource {
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     answer: (session, request, answer) => {
+      if (answer.kind === "secret")
+        return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
       const given =
         answer.kind === "question"
           ? {

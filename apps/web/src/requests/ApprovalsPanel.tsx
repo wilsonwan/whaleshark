@@ -404,10 +404,11 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
   const feedback = useId();
   const [check, setCheck] = useState(() => checkSecret(""));
   const [shown, setShown] = useState(false);
+  const [fieldKey, setFieldKey] = useState(0);
   useLayoutEffect(() => {
     const input = field.current!;
     return () => clearSecret(input);
-  }, []);
+  }, [fieldKey]);
 
   function insert(input: HTMLInputElement, text: string) {
     if (answering.busy || !text) return;
@@ -434,6 +435,8 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
     if (answering.busy || (provide && !checkSecret(input.value).ready)) return;
     const value = provide ? input.value : null;
     clearSecret(input);
+    // Chromium keeps Undo and Redo on the input even after its value is cleared.
+    setFieldKey((key) => key + 1);
     setCheck(checkSecret(""));
     setShown(false);
     answering.send(provide ? "provide" : "decline", { kind: "secret", value });
@@ -454,6 +457,7 @@ function SecretBody({ details, answering }: { details: SecretDetails; answering:
           </div>
           <div className="flex items-center gap-1">
             <Input
+              key={fieldKey}
               type={shown ? "text" : "password"}
               aria-label={details.what}
               ref={field}

@@ -822,14 +822,7 @@ export function secretProvided(root: ParentNode, hash: string) {
   );
 }
 
-async function checkAgentTools() {
-  await sendFromComposer("tools-message");
-  await until(
-    () => buildNoticeShown(document) && smokeSessionState(document) === "Done",
-    "the build notice with build in bold",
-    turnTimeoutMs,
-  );
-
+async function checkSecretAnswer(action: "Provide" | "Decline") {
   await sendFromComposer("tools-secret");
   const field = () =>
     document.querySelector<HTMLInputElement>(
@@ -842,13 +835,49 @@ async function checkAgentTools() {
   );
   const value = crypto.randomUUID();
   const hash = await sha256(new Blob([value]));
-  typeInto(field()!, value);
-  await answerInPanel("Secret requested", "Provide");
+  const input = field()!;
+  input.focus();
+  document.execCommand("insertText", false, value);
+  document.execCommand("undo");
+  if (input.value) throw new Error("Could not undo typing in the secret field");
+  document.execCommand("redo");
+  if (input.value !== value) throw new Error("Could not redo typing in the secret field");
+  await until(() => panelButton(document, action) !== null, action);
+  panelButton(document, action)!.click();
+  await Promise.resolve();
+  const pending = field();
+  if (!pending?.disabled) throw new Error("Expected a pending secret answer");
+  // Chromium only runs editing commands on an enabled field. Try them before the reply arrives.
+  pending.disabled = false;
+  pending.focus();
+  document.execCommand("undo");
+  const empty = !pending.value;
+  document.execCommand("redo");
+  pending.disabled = true;
+  const cleared = empty && !pending.value;
+  await until(() => panelTitle(document) === null, "the secret panel to go", turnTimeoutMs);
+  if (action === "Provide") {
+    await until(
+      () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
+      "Provided and the hash in the last reply",
+      turnTimeoutMs,
+    );
+  } else await untilDone("the declined secret request to finish");
+  return cleared;
+}
+
+async function checkAgentTools() {
+  await sendFromComposer("tools-message");
   await until(
-    () => smokeSessionState(document) === "Done" && secretProvided(document, hash),
-    "Provided and the hash in the last reply",
+    () => buildNoticeShown(document) && smokeSessionState(document) === "Done",
+    "the build notice with build in bold",
     turnTimeoutMs,
   );
+
+  const provided = await checkSecretAnswer("Provide");
+  const declined = await checkSecretAnswer("Decline");
+  if (!provided || !declined)
+    throw new Error(`Secret edit history cleared after Provide: ${provided}, Decline: ${declined}`);
 
   await sendFromComposer("tools-hold");
   const marked = () =>

@@ -491,12 +491,13 @@ describe("a secret", () => {
         await Promise.resolve();
       });
       cleared(input);
-      expect(input.disabled).toBe(true);
+      cleared(field());
+      expect(field().disabled).toBe(true);
       for (const name of ["Provide", "Decline", "Show"]) {
         expect(button(name).getAttribute("aria-disabled")).toBe("true");
         await user.click(button(name));
       }
-      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.keyDown(field(), { key: "Enter" });
       expect(answer.mock.calls.length).toBe(1);
       expect(
         JSON.stringify([
@@ -517,6 +518,19 @@ describe("a secret", () => {
       cleared(field());
     },
   );
+
+  test("two clicks before the panel redraws send only one answer", async () => {
+    const { source } = start([asking(secretRequest())]);
+    const { spy, release } = holdAnswers(source);
+    await open();
+    const decline = button("Decline");
+    act(() => {
+      decline.click();
+      decline.click();
+    });
+    expect(spy.mock.calls.length).toBe(1);
+    await release();
+  });
 
   test("returning during a lost reply keeps the request busy until fresh input is needed", async () => {
     const { source, user } = start([asking(secretRequest()), session("b")]);

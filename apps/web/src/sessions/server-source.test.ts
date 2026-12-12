@@ -815,7 +815,7 @@ describe("a request's details", () => {
     expect(result.ok && result.value.kind).toBe("approval");
   });
 
-  test.each(["provided", "declined", "refused", "closed", "lost"])(
+  test.each(["provided", "declined", "refused", "rejected", "closed", "lost"])(
     "a %s secret answer leaves only the request details",
     async (action) => {
       const item = items.find(
@@ -832,7 +832,7 @@ describe("a request's details", () => {
       };
       expect(await details).toEqual(expected);
       const invented = "  case 🐳 218  ";
-      const value = action === "declined" ? null : invented;
+      const value = action === "declined" || action === "rejected" ? null : invented;
       const result = source.answer("s1", id, { kind: "secret", value });
       expect(fake.waiting()).toEqual(["sessions.answer"]);
       expect(
@@ -846,7 +846,9 @@ describe("a request's details", () => {
         fake.reply({ outcome: "error", code: "request_closed", message: invented });
       else if (action === "lost") fake.reply({ outcome: "failure", reason: "connection_lost" });
       else if (action === "refused")
-        fake.reply({ outcome: "error", code: "invalid_params", message: "Refused." });
+        fake.reply({ outcome: "error", code: "invalid_params", message: "Refused " + invented });
+      else if (action === "rejected")
+        fake.reply({ outcome: "error", code: "other", message: invented });
       else fake.reply({ outcome: "result", connection: 1, result: {} });
       const outcome = await result;
       expect(
@@ -857,6 +859,12 @@ describe("a request's details", () => {
         ]).includes(invented),
       ).toBe(false);
       expect(outcome.ok).toBe(action === "provided" || action === "declined");
+      if (action === "refused" || action === "rejected")
+        expect(!outcome.ok && outcome.failure.message).toBe(
+          action === "refused"
+            ? "The secret answer is invalid."
+            : "The server could not take this answer.",
+        );
       if (action === "closed")
         expect(outcome).toEqual({
           ok: false,
