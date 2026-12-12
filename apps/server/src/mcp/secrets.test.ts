@@ -102,3 +102,42 @@ test("links and directories in a credential's place cannot be used or written th
   expect(() => store.remove("id")).toThrow();
   expect(readdirSync(dataDir)).toEqual(["mcp", "other"]);
 });
+
+test("command reads validate content, size and each folder, and only return declared keys", () => {
+  const command = {
+    kind: "command" as const,
+    command: "notes",
+    args: [],
+    env: {},
+    secretEnv: ["KEY"],
+  };
+  const value = randomUUID().repeat(456).slice(0, 16384);
+  const read = () => store.environment("id", command);
+  const listed = () => {
+    const shown = store.list("id", command);
+    return shown.kind === "command" && shown.secretEnv[0]!.set;
+  };
+  expect(read()).toBeUndefined();
+  store.set("id", "env", "KEY", value);
+  store.set("id", "env", "OTHER", randomUUID());
+  expect(read()?.KEY === value).toBe(true);
+  expect(Object.keys(read()!)).toEqual(["KEY"]);
+  expect(listed()).toBe(true);
+  const file = join(folder, "env-KEY");
+  for (const part of [join(dataDir, "mcp"), join(dataDir, "mcp", "secrets"), folder, file]) {
+    chmodSync(part, 0o755);
+    expect(read() === undefined).toBe(true);
+    chmodSync(part, part === file ? 0o600 : 0o700);
+  }
+  for (const invalid of [value + "x", "", Buffer.from([255]), "\n", "\0"]) {
+    writeFileSync(file, invalid);
+    expect(read() === undefined).toBe(true);
+    expect(listed()).toBe(false);
+  }
+  writeFileSync(file, value);
+  linkSync(file, join(dataDir, "other"));
+  expect(read() === undefined).toBe(true);
+  rmSync(file);
+  symlinkSync(join(dataDir, "other"), file);
+  expect(read() === undefined).toBe(true);
+});
