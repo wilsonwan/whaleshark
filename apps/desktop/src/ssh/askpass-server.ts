@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import {
   accessSync,
   constants,
@@ -144,17 +145,16 @@ export class AskpassServer {
       !ensurePrivateFolder(folder, uid).ok
     )
       return false;
+    const claim = createServer((peer) => peer.destroy());
     try {
       accessSync(executable, constants.X_OK);
       accessSync(helper, constants.R_OK);
-      if (!statSync(helper).isFile() || !(await prepareSocket(folder, socket, uid))) return false;
-      await new Promise<void>((resolve, reject) => {
-        this.#server.once("error", reject);
-        this.#server.listen(socket, () => {
-          this.#server.off("error", reject);
-          resolve();
-        });
-      });
+      if (!statSync(helper).isFile()) return false;
+      const { dev, ino } = lstatSync(folder, { bigint: true });
+      // Linux releases an abstract socket on process exit, even after a crash.
+      await once(claim.listen(`\0whaleshark-askpass/${dev}/${ino}`), "listening");
+      if (!(await prepareSocket(folder, socket, uid))) return false;
+      await once(this.#server.listen(socket), "listening");
       this.#server.on("error", () => this.close());
       chmodSync(socket, 0o600);
       const temporary = program + "." + randomBytes(8).toString("hex");
@@ -169,6 +169,8 @@ export class AskpassServer {
     } catch {
       this.close();
       return false;
+    } finally {
+      claim.close();
     }
   }
 

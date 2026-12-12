@@ -955,6 +955,31 @@ describe("the private askpass listener", () => {
     other.close();
   });
 
+  test("a second process cannot claim the path during startup and a crash releases the claim", async () => {
+    prompts.close();
+    const { dev, ino } = statSync(folder, { bigint: true });
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        'require("node:net").createServer().listen("\\0" + process.argv[1], () => process.send("ready"))',
+        `whaleshark-askpass/${dev}/${ino}`,
+      ],
+      { env: { HOME: folder }, stdio: ["ignore", "ignore", "pipe", "ipc"] },
+    );
+    const exited = once(child, "exit");
+    try {
+      await once(child, "message");
+      expect(await prompts.listen(folder, process.execPath, helper)).toBe(false);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    expect(await prompts.listen(folder, process.execPath, helper)).toBe(true);
+    expect(await (await send("wrong\n")).closed).toBe("");
+  });
+
   test("only an abandoned socket can be replaced", async () => {
     prompts.close();
     const child = spawn(
