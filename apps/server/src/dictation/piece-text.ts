@@ -18,6 +18,7 @@ export function cutText(text: string, max: number): string {
  * space joined into one space, and cut at 4,000 characters. It is empty when the piece has no
  * text, and then no event is sent and the piece has no number.
  */
-export function pieceText(text: string): string {
-  return cutText(text.replace(/\s+/gu, " ").trim(), maxPieceTextLength);
+export function pieceText(text: string, correct?: (text: string) => string): string {
+  const joined = text.replace(/\s+/gu, " ").trim();
+  return cutText(correct ? correct(joined) : joined, maxPieceTextLength);
 }

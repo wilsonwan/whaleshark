@@ -9,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
+import type { vocabulary } from "./correction.ts";
 import type { DictationHold } from "./dictation.ts";
 import { messageText } from "./message-text.ts";
 import type { ModelEntry } from "./models.ts";
@@ -22,7 +23,7 @@ export const maxHeldSamples = 2 * 60 * dictationSampleRate;
 export const finishLimitMs = 60_000;
 export const previewLagSamples = 3 * dictationSampleRate;
 
-const detectBatchFrames = 31;
+export const detectBatchFrames = 31;
 const failedMessage = "The dictation failed";
 
 export type Ending =
@@ -57,6 +58,7 @@ export interface RecordingOptions {
   id: string;
   model: string;
   hold: Promise<DictationHold>;
+  words?: ReturnType<typeof vocabulary>;
   clock: SessionClock;
   models: readonly ModelEntry[];
   send: <N extends DictationEventName>(name: N, data: EventData<N>) => void;
@@ -188,7 +190,10 @@ export class Recording {
     this.#transcribing = piece.pcm.length;
     await this.#endPreview(hold);
     if (this.#over()) return true;
-    const text = pieceText(await hold.transcribe(piece.pcm, { wordList: [] }));
+    const words = this.#options.words;
+    const wordList =
+      words && hold.model.wordList && !hold.model.id.startsWith("cloud.") ? words.wordList : [];
+    const text = pieceText(await hold.transcribe(piece.pcm, { wordList }), words?.correct);
     if (this.#over()) return true;
     this.#transcribing = 0;
     if (text !== "") {

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const standInPath = fileURLToPath(new URL("./stand-in-ssh.ts", import.meta.url));
 
 export interface StandInScript {
+  questions?: { prompt: string; kind?: "none" | "confirm"; expectedHash?: string }[];
   version?: string;
   config?: string;
   stderr?: string;
@@ -21,6 +22,7 @@ export interface StandInScript {
 export interface StandInCall {
   args: string[];
   pid: number;
+  hasToken: boolean;
   env: Record<string, string | null>;
   ppid?: number;
   pgrp?: number;

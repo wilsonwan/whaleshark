@@ -39,7 +39,25 @@ export const failureRows: readonly Row[] = [
   {
     classification: "host-key-changed",
     pattern: /REMOTE HOST IDENTIFICATION HAS CHANGED/,
-    classify: needsPerson("host-key-changed"),
+    classify: (host, stderr) => {
+      const fingerprint = /sent by the remote host is\s+(SHA256:[A-Za-z0-9+/]+)(?=\.?\s|\.?$)/.exec(
+        stderr,
+      )?.[1];
+      return {
+        unreachable: false,
+        outcome: {
+          state: "needs-person",
+          reason: "host-key-changed",
+          message: [
+            `The host key of ${host} has changed. Someone may be intercepting the connection, or the machine was reinstalled. Whaleshark will not connect to it.`,
+            fingerprint && boundedMessage(fingerprint),
+            "If you know why it changed, check the host and port and remove the old key from your known_hosts file in a terminal, then try again.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        },
+      };
+    },
   },
   {
     classification: "host-key-unknown",

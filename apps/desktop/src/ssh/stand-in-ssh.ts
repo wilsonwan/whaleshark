@@ -1,25 +1,14 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import type { StandInScript } from "./stand-in.ts";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [folder = "", ...args] = process.argv.slice(2);
 
-interface Script {
-  version?: string;
-  config?: string;
-  stderr?: string;
-  stdout?: string;
-  exit?: number;
-  hang?: boolean;
-  ignoreTerm?: boolean;
-  home?: string;
-  env?: Record<string, string | null>;
-  queriesHang?: boolean;
-}
-
-function readScript(): Script {
+function readScript(): StandInScript {
   try {
-    return JSON.parse(readFileSync(join(folder, "script.json"), "utf8")) as Script;
+    return JSON.parse(readFileSync(join(folder, "script.json"), "utf8")) as StandInScript;
   } catch {
     return {};
   }
@@ -48,12 +37,22 @@ const option = (flag: string) => {
   const at = args.indexOf(flag);
   return at < 0 ? undefined : args[at + 1];
 };
-const kept = ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "DISPLAY", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR"];
+const kept = [
+  "SSH_ASKPASS_PROMPT",
+  "WAYLAND_DISPLAY",
+  "WHALESHARK_ASKPASS_SOCKET",
+  "SSH_ASKPASS",
+  "SSH_ASKPASS_REQUIRE",
+  "DISPLAY",
+  "SSH_AUTH_SOCK",
+  "XDG_RUNTIME_DIR",
+];
 appendFileSync(
   join(folder, "calls.jsonl"),
   JSON.stringify({
     args,
     pid: process.pid,
+    hasToken: process.env.WHALESHARK_ASKPASS_TOKEN !== undefined,
     env: Object.fromEntries(kept.map((name) => [name, process.env[name] ?? null])),
     ...processFacts(),
   }) + "\n",
@@ -77,14 +76,33 @@ if (script.queriesHang && (args.includes("-V") || args.includes("-G"))) {
   );
   finish(0);
 } else {
-  if (script.stderr) process.stderr.write(script.stderr);
-  if (script.stdout) process.stdout.write(script.stdout);
   let remote: ChildProcess | undefined;
   process.on("SIGTERM", () => {
     if (script.ignoreTerm) return;
     if (remote) remote.kill("SIGTERM");
     else process.exit(143);
   });
+  for (const question of script.questions ?? []) {
+    const program = process.env.SSH_ASKPASS;
+    if (!program) process.exit(126);
+    const reply = spawnSync(program, [question.prompt], {
+      env: { ...process.env, SSH_ASKPASS_PROMPT: question.kind },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const correct =
+      reply.stderr.length === 0 &&
+      (question.expectedHash === undefined
+        ? reply.status === 1 && reply.stdout.length === 0
+        : reply.status === 0 &&
+          createHash("sha256").update(reply.stdout).digest("hex") === question.expectedHash);
+    appendFileSync(
+      join(folder, "answers.jsonl"),
+      JSON.stringify({ correct, status: reply.status }) + "\n",
+    );
+    if (!correct) process.exit(125);
+  }
+  if (script.stderr) process.stderr.write(script.stderr);
+  if (script.stdout) process.stdout.write(script.stdout);
   appendFileSync(join(folder, "ready.jsonl"), `${process.pid}\n`);
   if (script.exit !== undefined) finish(script.exit);
   else if (script.hang) setInterval(() => {}, 1 << 30);
