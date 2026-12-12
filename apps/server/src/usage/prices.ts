@@ -16,11 +16,14 @@ export function readPrices(path: string) {
 }
 
 function shippedPrices() {
-  if (typeof WHALESHARK_PRICES !== "undefined") return WHALESHARK_PRICES;
   try {
-    return readPrices(fileURLToPath(new URL("./prices.json", import.meta.url)));
+    const table =
+      typeof WHALESHARK_PRICES === "undefined"
+        ? readPrices(fileURLToPath(new URL("./prices.json", import.meta.url)))
+        : WHALESHARK_PRICES;
+    return { asOf: table.asOf, rates: entries(table.rows) };
   } catch {
-    return { asOf: null, rows: [] };
+    return { asOf: null, rates: [] };
   }
 }
 
@@ -43,12 +46,11 @@ function entries(rows: PriceRow[]) {
   return rows.map((row) => [`${row.agent ?? ""}:${row.model.toLowerCase()}`, rates(row)] as const);
 }
 
-const { asOf, rows } = shippedPrices();
-export const pricesAsOf = asOf;
-const shipped = entries(rows);
+const shipped = shippedPrices();
+export const pricesAsOf = shipped.asOf;
 
 export function prices(overrides: PriceRow[]) {
-  const index = new Map([...shipped, ...entries(overrides)]);
+  const index = new Map([...shipped.rates, ...entries(overrides)]);
   return (agent: string, model: string) => {
     const id = model.toLowerCase();
     return index.get(`${agent}:${id}`) ?? index.get(`:${id}`);

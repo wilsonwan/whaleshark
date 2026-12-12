@@ -89,7 +89,7 @@ export class UsageHistory {
 
   soFar(session: string): UsageSoFar {
     const query = this.#db.prepare(
-      "SELECT * FROM usage WHERE session_id = ? AND model IS NOT NULL",
+      "SELECT model,input,output,cache_read,cache_write,reasoning,cost_micros FROM usage WHERE session_id = ? AND model IS NOT NULL",
     );
     query.setReadBigInts(true);
     const result: UsageSoFar = { models: new Map(), cost: 0n };

@@ -162,3 +162,28 @@ test("a full page has the largest groups first, with totals over every page", as
   expect(last.next).toBeNull();
   expect(last.totals).toEqual(first.totals);
 });
+
+test("models sharing a turn across steps count once in the project and session and once each by model", async () => {
+  const { db, history } = setup();
+  const turn = { seq: 1, at: 11 };
+  history.record(session, turn, { ...event, input: 0, output: 1, cost: 0 });
+  history.record(session, turn, { ...event, model: null, input: 0, output: 3 });
+  history.record(session, { seq: 2, at: 11 }, { ...event, model: null, input: 0, output: 2 });
+  for (const by of ["project", "session", "model"] as const) {
+    const report = await usageReport(db, { ...params, by }, [rate], 1);
+    expect(report.totals).toMatchObject({
+      turns: 2,
+      cacheHitRate: null,
+      unpricedTokens: 5,
+      reportedCostMicros: 0,
+      estimatedCostMicros: 0,
+      priced: "mixed",
+    });
+    if (by === "model")
+      expect(report.rows).toMatchObject([
+        { model: null, turns: 2, priced: "unpriced" },
+        { model: "m", turns: 1, priced: "reported" },
+      ]);
+    else expect(report.rows).toMatchObject([{ turns: 2, priced: "mixed" }]);
+  }
+});

@@ -31,14 +31,13 @@ class Tokens {
 }
 
 class Figures extends Tokens {
-  turns = new Set<string>();
+  turns = 0;
   reported = 0n;
   unpriced = 0n;
-  estimates = new Map<string, { tokens: Tokens; rates: Rates }>();
+  estimates?: Map<string, { tokens: Tokens; rates: Rates }>;
   priced?: Priced;
 
   record(
-    turn: string,
     key: string,
     input: bigint,
     output: bigint,
@@ -47,12 +46,12 @@ class Figures extends Tokens {
     cost: bigint | null,
     rates: Rates | undefined,
   ) {
-    this.turns.add(turn);
     this.add(input, output, read, write);
     const kind = cost !== null ? "reported" : rates ? "estimated" : "unpriced";
     this.priced = this.priced && this.priced !== kind ? "mixed" : kind;
     if (cost !== null) this.reported += cost;
     else if (rates) {
+      this.estimates ??= new Map();
       let estimate = this.estimates.get(key);
       if (!estimate) {
         estimate = { tokens: new Tokens(), rates };
@@ -64,7 +63,7 @@ class Figures extends Tokens {
 
   result(): Report["totals"] {
     let estimated = 0n;
-    for (const { tokens, rates } of this.estimates.values()) {
+    for (const { tokens, rates } of this.estimates?.values() ?? []) {
       const product =
         tokens.input * rates.input +
         tokens.output * rates.output +
@@ -78,7 +77,7 @@ class Figures extends Tokens {
       output: exact(this.output),
       cacheRead: exact(this.cacheRead),
       cacheWrite: exact(this.cacheWrite),
-      turns: this.turns.size,
+      turns: this.turns,
       reportedCostMicros: exact(this.reported),
       estimatedCostMicros: exact(estimated),
       unpricedTokens: exact(this.unpriced),
@@ -154,9 +153,11 @@ export async function usageReport(
   query.setReadBigInts(true);
   let at = BigInt(since);
   let id = 0n;
+  const turnsAtTime = new Set<string>();
   for (;;) {
     const rows = query.all(at, id, at, until, step) as unknown as UsageRow[];
     for (const row of rows) {
+      if (row[0] !== at) turnsAtTime.clear();
       [at, id] = row;
       const [, , session, seq, projectId, agentId, model, input, output, read, write, cost] = row;
       if ((agent && agent !== agentId) || (project && project !== projectId)) continue;
@@ -168,10 +169,15 @@ export async function usageReport(
         groups.set(key, group);
       }
       const turn = session + ":" + seq;
+      const first = !turnsAtTime.has(turn);
+      if (first) {
+        turnsAtTime.add(turn);
+        totals.turns++;
+      }
+      if (first || by === "model") group.figures.turns++;
       const rates = cost === null && model !== null ? price(agentId, model) : undefined;
       for (const figures of [totals, group.figures]) {
         figures.record(
-          turn,
           modelKey,
           BigInt(input),
           BigInt(output),
