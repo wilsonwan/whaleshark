@@ -20,7 +20,7 @@ describe("compatibility", () => {
   });
 
   test("a server announces dictation", () => {
-    expect(serverFeatures).toEqual(["dictation"]);
+    expect(serverFeatures).toEqual(["dictation", "portForwardStreams"]);
   });
 
   test("equal majors can talk, whatever else differs", () => {
