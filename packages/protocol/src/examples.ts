@@ -616,6 +616,7 @@ const directoryChanged = [
 ];
 
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
 const childDirectory = [
   {
     epoch,
@@ -638,6 +639,17 @@ const childDirectory = [
       {
         ...settings(33, "ask", "trusted"),
         data: { ...settings(33, "ask", "trusted").data, ...childLimits },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 33,
+    seq: 34,
+    entities: [
+      {
+        ...settings(34, "ask", "trusted"),
+        data: { ...settings(34, "ask", "trusted").data, ...agentAccess },
       },
     ],
   },
@@ -3867,6 +3879,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -4070,6 +4083,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "merge_refused",
       "GitHub did not merge this pull request: Required checks are failing.",
     ),
+    ...replies(3280, settingsUpdate.result),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -4819,7 +4833,10 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
+  "settings.update": {
+    ...settingsUpdate,
+    params: [...settingsUpdate.params, childLimits, agentAccess],
+  },
   ...mcpExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],

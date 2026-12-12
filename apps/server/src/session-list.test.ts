@@ -1196,7 +1196,7 @@ describe("the worktree of a session", () => {
       await tick();
       if (action === "send") scene.sessions.send({ session, text: "mine" });
       if (action === "setting") {
-        scene.settings.update({ continueAfterLimit: false });
+        scene.settings.update("person", { continueAfterLimit: false });
         scene.sessions.cancelContinues();
       }
       if (action === "shutdown") await scene.sessions.close();
@@ -1391,7 +1391,7 @@ const continued = (scene: ReturnType<typeof setup>, session: string) =>
     .items.filter((item) => item.kind === "user" && "automatic" in item);
 
 async function waiting(scene: ReturnType<typeof setup>, session = scene.start(), delay = minute) {
-  scene.settings.update({ continueAfterLimit: true });
+  scene.settings.update("person", { continueAfterLimit: true });
   scene.sessions.send({ session, text: "go" });
   await tick();
   scene.report(limitStop(scene.clock.now() + delay));
@@ -1402,7 +1402,7 @@ describe("a turn stopped by a plan limit", () => {
   test("a delayed reset from another session cannot bring a third session's continue forward", async () => {
     const scene = setup();
     const { sessions, clock, settings, start, last, report } = scene;
-    settings.update({ continueAfterLimit: true });
+    settings.update("person", { continueAfterLimit: true });
     async function open() {
       sessions.send({ session: start(), text: "go" });
       await tick();
@@ -1480,7 +1480,7 @@ describe("a turn stopped by a plan limit", () => {
     "an unusable reset %i ms away never acts",
     async (delay) => {
       const scene = setup();
-      scene.settings.update({ snoozeUntilLimit: true });
+      scene.settings.update("person", { snoozeUntilLimit: true });
       const session = await waiting(scene, undefined, delay);
       expect(scene.data(session)).toMatchObject({
         state: "error",
@@ -1534,7 +1534,7 @@ describe("a turn stopped by a plan limit", () => {
   test("a held session shows working while the stored error replaces its earlier snooze, and a manual wake sticks", async () => {
     const { sessions, start, settings, clock, report, data, db, directory } = setup();
     const session = start();
-    settings.update({ snoozeUntilLimit: true });
+    settings.update("person", { snoozeUntilLimit: true });
     sessions.send({ session, text: "go" });
     await tick();
     const resetsAt = clock.now() + day;
@@ -1567,7 +1567,7 @@ describe("a turn stopped by a plan limit", () => {
   test("both settings wake at reset then continue a minute later with the read mark intact and follow-ups still waiting", async () => {
     const scene = setup();
     const { settings, sessions, start, clock, report, data, last, db } = scene;
-    settings.update({ continueAfterLimit: true, snoozeUntilLimit: true });
+    settings.update("person", { continueAfterLimit: true, snoozeUntilLimit: true });
     const session = start();
     sessions.send({ session, text: "go" });
     await tick();
@@ -1610,7 +1610,7 @@ describe("a turn stopped by a plan limit", () => {
   test("the late result belongs to the failed turn and the automatic turn starts accounting on the user item", async () => {
     const scene = setup();
     const { sessions, start, settings, clock, report, db } = scene;
-    settings.update({ continueAfterLimit: true });
+    settings.update("person", { continueAfterLimit: true });
     const session = start();
     sessions.send({ session, text: "go" });
     await tick();
@@ -1647,7 +1647,7 @@ describe("a turn stopped by a plan limit", () => {
 
   test("an interruption or user stop wins over a possible limit", async () => {
     const { sessions, settings, start, clock, report, data } = setup();
-    settings.update({ continueAfterLimit: true });
+    settings.update("person", { continueAfterLimit: true });
     const session = start();
     sessions.send({ session, text: "go" });
     await tick();
@@ -1694,11 +1694,11 @@ describe("a turn stopped by a plan limit", () => {
     db.exec(
       "CREATE TEMP TRIGGER refuse BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'full'); END",
     );
-    expect(() => settings.update({ continueAfterLimit: false })).toThrow("full");
+    expect(() => settings.update("person", { continueAfterLimit: false })).toThrow("full");
     const count = () => db.prepare("SELECT count(continue_at) AS n FROM sessions").get()?.n;
     expect(count()).toBe(2);
     db.exec("DROP TRIGGER refuse");
-    settings.update({ continueAfterLimit: false });
+    settings.update("person", { continueAfterLimit: false });
     sessions.cancelContinues();
     for (const session of ids) {
       sessions.markRead({ session });

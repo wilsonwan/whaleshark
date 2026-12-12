@@ -987,6 +987,8 @@ describe("the directory's snapshot", () => {
     };
     expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
     const settingsData = {
+      agentSettingsAccess: "widened",
+      agentAnswerScope: "started",
       subagentDepth: 8,
       subagentsRunning: 16,
       subagentFailures: 10,

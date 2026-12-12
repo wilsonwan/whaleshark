@@ -37,6 +37,8 @@ describe("the defaults", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual(settings.values);
@@ -57,7 +59,10 @@ describe("an update", () => {
   test("it stores each setting given, changes the directory once and logs a line for each", () => {
     const { settings, db, directory, changes, logs } = setup();
     settings.load();
-    settings.update({ defaultPermissionMode: "accept-edits", defaultProjectTrust: "trusted" });
+    settings.update("person", {
+      defaultPermissionMode: "accept-edits",
+      defaultProjectTrust: "trusted",
+    });
     expect(settings.values).toEqual({
       defaultPermissionMode: "accept-edits",
       defaultProjectTrust: "trusted",
@@ -70,6 +75,8 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -93,6 +100,8 @@ describe("an update", () => {
           snoozeUntilLimit: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          agentSettingsAccess: "default",
+          agentAnswerScope: "started",
         },
       },
     ]);
@@ -105,7 +114,7 @@ describe("an update", () => {
   test("a setting not given keeps its value, and a second update replaces the stored row", () => {
     const { settings, db, logs } = setup();
     settings.load();
-    settings.update({ defaultProjectTrust: "untrusted" });
+    settings.update("person", { defaultProjectTrust: "untrusted" });
     expect(settings.values).toEqual({
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "untrusted",
@@ -118,9 +127,11 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
-    settings.update({ defaultProjectTrust: "ask" });
+    settings.update("person", { defaultProjectTrust: "ask" });
     expect(stored(db)).toEqual([{ name: "defaultProjectTrust", value: '"ask"' }]);
   });
 
@@ -132,7 +143,7 @@ describe("an update", () => {
     );
     const seq = directory.seq;
     expect(() =>
-      settings.update({ defaultPermissionMode: "ask", defaultProjectTrust: "trusted" }),
+      settings.update("person", { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" }),
     ).toThrow(/disk full/);
     expect(stored(db)).toEqual([]);
     expect(settings.values).toEqual(defaultSettings);
@@ -144,7 +155,10 @@ describe("an update", () => {
   test("a new server reads what an update stored", () => {
     const first = setup();
     first.settings.load();
-    first.settings.update({ defaultPermissionMode: "auto", defaultProjectTrust: "untrusted" });
+    first.settings.update("person", {
+      defaultPermissionMode: "auto",
+      defaultProjectTrust: "untrusted",
+    });
     const next = setup(first.db);
     next.settings.load();
     expect(next.settings.values).toEqual({
@@ -159,6 +173,8 @@ describe("an update", () => {
       snoozeUntilLimit: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     expect(next.logs).toEqual([]);
   });
@@ -248,7 +264,7 @@ test("cleanup settings persist, reach the directory together and survive a faile
   const { settings, changes, db } = setup();
   settings.load();
   const values = { worktreeIdleDays: 365, worktreeSweep: true };
-  settings.update(values);
+  settings.update("person", values);
   expect(changes.at(-1)?.entities).toMatchObject([{ kind: "settings", data: values }]);
   const again = setup(db).settings;
   again.load();
@@ -256,7 +272,7 @@ test("cleanup settings persist, reach the directory together and survive a faile
   db.exec(
     "CREATE TEMP TRIGGER reject_change BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'refused'); END",
   );
-  expect(() => settings.update({ worktreeSweep: false })).toThrow("refused");
+  expect(() => settings.update("person", { worktreeSweep: false })).toThrow("refused");
   expect(settings.values).toMatchObject(values);
   expect(changes).toHaveLength(2);
 });
@@ -270,11 +286,29 @@ test.each([
   for (const value of [0, 1.5, max + 1, "1"])
     expect(settingsUpdateParamsSchema.safeParse({ [name]: value }).success).toBe(false);
   for (const value of [1, max]) {
-    settings.update(settingsUpdateParamsSchema.parse({ [name]: value }));
+    settings.update("person", settingsUpdateParamsSchema.parse({ [name]: value }));
     const reloaded = setup(db);
     reloaded.settings.load();
     expect(reloaded.directory.get("settings", settingsEntityId)?.data).toMatchObject({
       [name]: value,
     });
   }
+});
+
+test.each([
+  ["agentAnswerScope", "any", "started"],
+  ["agentSettingsAccess", "widened", "default"],
+])("%s alone persists and unknown stored values fail closed", (name, enabled, fallback) => {
+  const { settings, db } = setup();
+  const params = settingsUpdateParamsSchema.parse({ [name]: enabled });
+  settings.update("person", params);
+  const next = setup(db);
+  next.settings.load();
+  expect(next.settings.values).toMatchObject(params);
+  expect(settingsUpdateParamsSchema.safeParse({ [name]: "unknown" }).success).toBe(false);
+  db.prepare("UPDATE settings SET value=? WHERE name=?").run('"unknown"', name);
+  const again = setup(db);
+  again.settings.load();
+  expect(again.settings.values).toMatchObject({ [name]: fallback });
+  expect(again.logs.join(" ")).not.toContain("unknown");
 });

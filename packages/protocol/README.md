@@ -706,6 +706,9 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
 - `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
 - `worktreeFolder` and `branchPrefix` are absent from older servers.
+- Only a person can read or change `agentSettingsAccess` and `agentAnswerScope`. Both are optional on the wire. A missing or invalid stored value uses the default.
+- With `agentSettingsAccess` set to `default`, agents cannot read or change the default permission mode, default project trust or the three subagent limits. With `widened`, agents can read them and propose changes. A person decides each proposal. Changes to the worktree folder, automatic sweep, automatic continuation and snoozing until reset always require confirmation.
+- With `agentAnswerScope` set to `started` (the default), agents can answer or dismiss ordinary questions only in sessions they started directly. With `any`, they can do so in other sessions on this machine at or below their permission mode. Approvals, secrets, trust decisions and questions marked for a person still require a person.
 
 ## Timeline items
 

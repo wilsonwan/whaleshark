@@ -59,8 +59,15 @@ interface OpenRequestBase {
  */
 export type OpenRequest =
   | (OpenRequestBase & { kind: "approval" | "question"; key: string; personOnly?: true })
+  | SettingsRequest
   | TrustRequest
   | SecretRequest;
+
+export type SettingsRequest = OpenRequestBase & {
+  kind: "approval";
+  personOnly: true;
+  settle: (closing?: Extract<Closing, { choice: unknown }>) => void;
+};
 
 export type TrustRequest = OpenRequestBase & {
   kind: "trust";

@@ -362,6 +362,8 @@ describe("settings.update with the worktree settings", () => {
     snoozeUntilLimit: false,
     worktreeSweep: false,
     worktreeIdleDays: 14,
+    agentSettingsAccess: "default",
+    agentAnswerScope: "started",
     defaultPermissionMode: "full-access",
     defaultProjectTrust: "ask",
   };

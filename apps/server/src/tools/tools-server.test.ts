@@ -495,6 +495,27 @@ describe("the checks", () => {
     expect(ended.body).toBe(unauthorizedBody);
   });
 
+  test("a settings call with a prototype key fails as a whole over HTTP", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await startWithToolsMessage(client);
+    const id = await rawSession(port, token);
+    const response = await send(port, {
+      headers: { ...json(token), "mcp-session-id": id },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: {
+          name: "settings_read",
+          arguments: { names: ["branchPrefix"], ["__proto__"]: {} },
+        },
+      }),
+    });
+    expect(response.body).toContain("invalid_input:");
+    expect(response.body).not.toContain("branchPrefix");
+  });
+
   test("invalid UTF-8 inside inline HTML is a parse error before dispatch", async () => {
     const { port, url } = await startWithSink();
     const client = await connect();

@@ -87,6 +87,15 @@ test("the largest override list fits alongside the other settings", () => {
     defaultProjectTrust: "untrusted",
     branchPrefix: "x".repeat(50),
     worktreeFolder: "/" + '"'.repeat(4095),
+    agentSettingsAccess: "widened",
+    agentAnswerScope: "started",
+    subagentDepth: 8,
+    subagentsRunning: 16,
+    subagentFailures: 10,
+    continueAfterLimit: false,
+    snoozeUntilLimit: false,
+    worktreeSweep: false,
+    worktreeIdleDays: 365,
     priceOverrides,
   });
   expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThan(maxSettingsBytes);

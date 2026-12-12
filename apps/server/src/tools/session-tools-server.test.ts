@@ -276,6 +276,10 @@ test("a given secret stays out of the tool results, log and data folder", async 
     answer: { kind: "secret", value },
   });
   await waitForState(client, session, "done");
+  expect(sink.ended("settings_update").map((call) => call.outcome)).toEqual([
+    expect.stringMatching(/^tool error: not_allowed:/),
+    expect.stringMatching(/^tool error: not_allowed:/),
+  ]);
   expect(JSON.stringify(sink.messages).includes(value)).toBe(false);
   const id = launched();
   expect(await entityData(client, "session", id)).toMatchObject({ title: "Check [secret]" });
@@ -372,4 +376,82 @@ test("migration 22 backs up version 21 and keeps existing sessions top-level", a
     [null, null],
     ["a", null],
   ]);
+});
+
+test("a granted fake discovers both settings tools and only a person can allow its proposal", async () => {
+  await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "tools-settings" });
+  const [request] = await waitForOpenRequests(client, session);
+  const found = sink.ended("find_tools")[0]!.outcome;
+  expect(found).toContain("settings_read");
+  expect(found).toContain("settings_update");
+  expect(outcome("settings_read")).toEqual({
+    entries: [{ name: "branchPrefix", value: "ws/", change: "direct" }],
+    next: null,
+  });
+  expect(sink.ended("settings_update")[0]!.outcome).toMatch(/^tool error: not_allowed:/);
+  expect(request!.details).toMatchObject({ kind: "approval", title: "Change machine settings?" });
+  await client.client.call("sessions.answer", {
+    session,
+    request: request!.id,
+    answer: { kind: "approval", choice: "allow" },
+  });
+  await waitForState(client, session, "done");
+  expect(outcome("settings_update")).toEqual({ updated: ["worktreeFolder", "branchPrefix"] });
+  expect(await entityData(client, "settings", "machine")).toMatchObject({
+    agentSettingsAccess: "default",
+    worktreeFolder: "/example",
+    branchPrefix: "example/",
+  });
+});
+
+test.each(["shutdown", "crash"])("recovery cancels a settings decision after %s", async (how) => {
+  const server = await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "tools-settings" });
+  const [request] = await waitForOpenRequests(client, session);
+  if (how === "shutdown") await stop(server);
+  else {
+    server.child.kill("SIGKILL");
+    await withTimeout(server.exited, 10000, "the server to exit");
+    await Promise.all(sink.toolsMessages().map(({ pid }) => waitUntilGone(pid)));
+  }
+  await serve();
+  const next = await connect();
+  expect(await entityData(next, "settings", "machine")).toMatchObject({
+    worktreeFolder: null,
+    branchPrefix: "ws/",
+  });
+  expect(await timeline(next, session)).toContainEqual(
+    expect.objectContaining({
+      id: request!.id,
+      kind: "request",
+      outcome: "cancelled",
+    }),
+  );
+});
+
+test("archive revokes the token but reopening keeps the session's hourly count", async () => {
+  await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  expect(await turn(client, session, "tools-stale")).toBe("done");
+  expect(await turn(client, session, "tools-change-settings")).toBe("done");
+  expect(
+    sink.ended("settings_update").filter((call) => call.outcome.startsWith("result: ")),
+  ).toHaveLength(10);
+  await client.client.call("sessions.archive", { session, archived: true });
+  await client.client.call("sessions.archive", { session, archived: false });
+  expect(await turn(client, session, "tools-stale")).toBe("done");
+  expect(await timeline(client, session)).toContainEqual(
+    expect.objectContaining({ kind: "agent", text: "The kept token was refused with 401." }),
+  );
+  expect(await turn(client, session, "tools-change-settings")).toBe("done");
+  expect(sink.ended("settings_update")[10]!.outcome).toMatch(/^tool error: limit_reached:/);
+  expect((await timeline(client, session)).filter((item) => item.kind === "notice")).toHaveLength(
+    10,
+  );
 });
