@@ -42,6 +42,10 @@ private const val PROBE_NAME = "WHALESHARK_KEEPALIVE"
 
 /** [SshClient] on ConnectBot's sshlib. */
 class SshlibClient : SshClient {
+    init {
+        Ed25519Verification.install()
+    }
+
     override suspend fun connect(
         address: Address,
         hostKeyType: String?,
