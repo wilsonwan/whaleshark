@@ -1,3 +1,4 @@
+import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -60,8 +61,8 @@ const supported: AgentCapabilities = {
   models: true,
   compact: true,
   contextUsage: true,
-  limits: false,
-  limitStop: false,
+  limits: true,
+  limitStop: true,
   spendReset: false,
   subagents: false,
   stopSubagent: false,
@@ -97,6 +98,9 @@ export function openCodeAdapter({
       { mode: "full-access", enforcedBy: "agent" },
     ],
     capabilities,
+    async readLimits(options) {
+      return readOpenCodeLimits(locate(options.env), options);
+    },
     async listModels(options) {
       const program = locate(options.env);
       if (!program) throw new Error("OpenCode is not installed on this machine.");
@@ -715,13 +719,13 @@ export class OpenCodeSession {
     }
   }
 
-  #flush(turn: Turn, recovery: Recovery): void {
+  #flush(turn: Turn, recovery: Recovery, replay: "steps" | "all" = "all"): void {
     this.#clock.clearTimeout(recovery.timer);
     if (turn.recovery !== recovery || this.#turn !== turn) return;
     turn.recovery = undefined;
     for (const text of recovery.buffered) {
       if (this.#turn !== turn) break;
-      this.#event(text, true);
+      this.#event(text, replay);
     }
   }
 
@@ -816,7 +820,12 @@ export class OpenCodeSession {
             )
           )
             this.#context(turn);
-          turn.mapping.rebuild(messages);
+          const last = messages.at(-1);
+          if (fields(last) && last.type === "idle" && recovery.buffered.length) {
+            turn.mapping.rebuild(messages.slice(0, -1));
+            this.#flush(turn, recovery, "steps");
+            turn.mapping.rebuild([last]);
+          } else turn.mapping.rebuild(messages);
           return;
         }
         messages.push(message);
@@ -854,7 +863,7 @@ export class OpenCodeSession {
     return false;
   }
 
-  #event(text: string, replay = false): void {
+  #event(text: string, replay?: "steps" | "all"): void {
     if (this.#closed) return;
     const { http } = this.#server;
     const value = http.parse(text);
@@ -863,7 +872,14 @@ export class OpenCodeSession {
         http.sentFiles ||
         this.#open.reference !== undefined ||
         (fields(value) &&
-          (value.type === "session.text.ended" || value.type === "session.reasoning.ended"))
+          (value.type === "session.text.ended" ||
+            value.type === "session.reasoning.ended" ||
+            value.type === "session.step.ended" ||
+            value.type === "session.step.failed" ||
+            (value.type === "session.execution.failed" &&
+              fields(value.data) &&
+              fields(value.data.error) &&
+              value.data.error.response !== undefined)))
       )
         this.#open.rawLog(
           fields(value) && typeof value.type === "string" && /^[a-z.-]{1,64}$/.test(value.type)
@@ -898,6 +914,7 @@ export class OpenCodeSession {
     if (!fields(value) || typeof value.type !== "string" || !fields(value.data))
       return this.#open.drop("an invalid OpenCode event");
     const { type, data } = value;
+    if (replay === "steps" && !type.startsWith("session.step.")) return;
     this.#type = /^[a-z.-]{1,64}$/.test(type) ? type : "unknown";
     if (
       type === "server.connected" ||
@@ -998,8 +1015,8 @@ export class OpenCodeSession {
     turn.mapping.event(
       type,
       data,
-      replay,
-      fields(value.durable) ? value.durable.seq : undefined,
+      replay !== undefined,
+      fields(value.durable) ? value.durable.seq : value.seq,
       value.created,
     );
   }
@@ -1028,6 +1045,7 @@ export class OpenCodeSession {
     if (this.#turn?.manual && !this.#failure) this.#failure = lostTouch;
     this.#settled?.();
     this.#finishFailure();
+    this.#turn?.mapping.usage.report();
     this.#turn = undefined;
     this.#server.http.report({ type: "exited", ...exit });
   }

@@ -112,8 +112,8 @@ test.each([
         models: true,
         compact: true,
         contextUsage: true,
-        limits: false,
-        limitStop: false,
+        limits: true,
+        limitStop: true,
         spendReset: false,
         subagents: false,
         stopSubagent: false,
@@ -1256,3 +1256,152 @@ test.each(["lost-taken", "lost-unknown"])(
     ).toEqual([...users, "history"]);
   },
 );
+
+test("usage reports only this session's assistant messages across restart and stream replay", async () => {
+  const { client, session, server } = await conversation();
+  const range = {
+    since: Date.now(),
+    until: Date.now() + 86400000,
+    agent: "opencode",
+    by: "model",
+  } as const;
+  expect(await turn(client, session, "usage")).toBe("done");
+  const report = await client.client.call("usage.report", range);
+  expect(report.totals).toMatchObject({
+    turns: 1,
+    input: 30,
+    output: 15,
+    cacheRead: 12,
+    cacheWrite: 3,
+    reportedCostMicros: 6,
+  });
+  expect(report.rows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        model: "test/example",
+        input: 20,
+        reportedCostMicros: 6,
+        priced: "reported",
+      }),
+      expect.objectContaining({
+        model: "test/plain",
+        input: 10,
+        reportedCostMicros: 0,
+        priced: "reported",
+      }),
+    ]),
+  );
+  await stop(server);
+  await launch();
+  const resumed = await connect();
+  expect(await turn(resumed, session, "usage replay")).toBe("done");
+  expect((await resumed.client.call("usage.report", range)).totals).toMatchObject({
+    turns: 2,
+    input: 61,
+    output: 25,
+    reportedCostMicros: 12,
+  });
+});
+
+test.each([
+  { script: "usage idle", state: "error", input: 20, cost: 6 },
+  { script: "usage cost", state: "error", input: 0, cost: 250000 },
+])("$script keeps the last figures before settlement", async ({ script, state, input, cost }) => {
+  const { client, session } = await conversation();
+  expect(await turn(client, session, script)).toBe(state);
+  const report = await client.client.call("usage.report", {
+    by: "session",
+    agent: "opencode",
+    since: Date.now() - 86400000,
+    until: Date.now() + 1,
+  });
+  expect(report.rows).toMatchObject([
+    { session, input, reportedCostMicros: cost, priced: "reported" },
+  ]);
+});
+
+test.each(["compact-quota", "compact-quota-replay"])(
+  "manual compaction preserves a limit stop during %s",
+  async (script) => {
+    const { client, session } = await conversation();
+    expect(await turn(client, session, script)).toBe("done");
+    const from = client.events.length;
+    const start = Date.now();
+    await client.client.call("sessions.compact", { session });
+    await waitForState(client, session, "error", from);
+    const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
+    const { limitWait } = await entityData(client, "session", session);
+    expect(end).toMatchObject({
+      outcome: "failed",
+      error: "Usage limit reached.",
+      limit: { resetsAt: limitWait?.resetsAt },
+    });
+    expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
+    expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+  },
+);
+
+test("a stopped turn keeps zero cost and a failed turn without cost stays unpriced", async () => {
+  const { client, session } = await conversation();
+  const report = () =>
+    client.client.call("usage.report", {
+      since: Date.now() - 86400000,
+      until: Date.now() + 1,
+      agent: "opencode",
+      by: "session",
+    });
+  await client.client.call("sessions.send", { session, text: "usage stop" });
+  await waitForAgentItem(client, session);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect((await report()).totals).toMatchObject({
+    turns: 1,
+    input: 10,
+    priced: "reported",
+    reportedCostMicros: 0,
+  });
+  expect(await turn(client, session, "usage fail")).toBe("error");
+  expect((await report()).totals).toMatchObject({ turns: 2, input: 20, unpricedTokens: 20 });
+});
+
+test("live and recovered quota failures keep only the structured reset and a scrubbed message", async () => {
+  const { client, session } = await conversation();
+  for (const arg of ["reset", "unknown", "recover-reset", "recover", "ordinary"]) {
+    const start = Date.now();
+    expect(await turn(client, session, "limit-stop " + arg)).toBe("error");
+    const end = (await timeline(client, session)).findLast((item) => item.kind === "turn-end");
+    expect(end).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: "Usage limit reached. [hidden]",
+    });
+    const { limitWait } = await entityData(client, "session", session);
+    if (arg === "ordinary") {
+      expect(end).not.toHaveProperty("limit");
+      expect(limitWait).toBeNull();
+      continue;
+    }
+    if (arg.endsWith("reset")) {
+      expect(limitWait?.resetsAt).toBeGreaterThanOrEqual(start + 600_000);
+      expect(limitWait?.resetsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+    } else expect(limitWait?.resetsAt).toBeNull();
+    expect(end).toMatchObject({ limit: { resetsAt: limitWait?.resetsAt } });
+  }
+  expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).not.toContain(
+    "private quota response",
+  );
+});
+
+test("an unexpected exit keeps the last reported step", async () => {
+  const { client, session } = await conversation();
+  const since = Date.now();
+  expect(await turn(client, session, "usage crash")).toBe("error");
+  const report = await client.client.call("usage.report", {
+    since,
+    until: Date.now() + 1,
+    by: "model",
+  });
+  expect(report.rows).toMatchObject([
+    { model: "test/example", turns: 1, input: 10, reportedCostMicros: 3 },
+  ]);
+});
