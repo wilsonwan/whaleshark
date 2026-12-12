@@ -184,6 +184,7 @@ export function testAdapter(
     hold?: Promise<void>;
     holdTurn?: Promise<void>;
     holdClose?: Promise<void>;
+    reportOnClose?: readonly AdapterEvent[];
     switch?: Error;
   } = {};
   const adapter: AgentAdapter = {
@@ -259,6 +260,7 @@ export function testAdapter(
         },
         async close() {
           record.closes++;
+          for (const event of failures.reportOnClose ?? []) options.report(event);
           await failures.holdClose;
         },
       };

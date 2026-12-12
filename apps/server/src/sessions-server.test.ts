@@ -709,7 +709,7 @@ describe("refusals", () => {
 });
 
 describe("the production entry", () => {
-  test("it offers Claude Code and Codex and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
+  test("it offers Claude Code, Codex and Antigravity and not fake, and a stored fake session gets unknown_agent with nothing added", async () => {
     const test = await start();
     let client = await connect();
     const project = await addProject(client);
@@ -721,7 +721,7 @@ describe("the production entry", () => {
     const production = await start("production", { PATH: "/usr/bin:/bin" });
     client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "pi"]);
+    expect(agents.map((agent) => agent.id)).toEqual([claudeCodeId, codexId, "antigravity", "pi"]);
     expect(await refusal(client.client.call("sessions.start", { project, agent: "fake" }))).toEqual(
       {
         code: "unknown_agent",
@@ -739,7 +739,7 @@ describe("the production entry", () => {
     expect(production.stderr()).not.toContain("Started the agent process");
   });
 
-  test("the production entry imports the Claude Code and Codex adapters, and neither the fake agent, the test adapters nor the stand-in", () => {
+  test("the production entry imports the Claude Code, Codex and ACP adapters, and neither the fake agent, the test adapters nor a stand-in", () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -755,6 +755,8 @@ describe("the production entry", () => {
     expect(seen.has("sessions.ts")).toBe(true);
     expect(seen.has("claude-code.ts")).toBe(true);
     expect(seen.has("codex.ts")).toBe(true);
+    expect(seen.has("acp.ts")).toBe(true);
+    expect(seen.has("antigravity.ts")).toBe(true);
     for (const file of [
       "fake-agent.ts",
       "fake-scripts.ts",
@@ -764,7 +766,11 @@ describe("the production entry", () => {
       "claude-code-stand-in-scripts.ts",
       "codex-stand-in.ts",
       "codex-stand-in-scripts.ts",
+      "acp-stand-in.ts",
+      "acp-stand-in-scripts.ts",
+      "test-acp-hooks.ts",
     ]) {
+      expect(existsSync(join(import.meta.dirname, file)), file).toBe(true);
       expect(seen.has(file), file).toBe(false);
     }
   });
