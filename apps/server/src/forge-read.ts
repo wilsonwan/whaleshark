@@ -18,12 +18,16 @@ export async function resolveForge(forges: Forges, target: GitTarget) {
   return { forge, repo, request };
 }
 
-export function forgeReads(forges: Forges, db: DatabaseSync) {
-  const cursors = new ForgeCursors();
-  const links = db.prepare(`
+export function linkedSessions(db: DatabaseSync) {
+  return db.prepare(`
     SELECT session_id FROM session_pull_requests
     WHERE forge = ? AND host = ? AND owner = ? COLLATE NOCASE AND name = ? COLLATE NOCASE AND number = ?
-    ORDER BY linked_at DESC, session_id LIMIT 10`);
+    ORDER BY linked_at DESC, session_id LIMIT ?`);
+}
+
+export function forgeReads(forges: Forges, db: DatabaseSync) {
+  const cursors = new ForgeCursors();
+  const links = linkedSessions(db);
 
   async function resolve({ target, refresh = false }: { target: GitTarget; refresh?: boolean }) {
     const { forge, repo, request } = await resolveForge(forges, target);
@@ -49,7 +53,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     const withSessions = <T extends UnlinkedPull>(pull: T) => ({
       ...pull,
       sessions: links
-        .all(forge.id, host, owner, name, pull.number)
+        .all(forge.id, host, owner, name, pull.number, 10)
         .map((row) => String(row.session_id)),
     });
     const binding = (...params: unknown[]) =>

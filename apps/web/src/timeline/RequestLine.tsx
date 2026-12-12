@@ -1,3 +1,4 @@
+import { OriginLine, useOrigin } from "../sessions/Origin";
 import { Check, CircleMinus, Hand } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { requestTitle, type QuestionAnswer, type RequestRecord } from "../requests/model";
@@ -74,6 +75,8 @@ export function RequestLine({ item }: { item: RequestItem }) {
     item.details.kind === "question" &&
     (item.outcome === "answered" || item.outcome === "dismissed");
 
+  const handler = useOrigin(opens && "answeredBy" in item ? item.answeredBy?.session : undefined);
+  const description = handler ? `${end} by ${handler.name}` : undefined;
   const row = (
     <>
       <span
@@ -85,7 +88,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
       <span className="min-w-0 flex-1 truncate">{title}</span>
       {item.outcome === "open" ? (
         <Badge variant="approval">{end}</Badge>
-      ) : (
+      ) : handler ? null : (
         <span data-end className="shrink-0 text-small text-muted">
           {end}
         </span>
@@ -96,7 +99,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
   const name = `${title}, ${end}`;
 
   return (
-    <article aria-label={title} className="-mx-1.5 min-w-0">
+    <article aria-label={title} aria-description={description} className="-mx-1.5 min-w-0">
       {opens ? (
         <>
           <button
@@ -104,11 +107,13 @@ export function RequestLine({ item }: { item: RequestItem }) {
             aria-expanded={open}
             aria-controls={id}
             aria-label={name}
+            aria-description={description}
             onClick={() => keepInPlace(() => setOpen((value) => !value))}
             className={cx(rowClass, "text-left hover:bg-hover")}
           >
             {row}
           </button>
+          {handler && <OriginLine label={`${end} by`} origin={handler} />}
           <div id={id} hidden={!open} className="px-1.5">
             {open && item.details.kind === "question" ? (
               <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
