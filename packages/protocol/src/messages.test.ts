@@ -135,6 +135,8 @@ describe("examples", () => {
       "superseded",
       "too_many_uploads",
       "storage_full",
+      "worktree_missing",
+      "worktree_removed",
     ]);
     expect(Object.values(byeReason)).toEqual([
       "incompatible",

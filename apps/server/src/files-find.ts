@@ -315,6 +315,15 @@ export class FileListings {
     }
   }
 
+  forget(folder: string): void {
+    const key = Buffer.from(folder).toString("latin1");
+    for (const [held, listing] of this.#held) {
+      if (held !== key && !held.startsWith(`${key}/`)) continue;
+      this.#clock.clearTimeout(listing.timer);
+      this.#held.delete(held);
+    }
+  }
+
   #start(key: string, call: FileCall, fellBack: (reason: string) => void): Held {
     if (this.#held.size >= maxHeldListings) this.#letGoOldestKept();
     const held: Held = { listing: listFiles(call, fellBack), owner: call };

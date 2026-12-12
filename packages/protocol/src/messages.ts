@@ -238,6 +238,8 @@ export const errorCode = {
    * disk is full.
    */
   storageFull: "storage_full",
+  worktreeMissing: "worktree_missing",
+  worktreeRemoved: "worktree_removed",
 } as const;
 
 /** The `bye` reasons of this version. The set is open: a reader treats any other as a closing. */

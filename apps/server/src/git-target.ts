@@ -5,6 +5,7 @@ import { errorCode, type GitTarget } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { gitMessage, type GitCommand, type GitOutput } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
+import { worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 export const maxSmallOutputBytes = 1024 * 1024;
 
@@ -21,6 +22,7 @@ export interface Repository {
 export interface GitTargetsOptions {
   db: DatabaseSync;
   projects: { get(id: string): { path: string } | undefined };
+  removal?: (session: string) => Promise<void>;
 }
 
 export class GitTargets {
@@ -31,25 +33,40 @@ export class GitTargets {
   }
 
   /**
-   * The working folder of a target. It fails with `not_found` when the project, the session or the
-   * folder does not exist, and with `permission_denied` when the server cannot enter the folder.
-   * No message names the folder or the id.
+   * The working folder of a target: a project's folder, or a session's, which is its worktree's
+   * session folder when it has one, once no removal of that worktree runs. It fails with `not_found`
+   * when the project, the session or the folder does not exist, or when a link replaced a folder of
+   * a worktree, with `worktree_missing` or `worktree_removed` for a session whose worktree is, and
+   * with `permission_denied` when the server cannot enter the folder. No message names the id, and
+   * only `worktree_missing` names the folder.
    */
   async folder(target: GitTarget): Promise<string> {
     const { db, projects } = this.#options;
     let projectId = target.project;
+    let worktree: { state: string; folder: string; session_folder: string } | undefined;
     if (projectId === undefined) {
+      await this.#options.removal?.(target.session ?? "");
       const row = db
-        .prepare("SELECT project_id FROM sessions WHERE id = ?")
-        .get(target.session ?? "") as { project_id: string } | undefined;
+        .prepare(
+          "SELECT s.project_id, w.state, w.folder, w.session_folder FROM sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id WHERE s.id = ?",
+        )
+        .get(target.session ?? "") as
+        | { project_id: string; state: string | null; folder: string; session_folder: string }
+        | undefined;
       if (row === undefined) throw new MethodError(errorCode.notFound, "No session has this id.");
       projectId = row.project_id;
+      if (row.state !== null) worktree = { ...row, state: row.state };
     }
     const project = projects.get(projectId);
     if (project === undefined) throw new MethodError(errorCode.notFound, "No project has this id.");
+    if (worktree?.state === "removed") throw worktreeRemoved();
+    if (worktree !== undefined && worktree.state !== "ready")
+      throw worktreeMissing(worktree.folder);
+    const path = worktree?.session_folder ?? project.path;
     try {
-      if (!(await stat(project.path)).isDirectory()) throw new Error("not a folder");
-      await access(project.path, constants.R_OK | constants.X_OK);
+      if (worktree !== undefined && (await realpath(path)) !== path) throw new Error("a link");
+      if (!(await stat(path)).isDirectory()) throw new Error("not a folder");
+      await access(path, constants.R_OK | constants.X_OK);
     } catch (error) {
       if (isSystemError(error) && (error.code === "EACCES" || error.code === "EPERM")) {
         throw new MethodError(
@@ -59,7 +76,7 @@ export class GitTargets {
       }
       throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
     }
-    return project.path;
+    return path;
   }
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */
