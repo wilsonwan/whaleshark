@@ -1,0 +1,337 @@
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, basename } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { draftRelease } from "./draft-release.ts";
+import { runCommand, type Runner } from "./release-command.ts";
+import { assemble, checkReleaseFolder } from "./release-contents.ts";
+import {
+  checkFiles,
+  collectFiles,
+  limits,
+  payload,
+  signatureName,
+  sumsName,
+} from "./release-files.ts";
+import { repositoryVersion } from "./release-version.ts";
+import { writeServerRelease } from "./server-release.ts";
+import { testSignature } from "./test-release-signature.ts";
+
+let root: string;
+let folder: string;
+const version = repositoryVersion();
+const apk = `whaleshark-android-${version}.apk`;
+const names = [
+  `Whaleshark-${version}-x86_64.AppImage`,
+  `Whaleshark-Setup-${version}-x64.exe`,
+  "server-release.json",
+  apk,
+  apk + ".sha256",
+  ...["arm64", "x64"].map((arch) => `whaleshark-server-${version}-linux-${arch}.tar.gz`),
+];
+const file = (name: string) => join(folder, name);
+const line = (name: string) =>
+  createHash("sha256")
+    .update(readFileSync(file(name)))
+    .digest("hex") +
+  "  " +
+  name +
+  "\n";
+const sums = () => names.map(line).join("");
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "release-"));
+  folder = join(root, "files");
+  mkdirSync(folder);
+  for (const name of names) writeFileSync(file(name), name);
+  writeServerRelease([folder]);
+  writeFileSync(file(apk + ".sha256"), line(apk));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+test("assembly writes exactly seven sorted lines and the unsigned check is explicit", () => {
+  const expected = sums();
+  assemble(folder, version);
+  expect(readFileSync(file(sumsName), "utf8")).toBe(expected);
+  expect(readdirSync(folder).sort()).toEqual([...names, sumsName].sort());
+  expect(checkReleaseFolder(folder, true)).toBe(version);
+  expect(() => checkReleaseFolder(folder, false, root)).toThrow();
+  expect(() => assemble(folder, version)).toThrow();
+  writeFileSync(file(signatureName), "invalid");
+  expect(() => checkReleaseFolder(folder, true)).toThrow();
+  expect(() => checkReleaseFolder(folder, false, root)).toThrow();
+});
+
+test.each(names)("reject missing, misnamed, empty, linked and oversized %s", (name) => {
+  const path = file(name);
+  const saved = join(root, "saved");
+  renameSync(path, saved);
+  const reject = () => {
+    expect(() => assemble(folder, version)).toThrow();
+    expect(existsSync(file(sumsName))).toBe(false);
+  };
+  reject();
+  for (const wrong of [name.toUpperCase(), name.replace(version, "9.9.9") + ".other"]) {
+    writeFileSync(file(wrong), "x");
+    reject();
+    rmSync(file(wrong));
+  }
+  for (const make of [
+    () => mkdirSync(path),
+    () => writeFileSync(path, ""),
+    () => symlinkSync(saved, path),
+    () => linkSync(saved, path),
+  ]) {
+    make();
+    reject();
+    rmSync(path, { recursive: true });
+  }
+  renameSync(saved, path);
+  const size = readFileSync(path).length;
+  const key = (["linux", "windows", "list", "android", "sidecar", "server", "server"] as const)[
+    names.indexOf(name)
+  ];
+  expect(() => assemble(folder, version, { ...limits, [key]: size - 1 })).toThrow();
+  expect(existsSync(file(sumsName))).toBe(false);
+  assemble(folder, version, {
+    ...limits,
+    [key]:
+      key === "server"
+        ? Math.max(...names.slice(-2).map((n) => readFileSync(file(n)).length))
+        : size,
+  });
+  writeFileSync(path, "changed");
+  expect(() => checkFiles(folder, version, "draft")).toThrow();
+});
+
+test("the server records and APK sidecar bind both CPUs, exact sizes and digests", () => {
+  const reject = () => {
+    expect(() => assemble(folder, version)).toThrow();
+    expect(existsSync(file(sumsName))).toBe(false);
+  };
+  for (const name of ["mapping.txt", "test.jks", "a".repeat(129), "extra"]) {
+    writeFileSync(file(name), "x");
+    reject();
+    rmSync(file(name));
+  }
+  const sidecar = line(apk);
+  for (const bad of [
+    sidecar.trimEnd(),
+    sidecar.replace("  ", " "),
+    sidecar.toUpperCase(),
+    sidecar + "\n",
+    "0".repeat(64) + sidecar.slice(64),
+  ]) {
+    writeFileSync(file(apk + ".sha256"), bad);
+    reject();
+  }
+  writeFileSync(file(apk + ".sha256"), sidecar);
+  const { path, release } = writeServerRelease([folder]);
+  const original = readFileSync(path, "utf8");
+  writeFileSync(path, original.replaceAll(version, "9.9.9"));
+  reject();
+  for (const record of Object.values(release.files)) {
+    for (const change of [
+      { size: record.size - 1 },
+      { sha256: "a".repeat(64) },
+      { name: "wrong" },
+    ]) {
+      const copy = structuredClone(release);
+      Object.assign(
+        Object.values(copy.files).find((f) => f.name === record.name)!,
+        change,
+      );
+      writeFileSync(path, JSON.stringify(copy));
+      reject();
+    }
+    writeFileSync(path, original);
+    writeFileSync(file(record.name), "short");
+    reject();
+    writeFileSync(file(record.name), record.name.toUpperCase());
+    reject();
+    writeFileSync(file(record.name), record.name);
+  }
+  expect(() => assemble(folder, version, { ...limits, sums: sums().length - 1 })).toThrow();
+  assemble(folder, version, { ...limits, sums: sums().length });
+});
+
+test("a duplicate across artifact folders fails before flattening", () => {
+  const incoming = join(root, "incoming");
+  for (const { group, name } of payload(version)) {
+    mkdirSync(join(incoming, group), { recursive: true });
+    renameSync(file(name), join(incoming, group, name));
+  }
+  rmSync(folder, { recursive: true });
+  const duplicate = join(incoming, "linux", apk);
+  writeFileSync(duplicate, "duplicate");
+  expect(() => collectFiles(incoming, folder, version)).toThrow();
+  expect(existsSync(folder)).toBe(false);
+  rmSync(duplicate);
+  collectFiles(incoming, folder, version);
+  assemble(folder, version);
+});
+
+test("a valid signature cannot authorize reordered, duplicate, unsafe or incorrect checksums", () => {
+  assemble(folder, version);
+  const good = sums();
+  const lines = good.trimEnd().split("\n");
+  mkdirSync(join(root, "apps/desktop"), { recursive: true });
+  const key = join(root, "apps/desktop/release-key.pub");
+  const check = () => checkReleaseFolder(folder, false, root);
+  function sign(text: string) {
+    const pair = testSignature(Buffer.from(text));
+    writeFileSync(key, pair.keyText);
+    writeFileSync(file(sumsName), text);
+    writeFileSync(file(signatureName), pair.armour());
+  }
+  for (const text of [
+    good.trimEnd(),
+    good + "\n",
+    good.replace(names[1], "../unsafe"),
+    good.replace(lines[2], lines[1]),
+    [...lines].reverse().join("\n") + "\n",
+    good.replace("  ", " "),
+    good.replace(lines[0].slice(0, 64), "a".repeat(64)),
+  ]) {
+    sign(text);
+    expect(check).toThrow();
+  }
+  sign(good);
+  expect(check()).toBe(version);
+  writeFileSync(key, testSignature(Buffer.alloc(0)).keyText);
+  expect(check).toThrow(/signing key/);
+  sign(good);
+  writeFileSync(file(signatureName), "bad");
+  expect(check).toThrow(/armour/);
+  sign(good);
+  writeFileSync(file(apk), "edited");
+  expect(check).toThrow();
+  rmSync(file(apk));
+  expect(check).toThrow();
+});
+
+const success = { status: 0, stdout: Buffer.from("[]"), stderr: Buffer.alloc(0) };
+test("only eight rechecked paths reach the verified draft command", () => {
+  assemble(folder, version);
+  const calls: string[][] = [];
+  const run: Runner = (cmd, args, options) => {
+    expect(cmd).toBe("gh");
+    calls.push(args);
+    expect(options.timeout).toBe(args[1] === "list" ? 60000 : 480000);
+    expect(options.maxBuffer).toBe(1048576);
+    if (args[1] === "create") {
+      const notes = readFileSync(args[8], "utf8");
+      for (const text of [
+        version,
+        "--unsigned-draft",
+        "ssh-keygen -Y sign",
+        "SHA256SUMS.sig",
+        "sha256sum --check",
+      ])
+        expect(notes).toContain(text);
+    }
+    return success;
+  };
+  draftRelease(folder, version, run);
+  expect(calls).toEqual([
+    ["release", "list", "--limit", "1001", "--json", "tagName,isDraft"],
+    [
+      "release",
+      "create",
+      "v" + version,
+      "--draft",
+      "--verify-tag",
+      "--title",
+      "Whaleshark " + version,
+      "--notes-file",
+      expect.any(String),
+      ...[...names, sumsName].map(file),
+    ],
+  ]);
+  expect(existsSync(calls[1][8])).toBe(false);
+  writeFileSync(file(names[0]), "edited");
+  expect(() => draftRelease(folder, version, run)).toThrow();
+  expect(calls).toHaveLength(2);
+});
+
+test("failed, incomplete or matched lookups stop before creation and partial uploads never retry", () => {
+  assemble(folder, version);
+  const history = (count: number) =>
+    JSON.stringify(
+      Array.from({ length: count }, (_, i) => ({ tagName: "other" + i, isDraft: false })),
+    );
+  for (const result of [
+    ...[
+      "{",
+      "{}",
+      "[{}]",
+      '[{"tagName":"test","isDraft":0}]',
+      history(1001),
+      ...[true, false].map((isDraft) => JSON.stringify([{ tagName: "v" + version, isDraft }])),
+    ].map((text) => ({ ...success, stdout: Buffer.from(text) })),
+    { ...success, status: 1 },
+    { ...success, error: new Error("sensitive") },
+    { ...success, status: null },
+    { ...success, stderr: Buffer.alloc(1048575) },
+  ]) {
+    const calls: string[] = [];
+    expect(() =>
+      draftRelease(folder, version, (_, args) => {
+        calls.push(args[1]);
+        return result;
+      }),
+    ).toThrow();
+    expect(calls).toEqual(["list"]);
+  }
+  const calls: string[] = [];
+  expect(() =>
+    draftRelease(folder, version, (_, args) => {
+      calls.push(args[1]);
+      return args[1] === "list"
+        ? { ...success, stdout: Buffer.from(history(1000)) }
+        : { ...success, status: 1 };
+    }),
+  ).toThrow(/partial/);
+  expect(calls).toEqual(["list", "create"]);
+  expect(runCommand("gh", [], 60000, () => ({ ...success, stderr: Buffer.alloc(1048574) }))).toBe(
+    "[]",
+  );
+  expect(() =>
+    runCommand("git", [], 30000, () => {
+      throw Error("sensitive");
+    }),
+  ).toThrow("Could not run git.");
+});
+
+test("the write job imports only built-ins and its local dependency closure", () => {
+  const seen = new Set<string>();
+  function inspect(name: string) {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const source = readFileSync(join("scripts", name), "utf8");
+    expect(source).not.toMatch(/\brequire\s*\(|\bimport\s*\(/);
+    for (const [, spec] of source.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)) {
+      if (spec.startsWith("node:")) continue;
+      expect(spec).toBe("./" + basename(spec));
+      inspect(basename(spec));
+    }
+  }
+  inspect("release-draft.ts");
+  expect([...seen].sort()).toEqual([
+    "draft-release.ts",
+    "release-command.ts",
+    "release-draft.ts",
+    "release-files.ts",
+  ]);
+});
