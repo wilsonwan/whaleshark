@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -28,6 +29,7 @@ class ConversationHistoryTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private lateinit var sessions: MachineSessions
     private val missing = mutableStateOf(false)
+    private val visible = mutableStateOf(true)
 
     private fun row(i: Int, rev: Int = i) = buildJsonObject {
         put("kind", "user")
@@ -40,10 +42,10 @@ class ConversationHistoryTest {
 
     private suspend fun TestScope.open(
         count: Int,
+        rowAt: (Int) -> JsonObject = { row(it) },
         setup: FakeMachine.() -> Unit = {},
     ): FakeMachine {
-        val machine =
-            FakeMachine(backgroundScope, timelines = mapOf("s" to (1..count).map { row(it) }))
+        val machine = FakeMachine(backgroundScope, timelines = mapOf("s" to (1..count).map(rowAt)))
         machine.connect()
         machine.setup()
         sessions =
@@ -66,14 +68,18 @@ class ConversationHistoryTest {
                         if (missing.value)
                             snapshot.copy(entities = snapshot.entities - EntityKey("session", "s"))
                         else snapshot
-                    ConversationDetails(
-                        directory,
-                        "s",
-                        "test",
-                        state is MachineState.Connected,
-                        {},
-                        sessions,
-                    )
+                    val holder = rememberSaveableStateHolder()
+                    if (visible.value)
+                        holder.SaveableStateProvider("session") {
+                            ConversationDetails(
+                                directory,
+                                "s",
+                                "test",
+                                state is MachineState.Connected,
+                                {},
+                                sessions,
+                            )
+                        }
                 }
             }
         }
@@ -251,5 +257,131 @@ class ConversationHistoryTest {
         assertEquals(before, text("paragraph 1").getUnclippedBoundsInRoot().top)
         text("Jump to latest (0)").performClick()
         text("more").assertIsDisplayed()
+    }
+
+    private fun reply(index: Int, text: String) = buildJsonObject {
+        put("id", "a$index")
+        put("kind", "agent")
+        put("seq", index)
+        put("rev", index)
+        put("author", "Agent")
+        put("time", 1)
+        put("model", JsonNull)
+        put("streaming", false)
+        put("text", text)
+    }
+
+    @Test
+    fun keepsTheVisibleReplyWhenAnOlderPageExtendsIt() = runTest {
+        val machine =
+            open(
+                70,
+                rowAt = {
+                    when (it) {
+                        20 -> reply(it, "first ")
+                        21 -> reply(it, "second")
+                        else -> row(it)
+                    }
+                },
+            )
+        await(hasText("message 70"))
+        val gate = machine.hold("timeline.fetch")
+        timeline.performScrollToKey("a21")
+        settle()
+        await(hasText("second"))
+        await(hasTestTag("timeline-loading"))
+        gate.complete(Unit)
+        settle()
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithTag("timeline-loading").fetchSemanticsNodes().isEmpty()
+        }
+        text("message 22").assertIsDisplayed()
+        await(hasText("first second"))
+        text("first second").assertIsDisplayed()
+        text("Jump to latest (0)").assertIsDisplayed()
+    }
+
+    @Test
+    fun followsAnOpenCommandsOutputOnlyAtTheBottom() = runTest {
+        val machine = open(0)
+        fun command(rev: Int, output: String) = buildJsonObject {
+            put("id", "cmd")
+            put("seq", 1)
+            put("rev", rev)
+            put("time", 1)
+            put("kind", "tool")
+            put("status", "running")
+            put("duration", JsonNull)
+            putJsonObject("tool") {
+                put("kind", "command")
+                put("command", "test")
+                put("output", output)
+                put("outputTruncated", false)
+                put("exitCode", JsonNull)
+            }
+        }
+        await(hasText("No messages yet."))
+        machine.publish("s", command(1, "first"))
+        settle()
+        await(hasTestTag("disclosure"))
+        compose.onNodeWithTag("disclosure").performClick()
+        await(hasText("first"))
+        val output = (1..100).joinToString("\n")
+        machine.publish("s", command(2, output))
+        settle()
+        await(hasText(output))
+        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+        timeline.performScrollToKey("cmd")
+        text("Jump to latest (0)").assertIsDisplayed()
+        machine.publish("s", command(3, "$output\n101"))
+        settle()
+        await(hasText("$output\n101"))
+        compose.onNodeWithTag("disclosure").assertIsDisplayed()
+    }
+
+    @Test
+    fun restartReadsNewMarkdownAtTheSameIdAndRevision() = runTest {
+        val machine = open(1, rowAt = { reply(it, "**before**") })
+        await(hasText("before"))
+        machine.drop()
+        settle()
+        machine.publish("s", reply(1, "**after**"))
+        machine.restart()
+        settle()
+        assertEquals("epoch-2", sessions.timeline.value!!.snapshot.value.cursor?.epoch)
+        await(hasText("after"))
+        text("before").assertDoesNotExist()
+    }
+
+    @Test
+    fun countsOnlyNewAppendsAfterRestart() = runTest {
+        val machine = open(35)
+        await(hasText("message 35"))
+        machine.publish("s", row(36), row(37), row(38))
+        settle()
+        await(hasText("message 38"))
+        timeline.performScrollToKey("u5")
+        text("Jump to latest (0)").assertIsDisplayed()
+        machine.restart()
+        settle()
+        assertEquals("epoch-2", sessions.timeline.value!!.snapshot.value.cursor?.epoch)
+        machine.publish("s", row(39), row(40), row(41), row(42))
+        settle()
+        await(hasText("Jump to latest (4)"))
+        text("message 5").assertIsDisplayed()
+    }
+
+    @Test
+    fun restoresTheReadingPositionWithTheRetainedStore() = runTest {
+        val machine = open(45)
+        await(hasText("message 45"))
+        timeline.performScrollToKey("u5")
+        val top = text("message 5").getUnclippedBoundsInRoot().top
+        compose.runOnIdle { visible.value = false }
+        timeline.assertDoesNotExist()
+        compose.runOnIdle { visible.value = true }
+        await(hasText("message 5") or hasText("message 45"))
+        assertEquals(top, text("message 5").getUnclippedBoundsInRoot().top)
+        assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
     }
 }

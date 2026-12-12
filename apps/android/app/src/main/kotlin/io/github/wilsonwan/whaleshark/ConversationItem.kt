@@ -20,7 +20,10 @@ import kotlinx.coroutines.withContext
 
 internal class ConversationRow(val item: TimelineItem, val markdown: MarkdownSource? = null)
 
-internal fun conversationRows(items: List<TimelineItem>): List<ConversationRow> = buildList {
+internal fun conversationRows(
+    items: List<TimelineItem>,
+    previousKeys: Set<String> = emptySet(),
+): List<ConversationRow> = buildList {
     var index = 0
     while (index < items.size) {
         val item = items[index++]
@@ -33,14 +36,15 @@ internal fun conversationRows(items: List<TimelineItem>): List<ConversationRow> 
                     index++
                 }
                 val parts = items.subList(start, index)
+                val anchor = parts.firstOrNull { it.id in previousKeys } ?: item
                 val text =
                     if (parts.size == 1) body.text
                     else parts.joinToString("") { (it.content as ItemContent.Agent).text }
                 add(
                     ConversationRow(
-                        item,
+                        anchor,
                         MarkdownSource(
-                            item.id,
+                            anchor.id,
                             parts.map { it.id to it.rev },
                             text,
                             (parts.last().content as ItemContent.Agent).streaming,
@@ -110,7 +114,7 @@ internal fun ConversationItem(
                     Text(content.text, color = LocalWhalesharkColors.current[ColorTokens.textMuted])
                 }
             }
-            is ItemContent.ToolRun -> ToolRecord(content)
+            is ItemContent.ToolRun -> ToolRecord(content, onParsed)
             is ItemContent.TurnEnd -> {
                 val words =
                     content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
@@ -172,8 +176,11 @@ private fun Disclosure(label: String, line: ToolLine? = null, detail: @Composabl
                 overflow = TextOverflow.Ellipsis,
                 inlineContent = marks,
             )
-            if (line.status == "running") CircularProgressIndicator(Modifier.size(18.dp))
-            else
+            if (line.status == "running") {
+                if (line.end.isNotEmpty())
+                    Text(line.end, style = MaterialTheme.typography.labelMedium)
+                CircularProgressIndicator(Modifier.size(18.dp))
+            } else
                 Text(
                     listOf(line.status.replaceFirstChar(Char::uppercase), line.end)
                         .filter(String::isNotEmpty)
@@ -190,7 +197,7 @@ private fun Disclosure(label: String, line: ToolLine? = null, detail: @Composabl
 }
 
 @Composable
-private fun ToolRecord(run: ItemContent.ToolRun) {
+private fun ToolRecord(run: ItemContent.ToolRun, onParsed: () -> Unit) {
     val line = remember(run) { run.line() }
     Disclosure(line.name, line) {
         when (val tool = run.tool) {
@@ -199,31 +206,33 @@ private fun ToolRecord(run: ItemContent.ToolRun) {
             is Tool.Command -> {
                 Monospace(tool.command)
                 tool.exitCode?.takeIf { it != 0L }?.let { Text("Exit $it") }
-                Output(tool.output)
+                Output(tool.output, onParsed)
             }
             is Tool.Search -> {
                 Revealed(tool.subject())
-                Output(tool.output)
+                Output(tool.output, onParsed)
             }
             is Tool.Fetch -> {
                 Revealed(tool.url)
-                Output(tool.output)
+                Output(tool.output, onParsed)
             }
             is Tool.Other -> {
                 tool.input?.let { Monospace(it) }
-                Output(tool.output)
+                Output(tool.output, onParsed)
             }
         }
     }
 }
 
 @Composable
-private fun Output(output: ToolOutput) {
+private fun Output(output: ToolOutput, onParsed: () -> Unit) {
+    val afterParsing by rememberUpdatedState(onParsed)
     if (output.outputTruncated) Text("Output cut by the server")
     val raw = output.output ?: return
     val lines by
         produceState<OutputLines?>(null, raw) {
             value = withContext(Dispatchers.Default) { cleanOutput(raw) }
+            afterParsing()
         }
     lines?.let {
         if (it.hidden > 0) Text("${it.hidden} earlier lines not shown")

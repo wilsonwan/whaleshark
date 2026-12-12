@@ -10,7 +10,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -97,17 +96,21 @@ private fun DiffText(line: DiffLine) {
             LineKind.CONTEXT ->
                 LineStyle(" ", "unchanged", ColorTokens.bgSurface, ColorTokens.textPrimary)
         }
-    val body = remember(line) { revealHidden(line.text) }
-    Text(
-        AnnotatedString(prefix) + body,
-        Modifier.background(colors[background]).semantics {
-            contentDescription = "$word ${body.text}"
-        },
-        color = colors[foreground],
-        fontFamily = FontFamily.Monospace,
-        softWrap = false,
-        inlineContent = marks,
-    )
+    val pieces = remember(line) { lineChunks(prefix + line.text).map(::revealHidden) }
+    val spoken = remember(pieces) { "$word " + pieces.joinToString("") { it.text }.drop(1) }
+    Row(
+        Modifier.background(colors[background]).semantics(mergeDescendants = true) {
+            contentDescription = spoken
+        }
+    ) {
+        for (piece in pieces) Text(
+            piece,
+            color = colors[foreground],
+            fontFamily = FontFamily.Monospace,
+            softWrap = false,
+            inlineContent = marks,
+        )
+    }
 }
 
 private data class LineStyle(

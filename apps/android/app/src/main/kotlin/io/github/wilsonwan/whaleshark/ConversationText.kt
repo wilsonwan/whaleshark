@@ -54,12 +54,19 @@ internal fun Copyable(text: String, markdown: Boolean = false, content: @Composa
     }
 }
 
+private const val PROSE_CHUNK_SIZE = 2048
+
+private fun String.chunkEnd(start: Int, size: Int): Int {
+    val end = minOf(start + size, length)
+    return if (end < length && this[end].isLowSurrogate() && this[end - 1].isHighSurrogate())
+        end - 1
+    else end
+}
+
 internal fun lineChunks(text: String): List<String> = buildList {
     var start = 0
     do {
-        var end = minOf(start + 1024, text.length)
-        if (end < text.length && text[end].isLowSurrogate() && text[end - 1].isHighSurrogate())
-            end--
+        val end = text.chunkEnd(start, 1024)
         add(text.substring(start, end))
         start = end
     } while (start < text.length)
@@ -94,9 +101,10 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
 internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) {
     val afterParsing by rememberUpdatedState(onParsed)
     val latest by rememberUpdatedState(source)
-    var blocks by remember {
-        mutableStateOf<List<MarkdownBlock>>(emptyList(), referentialEqualityPolicy())
-    }
+    var blocks by
+        remember(cache, source.id) {
+            mutableStateOf<List<MarkdownBlock>>(emptyList(), referentialEqualityPolicy())
+        }
     LaunchedEffect(cache, source.id) {
         snapshotFlow { latest }
             .collect {
@@ -125,7 +133,7 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
                     address = null
                     try {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, url.toUri().normalizeScheme())
+                            Intent(Intent.ACTION_VIEW, url.toUri())
                                 .addCategory(Intent.CATEGORY_BROWSABLE)
                         )
                     } catch (_: ActivityNotFoundException) {
@@ -195,11 +203,25 @@ private fun RichText(text: AnnotatedString, title: Boolean, open: (String) -> Un
                     }
                 }
         }
-    Text(
-        formatted,
-        if (title) Modifier.semantics { heading() } else Modifier,
-        style =
-            if (title) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
-        fontWeight = if (title) FontWeight.Bold else null,
-    )
+    @Composable
+    fun piece(value: AnnotatedString) {
+        Text(
+            value,
+            if (title) Modifier.semantics { heading() } else Modifier,
+            style =
+                if (title) MaterialTheme.typography.titleMedium
+                else MaterialTheme.typography.bodyLarge,
+            fontWeight = if (title) FontWeight.Bold else null,
+        )
+    }
+    if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)
+    else
+        Column {
+            var start = 0
+            while (start < formatted.length) {
+                val end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                piece(formatted.subSequence(start, end))
+                start = end
+            }
+        }
 }

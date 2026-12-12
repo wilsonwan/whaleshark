@@ -77,6 +77,8 @@ internal suspend fun parseMarkdown(source: String): List<MarkdownBlock> {
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
 
+private const val MAX_INDENT_LEVELS = 8
+
 private class MarkdownReader(private val source: String, private val references: LinkMap) {
     private val ASTNode.raw
         get() = source.substring(startOffset, endOffset)
@@ -85,8 +87,15 @@ private class MarkdownReader(private val source: String, private val references:
         it.type == type
     }
 
-    fun blocks(parent: ASTNode): List<MarkdownBlock> = buildList {
+    fun blocks(parent: ASTNode, depth: Int = 0): List<MarkdownBlock> = buildList {
         for (node in parent.children) {
+            if (
+                depth == MAX_INDENT_LEVELS &&
+                    (node.type == Block.LIST_ITEM || node.type == Block.BLOCK_QUOTE)
+            ) {
+                add(MarkdownBlock.Prose(AnnotatedString(node.raw)))
+                continue
+            }
             when (node.type) {
                 Token.EOL,
                 Token.WHITE_SPACE,
@@ -96,7 +105,7 @@ private class MarkdownReader(private val source: String, private val references:
                 GfmToken.CHECK_BOX,
                 Block.LINK_DEFINITION -> Unit
                 Block.ORDERED_LIST,
-                Block.UNORDERED_LIST -> addAll(blocks(node))
+                Block.UNORDERED_LIST -> addAll(blocks(node, depth))
                 Block.LIST_ITEM -> {
                     val box = node.child(GfmToken.CHECK_BOX)
                     val marker =
@@ -105,27 +114,17 @@ private class MarkdownReader(private val source: String, private val references:
                             box.raw.contains("x", ignoreCase = true) -> "☑"
                             else -> "☐"
                         }
-                    add(MarkdownBlock.Indented(marker, blocks(node)))
+                    add(MarkdownBlock.Indented(marker, blocks(node, depth + 1)))
                 }
-                Block.BLOCK_QUOTE -> add(MarkdownBlock.Indented("│", blocks(node)))
+                Block.BLOCK_QUOTE -> add(MarkdownBlock.Indented("│", blocks(node, depth + 1)))
                 Token.HORIZONTAL_RULE -> add(MarkdownBlock.Rule)
-                Block.CODE_BLOCK ->
-                    add(
-                        MarkdownBlock.Code(
-                            null,
-                            node.raw.lines().joinToString("\n") {
-                                it.removePrefix("    ").removePrefix("\t")
-                            },
-                        )
-                    )
+                Block.CODE_BLOCK -> add(MarkdownBlock.Code(null, code(node)))
                 Block.CODE_FENCE -> {
                     val language = node.child(Token.FENCE_LANG)?.raw?.trim()?.substringBefore(' ')
-                    val start = node.child(Token.EOL)?.endOffset ?: node.endOffset
-                    val end = node.child(Token.CODE_FENCE_END)?.startOffset ?: node.endOffset
                     add(
                         MarkdownBlock.Code(
                             language,
-                            source.substring(start, end).removeSuffix("\n"),
+                            code(node).removePrefix("\n").removeSuffix("\n"),
                         )
                     )
                 }
@@ -147,6 +146,20 @@ private class MarkdownReader(private val source: String, private val references:
                     if (heading != null) add(MarkdownBlock.Prose(inline(heading), true))
                     else add(MarkdownBlock.Prose(AnnotatedString(node.raw)))
                 }
+            }
+        }
+    }
+
+    private fun code(node: ASTNode) = buildString {
+        for (part in node.children) {
+            when (part.type) {
+                Token.CODE_FENCE_CONTENT,
+                Token.EOL -> append(part.raw)
+                Token.CODE_LINE ->
+                    append(
+                        if (part.raw.startsWith('\t')) part.raw.drop(1)
+                        else part.raw.removePrefix("    ")
+                    )
             }
         }
     }
@@ -178,7 +191,7 @@ private class MarkdownReader(private val source: String, private val references:
             Block.AUTOLINK,
             GfmToken.GFM_AUTOLINK -> {
                 val text = node.raw.removeSurrounding("<", ">")
-                address(if (text.startsWith("www.")) "http://$text" else text) { append(text) }
+                address(text) { append(text) }
             }
             Token.BLOCK_QUOTE,
             Token.HARD_LINE_BREAK -> Unit
@@ -193,9 +206,8 @@ private class MarkdownReader(private val source: String, private val references:
     private fun AnnotatedString.Builder.link(node: ASTNode, image: Boolean) {
         val label = node.child(Block.LINK_LABEL)
         val title = node.child(Block.LINK_TEXT) ?: label
-        val url =
-            node.child(Block.LINK_DESTINATION)?.raw?.removeSurrounding("<", ">")
-                ?: label?.let { references.getLinkInfo(it.raw)?.destination?.toString() }
+        val definition = label?.let { references.getLinkInfo(it.raw)?.node } ?: node
+        val url = definition.child(Block.LINK_DESTINATION)?.raw?.removeSurrounding("<", ">")
         if (title == null || url == null) {
             append(node.raw)
             return
@@ -217,4 +229,6 @@ private class MarkdownReader(private val source: String, private val references:
     }
 }
 
-internal fun String.isWebAddress() = startsWith("https://", true) || startsWith("http://", true)
+private val webScheme = Regex("^[hH][tT][tT][pP][sS]?://")
+
+internal fun String.isWebAddress() = webScheme.containsMatchIn(this)

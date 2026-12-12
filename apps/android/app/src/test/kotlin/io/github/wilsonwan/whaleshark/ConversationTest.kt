@@ -421,4 +421,169 @@ class ConversationTest {
         }
         compose.onNodeWithText("hidden character", substring = true).assertDoesNotExist()
     }
+
+    @Test
+    fun drawsANearMegabyteParagraphInBoundedPieces() {
+        val length = mutableIntStateOf(8192)
+        val item = examples.first()
+        show {
+            key(length.intValue) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val body = "start" + "x".repeat(length.intValue) + "end"
+                    val agent = ItemContent.Agent("A", null, body, false)
+                    val row = conversationRows(listOf(item.copy(content = agent))).single()
+                    ConversationItem(row, "fake", remember { MarkdownCache() })
+                }
+            }
+        }
+        fun checkPieces() {
+            await(hasText("start", substring = true))
+            val first = compose.onNodeWithText("start", substring = true)
+            val last = compose.onNodeWithText("end", substring = true)
+            first.assertIsDisplayed()
+            assertTrue(
+                first.fetchSemanticsNode().config[SemanticsProperties.Text].single().length <= 2048
+            )
+            last.performScrollTo().assertIsDisplayed()
+        }
+        checkPieces()
+        compose.runOnIdle { length.intValue = 1024 * 1024 - 256 }
+        checkPieces()
+    }
+
+    @Test
+    fun displaysDeepQuotesAndListsAsTextAfterEightLevels() {
+        val source = mutableStateOf("> ".repeat(9) + "end")
+        val base = examples.first()
+        show {
+            key(source.value) {
+                val item = base.copy(content = ItemContent.Agent("A", null, source.value, false))
+                ConversationItem(
+                    conversationRows(listOf(item)).single(),
+                    "fake",
+                    remember { MarkdownCache() },
+                )
+            }
+        }
+        await(hasText("> end"))
+        for (depth in listOf(250, 3000)) for (prefix in listOf("> ", "- ")) {
+            val body = prefix.repeat(depth) + "end"
+            compose.runOnIdle { source.value = body }
+            await(hasText(prefix.repeat(16), substring = true) and hasText("end", substring = true))
+        }
+    }
+
+    @Test
+    fun opensUppercaseAndMixedCaseLinksExactlyAsWritten() {
+        val url = "HTTPS://example.org/Page"
+        val mixed = "HTTPs://example.org/Other"
+        render(
+            examples
+                .first()
+                .copy(
+                    content =
+                        ItemContent.Agent("A", null, "[first]($url)\n\n[second]($mixed)", false)
+                )
+        )
+        await(hasText("first"))
+        for ((label, address) in listOf("first" to url, "second" to mixed)) {
+            text(label).performTouchInput { click() }
+            text(address).assertExists()
+            text("Open").performClick()
+            assertEquals(address, shadowOf(compose.activity).nextStartedActivity.dataString)
+        }
+    }
+
+    @Test
+    fun showsAndOpensTheOriginalReferenceAddress() {
+        val url = "https://example.org/a\u202eb"
+        val source = "[visit][r]\n\n[r]: <$url> \"title\""
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText("visit"))
+        text("visit").performTouchInput { click() }
+        text(revealHidden(url).text).assertExists()
+        text("Open").performClick()
+        assertEquals(url, shadowOf(compose.activity).nextStartedActivity.dataString)
+    }
+
+    @Test
+    fun drawsAndCopiesOnlyCodeInsideQuotesAndLists() {
+        val hidden = hiddenCharacters.joinToString("")
+        val source =
+            "> ~~~\n> x()\n>\n>   y()\n> ~~~\n\n- ~~~\n  f()\n    g()\n  ~~~\n\n~~~\n$hidden\n~~~"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText("Copy"))
+        text(hidden).assertExists()
+        for ((index, value) in listOf("x()\n\n  y()", "f()\n  g()", hidden).withIndex()) {
+            text(value).assertExists()
+            compose.onAllNodesWithText("Copy")[index].performClick()
+            assertEquals(value, copied())
+        }
+    }
+
+    @Test
+    fun wideDiffLinesStayOnOneRowInlineAndInTheWholeDiff() {
+        val body = "begin" + "a".repeat(64000) + "end"
+        val lines =
+            listOf(DiffLine(LineKind.ADDED, body)) +
+                List(200) { DiffLine(LineKind.CONTEXT, "context") }
+        val file = FileChange(ChangeKind.ADDED, "path", null, false, listOf(Hunk(1, 1, lines)), 0)
+        show {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ConversationDiff(Tool.Edit(listOf(file), 0))
+            }
+        }
+        fun checkLine(inDialog: Boolean) {
+            val scope =
+                if (inDialog) hasAnyAncestor(hasTestTag("full-diff"))
+                else hasAnyAncestor(hasScrollAction())
+            val first =
+                compose.onNode(
+                    hasText("+begin", substring = true) and scope,
+                    useUnmergedTree = true,
+                )
+            val last =
+                compose.onNode(hasText("end", substring = true) and scope, useUnmergedTree = true)
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            first.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(layouts))
+            }
+            assertEquals(1, layouts.single().lineCount)
+            assertEquals(first.getUnclippedBoundsInRoot().top, last.getUnclippedBoundsInRoot().top)
+            assertTrue(
+                last.getUnclippedBoundsInRoot().left > first.getUnclippedBoundsInRoot().right
+            )
+            if (inDialog) {
+                val scroll =
+                    compose.onNode(
+                        hasAnyDescendant(hasTestTag("full-diff")) and
+                            SemanticsMatcher.keyIsDefined(
+                                SemanticsProperties.HorizontalScrollAxisRange
+                            )
+                    )
+                val range =
+                    scroll
+                        .fetchSemanticsNode()
+                        .config[SemanticsProperties.HorizontalScrollAxisRange]
+                scroll.performSemanticsAction(SemanticsActions.ScrollBy) {
+                    assertTrue(it(range.maxValue(), 0f))
+                }
+            } else last.performScrollTo()
+            last.assertIsDisplayed()
+            compose.onNode(hasContentDescription("added $body") and scope).assertExists()
+        }
+        checkLine(false)
+        text("Show the whole diff").performScrollTo().performClick()
+        checkLine(true)
+    }
+
+    @Test
+    fun showsResultsBesideARunningSearch() {
+        val search = Tool.Search("abc", null, 3, ToolOutput(null, false))
+        render(
+            examples.first().copy(content = ItemContent.ToolRun(search, ToolStatus.RUNNING, null))
+        )
+        text("3 results").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Searching abc, running, 3 results").assertExists()
+    }
 }

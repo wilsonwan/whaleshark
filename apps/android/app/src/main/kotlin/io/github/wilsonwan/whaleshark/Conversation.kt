@@ -18,12 +18,14 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 
-private class Page(val snapshot: TimelineSnapshot) {
-    val rows = conversationRows(snapshot.items)
+private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = emptySet()) {
+    val rows = conversationRows(snapshot.items, previousKeys)
+    val keys = rows.mapTo(hashSetOf()) { it.item.id }
     val showStart = snapshot.cursor != null && !snapshot.older
     val end = rows.size + if (showStart) 1 else 0
 }
@@ -51,29 +53,40 @@ internal fun Conversation(
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
-    val cache = remember(store) { MarkdownCache() }
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
-    val near by remember(list, threshold) { derivedStateOf { list.nearBottom(threshold) } }
-    var seen by rememberSaveable { mutableLongStateOf(0) }
-    var returning by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(store, list) {
-        store.snapshot.map(::Page).flowOn(Dispatchers.Default).conflate().collect { next ->
-            val old = page.snapshot
-            val fresh = next.snapshot
-            val follow = returning || near
-            page = next
-            if (
-                follow &&
-                    !fresh.detached &&
-                    fresh.cursor != null &&
-                    (old.items !== fresh.items || returning)
-            ) {
-                list.requestScrollToItem(next.end)
-                returning = false
+    var following by rememberSaveable { mutableStateOf(true) }
+    val near by
+        remember(list, threshold) {
+            derivedStateOf {
+                if (list.layoutInfo.totalItemsCount == 0) following else list.nearBottom(threshold)
             }
         }
+    var returning by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(store, list) {
+        store.snapshot
+            .runningFold(Page(TimelineSnapshot())) { previous, snapshot ->
+                Page(snapshot, previous.keys)
+            }
+            .drop(1)
+            .flowOn(Dispatchers.Default)
+            .conflate()
+            .collect { next ->
+                val old = page.snapshot
+                val fresh = next.snapshot
+                val follow = returning || near
+                page = next
+                if (
+                    follow &&
+                        !fresh.detached &&
+                        fresh.cursor != null &&
+                        (old.items !== fresh.items || returning)
+                ) {
+                    list.requestScrollToItem(next.end)
+                    returning = false
+                }
+            }
     }
     val displayed = page
     val state = displayed.snapshot
@@ -90,7 +103,6 @@ internal fun Conversation(
                 .collect { if (it) store.loadOlder() }
         }
     }
-    LaunchedEffect(near, state.appended) { if (near) seen = state.appended }
     if (state.loadingOlder || connected && state.cursor == null && state.problem == null)
         LoadingPage()
     state.problem?.let { failure ->
@@ -108,6 +120,13 @@ internal fun Conversation(
                 }
             }
         }
+    }
+    if (state.cursor == null && state.items.isEmpty()) return
+    val cache = remember(store, state.cursor?.epoch) { MarkdownCache() }
+    var seen by rememberSaveable(state.cursor?.epoch) { mutableLongStateOf(0) }
+    LaunchedEffect(near, state.cursor?.epoch, state.appended) {
+        following = near
+        if (near) seen = state.appended
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(

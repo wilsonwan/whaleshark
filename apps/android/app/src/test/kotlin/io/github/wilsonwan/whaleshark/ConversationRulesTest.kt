@@ -241,4 +241,54 @@ class ConversationRulesTest {
         assertEquals(listOf(prefix, "🐋tail"), lineChunks(prefix + "🐋tail"))
         assertEquals(listOf(""), lineChunks(""))
     }
+
+    @Test
+    fun listItemsAndQuotesIndentEightLevelsThenKeepLiteralSource() = runTest {
+        for (prefix in listOf("> ", "- ")) {
+            for (depth in listOf(8, 9, 250, 3000)) {
+                val body = prefix.repeat(depth) + "**end**"
+                val cache = MarkdownCache()
+                var block = cache.read(source(1).copy(text = body)).single()
+                var count = 0
+                while (block is MarkdownBlock.Indented) {
+                    count++
+                    block = block.body.single()
+                }
+                val text = (block as MarkdownBlock.Prose).text.text
+                if (depth == 8) {
+                    assertEquals(8, count)
+                    assertEquals("end", text)
+                } else {
+                    if (depth == 9) assertEquals(8, count)
+                    assertTrue(count <= 8)
+                    assertEquals(prefix.repeat(depth - count) + "**end**", text)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun onlyAsciiHttpAndHttpsSchemesBecomeLinks() = runTest {
+        val allowed = listOf("http", "HtTp", "https", "HTTPS", "HTTPs")
+        for (scheme in allowed + listOf("http\u017f", "ftp")) {
+            val url = "$scheme://example.org/path"
+            val text = (parseMarkdown("[visit]($url)").single() as MarkdownBlock.Prose).text
+            val addresses = text.getStringAnnotations("address", 0, text.length).map { it.item }
+            assertEquals(
+                url,
+                if (scheme in allowed) listOf(url) else emptyList<String>(),
+                addresses,
+            )
+        }
+        val bare = (parseMarkdown("www.example.org").single() as MarkdownBlock.Prose).text
+        assertTrue(bare.getStringAnnotations("address", 0, bare.length).isEmpty())
+    }
+
+    @Test
+    fun indentedCodeKeepsWhitespaceInsideItsContainer() = runTest {
+        val quote = parseMarkdown(">     x\n>       y").single() as MarkdownBlock.Indented
+        assertEquals(MarkdownBlock.Code(null, "x\n  y"), quote.body.single())
+        val list = parseMarkdown("-     x\n      y").single() as MarkdownBlock.Indented
+        assertEquals(MarkdownBlock.Code(null, "x\ny"), list.body.single())
+    }
 }
