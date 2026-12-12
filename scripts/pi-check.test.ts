@@ -2,11 +2,15 @@ import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { PassThrough } from "node:stream";
 import { PiConversation } from "../apps/server/src/pi-conversation.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   home,
+  dataDir,
+  connect,
+  startSession,
+  waitForOpenRequests,
   root,
   start,
   stop,
@@ -86,6 +90,7 @@ test("the report counts dropped types and tools, and names a resumed session onc
   piHistory([log, log], (line) => output.push(line));
   expect(output).toEqual([
     'Pi history IDs "s"',
+    "No Pi extension dialog received",
     'Dropped record "tool_execution_end" × 2',
     'Dropped tool "x" × 2',
   ]);
@@ -208,3 +213,16 @@ test.each(["pi", "pi-old", "negative"])(
   },
   20000,
 );
+
+test("the report detects a stand-in dialog without quoting it or answering it", async () => {
+  await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  await client.client.call("sessions.send", { session, text: "ui" });
+  await waitForOpenRequests(client, session);
+  const lines: string[] = [];
+  piHistory([await readFile(join(dataDir, "logs/agents.log"), "utf8")], (line) => lines.push(line));
+  expect(lines).toContain("Received a Pi extension dialog");
+  expect(lines.join(" ")).not.toMatch(/Continue|Notice/);
+  expect((await waitForOpenRequests(client, session))[0]?.outcome).toBe("open");
+});
