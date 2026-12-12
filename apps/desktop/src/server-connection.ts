@@ -77,6 +77,7 @@ export const maxUnackedBytes = 8 * 1024 * 1024;
 
 /** The bytes a page writes and reads on a carrier: the socket in the app, a fake in tests. */
 export interface Carrier {
+  readonly live?: boolean;
   write(bytes: Uint8Array): void;
   unsentBytes(): number;
   /** Closes the carrier at once. */
@@ -547,7 +548,7 @@ export class ServerConnection {
 
   #onReady(attempt: Attempt, hello: Hello): void {
     // A `bye` read in the same chunk as the hello has already ended the attempt.
-    if (this.#attempt !== attempt || attempt.client.end) return;
+    if (this.#attempt !== attempt || attempt.client.end || attempt.carrier?.live === false) return;
     clearTimeout(attempt.helloTimer);
     const connection = this.#nextConnection();
     attempt.connection = connection;

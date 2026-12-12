@@ -24,6 +24,7 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  sshMultiplexing?: boolean;
   instance?: { kind: "default" } | { kind: "other"; label: string };
   app?: { version: string };
   carriedServer?: { version: string };
@@ -115,8 +116,13 @@ export function readDesktop(source: unknown): Desktop {
   const prompts = part(readPrompts, "prompts");
   const machines = part(readMachines, "machines");
   const setup = part(readSetup, "setup");
+  const sshMultiplexing = part(
+    (value) => (typeof value === "boolean" ? value : undefined),
+    "sshMultiplexing",
+  );
   const pairing = part(readPairing, "pairing");
   return {
+    ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),
     ...(instance ? { instance } : {}),
     ...(app ? { app } : {}),
     ...(carriedServer ? { carriedServer } : {}),

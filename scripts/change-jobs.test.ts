@@ -1,9 +1,19 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { jobsForPaths } from "./change-jobs.ts";
 import { changedPaths } from "./changed-paths.ts";
 
-const all = { lint: true, test: true, build: true, bundle: true, package: true, android: false };
+const all = {
+  windows: true,
+  lint: true,
+  test: true,
+  build: true,
+  bundle: true,
+  package: true,
+  android: false,
+};
 const none = {
+  windows: false,
   lint: false,
   test: false,
   build: false,
@@ -16,10 +26,10 @@ test("prose-only and empty diffs skip workspace jobs", () => {
   expect(jobsForPaths([])).toEqual(none);
 });
 test("web styling runs lint and build", () => {
-  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, test: false });
+  expect(jobsForPaths(["apps/web/src/style.css"])).toEqual({ ...all, windows: false, test: false });
 });
 test("the server and the shared packages run the bundle job", () => {
-  expect(jobsForPaths(["apps/server/src/main.ts"]).bundle).toBe(true);
+  expect(jobsForPaths(["apps/server/src/main.ts"])).toEqual({ ...all, windows: false });
   expect(jobsForPaths(["apps/server/node-runtime.json"]).bundle).toBe(true);
   expect(jobsForPaths(["packages/protocol/src/index.ts"]).bundle).toBe(true);
   expect(jobsForPaths(["scripts/bundle-server.ts"]).bundle).toBe(true);
@@ -33,7 +43,7 @@ test.each(["apps/desktop/src/main.ts", "apps/web/src/App.tsx"])(
     expect(jobsForPaths([path])).toEqual({ ...all });
   },
 );
-test.each(["apps/server/src/main.ts", "package.json"])("%s requires all workspace jobs", (path) => {
+test.each(["package.json"])("%s requires all workspace jobs", (path) => {
   expect(jobsForPaths([path])).toEqual(all);
 });
 test("the workflow requires every job", () => {
@@ -66,6 +76,7 @@ test("the tokens set android and the web jobs", () => {
   expect(jobsForPaths(["apps/web/src/theme/tokens.css"])).toEqual({
     ...all,
     test: false,
+    windows: false,
     android: true,
   });
 });
@@ -100,3 +111,63 @@ test.each(["scripts/dev-server.ts", "apps/web/src/App.tsx", "packages/protocol/p
     expect(jobsForPaths([path]).android).toBe(false);
   },
 );
+
+test.each([
+  "apps/web/src/desktop/bridge.ts",
+  "apps/web/src/test/dom-setup.ts",
+  "apps/web/package.json",
+  "apps/web/src/connection/state.ts",
+  "apps/web/src/machines/fields.ts",
+  "apps/web/src/settings/Connections.tsx",
+  "apps/desktop/src/ssh/command.ts",
+  "scripts/test-windows.ts",
+  "scripts/build-askpass.ts",
+  "scripts/change-jobs.ts",
+  "tests/windows.test.ts",
+  "packages/server-release/src/index.ts",
+  "vite.config.ts",
+  "tsconfig.base.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  ".node-version",
+  ".github/actions/install/action.yml",
+])("%s requires Windows", (path) => expect(jobsForPaths([path]).windows).toBe(true));
+
+test.each([
+  "apps/server/src/main.ts",
+  "apps/server/tsconfig.json",
+  "apps/android/version.txt",
+  "scripts/android-sdk.ts",
+  "scripts/bundle-server.ts",
+])("%s alone skips Windows", (path) => expect(jobsForPaths([path]).windows).toBe(false));
+
+test("gate depends on every job, including Windows", () => {
+  const workflow = readFileSync(".github/workflows/check.yml", "utf8");
+  const jobs = [...workflow.matchAll(/^  ([\w-]+):$/gm)]
+    .map((m) => m[1])
+    .filter((name) => name !== "gate" && name !== "push" && name !== "pull_request");
+  expect(jobs).toContain("windows");
+  expect(
+    workflow
+      .match(/  gate:\n    needs: \[(.+)\]/)?.[1]
+      .split(", ")
+      .sort(),
+  ).toEqual(jobs.sort());
+});
+
+test("Windows uses the path decision and the read-only pull request workflow", () => {
+  const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
+  expect(workflow.split("concurrency:")[0]).toBe(
+    "name: check\non:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\n",
+  );
+  expect(workflow.match(/^\s*permissions:/gm)).toHaveLength(1);
+  expect(workflow).toContain("      windows: ${{ steps.paths.outputs.windows }}");
+  const job = workflow.split("\n  windows:\n")[1]!.split(/\n  [\w-]+:/)[0];
+  expect(job).toContain(
+    "    needs: changes\n    if: needs.changes.outputs.windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15",
+  );
+  expect(job).toContain(
+    "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows",
+  );
+  expect(workflow.split("\n  gate:\n")[1]).toContain("    if: always()\n");
+});

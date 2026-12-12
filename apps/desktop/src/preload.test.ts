@@ -122,12 +122,14 @@ test("only a carried server exposes install and its version", async () => {
     app: { version: "1.0.0" },
     carriedServer: { version: "1.0.0" },
     packaged: true,
+    sshMultiplexing: false,
   };
   process.argv.push(startupSwitch + JSON.stringify(startup));
   try {
     vi.resetModules();
     await import("./preload");
     expect(exposed.instance).toEqual(startup.instance);
+    expect(exposed.sshMultiplexing).toBe(false);
     expect(exposed.app).toEqual(startup.app);
     expect(exposed.carriedServer).toEqual(startup.carriedServer);
     await exposed.server!.install!();

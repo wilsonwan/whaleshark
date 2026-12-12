@@ -1,5 +1,6 @@
+import { windowsIdentityMessage } from "../../../../packages/ssh-identity/windows";
 import { randomBytes } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { linux, type Platform } from "../platform";
 import { isIPv6 } from "node:net";
 
 export interface MachineEntry {
@@ -40,6 +41,7 @@ export const messages = {
   user: "Use at most 32 letters, digits, dots, underscores and dashes, not starting with a dash.",
   port: "Use a port from 1 to 65535.",
   identityFile: "Use an absolute path or one starting with ~/, at most 1,024 bytes.",
+  windowsIdentity: windowsIdentityMessage,
   tooMany: "At most 32 connections can be saved.",
   notAnEntry: "The connection is not valid.",
 } as const;
@@ -63,6 +65,7 @@ export function checkEntry(
   input: unknown,
   otherEntries: readonly MachineEntry[],
   makeId: () => string = newMachineId,
+  platform: Platform = linux,
 ): EntryCheck {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return { ok: false, message: messages.notAnEntry };
@@ -112,9 +115,13 @@ export function checkEntry(
       typeof identityFile !== "string" ||
       Buffer.byteLength(identityFile) > maxIdentityFileBytes ||
       controlCharacter.test(identityFile) ||
-      !(isAbsolute(identityFile) || identityFile.startsWith("~/"))
+      !platform.isIdentityPath(identityFile)
     ) {
-      return { ok: false, field: "identityFile", message: messages.identityFile };
+      return {
+        ok: false,
+        field: "identityFile",
+        message: platform.sshMultiplexing ? messages.identityFile : messages.windowsIdentity,
+      };
     }
   }
   if (typeof connectAtStart !== "boolean") return { ok: false, message: messages.notAnEntry };
