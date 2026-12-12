@@ -1,4 +1,4 @@
-import { errorCode, isBranchName } from "@whaleshark/protocol";
+import { boundedText, errorCode, isBranchName } from "@whaleshark/protocol";
 import type {
   Account,
   Check,
@@ -138,12 +138,16 @@ function checkPage(json: unknown, runs: boolean, page: number) {
   };
 }
 
+const loginSchema = boundedText(39).refine(
+  (login) => !/\p{Cc}/u.test(login) && redact(login) === login,
+);
+
 function account(json: unknown): Account {
-  const login = record(json).login;
-  if (typeof login !== "string" || !validOwner(login)) {
+  const login = loginSchema.safeParse(record(json).login);
+  if (!login.success) {
     throw new MethodError(errorCode.forgeFailed, "GitHub gave a login the server cannot read.");
   }
-  return { state: "signed-in", login };
+  return { state: "signed-in", login: login.data };
 }
 
 function checkBranch(branch: string) {

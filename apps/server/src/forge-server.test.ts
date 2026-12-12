@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { methods } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { standIn, token } from "./forge-test-support.ts";
 import {
   connect,
@@ -74,4 +74,63 @@ test("the protocol checks the forge, refresh flag and sign-in fields", () => {
   ])
     expect(result.safeParse(value).success).toBe(false);
   expect(result.safeParse({ state: "unavailable", message: "🌊".repeat(500) }).success).toBe(true);
+});
+
+test("account diagnostics use complete lines and omit authentication values", async () => {
+  const gh = standIn(root);
+  const server = await start("sessions", gh.env);
+  const { client } = await connect();
+  const values = [
+    "testUrlPassword",
+    "testTokenFragment",
+    "YmFzaWNUZXN0",
+    "testBearerValue",
+    "testCustomValue",
+    "testProxyValue",
+  ];
+  const lines = [
+    "gh: https://ada:" + (values[0] + "@example.org").padEnd(16 * 1024),
+    "gh: ghp_" + values[1]!.padEnd(16 * 1024),
+    "gh: Authorization: Basic " + values[2],
+    "gh: Authorization: Bearer\t" + values[3],
+    "gh: aUtHoRiZaTiOn:\tCustom " + values[4],
+    "gh: Proxy-Authorization: Digest username=" + values[5],
+    "gh: Bearer\t" + values[3],
+    "gh: Basic " + values[2],
+    "gh: Authorization: Custom\n\t" + values[4],
+  ];
+  const replies = [];
+  for (const stderr of lines) {
+    gh.answer({ code: 1, stderr });
+    replies.push(await refusal(client.call("forge.account", { forge: "github", refresh: true })));
+  }
+  await stop(server);
+  const output = JSON.stringify([replies, server.stderr(), server.stdout(), gh.calls()]);
+  expect(values.map((value) => output.includes(value))).toEqual(values.map(() => false));
+  for (const reply of replies) expect(reply.code).toBe("forge_failed");
+  expect(replies.slice(0, 2).map((reply) => reply.message)).toEqual(
+    Array(2).fill("GitHub failed without giving a reason."),
+  );
+  for (const reply of replies.slice(2)) expect(reply.message.includes("***")).toBe(true);
+});
+
+test.each(["version", "api"])("server shutdown ends a pending gh %s call", async (stage) => {
+  const gh = standIn(root);
+  if (stage === "version") gh.answer({}, {}, { wait: "file", stdout: "gh version 2.45.0" });
+  else gh.answer({ wait: "file", json: { login: "octocat" } });
+  const server = await start("sessions", gh.env);
+  const { client } = await connect();
+  const result = client.call("forge.account", { forge: "github" }).catch(() => undefined);
+  try {
+    await vi.waitFor(() => expect(gh.calls()).toHaveLength(stage === "version" ? 1 : 2), {
+      timeout: 10_000,
+    });
+    const pid = gh.calls().at(-1)!.pid;
+    expect(existsSync("/proc/" + pid)).toBe(true);
+    await stop(server);
+    await result;
+    await vi.waitFor(() => expect(existsSync("/proc/" + pid)).toBe(false));
+  } finally {
+    gh.release();
+  }
 });

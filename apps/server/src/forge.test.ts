@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { Forges } from "./forge.ts";
 import { repository, standIn } from "./forge-test-support.ts";
 import { gitRunner } from "./git-run.ts";
@@ -68,7 +68,7 @@ test("the folder follows Git's actual push remote, first push URL and rewrite ru
   const { forge, clock, request, calls } = standIn(root);
   const env = testGitEnvironment(root);
   const db = memoryDatabase();
-  const runGit = gitRunner({ environment: async () => env, clock });
+  const runGit = vi.fn(gitRunner({ environment: async () => env, clock }));
   const targets = new GitTargets({ db, projects: { get: () => ({ path: folder }) } });
   const forges = new Forges({
     runGit,
@@ -101,6 +101,13 @@ test("the folder follows Git's actual push remote, first push URL and rewrite ru
     expect((await lookup()).repository.name).toBe("other");
     configure("branch.main.pushRemote", "fork");
     const result = await lookup();
+    expect(runGit.mock.calls.at(-1)?.[0].args).toEqual([
+      "remote",
+      "get-url",
+      "--push",
+      "--end-of-options",
+      "fork",
+    ]);
     expect(result.forge).toBe(forge);
     expect(result.repository).toEqual(repository);
     configure("--unset-all", "remote.fork.pushurl");

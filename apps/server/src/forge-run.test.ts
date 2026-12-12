@@ -19,11 +19,18 @@ const account = (refresh = false) => gh.forge.account(gh.request(), refresh);
 const success = { json: { login: "octocat", default_branch: "main" } };
 const timeout = { code: "timed_out", message: "GitHub did not answer within 30 seconds." };
 
-test.each([false, true])(
-  "a process started by gh is gone after exit or timeout (stuck %s)",
-  async (stuck) => {
+test.each([
+  { version: false, stuck: false },
+  { version: false, stuck: true },
+  { version: true, stuck: false },
+  { version: true, stuck: true },
+])(
+  "a process started by gh is gone after exit or timeout (version $version, stuck $stuck)",
+  async ({ version, stuck }) => {
     gh.install();
-    gh.answer({ ...success, child: true, wait: stuck ? "forever" : undefined });
+    const behaviour = { child: true, wait: stuck ? ("forever" as const) : undefined };
+    if (version) gh.answer(success, {}, { stdout: "gh version 2.45.0", ...behaviour });
+    else gh.answer({ ...success, ...behaviour });
     const result = branch();
     const file = gh.env.GH_CONFIG_DIR + "/child";
     const pid = await vi.waitFor(
@@ -34,12 +41,16 @@ test.each([false, true])(
       },
       { timeout: 10_000 },
     );
-    if (stuck) {
-      expect(existsSync(`/proc/${pid}`)).toBe(true);
-      gh.clock.advance(30_000);
-      await expect(result).rejects.toMatchObject(timeout);
-    } else expect(await result).toBe("main");
-    await vi.waitFor(() => expect(existsSync(`/proc/${pid}`)).toBe(false));
+    try {
+      if (stuck) {
+        expect(existsSync(`/proc/${pid}`)).toBe(true);
+        gh.clock.advance(30_000);
+        await expect(result).rejects.toMatchObject(timeout);
+      } else expect(await result).toBe("main");
+      await vi.waitFor(() => expect(existsSync(`/proc/${pid}`)).toBe(false));
+    } finally {
+      if (existsSync(`/proc/${pid}`)) process.kill(pid, "SIGKILL");
+    }
   },
 );
 
@@ -72,6 +83,7 @@ test("a missing program, then 2.44, 2.45 and a newer version, each kept for a mi
     message:
       "gh 2.44.0 is older than 2.45.0, the oldest Whaleshark works with. Update gh on this machine.",
   });
+  expect(gh.logs).toEqual(["gh version ended with forge_unavailable after 0 ms"]);
   gh.answer(success);
   await expect(branch()).rejects.toMatchObject({ code: "forge_unavailable" });
   gh.clock.advance(60_000);
@@ -140,7 +152,7 @@ test("a shared reading survives a caller leaving, expires at 60 seconds and a fa
   await expect(gh.forge.findPullRequest(repository, "topic", gh.request())).rejects.toMatchObject({
     code: "forge_signed_out",
   });
-  gh.answer({ code: 1, stderr: "gh: Bad credentials (HTTP 401)" });
+  gh.answer({ code: 1, stderr: "gh: Bad credentials (HTTP 401)\nRun gh auth login." });
   expect(await account(true)).toMatchObject({ state: "signed-out" });
   await expect(branch()).rejects.toMatchObject({ code: "forge_signed_out" });
   gh.answer({ code: 1, stderr: "gh: no network" });
@@ -267,4 +279,67 @@ test("a missing repository or pull request has one message", async () => {
       message: "GitHub has no such pull request, or this sign-in cannot see it.",
     });
   }
+});
+
+test("version output accepts 4 MiB and stops at the next byte before calling user", async () => {
+  gh.install();
+  const stdout = "gh version 2.45.0";
+  const bytes = 4 * 1024 * 1024;
+  gh.answer(success, {}, { stdout, bytes: bytes + 1 });
+  await expect(account()).rejects.toMatchObject({ code: "too_large" });
+  expect(gh.api()).toHaveLength(0);
+  expect(gh.logs).toEqual(["gh version ended with too_large after 0 ms"]);
+  gh.answer(success, {}, { stdout, bytes });
+  expect(await account()).toEqual({ state: "signed-in", login: "octocat" });
+});
+
+test.each([
+  { code: 1, stderr: "gh: cannot read configuration", reason: "gh: cannot read configuration" },
+  { code: 0, stdout: "unknown", reason: "The server cannot read the GitHub CLI version." },
+])(
+  "an unsuccessful version reading is logged and retried (exit $code)",
+  async ({ reason, ...version }) => {
+    gh.install();
+    gh.answer(success, {}, version);
+    await expect(account()).rejects.toMatchObject({ code: "forge_failed", message: reason });
+    expect(gh.logs).toEqual(["gh version ended with forge_failed after 0 ms"]);
+    gh.answer(success);
+    expect(await account(true)).toEqual({ state: "signed-in", login: "octocat" });
+    expect(gh.calls().map((call) => call.args[0])).toEqual(["--version", "--version", "api"]);
+  },
+);
+
+test.each([
+  { stderr: "gh: Not Found (HTTP 404)", status: 404 },
+  { stderr: "warning: HTTP 401 during an earlier request\ngh: service unavailable", status: 503 },
+  {
+    stderr: "warning: HTTP 401 during an earlier request\ngh: service unavailable (HTTP 503)",
+    status: undefined,
+  },
+])("user request errors are retried on the next call ($status)", async ({ stderr, status }) => {
+  gh.install();
+  gh.answer({ code: 1, stderr, json: { status } });
+  await expect(account()).rejects.toMatchObject({
+    code: "forge_failed",
+    message: stderr.split("\n").at(-1),
+  });
+  gh.answer(success);
+  expect(await account()).toEqual({ state: "signed-in", login: "octocat" });
+  expect(gh.api()).toHaveLength(2);
+});
+
+test("a structured authentication response takes precedence over warnings", async () => {
+  gh.install();
+  gh.answer({
+    code: 1,
+    stderr: "warning: HTTP 404\ngh: credentials expired",
+    json: { status: "401" },
+  });
+  expect(await account()).toMatchObject({ state: "signed-out" });
+});
+
+test("the sign-in login can include an underscore", async () => {
+  gh.install();
+  gh.answer({ json: { login: "example_corp" } });
+  expect(await account()).toEqual({ state: "signed-in", login: "example_corp" });
 });

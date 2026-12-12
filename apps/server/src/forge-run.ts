@@ -3,12 +3,7 @@ import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { killProcessGroup } from "./agent-process.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
-import {
-  compareVersions,
-  formatVersion,
-  readProgramVersion,
-  type Version,
-} from "./agent-versions.ts";
+import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import type { ForgeRequest } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
@@ -130,7 +125,7 @@ interface Program {
 
 export class GhRunner {
   #options: GhOptions;
-  #version = new MinuteCache<{ version?: Version; command?: string }>();
+  #version = new MinuteCache<string | MethodError>();
   #running = 0;
   #waiting = new Set<() => void>();
 
@@ -173,19 +168,19 @@ export class GhRunner {
           if (ms <= 0) throw timedOut();
         };
         checkDeadline();
-        const command = await this.#program(env, signal);
+        const folders = [
+          ...(request.folders ?? []),
+          env.HOME,
+          env.GH_CONFIG_DIR,
+          env.XDG_CONFIG_HOME,
+        ].filter(Boolean);
+        const command = await this.#program(env, signal, folders);
         checkDeadline();
         return await this.#logged(operation, async () => {
           const args = ["api", endpoint, "--hostname", "github.com"];
           if (body) args.push("--input", "-");
           const output = await execute({ command, env }, args, signal, JSON.stringify(body));
-          const folders = [
-            ...(request.folders ?? []),
-            env.HOME,
-            env.GH_CONFIG_DIR,
-            env.XDG_CONFIG_HOME,
-          ].filter(Boolean);
-          if (output.code !== 0) throw failure(output, folders);
+          if (output.code !== 0) throw failure(output, folders, operation);
           return parse(jsonOf(output.stdout));
         });
       } finally {
@@ -198,35 +193,27 @@ export class GhRunner {
     });
   }
 
-  async #program(env: AgentEnvironment, signal: AbortSignal) {
+  async #program(env: AgentEnvironment, signal: AbortSignal, folders: string[]) {
     const { clock } = this.#options;
-    const { command, version } = await this.#version.get(clock, signal, async (shared) => {
+    const result = await this.#version.get(clock, signal, async (shared) => {
       const command = findProgram("gh", pathFolders(env.PATH));
-      if (!command) return {};
-      return this.#logged("version", async () => {
-        const startedAt = clock.now();
-        const version = await readProgramVersion({
-          command,
-          args: [],
-          env,
-          clock,
-          cwd: "/",
-          signal: shared,
-          timeoutMs: timeLimitMs,
+      if (!command) return new MethodError(errorCode.forgeUnavailable, missing);
+      const probe = { startedAt: clock.now(), signal: shared };
+      try {
+        return await this.#logged("version", async () => {
+          const output = await this.withinDeadline(probe, (signal) =>
+            execute({ command, env }, ["--version"], signal),
+          );
+          checkVersion(output, folders);
+          return command;
         });
-        shared.throwIfAborted();
-        if (clock.now() - startedAt >= timeLimitMs) throw timedOut();
-        return { command, version };
-      });
+      } catch (error) {
+        if (error instanceof MethodError && error.code === errorCode.forgeUnavailable) return error;
+        throw error;
+      }
     });
-    if (!command || !version) throw new MethodError(errorCode.forgeUnavailable, missing);
-    if (compareVersions(version, minimum) < 0) {
-      throw new MethodError(
-        errorCode.forgeUnavailable,
-        `gh ${formatVersion(version)} is older than ${formatVersion(minimum)}, the oldest Whaleshark works with. Update gh on this machine.`,
-      );
-    }
-    return command;
+    if (result instanceof MethodError) throw result;
+    return result;
   }
 
   async #logged<T>(operation: Operation | "version", work: () => Promise<T>): Promise<T> {
@@ -274,6 +261,19 @@ interface Output {
   stderr: string;
 }
 
+function checkVersion(output: Output, folders: string[]) {
+  if (output.code !== 0) throw diagnostic(output.stderr, folders);
+  const version = parseVersion(decodeLine(output.stdout) ?? "");
+  if (!version)
+    throw new MethodError(errorCode.forgeFailed, "The server cannot read the GitHub CLI version.");
+  if (compareVersions(version, minimum) < 0) {
+    throw new MethodError(
+      errorCode.forgeUnavailable,
+      `gh ${formatVersion(version)} is older than ${formatVersion(minimum)}, the oldest Whaleshark works with. Update gh on this machine.`,
+    );
+  }
+}
+
 function execute(
   program: Program,
   args: string[],
@@ -288,6 +288,7 @@ function execute(
     const chunks: Buffer[] = [];
     let size = 0;
     let tail: Buffer = Buffer.alloc(0);
+    let partialLine = false;
     let overflow = false;
     const stop = () => {
       killProcessGroup(pid);
@@ -305,10 +306,9 @@ function execute(
       } else chunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      tail =
-        chunk.length >= maxStderr
-          ? chunk.subarray(-maxStderr)
-          : Buffer.concat([tail, chunk]).subarray(-maxStderr);
+      const bytes = chunk.length > maxStderr ? chunk : Buffer.concat([tail, chunk]);
+      if (bytes.length > maxStderr) partialLine = bytes[bytes.length - maxStderr - 1] !== 10;
+      tail = bytes.subarray(-maxStderr);
     });
     child.stdout.on("error", () => {});
     child.stderr.on("error", () => {});
@@ -318,7 +318,11 @@ function execute(
       if (signal.aborted) reject(signal.reason);
       else if (overflow)
         reject(new MethodError(errorCode.tooLarge, "GitHub's output passed 4 MiB."));
-      else resolve({ code, stdout: Buffer.concat(chunks), stderr: tail.toString() });
+      else {
+        const start = partialLine ? tail.indexOf(10) + 1 : 0;
+        const stderr = partialLine && start === 0 ? "" : tail.toString("utf8", start);
+        resolve({ code, stdout: Buffer.concat(chunks), stderr });
+      }
     });
   });
 }
@@ -337,7 +341,7 @@ export function redact(text: string) {
 
 export class ExistingPullRequest extends MethodError {}
 
-function failure({ code, stdout, stderr }: Output, folders: string[]) {
+function failure({ code, stdout, stderr }: Output, folders: string[], operation: Operation) {
   let reply: unknown;
   try {
     reply = jsonOf(stdout);
@@ -350,9 +354,11 @@ function failure({ code, stdout, stderr }: Output, folders: string[]) {
       ? data.status
       : "",
   );
-  const http = /HTTP (401|404|422)\b/.exec(stderr)?.[1] ?? status;
+  const lines = stderr.trimEnd().split("\n");
+  const reasonLine = lines.findLast((line) => /^(gh|fatal|error):/.test(line)) ?? lines.at(-1);
+  const http = status || /\bHTTP (\d{3})\b/.exec(reasonLine ?? "")?.[1];
   if (code === 4 || http === "401") return new MethodError(errorCode.forgeSignedOut, signedOut);
-  if (http === "404")
+  if (http === "404" && operation !== "account")
     return new MethodError(
       errorCode.notFound,
       "GitHub has no such pull request, or this sign-in cannot see it.",
@@ -366,14 +372,18 @@ function failure({ code, stdout, stderr }: Output, folders: string[]) {
     if (typeof message === "string") text = message;
     else if ("message" in data && typeof data.message === "string") text = data.message;
   }
-  const cleaned = redact(text.replace(/(?!\n)\p{Cc}/gu, "")).replace(
-    /((?:bearer|token|gh_token|github_token)[ :=]+)\S+/gi,
-    "$1***",
-  );
+  const reason = diagnostic(text, folders);
+  if (http === "422" && /pull request already exists/i.test(text + "\n" + stderr))
+    return new ExistingPullRequest(reason.code, reason.message);
+  return reason;
+}
+
+function diagnostic(text: string, folders: string[]) {
+  const cleaned = redact(text.replace(/\t/g, " ").replace(/(?!\n)\p{Cc}/gu, ""))
+    .replace(/((?:proxy-)?authorization *[:=])[^\n]*(?:\n [^\n]*)*/gi, "$1 ***")
+    .replace(/((?:basic|bearer|token|gh_token|github_token)[ :=]+)\S+/gi, "$1***");
   const message = cleaned.trim()
     ? gitMessage(cleaned, [], folders)
     : "GitHub failed without giving a reason.";
-  if (http === "422" && /pull request already exists/i.test(text + "\n" + stderr))
-    return new ExistingPullRequest(errorCode.forgeFailed, message);
   return new MethodError(errorCode.forgeFailed, message);
 }

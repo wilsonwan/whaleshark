@@ -302,7 +302,9 @@ test("a duplicate is read for that base only, and another 422 returns GitHub's r
   };
   gh.answer(none, {
     [pulls]: duplicate,
-    [open + "&base=main"]: { json: [{ ...pull, base: { ref: "other" } }, fork, pull] },
+    [open + "&base=main"]: {
+      json: [{ ...pull, number: 2, base: { ref: "other" } }, { ...fork, number: 3 }, pull],
+    },
   });
   expect(await create()).toMatchObject({ number: 1, existing: true });
   gh.answer(none, { [pulls]: duplicate, [open + "&base=main"]: { json: [] } });
