@@ -155,6 +155,9 @@ function Loaded({
   agent: boolean;
 }) {
   const { repository } = status;
+  useEffect(() => {
+    if (repository && (snapshot.publishFailure || snapshot.notice)) store.acknowledgePublish();
+  }, [store, repository, snapshot.publishFailure, snapshot.notice]);
   if (repository === null) return <Message>This folder is not a Git repository.</Message>;
   return (
     <>
@@ -239,13 +242,6 @@ export function GitView({ session }: { session: Session }) {
   const source = useGitSource();
   const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
   const store = useMemo(() => gitStoreFor(source, session.id), [source, machine, session.id]);
-  const summary = JSON.stringify(session.pullRequest);
-  const previous = useRef({ store, summary });
-  useEffect(() => {
-    if (previous.current.store === store && previous.current.summary !== summary)
-      store.readPullRequest("directory");
-    previous.current = { store, summary };
-  }, [store, summary]);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
   const agent = agentRunning(session);

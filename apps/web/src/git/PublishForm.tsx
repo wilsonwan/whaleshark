@@ -39,7 +39,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
         )
           return;
         event.preventDefault();
-        if (availability.enabled) void store.publish();
+        if (!event.repeat && availability.enabled) void store.publish();
       }}
     >
       <label>
@@ -113,7 +113,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
       </div>
       <div aria-live="polite">
         {publishFailure ? (
-          <p key={publishFailure.id} className="wrap-anywhere text-error">
+          <p key={publishFailure.id} className="whitespace-pre-wrap wrap-anywhere text-error">
             {publishFailure.text}
           </p>
         ) : null}

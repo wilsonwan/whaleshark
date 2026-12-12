@@ -87,6 +87,7 @@ export interface GitStore {
   openPublish: () => void;
   editPublish: (fields: Partial<PublishDraft>) => void;
   cancelPublish: () => void;
+  acknowledgePublish: () => void;
   publish: () => Promise<void>;
   retryDiff: () => void;
   stage: (row: FileRow) => Promise<void>;
@@ -104,7 +105,7 @@ const loadingStatus: StatusState = { kind: "loading" };
 
 export function createGitStore(source: GitSource, session: string): GitStore {
   const machine = source.machine();
-  const memory = publishMemory(source, session);
+  const { memory, save } = publishMemory(source, session);
   let snapshot: GitSnapshot = {
     form: memory.open ? memory.draft : null,
     publishFailure: null,
@@ -112,7 +113,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     account: null,
     readError: null,
     status: loadingStatus,
-    running: memory.pending ? "publish" : null,
+    running: memory.pending?.action ?? null,
     notice: null,
     commitFailure: null,
     message: getCommitDraft(session),
@@ -160,10 +161,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   const reads = pullRequestReads(source, session, () => snapshot, set);
 
-  function showPublishResult() {
+  function showPublishResult(onAttach = false) {
     const result = memory.result;
-    if (disposed || machine !== source.machine() || !result) return;
-    memory.result = null;
+    if (disposed || !attached || machine !== source.machine() || !result) return;
     if (result.ok) {
       reads.invalidate(true);
       const { created, pullRequest, pushed } = result.value;
@@ -184,12 +184,22 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       });
     } else {
       set({ running: null, publishFailure: noticeLine(diagnostic(result.failure.message), true) });
-      if (!result.failure.code && attached) reads.request("show");
+      if (!result.failure.code && !onAttach) reads.request("show");
     }
-    if (attached && source.connection() !== null) requestRead();
+    if (!onAttach && source.connection() !== null) requestRead();
   }
 
-  if (memory.pending) void memory.pending.then(showPublishResult);
+  if (memory.pending) {
+    const { action, done } = memory.pending;
+    void done.then(() => {
+      if (disposed || machine !== source.machine()) return;
+      if (action === "publish") showPublishResult();
+      else {
+        set({ running: null });
+        if (attached && source.connection() !== null) requestRead();
+      }
+    });
+  }
 
   function canPublish() {
     const repo = repository();
@@ -215,7 +225,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       return;
     set({ running: "publish", notice: null, publishFailure: null });
     const pending = source.publish(session, publishFields(repo, form));
-    memory.pending = pending;
+    memory.pending = { action: "publish", done: pending };
+    save();
     const result = await pending;
     memory.pending = null;
     memory.result = result;
@@ -223,6 +234,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       memory.open = false;
       memory.draft = null;
     }
+    save();
     showPublishResult();
   }
 
@@ -321,7 +333,12 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       notice: null,
       ...(action === "commit" ? { commitFailure: null } : {}),
     });
-    const outcome = await send();
+    const done = send();
+    memory.pending = { action, done };
+    save();
+    const outcome = await done;
+    memory.pending = null;
+    save();
     const answeredAt = ++statusClock;
     if (disposed) return outcome;
     if (!outcome.ok) {
@@ -354,8 +371,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   function attach() {
     if (disposed) return () => {};
-    showPublishResult();
     attached++;
+    showPublishResult(true);
     if (attached === 1) {
       agentWasRunning = null;
       connectionSeen = source.connection();
@@ -410,12 +427,18 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       if (!canPublish() || !snapshot.reading) return;
       memory.draft ??= initialDraft(snapshot.reading);
       memory.open = true;
+      save();
       set({ form: memory.draft });
     },
     editPublish(fields) {
       if (!snapshot.form || snapshot.running === "publish") return;
       memory.draft = { ...snapshot.form, ...fields };
       set({ form: memory.draft });
+    },
+    acknowledgePublish() {
+      if (!memory.result || disposed || !attached) return;
+      memory.result = null;
+      save();
     },
     cancelPublish() {
       if (snapshot.running === "publish") return;

@@ -339,3 +339,116 @@ test("a failed status read after Publish leaves the failure and the draft on scr
   expect(form().getByText("Choose another base.")).toBeTruthy();
   expect(disabled()).toBe(true);
 });
+
+test.each(["git_busy", "connection_lost"])(
+  "holding Ctrl+Enter never repeats Publish after %s",
+  async (reason) => {
+    const { git } = await open();
+    fill();
+    if (reason === "git_busy") git.fail({ action: "publish", code: reason, message: "Busy." });
+    else git.setHold(["publish"]);
+    const title = field("Title");
+    await act(async () => send(title));
+    if (reason === "connection_lost") {
+      await act(async () => git.setConnected(false));
+      await act(async () => git.setConnected(true));
+    }
+    expect(disabled()).toBe(false);
+    expect(document.activeElement).toBe(title);
+    await act(async () => send(title, { repeat: true }));
+    expect(calls(git, "publish")).toHaveLength(1);
+  },
+);
+
+test("pressing Publish twice sends one request", async () => {
+  const { git } = await open({}, { hold: ["publish"] });
+  fill();
+  const button = publish();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(calls(git, "publish")).toHaveLength(1);
+  await act(async () => git.pending()[0]!.release());
+});
+
+test.each([
+  { success: true, reply: "before" },
+  { success: true, reply: "after" },
+  { success: false, reply: "before" },
+  { success: false, reply: "after" },
+])(
+  "a hidden result is shown once on return, success $success, reply $reply switching",
+  async ({ success, reply }) => {
+    const { git } = await open({}, { hold: ["publish"] });
+    const message = success ? "Opened #100." : "Pushed. Create failed.";
+    if (!success) git.fail({ action: "publish", code: "forge_failed", message });
+    fill();
+    fireEvent.click(publish());
+    const toggle = () => fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+    toggle();
+    const release = () => act(async () => git.pending()[0]!.release());
+    if (reply === "before") await release();
+    await openSession("s2");
+    if (reply === "after") await release();
+    await act(async () => toggle());
+    expect(screen.queryByText(message)).toBeNull();
+    await openSession("s1");
+    expect(screen.queryByText(message)).toBeTruthy();
+    if (!success) expect(field("Title").value).toBe(" My title ");
+    await openSession("s2");
+    await openSession("s1");
+    expect(screen.queryByText(message)).toBeNull();
+  },
+);
+
+test("a pending fetch still blocks Publish on returning to the session", async () => {
+  const { git } = await open({}, { hold: ["fetch", "publish"] });
+  fill();
+  fireEvent.click(screen.getByRole("button", { name: "Fetch" }));
+  expect(disabled()).toBe(true);
+  await openSession("s2");
+  await openSession("s1");
+  send(field("Title"));
+  expect(calls(git, "publish")).toHaveLength(0);
+  expect(disabled()).toBe(true);
+  await act(async () => git.pending()[0]!.release());
+  expect(disabled()).toBe(false);
+  send(field("Title"));
+  expect(calls(git, "publish")).toHaveLength(1);
+  await act(async () => git.pending()[0]!.release());
+});
+
+test("a publish completes in its original machine's checkout and directory", async () => {
+  const { git, sessions } = await open({}, { hold: ["publish"] });
+  fill();
+  fireEvent.click(publish());
+  await act(async () => git.setMachine("other"));
+  await act(async () => git.pending()[0]!.release());
+  const summary = () => sessions.getState()?.sessions.find((row) => row.id === "s1")?.pullRequest;
+  expect(summary()).toBeNull();
+  expect(await git.getPullRequest("s1")).toMatchObject({ value: { pullRequest: null } });
+  expect(await git.status("s1")).toMatchObject({
+    value: { repository: { counts: { staged: 3 } } },
+  });
+  expect(screen.queryByText("#100")).toBeNull();
+  await act(async () => git.setMachine("sample"));
+  expect(summary()?.number).toBe(100);
+  expect(screen.getByText("Opened #100.")).toBeTruthy();
+  expect(screen.getByText("#100 My title")).toBeTruthy();
+  await act(async () => git.setMachine("other"));
+  expect(summary()).toBeNull();
+  expect(screen.queryByText("#100")).toBeNull();
+});
+
+test("publish failures retain line breaks and tabs while exposing hidden controls", async () => {
+  const { git } = await open();
+  fill();
+  git.fail({
+    action: "publish",
+    code: "forge_failed",
+    message: "Pushed.\n\tCreate failed.\r\n\u202e\u001b",
+  });
+  await act(async () => fireEvent.click(publish()));
+  const error = form().getByText(/^Pushed/);
+  expect(error.textContent).toBe("Pushed.\n\tCreate failed.\r\n[U+202E]\\x1b");
+  expect(error.classList.contains("whitespace-pre-wrap")).toBe(true);
+});

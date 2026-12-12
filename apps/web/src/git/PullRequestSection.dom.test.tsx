@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
+import { deferred } from "../test/agents";
 import { head, repositoryOf, startOpen } from "../test/git";
 import { session } from "../test/sessions";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
@@ -298,4 +299,117 @@ test("commands open the form from a hidden tab, refresh and open a verified URL"
   expect(view().available()).toBe(true);
   view().run();
   expect(open).toHaveBeenCalledWith(link.url, "_blank", "noopener,noreferrer");
+});
+
+test("hidden Git commands follow replaced and removed directory links without calling the forge", async () => {
+  const { git, sessions } = await start({ pullRequest: linked() });
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+  const replacement = sampleLink(13, head);
+  git.edit("s1", (repo) => {
+    repo.pullRequest = replacement;
+  });
+  git.setHold(["getPullRequest"]);
+  act(() => sessions.setPullRequest("s1", summaryOf(replacement)));
+  view().run();
+  expect(open).not.toHaveBeenCalled();
+  git.setHold([]);
+  await act(async () => git.pending()[0]!.release());
+  expect(view().available()).toBe(true);
+  view().run();
+  expect(open).toHaveBeenCalledWith(replacement.url, "_blank", "noopener,noreferrer");
+  git.edit("s1", (repo) => {
+    repo.pullRequest = null;
+  });
+  await act(async () => sessions.setPullRequest("s1", null));
+  expect(view().available()).toBe(false);
+  expect(refresh().available()).toBe(false);
+  expect(create().available()).toBe(true);
+  expect(calls(git, "refreshPullRequest")).toHaveLength(1);
+  expect(calls(git, "account")).toHaveLength(1);
+});
+
+test("an open link discovered while hidden disables Git: Publish immediately", async () => {
+  const { git, sessions } = await start();
+  fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+  expect(create().available()).toBe(true);
+  git.edit("s1", (repo) => {
+    repo.pullRequest = linked();
+  });
+  await act(async () => sessions.setPullRequest("s1", summaryOf(linked())));
+  expect(create().available()).toBe(false);
+  act(() => create().run());
+  expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
+  expect(view().available()).toBe(true);
+});
+
+test("a directory change during Refresh queues a local read of the new link", async () => {
+  const { git, sessions } = await start();
+  const stale = await git.getPullRequest("s1");
+  const waiting = deferred<typeof stale>();
+  vi.spyOn(git, "refreshPullRequest").mockReturnValueOnce(waiting.promise);
+  await act(async () => focus());
+  const before = calls(git, "getPullRequest").length;
+  git.edit("s1", (repo) => {
+    repo.pullRequest = linked();
+  });
+  await act(async () => sessions.setPullRequest("s1", summaryOf(linked())));
+  expect(calls(git, "getPullRequest")).toHaveLength(before);
+  await act(async () => waiting.resolve(stale));
+  expect(calls(git, "getPullRequest")).toHaveLength(before + 1);
+  expect(section().getByText("#12 Update the project")).toBeTruthy();
+  expect(git.refreshPullRequest).toHaveBeenCalledOnce();
+});
+
+test.each(["merged", "closed"] as const)(
+  "a %s pull request on this ahead branch never offers Push to update",
+  async (state) => {
+    await start({ pullRequest: linked({ state }) });
+    expect(section().queryByText("Push to update #12")).toBeNull();
+    expect(button("Publish").getAttribute("aria-disabled") === "true").toBe(state === "merged");
+    expect(create().available()).toBe(state === "closed");
+  },
+);
+
+test("focus discovers a supported destination and asks for its account", async () => {
+  const { git } = await start({ destination: null, pullRequest: linked({ state: "merged" }) });
+  expect(calls(git, "account")).toHaveLength(0);
+  git.edit("s1", (repo) => {
+    repo.destination = { forge: "github", owner: "sample", name: "work" };
+    repo.branch = "next";
+  });
+  await act(async () => focus());
+  expect(calls(git, "account")).toHaveLength(1);
+  expect(publish()).toBeTruthy();
+  expect(create().available()).toBe(true);
+});
+
+test("removing the link after Account fails keeps Try again available", async () => {
+  const { git, sessions } = await start(
+    { pullRequest: linked() },
+    {
+      failures: [
+        { action: "account", code: "failed", message: "Cannot read account.", once: true },
+      ],
+    },
+  );
+  git.edit("s1", (repo) => {
+    repo.pullRequest = null;
+  });
+  await act(async () => sessions.setPullRequest("s1", null));
+  expect(section().queryByText("Cannot read account.")).toBeTruthy();
+  expect(calls(git, "account")).toHaveLength(1);
+  await act(async () => fireEvent.click(button("Try again")));
+  expect(publish()).toBeTruthy();
+});
+
+test.each([
+  "https://user:pw@example.com",
+  "https://user@example.com",
+  "https://example.com/a\u200bb",
+  "https://example.com/a\u202eb",
+])("omits unsafe links for %s", async (url) => {
+  await start({ pullRequest: linked({ url }) });
+  expect(view().available()).toBe(false);
+  expect(section().queryByRole("link")).toBeNull();
 });

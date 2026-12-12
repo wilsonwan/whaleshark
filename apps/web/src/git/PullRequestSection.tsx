@@ -163,7 +163,7 @@ export function PullRequestSection({ store, snapshot, repository, moment }: Pull
       ) : null}
       {error ? (
         <div aria-live="polite">
-          <p className="text-error">{error}</p>
+          <p className="whitespace-pre-wrap text-error">{error}</p>
           <Button onClick={() => store.readPullRequest("retry")} disabled={!moment.connected}>
             Try again
           </Button>

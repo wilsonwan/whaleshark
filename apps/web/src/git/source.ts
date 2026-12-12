@@ -63,12 +63,12 @@ export interface PushResult extends WriteResult {
 */
 export interface GitSource {
   readonly sample: boolean;
-  /** A number that changes each time the app connects, or null while it is not connected. */
   machine: () => string;
   account: (refresh?: boolean) => Promise<Outcome<Account>>;
   getPullRequest: (session: string) => Promise<Outcome<PullRequestReading>>;
   refreshPullRequest: (session: string, force?: boolean) => Promise<Outcome<PullRequestReading>>;
   publish: (session: string, fields: PublishFields) => Promise<Outcome<Published>>;
+  /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string) => Promise<Outcome<GitStatus>>;

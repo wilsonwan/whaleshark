@@ -59,8 +59,8 @@ describe("where the view is", () => {
     expect(git.calls.map((c) => c.action)).toEqual([
       "status",
       "getPullRequest",
-      "account",
       "refreshPullRequest",
+      "account",
     ]);
   });
 

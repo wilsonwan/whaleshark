@@ -28,27 +28,38 @@ export function pullRequestReads(
         return;
       }
       reading = result.value;
+      if (!request.refresh) {
+        const { account, readError } = current();
+        update({
+          reading,
+          readError:
+            reading.repository && !account
+              ? (readError ?? "Check your GitHub account to publish.")
+              : null,
+        });
+        return;
+      }
       update({ reading, readError: null });
     }
-    if (!request.refresh) return;
     if (!reading.repository && !reading.pullRequest) {
       update({ account: null });
       return;
     }
-    let accountError: string | null = null;
-    if (reading.repository) {
-      const result = await source.account(request.account);
-      if (!valid()) return;
-      if (!result.ok) accountError = diagnostic(result.failure.message);
-      update({ account: result.ok ? result.value : null, readError: accountError });
-    }
-    const result = await source.refreshPullRequest(session, request.force);
+    const refreshed = await source.refreshPullRequest(session, request.force);
     if (!valid()) return;
-    if (!result.ok) {
-      update({ readError: accountError ?? diagnostic(result.failure.message) });
+    const readError = refreshed.ok ? null : diagnostic(refreshed.failure.message);
+    if (refreshed.ok) reading = refreshed.value;
+    if (!reading.repository) {
+      update({ reading, account: null, readError });
       return;
     }
-    update({ reading: result.value, readError: accountError });
+    update({ reading, readError });
+    const account = await source.account(request.account);
+    if (!valid()) return;
+    update({
+      account: account.ok ? account.value : null,
+      readError: account.ok ? readError : diagnostic(account.failure.message),
+    });
   }
 
   async function drain() {

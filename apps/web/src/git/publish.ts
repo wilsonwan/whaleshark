@@ -97,11 +97,20 @@ export function publishAvailability(
 }
 
 export function githubAddress(url: string | null | undefined) {
-  if (!url || !/^https:\/\/[^/\\\s]/i.test(url) || /[\s\\\p{Cc}]/u.test(url) || !URL.canParse(url))
+  if (
+    !url ||
+    !/^https:\/\/[^/\\\s]/i.test(url) ||
+    /[\s\\\p{Cc}\p{Cf}]/u.test(url) ||
+    !URL.canParse(url)
+  )
     return null;
-  return url;
+  const { username, password } = new URL(url);
+  return username || password ? null : url;
 }
 
 export function diagnostic(message: string) {
-  return plainText(Array.from(message).slice(0, 4000).join(""));
+  return Array.from(message)
+    .slice(0, 4000)
+    .join("")
+    .replace(/[^\r\n\t]+/gu, plainText);
 }

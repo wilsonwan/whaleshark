@@ -74,7 +74,7 @@ export interface MockGitOptions {
   hold?: boolean | readonly GitAction[];
   connected?: boolean;
   account?: Account;
-  onPullRequest?: (session: string, summary: PullRequestSummary) => void;
+  onPullRequest?: (session: string, summary: PullRequestSummary | null) => void;
 }
 
 export interface MockGitSource extends GitSource {
@@ -100,12 +100,13 @@ const notARepository = () =>
 const notAFolder = "/home/dev/code/notes";
 
 export function createMockGitSource(options: MockGitOptions): MockGitSource {
-  const repositories = new Map<string, MockRepository | null>(
-    Object.entries(options.repositories).map(([session, init]) => [
-      session,
-      init === null ? null : createRepository(init),
-    ]),
-  );
+  const initialRepositories = () =>
+    new Map<string, MockRepository | null>(
+      Object.entries(options.repositories).map(([session, init]) => [
+        session,
+        init === null ? null : createRepository(init),
+      ]),
+    );
   const failures: MockFailure[] = [...(options.failures ?? [])];
   const calls: GitCall[] = [];
   const held: { call: HeldCall; settle: (outcome: Outcome<never>) => void }[] = [];
@@ -115,12 +116,15 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   let lastConnection = 1;
   let omitStatus = false;
   let machine = "sample";
+  let repositories = initialRepositories();
+  const machines = new Map([[machine, repositories]]);
   let account: Account = options.account ?? { state: "signed-in", login: "sample" };
   let nextNumber = 100;
   function report(session: string, repo: MockRepository) {
-    if (repo.pullRequest) options.onPullRequest?.(session, summaryOf(repo.pullRequest));
+    if (repositories.get(session) === repo)
+      options.onPullRequest?.(session, repo.pullRequest ? summaryOf(repo.pullRequest) : null);
   }
-  for (const [session, repo] of repositories) if (repo) report(session, repo);
+  for (const [session, repo] of repositories) if (repo?.pullRequest) report(session, repo);
 
   const holds = (action: GitAction) => (typeof hold === "boolean" ? hold : hold.includes(action));
   const written = (repository: MockRepository): GitStatus | null =>
@@ -139,6 +143,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   }
 
   function answer<T>(
+    checkout: typeof repositories,
     call: GitCall,
     act: (repository: MockRepository) => Outcome<T>,
     outside?: () => Outcome<T>,
@@ -146,8 +151,8 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     const failure = failureFor(call);
     if (failure) return failure;
     if (call.action === "account") return outside ? outside() : notFound();
-    if (!repositories.has(call.session)) return notFound();
-    const repository = repositories.get(call.session);
+    if (!checkout.has(call.session)) return notFound();
+    const repository = checkout.get(call.session);
     if (!repository) return outside ? outside() : notARepository();
     return act(repository);
   }
@@ -157,9 +162,10 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     act: (repository: MockRepository) => Outcome<T>,
     outside?: () => Outcome<T>,
   ): Promise<Outcome<T>> {
+    const checkout = repositories;
     calls.push(call);
     if (connection === null) return Promise.resolve(failed(appFailures.not_connected));
-    if (!holds(call.action)) return Promise.resolve(answer(call, act, outside));
+    if (!holds(call.action)) return Promise.resolve(answer(checkout, call, act, outside));
     return new Promise((resolve) => {
       const entry = {
         call: {
@@ -168,7 +174,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
             const at = held.indexOf(entry);
             if (at === -1) return;
             held.splice(at, 1);
-            resolve(answer(call, act, outside));
+            resolve(answer(checkout, call, act, outside));
           },
         } as HeldCall,
         settle: (outcome: Outcome<never>) => resolve(outcome),
@@ -186,6 +192,9 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     machine: () => machine,
     setMachine: (next) => {
       machine = next;
+      repositories = machines.get(machine) ?? initialRepositories();
+      machines.set(machine, repositories);
+      for (const [session, repo] of repositories) if (repo) report(session, repo);
       connection = ++lastConnection;
       for (const listener of listeners) listener();
     },

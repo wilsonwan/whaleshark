@@ -1,4 +1,7 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { FakeSocket } from "../apps/desktop/src/fake-socket";
+import { ServerConnection } from "../apps/desktop/src/server-connection";
+import { appFailures } from "../apps/web/src/sessions/project-actions";
 import { write } from "../apps/server/src/git-test-support";
 import { none, prepare, pull, pulls, sha } from "../apps/server/src/pull-request-test-support";
 import {
@@ -11,7 +14,7 @@ import {
   useSessionServers,
 } from "../apps/server/src/test-session-server";
 import { createGitServerSource } from "../apps/web/src/git/server-source";
-import { connectDesktop, live, until } from "./desktop-support";
+import { connectDesktop, connectPage, live, until } from "./desktop-support";
 
 useSessionServers();
 
@@ -124,3 +127,43 @@ test("publish pushes the session's change and brings its checks into the desktop
     desktop.close();
   }
 }, 120_000);
+
+test("the desktop waits 600 seconds for Publish and sends it only once", async () => {
+  vi.useFakeTimers();
+  let socket!: FakeSocket;
+  const connection = new ServerConnection({
+    socket: "test",
+    app: { name: "desktop", version: "0.0.0" },
+    openCarrier(events) {
+      socket = new FakeSocket(events);
+      return {
+        write: (bytes) => socket.write(bytes),
+        unsentBytes: () => socket.unsent,
+        close: () => {
+          socket.closed = true;
+        },
+      };
+    },
+  });
+  const page = connectPage(connection);
+  page.source.close();
+  const git = createGitServerSource(page.server);
+  try {
+    connection.start();
+    socket.hello();
+    await vi.advanceTimersByTimeAsync(0);
+    const answered = vi.fn();
+    void git.publish("s1", { title: "Save", body: "", draft: false }).then(answered);
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answered).toHaveBeenCalledWith({ ok: false, failure: { message: appFailures.timeout } });
+    expect(
+      socket.requests().filter((request) => request.method === "pullRequests.publish"),
+    ).toHaveLength(1);
+  } finally {
+    git.close();
+    connection.close();
+    vi.useRealTimers();
+  }
+});

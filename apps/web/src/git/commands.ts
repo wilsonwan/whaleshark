@@ -41,24 +41,36 @@ export const pullGit = () => runGitAction((store) => store.pull());
 export const pushGit = () => runGitAction((store) => store.push());
 
 export const publishTarget = () => focusTarget("publish");
-export const canPublish = () => openedGit()?.store.canPublish() ?? false;
-export const canRefreshPullRequest = () => openedGit()?.store.canRefreshPullRequest() ?? false;
+function currentPullRequestStore() {
+  const opened = openedGit();
+  if (!opened) return null;
+  const { store, session } = opened;
+  const link = store.getSnapshot().reading?.pullRequest;
+  const summary = session.pullRequest;
+  if (!store.isAttached() && (link?.number !== summary?.number || link?.state !== summary?.state))
+    return null;
+  return store;
+}
+
+export const canPublish = () => currentPullRequestStore()?.canPublish() ?? false;
+export const canRefreshPullRequest = () =>
+  currentPullRequestStore()?.canRefreshPullRequest() ?? false;
 export const pullRequestUrl = () =>
-  githubAddress(openedGit()?.store.getSnapshot().reading?.pullRequest?.url);
+  githubAddress(currentPullRequestStore()?.getSnapshot().reading?.pullRequest?.url);
 
 export function showPublish() {
-  const opened = openedGit();
-  if (!opened?.store.canPublish()) return;
+  const store = currentPullRequestStore();
+  if (!store?.canPublish()) return;
   showToolsTab("git");
-  opened.store.openPublish();
+  store.openPublish();
   requestFocus("publish");
 }
 
 export function refreshPullRequest() {
-  const opened = openedGit();
-  if (!opened?.store.canRefreshPullRequest()) return;
+  const store = currentPullRequestStore();
+  if (!store?.canRefreshPullRequest()) return;
   showToolsTab("git");
-  opened.store.readPullRequest("force");
+  store.readPullRequest("force");
 }
 
 export function openPullRequest() {
