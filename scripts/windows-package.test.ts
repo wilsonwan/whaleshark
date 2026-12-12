@@ -39,6 +39,7 @@ test("Windows builds just the client with pinned pnpm and stages an unsigned per
   expect(() => windowsBuild(undefined, undefined, "x64", undefined)).toThrow(/pnpm/);
   const version = "0.0.1+94c8adf1867a";
   const options = windowsOptions(version);
+  expect(options.toolsets.nsis).toBe("0.0.0");
   expect(options.extraMetadata).toEqual({ description: "Whaleshark", version });
   expect(options.win).toMatchObject({
     signExecutable: false,

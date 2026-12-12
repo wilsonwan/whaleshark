@@ -73,7 +73,8 @@ export function writeWindowsRelease(resources: string, release?: Buffer) {
 export function windowsOptions(version: string) {
   return {
     extraMetadata: { description: desktop.productName, version },
-    toolsets: { nsis: "1.2.1", winCodeSign: "1.1.0" },
+    // electron-builder's 0.0.0 toolset invokes makensis.exe directly, preserving quoted arguments.
+    toolsets: { nsis: "0.0.0", winCodeSign: "1.1.0" },
     win: {
       icon: join(appDir, "assets/icon.png"),
       signExecutable: false,
