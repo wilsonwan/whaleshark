@@ -148,6 +148,44 @@ class FakeMachine(
     private val scripts = ArrayDeque<Turn>()
     val calls = mutableListOf<Request>()
     val models = mutableMapOf<String, JsonObject>()
+    private val queues = mutableMapOf<String, List<JsonObject>>()
+    private val pendingFiles = mutableMapOf<String, JsonObject>()
+
+    suspend fun setQueue(id: String, rows: List<JsonObject>) {
+        queues[id] = rows
+        val version = data(id)["queue"]?.jsonObject?.number("version") ?: 0
+        update(id) {
+            putJsonObject("queue") {
+                put("count", rows.size)
+                put("version", version + 1)
+            }
+        }
+    }
+
+    suspend fun takeSteer(id: String, entry: String) {
+        val rows = queues.getValue(id)
+        val steer = rows.single { it.string("id") == entry && it.string("kind") == "steer" }
+        setQueue(id, rows - steer)
+        append(id, "user") {
+            put("text", steer.string("text"))
+            steer["attachments"]?.let { put("attachments", it) }
+        }
+    }
+
+    fun capabilities(vararg names: String) {
+        agents = agents.updated {
+            put(
+                "agents",
+                JsonArray(
+                    agents.getValue("agents").jsonArray.map { agent ->
+                        agent.jsonObject.updated {
+                            putJsonObject("capabilities") { for (name in names) put(name, true) }
+                        }
+                    }
+                ),
+            )
+        }
+    }
 
     fun script(vararg turns: Turn) {
         scripts.addAll(turns)
@@ -410,9 +448,53 @@ class FakeMachine(
             }
             "sessions.setMode" -> update(id) { put("mode", params.string("mode")) }
             "sessions.stop" -> if (id in running) end(id, "stopped")
+            "sessions.queue" ->
+                return ok(
+                    buildJsonObject {
+                        put("entries", JsonArray(queues[id].orEmpty()))
+                    }
+                )
+            "sessions.unqueue" -> {
+                val rows = queues[id].orEmpty()
+                val row = rows.find { it["id"] == params["entry"] } ?: return refused("not_found")
+                if (row.string("kind") != "follow-up") return refused("already_sent")
+                row["attachments"]?.jsonArray?.forEach {
+                    pendingFiles[it.jsonObject.string("id")] = it.jsonObject
+                }
+                setQueue(id, rows - row)
+            }
             "sessions.send" -> {
-                if (!running.add(id)) return refused("session_busy")
-                append(id, "user") { put("text", params.string("text")) }
+                val ids =
+                    params["attachments"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+                val files = ids.map { pendingFiles[it] ?: return refused("not_found") }
+                fun JsonObjectBuilder.message() {
+                    put("text", params.string("text"))
+                    if (files.isNotEmpty()) put("attachments", JsonArray(files))
+                }
+                if (!running.add(id)) {
+                    val delivery = params["delivery"]?.jsonPrimitive?.content
+                    if (delivery != "queue" && delivery != "steer") return refused("session_busy")
+                    if (
+                        delivery == "steer" &&
+                            agents.getValue("agents").jsonArray.none {
+                                it.jsonObject["id"] == data(id)["agent"] &&
+                                    it.jsonObject["capabilities"]?.jsonObject?.get("steer") ==
+                                        JsonPrimitive(true)
+                            }
+                    )
+                        return refused("unsupported")
+                    val row = buildJsonObject {
+                        put("kind", if (delivery == "steer") "steer" else "follow-up")
+                        put("id", "entry-${directorySeq+1}")
+                        put("at", directorySeq)
+                        message()
+                    }
+                    ids.forEach { pendingFiles.remove(it) }
+                    setQueue(id, queues[id].orEmpty() + row)
+                    return ok()
+                }
+                ids.forEach { pendingFiles.remove(it) }
+                append(id, "user") { message() }
                 update(id) {
                     put("state", "working")
                     put("request", JsonNull)

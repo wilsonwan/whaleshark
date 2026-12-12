@@ -1,0 +1,81 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+
+enum class Delivery(val wire: String) {
+    START("start"),
+    STEER("steer"),
+    QUEUE("queue"),
+}
+
+enum class AttachmentKind {
+    IMAGE,
+    FILE,
+}
+
+data class Attachment(
+    val id: String,
+    val kind: AttachmentKind,
+    val name: String,
+    val size: Long,
+    val mediaType: String?,
+)
+
+data class QueueEntry(
+    val id: String,
+    val kind: String,
+    val text: String,
+    val at: Long,
+    val attachments: List<Attachment>,
+)
+
+internal val queueId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_QUEUE_ENTRY_ID_LENGTH}}")
+private val attachmentId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_ATTACHMENT_ID_LENGTH}}")
+private val imageTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
+
+internal fun Fields.attachments(): List<Attachment> {
+    if ("attachments" !in json) return emptyList()
+    return list("attachments") { f ->
+        val id = f.string("id")
+        if (!attachmentId.matches(id)) invalid(f.at("id"), "invalid attachment id")
+        val type = f.orNull("mediaType", ::readString)
+        if (type != null && type !in imageTypes) invalid(f.at("mediaType"), "unknown image type")
+        Attachment(
+            id,
+            f.enum("kind"),
+            f.text("name", Limits.MAX_ATTACHMENT_NAME_LENGTH),
+            f.count("size"),
+            type,
+        )
+    }
+}
+
+internal fun readQueueEntry(f: Fields): QueueEntry {
+    val id = f.string("id")
+    if (!queueId.matches(id)) invalid(f.at("id"), "invalid queue entry id")
+    val attachments = f.attachments()
+    val text = f.string("text")
+    if (!validMessage(text, attachments.isNotEmpty())) invalid(f.at("text"), "invalid message")
+    return QueueEntry(
+        id,
+        f.text("kind", Limits.MAX_QUEUE_ENTRY_KIND_LENGTH),
+        text,
+        f.count("at"),
+        attachments,
+    )
+}
+
+internal fun validAttachmentIds(ids: List<String>) =
+    ids.size <= Limits.MAX_MESSAGE_ATTACHMENTS &&
+        ids.all(attachmentId::matches) &&
+        ids.distinct().size == ids.size
+
+fun validAttachments(attachments: List<Attachment>) =
+    validAttachmentIds(attachments.map { it.id }) &&
+        attachments.all {
+            val max =
+                if (it.kind == AttachmentKind.IMAGE) Limits.MAX_IMAGE_BYTES
+                else Limits.MAX_FILE_BYTES
+            it.size in 0L..max.toLong()
+        } &&
+        attachments.sumOf { it.size } <= Limits.MAX_MESSAGE_ATTACHMENT_BYTES
