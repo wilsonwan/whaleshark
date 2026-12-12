@@ -6,6 +6,7 @@ import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
 import type { DesktopNotifications } from "./desktop";
 import { display, lines } from "./display";
+import { notificationSettings } from "./settings";
 
 function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
   return (
@@ -29,16 +30,28 @@ export function watchNotifications(
   openKey: () => string | undefined,
   missing: () => void,
 ) {
+  const settings = notificationSettings(desktop);
+  let badgeEnabled = settings.get().preferences.badge;
   const followed = new Map<string, Followed>();
   const shown = new Map<string, { request: string | undefined }>();
   let focused: boolean | undefined;
   let supported = false;
   let stopped = false;
-  let badge: number | undefined;
+  let badge: { count: number } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function writeBadge(count: number) {
+    if (badge?.count === count) return;
+    const write = { count };
+    badge = write;
+    void desktop.setBadge(count).then((badgeSupported) => {
+      if (!stopped && badge === write) settings.reportSupport({ badgeSupported });
+    });
+  }
 
   function updateBadge() {
     clearTimeout(timer);
+    if (!badgeEnabled) return writeBadge(0);
     let count = 0;
     const now = Date.now();
     let next = Infinity;
@@ -52,11 +65,7 @@ export function watchNotifications(
       }
     }
     if (next !== Infinity) timer = setTimeout(updateBadge, Math.min(next - now, 2 ** 31 - 1));
-    count = Math.min(count, 9999);
-    if (count !== badge) {
-      badge = count;
-      void desktop.setBadge(count);
-    }
+    writeBadge(Math.min(count, 9999));
   }
 
   function resolve(key: string) {
@@ -78,7 +87,7 @@ export function watchNotifications(
 
   function receive(machine: string, item: Notification, first: boolean) {
     const key = machine + "/" + item.session;
-    const choice = display(item, !!focused, openKey() === key, first);
+    const choice = display(item, !!focused, openKey() === key, first, settings.get().preferences);
     if (!choice) return;
     const { source, session } = resolve(key);
     const request = item.cause === "needs-you" ? item.request?.id : undefined;
@@ -149,6 +158,12 @@ export function watchNotifications(
       if (session) openSession(source, session);
       else missing();
     }),
+    settings.subscribe(() => {
+      const enabled = settings.get().preferences.badge;
+      if (enabled === badgeEnabled) return;
+      badgeEnabled = enabled;
+      updateBadge();
+    }),
     subscribeHistory(closeOld),
     ...sources.flatMap((source) => [
       source.subscribe(refresh),
@@ -161,6 +176,7 @@ export function watchNotifications(
     if (stopped) return;
     focused ??= initial;
     supported = available;
+    settings.reportSupport({ supported });
     refresh();
   });
 
