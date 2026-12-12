@@ -3,11 +3,16 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { systemHostName, type HostNameSetup } from "./machine.ts";
+import { acpAdapter, type AcpProgram } from "./acp.ts";
+import { antigravity } from "./antigravity.ts";
+import { acpTest, acpTestMinimumVersion } from "./test-acp-hooks.ts";
+import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
+import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
@@ -75,6 +80,44 @@ export type StandInFlag =
 
 export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodeProgram {
   return { command: process.execPath, args: ["--disable-sigusr1", standInPath, version, ...flags] };
+}
+
+export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
+
+export const acpStandInVersion = formatVersion(minimumVersions.antigravity);
+
+export const acpOldStandInVersion = "0.9.0";
+
+export type AcpStandInCapability = "resume" | "load" | "close" | "deaf-close" | "modes-only";
+
+export function acpStandIn({
+  version = acpStandInVersion,
+  signInExit = 0,
+  capabilities = ["resume", "close"],
+}: {
+  version?: string;
+  signInExit?: number | "hang";
+  capabilities?: readonly AcpStandInCapability[];
+} = {}): AcpProgram {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      acpStandInPath,
+      version,
+      String(signInExit),
+      capabilities.join(",") || "none",
+    ],
+  };
+}
+
+export const acpVersions = { ...minimumVersions, acptest: acpTestMinimumVersion };
+
+export function acpAgents(locate: () => AcpProgram | undefined): readonly AgentAdapter[] {
+  return [
+    acpAdapter(antigravity, { locate }),
+    acpAdapter(acpTest, { locate, versions: acpVersions }),
+  ];
 }
 
 /** The agents the session setups offer. */
@@ -405,6 +448,33 @@ async function untilReleased(file: string): Promise<void> {
   while (!existsSync(file)) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+function onlyAcp(program: AcpProgram | undefined): ServerSetup {
+  return withAdapters(acpAgents(() => program));
+}
+
+function onlyAcpChanging(
+  changed: () => AcpProgram | undefined,
+  cacheMs = checkCacheMs,
+): ServerSetup {
+  return {
+    migrations,
+    handlers: (parts) =>
+      createHandlers(parts, {
+        maxProjects,
+        maxSessions,
+        idleCloseMs,
+        checkCacheMs: cacheMs,
+        adapters: acpAgents(() =>
+          existsSync(programChangedFile(parts.dataDir)) ? changed() : acpStandIn(),
+        ),
+        environment: serverEnvironmentReader,
+        dictation: fakeDictation,
+        tools: firstTools(),
+      }),
+    hostName: systemHostName,
+  };
+}
+
 export const codexStandInPath = fileURLToPath(new URL("./codex-stand-in.ts", import.meta.url));
 
 /** The oldest Codex supported. */
@@ -459,7 +529,23 @@ function onlyCodexChanging(
   );
 }
 
+export function piStandIn(version = "1.10.0", auth = 0) {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      fileURLToPath(new URL("../../../scripts/pi-stand-in.ts", import.meta.url)),
+      version,
+      String(auth),
+    ],
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
+  pi: withAdapters([piAdapter(() => piStandIn())]),
+  "pi-missing": withAdapters([piAdapter(() => undefined)]),
+  "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
+  "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
@@ -681,6 +767,23 @@ export const testSetups: Record<string, ServerSetup> = {
   "app-enforced-auto": withAdapters([
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
+  acp: onlyAcp(acpStandIn()),
+  "acp-load": onlyAcp(acpStandIn({ capabilities: ["load", "close"] })),
+  "acp-neither": onlyAcp(acpStandIn({ capabilities: [] })),
+  "acp-modes-only": onlyAcp(acpStandIn({ capabilities: ["resume", "close", "modes-only"] })),
+  "acp-no-close": onlyAcp(acpStandIn({ capabilities: ["resume"] })),
+  "acp-missing": onlyAcp(undefined),
+  "acp-old": onlyAcp(acpStandIn({ version: acpOldStandInVersion })),
+  "acp-unreadable": onlyAcp(acpStandIn({ version: "unreadable" })),
+  "acp-hanging-version": onlyAcp(acpStandIn({ version: "hang" })),
+  "acp-signed-out": onlyAcp(acpStandIn({ signInExit: 1 })),
+  "acp-unknown-sign-in": onlyAcp(acpStandIn({ signInExit: 2 })),
+  "acp-hanging-sign-in": onlyAcp(acpStandIn({ signInExit: "hang" })),
+  "acp-missing-later": onlyAcpChanging(() => undefined),
+  "acp-missing-later-short-cache": onlyAcpChanging(() => undefined, shortCheckCacheMs),
+  "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
+  "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
+  "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),

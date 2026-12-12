@@ -312,7 +312,7 @@ describe("the production server on a machine without Claude Code", () => {
     });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents).toEqual([
+    expect(agents.filter((agent) => agent.id !== "antigravity")).toEqual([
       {
         id: "claudecode",
         name: "Claude Code",
@@ -337,6 +337,7 @@ describe("the production server on a machine without Claude Code", () => {
         version: null,
         message: expect.stringContaining("not installed"),
       },
+      expect.objectContaining({ id: "pi", state: "missing" }),
     ]);
     const project = await addProject(client);
     expect(
@@ -365,7 +366,7 @@ describe("the production server with Codex installed", () => {
     });
     const client = await connect();
     const { agents } = await client.client.call("agents.list", {});
-    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex"]);
+    expect(agents.map((agent) => agent.id)).toEqual(["claudecode", "codex", "antigravity", "pi"]);
     expect(agents[1]).toEqual({
       ...codexRow,
       state: "ready",

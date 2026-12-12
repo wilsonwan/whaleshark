@@ -4,6 +4,7 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
   for (const path of paths) {
     if (path.startsWith("apps/android/")) {
       jobs.android = true;
+      jobs.test ||= path === "apps/android/version.txt";
       continue;
     }
     jobs.android ||= affectsAndroid(path);
@@ -19,6 +20,9 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
 }
 
 const androidScripts = new Set([
+  "scripts/verify-apk.ts",
+  "scripts/apk-certificate.ts",
+  "scripts/release-version.ts",
   "scripts/check-gradle-wrapper.ts",
   "scripts/gradle-wrapper-check.ts",
   "scripts/gradle-wrapper-check.test.ts",
@@ -30,6 +34,7 @@ function affectsAndroid(path: string) {
     path === "apps/web/src/theme/tokens.css" ||
     path === ".node-version" ||
     path === ".github/workflows/check.yml" ||
+    path === ".github/workflows/android-release.yml" ||
     path.startsWith(".github/actions/install/") ||
     path.startsWith("scripts/android-") ||
     androidScripts.has(path)
