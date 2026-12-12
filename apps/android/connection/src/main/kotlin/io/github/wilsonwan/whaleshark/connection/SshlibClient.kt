@@ -1,0 +1,297 @@
+package io.github.wilsonwan.whaleshark.connection
+
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
+import java.nio.ByteBuffer
+import java.nio.channels.SocketChannel
+import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import org.connectbot.sshlib.AuthHandler
+import org.connectbot.sshlib.AuthPublicKey
+import org.connectbot.sshlib.AuthResult
+import org.connectbot.sshlib.ConnectResult
+import org.connectbot.sshlib.HostKeyVerifier
+import org.connectbot.sshlib.KeyboardInteractiveCallback
+import org.connectbot.sshlib.PublicKey
+import org.connectbot.sshlib.SessionExit
+import org.connectbot.sshlib.SshClient as LibraryClient
+import org.connectbot.sshlib.SshClientConfig
+import org.connectbot.sshlib.SshSession
+import org.connectbot.sshlib.transport.Transport
+import org.connectbot.sshlib.transport.TransportException
+import org.connectbot.sshlib.transport.TransportFactory
+
+private const val READ_BUFFER_BYTES = 64 * 1024
+/** How sshlib's message about this one kind of mismatch starts. */
+private const val NO_HOST_KEY_ALGORITHM = "No matching host key algorithm"
+private const val PROBE_NAME = "WHALESHARK_KEEPALIVE"
+
+/** [SshClient] on ConnectBot's sshlib. */
+class SshlibClient : SshClient {
+    override suspend fun connect(
+        address: Address,
+        hostKeyType: String?,
+        trusts: (HostKey) -> Boolean,
+    ): SshConnectResult {
+        val config = SshClientConfig {
+            transportFactory = TransportFactory { SocketTransport.open(address) }
+            hostKeyVerifier =
+                object : HostKeyVerifier {
+                    override suspend fun verify(key: PublicKey): Boolean =
+                        try {
+                            trusts(HostKey(key.type, key.encoded))
+                        } catch (_: IllegalArgumentException) {
+                            false
+                        }
+                }
+            hostKeyAlgorithms = algorithmsFor(hostKeyType, hostKeyAlgorithms)
+            handshakeTimeoutMs = 0
+            keepAliveIntervalMs = 0
+        }
+        val client = LibraryClient(config)
+        return when (val result = client.connect()) {
+            ConnectResult.Success -> SshConnectResult.Connected(SshlibConnection(client))
+            is ConnectResult.HostKeyRejected -> SshConnectResult.HostKeyRefused
+            is ConnectResult.AlgorithmMismatch ->
+                if (hostKeyType != null && result.message.startsWith(NO_HOST_KEY_ALGORITHM)) {
+                    SshConnectResult.NoHostKeyOfType
+                } else {
+                    SshConnectResult.NoCommonAlgorithm
+                }
+            is ConnectResult.TransportError ->
+                (result.cause as? SocketNotOpened)?.let { SshConnectResult.Unreachable(it.kind) }
+                    ?: SshConnectResult.Failed
+            is ConnectResult.ProtocolError -> SshConnectResult.Failed
+        }
+    }
+}
+
+internal fun algorithmsFor(hostKeyType: String?, algorithms: String): String {
+    if (hostKeyType == null) return algorithms
+    return algorithms.split(',').filter { keyTypeOf(it) == hostKeyType }.joinToString(",")
+}
+
+private fun keyTypeOf(algorithm: String) =
+    if (algorithm.startsWith("rsa-sha2-")) "ssh-rsa" else algorithm
+
+internal fun unreachableKind(failure: IOException): UnreachableKind =
+    when (failure) {
+        is UnknownHostException -> UnreachableKind.Dns
+        is NoRouteToHostException -> UnreachableKind.Unreachable
+        is InterruptedIOException -> UnreachableKind.TimeOut
+        is ConnectException ->
+            if (failure.message.orEmpty().lowercase(Locale.ROOT).contains("timed out")) {
+                UnreachableKind.TimeOut
+            } else {
+                UnreachableKind.Refused
+            }
+        else -> UnreachableKind.Unreachable
+    }
+
+private class SocketNotOpened(val kind: UnreachableKind) : Exception(kind.name)
+
+/** A blocking socket channel: reads and writes may run at once on two threads. */
+private class SocketTransport(private val channel: SocketChannel) : Transport {
+    private val inbound = ByteBuffer.allocate(READ_BUFFER_BYTES).flip()
+
+    override val isConnected: Boolean
+        get() = channel.isOpen && channel.isConnected
+
+    override suspend fun read(count: Int): ByteArray =
+        withContext(Dispatchers.IO) {
+            val bytes = ByteArray(count)
+            var filled = 0
+            while (filled < count) {
+                if (!inbound.hasRemaining()) {
+                    inbound.clear()
+                    val read =
+                        try {
+                            channel.read(inbound)
+                        } catch (e: IOException) {
+                            throw TransportException("The connection failed", e)
+                        } finally {
+                            inbound.flip()
+                        }
+                    if (read < 0) throw TransportException("The server closed the connection")
+                }
+                val taken = minOf(inbound.remaining(), count - filled)
+                inbound.get(bytes, filled, taken)
+                filled += taken
+            }
+            bytes
+        }
+
+    override suspend fun write(data: ByteArray) {
+        withContext(Dispatchers.IO) {
+            val buffer = ByteBuffer.wrap(data)
+            try {
+                while (buffer.hasRemaining()) channel.write(buffer)
+            } catch (e: IOException) {
+                throw TransportException("The connection failed", e)
+            }
+        }
+    }
+
+    override suspend fun close() {
+        channel.close()
+    }
+
+    companion object {
+        suspend fun open(address: Address): SocketTransport {
+            val hosts =
+                try {
+                    CompletableFuture.supplyAsync(
+                            { InetAddress.getAllByName(address.host) },
+                            Dispatchers.IO.asExecutor(),
+                        )
+                        .await()
+                } catch (e: UnknownHostException) {
+                    throw SocketNotOpened(unreachableKind(e))
+                }
+            var failure: IOException = UnknownHostException(address.host)
+            for (host in hosts) {
+                var opened: SocketChannel? = null
+                try {
+                    runInterruptible(Dispatchers.IO) {
+                        SocketChannel.open().also {
+                            opened = it
+                            it.connect(InetSocketAddress(host, address.port))
+                        }
+                    }
+                    return SocketTransport(checkNotNull(opened))
+                } catch (e: IOException) {
+                    opened?.close()
+                    currentCoroutineContext().ensureActive()
+                    failure = e
+                } catch (e: Throwable) {
+                    opened?.close()
+                    throw e
+                }
+            }
+            throw SocketNotOpened(unreachableKind(failure))
+        }
+    }
+}
+
+private class SshlibConnection(private val client: LibraryClient) : SshConnection {
+    override suspend fun signIn(user: String, handler: SignInHandler): SignInResult {
+        val callbacks = Callbacks(handler)
+        var result = client.authenticate(user, callbacks)
+        currentCoroutineContext().ensureActive()
+        // sshlib never tries a password when the server also offers keyboard-interactive.
+        if (
+            result is AuthResult.Failure &&
+                "password" in result.allowedMethods &&
+                !callbacks.askedForPassword
+        ) {
+            val password =
+                try {
+                    handler.password()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return SignInResult.Failed(e)
+                }
+            if (password != null) result = client.authenticatePassword(user, password)
+            currentCoroutineContext().ensureActive()
+        }
+        return when (result) {
+            AuthResult.Success -> SignInResult.Success
+            is AuthResult.Failure -> SignInResult.Rejected
+            is AuthResult.Error -> SignInResult.Failed(result.cause)
+        }
+    }
+
+    override suspend fun run(command: String): SshCommand? {
+        val session = client.openSession()
+        currentCoroutineContext().ensureActive()
+        if (session == null) return null
+        val started =
+            try {
+                session.requestExec(command)
+            } catch (e: Throwable) {
+                session.close()
+                throw e
+            }
+        if (!started) {
+            session.close()
+            return null
+        }
+        return SshlibCommand(session)
+    }
+
+    override suspend fun close() {
+        client.disconnect()
+    }
+}
+
+private class Callbacks(private val handler: SignInHandler) : AuthHandler {
+    var askedForPassword = false
+        private set
+
+    override suspend fun onPublicKeysNeeded(): List<AuthPublicKey> {
+        val blob = handler.publicKey() ?: return emptyList()
+        return listOf(AuthPublicKey(blobType(blob), blob))
+    }
+
+    override suspend fun onSignatureRequest(key: AuthPublicKey, dataToSign: ByteArray) =
+        handler.sign(dataToSign)
+
+    override suspend fun onKeyboardInteractivePrompt(
+        name: String,
+        instruction: String,
+        prompts: List<KeyboardInteractiveCallback.Prompt>,
+    ): List<String>? =
+        handler.answer(name, instruction, prompts.map { SignInPrompt(it.text, it.echo) })
+
+    override suspend fun onPasswordNeeded(): String? {
+        askedForPassword = true
+        return handler.password()
+    }
+
+    override suspend fun onBanner(message: String) {
+        handler.banner(message)
+    }
+}
+
+private fun blobType(blob: ByteArray): String {
+    val buffer = ByteBuffer.wrap(blob)
+    val length = buffer.int
+    return String(blob, Int.SIZE_BYTES, length, Charsets.US_ASCII)
+}
+
+private class SshlibCommand(private val session: SshSession) : SshCommand {
+    override val stdout: ReceiveChannel<ByteArray> = session.stdout
+    override val stderr: ReceiveChannel<ByteArray> = session.stderr
+
+    override suspend fun write(bytes: ByteArray) {
+        session.write(bytes)
+    }
+
+    override suspend fun probe() {
+        try {
+            session.requestEnv(PROBE_NAME, "1")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+    }
+
+    override suspend fun exitStatus(): Int? =
+        (session.exitInfo.await() as? SessionExit.Status)?.code?.toInt()
+}
