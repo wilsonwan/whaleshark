@@ -8,7 +8,7 @@ import { createAgentSource, openSession, deferred, done } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { getDraft } from "./drafts";
+import { getDraft, setDraft } from "./drafts";
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -597,3 +597,220 @@ test("a cancellation event does not hide the error on the outstanding chunk", as
   await act(async () => pending.resolve(failed("Out of order", "audio_out_of_order")));
   expect(announced()).toContain("Out of order");
 });
+
+test.each(["Control", "blur"])(
+  "a held shortcut survives a machine rename until %s",
+  async (key) => {
+    const { source, release, finish, tick } = await setup([]);
+    saveShortcutMode("hold");
+    await press();
+    const current = source.getConnection();
+    if (current.source !== "server") throw new Error("Expected a server");
+    vi.spyOn(source, "getConnection").mockReturnValue({ ...current, machine: "Renamed" });
+    act(() => source.reconnect());
+    expect(release).not.toHaveBeenCalled();
+    await act(async () => {
+      if (key === "Control") fireEvent.keyUp(window, { key });
+      else fireEvent.blur(window);
+    });
+    expect(release).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    await tick();
+    idle();
+  },
+);
+
+test("at ten minutes the last chunk finishes on the server and the final phrase still arrives", async () => {
+  const { dictation, chunk, release, cancel, finish } = await setup([]);
+  let sent = 0;
+  dictation.audio = async () => (++sent <= 3000 ? done() : failed("takes no more audio"));
+  await click("Dictate");
+  const pcm = new Int16Array(3200);
+  await act(async () => {
+    for (let i = 0; i < 2999; i++) {
+      chunk(pcm);
+      await Promise.resolve();
+    }
+  });
+  expect(release).not.toHaveBeenCalled();
+  await act(async () => {
+    chunk(pcm);
+    chunk(pcm);
+  });
+  expect(sent).toBe(3000);
+  expect(finish).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+  expect(announced()).toContain("Transcribing");
+  act(() => {
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: "sample-1", piece: 0, text: "Last phrase" },
+    });
+    dictation.emit({
+      name: "dictation.ended",
+      data: { dictation: "sample-1", reason: "limit", message: "Ten minutes reached." },
+    });
+  });
+  expect(field().value).toBe("Last phrase");
+  expect(announced()).toContain("Ten minutes reached.");
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+test.each(["/fix", "@file"])(
+  "Enter sends %s and the inserted text without picking a stale suggestion",
+  async (prefix) => {
+    const { source, send, tick } = await setup(["done"]);
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({ known: true, commands: [{ name: "fix-all", hint: "", description: "Fix all" }] }),
+    );
+    vi.spyOn(source, "findFiles").mockResolvedValue(ok({ paths: ["file.txt"], complete: true }));
+    field().focus();
+    change(prefix);
+    await screen.findByRole("option");
+    await press();
+    await click("Stop");
+    await tick();
+    await enter();
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", prefix + " done", "start");
+  },
+);
+
+test("Send while permission is pending sends the existing text once and releases a late stream", async () => {
+  const { send, start, release, dictation } = await setup();
+  const permission = deferred<() => Promise<void>>();
+  start.mockReturnValueOnce(permission.promise);
+  const begin = vi.spyOn(dictation, "begin");
+  change("Already here");
+  await click("Dictate");
+  await click("Send");
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Already here", "start");
+  await act(async () => permission.resolve(release));
+  expect(begin).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  idle();
+});
+
+test("a second Send cannot replace a pending delivery or send the message twice", async () => {
+  const { send, tick, finish } = await setup(["Hello"]);
+  await click("Dictate");
+  await click("Send");
+  await act(async () => {
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true });
+  });
+  await tick();
+  expect(finish).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello", "start");
+});
+
+test.each([false, true])(
+  "an earlier failed send restores text and attachments during dictation, with speech %s",
+  async (speech) => {
+    const { source, send, tick } = await setup();
+    vi.spyOn(source, "upload").mockResolvedValueOnce(
+      ok({ id: "note", name: "note.txt", mediaType: null, size: 3, kind: "file" }),
+    );
+    await act(async () => {
+      fireEvent.drop(field(), { dataTransfer: { files: [new File(["abc"], "note.txt")] } });
+    });
+    const reply = deferred<Outcome<void>>();
+    send.mockReturnValueOnce(reply.promise);
+    change("Original");
+    await enter();
+    await click("Dictate");
+    if (speech) await tick();
+    await act(async () => reply.resolve(failed("Try again")));
+    if (speech) await tick();
+    escape();
+    expect(button("Remove note.txt").disabled).toBe(false);
+    const expected = speech ? "Original\nHello world" : "Original";
+    expect(field().value).toBe(expected);
+    await enter();
+    expect(send).toHaveBeenLastCalledWith("a", expected, "start", ["note"]);
+  },
+);
+
+test("model_missing downloads the model selected while waiting for permission", async () => {
+  const { start, release, dictation, tick } = await setup();
+  const permission = deferred<() => Promise<void>>();
+  start.mockReturnValueOnce(permission.promise);
+  const download = vi.spyOn(dictation, "download");
+  await click("Dictate");
+  await act(async () => {
+    await dictation.configure({ model: "cohere-2" });
+  });
+  await act(async () => permission.resolve(release));
+  expect(download).toHaveBeenCalledExactlyOnceWith("cohere-2");
+  await tick();
+  expect(bar().textContent).toContain("Downloading Cohere Transcribe 2: 10%");
+  await tick(9);
+  expect(announced()).toContain("Ready.");
+});
+
+test("a failed download cancellation keeps showing progress and offers another try", async () => {
+  const { dictation, tick } = await setup();
+  await act(async () => {
+    await dictation.configure({ model: "cohere-2" });
+  });
+  await click("Dictate");
+  const reply = deferred<Outcome<void>>();
+  vi.spyOn(dictation, "cancelDownload").mockReturnValueOnce(reply.promise);
+  await click("Cancel");
+  expect(bar().textContent).toContain("Downloading");
+  await act(async () => reply.resolve(failed("Could not cancel")));
+  await tick();
+  expect(bar().textContent).toContain("10%");
+  expect(bar().textContent).toContain("Could not cancel");
+  expect(announced()).toContain("Could not cancel");
+  await click("Cancel");
+  idle();
+});
+
+test("a draft update between pieces survives the next piece and undo", async () => {
+  const { tick } = await setup();
+  await click("Dictate");
+  await tick();
+  act(() => setDraft("a", "Additional text\nHello"));
+  await tick();
+  escape();
+  expect(field().value).toBe("Additional text\nHello world");
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("Additional text\nHello");
+});
+
+test("a failed message restored while Send is waiting stays in the draft for review", async () => {
+  const { send, tick } = await setup();
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  change("Original");
+  await enter();
+  await click("Dictate");
+  await tick();
+  await enter();
+  await act(async () => reply.resolve(failed("Try again")));
+  await tick();
+  expect(send).toHaveBeenCalledOnce();
+  expect(field().value).toBe("Original\nHello world");
+  expect(announced()).toContain("Try again");
+});
+
+test.each(["Cancel", "timeout"])(
+  "%s aborts a microphone waiting for the worklet to drain",
+  async (end) => {
+    const { start, release, cancel } = await setup();
+    vi.useFakeTimers();
+    release.mockReturnValueOnce(new Promise(() => {}));
+    await click("Dictate");
+    const signal = start.mock.calls[0]![3];
+    await click("Stop");
+    expect(signal.aborted).toBe(false);
+    if (end === "timeout")
+      act(() => {
+        vi.advanceTimersByTime(70000);
+      });
+    else await click("Cancel");
+    expect(signal.aborted).toBe(true);
+    expect(release).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+  },
+);

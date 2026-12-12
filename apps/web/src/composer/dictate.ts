@@ -17,7 +17,7 @@ interface Active {
 
 export type Bar =
   | Active
-  | { kind: "downloading"; model: DictationModel; cancel: () => void }
+  | { kind: "downloading"; model: DictationModel; cancel: () => void; failure?: string }
   | { kind: "error" | "ready"; message: string };
 
 export function activeRecording(draft: Draft) {
@@ -33,6 +33,7 @@ function error(draft: Draft, message: string) {
 
 function download(draft: Draft, source: DictationSource, model: DictationModel) {
   const { id } = model;
+  let failure: string | undefined;
   let downloading = model.download.state === "downloading";
   const unsubscribe = source.subscribe(() => {
     const status = source.state();
@@ -44,7 +45,7 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
     const current = status.state.models.find((m) => m.id === id);
     if (current?.download.state === "downloading") {
       downloading = true;
-      draft.update({ dictation: { kind: "downloading", model: current, cancel } });
+      draft.update({ dictation: { kind: "downloading", model: current, cancel, failure } });
     } else if (current?.download.state === "ready") {
       unsubscribe();
       draft.update({
@@ -59,9 +60,13 @@ function download(draft: Draft, source: DictationSource, model: DictationModel) 
     }
   });
   function cancel() {
-    unsubscribe();
-    draft.update({ dictation: undefined });
-    void source.cancelDownload(id);
+    void source.cancelDownload(id).then((reply) => {
+      const current = draft.read().dictation;
+      if (!reply.ok && current?.kind === "downloading" && current.cancel === cancel) {
+        failure = reply.failure.message;
+        draft.update({ dictation: { ...current, failure } });
+      }
+    });
   }
   draft.update({ dictation: { kind: "downloading", model, cancel } });
   if (!downloading) {
@@ -103,12 +108,14 @@ export function dictate(
   if (!chosen) return error(draft, unavailableLines.unreadable);
   if (chosen.download.state !== "ready") return download(draft, source, chosen);
   if (status.state.dictating) return error(draft, busyMessage(machine));
-  const start = field.selectionStart;
-  const end = field.selectionEnd;
-  let before = text.slice(0, start);
-  const after = text.slice(end);
-  const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
-  const scroll = field.scrollTop;
+  let insertion = {
+    original: text,
+    start: field.selectionStart,
+    end: field.selectionEnd,
+    caret: field.selectionStart,
+    scroll: field.scrollTop,
+  };
+  let expected = text;
   const unsubscribe = sessions.subscribe((change) => {
     if (
       change.removedSessions.includes(id) ||
@@ -128,21 +135,30 @@ export function dictate(
     preview: (committed, tentative) =>
       update({ preview: committed || tentative ? { committed, tentative } : undefined }),
     text: (textPiece) => {
+      const current = draft.read().text;
+      if (current !== expected) {
+        const at = current.length;
+        insertion = { original: current, start: at, end: at, caret: at, scroll: insertion.scroll };
+      }
+      let before = current.slice(0, insertion.caret);
+      const after = insertion.original.slice(insertion.end);
+      const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
       const piece = textPiece.replace(/\p{Cc}/gu, " ");
       if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
       before += piece;
-      const next = before + space + after;
-      draft.update({
-        text: next,
-        failure: null,
-        insertion: { original: text, start, end, caret: before.length, scroll },
-      });
+      insertion = { ...insertion, caret: before.length };
+      expected = before + space + after;
+      draft.update({ text: expected, insertion });
       update({ preview: undefined });
     },
     transcribing: () => update({ kind: "transcribing" }),
     missing: () => {
       unsubscribe();
-      download(draft, source, chosen);
+      const latest = source.state();
+      if (latest.status === "unavailable") return error(draft, unavailableLines[latest.reason]);
+      const selected = latest.state.models.find((m) => m.id === latest.state.model);
+      if (!selected) return error(draft, unavailableLines.unreadable);
+      download(draft, source, selected);
     },
     ended: (reason, message) => {
       unsubscribe();

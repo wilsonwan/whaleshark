@@ -1,3 +1,4 @@
+import { deferred } from "../test/agents";
 import { act, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { renderApp } from "../test/app";
@@ -89,6 +90,61 @@ test.each([false, true])(
         deviceId: { ideal: "usb" },
       },
     });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  },
+);
+
+test("only named audio inputs with device ids are offered", async () => {
+  vi.stubGlobal("navigator", {
+    mediaDevices: {
+      enumerateDevices: async () => [
+        { kind: "audioinput", label: "Mic", deviceId: "m" },
+        { kind: "audiooutput", label: "Speaker", deviceId: "s" },
+        { kind: "videoinput", label: "Camera", deviceId: "c" },
+        { kind: "audioinput", label: "", deviceId: "x" },
+        { kind: "audioinput", label: "No ID", deviceId: "" },
+      ],
+    },
+  });
+  expect(await browserMicrophone.inputs()).toEqual([{ value: "m", label: "Mic" }]);
+});
+
+test.each(["addModule", "resume", "drain"])(
+  "abort closes the context even if %s never settles",
+  async (stall) => {
+    const stop = vi.fn();
+    const close = vi.fn(async () => {});
+    const stalled = deferred<void>();
+    function step(name: string) {
+      if (name !== stall) return Promise.resolve();
+      stalled.resolve();
+      return new Promise<void>(() => {});
+    }
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: async () => ({ active: true, getTracks: () => [{ stop }] }) },
+    });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        audioWorklet = { addModule: () => step("addModule") };
+        resume = () => step("resume");
+        createMediaStreamSource = () => ({ connect: vi.fn() });
+        close = close;
+      },
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        port = { postMessage: () => step("drain"), close: vi.fn() };
+      },
+    );
+    const controller = new AbortController();
+    const starting = browserMicrophone.start("", vi.fn(), vi.fn(), controller.signal);
+    void starting.catch(() => {});
+    if (stall === "drain") void (await starting)();
+    await stalled.promise;
+    controller.abort();
     expect(stop).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
   },

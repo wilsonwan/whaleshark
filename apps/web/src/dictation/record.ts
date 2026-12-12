@@ -1,5 +1,10 @@
-import { dictationSampleRate, errorCode, type Result } from "@whaleshark/protocol";
-import { appFailures } from "../sessions/project-actions";
+import {
+  dictationSampleRate,
+  errorCode,
+  maxDictationRecordingSamples,
+  type Result,
+} from "@whaleshark/protocol";
+import { appFailures, type Failure } from "../sessions/project-actions";
 import { loadMicrophone } from "./microphone";
 import type { DictationEvent, DictationSource } from "./source";
 
@@ -43,6 +48,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
   let warning: string | undefined;
   const held: Int16Array[] = [];
   let samples = 0;
+  let remaining = maxDictationRecordingSamples;
   let inFlight = 0;
   let cancelledByServer = false;
   let seq = 0;
@@ -57,7 +63,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
     clearTimeout(timeout);
     held.length = 0;
     if (stop) void stop().catch(() => {});
-    else abort.abort();
+    abort.abort();
     stop = undefined;
   }
 
@@ -72,6 +78,11 @@ export function record(source: DictationSource, capture: Capture): Recording {
     if (phase === "closed") return;
     end(message ? "error" : "cancelled", message);
     if (remote) void source.cancel(remote.dictation);
+  }
+
+  function requestFailed(failure: Failure) {
+    if (failure.code === "connection_lost") end("error", lost);
+    else cancel(failure.message);
   }
 
   function onEvent(event: DictationEvent) {
@@ -106,7 +117,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
       void source.audio({ dictation, seq: seq++, pcm: encode(chunk) }).then(
         (reply) => {
           inFlight--;
-          if (!reply.ok) cancel(reply.failure.message);
+          if (!reply.ok) requestFailed(reply.failure);
           else pump();
         },
         () => cancel(appFailures.invalid),
@@ -114,21 +125,24 @@ export function record(source: DictationSource, capture: Capture): Recording {
     }
     if (phase === "draining" && !inFlight && !held.length) {
       phase = "finishing";
+      if (!remaining) return;
       void source.finish(dictation).then((reply) => {
-        if (!reply.ok) cancel(reply.failure.message);
+        if (!reply.ok) requestFailed(reply.failure);
       });
     }
   }
 
   function chunk(pcm: Int16Array) {
-    if (phase === "closed") return;
+    if (phase === "closed" || !remaining) return;
+    if (pcm.length > remaining) pcm = pcm.subarray(0, remaining);
+    remaining -= pcm.length;
     held.push(pcm);
     samples += pcm.length;
     pump();
     if (samples >= maxHeldSamples) {
       end("error", tooSlow);
       if (remote) void source.finish(remote.dictation);
-    }
+    } else if (!remaining) finish();
   }
 
   function finish(message?: string) {
@@ -138,7 +152,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
     capture.transcribing();
     timeout = setTimeout(() => cancel("Dictation did not finish in time."), 70_000);
     if (!stop) {
-      end("cancelled");
+      end("finished");
       return;
     }
     const drain = stop();
@@ -174,24 +188,28 @@ export function record(source: DictationSource, capture: Capture): Recording {
       else end("error", stopped);
       return;
     }
-    const reply = await source.begin(onEvent);
+    let earlyEnd: DictationEvent | undefined;
+    const reply = await source.begin((event) => {
+      if (!remote && event.name === "dictation.ended") earlyEnd = event;
+      else onEvent(event);
+    });
     if (phase === "closed") {
-      if (reply.ok) void source.cancel(reply.value.dictation);
+      if (reply.ok && !earlyEnd) void source.cancel(reply.value.dictation);
       return;
     }
     if (!reply.ok) {
-      const { code, message } = reply.failure;
+      const { code } = reply.failure;
       if (code === errorCode.modelMissing) {
         close();
         capture.missing();
-      } else {
-        end("error", code === errorCode.dictationBusy ? busyMessage(capture.machine) : message);
-      }
+      } else if (code === errorCode.dictationBusy) end("error", busyMessage(capture.machine));
+      else requestFailed(reply.failure);
       return;
     }
     remote = reply.value;
     capture.started(remote.model);
-    pump();
+    if (earlyEnd) onEvent(earlyEnd);
+    else pump();
   }
 
   void start();

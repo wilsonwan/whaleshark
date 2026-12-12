@@ -44,11 +44,12 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
   const loading = engine === "starting" || engine === "loading";
   const active = bar?.kind === "listening" || bar?.kind === "transcribing" ? bar : undefined;
   const preview = active?.preview;
+  const failure = bar?.kind === "downloading" ? bar.failure?.replace(/\p{Cc}/gu, " ") : undefined;
   const message = bar ? line(bar, loading).replace(/\p{Cc}/gu, " ") : "";
   return (
     <>
       <div aria-live="polite" className="sr-only">
-        {bar?.kind === "downloading" ? `Downloading ${bar.model.name}` : message}
+        {bar?.kind === "downloading" ? (failure ?? `Downloading ${bar.model.name}`) : message}
       </div>
       {bar && (
         <section
@@ -75,6 +76,11 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
               <Button onClick={dismiss}>Dismiss</Button>
             )}
           </div>
+          {failure && (
+            <div className="wrap-anywhere text-error">
+              <Revealed text={failure} />
+            </div>
+          )}
           {preview && (
             <div role="group" aria-label="Live text" className="wrap-anywhere">
               <Badge>Live text</Badge>{" "}

@@ -66,22 +66,38 @@ export const browserMicrophone: Microphone = {
     let context: AudioContext | undefined;
     const tracks = stream.getTracks();
     const release = () => {
-      for (const track of tracks) track.stop();
+      for (const track of tracks.splice(0)) track.stop();
     };
-    signal.addEventListener("abort", release, { once: true });
+    let port: MessagePort | undefined;
+    let resolveDrain: () => void;
+    const drained = new Promise<void>((resolve) => {
+      resolveDrain = resolve;
+    });
+    async function close() {
+      signal.removeEventListener("abort", abort);
+      release();
+      port?.close();
+      port = undefined;
+      resolveDrain();
+      const audio = context;
+      context = undefined;
+      await audio?.close();
+    }
+    function abort() {
+      void close().catch(() => {});
+    }
+    signal.addEventListener("abort", abort, { once: true });
     try {
       signal.throwIfAborted();
       const audio = audioContext();
       context = audio;
       await audio.audioWorklet.addModule(workletUrl);
+      signal.throwIfAborted();
       await audio.resume();
       signal.throwIfAborted();
       const input = audio.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(audio, "dictation", { numberOfOutputs: 0 });
-      let resolveDrain: () => void;
-      const drained = new Promise<void>((resolve) => {
-        resolveDrain = resolve;
-      });
+      port = node.port;
       node.port.onmessage = ({ data }: MessageEvent<Int16Array | null>) => {
         if (data === null) resolveDrain();
         else chunk(data);
@@ -93,17 +109,14 @@ export const browserMicrophone: Microphone = {
       for (const track of tracks) track.onended = unplugged;
       input.connect(node);
       if (!stream.active) throw new DOMException("Disconnected", "AbortError");
-      signal.removeEventListener("abort", release);
       return async () => {
         release();
-        node.port.postMessage("stop");
+        port?.postMessage("stop");
         await drained;
-        node.port.close();
-        await audio.close();
+        await close();
       };
     } catch (error) {
-      release();
-      await context?.close();
+      await close();
       throw error;
     }
   },

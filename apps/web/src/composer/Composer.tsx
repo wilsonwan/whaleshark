@@ -3,7 +3,7 @@ import { Mic, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { dictationShortcut } from "../dictation/display";
-import { registerDictation, toggleDictation } from "../dictation/shortcut";
+import { type HeldShortcut, registerDictation, toggleDictation } from "../dictation/shortcut";
 import { useDictationSource } from "../dictation/source";
 import { useNoticeMachine } from "../machines/context";
 import { activeRecording, dictate, finishBeforeSend } from "./dictate";
@@ -44,9 +44,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
   const sending = !!active?.send;
+  const held = useRef<HeldShortcut | undefined>(undefined);
   useLayoutEffect(() => {
     if (archived) return;
     return registerDictation(
+      held,
       () => {
         if (field.current) {
           field.current.focus();
@@ -58,7 +60,13 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       () => activeRecording(draft)?.recording.cancel(),
     );
   }, [draft, voice, source, id, name, archived]);
-  useLayoutEffect(() => () => activeRecording(draft)?.recording.finish(), [draft]);
+  useLayoutEffect(
+    () => () => {
+      held.current = undefined;
+      activeRecording(draft)?.recording.finish();
+    },
+    [draft],
+  );
   const running = agentRunning(session);
   const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
@@ -115,8 +123,15 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     void sent.then((outcome) => {
       if (fromQueue) draft.update({ taking: null });
       if (outcome.ok) return;
+      const current = draft.read();
+      const recording = activeRecording(draft);
+      const restore = !draft.occupied || recording || current.insertion;
       draft.update({
-        ...(!draft.occupied && { text, chips: uploaded(files, outcome.failure) }),
+        ...(recording?.send && { dictation: { ...recording, send: undefined } }),
+        ...(restore && {
+          text: [text, current.text].filter(Boolean).join("\n"),
+          chips: [...uploaded(files, outcome.failure), ...current.chips],
+        }),
         failure: outcome.failure.message,
       });
     });

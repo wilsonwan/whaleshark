@@ -3,6 +3,7 @@ import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
 import type {
+  DictationEvent,
   DictationListener,
   DictationSource,
   DictationStatus,
@@ -26,6 +27,8 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
   let status: DictationStatus = unavailable("not-connected");
   let connection: number | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
+  type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
+  const opening = new Set<{ ended?: Ending }>();
   let subscription = 0;
   let eventSinceSubscribe = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +92,12 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       event.name === "dictation.preview" ||
       event.name === "dictation.ended"
     ) {
-      if (event.data.dictation !== active?.id) return;
+      if (event.data.dictation !== active?.id) {
+        if (event.name === "dictation.ended") {
+          for (const pending of opening) pending.ended = event;
+        }
+        return;
+      }
       const { listener } = active;
       if (event.name === "dictation.ended") active = undefined;
       listener(event);
@@ -116,9 +124,17 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     if (status.status !== "available") return failed(appFailures.not_connected);
     const on = connection;
     const outcome = await server.request(method, params);
-    if (on !== connection) return failed(appFailures.connection_lost);
+    if (
+      on !== connection ||
+      (outcome.outcome === "failure" &&
+        (outcome.reason === "connection_lost" || outcome.reason === "not_connected"))
+    ) {
+      return failed(appFailures.connection_lost, "connection_lost");
+    }
     if (outcome.outcome === "result")
-      return outcome.connection === on ? ok(outcome.result) : failed(appFailures.connection_lost);
+      return outcome.connection === on
+        ? ok(outcome.result)
+        : failed(appFailures.connection_lost, "connection_lost");
     if (outcome.outcome === "error") return failed(outcome.message, outcome.code);
     return failed(appFailures[outcome.reason]);
   }
@@ -130,8 +146,15 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
 
   return {
     async begin(listener) {
+      const pending: { ended?: Ending } = {};
+      opening.add(pending);
       const reply = await request("dictation.begin", {});
-      if (reply.ok) active = { id: reply.value.dictation, listener };
+      opening.delete(pending);
+      if (reply.ok) {
+        const id = reply.value.dictation;
+        if (pending.ended?.data.dictation === id) listener(pending.ended);
+        else active = { id, listener };
+      }
       return reply;
     },
     audio: (chunk) => call("dictation.audio", chunk),

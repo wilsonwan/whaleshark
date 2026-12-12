@@ -12,25 +12,31 @@ export const canDictate = () => !!mounted;
 export const toggleDictation = () => mounted?.toggle();
 export const pressDictation = () => mounted?.press();
 
+export interface HeldShortcut {
+  mode: "auto" | "hold";
+  since: number;
+  running: boolean;
+}
+
 export function registerDictation(
+  held: { current: HeldShortcut | undefined },
   start: () => void,
   listening: () => boolean,
   finish: () => void,
   cancel: () => void,
 ) {
   const toggle = () => (listening() ? finish() : start());
-  let held: { mode: "auto" | "hold"; since: number; running: boolean } | undefined;
   function press() {
     const mode = loadShortcutMode();
     if (mode === "toggle") return toggle();
     const running = listening();
-    held = { mode, since: Date.now(), running };
+    held.current = { mode, since: Date.now(), running };
     if (!running) start();
   }
   function release() {
-    if (!held) return;
-    const { mode, since, running } = held;
-    held = undefined;
+    if (!held.current) return;
+    const { mode, since, running } = held.current;
+    held.current = undefined;
     if (running || mode === "hold" || Date.now() - since >= 300) finish();
   }
   function keyUp(event: KeyboardEvent) {
