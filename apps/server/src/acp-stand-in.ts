@@ -57,7 +57,12 @@ const modes = [
 function modeState(): Record<string, unknown> {
   if (copilot) {
     const currentModeId = modeSet ?? "interactive";
-    const availableModes = ["interactive", "plan", "autopilot"]
+    const availableModes = [
+      "interactive",
+      "plan",
+      "autopilot",
+      ...(capabilities.has("judge") && startScript !== "modes-without-auto" ? ["assisted"] : []),
+    ]
       .filter((id) => id !== "interactive" || startScript !== "autopilot")
       .map((id) => ({ id, name: id }));
     const modes = { currentModeId, availableModes };
@@ -188,7 +193,8 @@ function ask(method: string, params: unknown, withdraw = false): Promise<unknown
 
 async function play(id: unknown, sessionId: string, message: string): Promise<void> {
   const name =
-    !interactive && (check || message === "ask" || message === "question")
+    !interactive &&
+    (check || message === "ask" || message === "question" || message.startsWith("copilot-"))
       ? "unavailable"
       : check
         ? "check"
@@ -338,6 +344,8 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
+    if (startScript === "mode-error" && params?.value === "assisted")
+      return fail(id, -32603, startupErrorText);
     if (startScript === "held-switch") await untilReleased();
     modeSet = String(params?.modeId ?? params?.value);
     const update = (change: object) =>

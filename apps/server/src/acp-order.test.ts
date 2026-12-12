@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { copilot } from "./copilot.ts";
+import { copilot, copilotPolicy } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -929,4 +929,14 @@ test.each([
   expect(run.count(method)).toBe(1);
   expect(run.count("session/prompt")).toBe(0);
   await run.session.close();
+});
+
+test.each([0, 1, 1024, 1025])("Copilot checks option ids and values of length %i", (length) => {
+  const value = "x".repeat(length);
+  const valid = length === 1 || length === 1024;
+  expect(copilotPolicy([...policy(), { id: value }])).toBe(valid);
+  const [first, second] = policy();
+  expect(
+    copilotPolicy([{ ...first, options: [...first.options, { value, name: "Other" }] }, second]),
+  ).toBe(valid);
 });
