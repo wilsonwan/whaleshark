@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
 import {
   commit,
@@ -13,7 +13,10 @@ import {
   type MockRepository,
   type MockRepositoryInit,
 } from "./mock-repository";
+import { publishSample, readingOf, refreshSample, summaryOf } from "./mock-pull-requests";
 import type {
+  Account,
+  PublishFields,
   CommitResult,
   DiffRequest,
   GitDiff,
@@ -28,6 +31,10 @@ import type {
 export type { MockRepository, MockRepositoryInit } from "./mock-repository";
 
 export type GitAction =
+  | "account"
+  | "getPullRequest"
+  | "refreshPullRequest"
+  | "publish"
   | "status"
   | "diff"
   | "stage"
@@ -38,6 +45,13 @@ export type GitAction =
   | "push";
 
 export type GitCall =
+  | { action: "account"; session?: never; params: { refresh?: boolean } }
+  | {
+      action: "getPullRequest" | "refreshPullRequest";
+      session: string;
+      params: { force?: boolean };
+    }
+  | { action: "publish"; session: string; params: PublishFields }
   | { action: "status" | "fetch" | "pull" | "push"; session: string; params: Record<string, never> }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
@@ -59,6 +73,8 @@ export interface MockGitOptions {
   failures?: readonly MockFailure[];
   hold?: boolean | readonly GitAction[];
   connected?: boolean;
+  account?: Account;
+  onPullRequest?: (session: string, summary: PullRequestSummary) => void;
 }
 
 export interface MockGitSource extends GitSource {
@@ -66,6 +82,8 @@ export interface MockGitSource extends GitSource {
   readonly calls: readonly GitCall[];
   /** Oldest first. */
   pending: () => readonly HeldCall[];
+  setMachine: (machine: string) => void;
+  setAccount: (account: Account) => void;
   setHold: (hold: boolean | readonly GitAction[]) => void;
   /** Returns a function that takes the failure away. */
   fail: (failure: MockFailure) => () => void;
@@ -96,6 +114,13 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   let connection: number | null = options.connected === false ? null : 1;
   let lastConnection = 1;
   let omitStatus = false;
+  let machine = "sample";
+  let account: Account = options.account ?? { state: "signed-in", login: "sample" };
+  let nextNumber = 100;
+  function report(session: string, repo: MockRepository) {
+    if (repo.pullRequest) options.onPullRequest?.(session, summaryOf(repo.pullRequest));
+  }
+  for (const [session, repo] of repositories) if (repo) report(session, repo);
 
   const holds = (action: GitAction) => (typeof hold === "boolean" ? hold : hold.includes(action));
   const written = (repository: MockRepository): GitStatus | null =>
@@ -120,6 +145,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   ): Outcome<T> {
     const failure = failureFor(call);
     if (failure) return failure;
+    if (call.action === "account") return outside ? outside() : notFound();
     if (!repositories.has(call.session)) return notFound();
     const repository = repositories.get(call.session);
     if (!repository) return outside ? outside() : notARepository();
@@ -157,6 +183,33 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
 
   const source: MockGitSource = {
     sample: true,
+    machine: () => machine,
+    setMachine: (next) => {
+      machine = next;
+      connection = ++lastConnection;
+      for (const listener of listeners) listener();
+    },
+    setAccount: (next) => {
+      account = next;
+    },
+    account: (refresh) => {
+      const read = () => ok(account);
+      return run({ action: "account", params: refresh ? { refresh } : {} }, read, read);
+    },
+    getPullRequest: (session) =>
+      run({ action: "getPullRequest", session, params: {} }, (repo) => ok(readingOf(repo))),
+    refreshPullRequest: (session, force) =>
+      run({ action: "refreshPullRequest", session, params: force ? { force } : {} }, (repo) => {
+        refreshSample(repo, !!force);
+        if (force) report(session, repo);
+        return ok(readingOf(repo));
+      }),
+    publish: (session, fields) =>
+      run({ action: "publish", session, params: fields }, (repo) => {
+        const result = publishSample(repo, fields, nextNumber++);
+        if (result.ok) report(session, repo);
+        return result;
+      }),
     connection: () => connection,
     subscribeConnection: (listener) => {
       listeners.add(listener);
