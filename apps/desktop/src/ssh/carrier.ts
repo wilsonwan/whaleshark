@@ -175,6 +175,7 @@ class SshRun implements Carrier {
         message: noAnswerMessage(entry.name),
       });
     }, statusDeadlineMs);
+    child.stdin?.on("drain", () => this.#events.drained?.());
     child.stdin?.on("error", () => {});
     child.stdout?.on("data", (chunk: Buffer) => this.#onOutput(chunk));
     child.stderr?.on("data", (chunk: Buffer) => {
@@ -304,6 +305,10 @@ class SshRun implements Carrier {
     this.#killTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }, killAfterMs);
+  }
+
+  unsentBytes(): number {
+    return this.#child?.stdin?.writableLength ?? 0;
   }
 
   write(bytes: Uint8Array): void {

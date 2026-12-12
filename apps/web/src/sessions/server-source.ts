@@ -56,6 +56,7 @@ import {
   checkName,
   checkPath,
   checkTitle,
+  expiredAttachmentText,
   failed,
   failureTexts,
   ok,
@@ -179,6 +180,9 @@ function agentOf({
           models: capabilities.models,
           compact: capabilities.compact,
           contextUsage: capabilities.contextUsage,
+          commands: capabilities.commands,
+          images: capabilities.images,
+          files: capabilities.files,
         }
       : noCapabilities,
   };
@@ -279,12 +283,17 @@ export function createServerSource(server: DesktopServer): ServerSource {
     params: Params<M>,
     options?: RequestOptions,
   ): Promise<RequestOutcome<M>> {
+    return onMachine<M>(() => server.request(method, params, options));
+  }
+
+  function onMachine<M extends MethodName>(
+    run: () => Promise<RequestOutcome<M>>,
+  ): Promise<RequestOutcome<M>> {
     if (closed) return Promise.resolve({ outcome: "failure", reason: "not_connected" });
     return new Promise((resolve, reject) => {
       const lose = () => resolve({ outcome: "failure", reason: "connection_lost" });
       unanswered.add(lose);
-      server
-        .request(method, params, options)
+      run()
         .then(resolve, reject)
         .finally(() => unanswered.delete(lose));
     });
@@ -946,14 +955,38 @@ export function createServerSource(server: DesktopServer): ServerSource {
     return entry.result;
   }
 
+  const send: SessionSource["send"] = async (session, text, delivery, attachments) => {
+    const outcome = await call(
+      "sessions.send",
+      {
+        session,
+        text,
+        ...(delivery !== "start" && { delivery }),
+        ...(attachments?.length && { attachments }),
+      },
+      done,
+    );
+    if (outcome.ok || outcome.failure.code !== errorCode.notFound || !attachments?.length)
+      return outcome;
+    const { code, message } = outcome.failure;
+    if (message.startsWith("No session has the id ")) return outcome;
+    const attachment = attachments.find((id) => message.includes(JSON.stringify(id)));
+    return {
+      ok: false,
+      failure: { code, message: expiredAttachmentText, ...(attachment && { attachment }) },
+    };
+  };
+
   async function startSession({
     project,
     agent,
     text,
+    attachments,
     mode,
     model,
     thinkingLevel,
   }: StartRequest): Promise<StartOutcome> {
+    const startedOn = state.machine;
     const started = await call(
       "sessions.start",
       {
@@ -968,8 +1001,11 @@ export function createServerSource(server: DesktopServer): ServerSource {
     );
     if (!started.ok) return { outcome: "not-started", failure: started.failure };
     const session = started.value;
+    if (state.machine !== startedOn) {
+      return { outcome: "not-sent", session, failure: { message: appFailures.connection_lost } };
+    }
     if (!sessions.has(session)) awaited = [...awaited, session].slice(-maxAwaitedStarts);
-    const sent = await call("sessions.send", { session, text }, () => undefined);
+    const sent = await send(session, text, "start", attachments);
     return sent.ok
       ? { outcome: "started", session }
       : { outcome: "not-sent", session, failure: sent.failure };
@@ -1022,19 +1058,25 @@ export function createServerSource(server: DesktopServer): ServerSource {
     loadArchived,
     searchArchived,
     retain,
-    send: (session, text, delivery) =>
-      call(
-        "sessions.send",
-        delivery === "start" ? { session, text } : { session, text, delivery },
-        () => undefined,
-      ),
+    listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
+    upload: async (name, bytes, signal) => {
+      const outcome = await onMachine<"attachments.upload">(() =>
+        server.upload({ name, size: bytes.byteLength }, bytes, signal),
+      );
+      return outcome.outcome === "result"
+        ? ok(outcome.result.attachment)
+        : { ok: false, failure: failureOf(outcome) };
+    },
+    send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at }) => ({
+        entries.map(({ id, kind, text, at, attachments }) => ({
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
           text,
           at,
+          ...(attachments && { attachments }),
         })),
       ),
     unqueue: async (session, entry) => {

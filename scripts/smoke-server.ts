@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +127,7 @@ export async function runSmoke(
     await mkdir(project);
     const session = join(home, smokeSessionName);
     await mkdir(session);
+    await writeFile(join(session, "notes.txt"), "Notes for the smoke session");
     if (interrupted) return interruptedCode();
 
     const server = spawn(

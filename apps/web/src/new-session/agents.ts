@@ -13,6 +13,7 @@ export type AgentList =
   | { status: "listed"; agents: readonly Agent[] };
 
 interface AgentStore {
+  machine: string;
   list: AgentList;
   known: readonly Agent[] | null;
   latest: number;
@@ -23,8 +24,10 @@ const stores = new WeakMap<SessionSource, AgentStore>();
 
 function storeOf(source: SessionSource): AgentStore {
   let store = stores.get(source);
-  if (!store) {
-    store = { list: { status: "loading" }, known: null, latest: 0, listeners: new Set() };
+  const status = source.getConnection();
+  const machine = status.source === "server" ? status.state.machine : "";
+  if (store?.machine !== machine) {
+    store = { machine, list: { status: "loading" }, known: null, latest: 0, listeners: new Set() };
     stores.set(source, store);
   }
   return store;
@@ -75,9 +78,10 @@ export function useListAgentsWhenShown(source: SessionSource, shown: string) {
     connection.source === "server" && connection.state.state === "connected"
       ? connection.state.connection
       : null;
+  const machine = connection.source === "server" ? connection.state.machine : "";
   useEffect(() => {
     listAgents(source);
-  }, [source, shown, connected]);
+  }, [source, shown, connected, machine]);
 }
 
 /** An agent of the last listing that succeeded, or null when none has or the agent is not in it. */

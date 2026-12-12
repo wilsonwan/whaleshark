@@ -477,33 +477,36 @@ export function switchOutcome(
   result: SwitchResult,
   alive: boolean,
 ): ModeSwitch {
-  if (!result.ok) {
-    const reason = result.error instanceof Error ? result.error.message : String(result.error);
-    if (answeredByClaudeCode(result.error)) {
-      return {
-        outcome: "refused",
-        text: filled(reason)
-          ? cutString(reason, maxSwitchTextLength)
-          : `Claude Code would not switch to the mode ${asked}.`,
-      };
-    }
-    if (!alive) {
-      return {
-        outcome: "failed",
-        text: `Claude Code ended before it could switch to the mode ${asked}.`,
-      };
-    }
-    return {
-      outcome: "failed",
-      text: filled(reason)
-        ? `Claude Code could not switch to the mode ${asked}: "${cutString(reason, maxSwitchTextLength)}".`
-        : `Claude Code could not switch to the mode ${asked}.`,
-    };
-  }
+  if (!result.ok) return switchFailure(`the mode ${asked}`, result.error, alive);
   const named = reportedName(result.response?.mode);
   if (named === undefined || named === claudeCodeModes[asked]) return { outcome: "switched" };
   return {
     outcome: "refused",
     text: `Claude Code would not switch to the mode ${asked}: it runs in its mode "${cutString(named, 64)}".`,
+  };
+}
+
+/**
+ * A switch the SDK rejected, to `target` such as "the mode ask": `refused` with Claude Code's text
+ * when Claude Code answered with an error, else `failed`.
+ */
+export function switchFailure(target: string, error: unknown, alive: boolean): ModeSwitch {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (answeredByClaudeCode(error)) {
+    return {
+      outcome: "refused",
+      text: filled(reason)
+        ? cutString(reason, maxSwitchTextLength)
+        : `Claude Code would not switch to ${target}.`,
+    };
+  }
+  if (!alive) {
+    return { outcome: "failed", text: `Claude Code ended before it could switch to ${target}.` };
+  }
+  return {
+    outcome: "failed",
+    text: filled(reason)
+      ? `Claude Code could not switch to ${target}: "${cutString(reason, maxSwitchTextLength)}".`
+      : `Claude Code could not switch to ${target}.`,
   };
 }

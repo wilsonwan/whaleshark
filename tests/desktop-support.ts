@@ -44,6 +44,9 @@ export function connectPage(connection: ChosenServer) {
       outcomes.set(name, [...(outcomes.get(name) ?? []), outcome as RequestOutcome]);
       return outcome;
     },
+    upload: async (params: unknown, bytes: unknown, id: unknown, machine: unknown) =>
+      plain(await connection.upload(plain(params), plain(bytes), id, machine)),
+    dropUpload: (id: unknown, machine: unknown) => connection.dropUpload(id, machine),
     retry: () => connection.retry(),
     onStateChange: (listener: (value: unknown) => void) => listen(stateListeners, listener),
     onEvent: (listener: (value: unknown) => void) => listen(eventListeners, listener),

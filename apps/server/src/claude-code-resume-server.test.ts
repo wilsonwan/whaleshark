@@ -166,6 +166,36 @@ describe("the next send resumes Claude Code's conversation", () => {
     expect(agentPids(next, session)).toHaveLength(1);
   });
 
+  test("after SIGTERM during steer with a steer not yet taken: at the next start the steer is a follow-up, and nothing runs on its own", async () => {
+    const server = await start();
+    const client = await connect();
+    const session = await startSession(client, claudeCodeId, undefined, "ask");
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await waitForOpenRequests(client, session);
+    await client.client.call("sessions.send", {
+      session,
+      text: "Also reply blue",
+      delivery: "steer",
+    });
+    await server.waitForLog(/Handed the queued message \S+ of session \S+ to its agent/u);
+    const [pid] = agentPids(server, session);
+    server.child.kill("SIGTERM");
+    await withTimeout(server.exited, 10_000, "the server to exit");
+    await waitUntilGone(pid as number);
+
+    const next = await start();
+    const again = await connect();
+    const { entries } = await again.client.call("sessions.queue", { session });
+    expect(entries.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: "follow-up", text: "Also reply blue" },
+    ]);
+    const items = known(await timeline(again, session));
+    expect(kinds(items)).toEqual(["user", "tool:command", "request", "turn-end"]);
+    expect(items.at(-1)).toMatchObject({ outcome: "interrupted" });
+    expect(next.stderr()).not.toContain("Started the agent process");
+    expect(next.stderr()).not.toContain("as a new turn");
+  });
+
   test("after the idle close, which changes nothing in the timeline", async () => {
     const server = await start("idle");
     const client = await connect();

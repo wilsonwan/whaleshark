@@ -1,6 +1,6 @@
 import { LoaderCircle } from "lucide-react";
 import type { RefObject } from "react";
-import { clearFailure, showFailure } from "../composer/failures";
+import { sessionDraft } from "../composer/drafts";
 import { useCapabilities } from "../new-session/agents";
 import { useModelList, type ModelList } from "../new-session/models";
 import { useSource, type Model } from "../sessions/data";
@@ -116,11 +116,12 @@ export function SessionModelPickers({ session }: { session: Session }) {
   const current = findModel(list, session.model);
 
   const switchTo = (action: typeof modelAction, model: string | null, level: string | null) => {
-    clearFailure(session.id);
+    const draft = sessionDraft(source, session.id);
+    draft.update({ failure: null });
     void action
       .run(() => source.setModel(session.id, model, level))
       .then((outcome) => {
-        if (!outcome.ok) showFailure(session.id, outcome.failure.message);
+        if (!outcome.ok) draft.update({ failure: outcome.failure.message });
       });
   };
 

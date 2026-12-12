@@ -1,3 +1,4 @@
+import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { machinesChannels, serverChannels } from "./server-channels";
 
@@ -93,4 +94,16 @@ describe("the machines part of the desktop interface", () => {
     const none = exposed.machines!.onChange!("x") as () => void;
     expect(() => none()).not.toThrow();
   });
+});
+
+test("uploads and cancellations carry the call id and machine, and oversized buffers never reach IPC", async () => {
+  const params = { name: "n", size: maxFileBytes };
+  const bytes = new ArrayBuffer(maxFileBytes);
+  expect(await exposed.server!.upload!(params, bytes, 1, "local")).toBe("answer");
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(serverChannels.upload, params, bytes, 1, "local");
+  exposed.server!.dropUpload!(1, "local");
+  expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.dropUpload, 1, "local");
+  await exposed.server!.upload!(params, new ArrayBuffer(maxFileBytes + 1), 2, "local");
+  await exposed.server!.upload!(params, { byteLength: 1 }, 3, "local");
+  expect(ipcRenderer.invoke).toHaveBeenCalledOnce();
 });
