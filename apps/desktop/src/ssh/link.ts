@@ -1,0 +1,84 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
+import { ServerConnection, sshBackoff } from "../server-connection";
+import { noAnswerMessage, sshCarrier } from "./carrier";
+import { endsWithApp, sshEnvironment } from "./command";
+import { describeMachine } from "./describe";
+import type { MachineEntry } from "./entry";
+import type { RegistryOptions } from "./machines";
+import { OpenSshGate } from "./openssh";
+import {
+  controlPathFor,
+  ensurePrivateFolder,
+  privateFolderPath,
+  type ControlPathResult,
+} from "./private-folder";
+import type { Spawn } from "./run-limited";
+import { tailnetHint } from "./tailnet";
+
+export interface SshLinkOptions {
+  app: { name: string; version: string };
+  env: NodeJS.ProcessEnv;
+  instance?: string;
+  log: (line: string) => void;
+  random?: () => number;
+  nextConnection?: () => number;
+  /** Tests only, such as `-F <config>`. */
+  extraArgs?: readonly string[];
+  spawn?: Spawn;
+  home?: string;
+  uid?: number;
+  tmpdir?: string;
+}
+
+export interface SshLinks {
+  gate: OpenSshGate;
+  connect: RegistryOptions["connect"];
+  describe: RegistryOptions["describe"];
+}
+
+export function sshLinks(options: SshLinkOptions): SshLinks {
+  const spawn = options.spawn ?? nodeSpawn;
+  const env = sshEnvironment(options.env);
+  const uid = options.uid ?? process.getuid?.() ?? 0;
+  const gate = new OpenSshGate(env, spawn);
+  const control = (id: string): ControlPathResult => {
+    const folder = privateFolderPath({
+      env: options.env,
+      uid,
+      tmpdir: options.tmpdir ?? tmpdir(),
+      instance: options.instance ?? "app",
+    });
+    const made = ensurePrivateFolder(folder, uid);
+    return made.ok ? controlPathFor(folder, id) : made;
+  };
+  const launcher = endsWithApp(env, spawn);
+  const tailnet = { env, extraArgs: options.extraArgs, spawn };
+  return {
+    gate,
+    connect: ({ id, socket, entry }) =>
+      new ServerConnection({
+        openCarrier: sshCarrier({
+          entry,
+          openssh: () => gate.current(),
+          control,
+          hint: (target: MachineEntry) => tailnetHint(target, tailnet),
+          spawn,
+          launcher: () => launcher,
+          env: options.env,
+          extraArgs: options.extraArgs,
+          home: options.home ?? homedir(),
+          log: options.log,
+        }),
+        socket,
+        machine: id,
+        backoff: sshBackoff,
+        app: options.app,
+        log: options.log,
+        random: options.random,
+        nextConnection: options.nextConnection,
+        noHelloMessage: () => noAnswerMessage(entry().name),
+      }),
+    describe: (entry) => describeMachine(entry, tailnet),
+  };
+}

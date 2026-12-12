@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { Entity, TimelineItem as ServerItem } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
-import { connectedState, fakeServer, machine, socket, type FakeServer } from "../test/server";
+import { connectedState, fakeServer, machine, onLocal, type FakeServer } from "../test/server";
 import type { TimelineListener } from "./data";
 import { appFailures } from "./project-actions";
 import { createServerSource, subscribeRetryMs } from "./server-source";
@@ -121,7 +121,7 @@ describe("sessions", () => {
       expect.objectContaining({ sessions: [{ ...expected, state: "done", lastActivity: 300 }] }),
     );
 
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     fake.setState(connectedState(2));
     fake.replyTo("directory.subscribe", {
       outcome: "result",
@@ -284,7 +284,7 @@ describe("following a timeline", () => {
       result: { epoch: "e1", seq: 4, reset: true, items: [], older: false },
     });
     await flush();
-    fake.setState({ state: "not-running", connectedBefore: true, socket });
+    fake.setState({ state: "not-running", connectedBefore: true, ...onLocal });
     expect(timelineRequests(fake)).toHaveLength(1);
     fake.replyTo("timeline.subscribe", { outcome: "failure", reason: "connection_lost" });
     await flush();

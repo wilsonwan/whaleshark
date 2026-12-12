@@ -223,6 +223,40 @@ The server sends events whether or not a client reads them. When a connection's 
 - A later version adds a kind by adding an entry to `entityKinds` in `src/directory.ts`, and a field to a kind's `data` by growth.
 - Removing an entity is not in the format yet. The first version that can remove an entity adds removal by growth.
 
+## Session notifications
+
+`notifications.subscribe` takes no params. The reply holds the directory's `epoch` and an array called `notifications`, oldest first. Each later `notifications.sent` event holds the same `epoch` and one `notification`. A second subscription on the same connection replaces the first. Closing the connection ends it.
+
+The server makes a notification when an unread session changes as follows.
+
+| Change                                                                              | `cause`     |
+| ----------------------------------------------------------------------------------- | ----------- |
+| The session becomes `needs-you`, or stays there with a different oldest request id. | `needs-you` |
+| The session goes from `working` or `needs-you` to `done`.                           | `finished`  |
+| The session goes from `working` or `needs-you` to `error`.                          | `failed`    |
+
+The server skips first versions, stops and changes whose new version is already read. It also skips a `needs-you` without an open request. It skips changes if either version is archived or the previous version was snoozed past the server's current time. The previous version matters because a turn's end clears a snooze. A hold keeps the state at `working`. Its release can give another finish or failure even if the hold began after the turn ended.
+
+A notification has five fields.
+
+| Field     | Value                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`      | A fresh UUID. Readers accept 1 to 64 ASCII letters, digits and hyphens.                                                                                                                                              |
+| `session` | The session id, 1 to 200 characters.                                                                                                                                                                                 |
+| `cause`   | Lowercase ASCII words joined by hyphens, 1 to 64 characters in all. Ignore a notification with an unknown cause.                                                                                                     |
+| `request` | For `needs-you`, the oldest open request's `id` and `kind` as in the directory, each 1 to 64 characters. The kind can be new. The server sends `null` for other causes. Readers accept either form for those causes. |
+| `at`      | When the server made the notification, in milliseconds since the epoch.                                                                                                                                              |
+
+A notification never includes a title, project or machine name, path, message, command, question, label, reason or secret value. A secret request carries only its id and the kind `secret`. Use the directory and connection for names and the timeline for request details.
+
+The server sends the event after the corresponding `directory.changed` on connections that follow both. The subscription starts with the reply, with no gap. `ClientConnection` can deliver the next event before the code awaiting the reply runs. Buffer events while the call is in flight and process them after the reply's list.
+
+When you subscribe again on the same connection, an event already in flight from the earlier subscription can also appear in the new snapshot. Remove duplicates across the snapshot and buffered events using the pair of `epoch` and notification `id`.
+
+The reply includes only notifications that still stand. Reading, snoozing or archiving the session ends one permanently. A `needs-you` also ends when its request is no longer the oldest open request. A new notification replaces the session's previous one. Starting another turn alone leaves the previous finish or failure in place. Follow the directory to dismiss notifications. There is no withdrawal event or acknowledgement.
+
+The server keeps the latest 100 standing notifications in memory. The 101st displaces the oldest. On reconnect within the same `epoch`, compare the ids with those already handled to find missed notifications. A new `epoch` starts empty and includes only changes since the restart. One notification fits in 3 KiB of JSON, an event in 4 KiB and a reply in 300 KiB. The usual 32 MiB limit on unsent output applies.
+
 ## Paths a client sends
 
 `folders.list` and `projects.add` take a `path`, a string with these rules:

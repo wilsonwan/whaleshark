@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { installServerBridge, type ServerIpc } from "./server-bridge";
-import { serverChannels } from "./server-channels";
+import { installMachinesBridge, installServerBridge, type ServerIpc } from "./server-bridge";
+import { machinesChannels, serverChannels } from "./server-channels";
 import type { PageSink } from "./server-connection";
+import type { Machines } from "./ssh/machines";
 
 type Listener = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -21,10 +22,18 @@ function setup() {
   };
   const window = { webContents, isDestroyed: () => false };
   let page: PageSink | undefined;
-  const state = { state: "connecting", socket: "~/.whaleshark/server.sock" } as const;
+  const state = {
+    state: "connecting",
+    socket: "~/.whaleshark/server.sock",
+    machine: "local",
+  } as const;
   const connection = {
     state,
-    request: vi.fn(async () => ({ outcome: "failure" as const, reason: "timeout" as const })),
+    request: vi.fn(async () => ({
+      outcome: "failure" as const,
+      machine: "local",
+      reason: "timeout" as const,
+    })),
     retry: vi.fn(),
     acknowledge: vi.fn(),
     attachPage: vi.fn((sink: PageSink | undefined) => {
@@ -45,11 +54,12 @@ describe("the server bridge", () => {
     expect(send(serverChannels.getState, own)).toBe(connection.state);
     expect(await send(serverChannels.request, own, "ping", {})).toEqual({
       outcome: "failure",
+      machine: "local",
       reason: "timeout",
     });
-    expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined);
-    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 });
-    expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 });
+    expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined, undefined);
+    await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 }, "local");
+    expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 }, "local");
     send(serverChannels.retry, own);
     expect(connection.retry).toHaveBeenCalledOnce();
     send(serverChannels.acknowledge, own, 3);
@@ -79,14 +89,122 @@ describe("the server bridge", () => {
 
   test("sends states and events to the page, and forgets what a reloaded page held", () => {
     const { webContents, page, navigations, connection } = setup();
-    const state = { state: "not-running", connectedBefore: false, socket: "~/s" } as const;
+    const state = {
+      state: "not-running",
+      connectedBefore: false,
+      socket: "~/s",
+      machine: "local",
+    } as const;
     page().state(state);
-    page().event({ connection: 1, name: "directory.changed", data: {} });
+    page().event({ machine: "local", connection: 1, name: "directory.changed", data: {} });
     expect(webContents.send.mock.calls).toEqual([
       [serverChannels.stateChanged, state],
-      [serverChannels.event, { connection: 1, name: "directory.changed", data: {} }],
+      [
+        serverChannels.event,
+        { machine: "local", connection: 1, name: "directory.changed", data: {} },
+      ],
     ]);
     for (const navigated of navigations) navigated();
     expect(connection.pageReset).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the machines bridge", () => {
+  function machinesSetup() {
+    const listeners = new Map<string, Listener>();
+    const ipc: ServerIpc = {
+      on: (channel, listener) => listeners.set(channel, listener as Listener),
+      handle: (channel, listener) => listeners.set(channel, listener as Listener),
+    };
+    const mainFrame = { name: "main frame" };
+    const webContents = {
+      mainFrame,
+      isDestroyed: () => false,
+      send: vi.fn(),
+      on: () => {},
+    };
+    const window = { webContents, isDestroyed: () => false };
+    let changed: ((list: never[]) => void) | undefined;
+    const machines = {
+      list: vi.fn(() => []),
+      onChange: vi.fn((listener: (list: never[]) => void) => {
+        changed = listener;
+        return () => {};
+      }),
+      save: vi.fn(() => ({ ok: true as const, id: "0123456789ab" })),
+      remove: vi.fn(() => ({ ok: true as const, id: "0123456789ab" })),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      retry: vi.fn(async () => {}),
+      choose: vi.fn(),
+      chosen: vi.fn(() => "local"),
+      describe: vi.fn(async () => ({ error: "x" })),
+      storeProblem: vi.fn(() => null),
+    } satisfies Machines;
+    installMachinesBridge(ipc, window, machines);
+    const send = (channel: string, event: unknown, ...args: unknown[]) =>
+      listeners.get(channel)!(event, ...args);
+    return {
+      machines,
+      send,
+      own: { sender: webContents, senderFrame: mainFrame },
+      webContents,
+      changed: () => changed!,
+    };
+  }
+
+  test("acts on every message from the window's own page", async () => {
+    const { machines, send, own } = machinesSetup();
+    expect(send(machinesChannels.list, own)).toEqual([]);
+    expect(send(machinesChannels.save, own, { name: "a" })).toEqual({
+      ok: true,
+      id: "0123456789ab",
+    });
+    expect(machines.save).toHaveBeenCalledWith({ name: "a" });
+    expect(send(machinesChannels.remove, own, "x")).toMatchObject({ ok: true });
+    expect(send(machinesChannels.chosen, own)).toBe("local");
+    expect(await send(machinesChannels.describe, own, "x")).toEqual({ error: "x" });
+    expect(send(machinesChannels.storeProblem, own)).toBeNull();
+    send(machinesChannels.connect, own, "a");
+    send(machinesChannels.disconnect, own, "b");
+    send(machinesChannels.retry, own, "c");
+    send(machinesChannels.choose, own, "d");
+    expect(machines.connect).toHaveBeenCalledWith("a");
+    expect(machines.disconnect).toHaveBeenCalledWith("b");
+    expect(machines.retry).toHaveBeenCalledWith("c");
+    expect(machines.choose).toHaveBeenCalledWith("d");
+  });
+
+  test.each([
+    ["another page", { sender: { mainFrame: {} }, senderFrame: {} }],
+    ["a frame that is gone", { sender: "own", senderFrame: null }],
+  ])("ignores every message from %s", (_name, stranger) => {
+    const { machines, send, webContents } = machinesSetup();
+    const event = {
+      ...stranger,
+      sender: stranger.sender === "own" ? webContents : stranger.sender,
+    };
+    for (const channel of [
+      machinesChannels.list,
+      machinesChannels.save,
+      machinesChannels.remove,
+      machinesChannels.chosen,
+      machinesChannels.describe,
+      machinesChannels.storeProblem,
+      machinesChannels.connect,
+      machinesChannels.disconnect,
+      machinesChannels.retry,
+      machinesChannels.choose,
+    ]) {
+      expect(send(channel, event, "x")).toBeUndefined();
+    }
+    for (const method of Object.values(machines)) expect(method).not.toHaveBeenCalledWith("x");
+    expect(machines.list).not.toHaveBeenCalled();
+  });
+
+  test("sends the list to the page whenever it changes", () => {
+    const { webContents, changed } = machinesSetup();
+    changed()([]);
+    expect(webContents.send).toHaveBeenCalledWith(machinesChannels.changed, []);
   });
 });
