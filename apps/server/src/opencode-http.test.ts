@@ -234,3 +234,45 @@ test("ignores foreign, early, malformed and repeated ends and scrubs echoes befo
   expect(out.includes(password) || out.includes(credential)).toBe(false);
   expect(JSON.stringify(events).includes("late")).toBe(false);
 });
+
+test("a rebuild has a single byte budget across message pages", async () => {
+  const { http } = setup();
+  const budget = { remaining: 5 };
+  vi.stubGlobal("fetch", () => new Response("[]"));
+  expect(await http.get("/message", budget)).toEqual([]);
+  expect(await http.get("/message", budget)).toEqual([]);
+  await expect(http.get("/message", budget)).rejects.toThrow("over 16 MiB");
+});
+
+test("a failed resume keeps the reference and never sends a prompt", async () => {
+  const { http, open, events, clock } = setup();
+  const close = vi.fn(async () => {});
+  const input = new ReadableStream<Uint8Array>();
+  const session = new OpenCodeSession(
+    { ...open, reference: "ses_known" },
+    { http, events: input, process: { close } },
+    clock,
+  );
+  const fetch = vi.fn(() => Response.json({ message: "Store unavailable" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  await session.startTurn("test");
+  expect(events).toEqual([{ type: "turn-ended", outcome: "failed", error: "Store unavailable" }]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalled();
+});
+
+test("a plan switch needs a 204 response before a prompt can be submitted", async () => {
+  const { http, open, events, drops, clock } = setup();
+  const close = vi.fn(async () => {});
+  const input = new ReadableStream<Uint8Array>();
+  const session = new OpenCodeSession(open, { http, events: input, process: { close } }, clock);
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: { id: "ses_a", agent: "plan" } }))
+    .mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  await session.startTurn("test");
+  expect(events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+  expect(drops).toEqual(["unexpected OpenCode reply status"]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

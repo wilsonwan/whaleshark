@@ -100,8 +100,8 @@ export class OpenCodeHttp {
     return body;
   }
 
-  get(path: string): Promise<unknown> {
-    return this.#request(path, "GET");
+  get(path: string, budget?: { remaining: number }): Promise<unknown> {
+    return this.#request(path, "GET", undefined, 200, budget);
   }
 
   post(path: string, body: unknown): Promise<unknown> {
@@ -117,6 +117,7 @@ export class OpenCodeHttp {
     kind: "GET" | "POST" | "DELETE" | "probe" | "stream",
     body?: unknown,
     expected = 200,
+    budget?: { remaining: number },
   ): Promise<unknown> {
     if (this.#pending >= 16) throw new OpenCodeError("OpenCode has too many unanswered requests.");
     this.#pending++;
@@ -164,18 +165,25 @@ export class OpenCodeHttp {
       if (response.body) {
         const stream = Readable.fromWeb(response.body as NodeStream<Uint8Array>);
         stream.on("error", () => {});
-        const read = await readBody(stream, maxEventBytes, requestMs, this.#clock);
+        const read = await readBody(
+          stream,
+          Math.min(maxEventBytes, budget?.remaining ?? maxEventBytes),
+          requestMs,
+          this.#clock,
+        );
         stream.destroy();
         if (read.kind === "too-large") throw new OpenCodeError("OpenCode's reply was over 16 MiB.");
         if (read.kind !== "read") throw new OpenCodeError(lostTouch);
+        if (budget) budget.remaining -= read.bytes.length;
         text = read.bytes.toString("utf8");
       }
       if (response.status === 204 && expected === 204) return;
+      this.#open.rawLog(this.scrub(`OpenCode replied ${response.status} ${text}`));
       const value = this.parse(text);
       if (response.status !== expected || kind === "stream") {
-        this.#open.rawLog(this.scrub(`OpenCode replied ${response.status} ${text}`));
         if (response.ok) {
           this.#open.drop("unexpected OpenCode reply status");
+          if (expected === 204) throw new OpenCodeError("OpenCode did not confirm the request.");
           return;
         }
         throw new OpenCodeError(

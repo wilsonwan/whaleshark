@@ -78,11 +78,11 @@ export async function startOpenCode(
     const timer = clock.setTimeout(() => reject(new Error(failed)), 20_000);
     try {
       const origin = await address;
+      http = new OpenCodeHttp(origin, password, open, clock);
+      await http.ready(child.pid as number);
       open.log(
         `OpenCode process ${child.pid} listening on ${origin} for session ${open.sessionId}`,
       );
-      http = new OpenCodeHttp(origin, password, open, clock);
-      await http.ready(child.pid as number);
       const events = await http.events();
       ready = true;
       return { process: child, http, events };

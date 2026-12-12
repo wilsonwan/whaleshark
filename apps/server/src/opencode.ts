@@ -17,7 +17,7 @@ import {
   minimumVersions,
   readProgramVersion,
 } from "./agent-versions.ts";
-import { fields, lostTouch, OpenCodeError, readEvents } from "./opencode-http.ts";
+import { fields, lostTouch, maxEventBytes, OpenCodeError, readEvents } from "./opencode-http.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -155,6 +155,7 @@ export class OpenCodeSession implements AdapterSession {
   }
 
   async #prepare(): Promise<void> {
+    if (this.#id) return;
     const { http } = this.#server;
     const { reference, folder } = this.#open;
     const response =
@@ -202,8 +203,7 @@ export class OpenCodeSession implements AdapterSession {
     };
     this.#turn = turn;
     try {
-      if (!this.#id) await this.#prepare();
-      else await Promise.resolve();
+      await this.#prepare();
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       turn.phase = "submitted";
@@ -276,6 +276,7 @@ export class OpenCodeSession implements AdapterSession {
           },
         );
       } catch (error) {
+        if (current && !current.locked) await current.cancel().catch(() => {});
         if (error instanceof OpenCodeError && error.message !== lostTouch) return this.#fail(error);
       }
       current = undefined;
@@ -284,9 +285,10 @@ export class OpenCodeSession implements AdapterSession {
 
   async #rebuild(turn: Turn): Promise<void> {
     const messages: unknown[] = [];
+    const budget = { remaining: maxEventBytes };
     let query = "order=desc&limit=200";
     while (messages.length < 1002) {
-      const reply = await this.#server.http.get(`/session/${this.#id}/message?${query}`);
+      const reply = await this.#server.http.get(`/session/${this.#id}/message?${query}`, budget);
       if (this.#turn !== turn) return;
       if (
         !fields(reply) ||

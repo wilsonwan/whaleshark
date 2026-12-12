@@ -7,7 +7,10 @@ import { OpenCodeScripts } from "./opencode-stand-in-scripts.ts";
 
 const [version, scenario, ...args] = process.argv.slice(2);
 if (args[0] === "--version") {
-  process.stdout.write(`opencode v${version}\n`, () => process.exit(0));
+  if (version === "hang") {
+    writeFileSync(join(homedir(), "version-pid"), String(process.pid));
+    setInterval(() => {}, 60_000);
+  } else process.stdout.write(`opencode v${version}\n`, () => process.exit(0));
 } else if (
   args[0] === "serve" &&
   args[1] === "--hostname" &&

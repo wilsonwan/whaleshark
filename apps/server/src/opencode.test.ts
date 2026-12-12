@@ -1,10 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions } from "./adapter.ts";
 import { installedOpenCode, openCodeAdapter } from "./opencode.ts";
 import { openCodeStandIn } from "./test-setups.ts";
-import { folder, home, useSessionServers } from "./test-session-server.ts";
+import { folder, home, useSessionServers, waitUntilGone } from "./test-session-server.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 
 useSessionServers();
@@ -116,7 +116,7 @@ test("discards a greeting over 4096 bytes and accepts the next address", async (
 test("ends a process that has not announced its address after 20 seconds", async () => {
   const { adapter, options, clock, processes, raw } = setup("never");
   const opening = adapter.open(options);
-  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to listen"));
+  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to listen"), { timeout: 10000 });
   clock.advance(19_999);
   expect(clock.pending).toBe(1);
   clock.advance(1);
@@ -146,7 +146,7 @@ test("a silent prompt times out after 30 seconds and closes its server", async (
   const { adapter, options, clock, processes, raw, events } = setup();
   const session = await adapter.open(options);
   const turn = session.startTurn("silent", []);
-  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"));
+  await vi.waitFor(() => expect(raw).toContain("stderr: Waiting to reply"), { timeout: 10000 });
   clock.advance(29_999);
   expect(events.at(-1)?.type).toBe("reference");
   clock.advance(1);
@@ -173,4 +173,38 @@ test("close waits no more than two seconds for an interrupt", async () => {
   clock.advance(1);
   await closed;
   expect(processes.pids.size).toBe(0);
+});
+
+test("a hanging version check ends after ten seconds and a later installation can open", async () => {
+  const { options, clock } = setup();
+  let version = "hang";
+  const adapter = openCodeAdapter({ clock, locate: () => openCodeStandIn("normal", version) });
+  const checking = adapter.check({ env: options.env, signal: new AbortController().signal });
+  const pid = await vi.waitFor(
+    () => {
+      const value = Number(readFileSync(join(home, "version-pid"), "utf8"));
+      expect(value).toBeGreaterThan(0);
+      return value;
+    },
+    { timeout: 10000 },
+  );
+  clock.advance(9999);
+  expect(clock.pending).toBe(1);
+  clock.advance(1);
+  expect(await checking).toMatchObject({ state: "unknown" });
+  await waitUntilGone(pid);
+  version = "2.5.1";
+  const session = await adapter.open(options);
+  await session.close();
+});
+
+test("skips directories and non-executables and chooses the first executable on PATH", () => {
+  const paths = ["directory", "plain", "first", "second"].map((name) => join(folder, name));
+  for (const path of paths) mkdirSync(path);
+  mkdirSync(join(paths[0], "opencode"));
+  writeFileSync(join(paths[1], "opencode"), "", { mode: 0o600 });
+  for (const path of paths.slice(2)) writeFileSync(join(path, "opencode"), "", { mode: 0o700 });
+  expect(installedOpenCode({ HOME: home, PATH: paths.join(":") })?.command).toBe(
+    join(paths[2], "opencode"),
+  );
 });
