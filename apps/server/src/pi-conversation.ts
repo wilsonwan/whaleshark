@@ -12,6 +12,7 @@ import { thinkingLevelIdSchema, type Answer } from "@whaleshark/protocol";
 import { piCommands } from "./pi-commands.ts";
 import { piInput } from "./pi-input.ts";
 import { PiSelection, selection, type Selection } from "./pi-models.ts";
+import { PiUsage } from "./pi-usage.ts";
 import { PiSteering } from "./pi-steering.ts";
 import type { ProcessExit } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
@@ -21,7 +22,10 @@ import { dialog, fields, PiRpc, type Fields } from "./pi-rpc.ts";
 import { count, piError, PiTurn } from "./pi-turn.ts";
 import type { SessionClock } from "./timeline.ts";
 
-type Output = Pick<AdapterOpenOptions, "report" | "drop" | "log" | "rawLog" | "reference"> &
+type Output = Pick<
+  AdapterOpenOptions,
+  "report" | "drop" | "log" | "rawLog" | "reference" | "usageSoFar"
+> &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
   turn: PiTurn;
@@ -29,6 +33,7 @@ interface Active {
   steering: PiSteering;
   prompt?: () => void;
   stats?: string;
+  workModel?: string | null;
   ending?: ReportedTurnEnd;
   cleared?: boolean;
   phase: "starting" | "prompt" | "running" | "stopping";
@@ -66,6 +71,7 @@ export class PiConversation {
   #late = 0;
   #diagnostic = "";
   #selection: PiSelection;
+  #usage: PiUsage;
   #defaults?: (model: string | null) => Promise<Selection>;
   #opened!: (ready: boolean) => void;
   #opening = new Promise<boolean>((resolve) => {
@@ -85,6 +91,7 @@ export class PiConversation {
     tools?: { output: PiOutput; handover: Promise<boolean>; release?: () => void },
   ) {
     this.#output = output;
+    this.#usage = new PiUsage(output.reference ? output.usageSoFar : undefined);
     this.#shutdown = shutdown;
     this.#rpc = new PiRpc(input, clock, () => this.#fail(unanswered));
     this.#clock = clock;
@@ -213,7 +220,7 @@ export class PiConversation {
           "Pi opened a different conversation. Whaleshark cannot continue it here.",
         );
       if (validSessionId(id)) this.#openedId = id;
-      this.#selection.current = selection(record.data);
+      this.#selection.current = selection(record.data, this.#output.drop);
       const activate = () => {
         if (this.#closed || this.#active !== active) return;
         this.#ready = true;
@@ -268,6 +275,7 @@ export class PiConversation {
     if (disposition !== "started")
       return this.#end({ outcome: "failed", error: piError(record.error) });
     active.phase = "running";
+    if (!active.observed) active.workModel = this.#selection.current?.id;
     if (active.early !== undefined) return this.#settle(active, active.early);
     if (active.stopped) this.interrupt();
     else active.steering.start();
@@ -306,6 +314,10 @@ export class PiConversation {
   }
 
   #reference(id: string) {
+    if (this.#output.reference !== id && this.#output.usageSoFar) {
+      if (this.#output.reference) this.#usage = new PiUsage();
+      this.#usage.saveBaseline(this.#output.report);
+    }
     this.#reported = true;
     this.#output.report({ type: "reference", reference: id });
   }
@@ -371,11 +383,22 @@ export class PiConversation {
     if (!active.stats) this.#end(active.ending);
   }
 
+  #workStarted(active: Active) {
+    active.workModel = this.#selection.current?.id ?? null;
+    this.#usage.started(active.workModel, this.#output.report);
+  }
+
   #stats(active: Active) {
     if (active.stats) this.#rpc.discard(active.stats);
+    this.#usage.requested(
+      active.workModel === undefined ? (this.#selection.current?.id ?? null) : active.workModel,
+    );
+    active.workModel = undefined;
     active.stats = this.#rpc.send("get_session_stats", (record) => {
       active.stats = undefined;
-      const usage = record.success && fields(record.data) ? record.data.contextUsage : undefined;
+      const data = record.success && fields(record.data) ? record.data : undefined;
+      if (data) this.#usage.read(data, this.#output.drop);
+      const usage = data?.contextUsage;
       if (fields(usage)) {
         const used = count(usage.tokens);
         const limit = count(usage.contextWindow);
@@ -410,11 +433,13 @@ export class PiConversation {
 
   #end(result: ReportedTurnEnd) {
     if (!this.#active) return;
+    const unfinished = result.outcome === "done" ? undefined : this.#active.workModel;
     this.#active.steering.stop();
     this.#active = undefined;
     this.#dialogs.clear(true);
     this.#rpc.finishTurn();
     this.#saveReference();
+    this.#usage.finish(this.#output.report, unfinished);
     if (this.#asked && !this.#reported && result.outcome === "done") {
       this.#output.report({
         type: "turn-ended",
@@ -476,6 +501,14 @@ export class PiConversation {
           result.summary = typeof result.summary === "string" ? result.summary.length : null;
           line = JSON.stringify(record);
         }
+      }
+      if (fields(record) && record.type === "response" && record.command === "get_session_stats") {
+        this.#output.rawLog(JSON.stringify({ type: record.type, command: record.command }));
+        if (!this.#rpc.receive(record)) {
+          this.#output.rawLog(JSON.stringify({ piDropped: record.type, command: record.command }));
+          this.#output.drop("a Pi response for get_session_stats");
+        }
+        return;
       }
       if (fields(record) && dialog(record))
         line = JSON.stringify({ type: record.type, method: record.method });
@@ -547,6 +580,7 @@ export class PiConversation {
     }
     if (active.phase === "starting") return false;
     if (record.type === "agent_start" || record.type === "turn_start") {
+      this.#workStarted(active);
       this.#observe(active);
       return false;
     }
@@ -575,8 +609,10 @@ export class PiConversation {
           : record.reason !== "overflow" && record.reason !== "threshold")
       )
         return false;
-      if (record.type === "compaction_start") active.turn.compactStart(trigger);
-      else {
+      if (record.type === "compaction_start") {
+        this.#workStarted(active);
+        active.turn.compactStart(trigger);
+      } else {
         if (record.type === "compaction_end" && active.manual) {
           active.turn.manualEvent(record);
           this.#rpc.compactionEnded();
@@ -594,7 +630,15 @@ export class PiConversation {
     }
     active.turn.model = this.#selection.current?.name ?? null;
     const handled = active.turn.event(record);
-    if (handled && record.type !== "extension_error") this.#observe(active);
+    if (handled && record.type !== "extension_error") {
+      if (
+        active.workModel === undefined &&
+        (record.type === "message_update" ||
+          (fields(record.message) && record.message.role === "assistant"))
+      )
+        active.workModel = this.#selection.current?.id ?? null;
+      this.#observe(active);
+    }
     return handled;
   }
 
@@ -609,6 +653,7 @@ export class PiConversation {
     this.#saveReference();
     if (!this.#ready && this.#diagnostic)
       this.#end({ outcome: "failed", error: piError(this.#diagnostic) });
+    if (this.#active) this.#usage.finish(this.#output.report, this.#active.workModel);
     this.close("discard");
     this.#output.report({ type: "exited", ...exit });
   }
