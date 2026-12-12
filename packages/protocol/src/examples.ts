@@ -1244,7 +1244,6 @@ const sessionsUnqueue = {
 
 /** Example params and results of `sessions.stop`. */
 const sessionsStop = { params: [{ session: sessionId }], result: [{}] };
-const sessionsStopSubagent = { params: [{ session: sessionId, item: "item-77" }], result: [{}] };
 
 const sessionsAnswer = {
   params: [
@@ -1404,6 +1403,12 @@ const pageItem = {
   title: page.title,
   size: page.size,
   removed: page.removed,
+};
+
+const firstSubagentSeq = 81;
+const sessionsStopSubagent = {
+  params: [{ session: sessionId, item: envelope(firstSubagentSeq).id }],
+  result: [{}],
 };
 
 /**
@@ -1817,19 +1822,6 @@ export const itemExamples: readonly unknown[] = [
     tokensBefore: null,
     tokensAfter: null,
   },
-  ...["running", "done", "failed", "stopped"].map((status, index) => ({
-    ...envelope(77 + index),
-    kind: "subagent",
-    name: "general-purpose",
-    description: "Check the build",
-    status,
-    depth: 1,
-    progress: { tokens: 540, toolUses: 3, lastTool: "Read", summary: "Reading the build log" },
-    result: status === "done" ? "The build passed." : null,
-    resultCut: false,
-    duration: status === "running" ? null : 935,
-    ...(status === "failed" && { error: "The build log was missing" }),
-  })),
   pageItem,
   {
     ...envelope(78),
@@ -1849,6 +1841,19 @@ export const itemExamples: readonly unknown[] = [
     automatic: "limit-reset",
     text: "Continue where you stopped. The usage limit that stopped your last turn has reset.",
   },
+  ...["running", "done", "failed", "stopped"].map((status, index) => ({
+    ...envelope(firstSubagentSeq + index),
+    kind: "subagent",
+    name: "general-purpose",
+    description: "Check the build",
+    status,
+    depth: 1,
+    progress: { tokens: 540, toolUses: 3, lastTool: "Read", summary: "Reading the build log" },
+    result: status === "done" ? "The build passed." : null,
+    resultCut: false,
+    duration: status === "running" ? null : 935,
+    ...(status === "failed" && { error: "The build log was missing" }),
+  })),
 ];
 
 /**

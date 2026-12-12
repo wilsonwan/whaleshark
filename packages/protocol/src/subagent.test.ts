@@ -31,6 +31,18 @@ const item = {
 const valid = (fields: Record<string, unknown>) =>
   itemContentSchema.safeParse({ ...item, ...fields }).success;
 
+test("subagent examples have distinct timeline positions and the stop names the running item", () => {
+  const items = itemExamples as KnownItem[];
+  const tasks = items.filter((entry) => entry.kind === "subagent");
+  for (const task of tasks) {
+    expect(items.filter((item) => item.seq === task.seq || item.id === task.id)).toEqual([task]);
+  }
+  const stop = methods["sessions.stopSubagent"].params.parse(
+    methodExamples["sessions.stopSubagent"].params[0],
+  );
+  expect(tasks.find((task) => task.status === "running")?.id).toBe(stop.item);
+});
+
 test("every subagent status has an example, and the largest escaped report and page fit", () => {
   const rows = (itemExamples as KnownItem[]).filter((entry) => entry.kind === "subagent");
   expect(rows.map((row) => row.status)).toEqual(["running", "done", "failed", "stopped"]);
