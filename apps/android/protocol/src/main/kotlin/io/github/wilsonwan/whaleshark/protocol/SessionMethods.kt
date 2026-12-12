@@ -137,9 +137,11 @@ fun startSession(project: String, agent: String, mode: PermissionMode? = null) =
         },
     )
 
+private val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
+
 fun validMessage(text: String) =
     text.codePointCount(0, text.length) <= Limits.MAX_MESSAGE_LENGTH &&
-        text.any { it != '\uFEFF' && !it.isWhitespace() || it in '\u001c'..'\u001f' }
+        nonWhitespace.containsMatchIn(text)
 
 fun sendMessage(session: String, text: String) =
     SessionCall(

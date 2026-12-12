@@ -242,7 +242,7 @@ internal fun readItem(f: Fields): TimelineItem {
         rev,
         time,
         content,
-        escapeLoneSurrogates(f.json.toString()).encodeToByteArray().size,
+        f.json.compactBytes().size,
     )
 }
 

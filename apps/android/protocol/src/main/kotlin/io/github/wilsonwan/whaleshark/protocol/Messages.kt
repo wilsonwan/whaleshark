@@ -207,6 +207,18 @@ private fun readEvent(fields: Fields) = Event(fields.string("name"), fields.obj(
 
 private fun readBye(fields: Fields) = Bye(fields.string("reason"), fields.string("message"))
 
+private fun Event.json() = buildJsonObject {
+    put("type", "event")
+    put("name", name)
+    put("data", data)
+}
+
+internal fun JsonObject.compactBytes() = escapeLoneSurrogates(toString()).encodeToByteArray()
+
+/** Size of the compact event JSON in UTF-8, excluding the frame header and kind byte. */
+val Event.encodedBytes: Int
+    get() = json().compactBytes().size
+
 fun encodeMessage(message: Message): ByteArray {
     val json =
         when (message) {
@@ -248,12 +260,7 @@ fun encodeMessage(message: Message): ByteArray {
                         },
                     )
                 }
-            is Event ->
-                buildJsonObject {
-                    put("type", "event")
-                    put("name", message.name)
-                    put("data", message.data)
-                }
+            is Event -> message.json()
             is Bye ->
                 buildJsonObject {
                     put("type", "bye")
@@ -261,14 +268,14 @@ fun encodeMessage(message: Message): ByteArray {
                     put("message", message.message)
                 }
         }
-    return encodeFrame(MESSAGE_KIND, escapeLoneSurrogates(json.toString()).encodeToByteArray())
+    return encodeFrame(MESSAGE_KIND, json.compactBytes())
 }
 
 /**
  * A lone surrogate has no UTF-8 form. JSON text holds one only inside a string, where `\uXXXX`
  * writes it as JavaScript's `JSON.stringify` does.
  */
-internal fun escapeLoneSurrogates(json: String): String {
+private fun escapeLoneSurrogates(json: String): String {
     if (json.indices.none { isLoneSurrogate(json, it) }) return json
     return buildString {
         json.forEachIndexed { i, char ->

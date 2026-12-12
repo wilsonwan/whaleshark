@@ -1,7 +1,18 @@
 package io.github.wilsonwan.whaleshark.protocol
 
-import kotlinx.serialization.json.*
-import org.junit.Assert.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionRulesTest {
@@ -278,5 +289,88 @@ class SessionRulesTest {
             SessionMethods.fetch.result(page).items.sumOf { it.encodedBytes },
         )
         assertTrue(encodeMessage(Reply.Success(1, page)).size < 16 * 1024 * 1024)
+    }
+
+    @Test
+    fun callBoundsIncludeSafeCursorsAndJavaScriptWhitespace() {
+        fun refused(block: () -> Unit) {
+            assertThrows(IllegalArgumentException::class.java, block)
+        }
+        val id = "😀".repeat(200)
+        assertEquals(id, fetchTimeline(id, MAX_SAFE_INTEGER).params.str("session"))
+        refused { fetchTimeline(id + "x") }
+        refused { fetchTimeline("s", 0) }
+        refused { fetchTimeline("s", MAX_SAFE_INTEGER + 1) }
+        refused { subscribeTimeline("s", Cursor("", 0)) }
+        refused { subscribeTimeline("s", Cursor("e".repeat(101), 0)) }
+        refused { subscribeTimeline("s", Cursor("e", -1)) }
+        refused { subscribeTimeline("s", Cursor("e", MAX_SAFE_INTEGER + 1)) }
+        refused { startSession("p", "Agent") }
+        refused { startSession("p", "a".repeat(65)) }
+        refused { sendMessage("s", "\uFEFF\u3000\t\n") }
+        refused { sendMessage("s", "x".repeat(100001)) }
+        assertTrue(validMessage("\u001c"))
+        assertTrue(validMessage("😀".repeat(100000)))
+    }
+
+    @Test
+    fun agentFieldsAndEnforcersStillRequireValidShapes() {
+        val agent =
+            ExportedExamples.table("methods")
+                .obj("agents.list")
+                .objects("result")
+                .first()
+                .objects("agents")
+                .first()
+        fun read(a: JsonObject) =
+            SessionMethods.agents
+                .result(buildJsonObject { put("agents", JsonArray(listOf(a))) })
+                .single()
+        for (field in listOf("version", "name", "state", "id", "message")) broken {
+            read(agent.without(field))
+        }
+        broken { read(agent.with("id", "UPPER")) }
+        broken { read(agent.with("id", "a".repeat(65))) }
+        val mode = buildJsonObject {
+            put("mode", "ask")
+            put("enforcedBy", "agent")
+        }
+        for (field in listOf("mode", "enforcedBy")) {
+            for (value in listOf("", "x".repeat(65))) broken {
+                read(agent.with("permissionModes", JsonArray(listOf(mode.with(field, value)))))
+            }
+        }
+        val caps = buildJsonObject {
+            put("steer", true)
+            put("later", JsonNull)
+        }
+        assertTrue(read(agent.with("capabilities", caps)).steer)
+    }
+
+    @Test
+    fun directoryAndStartShareTheSessionHoldReader() {
+        val raw =
+            ExportedExamples.table("methods")
+                .obj("sessions.start")
+                .objects("result")
+                .first()
+                .obj("session")
+        val hold = buildJsonObject {
+            put("reason", "Check")
+            put("until", 123)
+        }
+        val entity =
+            raw.with("kind", "session")
+                .with("seq", JsonPrimitive(1))
+                .with("data", raw.obj("data").with("hold", hold))
+        val event = buildJsonObject {
+            put("epoch", "e")
+            put("previous", 0)
+            put("seq", 1)
+            put("entities", JsonArray(listOf(entity)))
+        }
+        val data =
+            readDirectoryChange(Fields(event, "data")).entities.single().data as EntityData.Session
+        assertEquals(SessionHold("Check", 123), data.hold)
     }
 }
