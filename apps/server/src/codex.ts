@@ -42,6 +42,7 @@ import {
   requestTimeoutMs,
   type CodexModel,
 } from "./codex-models.ts";
+import { CodexTools } from "./codex-tools.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
@@ -128,6 +129,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       },
       signIn: { program: options.locate, args: ["login", "--device-auth"] },
     },
+    tools: "http",
     capabilities: {
       models: true,
       compact: true,
@@ -137,7 +139,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
-      relayedServers: false,
+      relayedServers: true,
       steer: true,
       images: true,
       files: true,
@@ -220,7 +222,10 @@ interface Turn {
 }
 
 class CodexSession implements AdapterSession {
-  #open: AdapterOpenOptions;
+  #open: Omit<AdapterOpenOptions, "tools">;
+  #tools?: CodexTools;
+  #notices: string[] = [];
+  #outputEnded = false;
   #rpc: CodexRpc;
   #mapping: CodexMapping;
   #requests: CodexRequests;
@@ -257,10 +262,15 @@ class CodexSession implements AdapterSession {
       folder: open.folder,
       sessionId: open.sessionId,
       log: open.log,
-      rawLog: open.rawLog,
+      rawLog: (line) => {
+        if (session.#tools?.output) session.#tools.output.stderr(line, session.#open.rawLog);
+        else session.#open.rawLog(line);
+      },
       processes: open.processes,
       onOutput: (text) => session.#rpc.push(text),
       onOutputEnd: () => {
+        session.#outputEnded = true;
+        session.#tools?.end();
         session.#rpc.end();
         session.#requests.withdrawAll();
         void session.#agent?.close();
@@ -270,7 +280,14 @@ class CodexSession implements AdapterSession {
     return session;
   }
 
-  private constructor(open: AdapterOpenOptions, clock: SessionClock) {
+  private constructor({ tools, ...open }: AdapterOpenOptions, clock: SessionClock) {
+    if (tools) {
+      this.#tools = new CodexTools(tools, (text) => {
+        this.#open.log(text);
+        if (this.#turn) this.#notice(text);
+        else this.#notices.push(text);
+      });
+    }
     this.#open = open;
     this.#mode = open.mode;
     this.#clock = clock;
@@ -315,6 +332,7 @@ class CodexSession implements AdapterSession {
       onNotification: (method, params) => this.#notification(method, params),
       drop,
       rawLog: open.rawLog,
+      scrub: this.#tools && ((line) => this.#tools?.output?.scrub(line) ?? line),
       clock,
     });
   }
@@ -352,8 +370,13 @@ class CodexSession implements AdapterSession {
     this.#start({ id: undefined, interrupt: "none", compact: {} }, "", []);
   }
 
+  #notice(text: string) {
+    this.#report({ type: "item-added", key: randomUUID(), content: { kind: "notice", text } });
+  }
+
   #start(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): void {
     this.#turn = turn;
+    for (const text of this.#notices.splice(0)) this.#notice(text);
     turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
       if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
     });
@@ -369,6 +392,12 @@ class CodexSession implements AdapterSession {
     this.#requests.end();
     turn.interrupt = "asked";
     turn.steers?.stop();
+    if (this.#tools?.pending) {
+      this.#tools.end();
+      this.#rpc.end();
+      void this.#agent?.close();
+      return;
+    }
     this.#sendInterrupt(turn);
   }
 
@@ -552,6 +581,7 @@ class CodexSession implements AdapterSession {
     this.#over = true;
     this.#switching?.confirm();
     this.#clearTurn();
+    this.#tools?.end();
     this.#rpc.end();
     await this.#agent?.close();
   }
@@ -559,7 +589,7 @@ class CodexSession implements AdapterSession {
   async #run(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): Promise<void> {
     if (this.#switching || this.#failure) return this.#giveUp(unconfirmed);
     if (!this.#thread) await this.#openThread();
-    if (this.#failure) return;
+    if (this.#failure || this.#outputEnded) return;
     if (this.#turn !== turn || this.#thread === undefined) return;
     if (turn.interrupt !== "none") {
       return this.#report({ type: "turn-ended", outcome: "interrupted" });
@@ -587,7 +617,7 @@ class CodexSession implements AdapterSession {
           error instanceof Error ? error.message : "The attachment could not be read",
         );
       }
-      if (this.#turn !== turn || this.#failure) return;
+      if (this.#turn !== turn || this.#failure || this.#outputEnded) return;
       if (turn.interrupt !== "none")
         return this.#report({ type: "turn-ended", outcome: "interrupted" });
       result = await this.#request("turn/start", {
@@ -625,6 +655,7 @@ class CodexSession implements AdapterSession {
 
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
+    if (method === "mcpServer/startupStatus/updated") return this.#tools?.notification(params);
     if (method === "thread/settings/updated") return this.#settings(params);
     if (method === "skills/changed" && (this.#thread || this.#reading)) {
       void this.#skills();
@@ -751,17 +782,32 @@ class CodexSession implements AdapterSession {
     this.#models = await readModels((params) => this.#request("model/list", params));
     const model =
       this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
-    const settings = { ...threadAccess(this.#mode), ...(model && { model }) };
+    const access = threadAccess(this.#mode);
+    const request = (config: Fields) => {
+      const settings = { ...access, ...(model && { model }), config };
+      return reference === undefined
+        ? this.#request("thread/start", settings)
+        : this.#request("thread/resume", { threadId: reference, ...settings, excludeTurns: true });
+    };
     let result: unknown;
     try {
-      result =
-        reference === undefined
-          ? await this.#request("thread/start", settings)
-          : await this.#request("thread/resume", {
-              threadId: reference,
-              ...settings,
-              excludeTurns: true,
-            });
+      const tools = await this.#tools?.config(this.#rpc, this.#open.folder);
+      if (this.#over || this.#outputEnded || this.#failure) return;
+      if (this.#turn?.interrupt !== "none")
+        return this.#report({ type: "turn-ended", outcome: "interrupted" });
+      try {
+        result = await request({ ...access.config, ...tools });
+      } catch (error) {
+        if (
+          !tools ||
+          !(error instanceof CodexAnswerError) ||
+          modeError(error) ||
+          !/mcp[_ ]?server/iu.test(error.message)
+        )
+          throw error;
+        this.#tools?.fail();
+        result = await request(access.config);
+      }
     } catch (error) {
       const refusal = modeError(error);
       if (refusal) this.#refused(refusal);
@@ -792,7 +838,8 @@ class CodexSession implements AdapterSession {
       this.#defaultModel = this.#find(openedModel)?.listed.id;
     this.#mapping.threadOpened(thread, openedModel);
     this.#report({ type: "reference", reference: thread });
-    await this.#skills();
+    await this.#tools?.check(thread, this.#rpc, this.#clock);
+    if (!this.#over && !this.#outputEnded && !this.#failure) await this.#skills();
   }
 
   #request(method: string, params: Fields): Promise<unknown> {
@@ -838,6 +885,8 @@ class CodexSession implements AdapterSession {
       this.#report({ type: "turn-ended", outcome: "failed", error: failure });
     }
     this.#report({ type: "exited", ...exit });
+    this.#tools?.end();
+    this.#tools?.output?.end(this.#open.rawLog);
     this.#over = true;
     this.#switching?.confirm();
     this.#clearTurn();
@@ -846,7 +895,8 @@ class CodexSession implements AdapterSession {
   #report(event: AdapterEvent): void {
     if (this.#over) return;
     if (event.type === "turn-ended") this.#clearTurn();
-    this.#open.report(event);
+    if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
+    else this.#open.report(event);
   }
 }
 

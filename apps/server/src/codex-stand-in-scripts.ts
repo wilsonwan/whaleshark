@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol";
 
 export type Fields = Record<string, unknown>;
@@ -7,6 +8,7 @@ export type ClientAnswer = { result: unknown } | { error: { code?: unknown; mess
 export interface ThreadRequest {
   method: "thread/start" | "thread/resume";
   fields: readonly string[];
+  servers?: { name: string; url: string; digest: string }[];
   params: Fields;
 }
 
@@ -21,6 +23,8 @@ export interface StandInPlayer {
   readonly environmentNames: readonly string[];
   readonly programArguments: readonly string[];
   readonly threadRequest: ThreadRequest;
+  readonly signal: AbortSignal;
+  access(name: string): { url: string; token: string } | undefined;
   readonly client: { name: unknown; title: unknown; experimental: unknown };
   write(message: Fields): Promise<void>;
   writeLine(line: string): Promise<void>;
@@ -43,6 +47,11 @@ export interface StandInPlayer {
 export type StandInScript = (player: StandInPlayer) => Promise<void>;
 
 export const startModes = [
+  "mcp-failed",
+  "mcp-never",
+  "mcp-refused",
+  "mcp-output-end",
+  "mcp-clash",
   "hang-models",
   "fail-models",
   "hang-steer",
@@ -646,7 +655,100 @@ async function withdraw(player: StandInPlayer, question: boolean) {
   await finish(player);
 }
 
+async function playMcp(player: StandInPlayer, script: string) {
+  await begin(player, script);
+  const access = player.access("whaleshark");
+  if (!access) return finish(player, "failed", errorOf("No grant", null));
+  const { FakeTools } = await import("./fake-tool-scripts.ts");
+  const tools = new FakeTools(access);
+  const client = await tools.client();
+  async function call(tool: string, args: Fields) {
+    const id = player.itemId();
+    const fields = { server: "whaleshark", tool, arguments: args };
+    await item(player, "started", { ...mcpCall(id, "inProgress", null, null), ...fields });
+    const result = await tools.call(tool, args, { redacted: true, signal: player.signal });
+    player.signal.throwIfAborted();
+    const failed = result.kind === "failed" || result.isError;
+    await item(player, "completed", {
+      ...mcpCall(
+        id,
+        failed ? "failed" : "completed",
+        failed ? null : mcpResult(result.text),
+        failed ? { message: result.text } : null,
+      ),
+      ...fields,
+    });
+    return failed ? undefined : result.text;
+  }
+  try {
+    let answer: string | undefined;
+    if (script === "mcp-message") answer = await call("show_message", { text: "tools check" });
+    else if (script === "mcp-hold" || script === "mcp-clear")
+      answer = await call("keep_working", {
+        reason: "check",
+        minutes: script === "mcp-hold" ? 1 : 0,
+      });
+    else {
+      const changed = tools.listChanged();
+      if ((await call("find_tools", { query: "ask_for_secret" })) === undefined)
+        throw new Error("Search failed");
+      await changed;
+      if (!(await tools.names()).includes("ask_for_secret")) throw new Error("Missing secret tool");
+      const value = await call("ask_for_secret", { label: "check" });
+      if (value !== undefined)
+        answer =
+          script === "mcp-length"
+            ? String(Array.from(value).length)
+            : createHash("sha256").update(value).digest("hex");
+    }
+    await say(player, [answer ?? "Refused"], false);
+    await finish(player);
+  } finally {
+    await client.close();
+  }
+}
+
 export const standInScripts: Record<string, StandInScript> = {
+  async "mcp-relay"(player) {
+    const { FakeTools } = await import("./fake-tool-scripts.ts");
+    const servers = player.threadRequest.servers!.filter((s) => s.name !== "whaleshark");
+    const access = player.access("whaleshark")!;
+    const names = await new FakeTools({ ...access, servers }).relayed();
+    await playOne(player, "mcp-relay", names);
+  },
+  "mcp-message": (player) => playMcp(player, "mcp-message"),
+  "mcp-find-secret": (player) => playMcp(player, "mcp-find-secret"),
+  "mcp-length": (player) => playMcp(player, "mcp-length"),
+  "mcp-hold": (player) => playMcp(player, "mcp-hold"),
+  "mcp-clear": (player) => playMcp(player, "mcp-clear"),
+  "mcp-info": (player) =>
+    playOne(player, "mcp-info", [JSON.stringify(player.threadRequest.servers)]),
+  async "mcp-echo"(player) {
+    const { token } = player.access("whaleshark")!;
+    await begin(player, "mcp-echo");
+    process.stderr.write(token.slice(0, 42) + "\n" + token.slice(42) + "\n");
+    await player.writeLine("broken " + token);
+    await say(player, ["hello ", token.slice(0, 42), token.slice(42), "."], true);
+    await runCommand(
+      player,
+      "echo",
+      [token.slice(0, 17), token.slice(17)],
+      { status: "completed", exitCode: 0 },
+      true,
+    );
+    await finish(player);
+  },
+  async "mcp-late"(player) {
+    await begin(player, "mcp-late");
+    for (const status of ["failed", "ready"])
+      await player.notify("mcpServer/startupStatus/updated", {
+        threadId: player.thread,
+        name: "whaleshark",
+        status,
+        error: "private startup diagnostic",
+      });
+    await finish(player);
+  },
   steer,
   "steer-drop": steer,
   "steer-refuse": steer,
@@ -1152,6 +1254,10 @@ export const standInScripts: Record<string, StandInScript> = {
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export function standInScriptName(text: string): string {
+  if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";
+  if (text.startsWith("Call Whaleshark find_tools")) return "mcp-length";
+  if (text.startsWith("Call Whaleshark keep_working with minutes 1")) return "mcp-hold";
+  if (text.startsWith("Call Whaleshark keep_working with minutes 0")) return "mcp-clear";
   const [first = ""] = text.trim().split(/\s+/u);
   return Object.hasOwn(standInScripts, first) ? first : "default";
 }

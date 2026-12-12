@@ -60,6 +60,7 @@ export interface CodexRpcOptions {
   /** The reason must hold none of Codex's text. */
   drop: (reason: string) => void;
   rawLog: (text: string) => void;
+  scrub?: (line: string) => string;
   clock: SessionClock;
 }
 
@@ -178,7 +179,8 @@ export class CodexRpc {
   }
 
   #send(line: string): void {
-    this.#options.rawLog(`sent: ${line}`);
+    const logged = this.#options.scrub?.(line) ?? line;
+    this.#options.rawLog(`sent: ${logged.replaceAll("Bearer [secret]", "Bearer [token]")}`);
     this.#options.write(`${line}\n`);
   }
 
@@ -186,9 +188,14 @@ export class CodexRpc {
     if (line.trim() === "") return;
     let message: unknown;
     try {
+      const scrub = this.#options.scrub;
+      if (scrub) {
+        if (line.includes("\\u")) line = JSON.stringify(JSON.parse(line));
+        line = scrub(line);
+      }
       message = JSON.parse(line);
     } catch {
-      this.#options.rawLog(line);
+      this.#options.rawLog(this.#options.scrub ? "(unreadable Codex output)" : line);
       return this.#options.drop("a line from Codex that is not JSON");
     }
     if (!isFields(message)) {
@@ -200,7 +207,25 @@ export class CodexRpc {
     const valid =
       (typeof id === "number" && Number.isSafeInteger(id)) ||
       (typeof id === "string" && id.length <= maxRequestIdLength);
-    this.#options.rawLog(incoming ? JSON.stringify({ id: valid ? id : null, method }) : line);
+    const reply = typeof id === "number" ? this.#pending.get(id)?.method : undefined;
+    if (
+      (method === undefined || "result" in message || "error" in message) &&
+      id !== undefined &&
+      (!reply ||
+        reply === "config/read" ||
+        reply === "mcpServerStatus/list" ||
+        ((reply === "thread/start" || reply === "thread/resume") &&
+          "error" in message &&
+          this.#options.scrub))
+    ) {
+      this.#options.rawLog(JSON.stringify({ id: valid ? id : null }));
+    } else if (
+      method === "mcpServer/startupStatus/updated" ||
+      (this.#options.scrub && typeof method === "string" && /delta$/iu.test(method))
+    ) {
+      this.#options.rawLog(JSON.stringify({ method }));
+    } else
+      this.#options.rawLog(incoming ? JSON.stringify({ id: valid ? id : null, method }) : line);
     if (typeof method === "string") {
       if (id === undefined) this.#options.onNotification(method, message.params);
       else if (valid) {
