@@ -6,6 +6,7 @@ import { serverApp } from "./app.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool } from "./connections.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
+import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
@@ -133,6 +134,9 @@ async function start(
   }
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await endLeftoverAgents({ folder: recordsFolder, log });
+  await removeEmptyTitleFolders(realDataDir).catch(() =>
+    log("Could not check for empty session title folders"),
+  );
   const processes = new AgentRecords({ folder: recordsFolder, log });
   const tools = await ToolsEndpoint.open({ log, version: serverApp.version });
   await clearStaleSocket(socketPath, realDataDir);

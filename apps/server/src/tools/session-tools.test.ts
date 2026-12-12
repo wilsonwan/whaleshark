@@ -233,6 +233,15 @@ describe("starting through the caller's token", () => {
     expect(logs.join(" ")).not.toMatch(/Review|Build it/);
   });
 
+  test("an omitted title follows the first message without marking it as a user rename", async () => {
+    const { launch, db } = setup();
+    const { session } = await launch({ text: "  Review   the\nchanges " });
+    expect(session).toMatchObject({ title: "Review the changes" });
+    expect(
+      db.prepare("SELECT title_by_user FROM sessions WHERE id = ?").get(session.id)?.title_by_user,
+    ).toBe(0);
+  });
+
   test("chooses the nearest offered lower mode, honours an explicit mode and refuses either way above the ceiling", async () => {
     const { launch, call, sessions, caller, data } = setup();
     expect((await launch({ agent: "limited" })).session.mode).toBe("ask");

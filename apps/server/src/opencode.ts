@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import type { Answer, PermissionMode } from "@whaleshark/protocol";
+import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
+import { permissions } from "./opencode-permissions.ts";
 import type {
   AdapterOpenOptions,
   AdapterSession,
@@ -48,7 +51,11 @@ export function openCodeAdapter({ locate, clock = systemSessionClock }: Options)
   return {
     id: "opencode",
     name: "OpenCode",
-    permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
+    permissionModes: [
+      { mode: "ask", enforcedBy: "agent" },
+      { mode: "accept-edits", enforcedBy: "agent" },
+      { mode: "full-access", enforcedBy: "agent" },
+    ],
     capabilities: {
       steer: false,
       models: false,
@@ -122,9 +129,11 @@ type Turn = {
   stopping: boolean;
   interruptSent?: boolean;
   submittedAt?: number;
+  enqueuedAt?: number;
   acknowledged?: boolean;
-  answered: Set<string>;
+  requests?: OpenCodeRequests;
   recovery?: Recovery;
+  recoverRequests?: boolean;
 };
 
 type Recovery = {
@@ -147,6 +156,15 @@ function validId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,1024}$/.test(id);
 }
 
+const refusal = "OpenCode refused this permission mode.";
+class ModeRefused extends OpenCodeError {}
+
+function modeError(error: unknown): never {
+  if (error instanceof OpenCodeError && [400, 403, 422].includes(error.status))
+    throw new ModeRefused(refusal);
+  throw error;
+}
+
 export class OpenCodeSession {
   readonly #open: AdapterOpenOptions;
   readonly #server: PrivateServer;
@@ -155,6 +173,11 @@ export class OpenCodeSession {
   #turn: Turn | undefined;
   #closed = false;
   #late = 0;
+  #replyEvents = new Map<string, number>();
+  #mode: PermissionMode;
+  #released?: Promise<void>;
+  #preparing?: Promise<void>;
+  #switching?: Promise<ModeSwitch>;
   #failure?: string;
   #closing: Promise<void> | undefined;
   #settled: (() => void) | undefined;
@@ -162,20 +185,71 @@ export class OpenCodeSession {
   constructor(open: AdapterOpenOptions, server: PrivateServer, clock: SessionClock) {
     this.#open = open;
     this.#server = server;
+    this.#mode = open.mode;
     this.#clock = clock;
     void this.#listen(server.events);
   }
 
+  async #rules(mode: PermissionMode) {
+    const config = mode === "full-access" ? undefined : await this.#server.http.get("/config");
+    return permissions(mode, config, home(this.#open.env));
+  }
+
+  async #replace(mode: PermissionMode) {
+    const permissions = await this.#rules(mode);
+    await this.#server.http.patch(`/session/${this.#id}`, { permissions }).catch(modeError);
+  }
+
+  setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.closed) return Promise.resolve({ outcome: "failed", text: lostTouch });
+    if (!this.#id && !this.#preparing) {
+      this.#mode = mode;
+      return Promise.resolve({ outcome: "switched" });
+    }
+    if (this.#switching)
+      return Promise.resolve({
+        outcome: "failed",
+        text: "Wait for OpenCode to finish switching modes, then try again.",
+      });
+    this.#switching = this.#switch(mode).finally(() => {
+      this.#switching = undefined;
+    });
+    return this.#switching;
+  }
+
+  async #switch(mode: PermissionMode): Promise<ModeSwitch> {
+    try {
+      if (this.#preparing) await this.#preparing;
+      if (this.closed) return { outcome: "failed", text: lostTouch };
+      if (this.#id) await this.#replace(mode);
+      if (this.closed) return { outcome: "failed", text: lostTouch };
+      this.#mode = mode;
+      return { outcome: "switched" };
+    } catch (error) {
+      if (!this.closed && error instanceof ModeRefused)
+        return { outcome: "refused", text: refusal };
+      if (error instanceof OpenCodeError && error.status === 409)
+        return {
+          outcome: "failed",
+          text: "Stop the turn or wait for it to finish, then try again.",
+        };
+      this.#fail(error);
+      return { outcome: "failed", text: lostTouch };
+    }
+  }
+
   async #prepare(): Promise<void> {
-    if (this.#id) return;
+    if (this.#id) return this.#replace(this.#mode);
     const { http } = this.#server;
     const { reference, folder } = this.#open;
     const response =
       reference === undefined
-        ? await http.post("/session", {
-            location: { directory: folder },
-            permissions: [{ action: "*", resource: "*", effect: "allow" }],
-          })
+        ? await http
+            .post("/session", {
+              location: { directory: folder },
+              permissions: await this.#rules(this.#mode),
+            })
+            .catch(modeError)
         : await http.get("/session/" + encodeURIComponent(reference));
     const data = fields(response) ? response.data : undefined;
     if (
@@ -192,6 +266,7 @@ export class OpenCodeSession {
       throw new OpenCodeError("OpenCode could not find the session in this folder.", 404);
     this.#id = data.id;
     if (reference === undefined) this.#open.report({ type: "reference", reference: data.id });
+    if (reference !== undefined) await this.#replace(this.#mode);
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
   }
 
@@ -202,23 +277,35 @@ export class OpenCodeSession {
       id: "msg_" + randomUUID().replaceAll("-", ""),
       phase: "preparing",
       stopping: false,
-      answered: new Set(),
       mapping: new OpenCodeTurn({
         log: this.#open.log,
         drop: (reason) => this.#drop(reason),
         report: (event) => {
           if (this.#turn !== turn) return;
           if (event.type === "turn-ended") {
+            this.#released = turn.requests?.release();
             this.#turn = undefined;
-            this.#settled?.();
+            if (this.#settled) void this.#released?.then(this.#settled);
           }
           this.#server.http.report(event);
         },
       }),
     };
+    turn.requests = new OpenCodeRequests(this.#open, this.#server.http, turn.mapping, (error) =>
+      this.#fail(error, turn),
+    );
     this.#turn = turn;
     try {
-      await this.#prepare();
+      if (this.#released) await this.#released;
+      if (this.#switching) await this.#switching;
+      if (this.closed) return;
+      this.#preparing = Promise.resolve().then(() => this.#prepare());
+      try {
+        await this.#preparing;
+      } finally {
+        this.#preparing = undefined;
+      }
+      if (this.#switching) await this.#switching;
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       turn.phase = "submitted";
@@ -248,7 +335,11 @@ export class OpenCodeSession {
         this.#turn = undefined;
         this.#open.report({ type: "conversation-gone" });
         void this.close();
-      } else this.#fail(error, turn);
+      } else {
+        if (turn.phase === "preparing" && error instanceof ModeRefused)
+          this.#open.report({ type: "mode-refused", mode: this.#mode, text: refusal });
+        this.#fail(error, turn);
+      }
     }
   }
 
@@ -256,8 +347,13 @@ export class OpenCodeSession {
     const turn = this.#turn;
     if (!turn || turn.stopping || this.#closed) return;
     turn.stopping = true;
+    void turn.requests?.release();
     if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
       this.#sendInterrupt(turn);
+  }
+
+  answer(key: string, answer: Answer) {
+    if (!this.closed && !this.#turn?.stopping) this.#turn?.requests?.answer(key, answer);
   }
 
   #sendInterrupt(turn: Turn): void {
@@ -316,12 +412,22 @@ export class OpenCodeSession {
     if (turn !== this.#turn) return;
     const recovery: Recovery = { buffered: [], bytes: 0 };
     turn.recovery = recovery;
+    turn.recoverRequests = true;
+    this.#recoverRequests(turn);
     void this.#rebuild(turn, recovery)
       .catch((error: unknown) => {
         if (turn.recovery === recovery || (error instanceof OpenCodeError && error.status === 401))
           this.#fail(error, turn);
       })
       .finally(() => this.#flush(turn, recovery));
+  }
+
+  #recoverRequests(turn: Turn) {
+    if (!turn.recoverRequests || !this.#id || turn.phase === "submitted" || turn.stopping) return;
+    turn.recoverRequests = false;
+    void turn.requests
+      ?.recover(this.#id, () => this.#turn === turn && !this.#closed && !turn.stopping)
+      .catch((error: unknown) => this.#fail(error, turn));
   }
 
   async #rebuild(turn: Turn, recovery: Recovery): Promise<void> {
@@ -359,7 +465,7 @@ export class OpenCodeSession {
             if (interrupted) turn.mapping.end({ outcome: "interrupted" });
             return;
           }
-          this.#advance(turn, "running");
+          this.#advance(turn, "running", fields(message.time) ? message.time.created : undefined);
           turn.mapping.rebuild(messages.reverse());
           return;
         }
@@ -380,9 +486,22 @@ export class OpenCodeSession {
     this.#open.drop(reason);
   }
 
-  #advance(turn: Turn, phase: "enqueued" | "running") {
+  #advance(turn: Turn, phase: "enqueued" | "running", created?: unknown) {
+    if (typeof created === "number") turn.enqueuedAt ??= created;
     turn.phase = phase;
+    this.#recoverRequests(turn);
     if (turn.stopping) this.#sendInterrupt(turn);
+  }
+
+  #replayedReply(id: unknown, created: unknown) {
+    if (!validId(id) || typeof created !== "number") return false;
+    if (this.#replyEvents.get(id) === created) return true;
+    if (this.#replyEvents.size >= maxTurnRequests) {
+      const oldest = this.#replyEvents.keys().next().value;
+      if (oldest !== undefined) this.#replyEvents.delete(oldest);
+    }
+    this.#replyEvents.set(id, created);
+    return false;
   }
 
   #event(text: string, replay = false): void {
@@ -390,7 +509,9 @@ export class OpenCodeSession {
     const { http } = this.#server;
     const value = http.parse(text);
     if (!replay) {
-      if (
+      if (fields(value) && (value.type === "form.replied" || value.type === "session.permissions"))
+        this.#open.rawLog("OpenCode " + value.type);
+      else if (
         fields(value) &&
         fields(value.data) &&
         typeof value.type === "string" &&
@@ -406,7 +527,7 @@ export class OpenCodeSession {
       return this.#open.drop("an invalid OpenCode event");
     const { type, data } = value;
     this.#type = /^[a-z.-]{1,64}$/.test(type) ? type : "unknown";
-    if (type === "server.connected") return;
+    if (type === "server.connected" || type === "session.permissions") return;
     const payload = type === "form.created" ? data.form : data;
     if (!fields(payload) || !this.#id || payload.sessionID !== this.#id)
       return this.#drop("an OpenCode event for another session");
@@ -421,29 +542,35 @@ export class OpenCodeSession {
     }
     if (turn.phase === "submitted" || turn.phase === "enqueued") {
       if (type === "session.inbox.enqueued" && data.inboxID === turn.id)
-        return this.#advance(turn, "enqueued");
+        return this.#advance(turn, "enqueued", value.created);
       if (type === "session.inbox.delivered" && data.inboxID === turn.id)
-        return this.#advance(turn, "running");
+        return this.#advance(turn, "running", value.created);
       if (type === "session.execution.started" && turn.phase === "enqueued")
         return this.#advance(turn, "running");
     }
-    const request = type === "permission.asked" || type === "form.created";
-    if ((turn.phase === "running" || turn.phase === "enqueued") && request) {
-      if (!validId(payload.id)) return this.#open.drop("an invalid OpenCode request");
-      const permission = type === "permission.asked";
-      const key = type + payload.id;
-      if (turn.answered.has(key)) return;
-      if (turn.answered.size >= 1000) return this.#drop("too many OpenCode requests");
-      turn.answered.add(key);
-      this.#open.log(
-        permission ? "Rejected an OpenCode permission request" : "Cancelled an OpenCode form",
-      );
-      const path = `/session/${this.#id}`;
-      const reply = permission
-        ? http.empty(`${path}/permission/${payload.id}/reply`, { decision: "reject" })
-        : http.empty(`${path}/form/${payload.id}`);
-      void reply.catch((error: unknown) => this.#fail(error, turn));
-      return;
+    if (
+      (turn.phase === "running" || turn.phase === "enqueued") &&
+      [
+        "permission.asked",
+        "permission.replied",
+        "form.created",
+        "form.replied",
+        "form.cancelled",
+      ].includes(type)
+    ) {
+      if (
+        turn.enqueuedAt !== undefined &&
+        typeof value.created === "number" &&
+        value.created < turn.enqueuedAt
+      )
+        return;
+      if (
+        type !== "permission.asked" &&
+        type !== "form.created" &&
+        this.#replayedReply(value.id, value.created)
+      )
+        return;
+      return turn.requests?.event(type, payload, this.#id, turn.stopping);
     }
     if (turn.recovery) {
       const recovery = turn.recovery;
@@ -528,12 +655,14 @@ class OpenCodeAdapterSession implements AdapterSession {
   readonly #open: AdapterOpenOptions;
   readonly #connect: Connect;
   #connection?: OpenCodeSession;
+  #mode: PermissionMode;
   #starting?: { abort: AbortController; ready: Promise<OpenCodeSession> };
   #closing?: Promise<void>;
 
   constructor(open: AdapterOpenOptions, connect: Connect) {
     this.#open = open;
     this.#connect = connect;
+    this.#mode = open.mode;
   }
 
   async startTurn(text: string): Promise<void> {
@@ -544,6 +673,7 @@ class OpenCodeAdapterSession implements AdapterSession {
       this.#starting = { abort, ready };
       try {
         this.#connection = await ready;
+        void this.#connection.setMode(this.#mode);
       } catch (error) {
         if (!abort.signal.aborted) throw error;
         if (!this.#closing) this.#open.report({ type: "turn-ended", outcome: "interrupted" });
@@ -574,10 +704,11 @@ class OpenCodeAdapterSession implements AdapterSession {
     await this.#connection?.close();
   }
 
-  async setMode(): Promise<ModeSwitch> {
-    return this.#connection?.closed || this.#closing
-      ? { outcome: "failed", text: lostTouch }
-      : { outcome: "switched" };
+  async setMode(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.#closing) return { outcome: "failed", text: lostTouch };
+    if (this.#connection) return this.#connection.setMode(mode);
+    this.#mode = mode;
+    return { outcome: "switched" };
   }
   async setModel(): Promise<ModelSwitch> {
     return {
@@ -585,7 +716,9 @@ class OpenCodeAdapterSession implements AdapterSession {
       text: "OpenCode does not switch its model through Whaleshark yet.",
     };
   }
-  answer(): void {}
+  answer(key: string, answer: Answer): void {
+    this.#connection?.answer(key, answer);
+  }
   steer(): void {}
   compact(): void {}
 }

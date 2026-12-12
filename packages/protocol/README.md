@@ -506,6 +506,7 @@ A list holds at most 500 commands, and the server keeps the first 500. A command
 
 ### Titles
 
+- A session's title can change after its first message without any action from the client.
 - A title is the text people see for a session, at most 100 characters, counted as code points, with no control character (U+0000 to U+001F, or U+007F) and no unpaired surrogate. It is empty while the session has none. The package's schema for `title` states no bound, so that it is never narrowed; a client shows a longer title cut.
 - `sessions.rename` takes `session` and `title`, at most 1,000 characters before trimming. It trims white space from the title, which must then be 1 to 100 characters within the rule above; otherwise it fails with `invalid_params`, with a message that does not repeat the title. The title is stored as the user's own, and is never replaced automatically. It works on any session, archived or not, in any state.
 

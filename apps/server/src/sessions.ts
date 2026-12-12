@@ -82,6 +82,8 @@ import {
   userContent,
   type SessionClock,
 } from "./timeline.ts";
+import { firstTitle } from "./session-title.ts";
+import { TitleQueue } from "./title-queue.ts";
 import { TimelineFeed, type TimelineListener } from "./timeline-feed.ts";
 import type { SessionTools } from "./tools/endpoint.ts";
 import {
@@ -351,6 +353,7 @@ export class Sessions implements ToolSessions {
 
   #options: SessionsOptions;
   #store: SessionStore;
+  #titles: TitleQueue;
   #clock: SessionClock;
   #adapters: Map<string, AgentAdapter>;
   #sessions = new Map<string, Live>();
@@ -374,6 +377,25 @@ export class Sessions implements ToolSessions {
     this.#options = options;
     this.#store = new SessionStore(options.db);
     this.#clock = options.clock ?? systemSessionClock;
+    this.#titles = new TitleQueue({
+      clock: this.#clock,
+      dataDir: options.pages.dataDir,
+      environment: options.environment,
+      processes: options.processes,
+      log: options.log,
+      fail: this.#escalate,
+      apply: (session, title) => {
+        const live = this.#lookup(session);
+        if (!live) return;
+        if (live.record.titleByUser) {
+          options.log(
+            `Dropped the agent's title for session ${session} because the user renamed it`,
+          );
+        } else if (live.record.title !== title) {
+          this.#change(live, { title });
+        }
+      },
+    });
     this.usage = new UsageHistory(options.db, this.#clock, options.fail);
     this.pages = new Pages({
       ...options.pages,
@@ -674,7 +696,17 @@ export class Sessions implements ToolSessions {
     if (archived) this.#checkCap();
     const written = { lastActivity: now, unread: null, snoozedUntil: null, archivedAt: null };
     if (live.turn === undefined) {
-      this.#startTurn(live, adapter, { kind: "message", text: params.text, attachments }, written);
+      const automatic = live.record.state === "idle" && !live.record.titleByUser;
+      this.#startTurn(
+        live,
+        adapter,
+        { kind: "message", text: params.text, attachments },
+        {
+          ...written,
+          ...(automatic && { title: firstTitle(params.text) }),
+        },
+      );
+      if (automatic) this.#titles.add(params.session, params.text, now, adapter);
       if (archived) this.#unarchived(live);
       return {};
     }
@@ -1017,7 +1049,7 @@ export class Sessions implements ToolSessions {
     if (this.#closed) return;
     this.#closed = true;
     this.#clock.clearTimeout(this.#wakeTimer);
-    const closing: Promise<void>[] = [];
+    const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
@@ -1072,18 +1104,22 @@ export class Sessions implements ToolSessions {
   }
 
   #get(id: string): Live {
-    const live = this.#sessions.get(id) ?? this.#heldArchived.get(id) ?? this.#read(id);
-    if (live.record.archivedAt !== null) this.#holdArchived(live);
+    const live = this.#lookup(id);
+    if (!live) {
+      throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+    }
     return live;
   }
 
-  #read(id: string): Live {
-    const record = this.#store.session(id);
-    if (record === undefined) {
-      throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+  #lookup(id: string): Live | undefined {
+    let live = this.#find(id);
+    if (!live) {
+      const record = this.#store.session(id);
+      if (!record) return undefined;
+      live = this.#live(record);
+      live.queue = this.#store.queue(id);
     }
-    const live = this.#live(record);
-    live.queue = this.#store.queue(id);
+    if (live.record.archivedAt !== null) this.#holdArchived(live);
     return live;
   }
 
