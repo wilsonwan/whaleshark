@@ -241,7 +241,8 @@ class AcpSession implements AdapterSession {
   }
 
   async startTurn(text: string): Promise<void> {
-    if (this.#phase.type === "idle") {
+    const opening = this.#phase.type === "idle";
+    if (opening) {
       this.#mapping.beginTurn();
       this.#opening = this.#runOpen();
     }
@@ -251,7 +252,7 @@ class AcpSession implements AdapterSession {
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
     if (this.#prompted && !(await this.#passUpdatesOfLastTurn())) return;
-    if (this.#prompted) this.#mapping.beginTurn();
+    if (!opening) this.#mapping.beginTurn();
     while (this.#switching || this.#restoring) await (this.#switching ?? this.#restoring);
     if (this.#phase.type !== "ready") return;
     if (!this.#modes.verified) throw new Error(acpTexts.modeUnavailable(this.#hooks.name));

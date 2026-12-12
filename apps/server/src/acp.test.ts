@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import type { AgentAdapter, AdapterEvent, AdapterSession } from "./adapter.ts";
 import { acpAdapter, clientCapabilities, locateProgram, type AcpProgram } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
@@ -914,6 +915,7 @@ describe.each(hookSets)("failing to open the process of $name", (hooks) => {
       wait,
     );
     expect(sent(run, "session/prompt")).toHaveLength(1);
+    expect(agentTexts(run)).toContain(closingText);
   });
 
   test("a close while the session opens is no failure and starts nothing", async () => {
