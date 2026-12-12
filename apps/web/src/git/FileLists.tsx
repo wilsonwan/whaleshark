@@ -1,4 +1,6 @@
-import { Minus, Plus } from "lucide-react";
+import { openFile } from "../files/context";
+import { workingPath } from "../files/git-path";
+import { FileText, Minus, Plus } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -80,6 +82,7 @@ function isGone(root: HTMLElement, gone: Gone): boolean {
 
 function Row({
   row,
+  path,
   chosen,
   tabbable,
   availability,
@@ -88,6 +91,7 @@ function Row({
   onAct,
 }: {
   row: FileRow;
+  path?: string;
   chosen: boolean;
   tabbable: boolean;
   availability: ReturnType<typeof writeAvailability>;
@@ -165,6 +169,9 @@ function Row({
   return (
     <li className="flex items-center gap-1 pr-1">
       {row.tooltip === undefined ? button : <Tooltip content={row.tooltip}>{button}</Tooltip>}
+      {path ? (
+        <IconButton label="Open file" icon={<FileText />} onClick={() => openFile(path)} />
+      ) : null}
       <IconButton
         label={`${verb} ${plainText(row.path)}`}
         icon={staged ? <Minus /> : <Plus />}
@@ -180,6 +187,7 @@ function Row({
 function FileList({
   list,
   rows,
+  folder,
   repository,
   chosen,
   availability,
@@ -189,6 +197,7 @@ function FileList({
 }: {
   list: ListName;
   rows: readonly FileRow[];
+  folder: string | undefined;
   repository: GitRepository;
   chosen: string | null;
   availability: ReturnType<typeof writeAvailability>;
@@ -213,6 +222,7 @@ function FileList({
           <Row
             key={row.key}
             row={row}
+            path={folder ? workingPath(repository.root, folder, row.entry) : undefined}
             chosen={row.key === chosen}
             tabbable={row.key === tabbable}
             availability={availability}
@@ -237,6 +247,13 @@ export function FileLists({
   repository: GitRepository;
   moment: Moment;
 }): ReactElement {
+  const { status } = snapshot;
+  const folder =
+    status.kind === "shown"
+      ? status.status.folder
+      : status.kind === "failed"
+        ? status.lastShown?.folder
+        : undefined;
   const lists = useMemo(() => fileLists(repository), [repository]);
   const root = useRef<HTMLDivElement>(null);
   const [wanted, setWanted] = useState<Wanted | null>(null);
@@ -296,6 +313,7 @@ export function FileLists({
             key={list}
             list={list}
             rows={lists[list]}
+            folder={folder}
             repository={repository}
             chosen={snapshot.chosen?.key ?? null}
             availability={availability}
