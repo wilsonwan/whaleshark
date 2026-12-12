@@ -1,6 +1,7 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { standInModels } from "../apps/server/src/claude-code-stand-in-scripts";
 import { compactionError, modelText } from "../apps/server/src/fake-scripts";
 import {
   killStartedServers,
@@ -8,11 +9,7 @@ import {
   startTestServer,
   temporaryFolder,
 } from "../apps/server/src/test-support";
-import {
-  alreadySentText,
-  queueFullText,
-  unsupportedText,
-} from "../apps/web/src/sessions/project-actions";
+import { alreadySentText, queueFullText } from "../apps/web/src/sessions/project-actions";
 import type { Session } from "../apps/web/src/sessions/model";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
 import { connectDesktop, live, until, type Desktop } from "./desktop-support";
@@ -118,10 +115,10 @@ describe("the queue, models and compaction through a real server", () => {
       contextUsage: true,
     });
     expect(agents.value.find((agent) => agent.id === "claudecode")?.capabilities).toEqual({
-      steer: false,
-      models: false,
-      compact: false,
-      contextUsage: false,
+      steer: true,
+      models: true,
+      compact: true,
+      contextUsage: true,
     });
 
     expect(await source.listModels("fake")).toEqual({
@@ -141,9 +138,13 @@ describe("the queue, models and compaction through a real server", () => {
         },
       ],
     });
-    expect(await source.listModels("claudecode")).toEqual({
-      ok: false,
-      failure: { code: "unsupported", message: unsupportedText },
+    expect(await source.listModels("claudecode")).toMatchObject({
+      ok: true,
+      value: standInModels.map((model) => ({
+        id: model.value,
+        name: model.displayName,
+        isDefault: model.value === "default",
+      })),
     });
 
     const session = await start("steps", "fake-large", "high");
