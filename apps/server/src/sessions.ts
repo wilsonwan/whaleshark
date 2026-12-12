@@ -1792,7 +1792,8 @@ export class Sessions implements ToolSessions {
   #trimArchived(keep?: Live): void {
     for (const [other, held] of this.#heldArchived) {
       if (this.#heldArchived.size <= maxHeldArchived) return;
-      if (held === keep || held.feed.subscribers > 0 || held.switching.size) continue;
+      if (held === keep || held.feed.subscribers > 0 || held.switching.size || held.opening)
+        continue;
       this.#dispose(held);
       this.#heldArchived.delete(other);
     }
@@ -2066,7 +2067,7 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(agent);
     if (old === agent)
       throw new MethodError(errorCode.invalidParams, "The session already runs this agent.");
-    this.#checkSwitch(session);
+    const previous = this.#checkSwitch(session).adapter;
     let release!: () => void;
     const done = new Promise<void>((resolve) => {
       release = resolve;
@@ -2086,19 +2087,20 @@ export class Sessions implements ToolSessions {
       if (this.#closed || this.#clock.now() >= until || this.#agentSwitches.get(session) !== claim)
         throw expired;
     };
-    const current = () => {
+    const current = (expected: AdapterSession | undefined) => {
       active();
       const live = this.#checkSwitch(session);
+      if (live.adapter !== expected) throw changeInProgress();
       this.#refuseWorktree(live);
       return live;
     };
     try {
       active();
       await Promise.race([this.inWorktree(session, active, undefined, active), timeout]);
-      current();
+      current(previous);
       active();
       const check = await Promise.race([checks.get(adapter), timeout]);
-      const live = current();
+      const live = current(previous);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       this.#switchAgentMode(live, adapter);
       const seq = live.timeline.seq;
@@ -2120,6 +2122,7 @@ export class Sessions implements ToolSessions {
       }
       active();
       if (live.adapter) {
+        const closeBy = this.#clock.now() + modeSwitchMs;
         const deadline = this.#deadline();
         try {
           const closed = await Promise.race([
@@ -2127,7 +2130,7 @@ export class Sessions implements ToolSessions {
             deadline.expired,
             timeout,
           ]);
-          if (closed === "timed-out") throw switchFailed();
+          if (closed === "timed-out" || this.#clock.now() >= closeBy) throw switchFailed();
         } catch {
           active();
           throw switchFailed();
@@ -2135,7 +2138,7 @@ export class Sessions implements ToolSessions {
           deadline.cancel();
         }
       }
-      const latest = current();
+      const latest = current(undefined);
       if (latest.timeline.seq !== seq) throw changeInProgress();
       const mode = this.#switchAgentMode(latest, adapter);
       const changes = this.#modeChanges(latest, mode);
@@ -2251,7 +2254,7 @@ export class Sessions implements ToolSessions {
           source ? "The agent could not switch model" : result.text,
         );
       if (result.outcome === "refused") {
-        throw change.refused(cutString(result.text, maxAgentTextLength));
+        throw change.refused(cutString(diagnostic(result.text), maxAgentTextLength));
       }
       change.store();
     } finally {
@@ -2310,7 +2313,7 @@ export class Sessions implements ToolSessions {
   }
 
   #switchFailed(live: Live, target: string, text: string): MethodError {
-    const cut = cutString(text, maxAgentTextLength);
+    const cut = cutString(diagnostic(text), maxAgentTextLength);
     this.#options.log(
       `Could not switch session ${live.record.id} to ${target}: ${quote(cut, 256)}`,
     );
@@ -2444,6 +2447,7 @@ export class Sessions implements ToolSessions {
           opened = await opening;
         } finally {
           live.opening = undefined;
+          if (live.record.archivedAt !== null) this.#trimArchived();
         }
         if (this.#closed) return;
         if (generation !== live.generation) {
@@ -2578,7 +2582,7 @@ export class Sessions implements ToolSessions {
         ) {
           return this.#drop(live, "a refused mode that cannot be read");
         }
-        this.#options.modes.narrow(live.record.agent, event.mode, event.text);
+        this.#options.modes.narrow(live.record.agent, event.mode, diagnostic(event.text));
         return;
       }
       case "conversation-gone": {
@@ -3011,6 +3015,7 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
+    if (outcome.kind === "failed") outcome = { ...outcome, error: diagnostic(outcome.error) };
     const now = this.#clock.now();
     const limit =
       outcome.kind === "failed" && outcome.limit
@@ -4120,6 +4125,10 @@ function errorKind(error: unknown): string {
   return typeof error;
 }
 
+function diagnostic(text: string): string {
+  return text.includes(handoverOpening) ? "The agent could not complete the request." : text;
+}
+
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return diagnostic(error instanceof Error ? error.message : String(error));
 }

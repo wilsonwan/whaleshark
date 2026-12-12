@@ -176,6 +176,56 @@ test("closing revokes the old grant and commits one switch before the directory 
   ).toEqual(["first", "/command"]);
 });
 
+test.each(["mode-refused", "throw", "turn-ended"])(
+  "a %s diagnostic cannot copy the prompt into logs or the failed turn",
+  async (path) => {
+    const h = scene();
+    const session = h.start();
+    await h.send(session, "history marker");
+    h.report(done);
+    await h.change(session);
+    const prompt = h.prefix(session) + "new message";
+    if (path === "throw") h.other.failures.turn = new Error(prompt);
+    await h.send(session, "new message");
+    if (path === "mode-refused") {
+      h.other.report({ type: "mode-refused", mode: "ask", text: prompt });
+      expect(h.sessions.conversation().modes.offers("other", "ask")).toBe(false);
+      h.other.report(done);
+    } else {
+      if (path === "turn-ended")
+        h.other.report({ type: "turn-ended", outcome: "failed", error: prompt });
+      expect(h.items(session).at(-1)).toMatchObject({
+        kind: "turn-end",
+        error: "The agent could not complete the request.",
+      });
+      expect(h.record(session).pendingHandover).toBe(2);
+    }
+    expect([...h.logs, ...h.raw].join("\n")).not.toMatch(
+      /Whaleshark prepared|history marker|new message/,
+    );
+  },
+);
+
+test.each(["failed", "refused"] as const)(
+  "a %s mode change keeps an echoed handover out of its reply and log",
+  async (outcome) => {
+    const h = scene();
+    const session = await h.started();
+    h.report(done);
+    await h.change(session);
+    await h.send(session, "mode marker");
+    h.other.report(done);
+    h.other.manual.switches = true;
+    const changing = h.sessions.setMode({ session, mode: "ask" });
+    await tick();
+    h.other.pending[0]!.settle({ outcome, text: h.other.last().turns[0]! });
+    await expect(changing).rejects.toMatchObject({
+      message: "The agent could not complete the request.",
+    });
+    expect(h.logs.join("\n")).not.toMatch(/Whaleshark prepared|mode marker/);
+  },
+);
+
 test("the fixed prefix survives crash recovery, a reference, lost conversations and failed starts, until done before a drain", async () => {
   let h = scene();
   const session = await h.started();
@@ -269,13 +319,15 @@ test("a second pending switch replaces the first, and synchronous completion con
   expect(h.last().turns.at(-1)).toBe("next");
 });
 
-test.each(["missing", "wrong destination", "invalid"])(
+test.each(["missing", "wrong destination", "invalid", "revised"])(
   "a %s handover fails the message without submitting it",
   async (problem) => {
     const h = scene();
     const session = h.start();
     await h.change(session);
     if (problem === "missing") h.db.exec("DELETE FROM timeline_items");
+    else if (problem === "revised")
+      h.db.exec("UPDATE timeline_items SET rev=2, body=json_set(body,'$.rev',2)");
     else
       h.db
         .prepare("UPDATE timeline_items SET body=json_set(body,?,?)")
@@ -289,6 +341,34 @@ test.each(["missing", "wrong destination", "invalid"])(
     expect(h.record(session).pendingHandover).toBe(1);
   },
 );
+
+test("completion before prompt submission cannot consume the pending handover", async () => {
+  const h = scene();
+  const session = h.start();
+  await h.change(session);
+  const open = h.second.open.bind(h.second);
+  h.second.open = async (options) => {
+    options.report(done);
+    return open(options);
+  };
+  await h.send(session, "before submission");
+  expect(h.other.last().turns).toEqual([]);
+  expect(h.record(session).pendingHandover).toBe(1);
+  await h.send(session, "retry");
+  expect(h.other.last().turns).toEqual([h.prefix(session) + "retry"]);
+});
+
+test("consuming an earlier handover cannot clear a later switch", async () => {
+  const h = scene();
+  const session = h.start();
+  await h.change(session);
+  await h.change(session, "test");
+  new SessionStore(h.db).consumeHandover(session, 1);
+  expect(h.record(session).pendingHandover).toBe(2);
+  const again = scene(h.db);
+  await again.send(session);
+  expect(again.last().turns).toEqual([again.prefix(session) + "next"]);
+});
 
 test("the old grant survives a build refusal, including a secret given after a matching history entry", async () => {
   const h = scene();
@@ -318,6 +398,44 @@ test("the old grant survives a build refusal, including a secret given after a m
   await h.change(session);
   expect(h.prefix(session)).not.toContain("Registry token");
 });
+
+test("idle expiry during the destination check cannot bypass the old generation’s secrets", async () => {
+  const h = scene();
+  const session = h.start();
+  const value = "held-before-idle";
+  await h.send(session, "message " + value);
+  const ask = await h.ask(session);
+  h.answer(session, h.openRequest(session), { kind: "secret", value });
+  await ask.result;
+  h.report(done);
+  h.clock.advance(idleCloseMs - 1);
+  const gate = barrier<AgentCheck>();
+  const switching = h.change(session, "other", () => gate.promise);
+  await tick();
+  h.clock.advance(1);
+  await tick();
+  expect(h.last().closes).toBe(1);
+  gate.release(ready);
+  await expect(switching).rejects.toMatchObject(busy);
+  expect(h.record(session).agent).toBe("test");
+  expect(h.items(session).some((item) => item.kind === "agent-switch")).toBe(false);
+  expect([...h.raw, ...h.logs].join("")).not.toContain(value);
+});
+
+test.each(["Test agent", "Other agent"])(
+  "active secrets in the display name %s prevent a switch",
+  async (value) => {
+    const h = scene();
+    const session = await h.started();
+    const ask = await h.ask(session);
+    h.answer(session, h.openRequest(session), { kind: "secret", value });
+    await ask.result;
+    h.report(done);
+    await expect(h.change(session)).rejects.toMatchObject(unavailable);
+    expect(h.last().closes).toBe(0);
+    expect(h.items(session).some((item) => item.kind === "agent-switch")).toBe(false);
+  },
+);
 
 test.each(["check", "close"])(
   "a claim during %s refuses overlapping operations and keeps an upload pending",
@@ -396,6 +514,55 @@ test("a stopped opening excludes another switch or open through its late close",
   expect(h.last().turns).toEqual(["retry"]);
 });
 
+async function fillArchive(h: ReturnType<typeof scene>) {
+  for (let i = 0; i <= maxHeldArchived; i++)
+    await h.sessions.archive({ session: h.start(), archived: true });
+}
+
+test("an archived opening and its subsequent close exclude switches even under cache pressure", async () => {
+  const h = scene();
+  const session = h.start();
+  const opening = barrier();
+  const closing = barrier();
+  h.failures.hold = opening.promise;
+  h.gates.close = closing.promise;
+  await h.send(session);
+  const stopped = h.sessions.stop({ session });
+  h.clock.advance(5000);
+  await stopped;
+  await h.sessions.archive({ session, archived: true });
+  await fillArchive(h);
+  await expect(h.change(session)).rejects.toMatchObject(busy);
+  opening.release();
+  await tick();
+  await fillArchive(h);
+  await expect(h.change(session)).rejects.toMatchObject(busy);
+  expect(h.other.opened).toHaveLength(0);
+  closing.release();
+  await tick();
+  await h.change(session);
+  expect(h.record(session).agent).toBe("other");
+});
+
+test.each([10001, 30001])(
+  "a close that finishes after %i ms cannot beat a delayed timer",
+  async (ms) => {
+    const h = scene();
+    const session = await h.started();
+    h.report(done);
+    const gate = barrier();
+    h.gates.close = gate.promise;
+    const switching = h.change(session);
+    await tick();
+    expect(h.tokens.ofSession(session)).toBeUndefined();
+    h.clock.jump(ms);
+    gate.release();
+    await expect(switching).rejects.toMatchObject(ms > 30000 ? expired : unavailable);
+    expect(h.record(session).agent).toBe("test");
+    await h.change(session);
+  },
+);
+
 test.each(["failure", "timeout", "changed", "shutdown"])(
   "a close ending in %s does not commit or restore authority",
   async (end) => {
@@ -456,6 +623,38 @@ test("only four calls hold histories, including while checking, and expired call
   await h.change(session);
 });
 
+test("a signed-out destination leaves the old agent open", async () => {
+  const h = scene();
+  const session = await h.started();
+  h.report(done);
+  await expect(
+    h.change(session, "other", async () => ({
+      state: "signed-out",
+      version: "1",
+      message: "Sign in first",
+    })),
+  ).rejects.toMatchObject({ code: "agent_unavailable", message: "Sign in first" });
+  expect(h.last().closes).toBe(0);
+  expect(h.record(session).agent).toBe("test");
+});
+
+test("the switch rechecks holds after the old agent closes", async () => {
+  const h = scene();
+  const session = await h.started();
+  h.report(done);
+  const gate = barrier();
+  h.gates.close = gate.promise;
+  const change = h.change(session);
+  await tick();
+  expect(h.tokens.ofSession(session)).toBeUndefined();
+  h.sessions.setHold(session, { reason: "wait", until: h.clock.now() + 10000 });
+  gate.release();
+  await expect(change).rejects.toMatchObject({
+    message: "An agent holds this session working. Stop it before switching.",
+  });
+  expect(h.record(session).agent).toBe("test");
+});
+
 test("a hold or runtime mode refusal during the check wins before close", async () => {
   const h = scene();
   const session = await h.started();
@@ -497,8 +696,9 @@ test("a claim survives archived cache eviction and keeps a later title", async (
   const gate = barrier<AgentCheck>();
   const switching = h.change(session, "other", () => gate.promise);
   await tick();
-  for (let i = 0; i <= maxHeldArchived; i++)
-    await h.sessions.archive({ session: h.start(), archived: true });
+  await fillArchive(h);
+  expect(() => h.sessions.send({ session, text: "after eviction" })).toThrow(busy.message);
+  await expect(h.change(session, "absent")).rejects.toMatchObject(busy);
   await expect(h.sessions.archive({ session, archived: false })).rejects.toMatchObject(busy);
   h.sessions.rename({ session, title: "new" });
   gate.release(ready);
@@ -627,6 +827,8 @@ test("compaction, mode, model and each stored queue kind exclude a switch", asyn
   h.report(done);
   h.manual.switches = h.manual.modelSwitches = true;
   const mode = h.sessions.setMode({ session, mode: "ask" });
+  await tick();
+  await expect(h.change(session)).rejects.toMatchObject(busy);
   const model = h.sessions.setModel({ session, model: null, thinkingLevel: null });
   await tick();
   await expect(h.change(session)).rejects.toMatchObject(busy);
@@ -730,6 +932,9 @@ test("a parent switch respects child reservations, active descendants and ceilin
     state: "working",
     mode: "accept-edits",
   });
+  const stored = new SessionStore(h.db);
+  expect(stored.session(first)?.mode).toBe("ask");
+  expect(stored.session(second)?.mode).toBe("ask");
   expect(h.data(first)).toMatchObject({ startedBy: caller, parent: caller, mode: "ask" });
   expect(h.data(second)).toMatchObject({ parent: first, mode: "ask" });
   await expect(switchTo(sessions, first, "high")).rejects.toMatchObject({
@@ -746,6 +951,69 @@ test("a parent switch respects child reservations, active descendants and ceilin
     text: "again",
   });
 });
+
+function family() {
+  const seed = scene();
+  const parent = seed.start();
+  const child = seed.start();
+  seed.db
+    .prepare("UPDATE sessions SET parent_id=?,started_by=? WHERE id=?")
+    .run(parent, parent, child);
+  return { parent, child, db: seed.db };
+}
+
+test("a restored child's higher stored mode stays under the effective parent ceiling", async () => {
+  const { db, parent, child } = family();
+  new SessionStore(db).setMode(parent, "ask");
+  const h = scene(db);
+  expect(h.record(child).mode).toBe("full-access");
+  await h.change(child);
+  expect(h.record(child).mode).toBe("ask");
+});
+
+test("a descendant hold excludes the parent switch without a live turn", async () => {
+  const { db, parent, child } = family();
+  const h = scene(db);
+  h.sessions.setHold(child, { reason: "held", until: h.clock.now() + 10000 });
+  await expect(h.change(parent)).rejects.toMatchObject(subagents);
+  h.sessions.setHold(child, undefined);
+  await h.change(parent);
+});
+
+test("a tree stop excludes switching an idle parent until the child has settled", async () => {
+  const { db, parent, child } = family();
+  const h = scene(db);
+  await h.send(child);
+  const stopping = h.sessions.stop({ session: parent });
+  await expect(h.change(parent)).rejects.toMatchObject(busy);
+  h.report(done);
+  await stopping;
+  await h.change(parent);
+});
+
+test.each(["parent", "child"])(
+  "a %s switch blocks a switch in the other direction",
+  async (first) => {
+    const { db, parent, child } = family();
+    const h = scene(db);
+    const gate = barrier<AgentCheck>();
+    const [target, other] =
+      first === "parent" ? ([parent, child] as const) : ([child, parent] as const);
+    const switching = h.change(target, "other", () => gate.promise);
+    await tick();
+    const get = vi.fn(available.get);
+    await expect(h.change(other, "other", get)).rejects.toMatchObject(busy);
+    expect(get).not.toHaveBeenCalled();
+    if (first === "child")
+      await expect(h.sessions.setMode({ session: parent, mode: "ask" })).rejects.toMatchObject(
+        busy,
+      );
+    else expect(() => h.sessions.send({ session: child, text: "later" })).toThrow(busy.message);
+    gate.release(ready);
+    await switching;
+    expect(h.record(other).agent).toBe("test");
+  },
+);
 
 test("tool sends and starts respect the claim before delivering anything", async () => {
   const h = tools();

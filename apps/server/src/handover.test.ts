@@ -213,6 +213,19 @@ test.each(["rows", "bytes"])(
   },
 );
 
+test("the byte budget excludes a row that crosses 8 MiB by one byte", () => {
+  const { add, store, build } = scene();
+  add(note, 201);
+  for (let i = 0; i < 7; i++) add(hidden, maxItemBytes);
+  add(hidden, maxItemBytes - 200);
+  expect([...store.recentItems("s")]).toHaveLength(8);
+  expect(build()).toEqual({
+    kept: 0,
+    leftOut: 1,
+    handover: header + '["Earlier entries left out",1]\n</record>',
+  });
+});
+
 test("an oversized first user and invalid content cannot supply the task", () => {
   const { add, build } = scene();
   add(user, maxItemBytes + 1);
@@ -249,6 +262,24 @@ test("a full handover, the omission line and the combined input limits count esc
   expect(build().handover.startsWith(first.slice(0, -9) + '["Earlier entries left out",1]\n')).toBe(
     true,
   );
+});
+
+test("one extra quoted code point drops the oldest eligible row, and the prefix has its own limit", () => {
+  const { add, build } = scene();
+  add(user);
+  for (let i = 0; i < 14; i++) add({ ...agent, text: "x".repeat(4000) });
+  const before = build().handover;
+  const line = '["Agent","Person",""]\n';
+  const text = "x".repeat(60001 - before.length - line.length);
+  add({ ...agent, text });
+  expect(build().leftOut).toBe(1);
+  expect(build().kept).toBe(15);
+  const oversized = before.slice(0, -9) + JSON.stringify(["Agent", "Person", text]) + "\n</record>";
+  expect(oversized).toHaveLength(60001);
+  const prompt = oversized + "\n\n" + "m".repeat(99999);
+  expect(prompt).toHaveLength(160002);
+  expect(() => piInput("p", "prompt", prompt, [], true)).toThrow();
+  expect(() => openCodeInput("p", prompt, [])).toThrow();
 });
 
 test("a gap before the first message stays ahead of it and does not swallow newer rows", () => {

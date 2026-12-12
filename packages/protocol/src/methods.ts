@@ -231,11 +231,11 @@ export const methods = {
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
-  /** Switches a session to another permission mode its agent offers. */
   "sessions.switchAgent": {
     params: sessionsSwitchAgentParamsSchema,
     result: sessionsSwitchAgentResultSchema,
   },
+  /** Switches a session to another permission mode its agent offers. */
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Switches a session's model and thinking level together. */
   "sessions.setModel": {
