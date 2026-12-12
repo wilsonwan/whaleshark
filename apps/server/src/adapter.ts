@@ -187,6 +187,8 @@ export interface AdapterSession {
    * makes sure that the agent never acts later on a steered message it has not taken.
    */
   interrupt(): void;
+  /** For agents with stopSubagent. Resolves only on confirmation or failure, never rejects. */
+  stopSubagent?(key: string): Promise<SubagentStop>;
   /**
    * Hands the user's text and the message's attachments, as `startTurn` takes them, to the
    * agent, to be taken into the running turn, and reports
@@ -243,6 +245,8 @@ export interface AdapterAttachment {
   path: string;
 }
 
+export type SubagentStop = { outcome: "stopped" } | { outcome: "failed"; text: string };
+
 export type ModeSwitch =
   | { outcome: "switched" }
   | { outcome: "refused"; text: string }
@@ -276,7 +280,7 @@ export type AdapterEvent =
   | { type: "limits"; limits: ReportedLimits }
   | UsageEvent
   /** A new item, with a key of the adapter's own, unique within the session. */
-  | { type: "item-added"; key: string; content: ReportedContent }
+  | { type: "item-added"; key: string; content: ReportedContent; replacesSubagent?: string }
   /**
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
    * text appended to it has made, in place of the content's own.

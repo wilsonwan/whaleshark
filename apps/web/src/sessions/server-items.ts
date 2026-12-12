@@ -85,6 +85,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         size: item.size,
         removed: item.removed,
       };
+    case "subagent":
     case "notice":
     case "unknown":
       return { ...fields, kind: "unknown" };

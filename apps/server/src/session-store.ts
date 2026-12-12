@@ -367,6 +367,16 @@ export class SessionStore {
       .map(sessionRecord);
   }
 
+  sessionsWithOpenSubagents(): SessionRecord[] {
+    return this.db
+      .prepare(
+        `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees}
+       WHERE s.id IN (SELECT session_id FROM timeline_items WHERE open = 1 AND json_extract(body, '$.kind') = 'subagent')`,
+      )
+      .all()
+      .map(sessionRecord);
+  }
+
   /** The stored sessions whose turn a server stop or crash cut. */
   interrupted(): SessionRecord[] {
     return this.db
