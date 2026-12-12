@@ -34,6 +34,12 @@ function setup() {
       machine: "local",
       reason: "timeout" as const,
     })),
+    upload: vi.fn(async () => ({
+      outcome: "failure" as const,
+      machine: "local",
+      reason: "timeout" as const,
+    })),
+    dropUpload: vi.fn(),
     retry: vi.fn(),
     acknowledge: vi.fn(),
     attachPage: vi.fn((sink: PageSink | undefined) => {
@@ -60,6 +66,14 @@ describe("the server bridge", () => {
     expect(connection.request).toHaveBeenCalledWith("ping", {}, undefined, undefined);
     await send(serverChannels.request, own, "ping", {}, { timeoutMs: 60_000 }, "local");
     expect(connection.request).toHaveBeenLastCalledWith("ping", {}, { timeoutMs: 60_000 }, "local");
+    const bytes = new ArrayBuffer(1);
+    const params = { name: "n", size: 1 };
+    expect(await send(serverChannels.upload, own, params, bytes, 3, "local")).toMatchObject({
+      reason: "timeout",
+    });
+    expect(connection.upload).toHaveBeenCalledWith(params, bytes, 3, "local");
+    send(serverChannels.dropUpload, own, 3, "local");
+    expect(connection.dropUpload).toHaveBeenCalledWith(3, "local");
     send(serverChannels.retry, own);
     expect(connection.retry).toHaveBeenCalledOnce();
     send(serverChannels.acknowledge, own, 3);
@@ -80,6 +94,12 @@ describe("the server bridge", () => {
     };
     expect(send(serverChannels.getState, event)).toBeUndefined();
     expect(send(serverChannels.request, event, "ping", {})).toBeUndefined();
+    expect(
+      send(serverChannels.upload, event, { name: "n", size: 0 }, new ArrayBuffer(0), 3, "local"),
+    ).toBeUndefined();
+    send(serverChannels.dropUpload, event, 3, "local");
+    expect(connection.upload).not.toHaveBeenCalled();
+    expect(connection.dropUpload).not.toHaveBeenCalled();
     send(serverChannels.retry, event);
     send(serverChannels.acknowledge, event, 1);
     expect(connection.request).not.toHaveBeenCalled();

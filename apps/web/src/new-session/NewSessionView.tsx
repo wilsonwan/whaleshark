@@ -3,12 +3,13 @@ import { useState } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { commandById, runCommand } from "../commands/registry";
+import { clearNewSessionAttachments, readyFiles, useDraft } from "../composer/drafts";
+import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
-import { clearFailure, useFailure } from "../composer/failures";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
 import { modeItems } from "../permissions/ModePicker";
 import { startingMode, type PermissionMode } from "../permissions/modes";
-import { useSource, useSourceState, type Agent } from "../sessions/data";
+import { noCapabilities, useSource, useSourceState, type Agent } from "../sessions/data";
 import { Button } from "../ui/Button";
 import { KeyHint } from "../ui/KeyHint";
 import { Select } from "../ui/Select";
@@ -91,7 +92,6 @@ export function NewSessionView() {
   const { draft, project: rememberedProject, agent: rememberedAgent, starting } = useMemory();
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, newSessionKey);
-  const failure = useFailure(newSessionKey);
   const projects = state?.projects ?? [];
   const project = startingProject(projects, rememberedProject);
   const agents = list.status === "listed" ? list.agents : [];
@@ -124,16 +124,24 @@ export function NewSessionView() {
       ? picked.mode
       : starts;
   const message = messageText(draft);
-  const canStart = message !== "" && project !== null && agent !== null && !starting;
+  const { draft: inputs, machine, chips } = useDraft(newSessionKey);
+  const reason = blockedBy(chips, chosenAgent?.capabilities);
+  const canStart =
+    !reason &&
+    (message !== "" || chips.length > 0) &&
+    project !== null &&
+    agent !== null &&
+    !starting;
   const unavailable = list.status === "listed" ? agents[0]?.message : undefined;
 
   const send = () => {
     if (!canStart) return;
-    clearFailure(newSessionKey);
+    inputs.update({ failure: null });
     void startNewSession(source, {
       project,
       agent,
       text: message,
+      ...(chips.length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
       model,
       thinkingLevel: level,
@@ -150,17 +158,21 @@ export function NewSessionView() {
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
         <div data-column className={`${composerColumn} flex flex-col gap-2 pb-4`}>
           <MessageField
+            key={machine}
+            draft={inputs}
+            capabilities={chosenAgent?.capabilities ?? noCapabilities}
+            target={project ? { project } : null}
             focusKey={newSessionKey}
             value={draft}
             onChange={(next) => {
+              clearNewSessionAttachments(next ? inputs : undefined);
               remember({ draft: next });
-              clearFailure(newSessionKey);
+              inputs.update({ failure: null });
             }}
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
-            failure={failure}
             readOnly={starting}
-            action={<SendButton onClick={send} disabled={!canStart} />}
+            action={<SendButton onClick={send} disabled={!canStart} reason={reason} />}
           />
           <div role="status" className="px-3 text-small text-muted empty:hidden">
             {starting ? "Starting the session" : null}

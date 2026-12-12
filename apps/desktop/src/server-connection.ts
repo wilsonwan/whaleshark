@@ -1,7 +1,11 @@
+import { isArrayBuffer } from "node:util/types";
 import {
   CallError,
   ClientConnection,
+  attachmentsUploadParamsSchema,
   byeReason,
+  maxConnectionUploads,
+  uploadTimeLimitMs,
   describeIssue,
   isMethodName,
   methods,
@@ -73,6 +77,7 @@ export const maxUnackedBytes = 8 * 1024 * 1024;
 /** The bytes a page writes and reads on a carrier: the socket in the app, a fake in tests. */
 export interface Carrier {
   write(bytes: Uint8Array): void;
+  unsentBytes(): number;
   /** Closes the carrier at once. */
   close(): void;
 }
@@ -83,6 +88,7 @@ export interface CarrierEvents {
   failed(failure: ConnectFailure): void;
   data(bytes: Uint8Array): void;
   closed(): void;
+  drained?(): void;
 }
 
 export type OpenCarrier = (events: CarrierEvents) => Carrier;
@@ -169,6 +175,7 @@ export function backoffWait(
 }
 
 const encoder = new TextEncoder();
+const uploadParams = attachmentsUploadParamsSchema.omit({ transfer: true });
 
 export function connectionNumbers(): () => number {
   let last = 0;
@@ -213,6 +220,7 @@ export class ServerConnection {
   /** The size of each event the page has not acknowledged, oldest first. */
   #unacked: number[] = [];
   #unackedBytes = 0;
+  #uploads = new Map<number, AbortController>();
 
   constructor(options: ServerConnectionOptions) {
     this.#options = options;
@@ -289,6 +297,7 @@ export class ServerConnection {
 
   /** Forgets what the page had not acknowledged: the page that held it is gone. */
   pageReset(): void {
+    for (const upload of this.#uploads.values()) upload.abort();
     this.#unacked = [];
     this.#unackedBytes = 0;
   }
@@ -364,6 +373,68 @@ export class ServerConnection {
     });
   }
 
+  async upload(
+    params: unknown,
+    bytes: unknown,
+    id: unknown,
+    requestedMachine: unknown,
+  ): Promise<RequestOutcome> {
+    const machine = this.#machine;
+    const attempt = this.#attempt;
+    const connection = attempt?.connection;
+    if (
+      requestedMachine !== machine ||
+      !attempt ||
+      connection === undefined ||
+      attempt.client.end
+    ) {
+      return { outcome: "failure", machine, reason: "not_connected" };
+    }
+    const parsed = uploadParams.safeParse(params);
+    if (
+      !parsed.success ||
+      !isArrayBuffer(bytes) ||
+      bytes.byteLength !== parsed.data.size ||
+      typeof id !== "number" ||
+      !Number.isSafeInteger(id) ||
+      this.#uploads.has(id)
+    ) {
+      return { outcome: "error", machine, code: "invalid_params", message: "Invalid upload." };
+    }
+    if (this.#uploads.size >= maxConnectionUploads) {
+      return {
+        outcome: "error",
+        machine,
+        code: "too_many_uploads",
+        message: "Too many uploads at once. Try again when one finishes.",
+      };
+    }
+    const upload = new AbortController();
+    this.#uploads.set(id, upload);
+    const timer = setTimeout(() => upload.abort("timeout"), uploadTimeLimitMs);
+    try {
+      const result = await attempt.client.upload(
+        { name: parsed.data.name, bytes: new Uint8Array(bytes) },
+        { signal: upload.signal },
+      );
+      return { outcome: "result", machine, connection, result };
+    } catch (error) {
+      if (!upload.signal.aborted) return callOutcome(error, machine);
+      return {
+        outcome: "failure",
+        machine,
+        reason: error === "timeout" ? "timeout" : "connection_lost",
+      };
+    } finally {
+      clearTimeout(timer);
+      this.#uploads.delete(id);
+    }
+  }
+
+  dropUpload(id: unknown, machine: unknown): void {
+    if (machine === this.#machine && typeof id === "number") this.#uploads.get(id)?.abort();
+  }
+
   /** Closes the socket at once and makes no further attempt. Waiting requests are dropped. */
   close(): void {
     if (this.#closed) return;
@@ -389,6 +460,7 @@ export class ServerConnection {
       client: new ClientConnection({
         app: this.#options.app,
         write: (bytes) => attempt.carrier?.write(bytes),
+        unsentBytes: () => attempt.carrier!.unsentBytes(),
         close: () => attempt.carrier?.close(),
         onEvent: (event) => this.#onEvent(attempt, event),
         onEnd: (end) => this.#onEnd(attempt, end),
@@ -415,6 +487,7 @@ export class ServerConnection {
       },
       data: (bytes) => attempt.client.receive(bytes),
       closed: () => attempt.client.streamClosed(),
+      drained: () => attempt.client.drained(),
     });
   }
 
