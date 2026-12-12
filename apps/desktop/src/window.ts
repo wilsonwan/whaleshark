@@ -27,3 +27,18 @@ export function windowOptions(
     },
   };
 }
+
+export function allowPermission(
+  permission: string,
+  page: string,
+  request: { requestingUrl?: string; isMainFrame?: boolean; mediaTypes?: readonly string[] },
+) {
+  if (permission === "display-capture") return false;
+  if (permission !== "media") return true;
+  return (
+    request.isMainFrame === true &&
+    request.requestingUrl === page &&
+    request.mediaTypes?.length === 1 &&
+    request.mediaTypes[0] === "audio"
+  );
+}

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import { windowOpenHandler } from "./links";
@@ -11,10 +12,11 @@ import { sshLinks } from "./ssh/link";
 import { MachineRegistry } from "./ssh/machines";
 import { MachineStore } from "./ssh/store";
 import { socketCarrier } from "./socket-carrier";
-import { windowOptions } from "./window";
+import { allowPermission, windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
 const smoke = process.argv.includes("--smoke");
+if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 // The smoke check starts from empty storage, so it sees the default appearance.
 const smokeUserData = app.commandLine.getSwitchValue("smoke-user-data");
 if (smoke && smokeUserData) app.setPath("userData", smokeUserData);
@@ -79,8 +81,27 @@ async function openWindow() {
     installSmokeChecks(window, { project, fail, pass: () => app.exit(0) });
   }
   const port = app.commandLine.getSwitchValue("web-dev-port");
-  if (!smoke && /^\d{1,5}$/.test(port)) await window.loadURL(`http://127.0.0.1:${port}/`);
-  else await window.loadFile(join(__dirname, "../../web/dist/index.html"));
+  const page =
+    !smoke && /^\d{1,5}$/.test(port)
+      ? `http://127.0.0.1:${port}/`
+      : pathToFileURL(join(__dirname, "../../web/dist/index.html")).href;
+  const contents = window.webContents;
+  contents.session.setPermissionRequestHandler((sender, permission, answer, details) => {
+    answer(
+      allowPermission(permission, page, {
+        ...details,
+        isMainFrame: sender === contents && details.isMainFrame,
+      }),
+    );
+  });
+  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
+    allowPermission(permission, page, {
+      requestingUrl: details.requestingUrl,
+      isMainFrame: sender === contents && !details.embeddingOrigin,
+      mediaTypes: details.mediaType ? [details.mediaType] : [],
+    }),
+  );
+  await window.loadURL(page);
 }
 app.whenReady().then(openWindow).catch(fail);
 app.on("window-all-closed", () => (smoke ? app.exit(1) : app.quit()));

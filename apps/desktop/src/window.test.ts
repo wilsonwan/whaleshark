@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { windowOptions } from "./window";
+import { allowPermission, windowOptions } from "./window";
 
 const largeScreen = { width: 2560, height: 1440 };
 
@@ -35,4 +35,19 @@ describe("window options", () => {
     expect([options.width, options.height]).toEqual([1366, 728]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
+});
+
+test("only the app's main page can ask for audio alone", () => {
+  const page = "file:///app/index.html";
+  const audio = { requestingUrl: page, isMainFrame: true, mediaTypes: ["audio"] };
+  expect(allowPermission("media", page, audio)).toBe(true);
+  for (const mediaTypes of [undefined, [], ["video"], ["audio", "video"]]) {
+    expect(allowPermission("media", page, { ...audio, mediaTypes })).toBe(false);
+  }
+  for (const requestingUrl of ["file:///elsewhere.html", "https://example.org/"]) {
+    expect(allowPermission("media", page, { ...audio, requestingUrl })).toBe(false);
+  }
+  expect(allowPermission("media", page, { ...audio, isMainFrame: false })).toBe(false);
+  expect(allowPermission("display-capture", page, audio)).toBe(false);
+  expect(allowPermission("notifications", page, {})).toBe(true);
 });

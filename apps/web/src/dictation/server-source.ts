@@ -1,12 +1,8 @@
-import type { DictationState, MethodName, Params } from "@whaleshark/protocol";
+import type { MethodName, Params } from "@whaleshark/protocol";
+import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
-import type {
-  DictationSource,
-  DictationStatus,
-  MachineDictation,
-  UnavailableReason,
-} from "./source";
+import type { DictationSource, DictationStatus, UnavailableReason } from "./source";
 
 const dictationFeature = "dictation";
 
@@ -14,14 +10,6 @@ export const resubscribeMs = 5000;
 
 export interface DictationServerSource extends DictationSource {
   close: () => void;
-}
-
-function machineDictation(state: DictationState): MachineDictation {
-  const dictating = (state as { dictating?: unknown }).dictating;
-  return {
-    ...state,
-    dictating: dictating !== undefined && dictating !== null && dictating !== false,
-  };
 }
 
 const unavailable = (reason: UnavailableReason): DictationStatus => ({
@@ -54,7 +42,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       if (asked !== subscription) return;
       if (outcome.outcome === "result" && outcome.connection === on) {
         if (!eventSinceSubscribe) {
-          publish({ status: "available", state: machineDictation(outcome.result) });
+          publish({ status: "available", state: outcome.result });
         }
         return;
       }
@@ -89,7 +77,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     }
     if (event.connection !== connection || event.name !== "dictation.changed") return;
     eventSinceSubscribe = true;
-    publish({ status: "available", state: machineDictation(event.data) });
+    publish({ status: "available", state: event.data });
   }
 
   const stopStates = server.onStateChange((next) => {
@@ -111,6 +99,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
 
   return {
     sample: false,
+    microphone: browserMicrophone,
     state: () => status,
     subscribe: (listener) => {
       listeners.add(listener);

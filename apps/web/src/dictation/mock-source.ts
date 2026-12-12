@@ -1,3 +1,4 @@
+import type { Microphone } from "./microphone";
 import { errorCode, type DictationModel, type ModelDownload } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import type {
@@ -114,9 +115,15 @@ export interface MockDictationSource extends DictationSource {
 export function createMockDictationSource({
   ticker,
   initial = sampleDictation(),
+  microphone = {
+    inputs: async () => [],
+    watchInputs: () => () => {},
+    start: async () => async () => {},
+  },
 }: {
   ticker: Ticker;
   initial?: MachineDictation;
+  microphone?: Microphone;
 }): MockDictationSource {
   let machine = initial;
   let unavailable: UnavailableReason | null = null;
@@ -182,6 +189,7 @@ export function createMockDictationSource({
 
   return {
     sample: true,
+    microphone,
     state: () => status,
     subscribe: (listener) => {
       listeners.add(listener);
