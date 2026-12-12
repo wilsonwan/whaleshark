@@ -1,0 +1,112 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { temporaryFolder } from "../apps/server/src/test-support.ts";
+import type { TimelineItem } from "../packages/protocol/src/index.ts";
+import { configDigest, observations, passed, services } from "./opencode-check.ts";
+
+test("a change in either global configuration changes the check, unrelated files do not", async () => {
+  const root = await temporaryFolder();
+  try {
+    const dir = join(root.path, ".config", "opencode");
+    await mkdir(dir, { recursive: true });
+    const digest = () => configDigest(root.path);
+    const initial = await digest();
+    await writeFile(join(dir, "other"), "text");
+    expect(await digest()).toBe(initial);
+    await writeFile(join(dir, "opencode.json"), "{}");
+    const first = await digest();
+    expect(first).not.toBe(initial);
+    await writeFile(join(dir, "opencode.jsonc"), "{}");
+    expect(await digest()).not.toBe(first);
+  } finally {
+    await root.remove();
+  }
+});
+
+test("finds service pids without counting private servers or inspecting their environment", async () => {
+  const root = await temporaryFolder();
+  try {
+    for (const [id, name, args] of [
+      ["1", "opencode", "serve\0--service"],
+      ["2", "opencode", "serve"],
+      ["3", "other", "serve\0--service"],
+      ["4", "opencode", "--service"],
+    ]) {
+      await mkdir(join(root.path, id));
+      await writeFile(join(root.path, id, "comm"), name);
+      await writeFile(join(root.path, id, "cmdline"), name + "\0" + args + "\0");
+    }
+    expect(await services(root.path)).toEqual(["1"]);
+  } finally {
+    await root.remove();
+  }
+});
+
+test("counts routes and dropped event types without reporting bodies, ids or peer text", () => {
+  expect(
+    observations(
+      [
+        "time id OpenCode POST /api/session/ses_a/prompt private",
+        "time id OpenCode POST /api/session/ses_b/prompt private",
+        "time id OpenCode GET /api/session/ses_c/message?cursor=private",
+        "time id OpenCode dropped session.idle",
+        "time id stderr: private",
+      ].join("\n"),
+    ),
+  ).toEqual([
+    "POST /api/session/{id}/prompt × 2",
+    "GET /api/session/{id}/message × 1",
+    "dropped session.idle × 1",
+  ]);
+});
+
+test("checks each turn against its own result, including the file, diff and remembered word", () => {
+  const envelope = { id: "a", seq: 1, rev: 1, time: 1 };
+  const reply = {
+    ...envelope,
+    kind: "agent",
+    author: "OpenCode",
+    model: null,
+    streaming: false,
+    text: "ok",
+  } as const;
+  const tool = { ...envelope, kind: "tool", status: "done", duration: null } as const;
+  const command = {
+    ...tool,
+    tool: {
+      kind: "command",
+      command: "cat notes.txt",
+      output: "one",
+      outputTruncated: false,
+      exitCode: 0,
+    },
+  } satisfies TimelineItem;
+  const edit: TimelineItem = {
+    ...tool,
+    tool: {
+      kind: "edit",
+      changesOmitted: 0,
+      changes: [
+        {
+          path: "notes.txt",
+          change: "modified",
+          binary: false,
+          linesOmitted: 0,
+          hunks: [{ oldStart: 2, newStart: 2, lines: [{ text: "kumquat", kind: "added" }] }],
+        },
+      ],
+    },
+  };
+  const file = "one\nkumquat\nthree\n";
+  expect(passed(0, [reply], file)).toBe(true);
+  expect(passed(1, [command], file)).toBe(true);
+  expect(passed(1, [{ ...command, tool: { ...command.tool, exitCode: 3 } }], file)).toBe(false);
+  expect(passed(2, [reply, { ...envelope, kind: "turn-end", outcome: "stopped" }], file)).toBe(
+    true,
+  );
+  expect(passed(3, [edit], file)).toBe(true);
+  expect(passed(3, [edit], "")).toBe(false);
+  expect(passed(4, [{ ...reply, text: "kumquat" }], file)).toBe(true);
+  for (let index = 0; index < 5; index++) expect(passed(index, [], file)).toBe(false);
+});

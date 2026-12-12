@@ -12,6 +12,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
+import { openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
@@ -401,6 +402,26 @@ function withAdapters(adapters: readonly AgentAdapter[]): ServerSetup {
   };
 }
 
+export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      fileURLToPath(new URL("./opencode-stand-in.ts", import.meta.url)),
+      version,
+      scenario,
+    ],
+  };
+}
+
+function onlyOpenCode(scenario = "normal", version = "2.5.1"): ServerSetup {
+  return withAdapters([
+    openCodeAdapter({
+      locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
+    }),
+  ]);
+}
+
 function diskFull(): number {
   throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
 }
@@ -784,6 +805,16 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-old-later": onlyAcpChanging(() => acpStandIn({ version: acpOldStandInVersion })),
   "acp-unreadable-later": onlyAcpChanging(() => acpStandIn({ version: "unreadable" })),
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
+  opencode: onlyOpenCode(),
+  "opencode-old": onlyOpenCode("normal", "1.9.0"),
+  "opencode-unknown": onlyOpenCode("normal", "unreadable"),
+  "opencode-missing": onlyOpenCode("missing"),
+  "opencode-nonloopback": onlyOpenCode("nonloopback"),
+  "opencode-unprotected": onlyOpenCode("unprotected"),
+  "opencode-never": onlyOpenCode("never"),
+  "opencode-foreground": onlyOpenCode("foreground"),
+  "opencode-starting": onlyOpenCode("starting"),
+  "opencode-taken": onlyOpenCode("taken"),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
   "claude-code-unreadable": onlyClaudeCode(() => () => standIn("unreadable")),
