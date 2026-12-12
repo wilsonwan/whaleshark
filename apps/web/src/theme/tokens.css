@@ -6,6 +6,9 @@
 */
 
 :root {
+  --qr-light: light-dark(#ffffff, #ffffff);
+  --qr-dark: light-dark(#000000, #000000);
+
   --bg-canvas: light-dark(#ffffff, #101216);
   --bg-surface: light-dark(#f5f6f8, #16191f);
   --bg-surface-2: light-dark(#edeff3, #1d222b);
