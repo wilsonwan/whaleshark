@@ -1,0 +1,227 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+
+private fun Context.copyText(text: String) {
+    getSystemService(ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText("Text", text))
+}
+
+@Composable
+internal fun Copyable(text: String, markdown: Boolean = false, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    Box(
+        Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { show = true }) }
+            .semantics {
+                onLongClick("Copy text") {
+                    show = true
+                    true
+                }
+            }
+    ) {
+        content()
+        DropdownMenu(show, { show = false }) {
+            fun copy() {
+                context.copyText(text)
+                show = false
+            }
+            DropdownMenuItem(text = { Text("Copy text") }, onClick = ::copy)
+            if (markdown) DropdownMenuItem(text = { Text("Copy as Markdown") }, onClick = ::copy)
+        }
+    }
+}
+
+private const val PROSE_CHUNK_SIZE = 2048
+
+private fun String.chunkEnd(start: Int, size: Int): Int {
+    val end = minOf(start + size, length)
+    return if (end < length && this[end].isLowSurrogate() && this[end - 1].isHighSurrogate())
+        end - 1
+    else end
+}
+
+internal fun lineChunks(text: String): List<String> = buildList {
+    var start = 0
+    do {
+        val end = text.chunkEnd(start, 1024)
+        add(text.substring(start, end))
+        start = end
+    } while (start < text.length)
+}
+
+@Composable
+internal fun Monospace(text: String, reveal: Boolean = true) {
+    val lines = remember(text) { if (text.length > 1024) text.lines() else emptyList() }
+    @Composable
+    fun piece(value: String) {
+        Text(
+            remember(value, reveal) { if (reveal) revealHidden(value) else AnnotatedString(value) },
+            fontFamily = FontFamily.Monospace,
+            softWrap = false,
+            inlineContent = marks,
+        )
+    }
+    // Compose cannot measure an unbounded, megabyte-wide Text in a single layout.
+    if (lines.any { it.length > 1024 }) {
+        for (line in lines) {
+            val chunks = remember(line) { lineChunks(line) }
+            LazyRow(Modifier.fillMaxWidth().testTag("wide-line")) {
+                items(chunks.size) { piece(chunks[it]) }
+            }
+        }
+    } else {
+        Box(Modifier.horizontalScroll(rememberScrollState())) { piece(text) }
+    }
+}
+
+@Composable
+internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) {
+    val afterParsing by rememberUpdatedState(onParsed)
+    val latest by rememberUpdatedState(source)
+    var blocks by
+        remember(cache, source.id) {
+            mutableStateOf<List<MarkdownBlock>>(emptyList(), referentialEqualityPolicy())
+        }
+    LaunchedEffect(cache, source.id) {
+        snapshotFlow { latest }
+            .collect {
+                blocks = cache.read(it)
+                afterParsing()
+            }
+    }
+    var address by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        MarkdownBlocks(blocks) { address = it }
+        if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
+    }
+    address?.let { url ->
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { address = null },
+            title = { Text("Open link?") },
+            text = {
+                Text(
+                    remember(url) { revealHidden(url) },
+                    Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                Action("Open", "open-link") {
+                    address = null
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, url.toUri())
+                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            dismissButton = { Action("Cancel", "cancel-link") { address = null } },
+        )
+    }
+}
+
+@Composable
+private fun MarkdownBlocks(blocks: List<MarkdownBlock>, open: (String) -> Unit) {
+    for (block in blocks) when (block) {
+        is MarkdownBlock.Prose -> RichText(block.text, block.heading, open)
+        is MarkdownBlock.Indented ->
+            Row {
+                Text(block.marker, Modifier.padding(end = 6.dp))
+                Column { MarkdownBlocks(block.body, open) }
+            }
+        MarkdownBlock.Rule -> HorizontalDivider()
+        is MarkdownBlock.Code -> {
+            val context = LocalContext.current
+            Row {
+                block.language?.let {
+                    Text(it, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                }
+                Action("Copy", "copy-code") { context.copyText(block.text) }
+            }
+            Monospace(block.text, reveal = false)
+        }
+        is MarkdownBlock.Table ->
+            Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
+                block.rows.forEachIndexed { index, cells ->
+                    Row {
+                        for (cell in cells) Box(Modifier.width(144.dp).padding(4.dp)) {
+                            RichText(cell, index == 0, open)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+    }
+}
+
+@Composable
+private fun RichText(text: AnnotatedString, title: Boolean, open: (String) -> Unit) {
+    val color = MaterialTheme.colorScheme.primary
+    val formatted =
+        remember(text, color, open) {
+            val links = text.getStringAnnotations("address", 0, text.length)
+            if (links.isEmpty()) text
+            else
+                buildAnnotatedString {
+                    append(text)
+                    for (link in links) {
+                        val style =
+                            TextLinkStyles(
+                                SpanStyle(color, textDecoration = TextDecoration.Underline)
+                            )
+                        addLink(
+                            LinkAnnotation.Clickable(link.item, style) { open(link.item) },
+                            link.start,
+                            link.end,
+                        )
+                    }
+                }
+        }
+    @Composable
+    fun piece(value: AnnotatedString) {
+        Text(
+            value,
+            if (title) Modifier.semantics { heading() } else Modifier,
+            style =
+                if (title) MaterialTheme.typography.titleMedium
+                else MaterialTheme.typography.bodyLarge,
+            fontWeight = if (title) FontWeight.Bold else null,
+        )
+    }
+    if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)
+    else
+        Column {
+            var start = 0
+            while (start < formatted.length) {
+                val end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                piece(formatted.subSequence(start, end))
+                start = end
+            }
+        }
+}

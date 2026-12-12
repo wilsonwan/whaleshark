@@ -5,7 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +38,7 @@ internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit) {
         directory.machineName(machine.entry.name, connected),
         connected,
         back,
+        machine.sessions,
     )
 }
 
@@ -48,6 +49,7 @@ internal fun ConversationDetails(
     machine: String,
     connected: Boolean,
     back: () -> Unit,
+    sessions: MachineSessions? = null,
 ) {
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
@@ -59,24 +61,43 @@ internal fun ConversationDetails(
             }
             if (!connected) Text("Not up to date")
         }
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (row == null) {
-                if (directory.cursor != null) Text("This session is no longer on $machine.")
-            } else {
-                val session = row.session
-                row.folder?.let {
-                    Text("Folder", style = MaterialTheme.typography.labelMedium)
-                    Folder(it)
+        val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val limit = if (store != null) maxHeight * 0.4f else maxHeight
+            Column {
+                Column(
+                    Modifier.heightIn(max = limit)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (row == null) {
+                        if (directory.cursor != null) Text("This session is no longer on $machine.")
+                    } else {
+                        val session = row.session
+                        row.folder?.let {
+                            Text("Folder", style = MaterialTheme.typography.labelMedium)
+                            Folder(it)
+                        }
+                        val date =
+                            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+                                .withZone(ZoneId.systemDefault())
+                        Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
+                        Text(
+                            "Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}"
+                        )
+                        session.mode?.let { Text("Permission mode: ${it.modeName()}") }
+                    }
                 }
-                val date =
-                    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-                        .withZone(ZoneId.systemDefault())
-                Text("Created: ${date.format(Instant.ofEpochMilli(session.created))}")
-                Text("Last activity: ${date.format(Instant.ofEpochMilli(session.lastActivity))}")
-                session.mode?.let { Text("Permission mode: ${it.modeName()}") }
+                if (row != null && sessions != null) {
+                    if (store != null)
+                        key(store) {
+                            Conversation(store, row.session, connected, directory.cursor?.epoch) {
+                                sessions.reopen(store)
+                            }
+                        }
+                    else if (connected) LoadingPage()
+                }
             }
         }
     }

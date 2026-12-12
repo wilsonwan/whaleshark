@@ -41,7 +41,7 @@ internal fun revealHidden(text: String) = buildAnnotatedString {
     }
 }
 
-private val marks =
+internal val marks =
     mapOf(
         "hidden" to
             InlineTextContent(Placeholder(4.em, 1.em, PlaceholderVerticalAlign.TextCenter)) { name
