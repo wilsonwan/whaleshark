@@ -6,6 +6,7 @@ import {
   mkdir,
   open,
   opendir,
+  readlink,
   realpath,
   rename,
   rm,
@@ -46,10 +47,11 @@ const identitySchema = z.strictObject({
   ino: z.string().regex(/^\d{1,20}$/),
   birth: z.string().regex(/^-?\d{1,20}$/),
 });
+const cloneId = z.uuid();
 const recordsSchema = z
   .array(
     z.strictObject({
-      id: z.uuid(),
+      id: cloneId,
       parent: realPathSchema.refine((path) => path.startsWith("/") && !controlCharacter.test(path)),
       directory: identitySchema,
       temporary: identitySchema,
@@ -71,8 +73,17 @@ function same(stats: BigIntStats, expected: RecordEntry["temporary"]): boolean {
   );
 }
 
+const temporaryPrefix = ".whaleshark-clone-";
+
 function temporaryName(id: string): string {
-  return `.whaleshark-clone-${id}`;
+  return temporaryPrefix + id;
+}
+
+function isStagingFolder(name: string) {
+  return (
+    name.startsWith(temporaryPrefix) &&
+    cloneId.safeParse(name.slice(temporaryPrefix.length)).success
+  );
 }
 
 function descriptor(folder: FileHandle): string {
@@ -188,11 +199,14 @@ export async function recoverClones(dataDir: string): Promise<void> {
     records = await readRecords(file);
   } catch (error) {
     if (isSystemError(error) && error.code !== "ELOOP" && error.code !== "ENXIO") throw error;
+    let keptFolder = false;
     for await (const entry of await opendir(dataDir)) {
-      if (/^clones\.json\.bad-\d+$/.test(entry.name) && !entry.isDirectory())
-        await unlink(join(dataDir, entry.name));
+      if (!/^clones\.json\.bad-\d+$/.test(entry.name)) continue;
+      if (entry.isDirectory()) keptFolder = true;
+      else await unlink(join(dataDir, entry.name));
     }
-    await rename(file, file + ".bad-" + Date.now());
+    if (keptFolder && !(await lstat(file)).isDirectory()) await unlink(file);
+    else await rename(file, file + ".bad-" + Date.now());
     return;
   }
   const kept = [];
@@ -209,25 +223,47 @@ async function publish(
   signal: AbortSignal,
 ) {
   const source = join(descriptor(temporary), "repo");
-  const original = await lstat(source, { bigint: true });
-  signal.throwIfAborted();
-  if (!original.isDirectory()) throw changed();
-  const result = await new Promise<number | null>((resolve, reject) => {
-    const child = spawn(
-      "/usr/bin/mv",
-      ["-nT", "--", "/proc/self/fd/3/repo", "/proc/self/fd/4/" + name],
-      {
-        stdio: ["ignore", "ignore", "ignore", temporary.fd, parent.fd],
-        env: {},
-      },
-    );
-    child.once("error", reject);
-    child.once("close", resolve);
-  });
-  const destination = await lstat(join(descriptor(parent), name), { bigint: true });
-  if (!same(destination, identity(original))) throw cloneExists(name);
-  if (result !== 0) throw changed();
-  return identity(original);
+  const checkout = await open(source, folderFlags);
+  try {
+    const original = identity(await checkout.stat({ bigint: true }));
+    signal.throwIfAborted();
+    const result = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(
+        "/usr/bin/mv",
+        ["-nT", "--", "/proc/self/fd/3/repo", "/proc/self/fd/4/" + name],
+        {
+          stdio: ["ignore", "ignore", "ignore", temporary.fd, parent.fd],
+          env: {},
+        },
+      );
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    const destination = await lstat(join(descriptor(parent), name), { bigint: true });
+    if (!same(destination, original)) throw cloneExists(name);
+    if (result !== 0) throw changed();
+    return { handle: checkout, original };
+  } catch (error) {
+    await checkout.close();
+    throw error;
+  }
+}
+
+async function checkoutLocation(
+  checkout: Awaited<ReturnType<typeof publish>>,
+  destination: string,
+) {
+  try {
+    const path = await readlink(descriptor(checkout.handle));
+    if (same(await lstat(path, { bigint: true }), checkout.original)) {
+      if (path === destination) return "The complete clone remains in the requested folder.";
+      if (!controlCharacter.test(path) && Array.from(path).length <= 400)
+        return `The complete clone is now at ${path}.`;
+    }
+  } catch {
+    // Linux appends " (deleted)" to the descriptor link after removal.
+  }
+  return "The checkout finished, but its current location could not be confirmed.";
 }
 
 const phases = [
@@ -304,16 +340,28 @@ function gitFailure(
       errorCode.gitFailed,
       "The repository holds damaged objects, so it was not cloned.",
     );
-  const hidden = [url, path, path.replace(/^\/+/, "")];
+  const hidden = new Set([path]);
   try {
-    hidden.push(decodeURIComponent(path));
+    hidden.add(decodeURIComponent(path));
   } catch {
     // Git also accepts literal percent signs in repository paths.
   }
-  return new MethodError(
-    errorCode.gitFailed,
-    gitMessage(withoutRemotes(stderr, [url]), hidden, [join(temp, "repo"), temp, parent]),
+  const paths = Array.from(hidden, (value) => value.replace(/^\/+/, "")).filter(Boolean);
+  const alternatives = (values: string[]) =>
+    values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const local = alternatives([join(temp, "repo"), temp, parent]);
+  const remote = paths.length
+    ? `(?<![\\p{L}\\p{N}_-])/?(?:${alternatives(paths)})(?![\\p{L}\\p{N}_-])`
+    : "/+";
+  const pattern = new RegExp(`the remote|(${local})|${remote}`, "gu");
+  const text = withoutRemotes(stderr, [url]).replace(
+    pattern,
+    (value, folder: string | undefined) => {
+      if (value === "the remote") return value;
+      return folder ? "the folder" : "the file";
+    },
   );
+  return new MethodError(errorCode.gitFailed, gitMessage(text));
 }
 
 function deadline() {
@@ -327,6 +375,7 @@ const cancelled = Symbol("cancelled");
 type Running = Extract<Clone, { state: "running" }>;
 interface Job {
   state: Running;
+  pending?: Progress;
   controller: AbortController;
   finished: Promise<void>;
 }
@@ -387,10 +436,16 @@ export class Clones {
     if ("error" in address) throw new MethodError(errorCode.invalidUrl, address.error);
     const id = randomUUID();
     const { parent, stats } = await folders.checkCloneParent(path, name, temporaryName(id));
+    const destination = join(parent, name);
+    if (destination.split("/").some(isStagingFolder))
+      throw new MethodError(
+        errorCode.notAllowed,
+        "Choose a destination outside temporary clone folders.",
+      );
     for (const { state } of this.#running.values()) {
       if (state.parent === parent && state.name === name) throw cloneExists(name);
     }
-    projects.checkAdd(join(parent, name));
+    projects.checkAdd(destination);
     if (this.#running.size >= maxRunningClones)
       throw new MethodError(
         errorCode.tooManyClones,
@@ -483,14 +538,13 @@ export class Clones {
   ) {
     const { clock, folders, projects, log } = this.#options;
     const { id, parent, name } = job.state;
-    let published = false;
+    const destination = join(parent, name);
+    let checkedOut: Awaited<ReturnType<typeof publish>> | undefined;
     let end: Clone;
     try {
-      const checkedOut = await this.#checkout(job, directory, address);
-      published = true;
-      const destination = join(parent, name);
+      checkedOut = await this.#checkout(job, directory, address);
       const path = await folders.checkProjectFolder(destination);
-      if (path !== destination || !same(await lstat(path, { bigint: true }), checkedOut))
+      if (path !== destination || !same(await lstat(path, { bigint: true }), checkedOut.original))
         throw changed();
       const project = projects.add(path).id;
       end = { ...job.state, state: "done", project, endedAt: clock.now() };
@@ -503,8 +557,8 @@ export class Clones {
             ? error
             : new MethodError(errorCode.failed, "The clone could not be completed.");
         const code = cloneFailureSchema.safeParse(problem.code).data ?? errorCode.failed;
-        const text = published
-          ? "The complete clone remains in the requested folder. " + problem.message
+        const text = checkedOut
+          ? (await checkoutLocation(checkedOut, destination)) + " " + problem.message
           : code === errorCode.timedOut
             ? deadline().message
             : problem.message;
@@ -513,7 +567,10 @@ export class Clones {
           .join("");
         end = { ...job.state, state: "failed", endedAt, code, message };
       }
+    } finally {
+      await checkedOut?.handle.close();
     }
+    if (job.pending) end = { ...end, ...job.pending };
     this.#running.delete(id);
     this.#ended.unshift(end);
     this.#ended.length = Math.min(this.#ended.length, maxEndedClones);
@@ -542,13 +599,13 @@ export class Clones {
         );
       else diskTimer = clock.setTimeout(() => void checkSpace(), 5000);
     };
-    let latest: Progress = job.state;
     let progressTimer: unknown;
     const onStderr = progressReader((progress) => {
-      latest = progress;
+      job.pending = progress;
       if (progressTimer !== undefined) return;
       progressTimer = clock.setTimeout(() => {
         progressTimer = undefined;
+        const latest = job.pending!;
         const { phase, percent, received } = job.state;
         if (latest.phase === phase && latest.percent === percent && latest.received === received)
           return;
@@ -601,7 +658,6 @@ export class Clones {
       checking = false;
       clock.clearTimeout(diskTimer);
       clock.clearTimeout(progressTimer);
-      job.state = { ...job.state, ...latest };
     }
   }
 }

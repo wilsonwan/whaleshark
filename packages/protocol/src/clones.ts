@@ -50,11 +50,12 @@ export function cloneAddress(url: string): { host: string; path: string } | { er
     path = slash < 0 ? "" : url.slice(slash + 1);
   } else {
     const short = /^((?:[^@/:]+@)?(?:\[[^\]]+\]|[^/:]+)):(.*)$/u.exec(url);
-    if (!short || /^[A-Za-z]$/.test(short[1]!.split("@").at(-1)!)) return local;
+    if (!short) return local;
     authority = short[1]!;
     path = short[2]!;
     if (path.startsWith(":"))
       return { error: "Git remote helpers cannot be used to clone a repository." };
+    if (/^[A-Za-z]$/.test(authority.split("@").at(-1)!)) return local;
   }
   if (!path) return { error: "Give the repository path after the host." };
   const at = authority.indexOf("@");

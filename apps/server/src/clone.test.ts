@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { cloneAddress, encodeMessage, events, methods, type Clone } from "@whaleshark/protocol";
-import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { Clones, recoverClones } from "./clone.ts";
 import { Directory } from "./directory.ts";
 import { Folders } from "./folders.ts";
@@ -234,8 +234,15 @@ test("an empty remote succeeds and an insteadOf rewrite to file is refused even 
   expect(readdirSync(folder)).toEqual(["copy"]);
 });
 
+let subscriptionServer: Awaited<ReturnType<typeof start>> | undefined;
+afterEach(async () => {
+  const server = subscriptionServer;
+  subscriptionServer = undefined;
+  if (server) await stop(server);
+});
+
 async function subscribe(env: Record<string, string>, setup = "sessions") {
-  await start(setup, env);
+  subscriptionServer = await start(setup, env);
   const client = await connect();
   expect(await client.client.call("clones.subscribe", {})).toEqual({ clones: [] });
   return client;
@@ -1074,4 +1081,180 @@ test("the trust default is read only when the clone is added", async () => {
         ),
     ),
   ).toBe(true);
+});
+
+test("a second clone cannot use a staging directory or a descendant through any spelling", async () => {
+  const { run, started } = pendingGit();
+  const git = vi.fn(run);
+  const { clones } = harness(git);
+  const { clone } = await clones.start(source());
+  try {
+    await started;
+    const stage = temporary(clone);
+    const alias = join(root, "alias");
+    symlinkSync(join(stage, "template"), alias);
+    for (const parent of [
+      stage,
+      join(stage, "template"),
+      alias,
+      alias + "/..",
+      stage + "/template/../template",
+    ]) {
+      await expect(clones.start({ ...source("inner"), parent })).rejects.toMatchObject({
+        code: "not_allowed",
+      });
+    }
+    expect(git).toHaveBeenCalledTimes(1);
+  } finally {
+    await clones.stop();
+  }
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a destination cannot take a staging name, but a similar name remains available", async () => {
+  const { clones, finish } = harness(async (cmd) => {
+    mkdirSync(cmd.args.at(-1)!);
+    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+  });
+  const stage = ".whaleshark-clone-" + randomUUID();
+  await expect(clones.start(source(stage))).rejects.toMatchObject({ code: "not_allowed" });
+  const result = await finish((await clones.start(source(stage + "-copy"))).clone);
+  expect(result.state).toBe("done");
+});
+
+test("two overlapping jobs publish only four running percentages in a second, even while adding a project", async () => {
+  const other = pendingGit();
+  const { clones, folders, clock, updates, finish } = harness(async (command) => {
+    if (command.args.at(-2) !== remote) return other.run(command);
+    mkdirSync(command.args.at(-1)!);
+    const send = command.clone!.onStderr;
+    for (let percent = 1; percent <= 4; percent++) {
+      send("Receiving objects: " + percent + "%\r");
+      clock.advance(250);
+    }
+    send("Receiving objects: 5%\r");
+    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+  });
+  const check = folders.checkProjectFolder.bind(folders);
+  vi.spyOn(folders, "checkProjectFolder").mockImplementation(async (path) => {
+    const second = await clones.start(source("other", "host:repo"));
+    await other.started;
+    await clones.cancel(second.clone);
+    return check(path);
+  });
+  const { clone } = await clones.start(source());
+  const result = await finish(clone);
+  expect(
+    updates.some((list) => list.length === 2 && list.every((item) => item.state === "running")),
+  ).toBe(true);
+  const percentages = updates.flatMap((list) =>
+    list
+      .filter((item) => item.id === clone && item.state === "running" && item.percent !== null)
+      .map((item) => item.percent),
+  );
+  expect([...new Set(percentages)]).toEqual([1, 2, 3, 4]);
+  expect(result).toMatchObject({ state: "done", percent: 5 });
+});
+
+test.each(["e", "file", "exp", "e%20x", "tmp", "repo", "remote", "r[1]+"])(
+  "the path %s is hidden without changing the words in a Git error",
+  async (path) => {
+    const url = "https://example.test/" + path;
+    const { clones, finish } = harness(async (cmd) => ({
+      code: 1,
+      stdout: Buffer.alloc(0),
+      cut: false,
+      stderr: `fatal: certificate expired for '${url}' at '/${path}' '${decodeURIComponent(path)}' in ${cmd.args.at(-1)}`,
+    }));
+    const item = await finish((await clones.start(source("copy", url))).clone);
+    expect(item.message).toBe(
+      "fatal: certificate expired for 'the remote' at 'the file' 'the file' in the folder",
+    );
+  },
+);
+
+test("recovery checks the recorded birth time even when device and inode match", async () => {
+  const { run, started } = pendingGit();
+  const { clones } = harness(run);
+  const { clone } = await clones.start(source());
+  await started;
+  const journal = read(records());
+  const [record] = JSON.parse(journal);
+  const moved = join(root, "moved");
+  renameSync(temporary(clone), moved);
+  await clones.cancel(clone);
+  renameSync(moved, temporary(clone));
+  record.temporary.birth = String(BigInt(record.temporary.birth) + 1n);
+  writeFileSync(records(), JSON.stringify([record]));
+  await recoverClones(dataDir);
+  expect(existsSync(temporary(clone))).toBe(true);
+  expect(read(records())).toContain(clone);
+  writeFileSync(records(), journal);
+  await recoverClones(dataDir);
+  expect(existsSync(temporary(clone))).toBe(false);
+});
+
+test("cancel after Git succeeds but before the move leaves no destination", async () => {
+  const { clones, finish } = harness(async (cmd) => {
+    mkdirSync(cmd.args.at(-1)!);
+    void clones.cancel(clones.list()[0]!.id);
+    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+  });
+  const { clone } = await clones.start(source());
+  expect(await finish(clone)).toMatchObject({ state: "cancelled" });
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test("a replacement after the move is never added and the message locates the checkout", async () => {
+  const { clones, folders, finish, logs } = harness(async (cmd) => {
+    write(cmd.args.at(-1)!, "content", "checkout");
+    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+  });
+  const moved = join(root, "moved");
+  const check = folders.checkProjectFolder.bind(folders);
+  vi.spyOn(folders, "checkProjectFolder").mockImplementation(async (path) => {
+    renameSync(path, moved);
+    write(path, "content", "replacement");
+    return check(path);
+  });
+  const result = await finish((await clones.start(source())).clone);
+  expect(result).toMatchObject({ state: "failed", code: "failed", project: null });
+  expect(logs.join(" ")).not.toContain("Added the project");
+  expect(read(join(moved, "content"))).toBe("checkout");
+  expect(read(join(folder, "copy/content"))).toBe("replacement");
+  expect(result.message).toContain(moved);
+  expect(result.message).not.toContain("remains in the requested folder");
+});
+
+test("an invalid record directory is preserved as the sole quarantine when the next file is bad", async () => {
+  write(dataDir, "clones.json/keep", "safe");
+  await recoverClones(dataDir);
+  writeFileSync(records(), "{");
+  await recoverClones(dataDir);
+  const bad = readdirSync(dataDir).filter((entry) => entry.startsWith("clones.json.bad-"));
+  expect(bad).toHaveLength(1);
+  expect(read(join(dataDir, bad[0]!, "keep"))).toBe("safe");
+  expect(existsSync(records())).toBe(false);
+});
+
+test("a one-letter remote helper gets the transport explanation", () => {
+  expect(cloneAddress("a::repo")).toEqual({ error: expect.stringContaining("helpers") });
+});
+
+test("a removed checkout has no confirmed location", async () => {
+  const { clones, folders, finish } = harness(async (cmd) => {
+    mkdirSync(cmd.args.at(-1)!);
+    return { code: 0, cut: false, stdout: Buffer.alloc(0), stderr: "" };
+  });
+  const check = folders.checkProjectFolder.bind(folders);
+  vi.spyOn(folders, "checkProjectFolder").mockImplementation(async (path) => {
+    rmSync(path, { recursive: true });
+    return check(path);
+  });
+  const result = await finish((await clones.start(source())).clone);
+  expect(result).toMatchObject({
+    state: "failed",
+    code: "not_found",
+    message: expect.stringContaining("could not be confirmed"),
+  });
 });
