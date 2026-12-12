@@ -10,8 +10,9 @@ import {
   Sun,
 } from "lucide-react";
 import { MenuItem, MenuSubmenu } from "../ui/Menu";
-import type { SessionSource } from "./data";
+import type { RowAction, SessionSource } from "./data";
 import type { Section, Session } from "./model";
+import type { Outcome } from "./project-actions";
 import { mondayAtNine, tomorrowAtNine } from "./time";
 
 const hour = 3_600_000;
@@ -24,51 +25,60 @@ export const snoozeChoices: ReadonlyArray<{ label: string; until: (now: number) 
   { label: "Until Monday at 09:00", until: mondayAtNine },
 ];
 
-/** The items of a row's menu. Which items show depends on where the row is. */
+export type RunAction = (action: RowAction, call: () => Promise<Outcome<void>>) => void;
+
 export function RowMenuItems({
   session,
   section,
   source,
+  busy,
+  run,
   onRename,
 }: {
   session: Session;
   section: Section;
   source: SessionSource;
+  busy: boolean;
+  run: RunAction;
   onRename: () => void;
 }) {
   const { id } = session;
   const listed = section === "needs-you" || section === "sessions";
+  const item = (action: RowAction, call: () => Promise<Outcome<void>>) => ({
+    disabled: busy,
+    onClick: () => run(action, call),
+  });
   return (
     <>
       {listed ? (
         session.pinnedAt === null ? (
-          <MenuItem icon={<Pin />} onClick={() => void source.pin(id)}>
+          <MenuItem icon={<Pin />} {...item("pin", () => source.pin(id))}>
             Pin
           </MenuItem>
         ) : (
-          <MenuItem icon={<PinOff />} onClick={() => void source.unpin(id)}>
+          <MenuItem icon={<PinOff />} {...item("unpin", () => source.unpin(id))}>
             Unpin
           </MenuItem>
         )
       ) : null}
-      <MenuItem icon={<Pencil />} hint="F2" onClick={onRename}>
+      <MenuItem icon={<Pencil />} hint="F2" disabled={busy} onClick={onRename}>
         Rename
       </MenuItem>
       {session.unread ? (
-        <MenuItem icon={<MailOpen />} onClick={() => void source.markRead(id)}>
+        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
           Mark as read
         </MenuItem>
       ) : (
-        <MenuItem icon={<Mail />} onClick={() => void source.markUnread(id)}>
+        <MenuItem icon={<Mail />} {...item("mark as unread", () => source.markUnread(id))}>
           Mark as unread
         </MenuItem>
       )}
       {section === "sessions" ? (
-        <MenuSubmenu label="Snooze" icon={<AlarmClock />}>
+        <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={busy}>
           {snoozeChoices.map((choice) => (
             <MenuItem
               key={choice.label}
-              onClick={() => void source.snooze(id, choice.until(Date.now()))}
+              {...item("snooze", () => source.snooze(id, choice.until(Date.now())))}
             >
               {choice.label}
             </MenuItem>
@@ -76,21 +86,17 @@ export function RowMenuItems({
         </MenuSubmenu>
       ) : null}
       {section === "snoozed" ? (
-        <MenuItem icon={<Sun />} onClick={() => void source.wake(id)}>
+        <MenuItem icon={<Sun />} {...item("wake", () => source.wake(id))}>
           Wake now
         </MenuItem>
       ) : null}
       {section === "sessions" || section === "snoozed" ? (
-        <MenuItem
-          icon={<Archive />}
-          disabled={section === "sessions" && session.state === "working"}
-          onClick={() => void source.archive(id)}
-        >
+        <MenuItem icon={<Archive />} {...item("archive", () => source.archive(id))}>
           Archive
         </MenuItem>
       ) : null}
       {section === "archived" ? (
-        <MenuItem icon={<ArchiveRestore />} onClick={() => void source.unarchive(id)}>
+        <MenuItem icon={<ArchiveRestore />} {...item("unarchive", () => source.unarchive(id))}>
           Unarchive
         </MenuItem>
       ) : null}
