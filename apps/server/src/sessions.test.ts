@@ -893,8 +893,12 @@ describe("paging", () => {
 
 test("only the end of a committed turn triggers the pull request refresh", async () => {
   const ends: string[] = [];
-  const { running, report, sessions, clock, state } = setup({
-    turnEnded: (id) => ends.push(id + " " + state(id)),
+  const { running, report, sessions, clock, state, db } = setup({
+    turnEnded: (id) => {
+      expect(db.isTransaction).toBe(false);
+      expect(db.prepare("SELECT state FROM sessions WHERE id=?").get(id)?.state).toBe("done");
+      ends.push(id + " " + state(id));
+    },
   });
   const id = await running();
   sessions.setHold(id, { reason: "Waiting", until: clock.now() + 100 });

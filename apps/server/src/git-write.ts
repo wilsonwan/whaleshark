@@ -221,7 +221,7 @@ export class GitWriter {
         }
         throw failed(scene, output.stderr);
       }
-      const head = await headCommit(scene);
+      const head = await refCommit(scene, "HEAD");
       return { updated: head !== before.head, status: await statusAfter(scene) };
     });
   }
@@ -246,6 +246,7 @@ export class GitWriter {
       upstream,
       commit,
       committed,
+      verify,
     }: {
       signal: AbortSignal;
       branch: string;
@@ -253,6 +254,7 @@ export class GitWriter {
       upstream: boolean;
       commit: ParsedParams<"pullRequests.publish">["commit"];
       committed: (id: string) => void;
+      verify: () => Promise<void>;
     },
   ) {
     const { clock, runGit } = this.#options;
@@ -268,9 +270,14 @@ export class GitWriter {
       return { ...location, run, remoteUrls: [] };
     };
     if (commit) {
-      if (commit.all) await stageAll(step("git.stage"));
-      committed(await commitStaged(step("git.commit"), commit.message));
+      if (commit.all) {
+        await verify();
+        await stageAll(step("git.stage"));
+      }
+      await verify();
+      committed(await commitStaged(step("git.commit"), commit.message, `refs/heads/${branch}`));
     }
+    await verify();
     return pushBranch(step("git.push"), remote, branch, upstream);
   }
 
@@ -342,7 +349,7 @@ async function stageAll(scene: Scene) {
   await git(scene, ["add", "--all"]);
 }
 
-async function commitStaged(scene: Scene, message: string) {
+async function commitStaged(scene: Scene, message: string, ref = "HEAD") {
   const output = await scene.run({
     cwd: scene.repository.root,
     args: ["commit", "--cleanup=whitespace", "--file=-"],
@@ -351,7 +358,7 @@ async function commitStaged(scene: Scene, message: string) {
     overflow: "drop",
   });
   if (output.code !== 0) throw await commitFailure(scene, output);
-  const commit = await headCommit(scene);
+  const commit = await refCommit(scene, ref);
   if (commit === null) {
     throw new MethodError(errorCode.gitFailed, "Git made no commit, and gave no reason.");
   }
@@ -511,10 +518,13 @@ class FolderFinder {
   }
 }
 
-async function headCommit(scene: Scene): Promise<string | null> {
+export async function refCommit(
+  scene: Pick<Scene, "run" | "repository">,
+  ref: string,
+): Promise<string | null> {
   const output = await scene.run({
     cwd: scene.repository.root,
-    args: ["rev-parse", "--verify", "-q", "HEAD"],
+    args: ["rev-parse", "--verify", "-q", ref],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });

@@ -11,6 +11,7 @@ import {
   checkBranch,
   checkCommit,
   checkNoOperation,
+  refCommit,
   writeBusyMessage,
   type GitWriter,
   type GitWriteSlots,
@@ -33,6 +34,7 @@ interface Options {
 type Reading = Result<"pullRequests.get">;
 type Publish = ParsedParams<"pullRequests.publish">;
 type Destination = Awaited<ReturnType<Forges["forTarget"]>>;
+type Recovery = Pick<Destination, "forge" | "repository"> & { head: string };
 const refreshIntervalMs = 15_000;
 const priority = { turn: 0, client: 1, force: 2, push: 3, publish: 4 };
 type Reason = keyof typeof priority;
@@ -40,6 +42,7 @@ type Reason = keyof typeof priority;
 interface Refresh {
   reason: Reason;
   result: Promise<Reading>;
+  recovery?: Recovery;
   replaced?: boolean;
   next?: Refresh;
 }
@@ -80,18 +83,19 @@ export class PullRequests {
     return this.#schedule(session, force ? "force" : "client");
   }
 
-  after(session: string, reason: "turn" | "push" | "publish") {
+  after(session: string, reason: "turn" | "push" | "publish", recovery?: Recovery) {
     const { forges, fail } = this.#options;
     if (forges.stopped) return;
-    void this.#schedule(session, reason).catch((error: unknown) => {
+    void this.#schedule(session, reason, recovery).catch((error: unknown) => {
       if (!(error instanceof MethodError) && !forges.stopped) fail(error);
     });
   }
 
-  #schedule(session: string, reason: Reason) {
+  #schedule(session: string, reason: Reason, recovery?: Recovery) {
     const current = this.#running.get(session);
     if (current?.next) {
       if (priority[reason] > priority[current.next.reason]) current.next.reason = reason;
+      if (reason === "publish") current.next.recovery = recovery;
       return current.next.result;
     }
     const run = async () => {
@@ -106,6 +110,7 @@ export class PullRequests {
     };
     const refresh: Refresh = {
       reason,
+      recovery,
       result: current ? current.result.then(run, run) : Promise.resolve().then(run),
     };
     if (current) current.next = refresh;
@@ -173,7 +178,7 @@ export class PullRequests {
     try {
       const read = forges.request(location.folders);
       let link;
-      if (stored && useNumber) {
+      if (stored && useNumber && !refresh.recovery) {
         const { forge, repository, linkedAt, pullRequest } = stored;
         const found = await forges
           .provider(forge)
@@ -185,13 +190,20 @@ export class PullRequests {
           pullRequest: { ...found, linkedBy: pullRequest.linkedBy, checkedAt: clock.now() },
         };
       } else {
-        if (!target || !branch) return result;
-        const found = await target.forge.findPullRequest(target.repository, branch, read);
-        if (!found) return result;
+        const lookup = refresh.recovery ?? (target && branch ? { ...target, head: branch } : null);
+        if (!lookup) return result;
+        const { forge, repository, head } = lookup;
+        const found = await forge.findPullRequest(repository, head, read);
+        if (!found || (refresh.recovery && (found.state === "closed" || found.state === "merged")))
+          return { ...result, pullRequest: sessions.pullRequest(session)?.pullRequest ?? null };
+        if (!refresh.recovery) {
+          const current = await forges.locate({ session }, forges.request());
+          if ((await forges.branch(current)) !== head) return this.#read(session);
+        }
         const now = clock.now();
         link = {
-          forge: target.forge.id,
-          repository: target.repository,
+          forge: forge.id,
+          repository,
           linkedAt: now,
           pullRequest: { ...found, linkedBy: "branch", checkedAt: now },
         };
@@ -230,6 +242,7 @@ export class PullRequests {
     const request = forges.request();
     let id: string | undefined;
     let pushed = false;
+    let recovery: Recovery | undefined;
     try {
       const location = await forges.locate({ session }, request);
       const step = () => forges.request(location.folders);
@@ -261,7 +274,25 @@ export class PullRequests {
             errorCode.sameBranch,
             "This branch is the base branch. Move the work to a branch of its own before you publish.",
           );
+        const verify = async () => {
+          const check = step();
+          const current = await forges.locate({ session }, check);
+          const destination = await forges.forTarget({ ...current, branch: head }, check);
+          if (
+            current.repository.gitDir !== location.repository.gitDir ||
+            destination.remote !== remote ||
+            destination.forge !== forge ||
+            destination.repository.host !== repository.host ||
+            destination.repository.owner !== repository.owner ||
+            destination.repository.name !== repository.name ||
+            (id
+              ? (await refCommit(current, `refs/heads/${head}`)) !== id
+              : (await forges.branch(current)) !== head)
+          )
+            throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
+        };
         const result = await writer.publish(location, {
+          verify,
           signal: request.signal,
           branch: head,
           remote,
@@ -271,15 +302,18 @@ export class PullRequests {
             id = value;
           },
         });
+        pushed = true;
+        await verify();
         return { forge, repository, head, base, result };
       });
-      pushed = true;
       const { forge, repository, head, base } = git;
       const match = await forge.findPullRequest(repository, head, step());
-      const { existing, ...pull } =
-        match && (match.state === "open" || match.state === "draft")
-          ? { ...match, existing: true }
-          : await forge.createPullRequest(repository, { head, base, title, body, draft }, step());
+      const reuse = match && (match.state === "open" || match.state === "draft");
+      if (!reuse) recovery = { forge, repository, head };
+      const { existing, ...pull } = reuse
+        ? { ...match, existing: true }
+        : await forge.createPullRequest(repository, { head, base, title, body, draft }, step());
+      recovery = undefined;
       const checkedAt = clock.now();
       const pullRequest = { ...pull, linkedBy: "published", checkedAt };
       sessions.link(session, { forge: forge.id, repository, linkedAt: checkedAt, pullRequest });
@@ -294,7 +328,7 @@ export class PullRequests {
           : "";
       throw failure(error, prefix);
     } finally {
-      if (id || pushed) this.after(session, "publish");
+      if (id || pushed) this.after(session, "publish", recovery);
     }
   }
 

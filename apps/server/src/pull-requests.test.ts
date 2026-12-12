@@ -1,4 +1,4 @@
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
@@ -20,6 +20,8 @@ import { SessionStore } from "./session-store.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { dataDir, folder, home, root, useSessionServers } from "./test-session-server.ts";
 import { testAdapter } from "./test-sessions.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
 
@@ -289,7 +291,15 @@ test.each([
   const before = snapshot();
   await expect(
     publish({ commit: { ...commit, all: code !== "nothing_to_commit" } }),
-  ).rejects.toMatchObject({ code });
+  ).rejects.toMatchObject({
+    code,
+    ...(code === "same_branch"
+      ? {
+          message:
+            "This branch is the base branch. Move the work to a branch of its own before you publish.",
+        }
+      : {}),
+  });
   expect(snapshot()).toEqual(before);
   expect(gh.api().filter((call) => call.input)).toEqual([]);
 });
@@ -441,21 +451,24 @@ test("a closed match is replaced and each publish refreshes sign-in before chang
   await expect(publish()).rejects.toMatchObject({ code: "forge_signed_out" });
 });
 
-test("a delayed branch lookup cannot overwrite a newer publication", async () => {
-  const { gh, answers, refresh, publish, get, wait } = await setup();
-  gh.answer(none, { [open()]: { json: [{ ...pull, number: 1 }], wait: "file" } });
-  const pending = refresh();
-  await gh.waitFor(1);
-  gh.answer(none, answers);
-  try {
-    expect((await publish()).pullRequest.number).toBe(42);
-  } finally {
-    gh.release();
-  }
-  expect((await pending).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
-  await wait();
-  expect((await get()).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
-});
+test.each([true, false])(
+  "a delayed branch lookup (match %s) returns the newer publication",
+  async (match) => {
+    const { gh, answers, refresh, publish, get, wait } = await setup();
+    gh.answer(none, { [open()]: { json: match ? [{ ...pull, number: 1 }] : [], wait: "file" } });
+    const pending = refresh();
+    await gh.waitFor(1);
+    gh.answer(none, answers);
+    try {
+      expect((await publish()).pullRequest.number).toBe(42);
+    } finally {
+      gh.release();
+    }
+    expect((await pending).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
+    await wait();
+    expect((await get()).pullRequest).toMatchObject({ number: 42, linkedBy: "published" });
+  },
+);
 
 test("a push bypasses the interval and refresh failure keeps the stored link", async () => {
   const { gh, answers, refresh, get, session, call, handlers, logs, directory } = await setup();
@@ -505,3 +518,226 @@ test("publish sends the full branch and local default, even when push abbreviate
   expect(gh.api().some((c) => c.args[1] === "repos/acme/widget")).toBe(false);
   await wait();
 });
+
+test.each(["checkout", "push address"])(
+  "a changed %s during sign-in stops publish before any write",
+  async (change) => {
+    const { gh, answers, run, remote, publish } = await setup();
+    write(folder, "new");
+    const snapshot = () => [
+      run("for-each-ref"),
+      run("ls-files", "--stage"),
+      remote("for-each-ref"),
+    ];
+    const before = snapshot();
+    gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
+    const pending = publish({ commit });
+    try {
+      await gh.waitFor(1);
+      if (change === "checkout") run("switch", "main");
+      else run("remote", "set-url", "--push", "origin", "git@github.com:other/project.git");
+    } finally {
+      gh.release();
+    }
+    await expect(pending).rejects.toMatchObject({ code: "git_failed" });
+    expect(snapshot()).toEqual(before);
+    expect(gh.api().some((call) => call.input)).toBe(false);
+  },
+);
+
+test("a post-commit checkout still reports the new commit on the pushed branch", async () => {
+  const { run, remote, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(join(folder, ".git/hooks/post-commit"), "#!/bin/sh\ngit switch main\n", {
+    mode: 0o755,
+  });
+  const result = await publish({ commit });
+  await wait();
+  expect(run("branch", "--show-current")).toBe("main");
+  expect(result.commit).toBe(remote("rev-parse", "topic"));
+  expect(result.commit).toBe(run("rev-parse", "topic"));
+  expect(result.commit).not.toBe(run("rev-parse", "main"));
+});
+
+test("a post-commit change of push address stops the push and create", async () => {
+  const { run, remote, gh, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(
+    join(folder, ".git/hooks/post-commit"),
+    "#!/bin/sh\ngit remote set-url --push origin git@github.com:other/project.git\n",
+    { mode: 0o755 },
+  );
+  await expect(publish({ commit })).rejects.toMatchObject({
+    code: "git_failed",
+    message: expect.stringMatching(/^Committed [0-9a-f]{7}\. /),
+  });
+  await wait();
+  expect(run("log", "-1", "--format=%B")).toBe(commit.message);
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test.each(["open", "merged"])(
+  "a timed out create recovers on the published branch despite a previous %s link",
+  async (state) => {
+    const { run, gh, clock, refresh, get, publish, wait, answers } = await setup();
+    if (state === "open") run("switch", "main");
+    const previous =
+      state === "open"
+        ? { ...pull, head: { ...pull.head, ref: "main" } }
+        : { ...pull, state: "closed", merged_at: "today" };
+    gh.answer(none, {
+      ...answers,
+      [state === "open" ? open("main") : closed()]: { json: [previous] },
+    });
+    expect((await refresh()).pullRequest).toMatchObject({ number: 42, state });
+    if (state === "open") run("switch", "topic");
+    gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
+    const pending = publish();
+    await vi.waitFor(() => expect(gh.api().some((c) => c.input)).toBe(true), { timeout: 10000 });
+    run("remote", "set-url", "origin", "git@github.com:other/project.git");
+    gh.answer(none, { ...answers, [open()]: { json: [{ ...pull, number: 43 }] } });
+    clock.advance(30000);
+    await expect(pending).rejects.toMatchObject({ code: "timed_out" });
+    await wait();
+    expect((await get()).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
+    expect(gh.api().some((c) => c.args[1] === pulls + "/42")).toBe(false);
+  },
+);
+
+test("a branch lookup cannot install a link after the checkout changes", async () => {
+  const { run, gh, refresh, get } = await setup();
+  gh.answer(none, { [open()]: { json: [pull], wait: "file" } });
+  const pending = refresh();
+  try {
+    await gh.waitFor(1);
+    run("switch", "main");
+    gh.answer(none, { [open("main")]: { json: [] }, [closed("main")]: { json: [] } });
+  } finally {
+    gh.release();
+  }
+  expect((await pending).pullRequest).toBeNull();
+  expect((await get()).pullRequest).toBeNull();
+  expect((await refresh(true)).pullRequest).toBeNull();
+});
+
+function beforeGit(bin: string, command: string, script: string) {
+  const git = join(bin, "git");
+  const real = realpathSync(git);
+  unlinkSync(git);
+  writeFileSync(
+    git,
+    `#!/bin/sh
+real="${real}"
+case " $* " in
+  *" ${command} "*) ${script} ;;
+esac
+exec "$real" "$@"
+`,
+    { mode: 0o755 },
+  );
+}
+
+test.each(["destination", "tip"])(
+  "if the %s changes as Git pushes, publish stops before creating a pull request",
+  async (change) => {
+    const { env, gh, publish, wait } = await setup();
+    write(folder, "new");
+    beforeGit(
+      env.PATH,
+      "push",
+      change === "destination"
+        ? '"$real" remote set-url --push origin git@github.com:other/project.git'
+        : '"$real" update-ref refs/heads/topic refs/heads/main',
+    );
+    await expect(publish({ commit })).rejects.toMatchObject({
+      code: "git_failed",
+      message: expect.stringMatching(/^Committed [0-9a-f]{7} and pushed it\. /),
+    });
+    await wait();
+    expect(gh.api().some((c) => c.input)).toBe(false);
+  },
+);
+
+test.each([
+  ["add", 60_000],
+  ["commit", 300_000],
+  ["push", 120_000],
+] as const)("publish gives git %s its own %i ms deadline", async (command, limit) => {
+  const { env, clock, publish, wait, logs, remote } = await setup();
+  const started = join(root, "started");
+  const release = join(root, "release");
+  beforeGit(
+    env.PATH,
+    command,
+    `"${process.execPath}" -e '
+      const fs = require("node:fs");
+      const watcher = fs.watch("${root}", () => {
+        if (fs.existsSync("${release}")) watcher.close();
+      });
+      fs.writeFileSync("${started}", "");
+    '`,
+  );
+  for (const late of [false, true]) {
+    write(folder, "new", String(late));
+    const pending = publish({ commit });
+    try {
+      await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10000 });
+      clock.advance(late ? limit : limit - 1);
+    } finally {
+      write(root, "release");
+    }
+    if (late) {
+      await expect(pending).rejects.toMatchObject({ code: "timed_out" });
+      if (command === "push") await wait();
+    } else {
+      expect((await pending).commit).toBe(remote("rev-parse", "topic"));
+      await wait();
+      logs.length = 0;
+      renameSync(started, started + ".first");
+      renameSync(release, release + ".first");
+    }
+  }
+});
+
+test.each([true, false])(
+  "a queued recovery replaces the old link only for a new open match (%s)",
+  async (found) => {
+    const { gh, clock, answers, run, refresh, get, publish, wait } = await setup();
+    gh.answer(none, { [open()]: { json: [pull] } });
+    const original = (await refresh()).pullRequest;
+    run("switch", "-c", "next");
+    gh.answer(none, {
+      ...answers,
+      [open("next")]: { json: [] },
+      [closed("next")]: { json: [] },
+      [pulls]: { wait: "forever" },
+      [pulls + "/42"]: { json: pull, wait: "file" },
+    });
+    const pending = publish();
+    await vi.waitFor(() => expect(gh.api().some((c) => c.input)).toBe(true), { timeout: 10000 });
+    clock.advance(1000);
+    const running = refresh(true);
+    await vi.waitFor(() => expect(gh.api().at(-1)?.args[1]).toBe(pulls + "/42"), {
+      timeout: 10000,
+    });
+    const queued = refresh();
+    const other = { ...pull, number: 43, head: { ...pull.head, ref: "next" } };
+    gh.answer(none, {
+      [open("next")]: { json: found ? [other] : [] },
+      [closed("next")]: { json: [{ ...other, state: "closed" }] },
+    });
+    run("switch", "main");
+    clock.advance(29000);
+    try {
+      await expect(pending).rejects.toMatchObject({ code: "timed_out" });
+    } finally {
+      gh.release();
+    }
+    expect((await running).pullRequest?.number).toBe(original?.number);
+    const result = (await queued).pullRequest;
+    await wait();
+    expect(result?.number).toBe(found ? 43 : 42);
+    expect((await get()).pullRequest).toEqual(result);
+  },
+);

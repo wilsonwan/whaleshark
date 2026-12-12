@@ -149,22 +149,31 @@ export class Forges {
     return { run, folder, repository, folders: hiddenFolders(folder, repository.root) };
   }
 
+  async branch(location: ForgeLocation) {
+    const head = await location.run({
+      cwd: location.repository.root,
+      args: ["symbolic-ref", "--quiet", "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    if (head.code !== 1) checkExit(head, location);
+    const ref = outputLines(head.stdout, 1)[0];
+    return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+  }
+
   async forTarget(
     target: GitTarget | (ForgeLocation & { branch: string | null }),
     request: ForgeRequest,
   ) {
     const location = "repository" in target ? target : await this.locate(target, request);
     const { run, repository } = location;
-    const git = (args: string[]) =>
-      run({ cwd: repository.root, args, maxStdout: maxSmallOutputBytes, overflow: "fail" });
-    let branch = "branch" in target ? target.branch : undefined;
-    if (branch === undefined) {
-      const head = await git(["symbolic-ref", "--quiet", "HEAD"]);
-      if (head.code !== 1) checkExit(head, location);
-      const ref = outputLines(head.stdout, 1)[0];
-      branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
-    }
-    const names = await git(["remote"]);
+    const branch = "branch" in target ? target.branch : await this.branch(location);
+    const names = await run({
+      cwd: repository.root,
+      args: ["remote"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
     checkExit(names, location);
     const remote = await chooseRemote(
       { run, repository },
