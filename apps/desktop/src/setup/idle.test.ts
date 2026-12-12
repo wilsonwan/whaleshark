@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { platformFor } from "../platform";
+import { AskpassServer } from "../ssh/askpass-server";
 import { FakeSocket } from "../fake-socket";
 import { ServerConnection } from "../server-connection";
 import { serverReleaseFileName } from "@whaleshark/server-release";
@@ -276,17 +278,31 @@ test("a page joining after a held event gets a new snapshot on the same connecti
   expect(f.local.directory.activity).toBe("busy");
 });
 
-async function remoteSetup() {
+async function remoteSetup(windows = false) {
+  const platform = platformFor(windows ? "win32" : "linux", {
+    file: () => true,
+    listen: async () => {},
+  });
+  const prompts = new AskpassServer();
+  if (windows) {
+    expect(await prompts.listen("", "", "C:/app/helper.exe", platform)).toBe(true);
+    prompts.attach({ show: vi.fn(), open: vi.fn() });
+  }
   const remote = f.remote[0]!;
   remote.hello(undefined, "1.0.0");
   await advance();
   const { spawn, spawned } = fakeSpawn();
   const target = f.registry.target(entry.id)!;
   const deps = {
+    platform,
+    prompts,
     entry: () => entry,
     env: { PATH: "/fixture" },
-    openssh: async () => ({ ok: true as const }),
-    control: () => ({ ok: true as const, path: f.home + "/example.ctl" }),
+    openssh: async () => ({
+      ok: true as const,
+      ...(windows ? { program: "C:/native/ssh.exe" } : {}),
+    }),
+    control: () => ({ ok: true as const, path: windows ? undefined : f.home + "/example.ctl" }),
     log: vi.fn(),
     hint: async () => undefined,
     spawn,
@@ -331,7 +347,7 @@ async function remoteSetup() {
   await reply();
   await finish(facts);
   expect((await probe).ok).toBe(true);
-  return { setup, spawned, remote, reply, finish, facts, deps };
+  return { setup, spawned, remote, reply, finish, facts, deps, prompts };
 }
 test.each(["idle", "busy", "lost"] as const)(
   "the live setup client stages for the unchosen directory and handles %s",
@@ -473,10 +489,14 @@ test.each(["2.0.0", "3.0.0"])(
     expect((await update).message).toContain("no longer older");
   },
 );
-test.each(["cancel", "working", "brief work"])(
-  "%s at the SSH gate before scheduled install",
-  async (kind) => {
-    const { setup, spawned, remote, reply, finish, facts, deps } = await remoteSetup();
+test.each(
+  ["cancel", "working", "brief work"].flatMap((kind) =>
+    [true, false].map((windows) => ({ kind, windows })),
+  ),
+)(
+  "$kind at the SSH gate before scheduled install with windows=$windows",
+  async ({ kind, windows }) => {
+    const { setup, spawned, remote, reply, finish, facts, deps } = await remoteSetup(windows);
     const progress = vi.fn();
     setup.progress = progress;
     const update = setup.invoke("update", entry.id, "idle");
@@ -488,7 +508,7 @@ test.each(["cancel", "working", "brief work"])(
     await finish(facts);
     let release!: () => void;
     const gate = new Promise<{ ok: true }>((resolve) => {
-      release = () => resolve({ ok: true });
+      release = () => resolve({ ok: true, ...(windows ? { program: "C:/native/ssh.exe" } : {}) });
     });
     const openssh = vi.fn(() => gate);
     deps.openssh = openssh;
@@ -623,4 +643,66 @@ test("repeated snapshots behind the last observed change cannot authorize an upd
   await advance(5000);
   await f.reply(4);
   expect(f.local.directory.activity).toBe("idle");
+});
+
+test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s", async (mode) => {
+  const { setup, spawned, reply, finish, facts, prompts } = await remoteSetup(true);
+  const fresh = mode === "fresh";
+  const task = setup.invoke("update", entry.id, fresh ? "now" : "idle");
+  await advance();
+  const last = () => spawned.at(-1)!;
+  const check = (person: boolean) => {
+    const { command, args, options } = last();
+    expect(command).toBe("C:/native/ssh.exe");
+    expect(args).toContain("ControlPath=none");
+    expect(args).not.toContain("ProxyCommand=false");
+    expect(args).toContain(person ? "BatchMode=no" : "BatchMode=yes");
+    expect(options.env?.SSH_ASKPASS_REQUIRE).toBe(person ? "force" : "never");
+    expect(!!options.env?.WHALESHARK_ASKPASS_TOKEN).toBe(person);
+  };
+  check(true);
+  await finish(facts);
+  check(true);
+  await finish("STAGED /temporary\n");
+  if (!fresh) {
+    const wake = mode === "wake" ? setup.invoke("update", entry.id, "now") : undefined;
+    await advance(mode === "wake" ? 0 : 60000);
+    check(false);
+    if (mode === "wake") {
+      last().child.err("Permission denied");
+      last().child.end(255);
+      await advance();
+      expect(await wake).toEqual(await task);
+      expect(spawned).toHaveLength(5);
+      expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(
+        false,
+      );
+    } else await finish(facts);
+  }
+  if (mode !== "wake") {
+    await reply();
+    check(fresh);
+    expect(last().child.written[0]!.toString()).toContain("STEP install");
+    if (fresh) await finish("STEP install\n");
+    else {
+      last().child.err("Permission denied");
+      last().child.end(255);
+      await advance();
+    }
+    check(false);
+    await finish(facts);
+    expect(
+      spawned.filter((c) => c.child.written[0]?.toString().includes("STEP install")),
+    ).toHaveLength(1);
+  }
+  if (fresh) expect(await task).toMatchObject({ ok: true });
+  else
+    expect(await task).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/unknown.*Check again/),
+    });
+  expect(f.registry.target(entry.id)?.connection.state.state).toBe("connected");
+  expect(spawned[0]!.child.signals).toEqual([]);
+  spawned[0]!.child.end(0);
+  prompts.close();
 });

@@ -208,8 +208,8 @@ export class Setup {
     if (!queue) throw new SetupError(gone);
     signal.throwIfAborted();
     const live = connection.state.state === "connected" && connection.attempting;
-    return queue((deps, client) =>
-      runRemote(deps, client, {
+    return queue((deps, connected) =>
+      runRemote(deps, connected, {
         ...options,
         liveOnly: options.liveOnly || live,
         signal,

@@ -1,3 +1,5 @@
+import { linux, type Platform } from "../platform";
+import { sshEnvironment } from "./command";
 import { runLimited, type Spawn } from "./run-limited";
 import { plainText } from "./text";
 
@@ -7,10 +9,12 @@ export const maxVersionLineCharacters = 120;
 
 export const opensshMissingMessage = "The ssh program was not found. Install OpenSSH 8.4 or newer.";
 
-export type OpenSshCheck = { ok: true } | { ok: false; message: string };
+export type OpenSshCheck = { ok: true; program?: string } | { ok: false; message: string };
 
-export function opensshVersionOk(output: string): boolean {
-  const found = /OpenSSH_(\d+)\.(\d+)/.exec(output);
+export function opensshVersionOk(output: string, platform: Platform = linux): boolean {
+  const found = platform.sshMultiplexing
+    ? /OpenSSH_(\d+)\.(\d+)/.exec(output)
+    : /^OpenSSH_for_Windows_(\d+)\.(\d+)(?:p\d+)?(?:[\s,]|$)/.exec(output);
   if (!found) return false;
   const major = Number(found[1]);
   const minor = Number(found[2]);
@@ -27,21 +31,34 @@ export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promi
   if (run.kind === "missing") return { ok: false, message: opensshMissingMessage };
   const output = run.kind === "done" ? run.output : "";
   if (opensshVersionOk(output)) return { ok: true };
+  return incompatible(output, linux);
+}
+
+function incompatible(output: string, platform: Platform): OpenSshCheck {
   const first = plainText(output.split("\n")[0] ?? "").replace(/\r$/, "");
   const shown = Array.from(first).slice(0, maxVersionLineCharacters).join("");
   return {
     ok: false,
-    message: `Whaleshark needs OpenSSH 8.4 or newer. This computer has ${shown === "" ? "no version to report" : shown}.`,
+    message: `Whaleshark needs OpenSSH 8.4 or newer. This computer has ${shown === "" ? "no version to report" : shown}.${platform.sshMultiplexing ? "" : " Install a newer OpenSSH for Windows, then press Try again."}`,
   };
 }
 
 export class OpenSshGate {
+  #platform: Platform;
+  #signal?: AbortSignal;
   #env: NodeJS.ProcessEnv;
   #spawn: Spawn | undefined;
   #current: Promise<OpenSshCheck>;
   #running = false;
 
-  constructor(env: NodeJS.ProcessEnv, spawn?: Spawn) {
+  constructor(
+    env: NodeJS.ProcessEnv,
+    spawn?: Spawn,
+    platform: Platform = linux,
+    signal?: AbortSignal,
+  ) {
+    this.#signal = signal;
+    this.#platform = platform;
     this.#env = env;
     this.#spawn = spawn;
     this.#current = this.#run();
@@ -58,8 +75,46 @@ export class OpenSshGate {
 
   #run(): Promise<OpenSshCheck> {
     this.#running = true;
-    const run = checkOpenSsh(this.#env, this.#spawn);
+    const run = this.#platform.sshMultiplexing
+      ? checkOpenSsh(this.#env, this.#spawn)
+      : checkWindows(this.#platform, this.#env, this.#spawn, this.#signal);
     void run.finally(() => (this.#running = false));
     return run;
   }
+}
+
+export const windowsMissingMessage =
+  "Whaleshark needs Windows' OpenSSH client. Open Start, search for Optional Features, and add OpenSSH Client. Then press Try again.";
+
+async function checkWindows(
+  platform: Exclude<Platform, typeof linux>,
+  env: NodeJS.ProcessEnv,
+  spawn?: Spawn,
+  quit?: AbortSignal,
+): Promise<OpenSshCheck> {
+  const clean = sshEnvironment(env, undefined, platform);
+  let result: OpenSshCheck = { ok: false, message: windowsMissingMessage };
+
+  const found = await platform.search(
+    env,
+    "ssh",
+    opensshTimeoutMs,
+    quit,
+    async (program, signal) => {
+      const run = await runLimited(program, ["-V"], {
+        env: clean,
+        platform,
+        spawn,
+        signal,
+        timeoutMs: opensshTimeoutMs,
+        maxBytes: opensshMaxBytes,
+      });
+      if (run.kind === "missing") return;
+      const output = run.kind === "done" ? run.output : "";
+      if (run.kind === "done" && run.exitCode === 0 && opensshVersionOk(output, platform))
+        return program;
+      result = incompatible(output, platform);
+    },
+  );
+  return found ? { ok: true, program: found } : result;
 }

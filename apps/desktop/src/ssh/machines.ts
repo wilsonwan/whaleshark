@@ -227,7 +227,7 @@ export class MachineRegistry {
     const editing = given === undefined ? undefined : this.#link(given);
     if (given !== undefined && !editing?.entry) return { ok: false, message: gone };
     const others = this.#entries().filter((entry) => entry.id !== editing?.id);
-    const checked = checkEntry(input, others);
+    const checked = checkEntry(input, others, undefined, this.#options.store.platform);
     if (!checked.ok) return checked;
     const { entry } = checked;
     const entries = editing

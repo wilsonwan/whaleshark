@@ -194,3 +194,22 @@ describe("the entry", () => {
     expect(full.errors).toEqual({});
   });
 });
+
+test("Windows drive and home identities use the saved byte limit", () => {
+  const identity = (identityFile: string) =>
+    checkDraft(draft({ identityFile }), [], undefined, false);
+  for (const value of ["C:/id", "c:\\my key", "~\\file", "~/file", "D:/" + "é".repeat(510) + "x"])
+    expect(identity(value).entry?.identityFile).toBe(value);
+  expect(identity("").entry?.identityFile).toBeUndefined();
+  for (const value of [
+    "C:id",
+    "/key",
+    "\\key",
+    "\\\\?\\C:\\file",
+    "//host/id",
+    "\\\\.\\file",
+    "C:/a\t",
+    "C:/" + "é".repeat(511),
+  ])
+    expect(identity(value).errors.identityFile).toBe(messages.windowsIdentity);
+});

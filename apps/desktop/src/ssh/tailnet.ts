@@ -1,3 +1,5 @@
+import { linux, type Platform } from "../platform";
+import { windowsMissingMessage, type OpenSshGate } from "./openssh";
 import { isIPv4, isIPv6 } from "node:net";
 import { sshHost } from "./entry";
 import { runLimited, type Spawn } from "./run-limited";
@@ -71,21 +73,38 @@ export function configArguments(target: HostTarget): string[] {
 }
 
 export interface TailnetDeps {
+  signal?: AbortSignal;
+  platform?: Platform;
+  gate?: Pick<OpenSshGate, "current">;
   env: NodeJS.ProcessEnv;
   extraArgs?: readonly string[];
   spawn?: Spawn;
+}
+
+export async function readConfig(target: HostTarget, deps: TailnetDeps) {
+  const check = await deps.gate?.current();
+  if (check && !check.ok) return { kind: "unavailable" as const, message: check.message };
+  if (deps.platform?.sshMultiplexing === false && !check?.program)
+    return { kind: "unavailable" as const, message: windowsMissingMessage };
+  return runLimited(
+    check?.program ?? "ssh",
+    [...(deps.extraArgs ?? []), ...configArguments(target)],
+    {
+      timeoutMs: describeTimeoutMs,
+      maxBytes: describeMaxBytes,
+      env: deps.env,
+      platform: deps.platform,
+      spawn: deps.spawn,
+      signal: deps.signal,
+    },
+  );
 }
 
 export async function configuredHostname(
   target: HostTarget,
   deps: TailnetDeps,
 ): Promise<string | undefined> {
-  const run = await runLimited("ssh", [...(deps.extraArgs ?? []), ...configArguments(target)], {
-    timeoutMs: describeTimeoutMs,
-    maxBytes: describeMaxBytes,
-    env: deps.env,
-    spawn: deps.spawn,
-  });
+  const run = await readConfig(target, deps);
   return run.kind === "done" ? parseConfigView(run.output).hostname : undefined;
 }
 
@@ -97,13 +116,20 @@ export async function tailnetHint(
     const configured = await configuredHostname(target, deps);
     if (configured === undefined || !isTailnetHost(configured)) return undefined;
   }
-  const status = await runLimited("tailscale", ["status", "--json"], {
-    timeoutMs: tailscaleTimeoutMs,
-    maxBytes: tailscaleMaxBytes,
-    env: deps.env,
-    spawn: deps.spawn,
-  });
-  if (status.kind === "done") {
+  const platform = deps.platform ?? linux;
+  const query = (program: string, signal?: AbortSignal) =>
+    runLimited(program, ["status", "--json"], {
+      timeoutMs: tailscaleTimeoutMs,
+      maxBytes: tailscaleMaxBytes,
+      env: deps.env,
+      platform,
+      spawn: deps.spawn,
+      signal,
+    });
+  const status = platform.sshMultiplexing
+    ? await query("tailscale", deps.signal)
+    : await platform.search(deps.env, "tailscale", tailscaleTimeoutMs, deps.signal, query);
+  if (status?.kind === "done") {
     const state = /"BackendState"\s*:\s*"([A-Za-z]*)"/.exec(status.output)?.[1];
     if (state === "Stopped" || state === "NeedsLogin") return tailscaleOffMessage;
   }

@@ -134,6 +134,7 @@ export class AskpassServer {
   #queue: Pending[] = [];
   #paths?: Pick<Askpass, "program" | "socket">;
   #page?: PromptPage;
+  #closed = false;
 
   async listen(
     folder: string,
@@ -143,8 +144,12 @@ export class AskpassServer {
   ): Promise<boolean> {
     if (!platform.sshMultiplexing) {
       try {
-        this.#paths = await platform.listen(this.#server, helper);
-        if (!this.#paths) return false;
+        const paths = await platform.listen(this.#server, helper);
+        if (this.#closed || !paths) {
+          this.close();
+          return false;
+        }
+        this.#paths = paths;
         this.#server.on("error", () => this.close());
         return true;
       } catch {
@@ -199,6 +204,7 @@ export class AskpassServer {
   }
 
   close(): void {
+    this.#closed = true;
     this.attach();
     this.#paths = undefined;
     for (const socket of this.#reading) socket.destroy();

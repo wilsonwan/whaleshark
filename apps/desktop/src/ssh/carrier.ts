@@ -1,3 +1,4 @@
+import { linux, type Platform } from "../platform";
 import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import type { AttemptKind, Carrier, CarrierEvents, OpenCarrier } from "../server-connection";
@@ -7,7 +8,7 @@ import { sshArguments, sshSpawnOptions } from "./command";
 import type { ControlPathResult } from "./private-folder";
 import type { MachineEntry } from "./entry";
 import { classifyFailure, usageExit } from "./failure";
-import type { OpenSshCheck } from "./openssh";
+import { windowsMissingMessage, type OpenSshCheck } from "./openssh";
 import type { Spawn } from "./run-limited";
 
 export const statusPrefix = "WHALESHARK-ATTACH ";
@@ -107,10 +108,12 @@ export class BannerReader {
 }
 
 export interface SshCarrierDeps {
+  platform?: Platform;
+  live?: () => boolean;
   prompts?: AskpassServer;
   entry: () => MachineEntry;
   openssh: () => Promise<OpenSshCheck>;
-  control: (id: string) => ControlPathResult;
+  control: (id: string) => ControlPathResult | { ok: true; path: undefined };
   hint: (entry: MachineEntry) => Promise<string | undefined>;
   spawn: Spawn;
   /** A program that replaces itself with the command it is given, so the child is `ssh` itself. */
@@ -121,10 +124,20 @@ export interface SshCarrierDeps {
   log: (line: string) => void;
 }
 
+export function controlFor(deps: SshCarrierDeps, id: string) {
+  return deps.platform?.sshMultiplexing === false
+    ? { ok: true as const, path: undefined }
+    : deps.control(id);
+}
+export async function launcherFor(deps: SshCarrierDeps) {
+  return deps.platform?.sshMultiplexing === false ? [] : (deps.launcher?.() ?? []);
+}
+
 /** Each running `ssh` with its control socket, which an `ssh` that is killed leaves behind. */
 const running = new Map<ChildProcess, string | undefined>();
 
-export function removeSocket(path: string): void {
+export function removeSocket(path: string | undefined): void {
+  if (!path) return;
   try {
     rmSync(path, { force: true });
   } catch {}
@@ -132,15 +145,26 @@ export function removeSocket(path: string): void {
 
 export function trackSetup(child: ChildProcess, socket?: string) {
   running.set(child, socket);
+  child.once("error", () => running.delete(child));
   child.once("close", () => {
     running.delete(child);
     if (socket) removeSocket(socket);
   });
 }
 
+const stopped = new WeakSet<ChildProcess>();
+export function stopChild(child: ChildProcess) {
+  if (stopped.has(child)) return;
+  stopped.add(child);
+  child.stdin?.destroy();
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+}
+
 export function killRunningSsh(): void {
   for (const [child, socket] of running) {
-    child.kill("SIGKILL");
+    stopChild(child);
     if (socket) removeSocket(socket);
   }
 }
@@ -169,7 +193,12 @@ class SshRun implements Carrier {
   readonly ready = new Promise<void>((resolve) => (this.#ready = resolve));
 
   get live() {
-    return this.#phase === "pipe" && !this.#closed;
+    return (
+      this.#phase === "pipe" &&
+      !this.#closed &&
+      this.#child?.exitCode === null &&
+      this.#child.signalCode === null
+    );
   }
   #resolveExited!: () => void;
   readonly exited: Promise<void>;
@@ -199,12 +228,15 @@ class SshRun implements Carrier {
     const entry = this.#deps.entry();
     this.#entry = entry;
     if (!check.ok) return this.#fail("openssh", { state: "unavailable", message: check.message });
+    if (this.#deps.platform?.sshMultiplexing === false && !check.program)
+      return this.#fail("openssh", { state: "unavailable", message: windowsMissingMessage });
     if (kind === "person" && !this.#signIn)
       return this.#needsPerson("Whaleshark could not prepare the SSH prompts.");
-    const control = this.#deps.control(entry.id);
+    const control = controlFor(this.#deps, entry.id);
     if (!control.ok)
       return this.#fail("control-path", { state: "unavailable", message: control.message });
     const command = sshArguments(entry, control.path, {
+      platform: this.#deps.platform,
       person: kind === "person",
       home: this.#deps.home,
       extraArgs: this.#deps.extraArgs,
@@ -212,8 +244,8 @@ class SshRun implements Carrier {
     if (!command.ok)
       return this.#fail("invalid-entry", { state: "unavailable", message: command.message });
     const [program = "ssh", ...args] = [
-      ...((await this.#deps.launcher?.()) ?? []),
-      "ssh",
+      ...(await launcherFor(this.#deps)),
+      check.program ?? "ssh",
       ...command.args,
     ];
     await previous;
@@ -225,7 +257,7 @@ class SshRun implements Carrier {
       child = this.#deps.spawn(
         program,
         args,
-        sshSpawnOptions(this.#deps.env, this.#signIn?.askpass),
+        sshSpawnOptions(this.#deps.env, this.#signIn?.askpass, this.#deps.platform),
       );
     } catch (error) {
       return this.#fail("spawn", {
@@ -265,12 +297,21 @@ class SshRun implements Carrier {
         state: "unavailable",
         message:
           error.code === "ENOENT"
-            ? "The ssh program was not found. Install OpenSSH 8.4 or newer."
+            ? this.#deps.platform?.sshMultiplexing === false
+              ? windowsMissingMessage
+              : "The ssh program was not found. Install OpenSSH 8.4 or newer."
             : `The ssh program could not be started (${error.code ?? "unknown"})`,
       });
     });
     child.once("exit", () => {
       this.#revokeSignIn();
+      if (this.#deps.platform?.sshMultiplexing === false) {
+        if (this.#phase === "pipe") {
+          stopChild(child);
+          void this.#onClose(child.exitCode, child.signalCode);
+        } else if (this.#phase === "status" && !this.#closed && this.#deadline === undefined)
+          this.#resume();
+      }
       running.delete(child);
       removeSocket(control.path);
       clearTimeout(this.#killTimer);
@@ -409,7 +450,12 @@ class SshRun implements Carrier {
 
   #terminate(): void {
     const child = this.#child;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    if (!child) return;
+    if (!(this.#deps.platform ?? linux).sshMultiplexing) {
+      stopChild(child);
+      return;
+    }
+    if (child.exitCode !== null || child.signalCode !== null) return;
     child.kill("SIGTERM");
     clearTimeout(this.#killTimer);
     this.#killTimer = setTimeout(() => {
@@ -447,12 +493,12 @@ export function sshCarrier(deps: SshCarrierDeps) {
     last = Promise.all([last, run.exited]).then(() => {});
     return run;
   };
-  function setup<T>(work: (deps: SshCarrierDeps, client: boolean) => Promise<T>): Promise<T> {
+  function setup<T>(work: (deps: SshCarrierDeps, live: boolean) => Promise<T>): Promise<T> {
     const link = master;
     const before = last;
     const result = command.then(async () => {
       if (link) await Promise.race([link.ready, link.exited]);
-      if (link?.live) return work(deps, true);
+      if (link?.live) return work({ ...deps, live: () => link.live && master === link }, true);
       await before;
       return work(deps, false);
     });

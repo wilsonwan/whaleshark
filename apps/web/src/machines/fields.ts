@@ -19,6 +19,8 @@ export const messages = {
   user: "Use at most 32 letters, digits, dots, underscores and dashes, not starting with a dash.",
   port: "Use a port from 1 to 65535.",
   identityFile: "Use an absolute path or one starting with ~/, at most 1,024 bytes.",
+  windowsIdentity:
+    "Use a drive path such as C:\\Users\\me\\.ssh\\id_ed25519 or a path starting with ~\\ or ~/, at most 1,024 bytes.",
   tooMany: "At most 32 connections can be saved.",
 } as const;
 
@@ -77,6 +79,7 @@ function isIPv6(text: string): boolean {
 
 interface Others {
   lowerCaseNames: ReadonlySet<string>;
+  sshMultiplexing: boolean;
 }
 
 const rules: Record<EntryField, (value: string, others: Others) => string | undefined> = {
@@ -102,13 +105,17 @@ const rules: Record<EntryField, (value: string, others: Others) => string | unde
     value === "" || (/^[0-9]+$/.test(value) && +value >= 1 && +value <= 65535)
       ? undefined
       : messages.port,
-  identityFile: (value) =>
+  identityFile: (value, { sshMultiplexing }) =>
     value === "" ||
-    ((value.startsWith("/") || value.startsWith("~/")) &&
+    ((sshMultiplexing
+      ? value.startsWith("/") || value.startsWith("~/")
+      : /^(?:[a-z]:|~)[\\/]/i.test(value)) &&
       byteLength(value) <= maxIdentityFileBytes &&
       !controlCharacter.test(value))
       ? undefined
-      : messages.identityFile,
+      : sshMultiplexing
+        ? messages.identityFile
+        : messages.windowsIdentity,
 };
 
 export const fieldOrder: readonly EntryField[] = ["name", "host", "user", "port", "identityFile"];
@@ -123,6 +130,7 @@ export function checkDraft(
   draft: EntryDraft,
   otherNames: readonly string[],
   id?: string,
+  sshMultiplexing = true,
 ): DraftCheck {
   const host = draft.host.trim();
   const trimmed = {
@@ -130,9 +138,12 @@ export function checkDraft(
     host,
     user: draft.user.trim(),
     port: draft.port.trim(),
-    identityFile: draft.identityFile.trim(),
+    identityFile: sshMultiplexing ? draft.identityFile.trim() : draft.identityFile,
   };
-  const context: Others = { lowerCaseNames: new Set(otherNames.map((name) => name.toLowerCase())) };
+  const context: Others = {
+    sshMultiplexing,
+    lowerCaseNames: new Set(otherNames.map((name) => name.toLowerCase())),
+  };
   const errors: FieldErrors = {};
   for (const field of fieldOrder) {
     const message = rules[field](trimmed[field], context);

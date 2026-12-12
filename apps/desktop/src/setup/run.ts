@@ -1,3 +1,4 @@
+import { linux } from "../platform";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { programDir } from "@whaleshark/server-release";
@@ -5,13 +6,17 @@ import type { AttemptKind } from "../server-connection";
 import type { SignIn } from "../ssh/askpass-server";
 import {
   BannerReader,
+  controlFor,
+  launcherFor,
   maxBytesBeforeStatus,
   maxStderrBytes,
   removeSocket,
   trackSetup,
+  stopChild,
   type SshCarrierDeps,
 } from "../ssh/carrier";
 import { sshArguments, sshSpawnOptions } from "../ssh/command";
+import { windowsMissingMessage } from "../ssh/openssh";
 import { classifyFailure } from "../ssh/failure";
 import { plainText } from "../ssh/text";
 
@@ -166,6 +171,7 @@ function collect(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let child: ChildProcess;
     let failure: SetupError | undefined;
+    let settled = false;
     let signIn: SignIn | undefined;
     function end() {
       const attempt = signIn;
@@ -173,12 +179,11 @@ function collect(
       attempt?.end();
     }
     function stop(message: string) {
-      if (failure) return;
+      if (failure || settled) return;
       failure = new SetupError(message);
       end();
-      child.kill("SIGKILL");
-      child.stdout?.destroy();
-      child.stderr?.destroy();
+      stopChild(child);
+      if (remote?.deps.platform?.sshMultiplexing === false) finish(null);
     }
     const interrupted = (reason: string) =>
       stop(`${output.step} was interrupted. The result is unknown. ${reason}`);
@@ -212,13 +217,18 @@ function collect(
     resume();
     run.signal.addEventListener("abort", abort, { once: true });
     function read(chunk: Buffer, error: boolean) {
-      if (failure) return;
+      if (failure || settled) return;
       try {
         const data = remote ? (error ? err : out).read(chunk) : chunk;
         if (!data) {
           if (error && !out.done) {
             for (const address of banner.push(chunk)) {
-              if (!signIn) return stop("Tailscale asks you to sign in. Press Connect.");
+              if (!signIn)
+                return stop(
+                  remote?.deps.platform?.sshMultiplexing === false
+                    ? "Tailscale asks you to sign in. Press Check again."
+                    : "Tailscale asks you to sign in. Press Connect.",
+                );
               signIn.banner(address);
             }
           }
@@ -237,10 +247,19 @@ function collect(
     child.stderr?.on("data", (chunk: Buffer) => read(chunk, true));
     child.stdin?.on("error", () => {});
     child.once("error", () => {
+      if (failure || settled) return;
       failure = new SetupError("Could not start the setup command.");
+      if (remote?.deps.platform?.sshMultiplexing === false) stopChild(child);
+      finish(null);
     });
-    child.once("exit", end);
-    child.once("close", (code) => {
+    child.once("exit", () => {
+      end();
+      if (!settled && !failure && timer === undefined) resume();
+    });
+    child.once("close", finish);
+    function finish(code: number | null) {
+      if (settled) return;
+      settled = true;
       run.signal.removeEventListener("abort", abort);
       end();
       clearTimeout(timer);
@@ -255,7 +274,10 @@ function collect(
           classification === "other"
             ? "The SSH channel closed."
             : outcome.state === "needs-person" && outcome.reason !== "host-key-changed"
-              ? "SSH needs you to sign in or check the host key."
+              ? "SSH needs you to sign in or check the host key." +
+                (!remote.person && remote.deps.platform?.sshMultiplexing === false
+                  ? " Press Check again."
+                  : "")
               : "message" in outcome
                 ? outcome.message
                 : "";
@@ -268,32 +290,46 @@ function collect(
       if (code === null || (remote && !out.done))
         return reject(new SetupError(`${output.step} was interrupted. The result is unknown.`));
       resolve({ code, output });
-    });
+    }
     if (remote) child.stdin?.end(prefix + remote.script + "\n");
   });
 }
 
-export async function runRemote(deps: SshCarrierDeps, client: boolean, run: RemoteRun) {
+export async function runRemote(deps: SshCarrierDeps, live: boolean, run: RemoteRun) {
   const entry = deps.entry();
   const gate = await deps.openssh();
   if (!gate.ok) throw new SetupError(gate.message);
-  if (run.liveOnly && !client) throw new SetupError("The link is no longer connected.");
-  const control = deps.control(entry.id);
+  if (deps.platform?.sshMultiplexing === false && !gate.program)
+    throw new SetupError(windowsMissingMessage);
+  const client = live && (deps.platform ?? linux).sshMultiplexing;
+  if (run.liveOnly && !live) throw new SetupError("The link is no longer connected.");
+  const control = controlFor(deps, entry.id);
   if (!control.ok) throw new SetupError(control.message);
   const person = !client && run.kind === "person";
   const args = sshArguments(entry, control.path, {
+    platform: deps.platform,
     person,
     setup: client ? "client" : "direct",
     home: deps.home,
     extraArgs: deps.extraArgs,
   });
   if (!args.ok) throw new SetupError(args.message);
-  const [program, ...rest] = [...((await deps.launcher?.()) ?? []), "ssh", ...args.args];
+  const [program, ...rest] = [...(await launcherFor(deps)), gate.program ?? "ssh", ...args.args];
   return collect(
     run,
     (signIn) => {
+      if ((run.liveOnly || client) && deps.live && !deps.live())
+        throw new SetupError("The link is no longer connected.");
       if (!client) removeSocket(control.path);
-      return deps.spawn(program!, rest, sshSpawnOptions(deps.env, signIn?.askpass));
+      try {
+        return deps.spawn(
+          program!,
+          rest,
+          sshSpawnOptions(deps.env, signIn?.askpass, deps.platform),
+        );
+      } catch {
+        throw new SetupError("Could not start the setup command.");
+      }
     },
     { deps, person, socket: client ? undefined : control.path, script: run.script },
   );

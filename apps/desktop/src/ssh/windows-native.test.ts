@@ -10,6 +10,7 @@ import { platformFor } from "../platform";
 import { prefix } from "../setup/run";
 import { AskpassServer, type Prompt } from "./askpass-server";
 import { remoteCommand, sshArguments, sshSpawnOptions, type Askpass } from "./command";
+import { opensshVersionOk } from "./openssh";
 import { entry, temporaryFolder } from "./test-support";
 
 const windows = platformFor("win32");
@@ -136,7 +137,7 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
     const line = (version.err + version.out.toString()).trim();
     console.log("ssh.exe -V", line);
     expect(version.code).toBe(0);
-    expect(line).toMatch(/^OpenSSH_for_Windows_(?:8\.(?:[4-9]|\d{2,})|(?:9|\d{2,})\.\d+)/);
+    expect(opensshVersionOk(line, windows)).toBe(true);
     const { begin, shown } = await listen();
     const known = join(path, "hosts"),
       global = join(path, "global"),
@@ -177,6 +178,7 @@ describe.runIf(process.platform === "win32")("Windows OpenSSH", () => {
       const signIn = person ? begin() : undefined;
       const setup = mode === "setup";
       const args = sshArguments({ ...entry, host: "127.0.0.1", user: "tester" }, undefined, {
+        platform: windows,
         person,
         extraArgs: ["-F", config],
         setup: setup ? "direct" : undefined,

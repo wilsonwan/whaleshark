@@ -1,3 +1,4 @@
+import { linux, type Platform } from "../platform";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 
 export type Spawn = typeof nodeSpawn;
@@ -13,6 +14,7 @@ export interface LimitedRunOptions {
   maxBytes: number;
   env: NodeJS.ProcessEnv;
   spawn?: Spawn;
+  platform?: Platform;
   signal?: AbortSignal;
   /** Ignore stderr. On overflow, require the whole output or keep only complete lines. */
   stdout?: "complete" | "lines";
@@ -28,7 +30,7 @@ export function runLimited(
     let child: ChildProcess;
     try {
       child = (options.spawn ?? nodeSpawn)(command, [...args], {
-        detached: true,
+        ...(options.platform ?? linux).child,
         stdio: ["ignore", "pipe", options.stdout ? "ignore" : "pipe"],
         env: options.env,
       });
@@ -49,7 +51,7 @@ export function runLimited(
     const stop = () => {
       child.stdout?.destroy();
       child.stderr?.destroy();
-      child.kill("SIGKILL");
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     };
     const take = (chunk: Buffer) => {
       if (settled) return;

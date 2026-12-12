@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { useDesktop } from "../connection/ServerSetup";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -63,12 +64,13 @@ export function ConnectionDialog({
   otherNames: readonly string[];
   onClose: () => void;
 }) {
+  const { sshMultiplexing } = useDesktop();
   const store = useMachinesStore();
   const [draft, setDraft] = useState(() => draftOf(machine));
   const [touched, setTouched] = useState<ReadonlySet<EntryField>>(new Set());
   const [refused, setRefused] = useState<FieldErrors & { form?: string }>({});
   const [saving, setSaving] = useState(false);
-  const { errors, formError, entry } = checkDraft(draft, otherNames, machine?.id);
+  const { errors, formError, entry } = checkDraft(draft, otherNames, machine?.id, sshMultiplexing);
   const formId = useId();
 
   const change = (field: EntryField, value: string) => {
@@ -179,7 +181,9 @@ export function ConnectionDialog({
               {...props}
               mono
               value={draft.identityFile}
-              placeholder={fromConfiguration}
+              placeholder={
+                sshMultiplexing === false ? "C:\\Users\\me\\.ssh\\id_ed25519" : fromConfiguration
+              }
               onChange={(event) => change("identityFile", event.target.value)}
             />
           )}
