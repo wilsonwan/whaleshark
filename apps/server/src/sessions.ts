@@ -88,6 +88,7 @@ import {
   tooManyOpenRequestsText,
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
+import type { ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
@@ -175,6 +176,7 @@ export interface SessionsProjects {
 }
 
 export interface SessionsOptions {
+  conversation?: () => ConversationMethods;
   db: DatabaseSync;
   directory: Directory;
   /** The agents this server offers. */
@@ -306,6 +308,38 @@ interface Live {
  */
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
+  #waiting = new Set<(id: string) => void>();
+  #starts = new Map<string, number[]>();
+
+  conversation() {
+    const methods = this.#options.conversation?.();
+    if (!methods) throw new Error("Session tools need the conversation methods");
+    return {
+      ...methods,
+      clock: this.#clock,
+      modes: this.#options.modes,
+      adapter: (agent: string) => this.adapter(agent),
+      starts: this.#starts,
+      waiting: this.#waiting,
+      fail: this.#escalate,
+      session: (id: string) => {
+        const live = this.#get(id);
+        return { id, data: this.#data(live), mode: live.record.mode };
+      },
+      active: () =>
+        Array.from(this.#sessions, ([id, live]) => ({ id, data: this.#data(live) })).sort(
+          (a, b) => b.data.lastActivity - a.data.lastActivity,
+        ),
+      scrub: (id: string, text: string) => this.#find(id)?.secrets.scrub(text) ?? text,
+      lastMessage: (id: string) => this.#store.lastAgentMessage(id),
+      fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
+      archived: (query: string, before: ArchivedPlace | undefined) =>
+        this.archivedPage({ query, before }),
+      matches: (title: string, project: string, query: string) =>
+        matchesWords({ record: { title }, projectName: project }, queryWords(query)),
+    };
+  }
+
   #options: SessionsOptions;
   #store: SessionStore;
   #clock: SessionClock;
@@ -459,6 +493,7 @@ export class Sessions implements ToolSessions {
     const record: SessionRecord = {
       id: randomUUID(),
       project: params.project,
+      startedBy: senderOf(params),
       agent: params.agent,
       title: "",
       state: "idle",
@@ -611,6 +646,10 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
+    return live.timeline.withSender(senderOf(params), () => this.#send(live, params));
+  }
+
+  #send(live: Live, params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
@@ -2088,6 +2127,9 @@ export class Sessions implements ToolSessions {
 
   #put(live: Live): void {
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
+    if (this.#waiting.size && this.#data(live).state !== "working") {
+      for (const notify of this.#waiting) notify(live.record.id);
+    }
   }
 
   /**
@@ -2370,6 +2412,12 @@ export class Sessions implements ToolSessions {
   }
 }
 
+export const sender = Symbol("sending session");
+
+function senderOf(params: object): string | null {
+  return sender in params && typeof params[sender] === "string" ? params[sender] : null;
+}
+
 function ids(attachments: readonly StoredAttachment[]): string[] {
   return attachments.map((attachment) => attachment.id);
 }
@@ -2398,6 +2446,7 @@ function session(
       project: record.project,
       agent: record.agent,
       title: record.title,
+      startedBy: record.startedBy ?? null,
       state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,
       lastActivity: record.lastActivity,
@@ -2440,6 +2489,13 @@ function queryWords(query: string): string[] {
 }
 
 function matches(row: ArchivedRow, words: readonly string[]): boolean {
+  return matchesWords(row, words);
+}
+
+function matchesWords(
+  row: { record: { title: string }; projectName: string },
+  words: readonly string[],
+): boolean {
   const title = row.record.title.toLowerCase();
   const project = row.projectName.toLowerCase();
   return words.every((word) => title.includes(word) || project.includes(word));

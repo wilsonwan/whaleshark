@@ -15,6 +15,7 @@ import {
 
 /** A session as it is stored. */
 export interface SessionRecord {
+  startedBy?: string | null;
   id: string;
   project: string;
   agent: string;
@@ -145,6 +146,7 @@ const sessionColumns =
 
 const sessionAndWorktreeColumns = `${sessionColumns
   .split(", ")
+  .concat("started_by")
   .map((column) => `s.${column}`)
   .join(
     ", ",
@@ -170,6 +172,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     id: String(row.id),
     project: String(row.project_id),
     agent: String(row.agent),
+    startedBy: typeof row.started_by === "string" ? row.started_by : null,
     title: String(row.title),
     state: String(row.state) as SessionState,
     created: Number(row.created),
@@ -422,6 +425,11 @@ export class SessionStore {
       session.model,
       session.thinkingLevel,
     );
+    if (session.startedBy != null) {
+      this.db
+        .prepare("UPDATE sessions SET started_by = ? WHERE id = ?")
+        .run(session.startedBy, session.id);
+    }
   }
 
   updateSession(session: SessionRecord): void {
@@ -568,6 +576,15 @@ export class SessionStore {
     });
     this.#bumpQueue.run(sessionId);
     return steers.map((entry) => entry.id);
+  }
+
+  lastAgentMessage(sessionId: string): { seq: number; text: string } | null {
+    const row = this.db
+      .prepare(
+        "SELECT seq, json_extract(body, '$.text') AS text FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(sessionId);
+    return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
   }
 
   itemKind(sessionId: string, id: string): string | undefined {

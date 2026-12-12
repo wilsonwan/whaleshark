@@ -181,7 +181,9 @@ export class SessionWorktrees {
         repository: made.repository,
       });
       log(
-        `Started session ${session.id} in a new worktree on the branch ${quote(made.branch, 255)}`,
+        session.data.startedBy == null
+          ? `Started session ${session.id} in a new worktree on the branch ${quote(made.branch, 255)}`
+          : `Started session ${session.id} in a new worktree`,
       );
       return { session, copied: made.copy };
     } catch (error) {

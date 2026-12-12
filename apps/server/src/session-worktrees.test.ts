@@ -45,6 +45,8 @@ import {
 } from "./session-worktrees.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
+import { sessionTools } from "./tools/session-tools.ts";
+import type { ToolSessions } from "./tools/catalogue.ts";
 import type { SessionClock } from "./timeline.ts";
 import {
   markFile,
@@ -103,7 +105,11 @@ async function open(options: SceneOptions = {}) {
   const failed: unknown[] = [];
   const agent = testAdapter("test");
   const current = { environment: options.environment ?? env };
+  let getSessions!: () => ToolSessions;
   const handlers = setupHandlers({
+    onTools: (sessions) => {
+      getSessions = sessions;
+    },
     db,
     directory,
     dataDir,
@@ -171,6 +177,7 @@ async function open(options: SceneOptions = {}) {
     failed,
     agent,
     call,
+    getSessions,
     add,
     project,
     start,
@@ -315,6 +322,44 @@ function hook(name: string, script: string): void {
 }
 
 describe("starting a session in a new worktree", () => {
+  test("an agent supplies a local base and a branch through the same start, and a duplicate fails without a session", async () => {
+    git(env, repo, "branch", "develop");
+    const scene = await open();
+    const caller = await scene.start({ branch: "mine" });
+    const tool = sessionTools.find((entry) => entry.name === "session_start")!;
+    const input = tool.input.parse({
+      text: "Test the branch",
+      worktree: true,
+      branch: "topic",
+      baseBranch: "develop",
+    });
+    const launch = () =>
+      tool.run({
+        session: caller,
+        input,
+        signal: new AbortController().signal,
+        sessions: scene.getSessions(),
+        now: () => scene.clock.now(),
+        load: () => {},
+      });
+    const result = await launch();
+    if ("error" in result) throw new Error(result.error);
+    const { session } = JSON.parse(result.text) as { session: { id: string } };
+    const details = await scene.details(session.id);
+    expect(details).toMatchObject({
+      branch: "topic",
+      base: { given: { kind: "local", branch: "develop" } },
+    });
+    expect(await scene.data(session.id)).toMatchObject({ startedBy: caller });
+    await vi.waitFor(() =>
+      expect(scene.agent.opened[0]?.options.folder).toBe(details.sessionFolder),
+    );
+    expect(scene.agent.last().turns).toEqual(["Test the branch"]);
+    expect(await launch()).toMatchObject({ error: expect.stringMatching(/^branch_exists: /) });
+    expect(scene.db.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
+    expect(scene.failed).toEqual([]);
+  });
+
   test("each kind of base gives a worktree the agent runs in, with the ignored files copied", async () => {
     remoteWithClone();
     git(env, repo, "branch", "develop");

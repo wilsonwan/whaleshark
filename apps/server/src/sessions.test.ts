@@ -229,6 +229,7 @@ describe("starting and sending", () => {
     const { sessions, directory, clock, items, opened } = setup();
     const { session } = sessions.start({ project: projectId, agent: "test" });
     expect(session.data).toEqual({
+      startedBy: null,
       project: projectId,
       agent: "test",
       title: "",
@@ -881,6 +882,7 @@ describe("the directory's snapshot", () => {
           seq: max,
           data: {
             project: uuid(index % maxProjects),
+            startedBy: character.repeat(200),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
             state: "needs-you",

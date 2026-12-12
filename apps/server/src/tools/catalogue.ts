@@ -12,6 +12,7 @@ import type { SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
+import type { Sessions } from "../sessions.ts";
 import type { PageInput } from "./show-page.ts";
 
 export const maxNameLength = 40;
@@ -26,8 +27,8 @@ const namePattern = new RegExp(`^[a-z][a-z0-9_]{0,${maxNameLength - 1}}$`);
 const areaPattern = /^[a-z]+(?: [a-z]+)*$/;
 const maxAreaLength = 30;
 
-/** What a tool can do to the sessions. Each acts on the calling session only. */
 export interface ToolSessions {
+  conversation: Sessions["conversation"];
   showPage(session: string, input: PageInput, signal: AbortSignal): Promise<ToolOutcome>;
   /** Adds a `notice` item to the session's timeline, committed before it returns. */
   addNotice(session: string, text: string): void;
@@ -59,7 +60,7 @@ export interface ToolCall<Input> {
 }
 
 /** A handler's answer: a text of at most 8 KiB in UTF-8, or a tool error for the agent. */
-export type ToolOutcome = { text: string } | { error: string };
+export type ToolOutcome = ({ text: string } | { error: string }) & { logDetail?: string };
 
 export interface ToolEntry<Input = unknown> {
   /** `^[a-z][a-z0-9_]{0,39}$`, unique in the catalogue. */

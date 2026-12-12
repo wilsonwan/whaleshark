@@ -1,0 +1,178 @@
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { sinkVariable } from "../fake-tool-scripts.ts";
+import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
+import {
+  addProject,
+  connect,
+  dataDir,
+  entityData,
+  folder,
+  home,
+  root,
+  start,
+  startSession,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForOpenRequests,
+  waitForState,
+} from "../test-session-server.ts";
+import { FakeSink } from "./test-sink.ts";
+
+vi.setConfig({ testTimeout: 60_000 });
+useSessionServers();
+
+let sink: FakeSink;
+beforeEach(async () => {
+  sink = await FakeSink.open(join(root, "sink.sock"));
+});
+afterEach(async () => {
+  await sink.close();
+});
+
+function serve() {
+  return start("sessions", {
+    [sinkVariable]: sink.path,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+    WHALESHARK_TERMINAL_HOST: "detached",
+  });
+}
+
+function outcome(name: string) {
+  const answer = sink.ended(name).at(-1)?.outcome;
+  expect(answer).toMatch(/^result: /);
+  return JSON.parse(answer!.slice("result: ".length)) as unknown;
+}
+
+function launched() {
+  const { session, sent } = outcome("session_start") as { session: { id: string }; sent: boolean };
+  expect(sent).toBe(true);
+  return session.id;
+}
+
+test("a fake agent starts a session, waits for its answer and leaves the user both sessions after restart", async () => {
+  const server = await serve();
+  const client = await connect();
+  const caller = await startSession(client, "fake", undefined, "ask");
+  expect(await turn(client, caller, "tools-launch")).toBe("done");
+  const id = launched();
+  expect(await entityData(client, "session", id)).toMatchObject({
+    startedBy: caller,
+    mode: "ask",
+    state: "done",
+  });
+  const items = await timeline(client, id);
+  expect(items).toMatchObject([
+    { kind: "user", text: "folder", from: { session: caller } },
+    { kind: "agent", text: "Working in " + folder },
+  ]);
+  expect(outcome("session_wait")).toEqual({
+    outcome: "changed",
+    sessions: [
+      { id, state: "done", lastMessage: { seq: items[1]!.seq, text: "Working in " + folder } },
+    ],
+  });
+  expect(await timeline(client, caller)).toHaveLength(1);
+  await stop(server);
+  await serve();
+  const again = await connect();
+  expect(await entityData(again, "session", id)).toMatchObject({ startedBy: caller });
+  expect(await entityData(again, "session", caller)).toMatchObject({ startedBy: null });
+  expect(await timeline(again, id)).toEqual(items);
+});
+
+test("a new worktree honours the project's base, branch hint and default without sharing the launcher's folder", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "file", "original");
+  commitAll(env, folder);
+  await serve();
+  const client = await connect();
+  const project = await addProject(client);
+  await client.client.call("projects.setWorktreeSettings", {
+    project,
+    worktreeByDefault: true,
+    defaultBase: { kind: "local", branch: "main" },
+  });
+  const caller = await startSession(client, "fake", project);
+  expect(await turn(client, caller, "tools-launch-worktree")).toBe("done");
+  const first = launched();
+  const details = await client.client.call("sessions.worktree", { session: first });
+  expect(details).toMatchObject({
+    branch: "ws/check-login",
+    base: { given: { kind: "local", branch: "main" } },
+  });
+  expect(outcome("session_wait")).toMatchObject({
+    sessions: [{ id: first, lastMessage: { text: "Working in " + details.sessionFolder } }],
+  });
+  expect(await turn(client, first, "tools-launch")).toBe("done");
+  const second = launched();
+  const made = await client.client.call("sessions.worktree", { session: second });
+  expect(made.branch).toBe("ws/folder");
+  expect(made.sessionFolder).not.toBe(details.sessionFolder);
+  expect(await turn(client, second, "tools-launch-folder")).toBe("done");
+  expect(outcome("session_wait")).toMatchObject({
+    sessions: [{ lastMessage: { text: "Working in " + folder } }],
+  });
+});
+
+test("a worktree start outside a repository leaves no session", async () => {
+  await serve();
+  const client = await connect();
+  const caller = await startSession(client);
+  expect(await turn(client, caller, "tools-launch-worktree")).toBe("done");
+  expect(sink.ended("session_start")[0]?.outcome).toMatch(/^tool error: not_a_repository: /);
+  const { entities } = await client.client.call("directory.subscribe", {});
+  expect(entities.filter((row) => row.kind === "session").map((row) => row.id)).toEqual([caller]);
+});
+
+test("a given secret stays out of the tool results, log and data folder", async () => {
+  const server = await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  const value = randomUUID();
+  await client.client.call("sessions.send", { session, text: "tools-launch-secret" });
+  const [request] = await waitForOpenRequests(client, session);
+  await client.client.call("sessions.answer", {
+    session,
+    request: request!.request,
+    answer: { kind: "secret", value },
+  });
+  await waitForState(client, session, "done");
+  expect(JSON.stringify(sink.messages).includes(value)).toBe(false);
+  const id = launched();
+  expect(await entityData(client, "session", id)).toMatchObject({ title: "Check [secret]" });
+  expect((await timeline(client, id))[0]).toMatchObject({ text: "folder [secret]" });
+  await stop(server);
+  expect(server.stderr().includes(value)).toBe(false);
+  for (const entry of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+    expect(entry.name.includes(value)).toBe(false);
+    if (entry.isFile())
+      expect(readFileSync(join(entry.parentPath, entry.name)).includes(value)).toBe(false);
+  }
+});
+
+test("migration 16 backs up version 15 and leaves all earlier sessions without a launcher", async () => {
+  await stop(await start("real-fifteen"));
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  db.prepare("INSERT INTO projects (id,name,path) VALUES ('p','API',?)").run(folder);
+  db.exec(`INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq,archived_at)
+    VALUES ('a','p','fake','','idle',1,1,0,NULL), ('b','p','fake','','done',1,1,0,2)`);
+  db.close();
+  await serve();
+  const backups = readdirSync(join(dataDir, "backups"));
+  expect(backups).toEqual([expect.stringMatching(/^server-v15-.*\.db$/)]);
+  const old = new DatabaseSync(join(dataDir, "backups", backups[0]!), { readOnly: true });
+  expect(old.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
+  expect(old.prepare("SELECT count(*) AS n FROM sessions").get()?.n).toBe(2);
+  old.close();
+  const client = await connect();
+  const { sessions } = await client.client.call("sessions.get", { sessions: ["a", "b"] });
+  expect(sessions.map((row) => row.data.startedBy)).toEqual([null, null]);
+});

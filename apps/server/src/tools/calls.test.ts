@@ -37,6 +37,9 @@ function setup() {
   const holds: (SessionHold | undefined)[] = [];
   const turn = { running: false };
   const sessions: ToolSessions = {
+    conversation: () => {
+      throw new Error("No conversation in this test");
+    },
     addNotice: (_, text) => notices.push(text),
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,
@@ -270,7 +273,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, messages, tests.",
+      "The catalogue has tools for: secrets, messages, sessions, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

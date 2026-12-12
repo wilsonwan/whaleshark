@@ -124,7 +124,7 @@ export class ToolCalls {
           running.reason === undefined ? "cancelled" : undefined,
         );
       }
-      if ("error" in outcome) return end(outcome, "error");
+      if ("error" in outcome) return end({ error: outcome.error }, "error", outcome.logDetail);
       const bytes = Buffer.byteLength(outcome.text);
       if (bytes > maxResultBytes) {
         return end(
@@ -133,7 +133,7 @@ export class ToolCalls {
           `its result was ${bytes} bytes, over ${maxResultBytes}`,
         );
       }
-      return end(outcome, "ok");
+      return end({ text: outcome.text }, "ok", outcome.logDetail);
     } catch {
       return end({ error: failedText }, "error", "its handler threw");
     } finally {

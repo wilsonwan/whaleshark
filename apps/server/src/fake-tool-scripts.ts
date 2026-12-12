@@ -249,7 +249,33 @@ export type ToolScript = (
   interrupted: Promise<void>,
 ) => Promise<void>;
 
+function launchSession(options: Record<string, unknown>): ToolScript {
+  return async (player, tools) => {
+    await tools.call("find_tools", { query: "session_start session_wait" });
+    const started = await tools.call("session_start", { text: "folder", ...options });
+    if (started.kind === "result" && !started.isError) {
+      const { session } = JSON.parse(started.text) as { session: { id: string } };
+      await tools.call("session_wait", { sessions: [session.id] });
+    }
+    await player.emit(done);
+  };
+}
+
 export const toolScripts: Record<string, ToolScript> = {
+  "tools-launch": launchSession({}),
+  "tools-launch-worktree": launchSession({ worktree: true, title: "Check login" }),
+  "tools-launch-folder": launchSession({ worktree: false }),
+  async "tools-launch-secret"(player, tools, interrupted) {
+    await findSecretTool(tools);
+    const secret = await tools.call(secretTool, askArguments, { redacted: true });
+    if (secret.kind !== "result" || secret.isError) return player.emit(done);
+    await launchSession({ title: "Check " + secret.text, text: "folder " + secret.text })(
+      player,
+      tools,
+      interrupted,
+    );
+  },
+
   async "tools-page"(player, tools) {
     await tools.call("find_tools", { query: "show_page" });
     await tools.call("show_page", { title: "Daily totals", path: "report.html" });
