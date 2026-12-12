@@ -491,6 +491,23 @@ export function fieldLabelled(root: ParentNode, label: string): HTMLInputElement
 
 const smokeMachineName = "Smoke machine";
 
+async function checkCleanup() {
+  settingsPageButton(document, "General")!.click();
+  const open = () => {
+    const page = dialogTitled(document, "General");
+    return page && buttonWithText(page, "Clean up worktrees…");
+  };
+  await until(() => open()?.disabled === false, "the worktree cleanup button in General");
+  open()!.click();
+  const dialog = () => dialogTitled(document, "Clean up worktrees");
+  await until(
+    () => !!dialog()?.textContent?.includes("No worktree is ready to clean up."),
+    "an empty worktree cleanup plan",
+  );
+  buttonWithText(dialog()!, "Close")!.click();
+  await until(() => !dialog(), "the worktree cleanup dialog to close");
+}
+
 async function checkMachines(packaged: boolean) {
   const directoryShown = () =>
     connectedToMachine(document) &&
@@ -1351,6 +1368,10 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   await checkAddProject(channel);
   channel.step("Dictation");
   await checkDictation();
+  if (!packaged) {
+    channel.step("Worktree cleanup");
+    await checkCleanup();
+  }
   channel.step("Machines");
   await checkMachines(packaged);
   if (!packaged) {

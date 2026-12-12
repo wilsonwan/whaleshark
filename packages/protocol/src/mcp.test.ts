@@ -162,3 +162,83 @@ test("a directory event fits under 4 MiB at the stored and switch limits", () =>
     4 * 1024 * 1024,
   );
 });
+
+test("OAuth protocol limits count encoded bytes and keep credentials out of copied definitions", () => {
+  const clientId = "🐋".repeat(256);
+  const settings = {
+    ...http,
+    auth: "oauth",
+    clientId,
+    clientSecret: "unlisted",
+    clientSecretSet: true,
+  };
+  expect(add(settings).data?.transport).toEqual({ ...http, auth: "oauth", clientId });
+  for (const value of ["", clientId + "a", "a\t", "\ud800"])
+    expect(add({ ...settings, clientId: value }).success).toBe(false);
+  const server = "s".repeat(64);
+  const redirect = (port: string) => "http://127.0.0.1:" + port + "/mcp/callback";
+  const start = (value: string) =>
+    methods["mcp.signInStart"].params.safeParse({ server, redirect: value }).success;
+  for (const port of ["1", "80", "65535"]) expect(start(redirect(port))).toBe(true);
+  for (const value of ["", "0", "65536", "01", "+1", "1.1"]
+    .map(redirect)
+    .concat([
+      redirect("1") + "#",
+      "http://localhost:1/mcp/callback",
+      redirect("1") + "?",
+      redirect("1") + "/",
+      redirect("1").replace("http", "https"),
+    ]))
+    expect(start(value)).toBe(false);
+  const code = "🐋".repeat(1024),
+    state = "A-_".repeat(14) + "0";
+  const finish = (change: Record<string, unknown>) =>
+    methods["mcp.signInFinish"].params.safeParse({ server, state, code, ...change }).success;
+  expect(finish({})).toBe(true);
+  for (const invalid of [
+    { code: "" },
+    { code: code + "a" },
+    { code: "\n" },
+    { code: "\ud800" },
+    { state: state.slice(1) },
+    { state: state + "0" },
+    { state: "!".repeat(43) },
+    { server: server + "0" },
+  ])
+    expect(finish(invalid)).toBe(false);
+  const secret = (value: string | null) =>
+    methods["mcp.setSecret"].params.safeParse({
+      id: server,
+      kind: "oauth",
+      name: "clientSecret",
+      value,
+    }).success;
+  expect(secret(null)).toBe(true);
+  expect(secret("🐋".repeat(4096))).toBe(true);
+  expect(secret("🐋".repeat(4096) + "a")).toBe(false);
+  const address = (size: number) => "https://issuer.example/".padEnd(size, "x");
+  const result = {
+    issuer: address(2048),
+    authorizationUrl: address(16384),
+    tokenEndpoint: address(2048),
+    confirmClientSecret: true,
+  };
+  const schema = methods["mcp.signInStart"].result;
+  expect(schema.safeParse(result).success).toBe(true);
+  expect(encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result }).length).toBeLessThan(
+    32768,
+  );
+  for (const field of ["issuer", "authorizationUrl", "tokenEndpoint"] as const) {
+    for (const value of [
+      result[field] + "x",
+      "https://someone@issuer.example",
+      "http://localhost",
+      "https://issuer.example/#",
+      "https://issuer.example/?a=1&%61=2",
+      "https://issuer.example/%ff",
+      "https://issuer.example/%00",
+      "https://issuer.example/%",
+    ])
+      expect(schema.safeParse({ ...result, [field]: value }).success).toBe(false);
+  }
+});

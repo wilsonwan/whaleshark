@@ -165,3 +165,19 @@ test("the saved canonical URL can use exactly 2048 characters after escaping", (
   expect(parse(raw + "x").success).toBe(false);
   expect(parse(canonical + "x").success).toBe(false);
 });
+
+test("a bearer header is only added on the exact saved OAuth HTTPS destination", () => {
+  const transport: Http = {
+    kind: "http",
+    headers: {},
+    secretHeaders: [],
+    auth: "oauth",
+    url: url.href,
+  };
+  const headers = (target: URL, source: Http) =>
+    requestHeaders(target, source, {}, "GET", 0, undefined, undefined, "test-only");
+  expect(headers(url, transport).authorization === "Bearer test-only").toBe(true);
+  expect(() => headers(new URL("/other", url), transport)).toThrow();
+  expect(() => headers(url, { ...transport, auth: "none" })).toThrow();
+  expect(() => headers(listener, { ...transport, url: listener.href })).toThrow();
+});
