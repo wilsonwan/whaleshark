@@ -398,6 +398,17 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 23,
+    name: "keep a pending handover and index the first user message",
+    run(db) {
+      db.exec(`
+        ALTER TABLE sessions ADD COLUMN pending_handover INTEGER;
+        CREATE INDEX first_user_message ON timeline_items (session_id, seq)
+          WHERE json_extract(body, '$.kind') = 'user';
+      `);
+    },
+  },
 ];
 
 /**

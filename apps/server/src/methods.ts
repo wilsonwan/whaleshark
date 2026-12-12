@@ -518,6 +518,7 @@ function serverHandlers(
       if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
       return sessions.start(params);
     },
+    "sessions.switchAgent": (params) => sessions.switchAgent(params, checks),
     "sessions.setMode": (params) => sessions.setMode(params),
     "sessions.setModel": (params) => sessions.setModel(params),
     "sessions.compact": (params) =>
