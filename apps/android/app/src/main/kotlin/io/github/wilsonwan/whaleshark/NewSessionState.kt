@@ -20,6 +20,8 @@ internal data class StartChoices(
     val agent: Agent?,
     val mode: PermissionMode?,
     val draft: Draft,
+    val choice: ModelChoice,
+    val epoch: String?,
 )
 
 internal class NewSessionState(private val machine: MachineSessions) {
@@ -33,8 +35,18 @@ internal class NewSessionState(private val machine: MachineSessions) {
     private var projectId by mutableStateOf<String?>(null)
     private var agentId by mutableStateOf<String?>(null)
     private var chosenMode by mutableStateOf<PermissionMode?>(null)
+    private var chosen by mutableStateOf(ModelChoice())
+    var unavailable by mutableStateOf(false)
+        private set
+
+    private var opened = false
+    val modelAgent
+        get() = agentId.takeIf { opened || pending != null }
+
     private var lastAgent: String? = null
-    private var visit = 0
+    var visit = 0
+        private set
+
     var lastProject: String? = null
     var pending by mutableStateOf<StartChoices?>(null)
         private set
@@ -47,15 +59,50 @@ internal class NewSessionState(private val machine: MachineSessions) {
 
     fun open(filter: String?) {
         visit++
+        opened = true
         destination = null
         if (pending == null) {
             val list = directory.sessionList(filter)
             projectId = list.chosen.id ?: lastProject
             updateProjects(list.projects)
             agentId = lastAgent
+            resetModel()
             chosenMode = null
         }
         machine.connection?.let(agents::refresh)
+    }
+
+    fun close() {
+        opened = false
+        machine.models.observe()
+    }
+
+    private fun resetModel() {
+        chosen = ModelChoice()
+        unavailable = false
+    }
+
+    fun checkModels(agent: String, models: List<AgentModel>) {
+        if (agentId == agent && !chosen.offeredBy(models)) unavailable = true
+    }
+
+    fun chooseModel(
+        connection: Connected,
+        agent: String,
+        previous: ModelChoice,
+        choice: ModelChoice,
+    ) {
+        if (
+            pending != null ||
+                agent != modelAgent ||
+                previous != chosen ||
+                connection !== machine.connection ||
+                machine.agents.agent(connection, agent) == null ||
+                !choice.offeredBy(machine.models.offered(connection, agent))
+        )
+            return
+        chosen = choice
+        unavailable = false
     }
 
     private fun updateProjects(projects: List<ProjectChoice>) {
@@ -76,6 +123,8 @@ internal class NewSessionState(private val machine: MachineSessions) {
         val agent = readyAgent(list)
         if (agent?.id != agentId || agent?.offers().orEmpty().none { it.mode == chosenMode })
             chosenMode = null
+        if (agent?.id != agentId) resetModel()
+        if (agent?.models != true && chosen.model != null) unavailable = true
         agentId = agent?.id
     }
 
@@ -86,9 +135,13 @@ internal class NewSessionState(private val machine: MachineSessions) {
     fun chooseAgent(id: String) {
         if (pending != null || agents.cached.none { it.id == id && it.state == AgentState.READY })
             return
-        if (agentId != id) chosenMode = null
+        if (agentId != id) {
+            chosenMode = null
+            resetModel()
+        }
         agentId = id
         lastAgent = id
+        machine.models.observe()
     }
 
     fun chooseMode(agent: Agent, mode: PermissionMode) {
@@ -121,7 +174,14 @@ internal class NewSessionState(private val machine: MachineSessions) {
         }
         val agent = readyAgent(agents.cached)
         val project = list.projects.find { it.id != null && it.id == projectId }
-        return StartChoices(project, agent, mode(agent, snapshot), machine.drafts[key])
+        return StartChoices(
+            project,
+            agent,
+            mode(agent, snapshot),
+            machine.drafts[key],
+            chosen,
+            snapshot.cursor?.epoch,
+        )
     }
 
     fun start(connection: Connected, sent: StartChoices) {
@@ -136,7 +196,11 @@ internal class NewSessionState(private val machine: MachineSessions) {
                 agentId == agent.id &&
                 agent.state == AgentState.READY &&
                 agent in read.value &&
-                sent.mode == mode(agent, snapshot)
+                sent.mode == mode(agent, snapshot) &&
+                sent.epoch == snapshot.cursor?.epoch &&
+                sent.choice == chosen &&
+                !unavailable &&
+                sent.choice.offeredBy(machine.models.offered(connection, agent.id))
         }
         if (
             pending != null ||
@@ -154,17 +218,19 @@ internal class NewSessionState(private val machine: MachineSessions) {
             try {
                 val result =
                     machine.actions.start(
-                        project,
-                        agent.id,
-                        sent.draft.text,
-                        sent.mode,
-                        connection,
-                        start::created,
-                        ::eligible,
+                        project = project,
+                        agent = agent.id,
+                        text = sent.draft.text,
+                        mode = sent.mode,
+                        connection = connection,
+                        model = sent.choice.model,
+                        thinkingLevel = sent.choice.level,
+                        onCreated = start::created,
+                        eligible = ::eligible,
                     )
                 when (result) {
                     is StartResult.Refused -> {
-                        failure = result.failure.message
+                        failure = result.failure.displayMessage()
                         machine.connection?.let(agents::refresh)
                     }
                     is StartResult.Uncertain ->
@@ -175,6 +241,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             } finally {
                 start.close()
                 pending = null
+                machine.models.observe()
             }
         }
     }

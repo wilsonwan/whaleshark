@@ -35,6 +35,9 @@ data class Agent(
     val message: String?,
     val permissionModes: List<OfferedMode>,
     val steer: Boolean,
+    val models: Boolean = false,
+    val contextUsage: Boolean = false,
+    val compact: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -64,6 +67,7 @@ private fun readAgent(f: Fields): Agent {
                 .filterNotNull()
         else emptyList()
     val caps = if ("capabilities" in f.json) f.fields("capabilities") else null
+    fun offers(key: String) = caps != null && key in caps.json && caps.boolean(key)
     return Agent(
         id,
         text("name"),
@@ -71,7 +75,10 @@ private fun readAgent(f: Fields): Agent {
         f.orNull("version") { _, _ -> text("version") },
         f.orNull("message") { _, _ -> text("message") },
         modes,
-        caps != null && "steer" in caps.json && caps.boolean("steer"),
+        offers("steer"),
+        offers("models"),
+        offers("contextUsage"),
+        offers("compact"),
     )
 }
 
@@ -84,6 +91,9 @@ object SessionMethods {
         SessionMethod("agents.list") {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
         }
+    val models = SessionMethod("agents.models", ::readModels)
+    val setModel = SessionMethod("sessions.setModel") { Unit }
+    val compact = SessionMethod("sessions.compact") { Unit }
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -113,7 +123,20 @@ object SessionMethods {
     val unsubscribe = SessionMethod("timeline.unsubscribe") { Unit }
 
     internal val readers =
-        listOf(agents, start, send, stop, setMode, answer, fetch, subscribe, unsubscribe)
+        listOf(
+                agents,
+                models,
+                setModel,
+                compact,
+                start,
+                send,
+                stop,
+                setMode,
+                answer,
+                fetch,
+                subscribe,
+                unsubscribe,
+            )
             .associateBy { it.name }
 }
 
@@ -126,11 +149,43 @@ private fun entityId(id: String): String {
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 
-fun startSession(project: String, agent: String, mode: PermissionMode? = null) =
+fun listModels(agent: String) =
+    SessionCall(
+        SessionMethods.models,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("agent", agent)
+        },
+    )
+
+fun setModel(session: String, model: String?, thinkingLevel: String?) =
+    SessionCall(
+        SessionMethods.setModel,
+        buildJsonObject {
+            require(validChoice(model, thinkingLevel))
+            put("session", entityId(session))
+            put("model", model)
+            put("thinkingLevel", thinkingLevel)
+        },
+    )
+
+fun compactSession(session: String) =
+    SessionCall(SessionMethods.compact, buildJsonObject { put("session", entityId(session)) })
+
+fun startSession(
+    project: String,
+    agent: String,
+    mode: PermissionMode? = null,
+    model: String? = null,
+    thinkingLevel: String? = null,
+) =
     SessionCall(
         SessionMethods.start,
         buildJsonObject {
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            require(validChoice(model, thinkingLevel))
+            if (model != null) put("model", model)
+            if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)

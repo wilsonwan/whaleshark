@@ -41,7 +41,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("compaction", "page", "secret", "subagent")
+    private val deferred = setOf("page", "secret", "subagent")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -64,6 +64,7 @@ class SessionExamplesTest {
         assertEquals(raw.str("id"), later, item.content == ItemContent.Unknown)
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
+            is ItemContent.Compaction -> compareFields(raw, c)
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
@@ -164,13 +165,23 @@ class SessionExamplesTest {
         return when (name) {
             "agents.list" -> listAgents()
             "sessions.start" ->
-                if ("model" in p || "worktree" in p) null
+                if ("worktree" in p) null
                 else
                     startSession(
                         p.str("project"),
                         p.str("agent"),
                         if ("mode" in p) mode() else null,
+                        p["model"]?.jsonPrimitive?.content,
+                        p["thinkingLevel"]?.jsonPrimitive?.content,
                     )
+            "agents.models" -> listModels(p.str("agent"))
+            "sessions.compact" -> compactSession(session())
+            "sessions.setModel" ->
+                setModel(
+                    session(),
+                    p["model"]?.jsonPrimitive?.contentOrNull,
+                    p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                )
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.send" ->
@@ -217,6 +228,9 @@ class SessionExamplesTest {
         val expected =
             setOf(
                 "agents.list",
+                "agents.models",
+                "sessions.setModel",
+                "sessions.compact",
                 "sessions.start",
                 "sessions.send",
                 "sessions.answer",
@@ -251,21 +265,27 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("older"), result.older)
                     }
                     is StartedSession -> compareFields(raw["session"], result)
-                    is List<*> -> {
-                        val agents = raw.getValue("agents").jsonArray
-                        assertEquals(agents.size, result.size)
-                        result.forEachIndexed { i, entry ->
-                            val agent = agents[i].jsonObject
-                            val modes = agent["permissionModes"] ?: JsonArray(emptyList())
-                            val steer =
-                                agent["capabilities"]?.jsonObject?.get("steer")
-                                    ?: JsonPrimitive(false)
-                            compareFields(
-                                agent.with("permissionModes", modes).with("steer", steer),
-                                entry,
-                            )
+                    is List<*> ->
+                        if (name == "agents.models") compareFields(raw["models"], result)
+                        else {
+                            val agents = raw.getValue("agents").jsonArray
+                            assertEquals(agents.size, result.size)
+                            result.forEachIndexed { i, entry ->
+                                val agent = agents[i].jsonObject
+                                val modes = agent["permissionModes"] ?: JsonArray(emptyList())
+                                val capabilities = agent["capabilities"]?.jsonObject
+                                val fields =
+                                    listOf("steer", "models", "compact", "contextUsage").fold(
+                                        agent.with("permissionModes", modes)
+                                    ) { fields, key ->
+                                        fields.with(
+                                            key,
+                                            capabilities?.get(key) ?: JsonPrimitive(false),
+                                        )
+                                    }
+                                compareFields(fields, entry)
+                            }
                         }
-                    }
                     else -> assertEquals(Unit, result)
                 }
             }
@@ -276,7 +296,13 @@ class SessionExamplesTest {
     fun badResultsAndEventsEndOnlyTheirOwnConnection() = runTest {
         val other = FakeServer().apply { accept() }
         for (method in
-            listOf("timeline.fetch", "timeline.subscribe", "sessions.start", "agents.list")) {
+            listOf(
+                "timeline.fetch",
+                "timeline.subscribe",
+                "sessions.start",
+                "agents.list",
+                "agents.models",
+            )) {
             val server = FakeServer().apply { accept() }
             val call =
                 async(start = CoroutineStart.UNDISPATCHED) {

@@ -114,6 +114,7 @@ internal fun ConversationItem(
                     Text(content.text, color = LocalWhalesharkColors.current[ColorTokens.textMuted])
                 }
             }
+            is ItemContent.Compaction -> CompactionRecord(content)
             is ItemContent.ToolRun -> ToolRecord(content, onParsed)
             is ItemContent.TurnEnd -> {
                 val words =
@@ -152,7 +153,7 @@ private fun UserText(text: String) {
 }
 
 @Composable
-private fun Disclosure(label: String, line: ToolLine? = null, detail: @Composable () -> Unit) {
+internal fun Disclosure(label: String, line: ToolLine? = null, detail: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val name = remember(label) { revealHidden(label).text }
     Row(

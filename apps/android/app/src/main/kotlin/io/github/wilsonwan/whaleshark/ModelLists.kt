@@ -1,0 +1,105 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.launch
+
+internal data class ModelChoice(val model: String? = null, val level: String? = null) {
+    fun offeredBy(models: List<AgentModel>?): Boolean {
+        if (model == null) return level == null
+        val selected = models?.find { it.id == model } ?: return false
+        return level == null || selected.thinkingLevels.any { it.id == level }
+    }
+
+    fun switchTo(model: AgentModel?) =
+        ModelChoice(
+            model?.id,
+            level?.takeIf { id -> model?.thinkingLevels?.any { it.id == id } == true },
+        )
+}
+
+internal val EntityData.Session.choice
+    get() = ModelChoice(model, thinkingLevel)
+
+internal fun SessionResult.Failure.displayMessage() =
+    when {
+        replyLost -> "The connection was lost. The outcome is unknown."
+        code == ErrorCodes.UNSUPPORTED -> "The agent does not offer this."
+        else -> message
+    }
+
+internal class ModelLists(private val machine: MachineSessions) {
+    private data class Target(
+        val agent: String,
+        val session: ComposerState? = null,
+        val visit: Int = 0,
+    )
+
+    private var targets = emptySet<Target>()
+    @Volatile private var source: Connected? = null
+    private val pending = mutableMapOf<String, MutableSet<Target>>()
+    private val results = mutableStateMapOf<String, SessionResult<List<AgentModel>>>()
+
+    fun current(connection: Connected, agent: String) =
+        results[agent]?.takeIf {
+            machine.connection === connection &&
+                connection === source &&
+                machine.agents.agent(connection, agent)?.models == true
+        }
+
+    fun offered(connection: Connected, agent: String) =
+        (current(connection, agent) as? SessionResult.Success)?.value
+
+    fun observe() {
+        val connection = machine.connection
+        if (connection !== source) {
+            source = connection
+            targets = emptySet()
+            pending.clear()
+            results.clear()
+        }
+        if (connection == null) return
+        val agents = machine.agents.current(connection) ?: return
+        val listed = (agents as? SessionResult.Success)?.value.orEmpty()
+        val next = buildSet {
+            machine.composer?.let { owner ->
+                owner.live(connection)?.let { add(Target(it.agent, session = owner)) }
+            }
+            machine.newSession.modelAgent?.let { add(Target(it, visit = machine.newSession.visit)) }
+        }
+            .filterTo(mutableSetOf()) { target ->
+                listed.any { it.id == target.agent && it.models }
+            }
+        if (next == targets) return
+        for ((agent, readers) in pending) {
+            readers.retainAll(next)
+            if (readers.isNotEmpty()) next.filterTo(readers) { it.agent == agent }
+        }
+        val added = next - targets
+        targets = next
+        results.keys.retainAll(next.map { it.agent }.toSet())
+        for (target in added) read(connection, target.agent)
+    }
+
+    fun retry(connection: Connected, agent: String) {
+        if (current(connection, agent) is SessionResult.Failure) read(connection, agent)
+    }
+
+    private fun read(connection: Connected, agent: String) {
+        if (agent in pending) return
+        results.remove(agent)
+        pending[agent] = targets.filterTo(mutableSetOf()) { it.agent == agent }
+        machine.scope.launch {
+            val result = machine.actions.models(connection, agent)
+            if (machine.connection !== connection || source !== connection) return@launch
+            val readers = pending.remove(agent).orEmpty()
+            if (readers.isNotEmpty()) {
+                results[agent] = result
+                if (result is SessionResult.Success)
+                    machine.newSession.checkModels(agent, result.value)
+            } else if (targets.any { it.agent == agent }) read(connection, agent)
+        }
+    }
+}

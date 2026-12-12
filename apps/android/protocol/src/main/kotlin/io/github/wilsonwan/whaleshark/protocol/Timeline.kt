@@ -32,6 +32,14 @@ sealed interface ItemContent {
 
     data class ToolRun(val tool: Tool, val status: ToolStatus, val duration: Long?) : ItemContent
 
+    data class Compaction(
+        val trigger: CompactionTrigger,
+        val status: CompactionStatus,
+        val tokensBefore: Long?,
+        val tokensAfter: Long?,
+        val error: String?,
+    ) : ItemContent
+
     data class TurnEnd(val outcome: TurnOutcome, val error: String?) : ItemContent
 
     data class Request(
@@ -42,6 +50,18 @@ sealed interface ItemContent {
         val answers: List<QuestionAnswer>?,
         val trusted: Boolean?,
     ) : ItemContent
+}
+
+enum class CompactionTrigger {
+    MANUAL,
+    AUTO,
+}
+
+enum class CompactionStatus {
+    RUNNING,
+    DONE,
+    FAILED,
+    CANCELLED,
 }
 
 enum class TurnOutcome {
@@ -220,6 +240,19 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.enum("status"),
                 f.orNull("duration", ::readCount),
             )
+        "compaction" -> {
+            val status = f.enum<CompactionStatus>("status")
+            f.presentIf("error", status == CompactionStatus.FAILED)
+            ItemContent.Compaction(
+                f.enum("trigger"),
+                status,
+                f.orNull("tokensBefore", ::readCount),
+                f.orNull("tokensAfter", ::readCount),
+                f.optional("error") { v, path ->
+                    readText(v, path, ProtocolLimits.MAX_COMPACTION_ERROR_LENGTH)
+                },
+            )
+        }
         "turn-end" -> {
             val outcome = f.enum<TurnOutcome>("outcome")
             f.presentIf("error", outcome == TurnOutcome.FAILED)
