@@ -2,6 +2,7 @@ import { linux } from "../platform";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { programDir } from "@whaleshark/server-release";
+import { prefix, SetupError } from "@whaleshark/server-release/setup";
 import type { AttemptKind } from "../server-connection";
 import type { SignIn } from "../ssh/askpass-server";
 import {
@@ -19,6 +20,8 @@ import { sshArguments, sshSpawnOptions } from "../ssh/command";
 import { windowsMissingMessage } from "../ssh/openssh";
 import { classifyFailure } from "../ssh/failure";
 import { plainText } from "../ssh/text";
+
+export { prefix, SetupError };
 
 export const deadlines = {
   probe: 20000,
@@ -54,11 +57,8 @@ export interface Local {
 }
 
 const marker = Buffer.from("WHALESHARK-SETUP\n");
-export const prefix = "printf 'WHALESHARK-SETUP\\n'\nprintf 'WHALESHARK-SETUP\\n' >&2\n";
 export const outputLimit = 65536;
 export const stageLineLimit = 4104;
-
-export class SetupError extends Error {}
 
 function append(bytes: Buffer, chunk: Buffer, limit: number) {
   return Buffer.concat([
