@@ -95,7 +95,11 @@ internal data class SessionRow(
             substring(0, end).oneLine().ifEmpty { "New session" }
         }
     val status = session.status()
-    val label = "$title, $project, ${status.words}"
+    val background = session.hold?.let { "In the background: ${it.reason}" }
+    val label =
+        "$title, $project, ${status.words}" +
+            (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
+                ?: "")
     val announcement
         get() = "$title ${status.words.replaceFirstChar { it.lowercase() }}"
 

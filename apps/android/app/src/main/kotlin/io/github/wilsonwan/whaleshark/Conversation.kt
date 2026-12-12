@@ -124,8 +124,17 @@ internal fun Conversation(
     if (state.cursor == null && state.items.isEmpty()) return
     val cache = remember(store, state.cursor?.epoch) { MarkdownCache() }
     var seen by rememberSaveable(state.cursor?.epoch) { mutableLongStateOf(0) }
+    LaunchedEffect(list, state.cursor?.epoch) {
+        var height = 0
+        snapshotFlow { list.layoutInfo.viewportSize.height to near }
+            .collect { (next, atEnd) ->
+                if (next < height && following && !page.snapshot.detached)
+                    list.requestScrollToItem(page.end)
+                else following = atEnd
+                height = next
+            }
+    }
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
-        following = near
         if (near) seen = state.appended
     }
     Box(Modifier.fillMaxSize()) {

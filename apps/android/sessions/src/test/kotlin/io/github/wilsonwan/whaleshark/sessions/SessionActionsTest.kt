@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.Answer
@@ -29,6 +30,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionActionsTest {
+    @Test
+    fun theConnectionMustStillMatchWhenTheCallLeavesTheWorker() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val first = machine.state.value as MachineState.Connected
+        val result =
+            actions.write(first) {
+                machine.drop()
+                machine.connect()
+                send("s", "hello")
+            }
+        assertTrue(result is Failure)
+        assertNull(actions.write(first) { error("The original connection has ended") })
+        assertTrue(machine.calls("sessions.send").isEmpty())
+    }
+
     @Test
     fun startSendsOnlyAfterCreationAndActionsLeaveChangesToTheServer() = runTest {
         val machine = fake()

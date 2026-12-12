@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.sessions
 
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
@@ -67,7 +68,8 @@ class SessionActions(
                     is Success -> {
                         val id = result.value.id
                         val sent =
-                            if (connection === client.online) send(id, text)
+                            if (connection != null && connection === client.online)
+                                Writes(connection).send(id, text)
                             else client.disconnected()
                         StartResult.Started(id, sent as? Failure)
                     }
@@ -77,31 +79,58 @@ class SessionActions(
             }
         }
 
-    suspend fun send(session: String, text: String) =
-        withContext(dispatcher) {
-            if (validMessage(text)) client.call(sendMessage(session, text)) else invalidText
-        }
-
-    suspend fun stop(session: String) =
-        withContext(dispatcher) { client.call(stopSession(session)) }
-
-    suspend fun setMode(session: String, mode: PermissionMode) =
-        withContext(dispatcher) { client.call(modeChange(session, mode)) }
-
     suspend fun requestDetails(session: String, summary: SessionRequest) =
         withContext(dispatcher) { requests.read(session, summary) }
 
-    suspend fun answer(
-        session: String,
-        request: SessionRequest,
-        answer: Answer,
-    ): SessionResult<Unit> =
+    suspend fun send(session: String, text: String) = write { send(session, text) }
+
+    suspend fun stop(session: String) = write { stop(session) }
+
+    suspend fun setMode(session: String, mode: PermissionMode) = write { setMode(session, mode) }
+
+    suspend fun answer(session: String, request: SessionRequest, answer: Answer) = write {
+        answer(session, request, answer)
+    }
+
+    private suspend fun write(
+        action: suspend Writes.() -> SessionResult<Unit>
+    ): SessionResult<Unit> {
+        val source = client.online ?: return client.disconnected()
+        return write(source, action) ?: client.disconnected()
+    }
+
+    /** Runs [action] on the session worker. A null result means no call was sent. */
+    suspend fun write(
+        connection: Connected,
+        action: suspend Writes.() -> SessionResult<Unit>?,
+    ): SessionResult<Unit>? =
         withContext(dispatcher) {
+            if (connection === client.online) Writes(connection).action() else null
+        }
+
+    inner class Writes internal constructor(private val connection: Connected) {
+        suspend fun send(session: String, text: String) =
+            if (validMessage(text)) client.call(sendMessage(session, text), writeOn = connection)
+            else invalidText
+
+        suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
+
+        suspend fun setMode(session: String, mode: PermissionMode) =
+            client.call(modeChange(session, mode), writeOn = connection)
+
+        suspend fun answer(
+            session: String,
+            request: SessionRequest,
+            answer: Answer,
+        ): SessionResult<Unit> {
             val details =
                 requests.available(session, request)
-                    ?: return@withContext Failure("Open this request before answering it.")
-            if (!answer.matches(details))
-                return@withContext Failure("Choose a valid answer for this request.")
-            client.call(answerRequest(session, request.id, details, answer))
+                    ?: return Failure("Open this request before answering it.")
+            if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
+            return client.call(
+                answerRequest(session, request.id, details, answer),
+                writeOn = connection,
+            )
         }
+    }
 }
