@@ -96,8 +96,8 @@ internal class IdleChecks(private val machine: MachineConnection) {
             }
             val start = read(target, true) ?: continue
             val requested = wake.value
-            if (requested != null && wake.compareAndSet(requested, null) && requested == start)
-                return start
+            if (requested == start) return start
+            if (requested != null) wake.compareAndSet(requested, null)
             val interrupted =
                 withTimeoutOrNull(60.seconds) {
                     signals.first { !current(start) || wake.value != null }

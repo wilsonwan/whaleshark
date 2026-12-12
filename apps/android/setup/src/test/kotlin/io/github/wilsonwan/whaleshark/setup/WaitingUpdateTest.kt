@@ -8,6 +8,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -29,6 +30,7 @@ class WaitingUpdateTest : SetupFixture() {
     @Volatile private var login: suspend (SignInHandler) -> Unit = {}
     @Volatile private var channel: suspend () -> Unit = {}
     @Volatile private var permission = true
+    @Volatile private var verification: LaunchPause? = null
 
     @Before
     fun prepare() {
@@ -64,7 +66,11 @@ class WaitingUpdateTest : SetupFixture() {
         val entry = phone.entry(server.address)
         connections.update(listOf(entry))
         machine = checkNotNull(connections.get(entry.id))
-        setup = MachineSetup(machine, phone.scope, fixtureRelease) { permission }
+        setup =
+            MachineSetup(machine, phone.scope, fixtureRelease) {
+                if (setup.progress.value.step == Step.INSTALL) verification?.pause()
+                permission
+            }
     }
 
     private suspend fun live() {
@@ -398,5 +404,156 @@ class WaitingUpdateTest : SetupFixture() {
         assertEquals(Outcome.Waiting, setup.update(true))
         assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
         assertEquals(1, scripts.calls.count { it == "stage" })
+    }
+
+    private fun duringVerification(interrupt: suspend () -> Unit) = loopback {
+        live()
+        assertEquals(Outcome.Waiting, setup.update(false))
+        val pause = LaunchPause()
+        verification = pause
+        setup.update(true)
+        pause.entered.await()
+        try {
+            interrupt()
+        } finally {
+            pause.resume.complete(Unit)
+        }
+        val after = setup.progress.first { it.result != null || it.waiting && it.step == null }
+        assertFalse("install" in scripts.calls)
+        assertTrue(after.canCancel)
+        assertEquals(Outcome.Cancelled, setup.cancelUpdate())
+    }
+
+    @Test
+    fun workDuringVerificationRestartsTheWait() = duringVerification {
+        change(2, "working")
+        machine.directory.activity.first { it.busy }
+    }
+
+    @Test
+    fun hidingDuringVerificationRestartsTheWait() = duringVerification {
+        connections.appHidden()
+    }
+
+    @Test
+    fun disconnectDuringVerificationRestartsTheWait() = duringVerification {
+        machine.close()
+        machine.state.first { it == MachineState.Idle }
+    }
+
+    @Test
+    fun anotherSubscriptionDuringVerificationRestartsTheWait() = duringVerification {
+        machine.directory.subscribe(null)
+    }
+
+    @Test
+    fun anIdleEntityOlderThanWorkSeenAcrossAGapCannotAuthoriseAnInstall() = loopback {
+        live()
+        val recovered = CompletableDeferred<Unit>()
+        peer.answer = {
+            recovered.complete(Unit)
+            Reply.Success(it.id, directory(3, entitySeq = 1))
+        }
+        link.send(Event("directory.changed", directory(3, "working", 2)))
+        recovered.await()
+        machine.directory.activity.first { !it.pending }
+        setup.update(true)
+        assertFalse("install" in scripts.calls)
+        assertNull(machine.directory.refresh())
+    }
+
+    @Test
+    fun aSupersededReplyWithNewerWorkStillPreventsInstallation() = loopback {
+        live()
+        val first = CompletableDeferred<Long>()
+        peer.answer = {
+            if (first.complete(it.id)) null else Reply.Success(it.id, directory(1))
+        }
+        val earlier = async { machine.directory.subscribe(null) }
+        val id = first.await()
+        machine.directory.subscribe(null)
+        link.send(Reply.Success(id, directory(2, "working")))
+        earlier.await()
+        setup.update(true)
+        assertFalse("install" in scripts.calls)
+        assertNull(machine.directory.refresh())
+    }
+
+    @Test
+    fun aWakeFromACancelledWaitCannotSpendAReplacementStage() = loopback {
+        live()
+        assertEquals(Outcome.Waiting, setup.update(false))
+        val previous = setup.ready()
+        assertEquals(Outcome.Cancelled, setup.cancelUpdate())
+        scripts.probe = facts("1.1.0")
+        setup.probe()
+        assertEquals(Outcome.Waiting, setup.update(false))
+        assertTrue(setup.cancelUpdate(previous) is Outcome.Failure)
+        assertTrue(setup.update(true, offer = previous) is Outcome.Failure)
+        assertTrue(setup.progress.value.canCancel)
+        assertFalse("install" in scripts.calls)
+        assertEquals(Outcome.Waiting, setup.update(true, offer = setup.ready()))
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+    }
+
+    @Test
+    fun aSecondWakeIsRefusedDuringSignIn() = loopback {
+        live()
+        setup.update(false)
+        val signingIn = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        login = {
+            signingIn.complete(Unit)
+            resume.await()
+        }
+        assertEquals(Outcome.Waiting, setup.update(true))
+        signingIn.await()
+        try {
+            assertTrue(setup.update(true) is Outcome.Failure)
+        } finally {
+            resume.complete(Unit)
+        }
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "install" })
+    }
+
+    @Test
+    fun aQueuedAutomaticProbeKeepsTheSignInResult() = loopback {
+        live()
+        setup.update(false)
+        val probe = async(start = CoroutineStart.UNDISPATCHED) { setup.probe() }
+        login = {
+            login = {}
+            it.password()
+        }
+        setup.update(true)
+        assertTrue(probe.await() is Outcome.Checked)
+        val progress = setup.progress.value
+        assertEquals(Action.UPDATE, progress.action)
+        assertEquals(NeedsPersonReason.SignInNeeded, progress.result!!.refusal().reason)
+        assertEquals(
+            "Workbench needs you to sign in to finish the update.",
+            progress.result.refusal().message,
+        )
+        assertTrue(setup.probe() is Outcome.Checked)
+        assertEquals(progress.result, setup.progress.value.result)
+        assertTrue(setup.update(true) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "stage" })
+    }
+
+    @Test
+    fun aFailedProbeAfterSignInWasNeededDiscardsTheStage() = loopback {
+        live()
+        setup.update(false)
+        login = { it.password() }
+        setup.update(true)
+        assertEquals(NeedsPersonReason.SignInNeeded, setup.finished(Action.UPDATE).refusal().reason)
+        login = {}
+        scripts.failure = "probe" to 4
+        assertEquals(4, setup.probe().refusal().step?.exit)
+        scripts.failure = null
+        assertTrue(setup.probe() is Outcome.Checked)
+        assertTrue(setup.update(true) is Outcome.Installed)
+        assertEquals(2, scripts.calls.count { it == "stage" })
     }
 }

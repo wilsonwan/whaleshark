@@ -41,6 +41,7 @@ sealed interface SetupState {
         internal val reading: Reading,
         internal val attempt: VerifiedAttach?,
         internal val reviewed: Plan?,
+        internal val waitingUpdate: WaitId?,
         val carried: String?,
         val status: Status?,
         val message: String?,
@@ -88,6 +89,10 @@ sealed interface Outcome {
     data class Reviewed(val plan: Preview) : Outcome
 
     data class RolledBack(val change: Rollback) : Outcome
+
+    data class UnexpectedRollback(val reviewed: Preview, val change: Rollback) : Outcome {
+        val message = display("The rollback differed from the preview. ${change.message}")
+    }
 
     data object Enabled : Outcome
 

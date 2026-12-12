@@ -23,10 +23,15 @@ internal const val MISSING = "WHALESHARK-ATTACH 1 not-installed"
 
 internal fun facts(version: String = "1.0.0") = FACTS.replace("1.2.3", version)
 
-internal fun directory(seq: Long, state: String = "idle", previous: Long? = null) =
+internal fun directory(
+    seq: Long,
+    state: String = "idle",
+    previous: Long? = null,
+    entitySeq: Long = seq,
+) =
     Json.parseToJsonElement(
             """{"epoch":"e","seq":$seq,${if (previous == null) """"reset":true""" else """"previous":$previous"""},
-            "entities":[{"kind":"session","id":"s","seq":$seq,"data":{"project":"p","agent":"a",
+            "entities":[{"kind":"session","id":"s","seq":$entitySeq,"data":{"project":"p","agent":"a",
             "title":"s","state":"$state","created":1,"lastActivity":1}}]}"""
         )
         .jsonObject
@@ -41,6 +46,7 @@ internal class Scripts {
     val calls = CopyOnWriteArrayList<String>()
     @Volatile var probe = facts()
     @Volatile var preview = PREVIEW
+    @Volatile var rolled = ROLLED
     @Volatile var failure: Pair<String, Int>? = null
     @Volatile var before: (String, RemoteCommand) -> Unit = { _, _ -> }
     @Volatile var cpu = Cpu.X64
@@ -71,7 +77,7 @@ internal class Scripts {
                 "probe" -> probe
                 "stage" -> "STEP download\nSTEP verify\nSTEP unpack\nSTAGED /ignored\n"
                 "preview" -> preview
-                "rollback" -> ROLLED
+                "rollback" -> rolled
                 "install",
                 "stopped" -> "STEP install\n".also { if (code == 0) probe = FACTS }
                 else -> ""
@@ -417,4 +423,37 @@ class MachineSetupTest : SetupFixture() {
         replacement.cancelUpdate().refusal()
         assertFalse("install" in scripts.calls)
     }
+
+    @Test
+    fun aRollbackToADifferentVersionIsNotTheReviewedChange() = loopback {
+        live()
+        scripts.preview = PREVIEW.replace("1.0.0", "1.1.0")
+        assertTrue(setup.rollbackPreview() is Outcome.Reviewed)
+        val outcome = setup.rollback(setup.ready())
+        assertTrue(outcome is Outcome.UnexpectedRollback)
+        assertEquals("1.1.0", (outcome as Outcome.UnexpectedRollback).reviewed.to)
+        assertEquals("1.0.0", outcome.change.to)
+        assertTrue(outcome.message.contains(outcome.change.message))
+        assertEquals(1, scripts.calls.count { it == "rollback" })
+        assertEquals("probe", scripts.calls.last())
+    }
+
+    private fun executeRollback(record: String, unexpected: Boolean) = loopback {
+        live()
+        scripts.rolled = record
+        assertTrue(setup.rollbackPreview() is Outcome.Reviewed)
+        val result = setup.rollback(setup.ready())
+        if (unexpected) assertTrue(result is Outcome.UnexpectedRollback)
+        else assertTrue(result is Outcome.RolledBack)
+    }
+
+    @Test
+    fun rollbackReportsAnUnexpectedStartingVersion() =
+        executeRollback(ROLLED.replace("2.0.0", "2.1.0"), unexpected = true)
+
+    @Test
+    fun rollbackReportsAnUnexpectedBackup() =
+        executeRollback(ROLLED.replace(DATE, "20240228T235959Z"), unexpected = true)
+
+    @Test fun rollbackConfirmsTheReviewedChange() = executeRollback(ROLLED, unexpected = false)
 }

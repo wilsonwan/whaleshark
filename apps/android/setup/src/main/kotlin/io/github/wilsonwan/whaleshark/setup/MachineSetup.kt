@@ -31,7 +31,10 @@ internal class Reading(val target: VerifiedTarget, val facts: Probe)
 
 internal class Plan(val attempt: VerifiedAttach, val preview: Preview)
 
+internal class WaitId
+
 private class Wait(val stage: Stage) {
+    val id = WaitId()
     val wake = MutableStateFlow<IdleReading?>(null)
 }
 
@@ -114,6 +117,7 @@ internal constructor(
                 reading = observed,
                 attempt = attempt,
                 reviewed = plan,
+                waitingUpdate = active?.wait?.id,
                 carried = release?.version,
                 status = status,
                 message = facts.message(status, name),
@@ -125,7 +129,7 @@ internal constructor(
     private fun busy() = Outcome.Failure("Setup is already running on $name.")
 
     private fun requestProbe(): CompletableDeferred<Outcome> {
-        if (active == null) return start(Action.PROBE, false)
+        if (active == null) return start(Action.PROBE, false, refreshing = reusable != null)
         return pending ?: CompletableDeferred<Outcome>().also { pending = it }
     }
 
@@ -141,11 +145,13 @@ internal constructor(
         offer: SetupState.Ready? = null,
     ): Outcome = submit(Action.UPDATE, now = now, confirmed = confirmedAnyway, shown = offer)
 
-    suspend fun cancelUpdate(): Outcome {
+    suspend fun cancelUpdate(offer: SetupState.Ready? = null): Outcome {
         val job =
             synchronized(lock) {
                 val run = active
                 if (run?.wait == null) return Outcome.Failure("There is no waiting update.")
+                if (offer != null && offer.waitingUpdate !== run.wait?.id)
+                    return Outcome.Failure(CHANGED)
                 run.wait = null
                 run.job.cancel()
                 run.job
@@ -174,7 +180,10 @@ internal constructor(
                 if (!scope.isActive) return Outcome.Cancelled
                 if (!person) return@synchronized requestProbe()
                 val wait = active?.wait
+                if (shown != null && shown.waitingUpdate !== wait?.id)
+                    return Outcome.Failure(CHANGED)
                 if (action == Action.UPDATE && now && !confirmed && wait != null) {
+                    if (!running.value.waiting || wait.wake.value != null) return busy()
                     val stamp =
                         idle.read(wait.stage.target, true) ?: return idleFailure(wait.stage.target)
                     wait.wake.value = stamp
@@ -207,15 +216,16 @@ internal constructor(
         confirmed: Boolean = false,
         offer: SetupState.Ready? = null,
         answer: CompletableDeferred<Outcome> = CompletableDeferred(),
+        refreshing: Boolean = false,
     ): CompletableDeferred<Outcome> {
-        val run = Run(action, person, now, confirmed, offer)
+        val run = Run(action, person, now, confirmed, offer, refreshing)
         active = run
         if (confirmed) reading = reading?.let { Reading(it.target, it.facts) }
         if (action != Action.PROBE && action != Action.LINGER) {
             plan = null
             publish()
         }
-        running.value = Progress(action)
+        if (!refreshing) running.value = Progress(action)
         run.job =
             scope.launch(start = CoroutineStart.LAZY) {
                 val result =
@@ -249,6 +259,7 @@ internal constructor(
         val now: Boolean,
         val confirmed: Boolean,
         val offer: SetupState.Ready?,
+        val refreshing: Boolean,
     ) {
         lateinit var job: Job
         var wait: Wait? = null
@@ -278,10 +289,7 @@ internal constructor(
                 state.value = SetupState.Unknown
                 plan = null
             }
-            if (
-                result is Outcome.Failure &&
-                    (result.reason != null || result.step?.targetLost == true)
-            ) {
+            if (result is Outcome.Failure) {
                 if (result.reason != NeedsPersonReason.SignInNeeded) reusable = null
                 if (
                     result.reason is NeedsPersonReason.HostKeyChanged ||
@@ -293,10 +301,19 @@ internal constructor(
                     state.value = SetupState.Unknown
                 }
             }
-            running.update { it.copy(waiting = false, canCancel = false, result = result) }
+            publish()
+            running.update {
+                if (refreshing) it.copy(refreshFailure = result as? Outcome.Failure)
+                else it.copy(waiting = false, canCancel = false, result = result)
+            }
             pending?.let {
                 pending = null
-                start(Action.PROBE, false, answer = it)
+                start(
+                    Action.PROBE,
+                    false,
+                    answer = it,
+                    refreshing = refreshing || action != Action.PROBE,
+                )
             }
             answer.complete(result)
         }
@@ -330,7 +347,7 @@ internal constructor(
                         )
                     }
                     SetupRunner(connection, name, release) { step ->
-                            if (job.isActive) running.update { it.copy(step = step) }
+                            if (job.isActive && !refreshing) running.update { it.copy(step = step) }
                         }
                         .block()
                 }
@@ -395,6 +412,8 @@ internal constructor(
                     stop.failure
                 }
             synchronized(lock) {
+                if (result is Outcome.Failure && result.reason != NeedsPersonReason.SignInNeeded)
+                    reusable = null
                 pending?.complete(result)
                 pending = null
             }
@@ -537,8 +556,6 @@ internal constructor(
                     ifStopped,
                     guard {
                         synchronized(lock) {
-                            if (stamp != null && !idle.current(stamp, subscription))
-                                throw Stop(idleFailure(target), restart = stamp.foreground != null)
                             verify()
                             val attempt = machine.currentAttach
                             val state = attempt?.state
@@ -550,6 +567,8 @@ internal constructor(
                             )
                                 refuse(CHANGED)
                             if (stamp?.foreground != null && wait == null) refuse(CHANGED)
+                            if (stamp != null && !idle.current(stamp, subscription))
+                                throw Stop(idleFailure(target), restart = stamp.foreground != null)
                             launched = attempt
                             changed = true
                             wait = null
@@ -564,12 +583,18 @@ internal constructor(
             val waiting = Wait(stage)
             synchronized(lock) {
                 wait = waiting
+                publish()
                 running.update { it.copy(step = null, waiting = true, canCancel = true) }
                 answer.complete(Outcome.Waiting)
             }
             val shown = checkNotNull(offer)
             while (true) {
                 val start = idle.await(stage.target, waiting.wake) ?: refuse(LOST)
+                synchronized(lock) {
+                    if (wait !== waiting) refuse(CHANGED)
+                    running.update { it.copy(waiting = false) }
+                    waiting.wake.value = null
+                }
                 try {
                     open(false, stage.target) {
                         if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
@@ -592,8 +617,7 @@ internal constructor(
                         )
                     }
                     if (!stop.restart || changed) throw stop
-                    waiting.wake.value = null
-                    running.update { it.copy(step = null) }
+                    running.update { it.copy(step = null, waiting = true) }
                 }
             }
         }
@@ -632,7 +656,14 @@ internal constructor(
                             changed = true
                         }
                     )
-                Outcome.RolledBack(result.value())
+                val change = result.value()
+                if (
+                    change.from != preview.from ||
+                        change.to != preview.to ||
+                        change.restoredBackup != preview.restoresBackupFrom
+                )
+                    Outcome.UnexpectedRollback(preview, change)
+                else Outcome.RolledBack(change)
             }
         }
     }
