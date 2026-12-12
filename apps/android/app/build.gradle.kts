@@ -40,7 +40,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
@@ -64,6 +67,7 @@ kotlin { compilerOptions { allWarningsAsErrors = true } }
 val robolectricAndroidAll = configurations.create("robolectricAndroidAll") { isTransitive = false }
 
 dependencies {
+    implementation(project(":connection"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)

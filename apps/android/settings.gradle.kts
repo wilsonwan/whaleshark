@@ -17,4 +17,6 @@ rootProject.name = "whaleshark"
 
 include(":app")
 
+include(":connection")
+
 include(":protocol")

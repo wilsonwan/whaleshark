@@ -36,6 +36,12 @@ export function installServerBridge(
   ipc.handle(serverChannels.request, (event, method, params, options, machine) =>
     own(event) ? connection.request(method, params, options, machine) : undefined,
   );
+  ipc.handle(serverChannels.upload, (event, params, bytes, id, machine) =>
+    own(event) ? connection.upload(params, bytes, id, machine) : undefined,
+  );
+  ipc.on(serverChannels.dropUpload, (event, id, machine) => {
+    if (own(event)) connection.dropUpload(id, machine);
+  });
   ipc.on(serverChannels.retry, (event) => {
     if (own(event)) connection.retry();
   });

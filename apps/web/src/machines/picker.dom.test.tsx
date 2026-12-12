@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import type { Entity } from "@whaleshark/protocol";
 import { commands } from "../commands/registry";
-import { getDraft, resetDrafts, setDraft } from "../composer/drafts";
+import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import type { Desktop } from "../desktop/desktop";
 import type { ServerState } from "../desktop/server";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
@@ -537,4 +537,26 @@ describe("Ctrl+Shift+M and the palette", () => {
     expect(within(palette).queryByRole("option", { name: /Switch machine…/ })).toBeNull();
     expect(commands.some((command) => command.title === "Switch machine…")).toBe(true);
   });
+});
+
+test("deleting a saved connection drops its drafts and cancels uploads, disconnecting keeps them", async () => {
+  const { machines } = await renderDesktop();
+  const controller = new AbortController();
+  const draft = draftFor("a", forgeId);
+  draft.update({
+    text: "private",
+    chips: [{ state: "uploading", controller, file: { name: "note", size: 1, kind: "file" } }],
+  });
+  draftFor("", forgeId).update({ text: "other" });
+  setDraft("a", "local");
+  act(() =>
+    machines.set([localSummary(), sshSummary(forgeId, "Forge", undefined, { active: false })]),
+  );
+  expect(draftFor("a", forgeId)).toBe(draft);
+  expect(controller.signal.aborted).toBe(false);
+  act(() => machines.set([localSummary()]));
+  expect(controller.signal.aborted).toBe(true);
+  expect(draftFor("a", forgeId).occupied).toBe(false);
+  expect(draftFor("", forgeId).occupied).toBe(false);
+  expect(getDraft("a")).toBe("local");
 });
