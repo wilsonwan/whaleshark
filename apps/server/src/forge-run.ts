@@ -19,7 +19,18 @@ const timeLimitMs = 30_000;
 const maxStdout = 4 * 1024 * 1024;
 const maxStderr = 16 * 1024;
 
+const browserReads = [
+  "listIssues",
+  "readIssue",
+  "listPullRequests",
+  "readPullRequestFull",
+  "listComments",
+  "readComment",
+  "listChoices",
+] as const;
+
 type Operation =
+  | (typeof browserReads)[number]
   | "account"
   | "findPullRequest"
   | "readPullRequest"
@@ -32,6 +43,7 @@ export interface GhOptions {
   environment: EnvironmentReader;
   clock: SessionClock;
   log: (line: string) => void;
+  onSignedOut?: () => void;
 }
 
 function environment(base: AgentEnvironment) {
@@ -84,11 +96,17 @@ export class MinuteCache<T> {
   #last?: { at: number; value: T };
   #reading?: Reading<T>;
 
+  clear() {
+    this.#last = undefined;
+    this.#reading = undefined;
+  }
+
   async get(
     clock: SessionClock,
     signal: AbortSignal,
     read: (signal: AbortSignal) => Promise<T>,
     refresh = false,
+    onStore?: (value: T) => void,
   ): Promise<T> {
     signal.throwIfAborted();
     if (!refresh && this.#last && clock.now() - this.#last.at < 60_000) return this.#last.value;
@@ -97,7 +115,10 @@ export class MinuteCache<T> {
       const controller = new AbortController();
       const result = read(controller.signal)
         .then((value) => {
-          if (!controller.signal.aborted) this.#last = { at: clock.now(), value };
+          if (this.#reading?.controller === controller) {
+            this.#last = { at: clock.now(), value };
+            onStore?.(value);
+          }
           return value;
         })
         .finally(() => {
@@ -110,8 +131,8 @@ export class MinuteCache<T> {
     try {
       return await untilAborted(reading.result, signal);
     } finally {
-      if (--reading.users === 0 && this.#reading === reading) {
-        this.#reading = undefined;
+      if (--reading.users === 0) {
+        if (this.#reading === reading) this.#reading = undefined;
         reading.controller.abort(signal.reason);
       }
     }
@@ -128,9 +149,14 @@ export class GhRunner {
   #version = new MinuteCache<string | MethodError>();
   #running = 0;
   #waiting = new Set<() => void>();
+  #limit?: RateLimit;
 
   constructor(options: GhOptions) {
     this.#options = options;
+  }
+
+  #checkLimit() {
+    if (this.#limit && this.#options.clock.now() < this.#limit.until) throw this.#limit;
   }
 
   async withinDeadline<T>(
@@ -139,6 +165,7 @@ export class GhRunner {
   ): Promise<T> {
     const { clock } = this.#options;
     request.signal.throwIfAborted();
+    this.#checkLimit();
     const remaining = request.startedAt + timeLimitMs - clock.now();
     if (remaining <= 0) throw timedOut();
     const controller = new AbortController();
@@ -160,14 +187,16 @@ export class GhRunner {
     return this.withinDeadline(request, async (signal) => {
       await this.#acquire(signal);
       try {
+        this.#checkLimit();
         const { clock } = this.#options;
         const env = environment(await untilAborted(this.#options.environment(), signal));
-        const checkDeadline = () => {
+        const checkReady = () => {
           signal.throwIfAborted();
+          this.#checkLimit();
           const ms = request.startedAt + timeLimitMs - clock.now();
           if (ms <= 0) throw timedOut();
         };
-        checkDeadline();
+        checkReady();
         const folders = [
           ...(request.folders ?? []),
           env.HOME,
@@ -175,13 +204,24 @@ export class GhRunner {
           env.XDG_CONFIG_HOME,
         ].filter(Boolean);
         const command = await this.#program(env, signal, folders);
-        checkDeadline();
+        checkReady();
         return await this.#logged(operation, async () => {
-          const args = ["api", endpoint, "--hostname", "github.com"];
+          const args = ["api", endpoint, "--hostname", "github.com", "--include"];
           if (body) args.push("--input", "-");
           const output = await execute({ command, env }, args, signal, JSON.stringify(body));
-          if (output.code !== 0) throw failure(output, folders, operation);
-          return parse(jsonOf(output.stdout));
+          try {
+            return parse(apiReply(output, folders, operation, endpoint === "graphql", clock.now()));
+          } catch (error) {
+            if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until))
+              this.#limit = error;
+            if (
+              operation !== "account" &&
+              error instanceof MethodError &&
+              error.code === errorCode.forgeSignedOut
+            )
+              this.#options.onSignedOut?.();
+            throw error;
+          }
         });
       } finally {
         const next = this.#waiting.values().next().value;
@@ -327,55 +367,136 @@ function execute(
   });
 }
 
-function jsonOf(stdout: Buffer): unknown {
-  try {
-    return JSON.parse(decodeLine(stdout) ?? "");
-  } catch {
-    throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
-  }
-}
-
 export function redact(text: string) {
   return text.replace(/(?:gh[pousr]_|github_pat_)[\w.-]+/gi, "***");
 }
 
 export class ExistingPullRequest extends MethodError {}
 
-function failure({ code, stdout, stderr }: Output, folders: string[], operation: Operation) {
-  let reply: unknown;
-  try {
-    reply = jsonOf(stdout);
-  } catch {
-    reply = null;
+class RateLimit extends MethodError {
+  readonly until: number;
+
+  constructor(now: number, reset: number) {
+    const timed = Number.isSafeInteger(reset) && reset > now;
+    const until = timed ? Math.min(reset, now + 3_600_000) : now + 60_000;
+    const time = new Date(until).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    super(
+      errorCode.forgeRateLimited,
+      timed
+        ? `GitHub's rate limit for this sign-in is used up until ${time}. Try again then.`
+        : "GitHub's rate limit for this sign-in is used up. Try again in a few minutes.",
+    );
+    this.until = until;
   }
-  const data = reply && typeof reply === "object" ? reply : undefined;
-  const status = String(
-    data && "status" in data && (typeof data.status === "string" || typeof data.status === "number")
-      ? data.status
-      : "",
-  );
+}
+
+function response(stdout: Buffer) {
+  const headers = new Map<string, string>();
+  const status = /^HTTP\/\d+(?:\.\d+)? (\d{3})\b/.exec(stdout.toString("latin1", 0, 32))?.[1];
+  if (status) {
+    const end = /\r?\n\r?\n/.exec(stdout.toString("latin1"));
+    if (end) {
+      const block = stdout.toString("latin1", 0, end.index);
+      for (const [, name, value] of block.matchAll(
+        /^(x-ratelimit-remaining|x-ratelimit-reset|retry-after):([^\r\n]*)/gim,
+      )) {
+        headers.set(name.toLowerCase(), value.trim());
+      }
+      stdout = stdout.subarray(end.index + end[0].length);
+    }
+  }
+  try {
+    const json: unknown = JSON.parse(decodeLine(stdout) ?? "");
+    return { status, headers, json };
+  } catch {
+    return { status, headers, json: undefined };
+  }
+}
+
+function record(value: unknown) {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
+
+function fallbackStatus(data: Record<string, unknown> | undefined, stderr: string) {
+  const status = data?.status;
+  if ((typeof status === "number" || typeof status === "string") && /^\d{3}$/.test(String(status)))
+    return String(status);
   const lines = stderr.trimEnd().split("\n");
   const reasonLine = lines.findLast((line) => /^(gh|fatal|error):/.test(line)) ?? lines.at(-1);
-  const http = status || /\bHTTP (\d{3})\b/.exec(reasonLine ?? "")?.[1];
-  if (code === 4 || http === "401") return new MethodError(errorCode.forgeSignedOut, signedOut);
-  if (http === "404" && operation !== "account")
-    return new MethodError(
-      errorCode.notFound,
-      "GitHub has no such pull request, or this sign-in cannot see it.",
-    );
-  let text = stderr;
-  if (http === "422" && data) {
-    const errors: unknown = "errors" in data ? data.errors : undefined;
-    const detail: unknown = Array.isArray(errors) ? errors[0] : undefined;
-    const message =
-      detail && typeof detail === "object" && "message" in detail ? detail.message : detail;
-    if (typeof message === "string") text = message;
-    else if ("message" in data && typeof data.message === "string") text = data.message;
+  return /\bHTTP (\d{3})\b/.exec(reasonLine ?? "")?.[1];
+}
+
+function milliseconds(header?: string) {
+  return header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
+}
+
+function apiReply(
+  { code, stdout, stderr }: Output,
+  folders: string[],
+  operation: Operation,
+  graphql: boolean,
+  now: number,
+) {
+  const { status, headers, json } = response(stdout);
+  const data = record(json);
+  const http = status ?? fallbackStatus(data, code === 0 ? "" : stderr);
+  const errors = data?.errors;
+  const graphError =
+    graphql && errors !== undefined && !(Array.isArray(errors) && errors.length === 0);
+  if (code === 0 && Number(http ?? 0) < 400 && !graphError) {
+    if (json === undefined)
+      throw new MethodError(errorCode.forgeFailed, "GitHub gave an answer the server cannot read.");
+    return json;
   }
-  const reason = diagnostic(text, folders);
-  if (http === "422" && /pull request already exists/i.test(text + "\n" + stderr))
-    return new ExistingPullRequest(reason.code, reason.message);
-  return reason;
+  if (code === 4 || http === "401") throw new MethodError(errorCode.forgeSignedOut, signedOut);
+  const details: unknown[] = Array.isArray(errors) ? errors : [];
+  const first = record(details[0])?.message ?? details[0];
+  const message =
+    typeof first === "string" ? first : typeof data?.message === "string" ? data.message : "";
+  const hasGraphError = (type: string, pattern?: RegExp) =>
+    graphError &&
+    details.some((detail) => {
+      const item = record(detail);
+      return (
+        item?.type === type ||
+        record(item?.extensions)?.code === type ||
+        (typeof item?.message === "string" && pattern?.test(item.message))
+      );
+    });
+  const refused = http === "403" || http === "429";
+  const exhausted = headers.get("x-ratelimit-remaining") === "0";
+  const reason = message + "\n" + stderr;
+  const limited = /rate limit|too many requests|abuse detection/i;
+  if ((refused && (exhausted || limited.test(reason))) || hasGraphError("RATE_LIMITED", limited)) {
+    const secondary =
+      !exhausted && (refused || /secondary|too many requests|abuse detection/i.test(reason));
+    throw new RateLimit(
+      now,
+      secondary
+        ? now + milliseconds(headers.get("retry-after"))
+        : milliseconds(headers.get("x-ratelimit-reset")),
+    );
+  }
+  if (http === "403")
+    throw new MethodError(
+      errorCode.forgeNoPermission,
+      "This GitHub sign-in may not do that in this repository.",
+    );
+  if ((http === "404" && operation !== "account") || hasGraphError("NOT_FOUND"))
+    throw new MethodError(
+      errorCode.notFound,
+      browserReads.some((read) => read === operation)
+        ? "GitHub has no such issue or pull request, or this sign-in cannot see it."
+        : "GitHub has no such pull request, or this sign-in cannot see it.",
+    );
+  const error = diagnostic((http === "422" || graphError) && message ? message : stderr, folders);
+  if (http === "422" && /pull request already exists/i.test(reason))
+    throw new ExistingPullRequest(error.code, error.message);
+  throw error;
 }
 
 function diagnostic(text: string, folders: string[]) {

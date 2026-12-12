@@ -15,7 +15,12 @@ afterEach(() => {
       /^gh (version|account|defaultBranch|readPullRequest|findPullRequest|createPullRequest|checks|statuses) ended with (ok|forge_failed) after 0 ms$/,
     );
   for (const { args, input } of gh.api()) {
-    expect(args.slice(2)).toEqual(["--hostname", "github.com", ...(input ? ["--input", "-"] : [])]);
+    expect(args.slice(2)).toEqual([
+      "--hostname",
+      "github.com",
+      "--include",
+      ...(input ? ["--input", "-"] : []),
+    ]);
     expect(args[1]).toMatch(/^(user|repos\/acme\/widget(?:\/|$))/);
   }
 });
@@ -267,7 +272,15 @@ test("only standard input carries a trimmed 256-character title, the full body, 
     existing: false,
   });
   const [call] = gh.api();
-  expect(call!.args).toEqual(["api", pulls, "--hostname", "github.com", "--input", "-"]);
+  expect(call!.args).toEqual([
+    "api",
+    pulls,
+    "--hostname",
+    "github.com",
+    "--include",
+    "--input",
+    "-",
+  ]);
   expect(JSON.parse(call!.input)).toEqual({ ...input, title, body, draft: true });
 });
 
@@ -295,6 +308,8 @@ test("a duplicate is read for that base only, and another 422 returns GitHub's r
   const refusal = { code: 1, stderr: "gh: Validation Failed (HTTP 422)" };
   const duplicate = {
     ...refusal,
+    status: 422,
+    stderr: "gh: Validation failed",
     json: {
       message: "Validation Failed",
       errors: [{ message: "A pull request already exists for acme:topic." }],

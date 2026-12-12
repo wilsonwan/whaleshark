@@ -1,5 +1,6 @@
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
+import { forgeMethods } from "./forge.ts";
 import { mcpMethods } from "./mcp.ts";
 import { boundedText } from "./messages.ts";
 import { z } from "zod";
@@ -308,6 +309,7 @@ export const methods = {
   /** Pushes the current branch to the branch of the same name on its remote. */
   "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
   ...pullRequestMethods,
+  ...forgeMethods,
   "forge.account": {
     params: z.object({ forge: z.literal("github"), refresh: z.boolean().optional() }),
     result: z.discriminatedUnion("state", [

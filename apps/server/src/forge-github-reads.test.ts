@@ -1,0 +1,326 @@
+import { expect, test, vi } from "vite-plus/test";
+import { methods } from "@whaleshark/protocol";
+import { repository, standIn, token } from "./forge-test-support.ts";
+import {
+  author,
+  answer,
+  comment,
+  commit,
+  connection,
+  date,
+  detail,
+  issue,
+  label,
+  milestone,
+  note,
+  pull,
+  repo,
+  search,
+  thread,
+  threads,
+} from "./forge-read-test-support.ts";
+import { none, sha } from "./pull-request-test-support.ts";
+import { searchText } from "./forge-github-queries.ts";
+import { root, useSessionServers } from "./test-session-server.ts";
+
+useSessionServers();
+vi.setConfig({ testTimeout: 30000 });
+const address = { forge: "github", owner: "acme", name: "widget" };
+const points = (length: number) => "🌊".repeat(length);
+
+test("search quotes words and structured values only on stdin and counts outsiders and unreadable rows", async () => {
+  const gh = standIn(root);
+  const max = {
+    ...issue,
+    repository: { nameWithOwner: "ACME/Widget" },
+    url: "https://user@example.org",
+    assignees: connection(Array(10).fill(author), null, 11),
+    labels: connection(
+      Array(20).fill({ name: points(101), description: points(201), color: "red" }),
+      null,
+      21,
+    ),
+    milestone: { ...milestone, title: points(256), dueOn: 1 },
+    author: { login: points(40) },
+    subIssuesSummary: { total: 2, completed: -1 },
+  };
+  gh.answer(
+    search(
+      [
+        max,
+        { ...issue, repository: { nameWithOwner: "other/widget" } },
+        null,
+        { ...issue, number: 2 ** 31 },
+        { ...issue, comments: { totalCount: 2 ** 53 } },
+        { ...issue, title: points(301), milestone: false },
+      ],
+      "next",
+      1250,
+    ),
+  );
+  const filter = {
+    query: '-- -label:x {branch} repo:other/thing is:private "abc\\d"',
+    labels: ['-" is:closed', "a\\b"],
+    milestone: "-{branch}",
+    assignee: "none",
+    author: "@me",
+    state: "all" as const,
+    sort: "comments" as const,
+  };
+  const page = await gh.forge.listIssues(repository, filter, "after", 30, gh.request());
+  expect(page).toMatchObject({ next: "next", total: 1250, unreadable: 4 });
+  expect(page.items).toHaveLength(2);
+  expect(page.items[0]).toMatchObject({
+    title: "Fix\u202e***",
+    author: null,
+    url: null,
+    labelsMore: true,
+    assigneesMore: true,
+    milestone: { title: points(255), dueOn: null },
+    stateReason: "not-planned",
+    subIssues: null,
+  });
+  expect(page.items[0]!.labels[0]).toEqual({
+    name: points(100),
+    description: points(200),
+    color: null,
+  });
+  expect(page.items[1]).toMatchObject({ title: points(300), milestone: null });
+  const { args, input } = gh.api()[0]!;
+  expect(args).toEqual(["api", "graphql", "--hostname", "github.com", "--include", "--input", "-"]);
+  expect(JSON.parse(input).variables).toEqual({
+    after: "after",
+    limit: 30,
+    query: String.raw`repo:acme/widget is:issue author:"@me" no:assignee label:"-\" is:closed" label:"a\\b" milestone:"-{branch}" sort:comments-desc "--" "-label:x" "{branch}" "repo:other/thing" "is:private" "abcd"`,
+  });
+  expect(gh.logs).toEqual([
+    "gh version ended with ok after 0 ms",
+    "gh listIssues ended with ok after 0 ms",
+  ]);
+});
+
+test("pull search keeps every status count and the byte limit on both refs", async () => {
+  const gh = standIn(root);
+  gh.answer(
+    search([
+      { ...pull, headRefName: points(64), baseRefName: "b".repeat(256), state: "MERGED" },
+      { ...pull, headRefOid: "0".repeat(41) },
+    ]),
+  );
+  const filter = {
+    state: "merged",
+    review: "requested-from-me",
+    draft: false,
+    sort: "created",
+    checks: "failed",
+    author: "wave",
+    assignee: "@me",
+  } as const;
+  const result = await gh.forge.listPullRequests(repository, filter, null, 50, gh.request());
+  expect(result.unreadable).toBe(1);
+  expect(result.items[0]).toMatchObject({
+    state: "merged",
+    head: points(63),
+    base: "b".repeat(255),
+    review: "changes-requested",
+    mergeable: "conflicting",
+    autoMerge: true,
+    checks: { summary: "failed", counts: { passed: 3, skipped: 1, pending: 2, failed: 1 } },
+  });
+  expect(JSON.parse(gh.api()[0]!.input).variables.query).toBe(
+    'repo:acme/widget is:pr is:merged author:"wave" assignee:"@me" review-requested:@me status:failure draft:false sort:created-desc',
+  );
+  expect(
+    searchText(repository, "pr", {
+      state: "closed",
+      checks: "passed",
+      draft: true,
+      review: "changes-requested",
+    }),
+  ).toBe(
+    "repo:acme/widget is:pr is:closed is:unmerged review:changes-requested status:success draft:true sort:updated-desc",
+  );
+  expect(searchText(repository, "issue", { milestone: "none" })).toBe(
+    "repo:acme/widget is:issue is:open no:milestone sort:updated-desc",
+  );
+});
+
+test("an issue keeps text and deleted authors, its parent, children and the oldest comments", async () => {
+  const gh = standIn(root);
+  gh.answer(
+    {},
+    {
+      Issue: detail({
+        ...issue,
+        body: "<b>\t![](image)\n\u0001" + token,
+        subIssues: connection(Array(50).fill(issue.parent), null, 51),
+      }),
+      Bodies: answer({ nodes: [comment] }),
+      Comment: answer({ node: comment }),
+      Comments: detail({ comments: issue.comments }),
+    },
+  );
+  const item = await gh.forge.readIssue(repository, 42, gh.request());
+  expect(item).toMatchObject({
+    number: 42,
+    body: "<b>\t![](image)\n***",
+    cut: false,
+    subIssuesMore: true,
+    parent: { number: 2, title: "Parent", state: "closed" },
+    viewer: { canEdit: true, canComment: true },
+    comments: 300,
+    commentPage: {
+      items: [
+        {
+          id: note.id,
+          author: null,
+          editable: false,
+          body: comment.body,
+          cut: false,
+          createdAt: Date.parse(date),
+        },
+      ],
+      next: "comments-end",
+    },
+  });
+  expect(item.subIssueItems).toHaveLength(50);
+  expect(await gh.forge.listComments(repository, 42, "cursor", gh.request())).toEqual(
+    item.commentPage,
+  );
+  expect(JSON.parse(gh.api()[2]!.input).variables.after).toBe("cursor");
+  expect(await gh.forge.readComment(repository, note.id, gh.request())).toEqual(
+    item.commentPage.items[0],
+  );
+  gh.answer(answer({ node: { ...comment, repository: { nameWithOwner: "foreign/widget" } } }));
+  await expect(gh.forge.readComment(repository, note.id, gh.request())).rejects.toMatchObject({
+    code: "not_found",
+  });
+});
+
+test("the wrong kind gives a navigable error, a missing item or bad required data never succeeds", async () => {
+  const gh = standIn(root);
+  const read = () => gh.forge.readIssue(repository, 42, gh.request());
+  gh.answer(detail(pull));
+  await expect(read()).rejects.toMatchObject({
+    code: "not_found",
+    message: "#42 is a pull request.",
+  });
+  gh.answer(detail(issue));
+  await expect(gh.forge.readPullRequestFull(repository, 42, gh.request())).rejects.toMatchObject({
+    code: "not_found",
+    message: "#42 is an issue.",
+  });
+  gh.answer(detail(null));
+  await expect(read()).rejects.toMatchObject({
+    code: "not_found",
+    message: "GitHub has no such issue or pull request, or this sign-in cannot see it.",
+  });
+  for (const bad of [
+    { body: 1 },
+    { title: null },
+    { number: 43 },
+    { updatedAt: "yesterday" },
+    { comments: connection([{ ...note, id: "x".repeat(201) }]) },
+  ]) {
+    gh.answer(detail({ ...issue, ...bad }));
+    await expect(read()).rejects.toMatchObject({ code: "forge_failed" });
+  }
+});
+
+test("the last 100 commits, checks across three pages and unresolved threads from later pages win", async () => {
+  const gh = standIn(root);
+  const endpoint = "repos/acme/widget/commits/" + sha + "/check-runs?per_page=100&page=";
+  const passed = { name: "ok", status: "completed", conclusion: "success" };
+  const checks = (check_runs: unknown[]) => ({ json: { total_count: 250, check_runs } });
+  const full = {
+    ...pull,
+    commits: connection(
+      Array(100).fill({ commit: { ...commit, messageHeadline: points(301) } }),
+      null,
+      400,
+    ),
+    latestReviews: connection(Array(50).fill({ author, state: "APPROVED", submittedAt: date })),
+    reviewRequests: connection(Array(21).fill({ requestedReviewer: author })),
+  };
+  const old = { ...thread, id: "old", isResolved: true, comments: connection() };
+  gh.answer(none, {
+    Pull: detail(full),
+    Threads: [threads(Array(100).fill(old), "more"), threads([thread, ...Array(49).fill(old)])],
+    Bodies: answer({ nodes: [{ id: "review", body: "please fix" }, comment] }),
+    [endpoint + "1"]: checks(Array(100).fill(passed)),
+    [endpoint + "2"]: checks(Array(100).fill(passed)),
+    [endpoint + "3"]: checks([
+      ...Array(48).fill(passed),
+      { name: "pending", status: "queued" },
+      { ...passed, name: points(201), conclusion: "failure" },
+    ]),
+  });
+  const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+  methods["forge.pullRequest"].result.parse({
+    repository: address,
+    pullRequest: { ...result, sessions: [] },
+  });
+  expect(result).toMatchObject({
+    state: "open",
+    commitsTotal: 400,
+    mergeMethods: ["merge", "squash"],
+    viewer: { canEdit: true, canReview: true, canMerge: true },
+    checks: { summary: "failed", truncated: true, counts: { failed: 1, pending: 1, passed: 248 } },
+    threadsMore: true,
+  });
+  expect(result.checks.items.slice(0, 2).map((c) => c.name)).toEqual([points(200), "pending"]);
+  expect(result.checks.items).toHaveLength(100);
+  expect(result.commits).toHaveLength(100);
+  expect(result.commits[0]).toMatchObject({ headline: points(300), id: sha, author });
+  expect(result.reviews).toHaveLength(50);
+  expect(result.requestedReviewers).toHaveLength(20);
+  expect(result.threads).toHaveLength(100);
+  expect(result.threads[0]).toMatchObject({
+    resolved: false,
+    side: "new",
+    comments: [{ body: "please fix" }],
+  });
+  expect(result.threads[1]).toMatchObject({ resolved: true, canResolve: false });
+  expect(JSON.parse(gh.api()[0]!.input).query).toContain("commits(last:100)");
+  expect(JSON.parse(gh.api().at(-2)!.input).variables.after).toBe("more");
+});
+
+test("choices page people and labels independently and keep 100 milestones of each state", async () => {
+  const gh = standIn(root);
+  const group = (value: unknown) => connection(Array(100).fill(value), "next");
+  gh.answer(
+    repo({
+      labels: group(label),
+      assignableUsers: group(author),
+      open: group(milestone),
+      closed: group({ ...milestone, state: "CLOSED" }),
+    }),
+  );
+  const result = await gh.forge.listChoices(repository, gh.request());
+  expect(gh.api()).toHaveLength(5);
+  expect(result.labels.items).toHaveLength(500);
+  expect(result.assignable.items).toHaveLength(500);
+  expect(result.milestones.items).toHaveLength(200);
+  for (const group of Object.values(result)) expect(group.more).toBe(true);
+  expect(result.milestones.items[100]).toMatchObject({ state: "closed", dueOn: Date.parse(date) });
+  gh.answer(
+    {},
+    {
+      Choices: [
+        repo({
+          labels: connection(),
+          assignableUsers: group(author),
+          open: connection(),
+          closed: connection(),
+        }),
+        repo({ assignableUsers: connection([author]) }),
+      ],
+    },
+  );
+  expect((await gh.forge.listChoices(repository, gh.request())).assignable.items).toHaveLength(101);
+  expect(JSON.parse(gh.api().at(-1)!.input).variables).toMatchObject({
+    getLabels: false,
+    people: "next",
+    first: false,
+  });
+});

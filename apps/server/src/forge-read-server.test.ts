@@ -1,0 +1,229 @@
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, test, vi } from "vite-plus/test";
+import {
+  account,
+  answer,
+  choices,
+  comment,
+  detail,
+  issue,
+  note,
+  pull,
+  search,
+  threads,
+} from "./forge-read-test-support.ts";
+import { token } from "./forge-test-support.ts";
+import { none, prepare, sha } from "./pull-request-test-support.ts";
+import {
+  addProject,
+  connect,
+  dataDir,
+  refusal,
+  start,
+  stop,
+  useSessionServers,
+} from "./test-session-server.ts";
+
+useSessionServers();
+vi.setConfig({ testTimeout: 60000 });
+
+test("a worktree and a project share all seven browser reads and get today's links on cache hits", async () => {
+  const { gh, env, run } = prepare();
+  gh.answer(none, {
+    user: account,
+    Search: [search([issue], "remote-page"), search([pull])],
+    Issue: detail(issue),
+    Pull: detail(pull),
+    Threads: threads(),
+    Comments: detail(issue),
+    Comment: answer({ node: comment }),
+    Bodies: answer({ nodes: [comment] }),
+    Choices: choices,
+  });
+  const server = await start("sessions", env);
+  const peer = await connect();
+  const { client } = peer;
+  const project = await addProject(peer);
+  const target = { project };
+  const { session } = await client.call("sessions.start", {
+    project,
+    agent: "fake",
+    worktree: { base: { kind: "current" }, hint: "Review" },
+  });
+  const sessionTarget = { session: session.id };
+  for (const query of ["two\nlines", "nil\0"]) {
+    expect(await refusal(client.call("forge.issues", { target, filter: { query } }))).toMatchObject(
+      { code: "invalid_params" },
+    );
+  }
+  expect(gh.calls()).toEqual([]);
+  const ids = [session.id];
+  for (let i = 0; i < 11; i++)
+    ids.push((await client.call("sessions.start", { project, agent: "fake" })).session.id);
+  const first = await client.call("forge.issues", { target, filter: { query: "-test" } });
+  expect(first.repository).toEqual({ forge: "github", owner: "acme", name: "widget" });
+  expect(first.items[0]!.title).toBe("Fix\u202e***");
+  expect(first.next).toBeTruthy();
+  expect(first.next).not.toBe("remote-page");
+  const opened = await client.call("forge.issue", { target, number: 42 });
+  expect(opened.issue.commentPage.next).toBeTruthy();
+  expect(
+    (
+      await client.call("forge.comments", {
+        target,
+        number: 42,
+        cursor: opened.issue.commentPage.next!,
+      })
+    ).items,
+  ).toEqual(opened.issue.commentPage.items);
+  expect((await client.call("forge.comment", { target, id: note.id })).comment.body).toBe(
+    comment.body,
+  );
+  expect((await client.call("forge.choices", { target })).labels.items[0]!.name).toBe("bug");
+  expect((await client.call("forge.pullRequests", { target })).items[0]!.sessions).toEqual([]);
+  expect(
+    (await client.call("forge.pullRequest", { target, number: 42 })).pullRequest.sessions,
+  ).toEqual([]);
+  const db = new DatabaseSync(join(dataDir, "server.db"));
+  try {
+    const insert = db.prepare(`INSERT INTO session_pull_requests
+      (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+      VALUES (?,'github','github.com','ACME',?,42,NULL,'Title','open','topic','main',?,'{}','branch',?,0)`);
+    for (const [i, id] of ids.entries())
+      insert.run(id, i === 11 ? "other" : "WIDGET", sha, i === 0 ? 2 : 1);
+  } finally {
+    db.close();
+  }
+  const calls = gh.calls().length;
+  const expected = [session.id, ...ids.slice(1, 11).sort().slice(0, 9)];
+  const list = await client.call("forge.pullRequests", { target: sessionTarget });
+  const full = await client.call("forge.pullRequest", { target: sessionTarget, number: 42 });
+  expect(list.items[0]!.sessions).toEqual(expected);
+  expect(full.pullRequest.sessions).toEqual(expected);
+  expect(gh.calls()).toHaveLength(calls);
+  run("switch", "--detach");
+  expect(await client.call("forge.issues", { target, filter: { query: "-test" } })).toEqual(first);
+  expect(gh.calls()).toHaveLength(calls);
+  await stop(server);
+  expect(
+    JSON.stringify([
+      first,
+      opened,
+      full,
+      list,
+      server.stdout(),
+      server.stderr(),
+      gh.calls(),
+    ]).includes(token),
+  ).toBe(false);
+  for (const file of readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
+    expect(file.name.includes(token)).toBe(false);
+    if (file.isFile())
+      expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
+  }
+});
+
+test("every read rejects another host before requesting an account", async () => {
+  const { gh, env, run } = prepare();
+  run("remote", "set-url", "origin", "git@elsewhere.example:acme/widget.git");
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  const { client } = peer;
+  for (const call of [
+    () => client.call("forge.issues", { target }),
+    () => client.call("forge.issue", { target, number: 2 }),
+    () => client.call("forge.pullRequests", { target }),
+    () => client.call("forge.pullRequest", { target, number: 2 }),
+    () => client.call("forge.comments", { target, number: 2 }),
+    () => client.call("forge.comment", { target, id: "a" }),
+    () => client.call("forge.choices", { target }),
+  ])
+    expect(await refusal(call())).toMatchObject({ code: "not_on_forge" });
+  expect(gh.calls()).toEqual([]);
+});
+
+test("concurrent clients share a read, refresh bypasses the cache and a limit blocks even cache hits", async () => {
+  const { gh, env } = prepare();
+  gh.answer({}, { user: account, Search: { ...search([issue]), wait: "file" } });
+  await start("sessions", env);
+  const peer = await connect();
+  const second = await connect();
+  const target = { project: await addProject(peer) };
+  const read = (refresh = false) => peer.client.call("forge.issues", { target, refresh });
+  const first = read();
+  const other = second.client.call("forge.issues", { target });
+  await gh.waitFor(2);
+  gh.release();
+  expect(await first).toEqual(await other);
+  expect(gh.calls()).toHaveLength(3);
+  gh.answer({}, { user: account, Search: search([]) });
+  expect((await read()).items).toHaveLength(1);
+  expect((await read(true)).items).toEqual([]);
+  gh.answer({ status: 403, headers: { "X-RateLimit-Remaining": "0" }, code: 1 });
+  expect((await refusal(peer.client.call("forge.issue", { target, number: 42 }))).code).toBe(
+    "forge_rate_limited",
+  );
+  const before = gh.calls().length;
+  for (const refresh of [false, true])
+    expect((await refusal(read(refresh))).code).toBe("forge_rate_limited");
+  expect(gh.calls()).toHaveLength(before);
+});
+
+test.each([true, false])(
+  "the account message is preserved when gh is installed=%s",
+  async (installed) => {
+    const { gh, env } = prepare(installed);
+    gh.answer({ code: 4 });
+    await start("sessions", env);
+    const peer = await connect();
+    const target = { project: await addProject(peer) };
+    const result = await peer.client.call("forge.account", { forge: "github" });
+    if (result.state === "signed-in") throw Error("unexpected login");
+    expect(await refusal(peer.client.call("forge.choices", { target }))).toEqual({
+      code: installed ? "forge_signed_out" : "forge_unavailable",
+      message: result.message,
+    });
+  },
+);
+
+test("fifty pull requests with full labels and escaped text cross the socket in one reply", async () => {
+  const { gh, env } = prepare();
+  const points = (n: number) => "🌊".repeat(n);
+  const author = { login: points(39) };
+  const row = {
+    ...pull,
+    title: points(300),
+    url: "https://a/" + points(1990),
+    author,
+    headRefName: '"'.repeat(255),
+    baseRefName: "\\".repeat(255),
+    labels: {
+      totalCount: 21,
+      nodes: Array(20).fill({ name: points(100), description: points(200), color: "aaaaaa" }),
+    },
+    assignees: { totalCount: 11, nodes: Array(10).fill(author) },
+    milestone: { ...pull.milestone, title: points(255) },
+  };
+  gh.answer(
+    {},
+    {
+      user: account,
+      Search: search(
+        Array.from({ length: 50 }, (_, i) => ({ ...row, number: i + 1 })),
+        "more",
+        1001,
+      ),
+    },
+  );
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  const page = await peer.client.call("forge.pullRequests", { target, limit: 50 });
+  expect(page.items).toHaveLength(50);
+  expect(page.items[49]!.labels[19]!.description).toBe(points(200));
+  expect(page.next).toBeTruthy();
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(4 * 1024 * 1024);
+});
