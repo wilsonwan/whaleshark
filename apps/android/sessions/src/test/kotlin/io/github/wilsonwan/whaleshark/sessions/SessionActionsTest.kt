@@ -67,6 +67,26 @@ class SessionActionsTest {
     }
 
     @Test
+    fun offlineComposerReadsStopBeforeCallingTheLink() = runTest {
+        val machine = fake()
+        val source = machine.state.value as MachineState.Connected
+        val actions =
+            testActions(
+                object : MachineLink by machine {
+                    override suspend fun callOn(
+                        connection: MachineState.Connected,
+                        method: String,
+                        params: JsonObject,
+                    ): JsonObject = error("An offline read reached the link for $method")
+                }
+            )
+        machine.drop()
+        val offline = Failure("Not connected to Demo.")
+        assertEquals(offline, actions.commands(source, "s"))
+        assertEquals(offline, actions.files(source, FileTarget.Session("s"), "f"))
+    }
+
+    @Test
     fun theConnectionMustStillMatchWhenTheCallLeavesTheWorker() = runTest {
         val machine = fake()
         val actions = testActions(machine)

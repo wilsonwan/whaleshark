@@ -70,6 +70,42 @@ class MessageInputTest {
         field.change(TextFieldValue(text, selection))
 
     @Test
+    fun aCaretInsideASurrogatePairCannotSearchOrSplitTheDraft() = runTest {
+        open()
+        fake.foundFiles = fileReply("file")
+        val text = "@🐋"
+        edit(text)
+        testScheduler.runCurrent()
+        val previous = shown
+        edit(text, TextRange(2))
+        delay(150)
+        testScheduler.runCurrent()
+        field.pick(previous, previous.rows.single())
+        assertEquals(listOf("🐋"), queries)
+        assertNull(field.suggestions)
+        assertEquals(text, field.draft.text)
+        edit(text, TextRange(1))
+        testScheduler.runCurrent()
+        assertEquals(listOf("🐋", ""), queries)
+        field.pick(shown, shown.rows.single())
+        assertEquals("@file 🐋", field.draft.text)
+    }
+
+    @Test
+    fun commandMatchingPreservesSigmaPrefixesAndSupplementaryCasePairs() = runTest {
+        open()
+        fake.commands = commandReply("xος", "ΟΣΑ", "ΟΣ", "x𐐀", "𐐨a")
+        edit("/ΟΣ")
+        testScheduler.runCurrent()
+        val expected = listOf("/ΟΣΑ", "/ΟΣ", "/xος")
+        assertEquals(expected, shown.rows.map { it.label })
+        edit("/οσ")
+        assertEquals(expected, shown.rows.map { it.label })
+        edit("/𐐨")
+        assertEquals(listOf("/𐐨a", "/x𐐀"), shown.rows.map { it.label })
+    }
+
+    @Test
     fun commandsNeedAnExistingSessionWithTheCapabilityAndFilesNeedAProject() = runTest {
         open(commands = false)
         edit("/")
@@ -83,6 +119,85 @@ class MessageInputTest {
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.commands").isEmpty())
         assertTrue(queries.isEmpty())
+    }
+
+    @Test
+    fun replacingTheDraftWithIdenticalTextInvalidatesThePick() = runTest {
+        open()
+        fake.foundFiles = fileReply("file")
+        edit("@f")
+        testScheduler.runCurrent()
+        val old = shown
+        val replacement = Draft("@f")
+        owner.composer!!.draft = replacement
+        field.pick(old, old.rows.single())
+        assertSame(replacement, field.draft)
+    }
+
+    @Test
+    fun selectingAnotherSessionInvalidatesAPickBeforeTheCollectorRuns() = runTest {
+        open()
+        fake.commands = commandReply("format")
+        edit("/f")
+        testScheduler.runCurrent()
+        val old = shown
+        owner.selected.value = "other"
+        assertSame(field, owner.composer!!.input)
+        field.pick(old, old.rows.single())
+        assertEquals("/f", field.draft.text)
+    }
+
+    @Test
+    fun unfocusedEditsCannotOpenListsOrStartReads() = runTest {
+        open()
+        field.focus(false)
+        for (text in listOf("/f", "@f")) {
+            edit(text)
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+        }
+        assertTrue(fake.params("sessions.commands").isEmpty())
+        assertTrue(queries.isEmpty())
+    }
+
+    @Test
+    fun changingTheTriggerWithTheSameQuerySwitchesLists() = runTest {
+        open()
+        fake.commands = commandReply("format")
+        fake.foundFiles = fileReply("file")
+        edit("@f")
+        testScheduler.runCurrent()
+        assertEquals("file", shown.rows.single().label)
+        edit("/f")
+        testScheduler.runCurrent()
+        assertEquals("/format", shown.rows.single().label)
+        edit("@f")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals("file", shown.rows.single().label)
+        assertEquals(listOf("f", "f"), queries)
+    }
+
+    @Test
+    fun aHeldFileReplyCannotSearchForThePendingCommand() = runTest {
+        open()
+        val files = fake.hold("files.find")
+        val commands = fake.hold("sessions.commands")
+        fake.commands = commandReply("format")
+        edit("see\ufeff@file")
+        testScheduler.runCurrent()
+        assertEquals(listOf("file"), queries)
+        edit("/f")
+        testScheduler.runCurrent()
+        files.complete(Unit)
+        delay(150)
+        testScheduler.runCurrent()
+        assertTrue(shown.loading)
+        assertEquals("Commands", shown.title)
+        assertEquals(listOf("file"), queries)
+        commands.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("/format", shown.rows.single().label)
     }
 
     @Test

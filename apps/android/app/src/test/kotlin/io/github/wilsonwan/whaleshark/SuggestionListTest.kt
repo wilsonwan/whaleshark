@@ -27,11 +27,113 @@ class SuggestionListTest : ConversationFixture() {
         await(hasTestTag("suggestion-0"))
         tag("suggestions")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, label))
+        text(label)
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
         first
             .assertHasClickAction()
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun tabPicksTheActiveCommandAndEnterStillInsertsANewline() = runTest {
+        val fake =
+            open(0) {
+                capabilities("commands")
+                commands = commandReply("one", "two")
+            }
+        message.performClick().performTextInput("/")
+        settle()
+        checkList("Commands")
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertTextContains("/\n")
+        tag("suggestions").assertDoesNotExist()
+        message.performTextReplacement("/")
+        settle()
+        checkList("Commands")
+        message.performKeyInput { pressKey(Key.DirectionDown) }
+        tag("suggestion-1").assertIsSelected()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertIsFocused().assertTextContains("/two ")
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun tabPicksTheActiveFileAfterMovingDownAndUp() = runTest {
+        val fake = open(0) { foundFiles = fileReply("first", "two words", "third") }
+        message.performClick().performTextInput("@")
+        settle()
+        checkList("Files")
+        message.performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+        }
+        tag("suggestion-2").assertIsSelected()
+        message.performKeyInput { pressKey(Key.DirectionUp) }
+        tag("suggestion-1").assertIsSelected()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertIsFocused().assertTextContains("@\"two words\" ")
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun tabNeedsAnActiveRowAndNoModifiers() = runTest {
+        val fake = open(0) { foundFiles = fileReply("file") }
+        val gate = fake.hold("files.find")
+        message.performClick().performTextInput("@")
+        settle()
+        tag("suggestions-loading").assertExists()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertTextContains("@\t")
+        gate.complete(Unit)
+        message.performTextReplacement("@f")
+        delay(150)
+        settle()
+        checkList("Files")
+        message.performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Tab)
+            keyUp(Key.ShiftLeft)
+        }
+        message.assertTextContains("@f", substring = true)
+        message.assert(hasText("@file ").not())
+    }
+
+    @Test
+    fun theConversationHeaderDismissesFilesWithoutLeavingTheDraft() = runTest {
+        open(0) { foundFiles = fileReply("file") }
+        message.performClick().performTextInput("@f")
+        settle()
+        checkList("Files")
+        first.assertTextEquals("file")
+        tag("back").performClick()
+        tag("suggestions").assertDoesNotExist()
+        message.assertTextContains("@f")
+    }
+
+    @Test
+    fun aCaretBetweenTheWhaleSurrogatesDismissesFileSuggestions() = runTest {
+        val fake = open(0) { foundFiles = fileReply("file") }
+        message.performClick().performTextInput("@🐋")
+        settle()
+        checkList("Files")
+        message.performTextInputSelection(TextRange(2))
+        delay(150)
+        settle()
+        tag("suggestions").assertDoesNotExist()
+        first.assertDoesNotExist()
+        message.assertTextContains("@🐋")
+        assertEquals(listOf(JsonPrimitive("🐋")), fake.params("files.find").map { it["query"] })
+        message.performTextInputSelection(TextRange(1))
+        settle()
+        checkList("Files")
+        first.performClick()
+        message.assertTextContains("@file 🐋")
     }
 
     @Test

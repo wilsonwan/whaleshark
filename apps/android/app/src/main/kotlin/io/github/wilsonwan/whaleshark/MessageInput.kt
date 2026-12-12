@@ -47,6 +47,8 @@ private data class Word(val start: Int, val end: Int, val query: String, val com
 private fun TextFieldValue.word(): Word? {
     if (!selection.collapsed) return null
     val caret = selection.start
+    if (caret > 0 && caret < text.length && Character.isSurrogatePair(text[caret - 1], text[caret]))
+        return null
     var start = caret
     while (start > 0 && !text[start - 1].space()) start--
     if (start == caret) return null
@@ -57,16 +59,28 @@ private fun TextFieldValue.word(): Word? {
     return Word(0, end, text.substring(1, end), true)
 }
 
+private fun String.foldCase() = buildString {
+    var index = 0
+    while (index < this@foldCase.length) {
+        val point = this@foldCase.codePointAt(index)
+        appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
+        index += Character.charCount(point)
+    }
+}
+
 private fun SessionCommands.matches(query: String): Suggestions {
     if (!known)
         return Suggestions("Commands", message = "Commands are listed once the agent has started.")
-    val needle = query.lowercase()
-    val (prefix, other) =
-        commands
-            .filter { needle in it.name.lowercase() }
-            .partition {
-                it.name.lowercase().startsWith(needle)
-            }
+    val needle = query.foldCase()
+    val prefix = mutableListOf<AgentCommand>()
+    val other = mutableListOf<AgentCommand>()
+    for (command in commands) {
+        val name = command.name.foldCase()
+        when {
+            name.startsWith(needle) -> prefix.add(command)
+            needle in name -> other.add(command)
+        }
+    }
     val rows =
         (prefix + other).take(50).map {
             Suggestion("/${it.name}", "/${it.name} ", it.hint, it.description)

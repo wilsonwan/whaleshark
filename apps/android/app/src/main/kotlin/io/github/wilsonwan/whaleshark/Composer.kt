@@ -77,6 +77,15 @@ internal fun DraftField(
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)
                             Key.DirectionDown -> list.move(1)
+                            Key.Tab -> {
+                                if (!event.nativeKeyEvent.hasNoModifiers())
+                                    return@onPreviewKeyEvent false
+                                val row =
+                                    list.rows.getOrNull(list.active)
+                                        ?: return@onPreviewKeyEvent false
+                                input.pick(list, row)
+                                true
+                            }
                             else -> false
                         }
                     },
