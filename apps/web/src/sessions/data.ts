@@ -1,3 +1,4 @@
+import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
   KnownEvent,
@@ -247,6 +248,13 @@ export type StartOutcome =
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
 export interface SessionSource extends SetupSource {
+  getClones: () => CloneSnapshot;
+  subscribeClones: (listener: () => void) => () => void;
+  retryClones: () => void;
+  startClone(input: CloneInput): Promise<Outcome<string>>;
+  cancelClone(id: string): Promise<Outcome<void>>;
+  dismissClone(id: string): void;
+
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,
@@ -434,4 +442,9 @@ export function useConnection(): ConnectionStatus {
 /** A project's name, or "Unknown project" when the source does not list it. */
 export function projectName(state: SourceState | undefined, id: string): string {
   return state?.projects.find((project) => project.id === id)?.name ?? "Unknown project";
+}
+
+export function useClones() {
+  const source = useSource();
+  return useSyncExternalStore(source.subscribeClones, source.getClones, source.getClones);
 }
