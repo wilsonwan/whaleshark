@@ -58,6 +58,7 @@ describe("command palette", () => {
       "Use dark mode",
       "Open dictation settings",
       "Open agent settings",
+      "Go to file",
     ]);
     const option = screen.getByRole("option", { name: /Toggle tools pane/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
