@@ -26,6 +26,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
+import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
@@ -625,6 +626,7 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
+    ...forgePullWrites(forges, parts.db, pullRequests),
   };
 }
 

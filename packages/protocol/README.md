@@ -1228,6 +1228,23 @@ Each request includes `target`, the `repository` shown by the read and the `logi
 
 A successful or uncertain change invalidates this repository’s cached reads. If a reply is lost or a later step fails, show the outcome and reload the item. Never replay the request automatically.
 
+#### Acting on pull requests
+
+Send a write only for a person’s explicit action in a connected app. Ask for confirmation before closing without merging and before merging. For a merge show the repository, number, base, method, head commit and any title and message. Dismissal sends nothing. Enabling automatic merging is a separate explicit choice of method and authorises the forge to merge when its rules allow. Never approve, retry or switch methods automatically.
+
+Include `target`, `repository`, `login` and `number` on every request. The same destination checks and 30-second deadline apply. Requests and results fit in 1 MiB of UTF-8 JSON, except that a review request can use 14 MiB. Send the exact head commit shown (40 or 64 hexadecimal digits) for `commit` or `expectedHead`. If it moved, reload on `forge_conflict`. A disallowed merge method gives `invalid_params`.
+
+- `forge.lineComment` takes `commit` and a line comment. Use the exact current `path` from `forge.changedFiles` even on a rename, the `side` (`old` or `new`), the whole-file `line` from the diff and a `body`. For a range add a strictly earlier `startLine` on the same side. Both numbers range from 1 to 2,147,483,647.
+- `forge.reply` takes a `thread` id and `body`. Both comment methods return the posted `comment`. Read the threads again. For the conversation use `forge.addComment`.
+- `forge.review` submits `commit`, `event` (`approve`, `request-changes` or `comment`), `body` and 0 to 50 line `comments` together. The returned `review` has `state` (`approved`, `changes-requested` or `commented`) and `submittedAt` in milliseconds. Every comment, reply and review body follows the 65,503-code-point limit, text rules and footer of `forge.addComment`. Only an approval can have an empty body, which posts just the footer.
+- `forge.resolveThread` takes `thread` and a boolean `resolved` and returns the `thread` with its `id` and `resolved` flag. Thread ids have the same format as comment ids. A missing or mismatched thread gives `forge_conflict`.
+- `forge.editPullRequest` takes `expectedUpdatedAt` in milliseconds and at least one of `title` and `body`, with the limits and conflict check of `forge.editIssue`. `forge.setDraft` takes a boolean `draft` and `forge.setPullRequestState` takes `state` (`open` or `closed`). Each returns the `pullRequest` summary.
+- `forge.updateBranch` takes `expectedHead`. On `accepted: true` the forge updates the branch in the background. Read again to see the result.
+- `forge.merge` takes `expectedHead` and `method` (`merge`, `squash` or `rebase`). For merge and squash only, optional `title` and `message` follow the edit limits. Edits and merge text get no footer. A confirmed merge returns `merged: true` and `commit` (null if absent). Display `merge_refused` as plain text, revealing directional characters. Unknown mergeability still permits a merge attempt.
+- `forge.setAutoMerge` takes `enabled`. Include both `method` and `expectedHead` when enabling and neither when disabling. The returned `autoMerge` has `enabled` and `method` (null when off).
+
+After a confirmed merge, close, reopen or draft change the server refreshes all linked sessions separately. If a write may have happened or a follow-up read failed, reload before deciding what to do next.
+
 ## Pull requests
 
 Each session can link to one pull request. In the directory, `session.data.pullRequest` is either `null` or a summary with `number`, `state` (open, draft, merged or closed), `checks` (none, pending, passed or failed), and the counts `failed` and `pending` capped at 99,999 each. Treat an absent field as `null`. Only a change to this summary produces a directory change.

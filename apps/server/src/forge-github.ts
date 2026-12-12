@@ -2,7 +2,7 @@ import { checkJob } from "./forge-github-runs-map.ts";
 import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
-import { GitHubWrites } from "./forge-github-writes.ts";
+import { GitHubPullWrites } from "./forge-github-pull-writes.ts";
 import {
   address,
   pathOf,
@@ -94,7 +94,7 @@ function checkBranch(branch: string) {
   }
 }
 
-export class GitHub extends GitHubWrites implements Forge {
+export class GitHub extends GitHubPullWrites implements Forge {
   readonly cache: ForgeCache;
   readonly id = "github";
 
