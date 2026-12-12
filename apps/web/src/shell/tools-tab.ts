@@ -1,12 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { updateLayout, withTools } from "../layout/layout";
 
-export type ToolsTab = "git";
+export type ToolsTab = "git" | `page:${string}`;
 
 let current: ToolsTab = "git";
 const listeners = new Set<() => void>();
 
-function subscribe(listener: () => void) {
+export function subscribeToolsTab(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -18,13 +18,16 @@ export function getToolsTab(): ToolsTab {
 }
 
 export function useToolsTab(): ToolsTab {
-  return useSyncExternalStore(subscribe, getToolsTab, getToolsTab);
+  return useSyncExternalStore(subscribeToolsTab, getToolsTab, getToolsTab);
 }
 
-export function showToolsTab(tab: ToolsTab) {
+export function selectToolsTab(tab: ToolsTab) {
   if (tab !== current) {
     current = tab;
     for (const listener of listeners) listener();
   }
+}
+export function showToolsTab(tab: ToolsTab) {
+  selectToolsTab(tab);
   updateLayout((state, window) => withTools(state, true, window));
 }

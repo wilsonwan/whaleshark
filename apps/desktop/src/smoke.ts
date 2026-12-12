@@ -46,6 +46,7 @@ export function installSmokeChecks(
     else fail("Wrong instance badge");
   });
   const contents = window.webContents;
+  contents.once("dom-ready", () => contents.focus());
   contents.on("preload-error", (_event, path, error) =>
     fail(`Preload failed: ${path}: ${error.message}`),
   );

@@ -2,6 +2,7 @@ import { maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
+import { sessionTools } from "./session-tools.ts";
 import { showPage } from "./show-page.ts";
 import { terminalTools } from "./terminal-tools.ts";
 
@@ -69,5 +70,5 @@ const keepWorking = defineTool({
 
 /** Excludes `find_tools`; `catalogueOf` adds it. */
 export function firstTools(): ToolEntry[] {
-  return [showMessage(), keepWorking, askForSecret, showPage(), ...terminalTools];
+  return [showMessage(), keepWorking, askForSecret, showPage(), ...terminalTools, ...sessionTools];
 }

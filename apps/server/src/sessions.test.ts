@@ -237,6 +237,7 @@ describe("starting and sending", () => {
     const { sessions, directory, clock, items, opened } = setup();
     const { session } = sessions.start({ project: projectId, agent: "test" });
     expect(session.data).toEqual({
+      startedBy: null,
       project: projectId,
       agent: "test",
       title: "",
@@ -981,12 +982,13 @@ describe("the directory's snapshot", () => {
         ['"', character, maxWorktreeBranchBytes],
         ["🐋", "🐋", maxBranchNameBytes],
       ] as const) {
-        const session = (index: number) => ({
+        const session = (index: number, archived: boolean) => ({
           kind: "session",
           id: uuid(index),
           seq: max,
           data: {
             project: uuid(index % maxProjects),
+            startedBy: uuid(index + maxSessions),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
             state: "needs-you",
@@ -998,11 +1000,13 @@ describe("the directory's snapshot", () => {
             thinkingLevel: "t".repeat(maxThinkingLevelIdLength),
             context: { used: max, limit: max },
             queue: { count: maxSessionQueue, version: max },
-            hold: { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
+            hold: archived
+              ? null
+              : { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
             unread: true,
             pinnedAt: max,
             snoozedUntil: max,
-            archivedAt: max,
+            archivedAt: archived ? max : null,
             pullRequest,
             worktree: {
               branch: '"'.repeat(branchBytes),
@@ -1033,13 +1037,17 @@ describe("the directory's snapshot", () => {
             data: { name: "🐋".repeat(100), path, trust: "untrusted" },
           });
         }
-        for (let index = 0; index < maxSessions; index++) entities.push(session(index));
         const label = `${character} ${titleCharacter}`;
-        for (const reset of [true, false]) {
+        for (const [reset, archived] of [
+          [true, false],
+          [false, false],
+          [false, true],
+        ] as const) {
+          const rows = Array.from({ length: maxSessions }, (_, index) => session(index, archived));
           const frame = encodeMessage({
             type: "reply",
             id: max,
-            result: { epoch: "e".repeat(100), seq: max, reset, entities },
+            result: { epoch: "e".repeat(100), seq: max, reset, entities: [...entities, ...rows] },
           });
           expect(frame.length, label).toBeLessThan(maxFrameLength);
         }
@@ -1048,7 +1056,9 @@ describe("the directory's snapshot", () => {
           id: max,
           result: {
             epoch: "e".repeat(100),
-            sessions: Array.from({ length: maxArchivedPageSessions }, (_, index) => session(index)),
+            sessions: Array.from({ length: maxArchivedPageSessions }, (_, index) =>
+              session(index, true),
+            ),
             next: { at: max, id: "i".repeat(200) },
           },
         });
@@ -1058,7 +1068,7 @@ describe("the directory's snapshot", () => {
           id: max,
           result: {
             epoch: "e".repeat(100),
-            sessions: Array.from({ length: maxGetSessions }, (_, index) => session(index)),
+            sessions: Array.from({ length: maxGetSessions }, (_, index) => session(index, false)),
             missing: [],
           },
         });
