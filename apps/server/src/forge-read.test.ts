@@ -2,6 +2,7 @@ import { methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Forges, type Forge } from "./forge.ts";
 import { ForgeCache, ForgeCursors, repositoryKey } from "./forge-cache.ts";
+import { forgeWrites } from "./forge-write.ts";
 import { forgeReads } from "./forge-read.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -50,6 +51,17 @@ function fixture() {
     };
   });
   const forge: Forge = {
+    createIssue: async () => ({ issue }),
+    editIssue: async () => issue,
+    setIssueState: async () => issue,
+    addComment: async () => issue.commentPage.items[0]!,
+    setLabels: async () => issue.labels,
+    setAssignees: async () => issue.assignees,
+    setMilestone: async () => issue.milestone,
+    addSubIssue: async () => issue.subIssues!,
+    removeSubIssue: async () => issue.subIssues!,
+    rerunRun: async () => run,
+    cancelRun: async () => run,
     runBranch: async () => "topic",
     listRuns,
     readRun: async (_repo, id) => ({ ...run, id }),
@@ -89,8 +101,94 @@ function fixture() {
     runGit: gitRunner({ clock, environment: async () => env }),
     targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
   });
-  return { db, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
+  return { db, forge, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
 }
+
+test.each([
+  { field: "owner", owner: "other", name: "local" },
+  { field: "name", owner: "bay", name: "other" },
+  { field: "provider", owner: "bay", name: "local" },
+])("a changed $field stops before the sign-in read", async ({ field, owner, name }) => {
+  const { db, forge, forges } = fixture();
+  const account = vi.spyOn(forge, "account");
+  const repository = { forge: forge.id, owner, name };
+  if (field === "provider") Object.assign(forge, { id: "other" });
+  try {
+    await expect(
+      forgeWrites(forges)["forge.addComment"]({
+        target,
+        repository,
+        login: "river",
+        number: 41,
+        body: "hello",
+      }),
+    ).rejects.toMatchObject({ code: "forge_conflict" });
+    expect(account).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+
+test("each write reaches the selected forge once on the request used to check the sign-in", async () => {
+  const { db, forge, forges, cache } = fixture();
+  const write = forgeWrites(forges);
+  const read = vi.spyOn(cache, "read");
+  const account = vi.spyOn(forge, "account");
+  const destination = {
+    target,
+    repository: { forge: forge.id, owner: "bay", name: "local" },
+    login: "river",
+  };
+  const item = { ...destination, number: 41 };
+  const operations = [
+    "createIssue",
+    "editIssue",
+    "setIssueState",
+    "addComment",
+    "setLabels",
+    "setAssignees",
+    "setMilestone",
+    "addSubIssue",
+    "removeSubIssue",
+    "rerunRun",
+    "cancelRun",
+  ] as const;
+  const calls = operations.map((name) => vi.spyOn(forge, name));
+  try {
+    await write["forge.createIssue"]({
+      ...destination,
+      title: "new",
+      body: "",
+      labels: [],
+      assignees: [],
+      milestone: null,
+      parent: null,
+    });
+    await write["forge.editIssue"]({ ...item, title: "edit", expectedUpdatedAt: 0 });
+    await write["forge.setIssueState"]({ ...item, state: "open" });
+    await write["forge.addComment"]({ ...item, body: "hi" });
+    await write["forge.setLabels"]({ ...item, labels: [] });
+    await write["forge.setAssignees"]({ ...item, assignees: [] });
+    await write["forge.setMilestone"]({ ...item, milestone: null });
+    await write["forge.addSubIssue"]({ ...item, child: 1 });
+    await write["forge.removeSubIssue"]({ ...item, child: 1 });
+    await write["forge.rerunRun"]({ ...destination, run: "1", failedOnly: true });
+    await write["forge.cancelRun"]({ ...destination, run: "1" });
+    expect(read).not.toHaveBeenCalled();
+    expect(account).toHaveBeenCalledTimes(calls.length);
+    for (const [index, call] of calls.entries()) {
+      expect(call).toHaveBeenCalledOnce();
+      const args = call.mock.calls[0]!;
+      expect(args[0]).toEqual({ host: "test", owner: "bay", name: "local" });
+      const [request, refresh] = account.mock.calls[index]!;
+      expect(refresh).toBe(true);
+      expect(request.folders).toContain(folder);
+      expect(args.at(-1)).toBe(request);
+    }
+  } finally {
+    db.close();
+  }
+});
 
 test("callers sharing an invalidated page get the same fresh read", async () => {
   const { db, cache, read, listIssues } = fixture();
