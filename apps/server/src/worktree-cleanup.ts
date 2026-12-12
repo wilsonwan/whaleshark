@@ -43,7 +43,7 @@ type Decision = { skip: Skip } | { choice: Choice } | { match: Match } | null;
 
 interface Options {
   clock: SessionClock;
-  store: Pick<SessionStore, "worktreesIn" | "worktree" | "session">;
+  store: Pick<SessionStore, "worktreesIn" | "worktree" | "session" | "worktreeUsers">;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
   terminals: Pick<Terminals, "settleSession" | "list" | "opening">;
   sessionWorktrees: Pick<SessionWorktrees, "starting" | "removeChecked">;
@@ -244,8 +244,12 @@ export class WorktreeCleanup {
     const { session } = record;
     const data = sessions.read({ sessions: [session] }).sessions[0]?.data;
     if (!data?.worktree || data.worktree.state !== record.state) return changed;
-    if (data.state === "working" || data.state === "needs-you")
-      return { reason: "working", message: "The session is working or needs you." };
+    for (const id of store.worktreeUsers(session)) {
+      const state =
+        id === session ? data.state : sessions.read({ sessions: [id] }).sessions[0]?.data.state;
+      if (state === "working" || state === "needs-you")
+        return { reason: "working", message: "The session is working or needs you." };
+    }
     if (sessionWorktrees.starting(record.id))
       return { reason: "starting", message: "The session is starting." };
     const row = store.worktree(record.id);
@@ -267,14 +271,21 @@ export class WorktreeCleanup {
   }
 
   #terminal(session: string) {
-    const { terminals } = this.#options;
-    return terminals.opening(session) || terminals.list({ session }).length !== 0;
+    const { terminals, store } = this.#options;
+    for (const id of store.worktreeUsers(session))
+      if (terminals.opening(id) || terminals.list({ session: id }).length !== 0) return true;
+    return false;
+  }
+
+  async #settleTerminals(session: string, window: CleanupWindow) {
+    const { terminals, store } = this.#options;
+    for (const id of store.worktreeUsers(session)) await window.read(terminals.settleSession(id));
   }
 
   async #eligible(record: Candidate, window: CleanupWindow) {
     const skip = this.#excluded(record);
     if (skip) return skip;
-    await window.read(this.#options.terminals.settleSession(record.session));
+    await this.#settleTerminals(record.session, window);
     return this.#excluded(record) ?? (this.#terminal(record.session) ? terminal : undefined);
   }
 
@@ -480,7 +491,7 @@ export class WorktreeCleanup {
     };
     try {
       if (!ready()) return { session, outcome: "changed" };
-      await window.read(this.#options.terminals.settleSession(session));
+      await this.#settleTerminals(session, window);
       if (!ready()) return { session, outcome: "changed" };
       const result = await sessionWorktrees.removeChecked(session, record.id, {
         fingerprint,
@@ -543,7 +554,11 @@ export class WorktreeCleanup {
         const outcome = await this.#remove(choice, false, window, generation);
         if (outcome.outcome === "removed" && choice.item.why === "merged") {
           removed++;
-          sessions.addNotice(record.session, notice(record, choice.item.evidence, outcome));
+          sessions.addNotice(
+            record.session,
+            notice(record, choice.item.evidence, outcome),
+            "cleanup",
+          );
         } else if (outcome.outcome === "changed") changes++;
         else if (outcome.outcome === "refused") failures++;
       } catch (error) {

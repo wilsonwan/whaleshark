@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Answer
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
@@ -11,11 +13,14 @@ import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.readPage
+import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
+import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
+import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
@@ -60,6 +65,9 @@ class SessionActions(
 
     suspend fun agents(connection: Connected? = null) =
         withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
+
+    suspend fun queue(connection: Connected, session: String) =
+        withContext(dispatcher) { client.call(readQueue(session), writeOn = connection) }
 
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
@@ -140,9 +148,20 @@ class SessionActions(
         }
 
     inner class Writes internal constructor(private val connection: Connected) {
-        suspend fun send(session: String, text: String) =
-            if (validMessage(text)) client.call(sendMessage(session, text), writeOn = connection)
-            else invalidText
+        suspend fun send(
+            session: String,
+            text: String,
+            delivery: Delivery? = null,
+            attachments: List<Attachment> = emptyList(),
+        ): SessionResult<Unit> {
+            if (!validMessage(text, attachments.isNotEmpty())) return invalidText
+            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
+            return client.call(sendMessage(session, text, delivery, ids), writeOn = connection)
+        }
+
+        suspend fun unqueue(session: String, entry: String) =
+            client.call(unqueueMessage(session, entry), writeOn = connection)
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
 

@@ -115,6 +115,41 @@ const mcpExamples = {
     ],
   },
 };
+const registered = { ...mcpHttp, secretHeaders: [], clientId: "desktop" };
+const registration = { ...docs, transport: registered };
+const registeredServer = {
+  server: { ...savedDocs, transport: { ...registered, clientSecretSet: false } },
+};
+const manualSecret = { id: "d1", kind: "oauth", name: "clientSecret", value: null };
+const signIn = { server: "d1" };
+const redirect = "http://127.0.0.1:54321/mcp/callback";
+const state = "s".repeat(43);
+const oauthExamples = {
+  "mcp.signInStart": {
+    params: [{ ...signIn, redirect }],
+    result: [
+      {
+        authorizationUrl:
+          "https://issuer.example/authorize?" +
+          new URLSearchParams({
+            response_type: "code",
+            client_id: "desktop",
+            redirect_uri: redirect,
+            state,
+            code_challenge: "x".repeat(43),
+            code_challenge_method: "S256",
+            resource: mcpHttp.url,
+          }),
+        issuer: "https://issuer.example",
+        tokenEndpoint: "https://issuer.example/token",
+        confirmClientSecret: true,
+      },
+    ],
+  },
+  "mcp.signInFinish": { params: [{ ...signIn, code: "example", state }], result: [{}] },
+  "mcp.signInCancel": { params: [signIn], result: [{}] },
+  "mcp.signOut": { params: [signIn], result: [{}] },
+};
 const priceOverrides = [
   { agent: null, model: "fake-small", input: 1, output: 4, cacheRead: 0.1, cacheWrite: 1.25 },
 ];
@@ -577,6 +612,34 @@ const directoryChanged = [
     previous: 30,
     seq: 31,
     entities: [listedSession(31, otherSessionId, "idle", { worktree: null, pullRequest: null })],
+  },
+];
+
+const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const childDirectory = [
+  {
+    epoch,
+    previous: 31,
+    seq: 32,
+    entities: [
+      {
+        kind: "session",
+        id: otherSessionId,
+        seq: 32,
+        data: { ...sessionData("working"), startedBy: sessionId, parent: sessionId },
+      },
+    ],
+  },
+  {
+    epoch,
+    previous: 32,
+    seq: 33,
+    entities: [
+      {
+        ...settings(33, "ask", "trusted"),
+        data: { ...settings(33, "ask", "trusted").data, ...childLimits },
+      },
+    ],
   },
 ];
 
@@ -3690,6 +3753,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(forgeWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2700 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 1130, [childLimits]),
+    ...requests("mcp.add", 1502, [registration]),
+    ...requests("mcp.setSecret", 1542, [manualSecret]),
+    ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 7200 + index * 10, examples.params),
+    ),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -3850,6 +3919,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "forge_conflict",
       "This issue changed on GitHub since you opened it. Load it again, then make your change.",
     ),
+    ...replies(1130, settingsUpdate.result),
+    ...replies(1502, [registeredServer]),
+    ...Object.values(oauthExamples).flatMap((examples, index) =>
+      replies(7200 + index * 10, examples.result),
+    ),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -3868,6 +3942,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
+    ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
   ],
   bye: [
     {
@@ -4598,8 +4673,16 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": settingsUpdate,
+  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
   ...mcpExamples,
+  "mcp.add": {
+    params: [...mcpExamples["mcp.add"].params, registration],
+    result: [...mcpExamples["mcp.add"].result, registeredServer],
+  },
+  "mcp.setSecret": {
+    ...mcpExamples["mcp.setSecret"],
+    params: [...mcpExamples["mcp.setSecret"].params, manualSecret],
+  },
   "sessions.answer": sessionsAnswer,
   "sessions.queue": sessionsQueue,
   "sessions.unqueue": sessionsUnqueue,
@@ -4671,11 +4754,12 @@ export const methodExamples: Record<
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
   ...forgeWriteExamples,
+  ...oauthExamples,
 };
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": directoryChanged,
+  "directory.changed": [...directoryChanged, ...childDirectory],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

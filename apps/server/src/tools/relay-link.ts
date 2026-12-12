@@ -68,6 +68,15 @@ export class RelayLink {
   #waiting: Payload[] = [];
   #buffers: LinkBuffers;
   #writers = new Set<RelayWriter>();
+  #bearer?: string;
+  #tokens = new Map<
+    string,
+    {
+      active: number;
+      fromServer: ReturnType<GivenSecrets["messageChecks"]>;
+      fromClient: ReturnType<GivenSecrets["messageChecks"]>;
+    }
+  >();
   #fromServer?: ReturnType<GivenSecrets["messageChecks"]>;
   #fromClient?: ReturnType<GivenSecrets["messageChecks"]>;
 
@@ -88,10 +97,25 @@ export class RelayLink {
         session: (id) => {
           this.#fromServer = options.secrets.messageChecks([...credentials, id]);
         },
+        screen: (access, text) => {
+          this.bearer(access);
+          const checks = this.#tokens.get(access)!;
+          if (text && !decodeMessage(Buffer.from(text), options.secrets.messageChecks([access])()))
+            throw new Error();
+          checks.active++;
+          return () => {
+            if (!--checks.active && access !== this.#bearer) this.#tokens.delete(access);
+          };
+        },
+        refused: (id, reason) => {
+          if (this.starting) return this.close(reason);
+          const target = this.#finish(this.#client, id);
+          target?.stream?.send({ text: event(failure(id, reason)), end: true, release: () => {} });
+        },
         accepted: (hash) => this.#finish(this.#server, hash),
         close: (reason) => this.close(reason),
         receive: (bytes, source, json) => {
-          const decoded = decodeMessage(bytes, this.#fromServer?.());
+          const decoded = decodeMessage(bytes, this.#screen("fromServer"));
           if (!decoded) throw new Error();
           const { message, compact } = decoded;
           const answer = message.kind === "response";
@@ -106,6 +130,23 @@ export class RelayLink {
         this.close();
       });
     }
+  }
+
+  bearer(access: string) {
+    if (this.#bearer === access) return;
+    if (this.#bearer && !this.#tokens.get(this.#bearer)?.active) this.#tokens.delete(this.#bearer);
+    this.#bearer = access;
+    if (!this.#tokens.has(access)) {
+      const checks = () => this.#options.secrets.messageChecks([access]);
+      this.#tokens.set(access, { active: 0, fromClient: checks(), fromServer: checks() });
+    }
+  }
+
+  #screen(direction: "fromServer" | "fromClient") {
+    const base = direction === "fromServer" ? this.#fromServer : this.#fromClient;
+    const checks = Array.from(this.#tokens.values(), (entry) => entry[direction]());
+    if (base) checks.push(base());
+    return (text: string) => checks.some((check) => check(text));
   }
 
   reserveBody(size: number) {
@@ -179,7 +220,7 @@ export class RelayLink {
     }
     if (!body) return res.writeHead(400).end();
     const { message, compact } = body;
-    if (this.#fromClient && !decodeMessage(Buffer.from(compact), this.#fromClient())) {
+    if (this.#fromClient && !decodeMessage(Buffer.from(compact), this.#screen("fromClient"))) {
       this.close();
       return res.writeHead(400).end();
     }

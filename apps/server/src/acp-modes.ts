@@ -194,6 +194,7 @@ export class AcpModes {
     link: AcpLink,
     sessionId: string,
     limit: number,
+    observe?: (answer: unknown) => void,
   ): Promise<ModeSwitch> {
     const id = this.#target(mode);
     if (this.#verified && id === this.#target(this.#mode)) {
@@ -217,6 +218,7 @@ export class AcpModes {
           { sessionId, configId: target.configId, value: id },
           limit,
         );
+        observe?.(answer);
         if (currentMode(answer) === undefined) return failed;
         const choice = chooseMode(answer, id);
         if (
@@ -230,6 +232,7 @@ export class AcpModes {
       } else {
         timer = this.#clock.setTimeout(selection.wake, limit);
         const answer = await link.request("session/set_mode", { sessionId, modeId: id }, limit);
+        if (isObject(answer) && Array.isArray(answer.configOptions)) observe?.(answer);
         const state = currentMode(answer);
         if (this.#requiresPolicy(mode)) {
           this.#readPolicy(answer);

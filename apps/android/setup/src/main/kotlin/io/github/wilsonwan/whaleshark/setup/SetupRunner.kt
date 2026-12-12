@@ -12,7 +12,7 @@ internal constructor(
     internal val run: String,
 )
 
-private const val NO_RELEASE = "This build of the app carries no server release."
+internal const val NO_RELEASE = "This build of the app carries no server release."
 private val random = SecureRandom.getInstanceStrong()
 private val space = Regex("""^SPACE ([0-9]+) (.+)$""", RegexOption.MULTILINE)
 

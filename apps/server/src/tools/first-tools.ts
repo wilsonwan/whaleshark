@@ -1,8 +1,9 @@
-import { maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
+import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
+import { MethodError } from "../method-error.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
-import { sessionTools } from "./session-tools.ts";
+import { sessionTools, subagentTools } from "./session-tools.ts";
 import { showPage } from "./show-page.ts";
 import { terminalTools } from "./terminal-tools.ts";
 
@@ -63,12 +64,25 @@ const keepWorking = defineTool({
       return { text: holdEndedText };
     }
     const until = now() + input.minutes * minuteMs;
-    sessions.setHold(session, { reason: input.reason.replace(/\p{Cc}/gu, " "), until });
+    try {
+      sessions.setHold(session, { reason: input.reason.replace(/\p{Cc}/gu, " "), until });
+    } catch (error) {
+      if (!(error instanceof MethodError) || error.code !== errorCode.limitReached) throw error;
+      return { error: `${error.code}: ${error.message}`, code: errorCode.limitReached };
+    }
     return { text: `The session is held working until ${localTime(until)}, local time.` };
   },
 });
 
 /** Excludes `find_tools`; `catalogueOf` adds it. */
 export function firstTools(): ToolEntry[] {
-  return [showMessage(), keepWorking, askForSecret, showPage(), ...terminalTools, ...sessionTools];
+  return [
+    showMessage(),
+    keepWorking,
+    askForSecret,
+    showPage(),
+    ...terminalTools,
+    ...sessionTools,
+    ...subagentTools,
+  ];
 }

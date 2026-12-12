@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -105,6 +106,9 @@ internal fun Composer(
 ) {
     val draft = controls.draft
     val hold = session.hold
+    val agent = connection?.let { controls.machine.agents.agent(it, session.agent) }
+    val problem = draft.attachmentProblem(agent)
+    val reserved = controls.reserved
     var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
     val offline = if (connection == null) "Not connected to $name." else null
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
@@ -119,6 +123,7 @@ internal fun Composer(
                 "Message",
                 "message",
                 Modifier.weight(1f),
+                enabled = !reserved,
                 placeholder = "Message the agent",
             ) {
                 controls.draft = controls.draft.edit(it, ProtocolLimits.MAX_MESSAGE_LENGTH)
@@ -129,32 +134,36 @@ internal fun Composer(
                         if (hold != null) confirm = true else controls.stop(connection, null)
                     }
                 }
-            } else {
+            }
+            val action = session.sendAction(agent)
+            if (action != null) {
                 val disabled =
                     when {
                         offline != null -> offline
+                        reserved -> "Updating the queued message."
                         sending -> "Sending the message."
                         warning != null -> warning
+                        problem != null -> problem
                         !draft.sendable -> "Enter a message."
                         else -> null
                     }
-                Button(
-                    onClick = { if (connection != null) controls.send(connection, draft) },
-                    enabled = disabled == null,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).testTag("send").semantics {
-                            if (disabled != null) stateDescription = disabled
-                        },
-                ) {
-                    Text("Send")
+                key(connection, session.agent, action) {
+                    SendButton(action, draft, disabled) { chosen ->
+                        if (connection != null)
+                            controls.send(connection, draft, session.agent, chosen)
+                    }
                 }
             }
         }
-        if (sending || stopping) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (sending || stopping || controls.busy(Operation.UNQUEUE))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
         warning?.let { MessageLine(it) }
         offline?.let { MessageLine(it) }
         controls.failure?.let { MessageLine(it) }
+        DraftAttachments(controls, draft, sending)
+        problem?.let { MessageLine(it) }
         if (connection != null) {
+            QueuedMessages(controls, session, connection, agent)
             val agents = controls.machine.agents
             when (val result = agents.current(connection)) {
                 is SessionResult.Failure ->
@@ -163,7 +172,6 @@ internal fun Composer(
                         Action("Try again", "retry-agents") { agents.refresh(connection) }
                     }
                 is SessionResult.Success -> {
-                    val agent = result.value.find { it.id == session.agent }
                     if (agent != null) {
                         ModelControls(
                             controls.machine.models,
@@ -196,6 +204,71 @@ internal fun Composer(
                     confirm = false
                     controls.stop(connection, hold)
                 }
+        }
+    }
+}
+
+@Composable
+private fun SendButton(
+    action: SendAction,
+    draft: Draft,
+    disabled: String?,
+    send: (SendAction) -> Unit,
+) {
+    val enabled = disabled == null
+    val button =
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("send").semantics {
+            if (disabled != null) stateDescription = disabled
+        }
+    if (action != SendAction.STEER) {
+        Button(onClick = { send(action) }, enabled = enabled, modifier = button) {
+            Text(action.label)
+        }
+        return
+    }
+
+    var open by remember(draft, enabled) { mutableStateOf(false) }
+    val alternative = SendAction.INSTEAD
+    Box {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color =
+                if (enabled) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Box(
+                button
+                    .semantics {
+                        if (enabled)
+                            customActions =
+                                listOf(
+                                    CustomAccessibilityAction(alternative.label) {
+                                        send(alternative)
+                                        true
+                                    }
+                                )
+                    }
+                    .combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onLongClickLabel = alternative.label,
+                        onLongClick = { open = true },
+                        onClick = { send(action) },
+                    )
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(action.label)
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(alternative.label) },
+                onClick = {
+                    open = false
+                    send(alternative)
+                },
+            )
         }
     }
 }

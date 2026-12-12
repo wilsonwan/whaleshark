@@ -48,6 +48,7 @@ internal constructor(
             if (id in held) continue
             val job = SupervisorJob(scope.coroutineContext[Job])
             val connection = make(entry, CoroutineScope(scope.coroutineContext + job))
+            connection.visible(visible)
             held[id] = Held(connection, job)
             if (visible) connection.start()
         }
@@ -61,6 +62,7 @@ internal constructor(
         visible = true
         closing?.cancel()
         each {
+            it.visible(true)
             it.start()
             it.foreground()
         }
@@ -71,6 +73,7 @@ internal constructor(
     fun appHidden() {
         if (!visible) return
         visible = false
+        each { it.visible(false) }
         closing = scope.launch {
             delay(HIDDEN_LIMIT)
             synchronized(this@MachineConnections) {

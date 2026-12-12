@@ -242,6 +242,7 @@ class DirectoryStoreTest {
             store.cursor,
         )
         assertEquals(1, subscribes().size)
+        assertTrue(store.activity.value.current)
     }
 
     @Test
@@ -258,6 +259,12 @@ class DirectoryStoreTest {
             store.cursor,
         )
         assertEquals(1L to Cursor("e", 0), subscribes().last())
+        assertTrue(!store.activity.value.current && store.activity.value.pending)
+        server.send(reply(1, 10_000, true))
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 10_001)
+        assertTrue(store.activity.value.current)
     }
 
     @Test
@@ -294,5 +301,191 @@ class DirectoryStoreTest {
         subscribedAt(store, 1)
         val entities = store.snapshot.value.entities as MutableMap<EntityKey, Entity>
         assertThrows(UnsupportedOperationException::class.java) { entities.clear() }
+    }
+
+    private fun session(seq: Long, state: String, id: String = "s") =
+        """{"kind":"session","id":"$id","seq":$seq,"data":{"project":"p","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1}}"""
+
+    @Test
+    fun aBriefBusyIntervalCountsEvenWhenTheReplyCoversBothEvents() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        for (state in listOf("needs-you", "working")) {
+            val before = store.activity.value
+            val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+            val seq = store.cursor!!.seq
+            server.send(changed(seq, seq + 1, session(seq + 1, state)))
+            assertTrue(!store.activity.value.current)
+            server.send(changed(seq + 1, seq + 2, session(seq + 2, "idle")))
+            server.send(reply(subscribes().last().first, seq + 2, true, session(seq + 2, "idle")))
+            assertEquals(store.activity.value.subscription, check.await())
+            val after = store.activity.value
+            assertTrue(after.current && !after.busy && after.revision > before.revision)
+        }
+    }
+
+    @Test
+    fun olderOrIncompleteRepliesCannotClearWork() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, session(2, "working")))
+        for ((seq, reset) in listOf(1L to true, 2L to true, 3L to false)) {
+            val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+            server.send(reply(subscribes().last().first, seq, reset, session(1, "idle")))
+            assertEquals(null, check.await())
+            assertEquals(Cursor("e", 2), store.cursor)
+            assertTrue(!store.activity.value.current && store.activity.value.busy)
+        }
+    }
+
+    @Test
+    fun refreshWaitsForPendingCallsAndRequiresItsOwnUnsupersededFullReply() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val first = subscribing(store)
+        val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+        assertEquals(2, subscribes().size)
+        server.send(reply(1, 1, false))
+        first.await().getOrThrow()
+        testScheduler.runCurrent()
+        assertEquals(2L to null, subscribes().last())
+        val later = subscribing(store)
+        server.send(reply(3, 1, true), reply(2, 1, true))
+        later.await().getOrThrow()
+        assertEquals(null, check.await())
+        val before = store.activity.value
+        val next = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+        server.send(reply(4, 1, true), changed(1, 2, session(2, "needs-you")))
+        assertEquals(5L, next.await())
+        assertTrue(store.activity.value.busy && store.activity.value.revision > before.revision)
+    }
+
+    @Test
+    fun gapsEpochChangesFailuresAndUnseenChangesBreakContinuity() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val before = store.activity.value
+        server.send(changed(3, 4))
+        assertTrue(!store.activity.value.current)
+        testScheduler.runCurrent()
+        server.send(reply(1, 3, false))
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 4)
+        assertTrue(store.activity.value.current && store.activity.value.revision > before.revision)
+        val revision = store.activity.value.revision
+        subscribedAt(store, 8)
+        assertTrue(store.activity.value.revision > revision)
+        server.send(changed(8, 9, epoch = "other"))
+        assertTrue(!store.activity.value.current)
+        testScheduler.runCurrent()
+        server.send("""{"type":"reply","id":4,"error":{"code":"internal","message":"m"}}""")
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current && !store.activity.value.pending)
+    }
+
+    @Test
+    fun aHeldWorkingSessionWinsOverAReplyWithAnOlderEntity() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+        server.send(changed(1, 2, session(2, "working")))
+        server.send(reply(1, 2, true, session(1, "idle")))
+        assertEquals(null, check.await())
+        assertTrue(store.activity.value.busy && !store.activity.value.current)
+    }
+
+    @Test
+    fun aReplyFromTheOldEpochCannotFillAGapInTheNewOne() = runTest {
+        val store = store()
+        subscribedAt(store, 5)
+        server.send(changed(0, 1, epoch = "f"))
+        testScheduler.runCurrent()
+        server.send(reply(1, 6, true))
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current)
+        val next = subscribing(store)
+        server.send(reply(2, 1, true, epoch = "f"))
+        next.await().getOrThrow()
+        assertTrue(store.activity.value.current)
+    }
+
+    @Test
+    fun anIncrementWithoutABaselineCanBeDisplayedButCannotProveIdle() = runTest {
+        val store = store()
+        val initial = subscribing(store)
+        server.send(reply(0, 3, false, machine(3)))
+        initial.await().getOrThrow()
+        assertEquals("box", machineName(store))
+        assertTrue(!store.activity.value.current)
+        val more = subscribing(store)
+        server.send(reply(1, 4, false, machine(4, "new")))
+        more.await().getOrThrow()
+        assertEquals("new", machineName(store))
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 4)
+        assertTrue(store.activity.value.current)
+    }
+
+    @Test
+    fun aSupersededCursorMustBeReachedEvenIfTheReplyWasIdle() = runTest {
+        val store = store()
+        val first = subscribing(store)
+        subscribedAt(store, 1)
+        server.send(reply(0, 4, true, session(4, "idle")))
+        first.await().getOrThrow()
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 3)
+        assertTrue(!store.activity.value.current)
+        subscribedAt(store, 4)
+        assertTrue(store.activity.value.current)
+    }
+
+    @Test
+    fun aGapRequiresAnEntityNewerThanTheWorkBeforeItCanShowIdle() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(2, 3, session(3, "needs-you")))
+        testScheduler.runCurrent()
+        server.send(reply(1, 3, true, session(1, "idle")))
+        testScheduler.runCurrent()
+        assertTrue(!store.activity.value.current)
+        for (seq in 3L..4L) {
+            val check = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+            server.send(reply(subscribes().last().first, 4, true, session(seq, "idle")))
+            assertEquals(seq == 4L, check.await() != null)
+        }
+        assertTrue(store.activity.value.current && !store.activity.value.busy)
+    }
+
+    @Test
+    fun unresolvedWorkHasTheSameBoundAsTheDirectory() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val sessions = Array(MAX_ENTITIES) { session(3, "working", "s$it") }
+        server.send(changed(2, 3, *sessions))
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        server.send(changed(3, 4, session(4, "working", "extra")))
+        assertEquals(
+            ConnectionState.Ended(
+                ConnectionEnd.ProtocolError("the directory holds more than 10000 entities")
+            ),
+            server.connection.state.value,
+        )
+        assertTrue(!store.activity.value.current)
+    }
+
+    @Test
+    fun anOlderBusyEntityCannotLowerTheSequenceNeededToClearWork() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 3, session(3, "working")))
+        val older = subscribing(store)
+        server.send(reply(1, 3, true, session(1, "needs-you")))
+        older.await().getOrThrow()
+        val next = subscribing(store)
+        server.send(reply(2, 3, true, session(2, "idle")))
+        next.await().getOrThrow()
+        assertTrue(!store.activity.value.current && store.activity.value.busy)
     }
 }
