@@ -2,6 +2,25 @@ import { expect, test } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
 import { readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
+import { standIn, standInVersion } from "./test-setups.ts";
+import { temporaryFolder } from "./test-support.ts";
+
+test("a retry notification rejects the title even when a result follows", async ({
+  onTestFinished,
+}) => {
+  const home = await temporaryFolder();
+  onTestFinished(home.remove);
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-retry") });
+  await expect(
+    adapter.title?.({
+      text: "First",
+      folder: home.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes: new MemoryProcesses(),
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow("Claude Code could not write a title");
+});
 
 test("only an object with a single string title is unwrapped", () => {
   expect(readClaudeTitle('{"title":"Fix the test"}')).toBe("Fix the test");

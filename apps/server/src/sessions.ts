@@ -353,7 +353,8 @@ export class Sessions implements ToolSessions {
       log: options.log,
       fail: this.#escalate,
       apply: (session, title) => {
-        const live = this.#get(session);
+        const live = this.#lookup(session);
+        if (!live) return;
         if (live.record.titleByUser) {
           options.log(
             `Dropped the agent's title for session ${session} because the user renamed it`,
@@ -1065,18 +1066,22 @@ export class Sessions implements ToolSessions {
   }
 
   #get(id: string): Live {
-    const live = this.#sessions.get(id) ?? this.#heldArchived.get(id) ?? this.#read(id);
-    if (live.record.archivedAt !== null) this.#holdArchived(live);
+    const live = this.#lookup(id);
+    if (!live) {
+      throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+    }
     return live;
   }
 
-  #read(id: string): Live {
-    const record = this.#store.session(id);
-    if (record === undefined) {
-      throw new MethodError(errorCode.notFound, `No session has the id ${quote(id, 200)}`);
+  #lookup(id: string): Live | undefined {
+    let live = this.#find(id);
+    if (!live) {
+      const record = this.#store.session(id);
+      if (!record) return undefined;
+      live = this.#live(record);
+      live.queue = this.#store.queue(id);
     }
-    const live = this.#live(record);
-    live.queue = this.#store.queue(id);
+    if (live.record.archivedAt !== null) this.#holdArchived(live);
     return live;
   }
 

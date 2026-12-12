@@ -70,6 +70,7 @@ export const oldStandInVersion = "2.1.300";
 
 export type StandInFlag =
   | `title-${TitleAnswer}`
+  | "title-retry"
   | "signed-out"
   | "unreadable"
   | "hang"

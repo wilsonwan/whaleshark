@@ -3,7 +3,22 @@ import { join } from "node:path";
 import { temporaryFolder } from "./test-support.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { expect, test } from "vite-plus/test";
-import { agentTitle, firstTitle } from "./session-title.ts";
+import { agentTitle, firstTitle, prefix } from "./session-title.ts";
+
+test("title inputs stop iterating at their code point limits", () => {
+  function bounded(limit: number): string {
+    const text = "🐋".repeat(limit + 1);
+    return Object.defineProperty(Object(text), Symbol.iterator, {
+      *value() {
+        for (let i = 0; i < limit; i++) yield "🐋";
+        throw new Error("Read past the title input limit");
+      },
+    });
+  }
+  expect(firstTitle(bounded(1000))).toBe("🐋".repeat(99) + "…");
+  expect(prefix(bounded(2000), 2000)).toBe("🐋".repeat(2000));
+  expect(agentTitle(bounded(10_000))).toBe("🐋".repeat(99) + "…");
+});
 
 test("the first title reads only the first thousand code points", () => {
   expect(firstTitle(" ".repeat(1000) + "x".repeat(99_000))).toBe("");

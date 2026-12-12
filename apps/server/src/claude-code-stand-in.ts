@@ -39,6 +39,7 @@ import {
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
 const behaviours = [
   ...titleAnswers.map((answer) => "title-" + answer),
+  "title-retry",
   "no-cancel",
   "keeps-queued",
   "no-context",
@@ -129,6 +130,7 @@ const resumed = argumentValue("--resume");
 const conversation = resumed ?? argumentValue("--session-id") ?? "stand-in-session";
 const namesConversation = resumed !== undefined || argumentValue("--session-id") !== undefined;
 const writingTitle = sdkArguments.includes("--safe-mode");
+let titleInstructions: unknown;
 const userOnly = started.settingSources.join(",") === "user";
 const recordFolder = join(process.env.HOME ?? homedir(), ".claude-stand-in");
 const recordPath = join(recordFolder, conversation);
@@ -389,6 +391,7 @@ async function answerTitle(prompt: string): Promise<void> {
   const { message } = JSON.parse(prompt) as { message: string };
   const answer = flags.find((flag) => flag.startsWith("title-"))?.slice(6) ?? "normal";
   const title = await testTitle(answer, message, {
+    instructions: titleInstructions,
     model: currentModel,
     tools: argumentValue("--tools"),
     maxTurns: argumentValue("--max-turns"),
@@ -398,6 +401,16 @@ async function answerTitle(prompt: string): Promise<void> {
     mcp: argumentValue("--mcp-config") ?? null,
     persist: !sdkArguments.includes("--no-session-persistence"),
   });
+  if (answer === "retry") {
+    await write({
+      type: "system",
+      subtype: "api_retry",
+      attempt: 1,
+      max_retries: 2,
+      retry_delay_ms: 1000,
+      error_status: 429,
+    });
+  }
   await write({
     type: "result",
     subtype: "success",
@@ -432,6 +445,7 @@ function interrupt(requestId: unknown, cancelQueued: boolean): void {
 
 function control(requestId: unknown, request: Record<string, unknown>): void {
   if (request.subtype === "initialize") {
+    if (writingTitle) titleInstructions = request.systemPrompt;
     if (flags.includes("mute")) return;
     if (
       !writingTitle &&
