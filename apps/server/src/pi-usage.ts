@@ -11,23 +11,49 @@ const stats = z.object({
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null };
 const maxCost = 1_000_000_000_000n;
 
+type PiTotals = UsageSoFar & { pendingModel?: string | null };
+
+function combined(previous: string | null | undefined, model: string | null) {
+  return previous === undefined || previous === model ? model : null;
+}
+
 export class PiUsage {
+  #saved: PiTotals;
   #previous: UsageSoFar["models"][number];
   #model?: string | null;
   #rows: UsageEvent[] = [];
   #changed = false;
 
-  constructor(previous?: UsageSoFar) {
+  constructor(previous?: PiTotals) {
     this.#previous = previous?.models.find((row) => row.key === "session") ?? {
       ...zero,
       key: "session",
       cost: "0",
     };
+    this.#saved = previous ?? { models: [this.#previous], cost: "0" };
+    this.#model = previous?.pendingModel;
+  }
+
+  saveBaseline(report: AdapterOpenOptions["report"]) {
+    report({
+      type: "usage",
+      model: null,
+      ...zero,
+      cost: null,
+      totalsOnly: true,
+      totals: this.#saved,
+    });
+  }
+
+  started(model: string | null, report: AdapterOpenOptions["report"]) {
+    const pendingModel = combined(this.#saved.pendingModel, model);
+    if (pendingModel === this.#saved.pendingModel) return;
+    this.#saved = { ...this.#saved, pendingModel };
+    this.saveBaseline(report);
   }
 
   requested(model: string | null) {
-    if (this.#model === undefined) this.#model = model;
-    else if (this.#model !== model) this.#model = null;
+    this.#model = combined(this.#model, model);
   }
 
   read(data: Fields, drop: AdapterOpenOptions["drop"]) {
@@ -78,13 +104,16 @@ export class PiUsage {
     this.#model = undefined;
   }
 
-  finish(report: AdapterOpenOptions["report"]) {
-    if (!this.#changed) return;
-    const totals = { models: [this.#previous], cost: this.#previous.cost ?? "0" };
-    if (!this.#rows.length)
-      report({ type: "usage", model: null, ...zero, cost: null, totalsOnly: true, totals });
+  finish(report: AdapterOpenOptions["report"], unfinished?: string | null) {
+    if (unfinished !== undefined) this.requested(unfinished);
+    if (!this.#changed && this.#saved.pendingModel === this.#model) return;
+    this.#saved = { models: [this.#previous], cost: this.#previous.cost ?? "0" };
+    if (this.#model !== undefined) this.#saved.pendingModel = this.#model;
+    if (!this.#rows.length) this.saveBaseline(report);
     for (const [index, row] of this.#rows.entries())
-      report(index + 1 === this.#rows.length ? { ...row, totals } : { ...row, more: true });
+      report(
+        index + 1 === this.#rows.length ? { ...row, totals: this.#saved } : { ...row, more: true },
+      );
     this.#rows = [];
     this.#changed = false;
   }

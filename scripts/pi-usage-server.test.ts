@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -6,6 +6,7 @@ import {
   connect,
   dataDir,
   entityData,
+  home,
   known,
   refusal,
   start,
@@ -181,3 +182,62 @@ test("a malformed usage reply updates context without exposing its contents or l
       expect(readFileSync(join(file.parentPath, file.name)).includes(marker)).toBe(false);
   }
 });
+
+test("a replacement keeps its own baseline even when its first reading fails before restart", async () => {
+  const first = await start("pi");
+  const client = await connect();
+  const session = await startSession(client, "pi");
+  expect(await turn(client, session, "usage")).toBe("done");
+  await stop(first);
+  rmSync(join(home, "pi-sessions"), { recursive: true });
+  const second = await start("pi");
+  const replacement = await connect();
+  expect(await turn(replacement, session, "usage")).toBe("error");
+  expect(await turn(replacement, session, "usage invalid")).toBe("done");
+  await stop(second);
+  await start("pi");
+  const next = await connect();
+  expect(await turn(next, session, "usage-resume")).toBe("done");
+  expect((await report(next)).totals).toMatchObject({
+    input: 40,
+    turns: 2,
+    reportedCostMicros: 12,
+  });
+});
+
+test.each(["cut", "settled"])(
+  "a model switch after restarting a %s turn attributes only separable work",
+  async (end) => {
+    const server = await start("pi");
+    const client = await connect();
+    const session = await startSession(client, "pi");
+    if (end === "cut") {
+      await client.client.call("sessions.send", { session, text: "usage hold" });
+      await waitForAgentItem(client, session);
+    } else expect(await turn(client, session, "usage-resume")).toBe("done");
+    await stop(server);
+    await start("pi");
+    const next = await connect();
+    await next.client.call("sessions.setModel", {
+      session,
+      model: "other/reason/v2",
+      thinkingLevel: "high",
+    });
+    expect(await turn(next, session, "usage-resume")).toBe("done");
+    expect((await report(next)).rows).toMatchObject(
+      end === "cut"
+        ? [{ model: null, ...twice, turns: 1, reportedCostMicros: 6 }]
+        : [
+            { model: "example/vision", ...unit, reportedCostMicros: 3 },
+            { model: "other/reason/v2", ...unit, reportedCostMicros: 3 },
+          ],
+    );
+    expect(await turn(next, session, "usage-resume")).toBe("done");
+    expect((await report(next)).rows).toContainEqual(
+      expect.objectContaining({
+        model: "other/reason/v2",
+        input: end === "cut" ? 10 : 20,
+      }),
+    );
+  },
+);

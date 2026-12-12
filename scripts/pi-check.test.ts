@@ -10,7 +10,7 @@ import { PiConversation } from "../apps/server/src/pi-conversation.ts";
 import { TestClock } from "../apps/server/src/test-sessions.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   home,
   dataDir,
@@ -310,6 +310,7 @@ test.each(["pi", "pi-old", "negative"])(
     try {
       const { client } = connection;
       view.applyEntities((await client.call("directory.subscribe", {})).entities);
+      const calls = vi.spyOn(client, "call");
       const run = exercisePiUsage(root, { client, view }, (line) => lines.push(line));
       if (setup === "pi-old") {
         await expect(run).rejects.toThrow("outdated");
@@ -321,6 +322,16 @@ test.each(["pi", "pi-old", "negative"])(
         expect(lines).toEqual([
           "Passed reply",
           "Pi 1.10.0 example/vision used 10 input, 4 output, 2 cache read and 1 cache write tokens for 3 millionths of a dollar.",
+        ]);
+      }
+      if (setup !== "pi-old") {
+        expect(
+          calls.mock.calls.filter(
+            ([method]) => method === "sessions.rename" || method === "sessions.send",
+          ),
+        ).toEqual([
+          ["sessions.rename", expect.objectContaining({ title: "Pi usage check" })],
+          ["sessions.send", expect.objectContaining({ text: "Return just ok." })],
         ]);
       }
     } finally {

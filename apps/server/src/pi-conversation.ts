@@ -220,7 +220,7 @@ export class PiConversation {
           "Pi opened a different conversation. Whaleshark cannot continue it here.",
         );
       if (validSessionId(id)) this.#openedId = id;
-      this.#selection.current = selection(record.data);
+      this.#selection.current = selection(record.data, this.#output.drop);
       const activate = () => {
         if (this.#closed || this.#active !== active) return;
         this.#ready = true;
@@ -275,6 +275,7 @@ export class PiConversation {
     if (disposition !== "started")
       return this.#end({ outcome: "failed", error: piError(record.error) });
     active.phase = "running";
+    if (!active.observed) active.workModel = this.#selection.current?.id;
     if (active.early !== undefined) return this.#settle(active, active.early);
     if (active.stopped) this.interrupt();
     else active.steering.start();
@@ -313,6 +314,10 @@ export class PiConversation {
   }
 
   #reference(id: string) {
+    if (this.#output.reference !== id && this.#output.usageSoFar) {
+      if (this.#output.reference) this.#usage = new PiUsage();
+      this.#usage.saveBaseline(this.#output.report);
+    }
     this.#reported = true;
     this.#output.report({ type: "reference", reference: id });
   }
@@ -378,6 +383,11 @@ export class PiConversation {
     if (!active.stats) this.#end(active.ending);
   }
 
+  #workStarted(active: Active) {
+    active.workModel = this.#selection.current?.id ?? null;
+    this.#usage.started(active.workModel, this.#output.report);
+  }
+
   #stats(active: Active) {
     if (active.stats) this.#rpc.discard(active.stats);
     this.#usage.requested(
@@ -423,12 +433,13 @@ export class PiConversation {
 
   #end(result: ReportedTurnEnd) {
     if (!this.#active) return;
+    const unfinished = result.outcome === "done" ? undefined : this.#active.workModel;
     this.#active.steering.stop();
     this.#active = undefined;
     this.#dialogs.clear(true);
     this.#rpc.finishTurn();
     this.#saveReference();
-    this.#usage.finish(this.#output.report);
+    this.#usage.finish(this.#output.report, unfinished);
     if (this.#asked && !this.#reported && result.outcome === "done") {
       this.#output.report({
         type: "turn-ended",
@@ -491,8 +502,14 @@ export class PiConversation {
           line = JSON.stringify(record);
         }
       }
-      if (fields(record) && record.type === "response" && record.command === "get_session_stats")
-        line = JSON.stringify({ type: record.type, command: record.command });
+      if (fields(record) && record.type === "response" && record.command === "get_session_stats") {
+        this.#output.rawLog(JSON.stringify({ type: record.type, command: record.command }));
+        if (!this.#rpc.receive(record)) {
+          this.#output.rawLog(JSON.stringify({ piDropped: record.type, command: record.command }));
+          this.#output.drop("a Pi response for get_session_stats");
+        }
+        return;
+      }
       if (fields(record) && dialog(record))
         line = JSON.stringify({ type: record.type, method: record.method });
       this.#output.rawLog(line);
@@ -563,7 +580,7 @@ export class PiConversation {
     }
     if (active.phase === "starting") return false;
     if (record.type === "agent_start" || record.type === "turn_start") {
-      if (record.type === "turn_start") active.workModel = this.#selection.current?.id ?? null;
+      this.#workStarted(active);
       this.#observe(active);
       return false;
     }
@@ -593,7 +610,7 @@ export class PiConversation {
       )
         return false;
       if (record.type === "compaction_start") {
-        active.workModel = this.#selection.current?.id ?? null;
+        this.#workStarted(active);
         active.turn.compactStart(trigger);
       } else {
         if (record.type === "compaction_end" && active.manual) {
@@ -636,7 +653,7 @@ export class PiConversation {
     this.#saveReference();
     if (!this.#ready && this.#diagnostic)
       this.#end({ outcome: "failed", error: piError(this.#diagnostic) });
-    if (this.#active) this.#usage.finish(this.#output.report);
+    if (this.#active) this.#usage.finish(this.#output.report, this.#active.workModel);
     this.close("discard");
     this.#output.report({ type: "exited", ...exit });
   }
