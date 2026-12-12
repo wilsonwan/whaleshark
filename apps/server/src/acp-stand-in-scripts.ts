@@ -14,13 +14,15 @@ export interface StandInPlayer {
   readonly args: readonly string[];
   readonly environmentNames: readonly string[];
   readonly initialize: unknown;
+  readonly projectConfig: unknown;
   mode(): string | undefined;
+  changeMode(mode: string): Promise<void>;
   write(message: unknown): Promise<void>;
   writeLine(line: string): Promise<void>;
   update(update: Record<string, unknown>, sessionId?: string): Promise<void>;
   /** Rejects when the turn is cancelled, unless the script ignores cancels. */
   sleep(ms: number): Promise<void>;
-  request(method: string, params: unknown): Promise<unknown>;
+  request(method: string, params: unknown, withdraw?: boolean): Promise<unknown>;
   callId(): string;
   after(run: () => Promise<void>): void;
   exit(code: number): Promise<never>;
@@ -104,6 +106,7 @@ export const sharedOptionId = "option-shared";
 export const askText = (outcome: string) => `The permission was answered with ${outcome}.`;
 export const historyText = (turns: number) => `Earlier turns in this session: ${turns}.`;
 
+export const secretCanary = "test-only-83f4-acp";
 export const askRequestId = "ask";
 export const writeRequestId = "write-1";
 
@@ -181,6 +184,101 @@ async function runTool(
     ...done,
   });
   return id;
+}
+
+interface StandInOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+function permissionOptions(
+  kinds = "allow_once,allow_always,reject_once,reject_always",
+): StandInOption[] {
+  return kinds.split(",").map((entry) => {
+    const [kind = "", flag] = entry.split(":");
+    const { optionId, name } =
+      misleadinglyNamedOptions[kind as keyof typeof misleadinglyNamedOptions];
+    const ids: Record<string, string> = { long: "o".repeat(2000), shared: sharedOptionId };
+    return { optionId: ids[flag ?? ""] ?? optionId, name, kind };
+  });
+}
+
+export function trustPermission(sessionId: string, folder: string) {
+  return {
+    sessionId,
+    toolCall: {
+      toolCallId: "trust",
+      title: "Trust this folder?",
+      name: "trust",
+      kind: "other",
+      rawInput: { path: folder },
+    },
+    options: permissionOptions(),
+  };
+}
+
+function chosenKind(answer: unknown, options: StandInOption[]) {
+  const { outcome } = answer as { outcome: { outcome: string; optionId?: string } };
+  const named = options.filter(({ optionId }) => optionId === outcome.optionId);
+  return named.length === 1 ? (named[0]?.kind ?? "nothing") : (outcome.optionId ?? outcome.outcome);
+}
+
+async function askTool(
+  player: StandInPlayer,
+  {
+    options = permissionOptions(),
+    command = "pnpm test",
+    sessionId = player.sessionId,
+    withdraw = false,
+  }: {
+    options?: StandInOption[];
+    command?: string;
+    sessionId?: string;
+    withdraw?: boolean;
+  } = {},
+) {
+  const toolCallId = player.callId();
+  const edit = command === "edit";
+  const tool = edit
+    ? {
+        title: `Create ${addedPath}`,
+        kind: "edit",
+        content: [{ type: "diff", path: addedPath, oldText: null, newText: addedText }],
+      }
+    : { title: command, kind: "execute", rawInput: { command } };
+  await player.update(
+    { sessionUpdate: "tool_call", toolCallId, status: "pending", ...tool },
+    sessionId,
+  );
+  const answer = await player.request(
+    "session/request_permission",
+    {
+      sessionId,
+      toolCall:
+        sessionId === player.sessionId
+          ? { toolCallId, title: tool.title, kind: tool.kind }
+          : { toolCallId, ...tool },
+      options,
+    },
+    withdraw,
+  );
+  const chosen = chosenKind(answer, options);
+  const allowed = chosen === "allow_once" || chosen === "allow_always";
+  await player.update(
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: allowed ? "completed" : "failed",
+      ...(!edit && {
+        content: contentOf(allowed ? commandOutput : failedCommandOutput),
+        rawOutput: { exitCode: allowed ? 0 : 1 },
+      }),
+    },
+    sessionId,
+  );
+  await say(player, [askText(chosen)], toolCallId);
+  return { stopReason: "end_turn" };
 }
 
 export const standInScripts: Record<string, StandInScript> = {
@@ -413,42 +511,151 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
 
-  async ask(player) {
-    const kinds = (player.words[0] ?? "allow_once,reject_once").split(",");
-    const id = player.callId();
-    await player.update({
-      sessionUpdate: "tool_call",
-      toolCallId: id,
-      title: "pnpm test",
-      kind: "execute",
-      status: "pending",
-      rawInput: { command: "pnpm test" },
-    });
-    const options = kinds.map((entry) => {
-      const [kind = "", flag] = entry.split(":");
-      const { optionId, name } =
-        misleadinglyNamedOptions[kind as keyof typeof misleadinglyNamedOptions];
-      const ids: Record<string, string> = { long: "o".repeat(2000), shared: sharedOptionId };
-      return { optionId: ids[flag ?? ""] ?? optionId, name, kind };
-    });
-    const answer = (await player.request("session/request_permission", {
+  ask(player) {
+    return askTool(player, {
+      options: permissionOptions(player.words[0]),
       sessionId: player.words[1] === "elsewhere" ? subagentSession : player.sessionId,
-      toolCall: { toolCallId: id, title: "pnpm test", kind: "execute" },
-      options,
-    })) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
-    const chosenId = answer?.outcome?.optionId;
-    const named = options.filter(({ optionId }) => optionId === chosenId);
-    const chosen =
-      named.length === 1 ? named[0]?.kind : (chosenId ?? answer?.outcome?.outcome ?? "nothing");
-    const allowed = chosen === "allow_once";
-    await player.update({
-      sessionUpdate: "tool_call_update",
-      toolCallId: id,
-      status: allowed ? "completed" : "failed",
-      content: contentOf(allowed ? commandOutput : failedCommandOutput),
-      rawOutput: { exitCode: allowed ? 0 : 1 },
     });
-    await say(player, [askText(chosen ?? "nothing")], "message_1");
+  },
+
+  "ask-edit": (player) => askTool(player, { command: "edit" }),
+  "ask-always-only": (player) =>
+    askTool(player, { options: permissionOptions("allow_always,reject_once") }),
+  "ask-one-sided": (player) => askTool(player, { options: permissionOptions("allow_once") }),
+  "ask-withdraw": (player) => askTool(player, { withdraw: true }),
+
+  async "ask-twice"(player) {
+    await Promise.all([askTool(player, { command: "pnpm lint" }), askTool(player)]);
+    return { stopReason: "end_turn" };
+  },
+
+  async "ask-ending"(player) {
+    void player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall: {
+        toolCallId: player.callId(),
+        title: "pnpm test",
+        kind: "execute",
+        rawInput: { command: "pnpm test" },
+      },
+      options: permissionOptions(),
+    });
+    void player.request("elicitation/create", {
+      sessionId: player.sessionId,
+      message: "Finish",
+      mode: "form",
+      requestedSchema: { type: "object", properties: { note: { type: "string" } } },
+    });
+    await untilReleased(player);
+    if (player.words[0] === "exit") return player.exit(1);
+    if (player.words[0] === "eof") {
+      process.stdout.end();
+      return new Promise<never>(() => {});
+    }
+    return { stopReason: "end_turn" };
+  },
+
+  async "ask-flood"(player) {
+    await Promise.all(Array.from({ length: 17 }, () => askTool(player)));
+    return { stopReason: "end_turn" };
+  },
+
+  "ask-many"(player) {
+    const options = Array.from({ length: 12 }, (_, index) => ({
+      optionId: `option-${index}`,
+      name: index === 11 ? "Deny" : `Allow ${index}`,
+      kind: index === 11 ? "reject_once" : "allow_once",
+    }));
+    return askTool(player, { options });
+  },
+
+  async "subagent-ask"(player) {
+    await player.update({ sessionUpdate: "subagent_update", sessionId: subagentSession });
+    await askTool(player, { sessionId: subagentSession });
+    return askTool(player, { sessionId: "unrelated" });
+  },
+
+  async "trust-ask"(player) {
+    const params = trustPermission(player.sessionId, player.folder);
+    const answer = await player.request("session/request_permission", params);
+    await say(player, [askText(chosenKind(answer, params.options))], "trust");
+    return { stopReason: "end_turn" };
+  },
+
+  async question(player) {
+    const answer = await player.request("elicitation/create", {
+      sessionId: player.sessionId,
+      message: "Choose the finish",
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          colour: {
+            type: "string",
+            title: "Colour",
+            oneOf: [
+              { const: "r", title: "Red" },
+              { const: "b", title: "Blue" },
+            ],
+          },
+          features: { type: "array", items: { type: "string", enum: ["matte", "striped"] } },
+          bright: { type: "boolean" },
+          note: { type: "string", description: "Add a note" },
+        },
+      },
+    });
+    await say(player, [JSON.stringify(answer)], "question");
+    return { stopReason: "end_turn" };
+  },
+
+  async "question-secret"(player) {
+    const [marker] = player.words;
+    const property = { type: "string", title: secretCanary };
+    const answer = await player.request("elicitation/create", {
+      sessionId: player.sessionId,
+      message: "Sign in",
+      mode: "form",
+      ...(marker === "form" && { _meta: { secret: true } }),
+      requestedSchema: {
+        type: "object",
+        properties:
+          marker === "field"
+            ? { value: { ...property, _meta: { sensitive: true } } }
+            : marker === "form"
+              ? { value: property }
+              : { password: property },
+      },
+    });
+    await say(player, [JSON.stringify(answer)], "question");
+    return { stopReason: "end_turn" };
+  },
+
+  async "question-other"(player) {
+    for (const params of [
+      {
+        mode: "form",
+        requestedSchema: { type: "object", properties: { data: { type: "object" } } },
+      },
+      { mode: "url", elicitationId: "url", url: "https://example.invalid/" },
+    ]) {
+      const answer = await player.request("elicitation/create", {
+        sessionId: player.sessionId,
+        message: "Details",
+        ...params,
+      });
+      await say(player, [JSON.stringify(answer)], params.mode);
+    }
+    return { stopReason: "end_turn" };
+  },
+
+  async mode(player) {
+    await say(player, [player.mode() ?? "default"], "mode");
+    return { stopReason: "end_turn" };
+  },
+
+  async "mode-self"(player) {
+    await player.changeMode("plan");
+    await say(player, [player.mode() ?? "default"], "restored");
     return { stopReason: "end_turn" };
   },
 
@@ -560,6 +767,9 @@ export const standInScripts: Record<string, StandInScript> = {
       ...player.environmentNames,
       `cwd: ${player.folder}`,
       `args: ${player.args.join(" ")}`,
+      ...(player.projectConfig === undefined
+        ? []
+        : [`projectConfig: ${JSON.stringify(player.projectConfig)}`]),
       `initialize: ${JSON.stringify(player.initialize)}`,
       `mode: ${player.mode() ?? "none"}`,
     ];
@@ -589,7 +799,10 @@ export const startScripts: ReadonlySet<string> = new Set([
   "auth",
   "silent",
   "mode-refused",
+  "modes-without-auto",
+  "trust-ask",
   "held-open",
+  "held-switch",
   "mute-later",
 ]);
 
