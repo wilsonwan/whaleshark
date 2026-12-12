@@ -201,10 +201,15 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.navigation3.ui)
+    implementation(libs.camera.view)
+    implementation(libs.camera.camera2)
+    implementation(libs.zxing.core)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     robolectricAndroidAll(libs.robolectric.androidAll)
 }
