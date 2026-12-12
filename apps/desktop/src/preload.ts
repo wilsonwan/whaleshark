@@ -1,6 +1,7 @@
 import { maxFileBytes } from "@whaleshark/protocol";
 import { contextBridge, ipcRenderer } from "electron";
 import {
+  setupChannels,
   machinesChannels,
   promptChannels,
   serverChannels,
@@ -69,6 +70,25 @@ contextBridge.exposeInMainWorld("whaleshark", {
         ipcRenderer.off(windowChannels.maximisedChanged, forward);
       };
     },
+  },
+  setup: {
+    jobs: () => ipcRenderer.invoke(setupChannels.jobs),
+    ...Object.fromEntries(
+      [
+        "resume",
+        "probe",
+        "install",
+        "update",
+        "cancelUpdate",
+        "rollbackPreview",
+        "rollback",
+        "enableLinger",
+      ].map((action) => [
+        action,
+        (...args: unknown[]) => ipcRenderer.invoke(setupChannels.action, action, ...args),
+      ]),
+    ),
+    onProgress: (listener: unknown) => listen(setupChannels.progress, listener),
   },
   prompts: {
     onPrompt: (listener: unknown) => {

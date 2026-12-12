@@ -1,0 +1,11 @@
+{
+  "name": "@whaleshark/server-release",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/release.ts"
+  },
+  "dependencies": {
+    "@whaleshark/protocol": "workspace:*"
+  }
+}

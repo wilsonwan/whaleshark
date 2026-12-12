@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import {
+  programDir,
   maxReleaseFileBytes,
   maxReleaseListBytes,
   parseServerRelease,
@@ -133,4 +135,20 @@ describe("the download address", () => {
       expect(() => serverReleaseUrl(version, "x64")).toThrow("The version");
     },
   );
+});
+describe("programDir", () => {
+  test("follows an absolute XDG_DATA_HOME and otherwise the home folder", () => {
+    const root = "/test";
+    const context = {
+      home: join(root, "home"),
+      env: { XDG_DATA_HOME: join(root, "share") } as Record<string, string>,
+    };
+    expect(programDir(context)).toBe(join(root, "share", "whaleshark", "server"));
+    context.env.XDG_DATA_HOME = "relative/share";
+    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
+    context.env.XDG_DATA_HOME = "";
+    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
+    delete context.env.XDG_DATA_HOME;
+    expect(programDir(context)).toBe(join(root, "home", ".local", "share", "whaleshark", "server"));
+  });
 });

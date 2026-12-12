@@ -5,6 +5,9 @@ import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   approvalResult,
+  capabilityReport,
+  freshContext,
+  modelMatches,
   trustFixture,
   configDigest,
   observations,
@@ -203,4 +206,27 @@ test("the approval check requires the requested decision, edit, question and tru
   } finally {
     await root.remove();
   }
+});
+
+test("the conversation check names every omission", () => {
+  expect(capabilityReport({ images: true, files: false, steer: false })).toContain(
+    "Omissions files, steer",
+  );
+  expect(capabilityReport({ images: true })).toContain("Omissions none");
+});
+
+test("the conversation check compares the assistant model, selected variant and latest context snapshot", () => {
+  const model = { providerID: "p", id: "m", variant: "high" };
+  const items = [{ kind: "agent", model: "m" }] as TimelineItem[];
+  expect(modelMatches(items, model, "p/m")).toBe(true);
+  expect(modelMatches(items, model, "p/other")).toBe(false);
+  expect(modelMatches(items, model, "p/m", "high")).toBe(true);
+  expect(modelMatches(items, model, "p/m", "low")).toBe(false);
+  expect(modelMatches([], model, "p/m", "high")).toBe(false);
+  const window = { measured: 2, limit: 10 };
+  const context = { used: 2, limit: 10 };
+  expect(freshContext(1, 2, window, context)).toBe(true);
+  expect(freshContext(2, 2, window, context)).toBe(false);
+  expect(freshContext(1, 2, window, { ...context, used: 1 })).toBe(false);
+  expect(freshContext(1, 2, window, { ...context, limit: 12 })).toBe(false);
 });

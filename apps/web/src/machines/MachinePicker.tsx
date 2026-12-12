@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import { useSetupRows, useUpdateControl } from "../connection/ServerSetup";
 import { Button } from "@base-ui/react/button";
 import { Check, ChevronDown, Plus, Settings2 } from "lucide-react";
 import { machineSummary, type Summary } from "../connection/status";
@@ -18,6 +20,8 @@ function pickerSummary(machine: MachineSummary): Summary {
 }
 
 export function MachinePicker({ className }: { className?: string }) {
+  const rows = useSetupRows();
+  const control = useUpdateControl();
   const store = useMachinesStore();
   const { machines } = useMachines();
   const status = useConnection();
@@ -50,18 +54,42 @@ export function MachinePicker({ className }: { className?: string }) {
       {machines.map((machine) => {
         const summary = pickerSummary(machine);
         const current = machine.id === chosenId;
+        const waiting = rows[machine.id]?.progress?.waiting;
         return (
-          <MenuItem
-            key={machine.id}
-            aria-label={`Machine: ${machine.name}, ${summary.text}`}
-            aria-current={current ? "true" : undefined}
-            icon={<StateDot tone={summary.tone} />}
-            onClick={() => store.desktop.choose(machine.id)}
-          >
-            <span className={cx(current && "font-medium")}>{machine.name}</span>
-            <span className="text-muted"> · {summary.text}</span>
-            {current ? <Check aria-hidden className="ml-1.5 inline size-3.5 text-accent" /> : null}
-          </MenuItem>
+          <Fragment key={machine.id}>
+            <MenuItem
+              aria-label={`Machine: ${machine.name}, ${summary.text}${waiting ? ", Update waiting for idle" : ""}`}
+              aria-current={current ? "true" : undefined}
+              icon={<StateDot tone={summary.tone} />}
+              onClick={() => store.desktop.choose(machine.id)}
+            >
+              <span className={cx(current && "font-medium")}>{machine.name}</span>
+              <span className="text-muted"> · {summary.text}</span>
+              {waiting ? " · Update waiting for idle" : null}
+              {current ? (
+                <Check aria-hidden className="ml-1.5 inline size-3.5 text-accent" />
+              ) : null}
+            </MenuItem>
+            {waiting ? (
+              <>
+                <MenuItem
+                  aria-label={`Cancel update on ${machine.name}`}
+                  onClick={() => control(machine.id, "cancel")}
+                >
+                  Cancel
+                </MenuItem>
+                <MenuItem
+                  aria-label={`Update now on ${machine.name}`}
+                  disabled={
+                    machine.activity !== "idle" || (current && (!status.live || status.tooOld))
+                  }
+                  onClick={() => control(machine.id, "now")}
+                >
+                  Update now
+                </MenuItem>
+              </>
+            ) : null}
+          </Fragment>
         );
       })}
       <MenuSeparator />

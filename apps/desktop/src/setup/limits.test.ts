@@ -1,0 +1,370 @@
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import {
+  maxReleaseFileBytes,
+  serverReleaseFileName,
+  serverReleaseUrl,
+  type ServerRelease,
+} from "@whaleshark/server-release";
+import { entry, fakeSpawn, temporaryFolder } from "../ssh/test-support";
+import { sshCarrier, type SshCarrierDeps } from "../ssh/carrier";
+import { checkChange, parseProbe, remoteReport, report, type Facts } from "./probe";
+import { Output, runRemote, type Run } from "./run";
+import { scripts } from "./scripts";
+import { rollbackResult } from "./rollback";
+import { Directory } from "./directory";
+import type { RequestOutcome } from "../server-connection";
+
+const id = "012345abcdef";
+const version = "2.0.0+test";
+const record = { size: 123, sha256: "a".repeat(64) };
+const release: ServerRelease = {
+  version,
+  files: {
+    "linux-x64": { ...record, name: serverReleaseFileName(version, "x64") },
+    "linux-arm64": { ...record, name: serverReleaseFileName(version, "arm64"), size: 321 },
+  },
+};
+const probe = `os=Linux
+arch=x86_64
+libc=glibc 2.28
+systemd=yes
+linger=yes
+fetch=curl
+tools=sha256sum tar gzip
+free=716800
+current=1.2.3
+`;
+const run = (action: Run["action"]) => ({
+  action,
+  signal: new AbortController().signal,
+  progress: vi.fn(),
+});
+function result(action: Run["action"], text: string, code = 0, error = "") {
+  const output = new Output(run(action));
+  output.push(Buffer.from(text));
+  output.push(Buffer.from(error), true);
+  return { output, code };
+}
+const read = (text = probe) => parseProbe(result("probe", text));
+
+test.each(["os", "arch", "libc", "systemd", "linger", "fetch", "tools", "free", "current"])(
+  "absence of %s is never not-installed",
+  (field) => {
+    expect(() => read(probe.replace(new RegExp("^" + field + "=.*\\n", "m"), ""))).toThrow();
+  },
+);
+test.each([
+  "current=bad",
+  "current= none",
+  "tools=other",
+  "current=../server",
+  "free=-1",
+  "free=1.2",
+  "systemd=false",
+  "linger=true",
+  "fetch=bad",
+])("malformed %s", (field) => {
+  expect(() =>
+    read(probe.replace(new RegExp("^" + field.split("=")[0] + "=.*", "m"), field)),
+  ).toThrow();
+});
+test("the limits are in bytes; an incomplete current is not an answer", () => {
+  const padded = probe + "\n".repeat(65536 - Buffer.byteLength(probe));
+  expect(result("probe", padded).output.truncated).toBe(false);
+  expect(result("probe", padded + "\n").output.truncated).toBe(true);
+  expect(() => read(padded + "\n")).toThrow();
+  expect(() => read(probe.trim())).toThrow();
+  const full = probe.replace("Linux", "é".repeat(128));
+  expect(read(full).os).toHaveLength(128);
+  expect(() => read(full.replace("é", "éa"))).toThrow();
+  const longest = "1.0.0+" + "a".repeat(58);
+  const facts = read(probe + `versions=${longest}\n` + "versions=1.0.0\n".repeat(7));
+  expect(() => read(probe + `versions=${longest}x\n`)).toThrow();
+  expect(() => read(probe + "versions=1.0.0\n".repeat(9))).toThrow();
+  expect(facts.versions).toHaveLength(8);
+  expect(facts.versions[0]).toBe(longest);
+});
+test.each<[Partial<Facts>, string]>([
+  [{ os: "Darwin" }, "Linux"],
+  [{ arch: "ppc" }, "x64 and arm64"],
+  [{ libc: "musl" }, "glibc"],
+  [{ libc: "glibc 2.27" }, "2.28"],
+  [{ libc: "unknown" }, "glibc"],
+  [{ systemd: false }, "user service manager"],
+])("unsupported %j", (fields, reason) => {
+  const info = remoteReport("test", { ...read(), ...fields }, release);
+  expect(info.unsupported).toContain(reason);
+  expect(() => checkChange(info, { state: "connecting", socket: "", machine: id }, true)).toThrow(
+    reason,
+  );
+});
+test.each(["arm64", "aarch64", "x86_64"])("select the release for %s", (arch) => {
+  const info = remoteReport("box", { ...read(), arch, fetch: "none", tools: [] }, release);
+  expect(info.unsupported).toBeUndefined();
+  expect(info.size).toBe(arch === "x86_64" ? 123 : 321);
+  expect(info.missing).toContain("curl or wget, sha256sum, tar, gzip");
+});
+test("only strictly older versions can be offered for rollback or update", () => {
+  const info = report(
+    { current: "1.5.0", versions: ["1.5.0+build", "1.4.0", "2.0.0", "1.5.0-rc.1"] },
+    version,
+  );
+  expect(info.previous).toBe("1.5.0-rc.1");
+  const state = {
+    machine: id,
+    socket: "",
+    state: "unavailable" as const,
+    connectedBefore: false,
+    message: "offline",
+  };
+  expect(() => checkChange(info, state, true)).not.toThrow();
+  expect(() => checkChange(info, state, false)).toThrow();
+  for (const current of ["2.0.0", "2.0.0+another", "2.0.1"])
+    expect(() => checkChange({ ...info, current }, state, true)).toThrow();
+  expect(() => checkChange({ ...info, version: undefined }, state, true)).toThrow(
+    "carries no server release",
+  );
+});
+
+test("the only substituted script values come from a checked release and a new run id", () => {
+  const first = scripts(release, "x64", id);
+  expect(first).toEqual(scripts(release, "x64", id));
+  expect(first.install).not.toContain("STAGED");
+  expect(first.stage).toContain("head -c");
+  expect(first.stage).toContain(`url='${serverReleaseUrl(version, "x64")}'`);
+  expect(first.stage).toContain(`run='${id}'`);
+  expect(first.stage).not.toContain("\r");
+  expect(scripts(release, "arm64", id).stage).toContain("size='321'");
+  for (const bad of ["a b", "'", "$(a)", "\\", "\n"]) {
+    expect(() => scripts(release, "x64", id + bad)).toThrow();
+    expect(() => scripts({ ...release, version: version + bad }, "x64", id)).toThrow();
+    expect(() => scripts(release, "x64", id, serverReleaseUrl(version, "x64") + bad)).toThrow();
+    for (const key of ["name", "sha256", "size"]) {
+      const file = { ...release.files["linux-x64"], [key]: bad };
+      expect(() =>
+        scripts({ ...release, files: { ...release.files, "linux-x64": file } }, "x64", id),
+      ).toThrow();
+    }
+  }
+  for (const size of [0, 1.5, maxReleaseFileBytes + 1]) {
+    const file = { ...release.files["linux-x64"], size };
+    expect(() =>
+      scripts({ ...release, files: { ...release.files, "linux-x64": file } }, "x64", id),
+    ).toThrow();
+  }
+  expect(() => scripts(release, "x64", id, serverReleaseUrl(version, "arm64"))).toThrow();
+});
+test("stage and progress require complete lines up through 4104 bytes", () => {
+  const line = "STAGED /" + "a".repeat(4095);
+  const action = run("stage");
+  const out = new Output(action);
+  for (const piece of ["STEP down", "load\nSTEP forged\n", line, "\n"])
+    out.push(Buffer.from(piece));
+  expect(out.completeStage).toBe(true);
+  expect(action.progress.mock.calls).toEqual([["download"]]);
+  for (const text of [
+    line,
+    line + "x\n",
+    "STAGED \n",
+    "STAGED /a\nother\n",
+    "STAGED relative\n",
+    "STAGED /bad\0\n",
+  ])
+    expect(result("stage", text).output.completeStage).toBe(false);
+  expect(result("stage", "STAGED /$(never) ' <tag>\n").output.completeStage).toBe(true);
+});
+test("tails, line limits and diagnostic controls", () => {
+  const out = result(
+    "install",
+    "x".repeat(80000) + "last\n",
+    4,
+    "y".repeat(20000) + "\x1b<tag>",
+  ).output;
+  expect(out.stdout.length).toBe(65536);
+  expect(out.text.endsWith("last\n")).toBe(true);
+  expect(out.stderr.length).toBe(16384);
+  expect(out.failure(4, "bad").message).toHaveLength(4000);
+  expect(out.failure(4, "bad").message.endsWith("?<tag>")).toBe(true);
+  expect(
+    result("install", "hidden\n" + "line\n".repeat(20)).output.failure(1, "bad").message,
+  ).not.toContain("hidden");
+  expect(result("enableLinger", "x".repeat(4097)).output.stdout.length).toBe(4096);
+});
+const versions = { from: "2.0.0", to: "1.0.0" };
+const date = "20260103T000000Z";
+const preview = JSON.stringify({ ...versions, restoresBackupFrom: date });
+const rolled = JSON.stringify({
+  ...versions,
+  restoredBackup: date,
+  keptDatabase: "server.db.rolled-back-" + date,
+});
+test("one rollback record fits 4096 bytes and its nullable fields are checked", () => {
+  const parse = (text: string) => rollbackResult(result("rollbackPreview", text), true);
+  expect(parse(preview.padEnd(4096)).preview?.restoresBackupFrom).toBe(date);
+  for (const bad of [
+    preview.padEnd(4097),
+    preview + preview,
+    "{}",
+    preview.replace(date, "20260230T000000Z"),
+    preview.replace("2.0.0", "0.0.1"),
+    "null",
+  ])
+    expect(() => parse(bad)).toThrow();
+  for (const bad of [
+    rolled.padEnd(4097),
+    rolled.replace("server.db", "../server.db"),
+    rolled.replace(date, "bad"),
+  ])
+    expect(() => rollbackResult(result("rollback", bad), false)).toThrow();
+  expect(rollbackResult(result("rollback", rolled), false).message).toContain(
+    "server.db.rolled-back-" + date,
+  );
+  expect(
+    rollbackResult(
+      result("rollback", JSON.stringify({ ...versions, restoredBackup: null, keptDatabase: null })),
+      false,
+    ).message,
+  ).toContain("No backup was restored");
+});
+test.each([
+  [1, "service"],
+  [2, "installed"],
+  [3, "locked"],
+  [4, "usable"],
+  [10, "No matching backup"],
+] as const)("rollback exit %i", (code, reason) => {
+  const parse = () =>
+    rollbackResult(result("rollback", rolled, code, "hidden\nfirst" + "z".repeat(512)), false);
+  expect(parse).toThrow(reason);
+  expect(parse).toThrow("Rolled back");
+  expect(parse).not.toThrow("first");
+  expect(() => rollbackResult(result("rollbackPreview", preview, code), true)).toThrow(reason);
+});
+
+afterEach(() => vi.useRealTimers());
+async function command(action: Run["action"], client = true) {
+  vi.useFakeTimers();
+  const { spawn, spawned } = fakeSpawn();
+  const deps: SshCarrierDeps = {
+    spawn,
+    env: { PATH: "/fixture" },
+    entry: () => entry,
+    control: () => ({ ok: true, path: "/fixture/box.ctl" }),
+    openssh: async () => ({ ok: true }),
+    hint: async () => undefined,
+    log: vi.fn(),
+  };
+  const options = { ...run(action), kind: "person" as const, script: "echo test" };
+  const pending = runRemote(deps, client, options);
+  const answer = pending.catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(0);
+  return { pending, answer, child: spawned[0]?.child, deps, spawned, options };
+}
+test.each([
+  ["probe", 20000],
+  ["enableLinger", 20000],
+  ["stage", 900000],
+  ["install", 180000],
+  ["rollbackPreview", 30000],
+  ["rollback", 120000],
+] as const)("%s closes its child at %i milliseconds", async (action, ms) => {
+  const { answer, child } = await command(action);
+  await vi.advanceTimersByTimeAsync(ms - 1);
+  expect(child?.signals).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(child?.signals).toEqual(["SIGKILL"]);
+  expect(await answer).toMatchObject({ message: expect.stringContaining("unknown") });
+});
+test.each(["stage", "install", "rollback"] as const)(
+  "a lost channel during %s is not replayed",
+  async (action) => {
+    const { answer, child, spawned } = await command(action);
+    child!.out("WHALESHARK-SETUP\nSTEP download\n");
+    child!.end(255);
+    expect(await answer).toMatchObject({ message: expect.stringContaining("unknown") });
+    expect(spawned).toHaveLength(1);
+  },
+);
+test("bounded noise and a remote usage exit stay separate from attach and its login errors", async () => {
+  const { pending, child } = await command("probe");
+  child!.out("x".repeat(65536) + "WHALE", "SHARK-SETUP\n" + probe);
+  child!.err("Permission denied\nWHALESHARK-SETUP\nreal diagnostic");
+  child!.end(2);
+  const { output, code } = await pending;
+  expect(code).toBe(2);
+  expect(output.text).toBe(probe);
+  expect(output.error).toBe("real diagnostic");
+  const second = await command("probe");
+  second.child!.out("x".repeat(65537) + "WHALESHARK-SETUP\n");
+  expect(await second.answer).toMatchObject({ message: expect.stringContaining("64 KiB") });
+});
+test("a person action without prompts never starts; live-only work refuses a direct fallback", async () => {
+  const { answer, deps, options, spawned } = await command("probe", false);
+  expect(await answer).toMatchObject({ message: expect.stringContaining("prompts") });
+  await expect(runRemote(deps, false, { ...options, liveOnly: true })).rejects.toThrow(
+    "no longer connected",
+  );
+  expect(spawned).toHaveLength(0);
+});
+test("the link waits for an older direct setup master and its socket cleanup", async ({
+  onTestFinished,
+}) => {
+  const { path, remove } = await temporaryFolder();
+  onTestFinished(remove);
+  const { deps, options, spawned } = await command("probe", false);
+  const open = sshCarrier({ ...deps, control: () => ({ ok: true, path: path + "/control" }) });
+  const direct = open.setup((d, client) =>
+    runRemote(d, client, { ...options, kind: "background" }),
+  );
+  const link = open({ connected: vi.fn(), data: vi.fn(), closed: vi.fn(), failed: vi.fn() });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(spawned).toHaveLength(1);
+  spawned[0]!.child.out("WHALESHARK-SETUP\n" + probe);
+  spawned[0]!.child.end(0);
+  await direct;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(spawned).toHaveLength(2);
+  link.close();
+});
+test("held directory bytes include the full change, with a new read on overflow", async () => {
+  vi.useFakeTimers();
+  const change = { epoch: "e", previous: 1, seq: 2, entities: [] };
+  const bytes = Buffer.byteLength(JSON.stringify(change));
+  for (const limit of [bytes, bytes - 1]) {
+    const read = vi.fn(async (): Promise<RequestOutcome> => ({
+      outcome: "result",
+      machine: "local",
+      connection: 1,
+      result: { epoch: "e", reset: true, seq: 1, entities: [] },
+    }));
+    const directory = new Directory(read, { events: 1000, bytes: limit });
+    directory.reset(1);
+    directory.watch();
+    directory.change(change);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(directory.activity).toBe(limit === bytes ? "idle" : "unknown");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read).toHaveBeenCalledTimes(limit === bytes ? 1 : 2);
+  }
+});
+test.each(["sparc", "other=stuff", "=extra", ""])(
+  "only machine records are accepted, reject %j",
+  (extra) => {
+    expect(() => read(probe.replace("x86_64", "x86_64\n" + extra))).toThrow("Could not read");
+  },
+);
+test("the staged path is the last complete record", () => {
+  expect(result("stage", "STAGED /stage\npartial").output.completeStage).toBe(false);
+});
+test("diagnostics identify bidirectional and zero-width text", () => {
+  const out = result("install", "", 1, "a\u202eb\u200bc").output;
+  expect(out.failure(1, "failed").message).toContain("a[U+202E]b[U+200B]c");
+});
+test("a changed host key keeps its explanation", async () => {
+  const { child, answer } = await command("probe");
+  child!.err("REMOTE HOST IDENTIFICATION HAS CHANGED\n");
+  child!.end(255);
+  expect(await answer).toMatchObject({
+    message: expect.stringContaining("host key of build.example.test has changed"),
+  });
+});

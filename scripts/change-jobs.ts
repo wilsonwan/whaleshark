@@ -15,9 +15,9 @@ export function jobsForPaths(paths: readonly string[] | undefined) {
       !path.startsWith("apps/") || /(?:^|\/)(?:[^/]*config[^/]*|package\.json)$/.test(path);
     jobs.test ||= config || /\.[cm]?tsx?$/.test(path);
     jobs.build ||= config || path.startsWith("apps/");
-    jobs.bundle ||= config || path.startsWith("apps/server/");
+    jobs.bundle = jobs.build;
   }
-  return { ...jobs, package: jobs.build || jobs.bundle };
+  return { ...jobs, package: jobs.build };
 }
 
 const androidScripts = new Set([
