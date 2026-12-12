@@ -717,3 +717,38 @@ test("only a connected, supported draft with a valid base can ask for text", asy
   await store.generate();
   expect(callsOf(source, "generate")).toHaveLength(2);
 });
+
+test("cancelling immediately clears the request before reopening and receiving either reply", async () => {
+  const { source, store } = await started({}, { hold: ["generate"] });
+  await flush();
+  store.openPublish();
+  store.cancelPublish();
+  expect(store.getSnapshot()).toMatchObject({ form: null, suggestion: null });
+  store.openPublish();
+  expect(callsOf(source, "generate")).toHaveLength(2);
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot()).toMatchObject({
+    form: { title: "" },
+    suggestion: { kind: "waiting" },
+  });
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot()).toMatchObject({
+    form: { title: "Update the project" },
+    suggestion: { kind: "ready" },
+  });
+  store.dispose();
+});
+
+test("opening an already open form after the suggestion settles sends no second request", async () => {
+  const { source, store } = await started();
+  await flush();
+  store.openPublish();
+  await flush();
+  expect(store.getSnapshot().suggestion?.kind).toBe("ready");
+  store.openPublish();
+  expect(callsOf(source, "generate")).toHaveLength(1);
+  expect(store.getSnapshot().suggestion?.kind).toBe("ready");
+  store.dispose();
+});

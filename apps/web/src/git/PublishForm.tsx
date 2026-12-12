@@ -7,7 +7,7 @@ import { Input } from "../ui/Input";
 import { ActionButton } from "./ActionButton";
 import { registerFocusTarget } from "./focus";
 import { isClean } from "./model";
-import { plainText } from "./paths";
+import { hasHiddenCharacters, plainText } from "./paths";
 import { publishAvailability, publishPlan, validBase } from "./publish";
 import type { PullRequestProps } from "./PullRequestSection";
 import type { SuggestionState } from "./store";
@@ -22,6 +22,10 @@ function SuggestionNotice({ suggestion }: { suggestion: SuggestionState | null }
       return (
         <>
           <p>Suggestion ready. Compared with {plainText(suggestion.value.base)}.</p>
+          {(hasHiddenCharacters(suggestion.value.title) ||
+            hasHiddenCharacters(suggestion.value.body)) && (
+            <p>The suggested text contains hidden characters. They have been kept unchanged.</p>
+          )}
           {!suggestion.value.generated && <p>The agent did not write this suggestion.</p>}
           {suggestion.value.cut && <p>The suggestion uses only part of the input.</p>}
         </>

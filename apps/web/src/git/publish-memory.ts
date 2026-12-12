@@ -17,7 +17,7 @@ export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): Save
 
 interface PublishMemory {
   draft: SavedDraft | null;
-  open: boolean;
+  formState: "closed" | "open" | "unsupported";
   pending: { action: WriteAction; done: Promise<unknown> } | null;
   result: Outcome<Published> | null;
 }
@@ -33,7 +33,7 @@ export function publishMemory(source: GitSource, session: string) {
   const key = JSON.stringify([source.machine(), session]);
   const memory: PublishMemory = records.get(key) ?? {
     draft: null,
-    open: false,
+    formState: "closed",
     pending: null,
     result: null,
   };

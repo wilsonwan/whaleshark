@@ -124,8 +124,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   const machine = source.machine();
   const { memory, save } = publishMemory(source, session);
   let snapshot: GitSnapshot = {
-    suggestion: null,
-    form: memory.open ? memory.draft : null,
+    suggestion: memory.formState === "unsupported" ? { kind: "unsupported" } : null,
+    form: memory.formState === "closed" ? null : memory.draft,
     publishFailure: null,
     reading: null,
     account: null,
@@ -206,6 +206,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       set({
         running: null,
         form: null,
+        suggestion: null,
         notice: noticeLine(text, false),
         readError: null,
         reading: {
@@ -277,12 +278,12 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const current = snapshot.form;
     if (snapshot.suggestion !== request || !current) return;
     if (!result.ok) {
-      set({
-        suggestion:
-          result.failure.code === errorCode.unsupported
-            ? { kind: "unsupported" }
-            : { kind: "failed", message: diagnostic(result.failure.message) },
-      });
+      if (result.failure.code === errorCode.unsupported) {
+        memory.formState = "unsupported";
+        set({ suggestion: { kind: "unsupported" } });
+      } else {
+        set({ suggestion: { kind: "failed", message: diagnostic(result.failure.message) } });
+      }
       return;
     }
     const { title, body } = result.value;
@@ -319,7 +320,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     memory.pending = null;
     memory.result = result;
     if (result.ok) {
-      memory.open = false;
+      memory.formState = "closed";
       memory.draft = null;
     }
     save();
@@ -512,9 +513,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     canPublish,
     canRefreshPullRequest: () => !!snapshot.reading?.pullRequest && source.connection() !== null,
     openPublish() {
-      if (memory.open || !canPublish() || !snapshot.reading) return;
+      if (memory.formState !== "closed" || !canPublish() || !snapshot.reading) return;
       memory.draft ??= { ...initialDraft(snapshot.reading), edits: {} };
-      memory.open = true;
+      memory.formState = "open";
       save();
       set({ form: memory.draft });
       void generate();
@@ -532,7 +533,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     },
     cancelPublish() {
       if (snapshot.running === "publish") return;
-      memory.open = false;
+      memory.formState = "closed";
       set({ form: null, publishFailure: null, suggestion: null });
     },
     publish,

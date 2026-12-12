@@ -533,6 +533,7 @@ test("fallback text reports the actual comparison and cut without changing Base"
   expect(field("Commit message").value).toBe(replacement.title);
   expect(field("Base").value).toBe("dev");
   announced("Suggestion ready. Compared with ma[U+202E]in.");
+  expect(form().queryByText(hiddenNotice)).toBeNull();
   announced("The agent did not write this suggestion.");
   announced("The suggestion uses only part of the input.");
 });
@@ -839,3 +840,93 @@ test("publishing clears edit history for the next draft", async () => {
   expect(field("Description").value).toBe("Revise the examples and their tests.");
   expect(field("Commit message").value).toBe("Update the project");
 });
+
+const unsupportedOnce = {
+  action: "generate",
+  code: "unsupported",
+  message: "No adapter",
+  once: true,
+} as const;
+
+test("manual publication ends an unsupported opening and the next draft asks once", async () => {
+  const { git } = await open({}, { failures: [unsupportedOnce] });
+  await form().findByText("This agent cannot suggest pull request text.");
+  fill();
+  await act(async () => fireEvent.click(publish()));
+  git.edit("s1", (repo) => {
+    repo.pullRequest = null;
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })));
+  expect(calls(git, "generate")).toHaveLength(2);
+  expect(field("Title").value).toBe("Update the project");
+  announced(arrival);
+});
+
+test("an unsupported opening stays manual across sessions until cancelled", async () => {
+  const { git } = await open({}, { failures: [unsupportedOnce] });
+  await form().findByText("This agent cannot suggest pull request text.");
+  fill();
+  await openSession("s2");
+  await openSession("s1");
+  expect(form().queryByRole("button", { name: "Write again" })).toBeNull();
+  announced("This agent cannot suggest pull request text.");
+  expect(calls(git, "generate")).toHaveLength(1);
+  expect(field("Title").value).toBe(" My title ");
+  expect(field("Description").value).toBe("\nFull details.\n");
+  expect(field("Commit message").value).toBe(" Save\nfiles ");
+  fireEvent.click(form().getByRole("button", { name: "Cancel" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })));
+  expect(calls(git, "generate")).toHaveLength(2);
+  announced(arrival);
+  expect(field("Title").value).toBe(" My title ");
+});
+
+test("a clean comparison leaves a newly needed commit message blank until Write again", async () => {
+  const { git } = await open({ files: [] }, { hold: ["generate"] });
+  await release(git);
+  announced(arrival);
+  git.edit("s1", (repo) => {
+    repo.files = untracked;
+  });
+  await refresh();
+  expect(field("Title").value).toBe("Update the project");
+  expect(field("Commit message").value).toBe("");
+  expect(form().queryByText(arrival)).toBeNull();
+  expect(calls(git, "generate")).toHaveLength(1);
+  fireEvent.click(again());
+  expect(calls(git, "generate").map((call) => call.params)).toStrictEqual([
+    { includeChanges: false },
+    { includeChanges: true },
+  ]);
+  await release(git);
+  expect(field("Commit message").value).toBe("Update the project");
+});
+
+const hiddenNotice =
+  "The suggested text contains hidden characters. They have been kept unchanged.";
+
+test.each([
+  { field: "title", title: "A\u200bB", body: "Two\nlines" },
+  { field: "description", title: "Title", body: "A\u200fB" },
+])(
+  "announces hidden characters in the $field and keeps the exact suggested text",
+  async ({ title, body }) => {
+    const { git } = await open(
+      {},
+      { hold: ["generate"], suggestion: { ...replacement, title, body } },
+    );
+    await release(git);
+    announced(hiddenNotice);
+    expect(field("Title").value).toBe(title);
+    expect(field("Description").value).toBe(body);
+    await act(async () => fireEvent.click(publish()));
+    expect(calls(git, "publish")[0]?.params).toMatchObject({
+      title,
+      body,
+      commit: { message: title },
+    });
+  },
+);
