@@ -24,6 +24,7 @@ import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { SourceProvider, type SessionSource } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
+import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
@@ -100,6 +101,7 @@ export function App({
                   </TerminalProvider>
                 </FilesProvider>
                 <CommandPalette />
+                <CleanupOverlay />
                 <SettingsWindow />
               </SetupProvider>
               <AddProjectDialog />

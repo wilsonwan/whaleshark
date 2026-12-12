@@ -215,6 +215,8 @@ export const sampleSettings: MachineSettings = {
   defaultProjectTrust: "ask",
   worktreeFolder: null,
   branchPrefix: "ws/",
+  worktreeIdleDays: 14,
+  worktreeSweep: false,
 };
 
 export const sampleAgents: readonly Agent[] = [
