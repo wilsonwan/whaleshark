@@ -66,6 +66,7 @@ const supported: AgentCapabilities = {
   spendReset: false,
   subagents: false,
   stopSubagent: false,
+  relayedServers: false,
   commands: true,
   images: true,
   files: true,

@@ -54,6 +54,7 @@ const noCapabilities = {
   spendReset: false,
   subagents: false,
   stopSubagent: false,
+  relayedServers: false,
   commands: false,
   images: false,
   files: false,

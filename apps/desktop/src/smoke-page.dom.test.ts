@@ -2,6 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 import {
   addButtonIn,
   addProjectButton,
+  completedWorktreeRow,
   connectedToMachine,
   dialogTitled,
   checkDictation,
@@ -649,4 +650,15 @@ test("the dictation smoke check waits for Transcription even when models are lis
     root.remove();
     vi.unstubAllGlobals();
   }
+});
+
+test("only the selected session finishing satisfies the worktree smoke step", () => {
+  const root = page(
+    sidebar(`<button data-row-id="1" aria-label="${smokeLabel("Done")}"></button>
+ <button data-row-id="2" aria-current="page" aria-label="${smokeLabel("Working")}"></button>`),
+  );
+  expect(completedWorktreeRow(root)).toBeUndefined();
+  const second = root.querySelector('[data-row-id="2"]')!;
+  second.setAttribute("aria-label", smokeLabel("Done"));
+  expect(completedWorktreeRow(root)).toBe(second);
 });

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -18,6 +18,7 @@ afterEach(() => vi.restoreAllMocks());
 const tools = {
   url: "http://127.0.0.1:1/mcp",
   token: randomBytes(32).toString("base64url"),
+  servers: [],
   preAllowed: ["read"],
 };
 function channel(stall = false) {
@@ -249,3 +250,32 @@ test("late registration cannot call show_message, while a neighbour and a reopen
     await endpoint.stop();
   }
 }, 20000);
+
+test("Pi accepts fifty addresses over its private pipe and withdraws an occupied name", async () => {
+  const servers = Array.from({ length: 50 }, (_, index) => ({
+    name: index === 31 ? "occupied" : ("server" + index).padEnd(32, "a"),
+    url: tools.url + "/s/" + randomUUID(),
+  }));
+  const confirmed: string[][] = [];
+  const { pi, wait, events } = await open("normal", {
+    ...tools,
+    servers,
+    confirmServers: (names) => confirmed.push([...names]),
+  });
+  try {
+    await pi.startTurn("mcp-info", []);
+    await wait("turn-ended");
+    expect(confirmed).toEqual([servers.map((s) => s.name).filter((name) => name !== "occupied")]);
+    expect(
+      events.some(
+        (e) =>
+          e.type === "item-added" &&
+          e.content.kind === "notice" &&
+          String(e.content.text).includes("occupied"),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(events).includes(tools.token)).toBe(false);
+  } finally {
+    await pi.close();
+  }
+});

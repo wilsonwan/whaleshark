@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool } from "./connections.ts";
+import { recoverClones } from "./clone.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { prepareDataDir } from "./data-dir.ts";
@@ -134,6 +135,7 @@ async function start(
   }
   const recordsFolder = prepareRecordsFolder(realDataDir);
   await endLeftoverAgents({ folder: recordsFolder, log });
+  await recoverClones(realDataDir);
   await removeEmptyTitleFolders(realDataDir).catch(() =>
     log("Could not check for empty session title folders"),
   );

@@ -203,6 +203,7 @@ export function testAdapter(
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: false,
       images: true,
       files: true,
       commands: false,

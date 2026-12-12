@@ -70,7 +70,22 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const running = agentRunning(session);
   const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
-  const reason = blockedBy(chips, capabilities);
+  const tree = session.worktree?.state;
+  const blocked =
+    tree === "missing"
+      ? "The worktree is missing."
+      : tree === "removed"
+        ? "The worktree was removed."
+        : undefined;
+  const canSend = () => {
+    const current = source.getState()?.sessions.find((item) => item.id === id);
+    return (
+      current &&
+      machineOf(source.getConnection()) === machine &&
+      (!current.worktree || current.worktree.state === "ready")
+    );
+  };
+  const reason = blocked ?? blockedBy(chips, capabilities);
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -140,14 +155,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const send = (delivery: Delivery) => {
     const { text, chips } = draft.read();
     const current = messageText(text);
-    if ((!current && !chips.length) || blockedBy(chips, capabilities)) return;
+    if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
     draft.update({ text: "", chips: [], failure: null });
     field.current?.focus();
     deliver(current, delivery, files);
   };
 
-  const submit = (delivery: Delivery) => finishBeforeSend(draft, () => send(delivery));
+  const submit = (delivery: Delivery) => !blocked && finishBeforeSend(draft, () => send(delivery));
 
   const stop = () => {
     runCommand(commandById("session.stop"));
@@ -155,7 +170,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const take = (entry: QueueEntry, action: "remove" | "edit" | "send") => {
-    if (inFlight.current.has(entry.id)) return;
+    if (inFlight.current.has(entry.id) || (action === "send" && !canSend())) return;
     if (action !== "remove") {
       if (draft.occupied) return;
       draft.update({ taking: action });
@@ -177,7 +192,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           ...(action !== "remove" && { taking: null }),
           failure: outcome.failure.message,
         });
-      } else if (action === "send" && here) {
+      } else if (action === "send" && here && canSend()) {
         deliver(entry.text, "start", entry.attachments ?? [], true);
       } else if (action !== "remove") {
         caretAtEnd.current = true;
@@ -211,6 +226,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         waiting={waiting}
         occupied={draft.occupied}
         turnRuns={running}
+        sendBlocked={blocked}
         pending={pending}
         onEdit={edit}
         onSendNow={(entry) => take(entry, "send")}

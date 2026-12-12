@@ -76,6 +76,7 @@ test.each([
         spendReset: false,
         subagents: false,
         stopSubagent: false,
+        relayedServers: true,
         commands: true,
         images: true,
         files: true,

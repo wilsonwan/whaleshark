@@ -139,6 +139,10 @@ export const errorCode = {
   alreadyAdded: "already_added",
   /** The server already holds its most projects. */
   tooManyProjects: "too_many_projects",
+  invalidUrl: "invalid_url",
+  alreadyExists: "already_exists",
+  tooManyClones: "too_many_clones",
+  networkFailed: "network_failed",
   failed: "failed",
   /** A listing, or the checks of an add, passed its time limit. */
   timedOut: "timed_out",
