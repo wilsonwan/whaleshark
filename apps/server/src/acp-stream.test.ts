@@ -642,3 +642,24 @@ test.each([{ title: "Password" }, { _meta: { sensitive: true } }, { _meta: { sec
     expect(made.raw.join("")).not.toContain("marker-203");
   },
 );
+
+test("the outbound limit includes the SDK envelope, multi-digit id and newline", async () => {
+  const run = harness();
+  const requests = Array.from({ length: 10 }, () => run.link.request("initialize", {}));
+  await sent(run, 10);
+  for (let id = 0; id < 10; id++) run.link.push(response(id));
+  await Promise.all(requests);
+  const params = (text: string) => ({ sessionId: "s", prompt: [{ type: "text", text }] });
+  const bytes = Buffer.byteLength(
+    JSON.stringify({ jsonrpc: "2.0", method: "session/prompt", id: 10, params: params('é"') }) +
+      "\n",
+  );
+  const exact = 'é"' + "x".repeat(maxLineBytes - bytes);
+  await expect(run.link.request("session/prompt", params(exact + "x"))).rejects.toThrow();
+  expect(run.written).toHaveLength(10);
+  const reply = run.link.request("session/prompt", params(exact));
+  await vi.waitFor(() => expect(run.written).toHaveLength(11), { timeout: 10000 });
+  expect(Buffer.byteLength(run.written.at(-1)!)).toBe(maxLineBytes);
+  run.link.push(response(10, { stopReason: "end_turn" }));
+  await expect(reply).resolves.toEqual({ stopReason: "end_turn" });
+}, 30000);

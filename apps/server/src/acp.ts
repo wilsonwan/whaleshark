@@ -9,6 +9,7 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Answer as PersonAnswer, PermissionMode } from "@whaleshark/protocol";
 import type {
+  AdapterAttachment,
   AdapterOpenOptions,
   AdapterSession,
   AgentAdapter,
@@ -17,11 +18,22 @@ import type {
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import { acpInput, acpCommands, checkedHooks } from "./acp-input.ts";
+import { badCommandReason } from "./agent-commands.ts";
+import { AcpSteering } from "./acp-steering.ts";
+import { AcpModels } from "./acp-models.ts";
+import { listAcpModels } from "./acp-listing.ts";
 import { AcpModes, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { isObject } from "./acp-updates.ts";
 import { AcpMapping, promptAnswerEnd, toolId } from "./acp-mapping.ts";
-import { AcpLink, RequestTimedOut, TooManyRequests, type RpcId } from "./acp-stream.ts";
+import {
+  PromptTooLarge,
+  AcpLink,
+  RequestTimedOut,
+  TooManyRequests,
+  type RpcId,
+} from "./acp-stream.ts";
 import { acpTexts } from "./acp-texts.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import {
@@ -60,7 +72,7 @@ export const clientCapabilities = {
   terminal: false,
   elicitation: { form: {} },
   auth: { terminal: false },
-  session: { notices: {} },
+  session: { notices: {}, compaction: {} },
 } satisfies ClientCapabilities;
 
 export const initializeMs = 10_000;
@@ -88,7 +100,7 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 }
 
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
-  hooks = { ...hooks };
+  hooks = checkedHooks(hooks);
   if (hooks.clientMeta !== undefined) {
     const encoded = JSON.stringify(hooks.clientMeta);
     const clientMeta: unknown =
@@ -106,6 +118,27 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   const locate = options.locate ?? ((env: AgentEnvironment) => locateProgram(hooks, env));
   const { name } = hooks;
   const readVersion = hooks.readVersion ?? readProgramVersion;
+  async function versionOf(
+    program: AcpProgram,
+    env: AgentEnvironment,
+    folder: string,
+    signal?: AbortSignal,
+    extra: readonly string[] = [],
+  ) {
+    const version = await readVersion({
+      command: program.command,
+      args: [...program.args, ...extra],
+      env,
+      cwd: folder,
+      clock,
+      signal,
+    });
+    if (version === undefined) throw new Error(acpTexts.unreadableVersion(name));
+    if (compareVersions(version, minimum) < 0) {
+      throw new Error(acpTexts.tooOld(name, formatVersion(version), formatVersion(minimum)));
+    }
+    return version;
+  }
   return {
     id: hooks.id,
     ...(hooks.setup && {
@@ -117,38 +150,43 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     name,
     permissionModes: offeredModes(hooks),
     capabilities: {
-      models: false,
-      compact: false,
-      contextUsage: false,
+      models: hooks.models ?? false,
+      compact: hooks.compactCommand !== undefined,
+      contextUsage: hooks.contextUsage ?? false,
       limits: false,
       limitStop: false,
       spendReset: false,
       subagents: false,
       stopSubagent: false,
       relayedServers: false,
-      steer: false,
-      commands: false,
-      images: false,
-      files: false,
+      steer: hooks.steer !== undefined,
+      commands: hooks.commands ?? false,
+      images: hooks.images ?? false,
+      files: hooks.files ?? false,
     },
-    listModels: async () => [],
+    listModels: async (options) => {
+      if (!hooks.models) return [];
+      return listAcpModels(
+        hooks,
+        options,
+        clock,
+        async (folder) => {
+          const program = locate(options.env);
+          if (!program) throw new Error();
+          await versionOf(program, options.env, folder, options.signal);
+          return program;
+        },
+        initializeParams(hooks),
+        (result) => validateInitialize(hooks, result),
+      );
+    },
     async open(open) {
       const program = locate(open.env);
       if (program === undefined) throw new Error(acpTexts.notInstalled(name));
       const isolation = open.trusted ? undefined : (hooks.untrusted ?? "refuse");
       if (isolation === "refuse") throw new Error(acpTexts.untrusted(name));
       checkFolder(open.folder);
-      const version = await readVersion({
-        command: program.command,
-        args: [...program.args, ...(isolation?.args ?? [])],
-        env: open.env,
-        cwd: open.folder,
-        clock,
-      });
-      if (version === undefined) throw new Error(acpTexts.unreadableVersion(name));
-      if (compareVersions(version, minimum) < 0) {
-        throw new Error(acpTexts.tooOld(name, formatVersion(version), formatVersion(minimum)));
-      }
+      const version = await versionOf(program, open.env, open.folder, undefined, isolation?.args);
       open.log(
         `Starting ${hooks.id} ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
@@ -185,6 +223,27 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
 }
 
 class AcpFailure extends Error {}
+function initializeParams(hooks: AcpHooks) {
+  const capabilities: ClientCapabilities = { ...clientCapabilities };
+  if (hooks.clientMeta) capabilities._meta = { ...capabilities._meta, ...hooks.clientMeta };
+  return {
+    protocolVersion: PROTOCOL_VERSION,
+    clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
+    clientCapabilities: capabilities,
+  };
+}
+
+function validateInitialize(hooks: AcpHooks, result: unknown) {
+  const { name } = hooks;
+  const initialized = readInitialize(result);
+  if (initialized === undefined) throw new AcpFailure(acpTexts.unreadableAnswer(name));
+  if (initialized.protocolVersion !== PROTOCOL_VERSION) {
+    throw new AcpFailure(acpTexts.protocolVersion(name));
+  }
+  if (isObject(result) && hooks.clientAccepted?.(result._meta) === false)
+    throw new AcpFailure(acpTexts.modeUnavailable(name));
+  return initialized.facts;
+}
 
 type Phase =
   | { type: "idle" }
@@ -213,6 +272,12 @@ class AcpSession implements AdapterSession {
   #facts: AgentFacts = noFacts;
   readonly #modes: AcpModes;
   readonly #requests: AcpRequests;
+  readonly #models: AcpModels;
+  #changing?: Promise<ModelSwitch>;
+  #steering?: AcpSteering;
+  #answered = false;
+  #preparing = false;
+  #canCompact = false;
   #switching?: Promise<ModeSwitch>;
   #restoring?: Promise<void>;
   #opened = false;
@@ -241,6 +306,7 @@ class AcpSession implements AdapterSession {
       drop: (reason) => open.drop(reason),
       log: (line) => open.log(`${line} in session ${open.sessionId}`),
     });
+    this.#models = new AcpModels(hooks, (id, name) => this.#mapping.model(id, name));
     this.#requests = new AcpRequests(
       {
         name: hooks.name,
@@ -253,10 +319,19 @@ class AcpSession implements AdapterSession {
     );
   }
 
-  async startTurn(text: string): Promise<void> {
+  startTurn(text: string, attachments: readonly AdapterAttachment[] = []) {
+    return this.#start(text, attachments, false);
+  }
+
+  compact() {
+    const command = this.#hooks.compactCommand;
+    if (command) return this.#start("/" + command, [], true);
+  }
+
+  async #start(text: string, attachments: readonly AdapterAttachment[], manual: boolean) {
     const opening = this.#phase.type === "idle";
     if (opening) {
-      this.#mapping.beginTurn();
+      this.#mapping.beginTurn(manual);
       this.#opening = this.#runOpen();
     }
     const failure = await this.#opening;
@@ -265,8 +340,26 @@ class AcpSession implements AdapterSession {
     if (type === "closed") return;
     if (type !== "ready") throw new Error(acpTexts.didNotStart(this.#hooks.name));
     if (this.#prompted && !(await this.#passUpdatesOfLastTurn())) return;
-    if (!opening) this.#mapping.beginTurn();
-    while (this.#switching || this.#restoring) await (this.#switching ?? this.#restoring);
+    if (!opening) this.#mapping.beginTurn(manual);
+    const link = this.#link;
+    const sessionId = this.#sessionId;
+    if (!link || !sessionId) return;
+    this.#preparing = true;
+    let params;
+    try {
+      params = await acpInput(
+        this.#hooks,
+        this.#facts.prompt.image,
+        sessionId,
+        () => link.nextId,
+        text,
+        attachments,
+      );
+      while (this.#switching || this.#restoring || this.#changing)
+        await (this.#switching ?? this.#restoring ?? this.#changing);
+    } finally {
+      this.#preparing = false;
+    }
     if (this.#phase.type !== "ready") return;
     if (!this.#modes.verified) throw new Error(acpTexts.modeUnavailable(this.#hooks.name));
     if (this.#stopAsked) {
@@ -274,7 +367,8 @@ class AcpSession implements AdapterSession {
       this.#mapping.endTurn({ outcome: "interrupted" });
       return;
     }
-    this.#prompt(text);
+    if (manual && !this.#canCompact) throw new Error(acpTexts.noCompact(this.#hooks.name));
+    this.#prompt(params);
   }
 
   /**
@@ -298,16 +392,88 @@ class AcpSession implements AdapterSession {
     return true;
   }
 
-  compact(): void {}
-
-  steer(): void {}
+  steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void {
+    const phase = this.#phase;
+    const accepting = () =>
+      this.#phase === phase &&
+      phase.type === "prompting" &&
+      !phase.cancelSent &&
+      !this.#answered &&
+      !this.#outputEnded &&
+      this.#modes.verified &&
+      !this.#changing &&
+      !this.#switching;
+    if (!accepting() || !this.#sessionId || !this.#link) return;
+    this.#steering?.send(
+      key,
+      text,
+      attachments,
+      this.#hooks,
+      this.#facts.prompt.image,
+      this.#sessionId,
+      this.#link,
+      accepting,
+    );
+  }
 
   answer(key: string, answer: PersonAnswer): void {
     this.#requests.answer(key, answer);
   }
 
-  async setModel(): Promise<ModelSwitch> {
-    return { outcome: "refused", text: acpTexts.modelSwitch(this.#hooks.name) };
+  async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
+    if (!this.#hooks.models)
+      return { outcome: "refused", text: acpTexts.modelSwitch(this.#hooks.name) };
+    const failed = { outcome: "failed", text: acpTexts.modelRefused(this.#hooks.name) } as const;
+    if (this.#changing) return failed;
+    if (this.#phase.type === "idle") {
+      this.#open = { ...this.#open, model, thinkingLevel: level };
+      return { outcome: "switched" };
+    }
+    const previous = this.#switching;
+    let timer: unknown;
+    try {
+      const timeout = new Promise<ModelSwitch>((resolve) => {
+        timer = this.#clock.setTimeout(() => {
+          this.#fail(failed.text);
+          resolve(failed);
+        }, 9500);
+      });
+      this.#changing = (async () => {
+        await this.#opening;
+        await previous;
+        await this.#restoring;
+        return this.#change(model, level);
+      })();
+      return await Promise.race([this.#changing, timeout]);
+    } catch {
+      this.#fail(failed.text);
+      return failed;
+    } finally {
+      this.#clock.clearTimeout(timer);
+      this.#changing = undefined;
+    }
+  }
+
+  async #change(model: string | null, level: string | null): Promise<ModelSwitch> {
+    const text = acpTexts.modelRefused(this.#hooks.name);
+    const failed = { outcome: "failed", text } as const;
+    if (!this.#link || !this.#sessionId || this.#ended() || !this.#modes.verified) return failed;
+    const result = await this.#models.change(
+      model,
+      level,
+      this.#link,
+      this.#sessionId,
+      (answer) =>
+        !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
+        this.#modes.verified,
+      () => this.#fail(text),
+    );
+    if (this.#ended() || this.#outputEnded) return failed;
+    if (!this.#modes.verified) {
+      this.#fail(text);
+      return failed;
+    }
+    return result;
   }
 
   interrupt(): void {
@@ -316,7 +482,8 @@ class AcpSession implements AdapterSession {
     if (
       phase.type === "opening" ||
       phase.type === "between" ||
-      (phase.type === "ready" && (this.#switching || this.#restoring))
+      (phase.type === "ready" &&
+        (this.#preparing || this.#changing || this.#switching || this.#restoring))
     ) {
       this.#stopAsked = true;
     } else if (phase.type === "prompting" && !phase.cancelSent) {
@@ -340,6 +507,7 @@ class AcpSession implements AdapterSession {
   }
 
   async #switch(mode: PermissionMode): Promise<ModeSwitch> {
+    if (this.#changing) await this.#changing;
     if (this.#phase.type === "opening") await this.#opening;
     if (this.#restoring) await this.#restoring;
     const result = await this.#select(mode);
@@ -353,7 +521,9 @@ class AcpSession implements AdapterSession {
     const link = this.#link;
     if (!link || !this.#sessionId || this.#ended())
       return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
-    const result = await this.#modes.select(mode, link, this.#sessionId, requestMs);
+    const result = await this.#modes.select(mode, link, this.#sessionId, requestMs, (answer) =>
+      this.#models.observe(answer),
+    );
     if (this.#ended()) return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
     if (this.#modes.verified) this.#requests.verified();
     return result;
@@ -399,6 +569,7 @@ class AcpSession implements AdapterSession {
     this.#phase = { type: "closed" };
     this.#requests.end();
     this.#modes.close();
+    this.#steering?.close();
     this.#mapping.close();
     if (!this.#exit && link) await Promise.all([link.repliesQueued(), this.#cancelling]);
     if (sendClose) {
@@ -448,13 +619,23 @@ class AcpSession implements AdapterSession {
       const answered = await this.#ask("authenticate", { methodId: authMethod }, requestMs);
       if ("error" in answered) throw this.#failureOf(answered.error);
     }
+    if (this.#hooks.images && !this.#facts.prompt.image) this.#open.log(acpTexts.noImage(name));
     const answer = await this.#startConversation(link);
+    const fresh = this.#open.reference === undefined;
+    this.#models.observe(answer, fresh);
     const mode = this.#modes.mode;
     const result = this.#modes.open(answer) ?? (await this.#select(mode));
     if (result.outcome !== "switched") {
       if (result.outcome === "refused")
         this.#open.report({ type: "mode-refused", mode, text: result.text });
       throw new AcpFailure(result.text);
+    }
+    if (
+      this.#hooks.models &&
+      (!fresh || this.#open.model !== null || this.#open.thinkingLevel !== null)
+    ) {
+      const choice = await this.#change(this.#open.model, this.#open.thinkingLevel);
+      if (choice.outcome !== "switched") throw new AcpFailure(choice.text);
     }
     this.#opened = true;
     await link.settled();
@@ -506,30 +687,16 @@ class AcpSession implements AdapterSession {
 
   async #initialize(): Promise<void> {
     const { name } = this.#hooks;
-    const capabilities: ClientCapabilities = { ...clientCapabilities };
-    if (this.#hooks.clientMeta)
-      capabilities._meta = { ...capabilities._meta, ...this.#hooks.clientMeta };
     const answered = await this.#ask(
       "initialize",
-      {
-        protocolVersion: PROTOCOL_VERSION,
-        clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-        clientCapabilities: capabilities,
-      },
+      initializeParams(this.#hooks),
       initializeMs,
       acpTexts.didNotStart(name),
     );
     if ("error" in answered) {
       throw new AcpFailure(this.#agentText(answered.error.message) ?? acpTexts.didNotStart(name));
     }
-    const initialized = readInitialize(answered.result);
-    if (initialized === undefined) throw new AcpFailure(acpTexts.unreadableAnswer(name));
-    if (initialized.protocolVersion !== PROTOCOL_VERSION) {
-      throw new AcpFailure(acpTexts.protocolVersion(name));
-    }
-    if (isObject(answered.result) && this.#hooks.clientAccepted?.(answered.result._meta) === false)
-      throw new AcpFailure(acpTexts.modeUnavailable(name));
-    this.#facts = initialized.facts;
+    this.#facts = validateInitialize(this.#hooks, answered.result);
   }
 
   #isolation() {
@@ -590,7 +757,8 @@ class AcpSession implements AdapterSession {
         update.sessionUpdate === "current_mode_update" ||
         update.sessionUpdate === "config_option_update"
       ) {
-        if (this.#modes.update(update) && this.#opened && !this.#restoring) {
+        if (update.sessionUpdate === "config_option_update") this.#models.observe(update);
+        if (this.#modes.update(update) && this.#opened && !this.#restoring && !this.#changing) {
           const text = acpTexts.modeChanged(this.#hooks.name);
           this.#open.log(`${text} in session ${this.#open.sessionId}`);
           if (this.#phase.type === "prompting") this.#mapping.notice(text);
@@ -599,6 +767,33 @@ class AcpSession implements AdapterSession {
           });
         }
         return;
+      }
+      if (update.sessionUpdate === "available_commands_update") {
+        this.#canCompact = false;
+        if (this.#hooks.commands || this.#hooks.compactCommand) {
+          let valid = true;
+          const commands = acpCommands(this.#hooks, update.availableCommands, (reason) => {
+            if (reason === badCommandReason) valid = false;
+            this.#open.drop(reason);
+          });
+          if (commands) {
+            this.#canCompact =
+              valid && commands.some((row) => row.name === this.#hooks.compactCommand);
+            if (this.#hooks.commands) this.#open.report({ type: "commands", commands });
+          }
+        }
+        return;
+      }
+      if (this.#phase.type === "prompting") {
+        this.#steering?.receive(update);
+        if (this.#answered) return;
+        if (
+          update.sessionUpdate === "usage_update" ||
+          update.sessionUpdate === "compaction_update"
+        ) {
+          this.#mapping.conversation(update, !!this.#hooks.contextUsage);
+          return;
+        }
       }
       if (
         update.sessionUpdate === "subagent_update" &&
@@ -614,14 +809,17 @@ class AcpSession implements AdapterSession {
       );
   }
 
-  #prompt(text: string): void {
+  #prompt(params: Awaited<ReturnType<typeof acpInput>>): void {
     const link = this.#link;
     const sessionId = this.#sessionId;
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
     this.#prompted = true;
+    this.#answered = false;
+    this.#steering =
+      this.#hooks.steer && new AcpSteering(this.#hooks.steer, (event) => this.#open.report(event));
     link
-      .request("session/prompt", { sessionId, prompt: [{ type: "text", text }] })
+      .request("session/prompt", params)
       .then(
         (result) =>
           this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined }),
@@ -637,12 +835,17 @@ class AcpSession implements AdapterSession {
   #promptFailed(error: unknown): void {
     if (error instanceof RequestError) {
       this.#promptAnswered({ error: { code: error.code, message: error.message } });
-    } else if (error instanceof TooManyRequests && this.#phase.type === "prompting") {
+    } else if (
+      (error instanceof PromptTooLarge || error instanceof TooManyRequests) &&
+      this.#phase.type === "prompting"
+    ) {
       this.#phase = { type: "ready" };
-      this.#open.report({
-        type: "turn-ended",
+      this.#mapping.endTurn({
         outcome: "failed",
-        error: acpTexts.didNotAnswer(this.#hooks.name),
+        error:
+          error instanceof PromptTooLarge
+            ? acpTexts.tooLarge
+            : acpTexts.didNotAnswer(this.#hooks.name),
       });
     }
   }
@@ -650,9 +853,21 @@ class AcpSession implements AdapterSession {
   #promptAnswered(answer: Parameters<typeof promptAnswerEnd>[1]): void {
     if (this.#phase.type !== "prompting") return;
     this.#requests.end();
-    if (this.#restoring) {
-      this.#phase = { type: "prompting", cancelSent: true };
-      void this.#restoring.then(() => this.#promptAnswered(answer));
+    this.#answered = true;
+    const finish = () => this.#finish(answer);
+    if (this.#steering)
+      this.#steering.finish(this.#clock, requestMs, finish, () =>
+        this.#fail(acpTexts.didNotAnswer(this.#hooks.name)),
+      );
+    else finish();
+  }
+
+  #finish(answer: Parameters<typeof promptAnswerEnd>[1]) {
+    if (this.#phase.type !== "prompting") return;
+    this.#steering?.close();
+    const change = this.#restoring ?? this.#changing;
+    if (change) {
+      void change.then(() => this.#finish(answer));
       return;
     }
     this.#phase = { type: "ready" };
@@ -686,7 +901,7 @@ class AcpSession implements AdapterSession {
         return "opening";
       return;
     }
-    if (this.#phase.type !== "prompting" || this.#phase.cancelSent) return;
+    if (this.#phase.type !== "prompting" || this.#phase.cancelSent || this.#answered) return;
     if (request !== undefined) {
       if (method !== "session/prompt") return;
       if (session === undefined) return "turn";
@@ -750,6 +965,7 @@ class AcpSession implements AdapterSession {
     if (this.#exitReported) return;
     this.#exitReported = true;
     if (this.#phase.type !== "closed") this.#phase = { type: "exited" };
+    this.#steering?.close();
     this.#mapping.close();
     this.#open.report({
       type: "exited",

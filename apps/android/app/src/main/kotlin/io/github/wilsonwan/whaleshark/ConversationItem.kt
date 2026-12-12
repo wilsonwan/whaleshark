@@ -81,7 +81,7 @@ internal fun ConversationItem(
             .padding(vertical = 6.dp)
     ) {
         when (val content = item.content) {
-            is ItemContent.User -> UserText(content.text)
+            is ItemContent.User -> UserText(content)
             is ItemContent.Page -> PageCard(content, agent, item.time, openPage)
             is ItemContent.Agent -> {
                 val source = checkNotNull(row.markdown)
@@ -174,24 +174,45 @@ private fun PageCard(
 }
 
 @Composable
-private fun UserText(text: String) {
+private fun UserText(message: ItemContent.User) {
+    val text = message.text
+    val label =
+        remember(message) {
+            buildList {
+                    if (text.isNotEmpty()) add(text)
+                    message.attachments.forEach { add(revealHidden(it.description()).text) }
+                }
+                .joinToString("\n", prefix = "You: ")
+        }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
-    Copyable(text) {
+    @Composable
+    fun Body() {
         Column(Modifier.background(MaterialTheme.colorScheme.secondaryContainer).padding(10.dp)) {
-            Text(
-                text,
-                Modifier.semantics { contentDescription = "You: $text" },
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = if (expanded) Int.MAX_VALUE else 12,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = {
-                    overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
-                },
-            )
+            for ((index, file) in message.attachments.withIndex()) {
+                Box(
+                    Modifier.clearAndSetSemantics {
+                        if (index == 0 && text.isEmpty()) contentDescription = label
+                    }
+                ) {
+                    Revealed(file.description())
+                }
+            }
+            if (text.isNotEmpty() || message.attachments.isEmpty())
+                Text(
+                    text,
+                    Modifier.semantics { contentDescription = label },
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = if (expanded) Int.MAX_VALUE else 12,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = {
+                        overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
+                    },
+                )
             if (!expanded && overflow) Action("Show more", "show-more") { expanded = true }
         }
     }
+    if (text.isEmpty()) Body() else Copyable(text) { Body() }
 }
 
 @Composable
