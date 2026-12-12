@@ -282,6 +282,108 @@ async function askTool(
 }
 
 export const standInScripts: Record<string, StandInScript> = {
+  async check(player) {
+    switch (player.turns) {
+      case 0:
+        await say(player, ["ok"], "reply");
+        break;
+      case 1: {
+        const command = "printf whaleshark > command-check.txt";
+        if (!player.environmentNames.includes("STAND_IN_PREAUTHORISED"))
+          return askTool(player, { command });
+        await runTool(
+          player,
+          { title: command, kind: "execute", rawInput: { command } },
+          { rawOutput: { exitCode: 0 } },
+        );
+        break;
+      }
+      case 2:
+        return standInScripts.background!(player);
+      case 3:
+        await runTool(
+          player,
+          {
+            title: "Edit notes",
+            kind: "edit",
+            content: [{ type: "diff", path: "notes.txt", oldText: "two", newText: "deux" }],
+          },
+          {},
+        );
+        break;
+      case 4:
+        await say(player, ["deux"], "resume");
+        break;
+      case 5: {
+        const answer = (await player.request("elicitation/create", {
+          sessionId: player.sessionId,
+          message: "Choose red or blue",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: { colour: { type: "string", enum: ["Red", "Blue"] } },
+          },
+        })) as { content?: { colour: string } };
+        await say(player, [answer.content?.colour ?? "unavailable"], "answer");
+        break;
+      }
+    }
+    return { stopReason: "end_turn" };
+  },
+  async unavailable(player) {
+    await say(player, ["Permission denied. The user is unavailable."], "automation");
+    return { stopReason: "end_turn" };
+  },
+  async background(player) {
+    await say(player, ["Background work started."], "background");
+    await untilReleased(player);
+    return { stopReason: "end_turn" };
+  },
+  async "copilot-event"(player) {
+    await player.write({
+      jsonrpc: "2.0",
+      method: "github.com/copilot/sessionEvent",
+      params: { sessionId: player.sessionId },
+    });
+    return { stopReason: "end_turn" };
+  },
+  async "policy-change"(player) {
+    await player.update({
+      sessionUpdate: "config_option_update",
+      configOptions:
+        player.words[0] === "missing"
+          ? undefined
+          : [
+              ...(player.words[0] === "no-mode"
+                ? []
+                : [
+                    {
+                      id: "mode",
+                      type: "select",
+                      category: "mode",
+                      currentValue: "interactive",
+                      options: [{ value: "interactive", name: "Interactive" }],
+                    },
+                  ]),
+              {
+                id: "allow_all",
+                type: "select",
+                currentValue: "off",
+                options: [{ value: "off", name: "Off" }],
+              },
+              {
+                id: "sandbox",
+                type: "select",
+                currentValue: player.words[0] === "no-mode" ? "off" : "on",
+                options: [
+                  { value: "off", name: "Off" },
+                  { value: "on", name: "On" },
+                ],
+              },
+            ],
+    });
+    return askTool(player);
+  },
   async default(player) {
     await player.update(chunk("agent_thought_chunk", thoughtPieces[0] as string, "thought_1"));
     for (const piece of thoughtPieces.slice(1)) {
@@ -530,22 +632,29 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async "ask-ending"(player) {
-    void player.request("session/request_permission", {
-      sessionId: player.sessionId,
-      toolCall: {
-        toolCallId: player.callId(),
-        title: "pnpm test",
-        kind: "execute",
-        rawInput: { command: "pnpm test" },
-      },
-      options: permissionOptions(),
-    });
-    void player.request("elicitation/create", {
-      sessionId: player.sessionId,
-      message: "Finish",
-      mode: "form",
-      requestedSchema: { type: "object", properties: { note: { type: "string" } } },
-    });
+    const personal = player.words[1] === "trust";
+    void player.request(
+      "session/request_permission",
+      personal
+        ? trustPermission(player.sessionId, process.cwd())
+        : {
+            sessionId: player.sessionId,
+            toolCall: {
+              toolCallId: player.callId(),
+              title: "pnpm test",
+              kind: "execute",
+              rawInput: { command: "pnpm test" },
+            },
+            options: permissionOptions(),
+          },
+    );
+    if (!personal)
+      void player.request("elicitation/create", {
+        sessionId: player.sessionId,
+        message: "Finish",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { note: { type: "string" } } },
+      });
     await untilReleased(player);
     if (player.words[0] === "exit") return player.exit(1);
     if (player.words[0] === "eof") {
@@ -794,6 +903,15 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "autopilot",
+  "plan",
+  "no-mode",
+  "no-config",
+  "sandbox",
+  "sandbox-selected",
+  "missing-selected",
+  "unknown-sandbox",
+  "mismatch",
   "startup",
   "version2",
   "auth",

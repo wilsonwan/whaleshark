@@ -1,6 +1,11 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { migrations } from "./migrations.ts";
+import { SessionStore } from "./session-store.ts";
+import { openStorage } from "./storage.ts";
+import { temporaryFolder } from "./test-support.ts";
 
 function databaseAt(version: number): DatabaseSync {
   const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
@@ -42,5 +47,76 @@ describe("migration 6", () => {
     ).run();
     expect(db.prepare("SELECT trust FROM projects").get()).toEqual({ trust: "ask" });
     expect(db.prepare("SELECT mode FROM sessions").get()).toEqual({ mode: "full-access" });
+  });
+});
+
+describe("migration 20", () => {
+  function sessions(db: DatabaseSync) {
+    db.exec(`
+      INSERT INTO projects (id, name, path) VALUES ('p', 'api', '/project');
+      INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
+        VALUES ('s', 'p', 'fake', '', 'idle', 1, 1, 0), ('sender', 'p', 'fake', '', 'idle', 1, 1, 0);
+    `);
+  }
+
+  test("the backup keeps the old queue and its entries migrate without a sender", async () => {
+    const folder = await temporaryFolder();
+    onTestFinished(folder.remove);
+    const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+    const previous = await openStorage({ ...options, migrations: migrations.slice(0, 19) });
+    sessions(previous.db);
+    const entries = ["follow-up", "steer", "pending", "held"].map((kind, index) => {
+      previous.db
+        .prepare("INSERT INTO queue_entries VALUES ('s', ?, ?, ?, ?, ?)")
+        .run(kind, index, kind, kind, index);
+      return { id: kind, kind, text: kind, at: index };
+    });
+    previous.db.close();
+
+    const { db, backupsFolder } = await openStorage({
+      ...options,
+      migrations: migrations.slice(0, 20),
+    });
+    onTestFinished(() => db.close());
+    expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(20);
+    const backups = readdirSync(backupsFolder);
+    expect(backups).toHaveLength(1);
+    const backup = new DatabaseSync(join(backupsFolder, backups[0]), { readOnly: true });
+    onTestFinished(() => backup.close());
+    expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(19);
+    expect(
+      backup.prepare("SELECT id, kind, text, at FROM queue_entries ORDER BY position").all(),
+    ).toEqual(entries);
+    const store = new SessionStore(db);
+    expect(store.queueWithTexts("s")).toStrictEqual(entries);
+    expect(store.queue("s")).toStrictEqual(entries.map(({ id, kind, at }) => ({ id, kind, at })));
+  });
+
+  test("holding and returning entries keep each sender, ceiling and hop count", () => {
+    const db = databaseAt(20);
+    onTestFinished(() => db.close());
+    sessions(db);
+    const store = new SessionStore(db);
+    const entries = (["follow-up", "steer", "steer"] as const).map((kind, i) => ({
+      id: String(i),
+      kind,
+      text: `message ${i}`,
+      at: i,
+      origin: { session: "sender", ceiling: "accept-edits" as const, hops: i + 1 },
+    }));
+    for (const entry of entries) store.appendEntry("s", entry);
+    store.holdEntry("s", "0");
+    expect(store.session("s")?.queueVersion).toBe(4);
+    store.setSteerPending("s", "2", true);
+    expect(store.steersToFront("s")).toEqual(["1", "2"]);
+    const reordered = [
+      { ...entries[1], kind: "follow-up" },
+      { ...entries[2], kind: "held" },
+      { ...entries[0], kind: "held" },
+    ];
+    expect(store.queueWithTexts("s")).toEqual(reordered);
+    expect(store.queue("s")).toEqual(
+      reordered.map(({ id, kind, at, origin }) => ({ id, kind, at, origin })),
+    );
   });
 });

@@ -6,6 +6,8 @@ import {
   isMethodName,
   methods,
   maxFileBytes,
+  maxDataBytes,
+  transferSchema,
   type KnownEvent,
   type MethodName,
   type MethodSpec,
@@ -61,7 +63,15 @@ export type ServerEventMessage =
   | ({ kind: "event"; connection: number } & KnownEvent)
   | { kind: "invalid" };
 
+export type ServerData = {
+  kind: "data";
+  machine: string;
+  connection: number;
+  transfer: number;
+  bytes: Uint8Array;
+};
 export interface RequestOptions {
+  connection?: number;
   /**
     How long the main process waits for the reply before it answers `timeout`, in milliseconds,
     from 30 seconds to 10 minutes. 30 seconds when missing or out of that range.
@@ -91,6 +101,7 @@ export interface DesktopServer {
   retry(): void;
   /** Calls the listener with each change of state. Returns an unsubscribe. */
   onStateChange(listener: (state: ServerState) => void): () => void;
+  onData?(listener: (data: DataMessage) => void): () => void;
   /** Calls the listener with each event. Returns an unsubscribe. */
   onEvent(listener: (event: ServerEventMessage) => void): () => void;
 }
@@ -298,6 +309,23 @@ export function readEvent(value: unknown): ServerEventMessage | undefined {
   } as ServerEventMessage;
 }
 
+type DataMessage = ServerData | { kind: "invalid" };
+
+function readData(frame: Record<string, unknown>): DataMessage {
+  const { machine, connection, bytes } = frame;
+  const transfer = transferSchema.safeParse(frame.transfer);
+  if (
+    !isText(machine) ||
+    !isCount(connection) ||
+    !transfer.success ||
+    !(bytes instanceof Uint8Array) ||
+    bytes.byteLength < 1 ||
+    bytes.byteLength > maxDataBytes
+  )
+    return { kind: "invalid" };
+  return { kind: "data", machine, connection, transfer: transfer.data, bytes };
+}
+
 const serverMethods = [
   "getState",
   "request",
@@ -318,6 +346,7 @@ export function unavailableServer(machine: string): DesktopServer {
     upload: async () => offline,
     onStateChange: () => () => {},
     onEvent: () => () => {},
+    onData: () => () => {},
     retry: () => {},
   };
 }
@@ -347,7 +376,11 @@ function listeners<T>() {
 }
 
 function channels() {
-  return { states: listeners<ServerState>(), events: listeners<ServerEventMessage>() };
+  return {
+    states: listeners<ServerState>(),
+    events: listeners<ServerEventMessage>(),
+    data: listeners<DataMessage>(),
+  };
 }
 
 interface Link {
@@ -434,6 +467,7 @@ export function readServers(
       link.changes.states.send(link.state);
       link.changes.states.clear();
       link.changes.events.clear();
+      link.changes.data.clear();
     }
     for (const summary of list) {
       const link = linkFor(summary.id);
@@ -481,8 +515,16 @@ export function readServers(
     if (!validMachine(id)) return;
     const link = links.get(id);
     if (!link?.active || link.state?.state !== "connected") return;
-    const number = record(value)?.connection;
+    const message = record(value);
+    const number = message?.connection;
     if (isCount(number) && number !== link.state.connection) return;
+    if (message?.kind === "data") {
+      if (isText(message.machine) && message.machine !== id) return;
+      const data = readData(message);
+      link.changes.data.send(data);
+      if (link === current) chosen.data.send(data);
+      return;
+    }
     if (!machines && (machineOf(value) ?? localMachine) !== id) return;
     const event = readEvent(value);
     if (!event) return;
@@ -584,6 +626,7 @@ export function readServers(
       },
       onStateChange: changes.states.add,
       onEvent: changes.events.add,
+      onData: changes.data.add,
     };
   }
   return {

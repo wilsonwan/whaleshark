@@ -107,13 +107,22 @@ export const localBackoff: Backoff = { firstWaitMs, longestWaitMs, stableMs };
 export const sshBackoff: Backoff = { firstWaitMs: 1_000, longestWaitMs: 30_000, stableMs: 60_000 };
 
 /** An event from the server, as the page receives it. */
-export interface ServerEvent {
-  machine: string;
-  /** The connection it arrived on. */
-  connection: number;
-  name: string;
-  data: Record<string, unknown>;
-}
+export type ServerEvent =
+  | {
+      kind: "data";
+      machine: string;
+      connection: number;
+      transfer: number;
+      bytes: Uint8Array;
+    }
+  | {
+      kind?: "event";
+      machine: string;
+      /** The connection it arrived on. */
+      connection: number;
+      name: string;
+      data: Record<string, unknown>;
+    };
 
 /** The outcome of a request from the page. */
 export type RequestOutcome =
@@ -162,6 +171,7 @@ interface Attempt {
   timedOut: boolean;
   /** Requests that timed out and are still waiting in the client connection. */
   timedOutRequests: number;
+  transfers: Map<number, { detaching: boolean }>;
   dictation?: string;
   lastEnded?: string;
 }
@@ -326,6 +336,12 @@ export class ServerConnection {
   cancelTransfers(): void {
     this.#pageGeneration++;
     const attempt = this.#attempt;
+    if (attempt) {
+      for (const [transfer, state] of attempt.transfers) {
+        if (state.detaching) continue;
+        void this.#request("terminals.detach", { transfer });
+      }
+    }
     if (attempt?.dictation) {
       this.#cancelDictation(attempt, attempt.dictation);
       attempt.dictation = undefined;
@@ -392,6 +408,30 @@ export class ServerConnection {
     if (!attempt || connection === undefined || attempt.client.end) {
       return { outcome: "failure", machine, reason: "not_connected" };
     }
+    if (
+      method.startsWith("terminals.") &&
+      options &&
+      typeof options === "object" &&
+      "connection" in options &&
+      options.connection !== connection
+    ) {
+      return { outcome: "failure", machine, reason: "connection_lost" };
+    }
+    const transfer = (parsed.data as { transfer?: number }).transfer;
+    let reservation = transfer === undefined ? undefined : attempt.transfers.get(transfer);
+    if (method === "terminals.attach" && transfer !== undefined) {
+      if (reservation)
+        return {
+          outcome: "error",
+          machine,
+          code: "invalid_params",
+          message: "That transfer is still in use.",
+        };
+      reservation = { detaching: false };
+      attempt.transfers.set(transfer, reservation);
+    } else if (method === "terminals.detach" && reservation) {
+      reservation.detaching = true;
+    }
     return new Promise<RequestOutcome>((resolve) => {
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -406,6 +446,20 @@ export class ServerConnection {
         }
       }, requestTimeout(options));
       const settle = (outcome: RequestOutcome) => {
+        if (
+          transfer !== undefined &&
+          reservation &&
+          reservation === attempt.transfers.get(transfer) &&
+          ((method === "terminals.detach" && outcome.outcome === "result") ||
+            (method === "terminals.attach" &&
+              !reservation.detaching &&
+              outcome.outcome === "error" &&
+              outcome.code !== "invalid_result"))
+        ) {
+          attempt.transfers.delete(transfer);
+        } else if (method === "terminals.detach" && reservation && outcome.outcome === "error") {
+          reservation.detaching = false;
+        }
         clearTimeout(timer);
         if (timedOut) attempt.timedOutRequests--;
         else resolve(outcome);
@@ -518,6 +572,7 @@ export class ServerConnection {
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
     const attempt: Attempt = {
+      transfers: new Map(),
       timedOut: false,
       timedOutRequests: 0,
       client: new ClientConnection({
@@ -525,6 +580,23 @@ export class ServerConnection {
         write: (bytes) => attempt.carrier?.write(bytes),
         unsentBytes: () => attempt.carrier!.unsentBytes(),
         close: () => attempt.carrier?.close(),
+        onData: (transfer, bytes) => {
+          const { connection } = attempt;
+          if (this.#attempt !== attempt || connection === undefined || !this.#page) return;
+          if (attempt.transfers.get(transfer)?.detaching) return;
+          this.#forward(
+            attempt,
+            this.#page,
+            {
+              kind: "data",
+              machine: this.#machine,
+              connection,
+              transfer,
+              bytes: Uint8Array.from(bytes),
+            },
+            bytes.byteLength,
+          );
+        },
         onEvent: (event) => this.#onEvent(attempt, event),
         onEnd: (end) => this.#onEnd(attempt, end),
       }),
@@ -641,6 +713,8 @@ export class ServerConnection {
     if (this.#attempt !== attempt || connection === undefined) return;
     if (event.name === "directory.changed") this.directory.change(event.data);
     if (!page) return;
+    if (event.name === "terminals.resync" && attempt.transfers.get(event.data.transfer)?.detaching)
+      return;
     if (event.name === "dictation.ended") {
       attempt.lastEnded = event.data.dictation;
       if (attempt.dictation === event.data.dictation) attempt.dictation = undefined;
@@ -651,7 +725,10 @@ export class ServerConnection {
       name: event.name,
       data: event.data,
     };
-    const size = encoder.encode(JSON.stringify(forwarded)).length;
+    this.#forward(attempt, page, forwarded, encoder.encode(JSON.stringify(forwarded)).length);
+  }
+
+  #forward(attempt: Attempt, page: PageSink, forwarded: ServerEvent, size: number) {
     // One event always fits when the page holds none, so a large one cannot block forever.
     if (
       this.#unacked.length > 0 &&

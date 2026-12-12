@@ -1,3 +1,5 @@
+import { writeTestShell } from "../apps/server/src/terminals/test-shell.ts";
+import { terminalProcesses } from "./smoke-terminals.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
@@ -122,6 +124,7 @@ export async function runSmoke(
   for (const signal of stopSignals) signals.on(signal, onSignal);
   const folders: string[] = [];
   let exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined;
+  let terminals: ReturnType<typeof terminalProcesses> | undefined;
   let log = "";
   const fail = (reason: string) => {
     report(`${reason}\nThe server's log:\n${log}`);
@@ -151,6 +154,8 @@ export async function runSmoke(
       }
     }
 
+    const shell = options.server ? undefined : writeTestShell(join(userData, "bin"));
+    if (shell) terminals = terminalProcesses(dataDir, shell);
     const server = spawn(
       options.server?.executable ?? process.execPath,
       [
@@ -164,6 +169,8 @@ export async function runSmoke(
           ...(options.env ?? process.env),
           HOME: home,
           ...(!options.server && {
+            SHELL: shell,
+            WHALESHARK_TERMINAL_HOST: "detached",
             GIT_CONFIG_NOSYSTEM: "1",
             GIT_CONFIG_GLOBAL: join(userData, "home", ".gitconfig"),
           }),
@@ -222,6 +229,7 @@ export async function runSmoke(
       child?.kill("SIGKILL");
       await exited;
     }
+    await terminals?.stop();
     for (const folder of folders) await rm(folder, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);
   }

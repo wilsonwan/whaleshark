@@ -334,10 +334,14 @@ describe("requests", () => {
 
   test("a question at its largest, answered, fits in 1 MiB with every label and choice kept", () => {
     const labels = (question: number) =>
-      Array.from({ length: 16 }, (_, option) => `${question}-${option}-${text("🐋", 190)}`);
+      Array.from(
+        { length: 16 },
+        (_, option) => text("\u0001", 198) + String.fromCharCode(16 + question, 16 + option),
+      );
+    const answeredBy = { session: text("\u0001", 200) };
     const questions = Array.from({ length: 8 }, (_, question) => ({
       text: text("\u0001", 4000),
-      header: text("🐋", 100),
+      header: text("\u0001", 100),
       options: labels(question).map((label) => ({ label, description: text("\u0001", 4000) })),
       multiple: true,
       written: true,
@@ -348,10 +352,11 @@ describe("requests", () => {
     }));
     const content = itemContentSchema.parse({
       kind: "request",
-      request: "r1",
+      request: text("r", 64),
       details: { kind: "question", questions },
       outcome: "answered",
       answers,
+      answeredBy,
     });
     expect(jsonBytes(content)).toBeGreaterThan(maxContentBytes);
     const fitted = fitContent(content).content;
@@ -363,6 +368,11 @@ describe("requests", () => {
     expect(
       fitted.details.questions.map((question) => question.options.map((o) => o.label)),
     ).toEqual(questions.map((_, question) => labels(question)));
+    expect(fitted.answeredBy).toEqual(answeredBy);
+    const last = Number.MAX_SAFE_INTEGER;
+    expect(
+      jsonBytes({ ...fitted, id: text("🐋", 100), seq: last, rev: last, time: last }),
+    ).toBeLessThanOrEqual(maxItemBytes);
     expect(fitted.answers?.map((answer) => answer.chosen)).toEqual(answers.map((a) => a.chosen));
     // 152 strings are cut, and one more character in each adds at most 6 bytes: 912 in all.
     expect(jsonBytes(fitted)).toBeGreaterThan(maxContentBytes - 1024);

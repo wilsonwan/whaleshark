@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -20,9 +21,13 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 @Composable
 internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: () -> Unit) {
     val form = sessions.newSession
+    val filter by machine.project.collectAsState()
+    RetainedEffect(form) {
+        form.restore(filter)
+        onRetire { form.close() }
+    }
     val connection = machine.state() as? Connected
     val directory = machine.directory()
-    val filter by machine.project.collectAsState()
     val list = remember(directory, filter) { directory.sessionList(filter) }
     val agents = sessions.agents
     val read = agents.current(connection)
@@ -39,6 +44,10 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
             read == null -> "Loading agents."
             read is SessionResult.Failure -> read.message
             choices.agent == null -> "No agent can run"
+            form.unavailable -> "Choose an available model and thinking level or use Default."
+            !choices.choice.offeredBy(
+                connection?.let { sessions.models.offered(it, choices.agent.id) }
+            ) -> "Waiting for the model list."
             warning != null -> warning
             !draft.sendable -> "Enter a message."
             else -> null
@@ -117,6 +126,30 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                         form.chooseMode(agent, it)
                     }
                 }
+            if (connection != null && read is SessionResult.Success && agent != null) {
+                ModelControls(
+                    sessions.models,
+                    connection,
+                    agent,
+                    choices.choice,
+                    busy,
+                    starting = true,
+                ) {
+                    form.chooseModel(connection, agent.id, choices.choice, it)
+                }
+                if (!busy && form.unavailable)
+                    MessageLine(
+                        "The chosen model or thinking level is no longer offered. Choose again or use Default."
+                    )
+                if (
+                    !busy &&
+                        choices.choice.model != null &&
+                        sessions.models.offered(connection, agent.id) == null
+                )
+                    Action("Use Default", "reset-model") {
+                        form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
+                    }
+            }
             DraftField(
                 draft,
                 "Message",
@@ -144,11 +177,12 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
 }
 
 @Composable
-private fun Choice(
+internal fun Choice(
     label: String,
     tag: String,
     value: String?,
     enabled: Boolean,
+    busy: Boolean = false,
     options: LazyListScope.(() -> Unit) -> Unit,
 ) {
     var open by remember(enabled) { mutableStateOf(false) }
@@ -158,14 +192,17 @@ private fun Choice(
         modifier =
             Modifier.heightIn(min = 48.dp).testTag(tag).semantics {
                 contentDescription = label
-                if (value != null) stateDescription = value
+                if (value != null)
+                    stateDescription = revealHidden(value).text + if (busy) ", busy" else ""
             },
     ) {
         Text(
-            if (value == null) label else "$label · $value",
+            revealHidden(if (value == null) label else "$label · $value"),
+            inlineContent = marks,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp))
     }
     if (open) {
         val close = { open = false }

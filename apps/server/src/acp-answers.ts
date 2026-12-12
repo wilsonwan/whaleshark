@@ -74,8 +74,8 @@ export interface ModeChoice {
   current: boolean;
 }
 
-const namesPlanMode = (id: string, name: unknown) =>
-  /\bplan(?:ning)?\b/iu.test(`${id} ${typeof name === "string" ? name : ""}`);
+const excludedMode = (id: string, name: unknown) =>
+  /\b(?:plan(?:ning)?|autopilot)\b/iu.test(`${id} ${typeof name === "string" ? name : ""}`);
 
 function offered(option: Record<string, unknown>): Record<string, unknown>[] {
   if (!Array.isArray(option.options)) return [];
@@ -89,7 +89,7 @@ function offered(option: Record<string, unknown>): Record<string, unknown>[] {
 /**
  * How to select `base` in the agent's answer to `session/new`, `session/resume` or `session/load`:
  * through the select option of category `mode` that offers it, else through the agent's modes.
- * It never chooses a mode or a value that names plan mode.
+ * It never chooses a mode or a value that names plan mode or autopilot.
  */
 export function chooseMode(answer: unknown, base: string): ModeChoice | undefined {
   if (!isRecord(answer) || !readId(base)) return undefined;
@@ -100,7 +100,7 @@ export function chooseMode(answer: unknown, base: string): ModeChoice | undefine
       const configId = readId(option.id);
       for (const entry of offered(option)) {
         if (entry.value !== base) continue;
-        if (choice || namesPlanMode(base, entry.name)) return undefined;
+        if (choice || excludedMode(base, entry.name)) return undefined;
         if (configId)
           choice = {
             target: { type: "config", configId, value: base },
@@ -113,8 +113,7 @@ export function chooseMode(answer: unknown, base: string): ModeChoice | undefine
   if (isRecord(modes) && Array.isArray(modes.availableModes)) {
     const matches = modes.availableModes.filter((mode) => isRecord(mode) && mode.id === base);
     const [entry] = matches;
-    if (matches.length > 1 || (isRecord(entry) && namesPlanMode(base, entry.name)))
-      return undefined;
+    if (matches.length > 1 || (isRecord(entry) && excludedMode(base, entry.name))) return undefined;
     if (entry)
       choice ??= { target: { type: "mode", modeId: base }, current: modes.currentModeId === base };
   }

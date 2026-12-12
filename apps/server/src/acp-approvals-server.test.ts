@@ -17,6 +17,7 @@ import {
 } from "./acp-server-support.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import {
   addProject,
   agentPids,
@@ -48,11 +49,11 @@ afterEach(() => {
   expect(readdirSync(home).filter((name) => name !== ".acp-stand-in")).toEqual([]);
 });
 
-async function openSession(mode: PermissionMode = "ask", setup = "acp") {
+async function openSession(mode: PermissionMode = "ask", setup = "acp", hooks = antigravity) {
   const server = await begin(setup);
   const client = await connect();
   const project = await addProject(client);
-  const session = await startSession(client, antigravity.id, project, mode);
+  const session = await startSession(client, hooks.id, project, mode);
   const items = async () => known(await timeline(client, session));
   const ask = async (text: string, count = 1) => {
     await client.client.call("sessions.send", { session, text });
@@ -301,9 +302,9 @@ test("SIGTERM cancels the approval and the next send resumes the same session", 
   expect(lastAgentText(known(await timeline(client, session)))).toBe("default");
 });
 
-describe("questions in full access", () => {
+describe.each([antigravity, copilot])("questions in full access with $name", (hooks) => {
   test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
-    const { ask, finish } = await openSession("full-access");
+    const { ask, finish } = await openSession("full-access", "acp", hooks);
     const [request] = await ask("question");
     expect(request.details).toMatchObject({
       kind: "question",
@@ -342,7 +343,7 @@ describe("questions in full access", () => {
   });
 
   test("an unsupported property and a URL are cancelled with one notice each", async () => {
-    const { client, session, items } = await openSession("full-access");
+    const { client, session, items } = await openSession("full-access", "acp", hooks);
     expect(await turn(client, session, "question-other")).toBe("done");
     const all = await items();
     expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
@@ -355,7 +356,7 @@ describe("questions in full access", () => {
   test.each(["question-secret", "question-secret form", "question-secret field"])(
     "%s is cancelled and its contents reach neither the app nor the logs",
     async (script) => {
-      const { client, server, session, items } = await openSession("full-access");
+      const { client, server, session, items } = await openSession("full-access", "acp", hooks);
       expect(await turn(client, session, script)).toBe("done");
       const all = await items();
       expect(all.some((item) => item.kind === "request")).toBe(false);
@@ -467,24 +468,35 @@ describe("switching permission modes", () => {
   });
 });
 
-test("agent trust questions during opening and prompting both reach a person in full access", async () => {
-  const { session, client, project, ask, finish } = await openSession("full-access");
-  chooseStartScript("trust-ask");
-  const [opening] = await ask("trust-ask");
-  expect(approval(opening).title).toBe("Trust this folder?");
-  expect(sentMethods(session)).not.toContain("session/prompt");
-  await client.client.call("sessions.answer", {
-    session,
-    request: opening.request,
-    answer: choose(opening, true),
-  });
-  const [prompt] = await waitForOpenRequests(client, session);
-  expect(prompt.request).not.toBe(opening.request);
-  expect(approval(prompt).title).toBe("Trust this folder?");
-  const all = await finish(prompt, choose(prompt, false));
-  expect(lastAgentText(all)).toBe(askText("reject_once"));
-  expect((await entityData(client, "project", project)).trust).toBe("trusted");
-});
+test.each([
+  [antigravity, true],
+  [copilot, true],
+  [copilot, false],
+] as const)(
+  "agent trust questions reach a person during opening and prompting with %o, initial grant %s",
+  async (hooks, grant) => {
+    const { session, client, project, ask, finish } = await openSession(
+      "full-access",
+      "acp",
+      hooks,
+    );
+    chooseStartScript("trust-ask");
+    const [opening] = await ask("trust-ask");
+    expect(approval(opening).title).toBe("Trust this folder?");
+    expect(sentMethods(session)).not.toContain("session/prompt");
+    await client.client.call("sessions.answer", {
+      session,
+      request: opening.request,
+      answer: choose(opening, grant),
+    });
+    const [prompt] = await waitForOpenRequests(client, session);
+    expect(prompt.request).not.toBe(opening.request);
+    expect(approval(prompt).title).toBe("Trust this folder?");
+    const all = await finish(prompt, choose(prompt, !grant));
+    expect(lastAgentText(all)).toBe(askText(grant ? "reject_once" : "allow_once"));
+    expect((await entityData(client, "project", project)).trust).toBe("trusted");
+  },
+);
 
 test("a trust change lets the current turn finish, refuses untrusted work and resumes after trust returns", async () => {
   const { client, server, project, session, ask, finish, items } = await openSession();
@@ -522,4 +534,19 @@ test("a late mode change closes the process without committing the new mode", as
   expect((await entityData(client, "session", session)).mode).toBe("ask");
   expect(await turn(client, session, "mode")).toBe("done");
   expect(lastAgentText(await items())).toBe("default");
+});
+
+test.each([
+  ["question", "ask-ending eof"],
+  ["approval", "ask-ending eof trust"],
+])("Copilot ending stdout withdraws an unanswered %s and ends the turn", async (kind, text) => {
+  const { session, client, items } = await openSession("full-access", "acp", copilot);
+  await client.client.call("sessions.send", { session, text });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request.details.kind).toBe(kind);
+  releaseStartScript();
+  await waitForState(client, session, "error");
+  expect((await items()).filter((i) => i.kind === "request")).toMatchObject([
+    { outcome: "cancelled" },
+  ]);
 });

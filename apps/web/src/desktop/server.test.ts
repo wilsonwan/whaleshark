@@ -513,29 +513,26 @@ describe("machines sharing one bridge", () => {
     expect(await replaced).toEqual(lost);
   });
 
-  test.each(["state", "event"])(
-    "removal during %s delivery stops remaining callbacks",
-    (kind) => {
-      const { choose, machines, update, pushEvent, pushState } = desktop();
-      choose("local", 1);
-      const bound = machines.server(forge);
-      const listener = vi.fn();
-      const remove = () => update([{ ...local, selection: 1 }]);
-      if (kind === "state") {
-        bound.onStateChange((state) => {
-          if (state.state === "connected") remove();
-        });
-        bound.onStateChange(listener);
-        pushState(box.state);
-        expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
-      } else {
-        bound.onEvent(remove);
-        bound.onEvent(listener);
-        pushEvent(changed(forge, 2));
-        expect(listener).not.toHaveBeenCalled();
-      }
-    },
-  );
+  test.each(["state", "event"])("removal during %s delivery stops remaining callbacks", (kind) => {
+    const { choose, machines, update, pushEvent, pushState } = desktop();
+    choose("local", 1);
+    const bound = machines.server(forge);
+    const listener = vi.fn();
+    const remove = () => update([{ ...local, selection: 1 }]);
+    if (kind === "state") {
+      bound.onStateChange((state) => {
+        if (state.state === "connected") remove();
+      });
+      bound.onStateChange(listener);
+      pushState(box.state);
+      expect(listener).toHaveBeenCalledExactlyOnceWith({ ...unreadableState, machine: forge });
+    } else {
+      bound.onEvent(remove);
+      bound.onEvent(listener);
+      pushEvent(changed(forge, 2));
+      expect(listener).not.toHaveBeenCalled();
+    }
+  });
 
   test("before the list only local and 32 valid saved ids can retain listeners", () => {
     const { machines, update } = desktop();
@@ -848,4 +845,101 @@ describe("uploading through the preload", () => {
     expect(await server.upload({ ...params, size: 0 }, bytes, signal)).toEqual(invalid);
     expect(raw.upload).not.toHaveBeenCalled();
   });
+});
+
+test("data for the chosen machine is checked and isolated from ordinary events", () => {
+  const { raw, pushState, pushEvent: push } = rawServer();
+  const server = readServer(raw)!;
+  const ordinary = vi.fn();
+  const data = vi.fn();
+  server.onEvent(ordinary);
+  const stop = server.onData!(data);
+  pushState(connected);
+  const frame = {
+    kind: "data",
+    connection: 2,
+    machine: "local",
+    transfer: 1,
+    bytes: Uint8Array.of(3),
+  };
+  push({ ...frame, machine: "away" });
+  push({ ...frame, connection: 1 });
+  expect(data).not.toHaveBeenCalled();
+  push(frame);
+  expect(data).toHaveBeenCalledWith(frame);
+  const max = {
+    ...frame,
+    connection: Number.MAX_SAFE_INTEGER,
+    transfer: 4294967295,
+    bytes: new Uint8Array(1048576),
+  };
+  pushState({ ...connected, connection: max.connection });
+  push(max);
+  expect(data.mock.calls[1]?.[0].bytes).toBe(max.bytes);
+  pushState(connected);
+  for (const bad of [
+    { machine: null },
+    { connection: 0 },
+    { connection: 1.5 },
+    { connection: 2 ** 53 },
+    { transfer: 0 },
+    { transfer: 1.5 },
+    { transfer: 4294967296 },
+    { bytes: [] },
+    { bytes: new Uint8Array() },
+    { bytes: new Uint8Array(1048577) },
+  ]) {
+    data.mockClear();
+    push({ ...frame, ...bad });
+    expect(data).toHaveBeenCalledExactlyOnceWith({ kind: "invalid" });
+  }
+  expect(ordinary).not.toHaveBeenCalled();
+  stop();
+  data.mockClear();
+  push(frame);
+  expect(data).not.toHaveBeenCalled();
+});
+
+test("binary frames share the event subscription and follow only their own live link", () => {
+  const { server, machines, choose, raw, pushEvent, update } = desktop();
+  choose(forge, 1);
+  const bound = machines.server(forge);
+  const selected = vi.fn();
+  const remote = vi.fn();
+  const here = vi.fn();
+  const ordinary = vi.fn();
+  server.onData!(selected);
+  bound.onData!(remote);
+  machines.server("local").onData!(here);
+  bound.onEvent(ordinary);
+  expect(raw.onEvent).toHaveBeenCalledOnce();
+  const frame = {
+    kind: "data",
+    machine: forge,
+    connection: 2,
+    transfer: 1,
+    bytes: Uint8Array.of(1),
+  };
+  pushEvent({ ...frame, machine: undefined });
+  pushEvent({ ...frame, connection: 1 });
+  pushEvent(changed(forge, 2));
+  pushEvent(frame);
+  expect(selected).toHaveBeenCalledExactlyOnceWith(frame);
+  expect(remote).toHaveBeenCalledExactlyOnceWith(frame);
+  choose("local", 2);
+  pushEvent({ ...frame, bytes: null });
+  expect(remote).toHaveBeenLastCalledWith({ kind: "invalid" });
+  expect(here).not.toHaveBeenCalled();
+  expect(selected).toHaveBeenCalledOnce();
+  const localFrame = { ...frame, machine: "local", connection: 1 };
+  pushEvent(localFrame);
+  expect(here).toHaveBeenCalledExactlyOnceWith(localFrame);
+  expect(selected).toHaveBeenLastCalledWith(localFrame);
+  expect(ordinary).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "event" }));
+  bound.onData!(() => update([{ ...local, selection: 2 }]));
+  const retired = vi.fn();
+  bound.onData!(retired);
+  pushEvent(frame);
+  expect(remote).toHaveBeenCalledTimes(3);
+  expect(retired).not.toHaveBeenCalled();
 });

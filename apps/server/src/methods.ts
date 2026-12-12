@@ -38,7 +38,7 @@ import { MethodError } from "./method-error.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { Projects } from "./projects.ts";
 import { RawLog } from "./raw-log.ts";
-import { maxQueued, Sessions } from "./sessions.ts";
+import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { Settings } from "./settings.ts";
@@ -193,6 +193,14 @@ type ConversationHandlers = {
   "sessions.start": ConversationMethods["start"];
   "sessions.send": ConversationMethods["send"];
   "sessions.rename": ConversationMethods["rename"];
+  "sessions.pin": ConversationMethods["pin"];
+  "sessions.snooze": ConversationMethods["snooze"];
+  "sessions.archive": ConversationMethods["archive"];
+  "sessions.setModel": ConversationMethods["setModel"];
+  "sessions.queue": ConversationMethods["queue"];
+  "sessions.unqueue": ConversationMethods["unqueue"];
+  "sessions.stop": ConversationMethods["stop"];
+  "sessions.answer": ConversationMethods["answer"];
 };
 
 export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
@@ -262,7 +270,16 @@ function serverHandlers(
       models: conversation()["agents.models"],
       start: conversation()["sessions.start"],
       send: conversation()["sessions.send"],
+      attachments,
       rename: conversation()["sessions.rename"],
+      pin: conversation()["sessions.pin"],
+      snooze: conversation()["sessions.snooze"],
+      archive: conversation()["sessions.archive"],
+      setModel: conversation()["sessions.setModel"],
+      queue: conversation()["sessions.queue"],
+      unqueue: conversation()["sessions.unqueue"],
+      stop: conversation()["sessions.stop"],
+      answer: conversation()["sessions.answer"],
     }),
     terminals: () => terminals,
     sessions: () => sessions,
@@ -465,9 +482,11 @@ function serverHandlers(
     "sessions.start": async (params) => {
       const { adapter } = sessions.checkStart(params);
       const check = await checks.get(adapter);
+      activeSender(params);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       if (params.model !== undefined) {
         await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null);
+        activeSender(params);
       }
       const { worktree } = params;
       if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
@@ -478,7 +497,8 @@ function serverHandlers(
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params)),
     "sessions.commands": (params) => sessions.commands(params),
-    "sessions.send": (params) => sessions.inWorktree(params.session, () => sessions.send(params)),
+    "sessions.send": (params) =>
+      sessions.inWorktree(params.session, () => sessions.send(params), params),
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.answer": (params) => sessions.answer(params),

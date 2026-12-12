@@ -148,11 +148,13 @@ export class SessionWorktrees {
     activeSender(params);
     const made = await worktrees.create({
       id,
+      check: () => activeSender(params),
       project: params.project,
       base: wanted.base,
       ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
       ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
-      planned: (plan) =>
+      planned: (plan) => {
+        activeSender(params);
         inTransaction(db, () =>
           this.#store.insertWorktree({
             id,
@@ -168,7 +170,8 @@ export class SessionWorktrees {
             created: clock.now(),
             removed: null,
           }),
-        ),
+        );
+      },
       undone: () => this.#forget(id),
     });
     try {

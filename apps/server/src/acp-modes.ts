@@ -23,13 +23,14 @@ export function offeredModes(hooks: AcpHooks): OfferedMode[] {
 }
 
 type Selection = {
+  mode: PermissionMode;
   id: string;
   mismatch: boolean;
   observed?: string;
   wake: () => void;
 };
 
-function current(answer: unknown): string | null | undefined {
+export function currentMode(answer: unknown): string | null | undefined {
   if (!isObject(answer)) return undefined;
   const ids: unknown[] = [];
   if (isObject(answer.modes)) ids.push(answer.modes.currentModeId);
@@ -64,8 +65,9 @@ export class AcpModes {
   get verified() {
     return this.#verified;
   }
-  get advancePermission() {
+  canAdvance(child: boolean) {
     return (
+      (!child || !this.#requiresPolicy(this.#mode)) &&
       this.#mode === "full-access" &&
       (!this.#hooks.modes || this.#hooks.modes["full-access"] === "app")
     );
@@ -88,12 +90,19 @@ export class AcpModes {
     return { outcome: "switched" };
   }
 
+  #requiresPolicy(mode: PermissionMode) {
+    return this.#hooks.modeAllowed?.(mode, []) === false;
+  }
+
   #readPolicy(answer: unknown) {
-    if (!this.#hooks.modeAllowed || !isObject(answer) || !Array.isArray(answer.configOptions))
-      return;
-    this.#blocked.clear();
+    const accepted =
+      this.#hooks.clientAccepted?.(isObject(answer) ? answer._meta : undefined) !== false;
+    const options =
+      isObject(answer) && Array.isArray(answer.configOptions) ? answer.configOptions : undefined;
+    if (options) this.#blocked.clear();
     for (const mode of permissionModes) {
-      if (!this.#hooks.modeAllowed(mode, answer.configOptions)) this.#blocked.add(mode);
+      if (!accepted || this.#hooks.modeAllowed?.(mode, options ?? []) === false)
+        this.#blocked.add(mode);
     }
   }
 
@@ -104,19 +113,24 @@ export class AcpModes {
       if (id === undefined) continue;
       const choice = chooseMode(answer, id);
       if (choice) this.#targets.set(id, choice.target);
-      else if (!configOnly || this.#targets.get(id)?.type === "config") this.#targets.delete(id);
+      else if (
+        !configOnly ||
+        this.#requiresPolicy(mode) ||
+        this.#targets.get(id)?.type === "config"
+      )
+        this.#targets.delete(id);
     }
   }
 
   open(answer: unknown): ModeSwitch | undefined {
-    const id = current(answer);
+    const id = currentMode(answer);
     if (id === null || !offeredModes(this.#hooks).some((offer) => offer.mode === this.#mode))
       return this.#refused();
     this.#initial = id === "auto" || id === this.#hooks.modes?.auto ? undefined : id;
     this.#readTargets(answer);
     const target = this.#target(this.#mode);
     if (target === undefined) {
-      if (id !== undefined || !this.advancePermission || this.#hooks.fullAccessBase !== undefined)
+      if (id !== undefined || !this.canAdvance(false) || this.#hooks.fullAccessBase !== undefined)
         return this.#refused();
     } else if (!this.#targets.has(target)) return this.#refused();
     if (target !== id) return undefined;
@@ -130,10 +144,21 @@ export class AcpModes {
     let id: string | null | undefined;
     if (update.sessionUpdate === "current_mode_update") id = readId(update.currentModeId) ?? null;
     else if (update.sessionUpdate === "config_option_update") {
-      id = current(update);
+      id = currentMode(update);
       if (id === undefined) {
         this.#readPolicy(update);
-        if (this.#selection || !this.#blocked.has(this.#mode)) return false;
+        const target = this.#target(this.#mode);
+        if (
+          target &&
+          this.#targets.get(target)?.type === "config" &&
+          this.#requiresPolicy(this.#mode)
+        )
+          this.#blocked.add(this.#mode);
+        if (this.#selection) {
+          this.#recordPolicy(this.#selection);
+          return false;
+        }
+        if (!this.#blocked.has(this.#mode)) return false;
         this.#verified = false;
         return true;
       }
@@ -141,6 +166,7 @@ export class AcpModes {
     } else return false;
     const selection = this.#selection;
     if (selection) {
+      this.#recordPolicy(selection);
       selection.observed = id ?? undefined;
       selection.mismatch ||= id !== selection.id;
       selection.wake();
@@ -155,6 +181,11 @@ export class AcpModes {
       return false;
     this.#verified = false;
     return true;
+  }
+
+  #recordPolicy(selection: Selection) {
+    if (this.#requiresPolicy(selection.mode))
+      selection.mismatch ||= this.#blocked.has(selection.mode) || !this.#targets.has(selection.id);
   }
 
   close() {
@@ -172,12 +203,13 @@ export class AcpModes {
     if (this.#verified && id === this.#target(this.#mode)) {
       return this.#blocked.has(mode) ? this.#refused() : this.remember(mode);
     }
-    if (id === undefined) return this.#refused();
+    if (id === undefined || (this.#blocked.has(mode) && this.#requiresPolicy(mode)))
+      return this.#refused();
     const target = this.#targets.get(id);
     if (!target) return this.#refused();
     const previous = this.#verified;
     this.#verified = false;
-    const selection: Selection = { id, mismatch: false, wake: () => {} };
+    const selection: Selection = { mode, id, mismatch: false, wake: () => {} };
     const observed = new Promise<void>((resolve) => (selection.wake = resolve));
     this.#selection = selection;
     let timer: unknown;
@@ -189,10 +221,10 @@ export class AcpModes {
           { sessionId, configId: target.configId, value: id },
           limit,
         );
-        if (current(answer) === undefined) return failed;
+        if (currentMode(answer) === undefined) return failed;
         const choice = chooseMode(answer, id);
         if (
-          current(answer) !== id ||
+          currentMode(answer) !== id ||
           choice?.target.type !== "config" ||
           choice.target.configId !== target.configId ||
           !choice.current
@@ -202,11 +234,17 @@ export class AcpModes {
       } else {
         timer = this.#clock.setTimeout(selection.wake, limit);
         const answer = await link.request("session/set_mode", { sessionId, modeId: id }, limit);
-        const state = current(answer);
+        const state = currentMode(answer);
+        if (this.#requiresPolicy(mode)) {
+          this.#readPolicy(answer);
+          if (this.#blocked.has(mode) || (state !== undefined && !chooseMode(answer, id)?.current))
+            return this.#refused();
+        }
         if (state === undefined) await observed;
         else if (state !== id) return this.#refused();
         if (!selection.mismatch && !selection.observed && state === undefined) return failed;
       }
+      this.#recordPolicy(selection);
       await link.settled();
       if (selection.mismatch || !this.#targets.has(id) || this.#blocked.has(mode))
         return this.#refused();

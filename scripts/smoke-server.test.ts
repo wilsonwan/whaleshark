@@ -1,3 +1,4 @@
+import { terminalProcesses } from "./smoke-terminals.ts";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,3 +124,37 @@ test("a stop signal during the check stops the server and removes the folders", 
   expect(code).toBe(143);
   expect(readdirSync(root)).toEqual([]);
 }, 30_000);
+
+test.each(["success", "failure", "interruption"])(
+  "only this run's detached host and shell stop on %s",
+  async (ending) => {
+    let running: (() => number[]) | undefined;
+    const run = runSmoke(async ({ dataDir, userData }) => {
+      const client = await connectProtocolClient(join(dataDir, "server.sock"));
+      try {
+        const { entities } = await client.client.call("directory.subscribe", {});
+        const project = entities.find((e) => e.kind === "project")!.id;
+        const { session } = await client.client.call("sessions.start", { project, agent: "fake" });
+        await client.client.call("terminals.create", {
+          target: { session: session.id },
+          cols: 80,
+          rows: 24,
+        });
+        const shell = join(userData, "bin", "test-shell");
+        running = terminalProcesses(dataDir, shell).running;
+        expect(running()).toHaveLength(2);
+        expect(terminalProcesses(root, shell + "-other").running()).toEqual([]);
+        if (ending === "failure") throw Error("Stopped by the check");
+        if (ending === "interruption") signals.emit("SIGINT", "SIGINT");
+        return 0;
+      } finally {
+        client.close();
+      }
+    }, options());
+    if (ending === "failure") await expect(run).rejects.toThrow("Stopped by the check");
+    else expect(await run).toBe(ending === "success" ? 0 : 130);
+    expect(running?.()).toEqual([]);
+    expect(readdirSync(root)).toEqual([]);
+  },
+  30000,
+);

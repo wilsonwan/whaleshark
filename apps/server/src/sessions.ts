@@ -93,7 +93,7 @@ import {
   tooManyOpenRequestsText,
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
-import type { ToolOutcome, ToolSessions } from "./tools/catalogue.ts";
+import { characters, type ToolOutcome, type ToolSessions } from "./tools/catalogue.ts";
 import type { PlanLimits } from "./usage/limits.ts";
 import {
   ContinueTimer,
@@ -114,6 +114,7 @@ export const maxSessions = 2000;
 
 /** The most archived sessions held in memory that no timeline subscriber follows. */
 export const maxHeldArchived = 100;
+export const maxForwardedMessageLength = 20_000;
 
 const maxPageCallsPerMinute = 10;
 const pageCallWindowMs = 60_000;
@@ -236,6 +237,7 @@ type TurnInput =
   | {
       kind: "message";
       automatic?: "limit-reset";
+      origin?: QueuedEntry["origin"];
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -318,6 +320,7 @@ interface Live {
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
+  hops: number;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
   closeAfterTurn: boolean;
@@ -349,12 +352,64 @@ export class Sessions implements ToolSessions {
   #waiting = new Set<(id: string) => void>();
   #starts = new Map<string, number[]>();
 
+  #lateModes = new WeakMap<AdapterSession, number>();
+
+  #mode(live: Live) {
+    if (live.switching.has("mode") || (live.adapter && this.#lateModes.has(live.adapter)))
+      throw new ActionError(errorCode.sessionBusy, "The permission mode is changing");
+    return live.record.mode;
+  }
+
+  #ceiling(caller: string, mode: PermissionMode) {
+    const ceiling = this.#mode(this.#get(caller));
+    if (permissionModes.indexOf(mode) > permissionModes.indexOf(ceiling))
+      throw new ActionError(
+        errorCode.notAllowed,
+        "This session has a higher permission mode than yours",
+      );
+    return ceiling;
+  }
+
+  #message(caller: string, mode: PermissionMode) {
+    const ceiling = this.#ceiling(caller, mode);
+    const hops = this.#get(caller).hops + 1;
+    if (hops > 8)
+      throw new ActionError(
+        errorCode.limitReached,
+        "This chain of sessions writing to each other has reached 8 messages with no person in it. A person must write to continue it.",
+      );
+    return { session: caller, ceiling, hops };
+  }
+
+  #forwarded(caller: string, text: string, limit: number) {
+    const clean = this.#get(caller).secrets.scrub(text);
+    if (characters(clean) > limit)
+      throw new ActionError(
+        "invalid_input",
+        `The text exceeds ${limit} characters after secrets are removed`,
+      );
+    return clean;
+  }
+
   conversation() {
     return {
       clock: this.#clock,
       modes: this.#options.modes,
       adapter: (agent: string) => this.adapter(agent),
       starts: this.#starts,
+      forwarded: (caller: string, text: string, limit = maxForwardedMessageLength) =>
+        this.#forwarded(caller, text, limit),
+      checkMode: (caller: string, target: string) =>
+        this.#ceiling(caller, this.#mode(this.#get(target))),
+      checkMessage: (caller: string, target: { mode: PermissionMode } | { session: string }) =>
+        this.#message(
+          caller,
+          "mode" in target ? target.mode : this.#mode(this.#get(target.session)),
+        ),
+      worktree: (caller: string) => {
+        const tree = this.#get(caller).record.worktree;
+        return tree?.state === "ready" ? tree.folder : undefined;
+      },
       waiting: this.#waiting,
       fail: this.#escalate,
       session: (id: string) => {
@@ -564,8 +619,9 @@ export class Sessions implements ToolSessions {
     params: ParsedParams<"sessions.start">,
     worktree?: SessionWorktree,
   ): Result<"sessions.start"> {
-    const { mode } = this.checkStart(params);
     const source = activeSender(params);
+    const { mode } = this.checkStart(params);
+    if (source) this.#message(source.session, mode);
     const now = this.#clock.now();
     const record: SessionRecord = {
       id: randomUUID(),
@@ -689,6 +745,7 @@ export class Sessions implements ToolSessions {
       return {};
     } finally {
       live.switching.delete("mode");
+      this.#trimArchived();
     }
   }
 
@@ -700,23 +757,32 @@ export class Sessions implements ToolSessions {
    */
   async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
     const live = this.#get(params.session);
+    const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
     this.#checkModels(adapter);
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
       await this.#options.models.checkChoice(adapter, model, thinkingLevel);
-      await this.#switch(live, {
-        kind: "model",
-        value: `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
-        target: modelTarget(model, thinkingLevel),
-        run: (opened) => opened.setModel(model, thinkingLevel),
-        store: () => this.#storeModel(live, model, thinkingLevel),
-        refused: (text) => new MethodError(errorCode.modelUnavailable, text),
-      });
+      activeSender(params);
+      await this.#switch(
+        live,
+        {
+          kind: "model",
+          value: source
+            ? "another model"
+            : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
+          target: source ? "another model" : modelTarget(model, thinkingLevel),
+          run: (opened) => opened.setModel(model, thinkingLevel),
+          store: () => this.#storeModel(live, model, thinkingLevel, !!source),
+          refused: (text) => new MethodError(errorCode.modelUnavailable, text),
+        },
+        params,
+      );
       return {};
     } finally {
       live.switching.delete("model");
+      this.#trimArchived();
     }
   }
 
@@ -776,12 +842,11 @@ export class Sessions implements ToolSessions {
    */
   send(params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
     const live = this.#get(params.session);
-    return live.timeline.withSender(activeSender(params)?.session ?? null, () =>
-      this.#send(live, params),
-    );
-  }
-
-  #send(live: Live, params: ParsedParams<"sessions.send">): Result<"sessions.send"> {
+    const source = activeSender(params);
+    const origin = source && this.#message(source.session, this.#mode(live));
+    const text = source
+      ? this.#forwarded(source.session, params.text, maxForwardedMessageLength)
+      : params.text;
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
@@ -796,8 +861,7 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      unread: null,
-      snoozedUntil: null,
+      ...(!origin && { unread: null, snoozedUntil: null }),
       archivedAt: null,
     };
     if (live.turn === undefined) {
@@ -805,13 +869,14 @@ export class Sessions implements ToolSessions {
       this.#startTurn(
         live,
         adapter,
-        { kind: "message", text: params.text, attachments },
+        { kind: "message", text, attachments, origin },
         {
           ...written,
-          ...(automatic && { title: firstTitle(params.text) }),
+          ...(automatic && { title: firstTitle(text) }),
         },
       );
-      if (automatic) this.#titles.add(params.session, params.text, now, adapter);
+      if (source) source.delivery = { delivery: "started" };
+      if (automatic) this.#titles.add(params.session, text, now, adapter);
       if (archived) this.#unarchived(live);
       return {};
     }
@@ -829,9 +894,9 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#checkRoom(live);
-    const entry: QueuedEntry = { id: randomUUID(), kind, at: now };
+    const entry: QueuedEntry = { id: randomUUID(), kind, at: now, origin };
     inTransaction(this.#options.db, () => {
-      this.#store.appendEntry(live.record.id, { ...entry, text: params.text });
+      this.#store.appendEntry(live.record.id, { ...entry, text });
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -842,7 +907,9 @@ export class Sessions implements ToolSessions {
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
     );
-    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, params.text, attachments);
+    if (source)
+      source.delivery = { delivery: kind === "steer" ? "steered" : "queued", entry: entry.id };
+    if (kind === "steer") this.#handSteer(live, live.turn, entry.id, text, attachments);
     return {};
   }
 
@@ -852,13 +919,14 @@ export class Sessions implements ToolSessions {
     return {
       entries: this.#store
         .queueWithTexts(live.record.id)
-        .map(({ id, kind, text, at }): QueueEntry => {
+        .map(({ id, kind, text, at, origin }): QueueEntry => {
           const attachments = attached.get(id)?.map(publicAttachment) ?? [];
           return {
             id,
             kind: kind === "pending" ? "steer" : kind === "held" ? "follow-up" : kind,
             text,
             at,
+            ...(origin && { from: { session: origin.session } }),
             ...(attachments.length > 0 && { attachments }),
           };
         }),
@@ -867,6 +935,7 @@ export class Sessions implements ToolSessions {
 
   unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
     const live = this.#get(params.session);
+    const source = activeSender(params);
     const entry = live.queue.find((queued) => queued.id === params.entry);
     if (entry === undefined) {
       throw new MethodError(
@@ -874,6 +943,8 @@ export class Sessions implements ToolSessions {
         `The session has no queued message with the id ${quote(params.entry, 64)}`,
       );
     }
+    if (source && entry.origin?.session !== source.session)
+      throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
     if (entry.kind === "steer" || entry.kind === "pending") {
       throw new MethodError(
         errorCode.alreadySent,
@@ -1071,6 +1142,7 @@ export class Sessions implements ToolSessions {
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
     const live = this.#get(params.session);
     const turn = live.turn;
+    const source = activeSender(params);
     const request = turn?.requests.get(params.request);
     if (turn === undefined || request === undefined) {
       if (this.#isRequestItem(live.record.id, params.request)) {
@@ -1083,6 +1155,22 @@ export class Sessions implements ToolSessions {
         errorCode.notFound,
         `The session has no request with the id ${quote(params.request, 64)}`,
       );
+    }
+    if (source) {
+      if (request.kind !== "question")
+        throw new ActionError(
+          errorCode.notAllowed,
+          "Only a person answers approvals, secrets and trust questions",
+        );
+      if (request.personOnly)
+        throw new ActionError(errorCode.notAllowed, "Only a person can answer this question");
+      if (live.record.id === source.session)
+        throw new ActionError(errorCode.notAllowed, "You cannot answer your own question");
+      if (live.record.startedBy !== source.session)
+        throw new ActionError(
+          errorCode.notAllowed,
+          "You may answer questions only from sessions you started",
+        );
     }
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
@@ -1097,7 +1185,12 @@ export class Sessions implements ToolSessions {
       request.settle(value);
       return {};
     }
-    this.#closeRequests(live, turn, [request], closing);
+    this.#closeRequests(
+      live,
+      turn,
+      [request],
+      source ? { ...closing, answeredBy: { session: source.session } } : closing,
+    );
     const key = request.kind === "trust" ? undefined : request.key;
     queueMicrotask(() => {
       if (key === undefined) return;
@@ -1105,7 +1198,7 @@ export class Sessions implements ToolSessions {
         live.adapter?.answer(key, params.answer);
       } catch (error) {
         this.#options.log(
-          `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${describe(error)}`,
+          `Cannot hand the answer to request ${request.id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
         );
       }
     });
@@ -1209,6 +1302,7 @@ export class Sessions implements ToolSessions {
       generation: 0,
       drops: 0,
       referenceReported: false,
+      hops: 0,
       switching: new Set(),
       stoppingSubagents: new Map(),
       closeAfterTurn: false,
@@ -1253,9 +1347,13 @@ export class Sessions implements ToolSessions {
     const { id } = live.record;
     this.#heldArchived.delete(id);
     this.#heldArchived.set(id, live);
+    this.#trimArchived(live);
+  }
+
+  #trimArchived(keep?: Live): void {
     for (const [other, held] of this.#heldArchived) {
       if (this.#heldArchived.size <= maxHeldArchived) return;
-      if (held === live || held.feed.subscribers > 0) continue;
+      if (held === keep || held.feed.subscribers > 0 || held.switching.size) continue;
       this.#dispose(held);
       this.#heldArchived.delete(other);
     }
@@ -1277,7 +1375,7 @@ export class Sessions implements ToolSessions {
   #checkCap(): void {
     const { limit } = this.#options;
     if (this.#sessions.size + this.#reserved >= limit) {
-      throw new MethodError(
+      throw new ActionError(
         errorCode.tooManySessions,
         `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
@@ -1442,13 +1540,14 @@ export class Sessions implements ToolSessions {
     live.switching.add(kind);
   }
 
-  async #switch(live: Live, change: Switch): Promise<void> {
+  async #switch(live: Live, change: Switch, params: object = {}): Promise<void> {
     const deadline = this.#deadline();
     try {
       if (live.opening) {
         const outcome = await Promise.race([live.opening, deadline.expired]);
         if (outcome === "timed-out") throw this.#switchTimedOut(change.target);
       }
+      const source = activeSender(params);
       const adapter = live.adapter;
       if (adapter === undefined) {
         change.store();
@@ -1457,13 +1556,24 @@ export class Sessions implements ToolSessions {
       const switching = change.run(adapter);
       const result = await Promise.race([switching, deadline.expired]);
       if (result === "timed-out") {
-        this.#closeOnLateSwitch(live, adapter, switching, change);
+        this.#closeOnLateSwitch(live, adapter, switching, change, !!source);
         throw this.#switchTimedOut(change.target);
+      }
+      try {
+        activeSender(params);
+      } catch (error) {
+        if (result.outcome === "switched") this.#closeSwitched(live, adapter, change.kind);
+        throw error;
       }
       if (live.adapter !== adapter) {
         throw this.#switchFailed(live, change.target, "The agent ended before it switched");
       }
-      if (result.outcome === "failed") throw this.#switchFailed(live, change.target, result.text);
+      if (result.outcome === "failed")
+        throw this.#switchFailed(
+          live,
+          change.target,
+          source ? "The agent could not switch model" : result.text,
+        );
       if (result.outcome === "refused") {
         throw change.refused(cutString(result.text, maxAgentTextLength));
       }
@@ -1490,17 +1600,31 @@ export class Sessions implements ToolSessions {
     adapter: AdapterSession,
     switching: Promise<ModeSwitch>,
     change: Switch,
+    byAgent: boolean,
   ): void {
+    if (change.kind === "mode")
+      this.#lateModes.set(adapter, (this.#lateModes.get(adapter) ?? 0) + 1);
+    const finished = () => {
+      if (change.kind !== "mode") return;
+      const remaining = (this.#lateModes.get(adapter) ?? 1) - 1;
+      if (remaining) this.#lateModes.set(adapter, remaining);
+      else this.#lateModes.delete(adapter);
+    };
     switching.then(
       (late) => {
+        finished();
         if (late.outcome === "switched") {
           this.#guard(() => this.#closeSwitched(live, adapter, change.kind));
         }
       },
-      (error: unknown) =>
+      (error: unknown) => {
+        finished();
+        if (byAgent)
+          return this.#options.log(`The late model switch of session ${live.record.id} failed`);
         this.#options.log(
           `The late ${change.kind} switch of session ${live.record.id} to ${change.value} failed: ${quote(describe(error), 256)}`,
-        ),
+        );
+      },
     );
   }
 
@@ -1525,12 +1649,18 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
   }
 
-  #storeModel(live: Live, model: string | null, thinkingLevel: string | null): void {
+  #storeModel(
+    live: Live,
+    model: string | null,
+    thinkingLevel: string | null,
+    byAgent: boolean,
+  ): void {
     inTransaction(this.#options.db, () =>
       this.#store.setModel(live.record.id, model, thinkingLevel),
     );
     live.record = { ...live.record, model, thinkingLevel };
     this.#put(live);
+    if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
       `Set the model of session ${live.record.id} to ${model ?? "the agent's default"} and its thinking level to ${thinkingLevel ?? "the model's default"}`,
     );
@@ -1709,16 +1839,14 @@ export class Sessions implements ToolSessions {
         return this.#openRequest(live, event.key, event.details, event.personOnly);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
-      case "message-pending":
-        if (
-          turn &&
-          live.queue.some(
-            (entry) =>
-              entry.id === event.key && (entry.kind === "steer" || entry.kind === "pending"),
-          )
-        )
+      case "message-pending": {
+        const entry = turn && live.queue.find((queued) => queued.id === event.key);
+        if (entry && (entry.kind === "steer" || entry.kind === "pending")) {
           this.#store.setSteerPending(live.record.id, event.key, event.pending);
+          entry.kind = event.pending ? "pending" : "steer";
+        }
         return;
+      }
       case "message-taken":
         return this.#taken(live, event.key);
       case "limits":
@@ -1915,7 +2043,12 @@ export class Sessions implements ToolSessions {
     this.#closeRequests(live, turn, [request], { outcome: "cancelled" });
   }
 
-  #closeRequests(live: Live, turn: Turn, requests: readonly OpenRequest[], closing: Closing): void {
+  #closeRequests(
+    live: Live,
+    turn: Turn,
+    requests: readonly OpenRequest[],
+    closing: Closing & { answeredBy?: { session: string } },
+  ): void {
     const now = this.#clock.now();
     const open = turn.requests.size - requests.length;
     const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : "working" };
@@ -2256,7 +2389,10 @@ export class Sessions implements ToolSessions {
             { kind: "user", text: input.text, automatic: input.automatic },
             now,
           ).seq;
-        } else live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment));
+        } else
+          live.timeline.withSender(input.origin?.session ?? null, () =>
+            live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment)),
+          );
       }
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
@@ -2266,6 +2402,7 @@ export class Sessions implements ToolSessions {
     this.#endDrops(live);
     const turn: Turn = { requests: new Map(), requestKeys: new Set() };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
+    if (input.kind === "message" && !input.automatic) live.hops = input.origin?.hops ?? 0;
     live.turn = turn;
     live.usageTurn = { seq: firstSeq, at: null };
     if (cancelled && input.kind === "message" && !input.automatic) this.#continues.schedule();
@@ -2306,19 +2443,55 @@ export class Sessions implements ToolSessions {
   }
 
   #drainNow(live: Live): void {
-    const entry = live.queue.find((queued) => queued.kind === "follow-up");
+    const entry = live.queue.find(
+      (queued) => queued.kind === "follow-up" && this.#canDeliver(live, queued),
+    );
     if (entry === undefined) return;
     const text = this.#text(live, entry);
     this.#startTurn(
       live,
       this.adapter(live.record.agent),
-      { kind: "message", text, attachments: this.#entryAttachments(live, entry) },
+      {
+        kind: "message",
+        text,
+        attachments: this.#entryAttachments(live, entry),
+        origin: entry.origin,
+      },
       { lastActivity: live.record.lastActivity },
       entry.id,
     );
     this.#options.log(
       `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
     );
+  }
+
+  #canDeliver(live: Live, entry: QueuedEntry): boolean {
+    const { origin } = entry;
+    if (!origin) return true;
+    try {
+      const mode = this.#mode(live);
+      this.#ceiling(origin.session, mode);
+      if (permissionModes.indexOf(mode) <= permissionModes.indexOf(origin.ceiling)) return true;
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+    }
+    const next = { ...live.record };
+    live.timeline.commit(() => {
+      this.#store.holdEntry(live.record.id, entry.id);
+      live.timeline.addNow(
+        randomUUID(),
+        {
+          kind: "notice",
+          text: "A queued message was held because the sender’s original and current permissions could not both be confirmed for this session.",
+        },
+        this.#clock.now(),
+      );
+      next.seq = live.timeline.seq;
+      this.#store.updateSession(next);
+    });
+    this.#changeQueue(live, next);
+    this.#put(live);
+    return false;
   }
 
   #handSteer(
@@ -2328,7 +2501,10 @@ export class Sessions implements ToolSessions {
     text: string,
     attachments: readonly StoredAttachment[],
   ): void {
-    if (turn.startedIn === undefined || turn.stop) return;
+    if (turn.startedIn === undefined || turn.stop || live.turn !== turn) return;
+    const entry = live.queue.find((queued) => queued.id === id);
+    if (entry?.kind !== "steer" || !this.#canDeliver(live, entry)) return;
+    live.hops = Math.max(live.hops, entry.origin?.hops ?? 0);
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       turn.startedIn.steer(id, text, this.#handed(attachments));
@@ -2337,7 +2513,7 @@ export class Sessions implements ToolSessions {
       );
     } catch (error) {
       this.#options.log(
-        `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${describe(error)}`,
+        `Cannot hand the queued message ${id} of session ${live.record.id} to its agent: ${errorKind(error)}`,
       );
     }
   }
@@ -2357,7 +2533,11 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       this.#store.removeEntry(live.record.id, entry.id);
       this.#options.attachments.send(ids(attachments), now);
-      live.timeline.addNow(randomUUID(), userContent(text, attachments.map(publicAttachment)), now);
+      live.timeline.addNow(
+        randomUUID(),
+        userContent(text, attachments.map(publicAttachment), entry.origin?.session),
+        now,
+      );
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -2383,14 +2563,14 @@ export class Sessions implements ToolSessions {
 
   #checkRoom(live: Live): void {
     if (live.queue.length >= maxSessionQueue) {
-      throw new MethodError(
+      throw new ActionError(
         errorCode.queueFull,
         `The session's queue already holds ${maxSessionQueue} messages, its most, so it cannot take another`,
       );
     }
     const { maxQueued: limit } = this.#options;
     if (this.#queuedEverywhere >= limit) {
-      throw new MethodError(
+      throw new ActionError(
         errorCode.queueFull,
         `The server already holds ${limit} queued messages, its most, so it cannot take another`,
       );
@@ -2621,16 +2801,16 @@ export class Sessions implements ToolSessions {
    * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
    * is missing or removed.
    */
-  inWorktree<T>(sessionId: string, work: () => T): T | Promise<T> {
+  inWorktree<T>(sessionId: string, work: () => T, params?: object): T | Promise<T> {
     if (this.#get(sessionId).record.worktree === null) return work();
-    return this.#inWorktree(sessionId, work);
+    return this.#inWorktree(sessionId, work, params);
   }
 
-  async #inWorktree<T>(sessionId: string, work: () => T): Promise<T> {
+  async #inWorktree<T>(sessionId: string, work: () => T, params?: object): Promise<T> {
     const before = this.#worktreeWork.get(sessionId);
     const own = (async () => {
       await before?.catch(() => {});
-      return this.#whenPresent(sessionId, work);
+      return this.#whenPresent(sessionId, work, params);
     })();
     this.#worktreeWork.set(sessionId, own);
     try {
@@ -2640,13 +2820,15 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  async #whenPresent<T>(sessionId: string, work: () => T): Promise<T> {
+  async #whenPresent<T>(sessionId: string, work: () => T, params?: object): Promise<T> {
     for (;;) {
       await this.whenRemoved(sessionId);
+      if (params) activeSender(params);
       const worktree = this.#get(sessionId).record.worktree;
       if (worktree === null) return work();
       const present = await this.#presence.present(worktree);
       if (this.#removals.has(sessionId)) continue;
+      if (params) activeSender(params);
       this.#markPresence(this.#get(sessionId), present);
       return work();
     }
@@ -2811,13 +2993,24 @@ export class Sessions implements ToolSessions {
 
 export const sender = Symbol("sending session");
 
+export class ActionError extends MethodError {}
+
+type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
+
 export interface SentBy {
-  [sender]: { session: string; signal: AbortSignal; started?: (id: string) => void };
+  [sender]: {
+    session: string;
+    signal: AbortSignal;
+    started?: (id: string) => void;
+    check?: () => void;
+    delivery?: SentMessage;
+  };
 }
 
 export function activeSender(params: object) {
   const source = (params as Partial<SentBy>)[sender];
   if (source?.signal.aborted) throw new MethodError("cancelled", cancelledText);
+  source?.check?.();
   return source;
 }
 
@@ -2934,6 +3127,20 @@ function closeStored(
   return data.kind === "compaction"
     ? { item: closedItem, compaction: data.trigger }
     : { item: closedItem };
+}
+
+function errorKind(error: unknown): string {
+  for (const kind of [
+    TypeError,
+    RangeError,
+    ReferenceError,
+    SyntaxError,
+    URIError,
+    EvalError,
+    Error,
+  ])
+    if (error instanceof kind) return kind.name;
+  return typeof error;
 }
 
 function describe(error: unknown): string {
