@@ -1,8 +1,15 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { FolderDialog } from "../projects/AddProjectDialog";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import {
+  useConnection,
+  useSource,
+  useSourceState,
+  type ConnectionStatus,
+  type SessionSource,
+  type SettingsChange,
+} from "../sessions/data";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
@@ -55,68 +62,87 @@ export function MachineWorktrees() {
   );
 }
 
+interface Edits {
+  saving: boolean;
+  days?: { text: string; rejected?: boolean };
+  editing?: string;
+  daysError?: string;
+  sweepError?: string;
+  prefixError?: string;
+  folderError?: string;
+}
+
+function createEdits(connection: ConnectionStatus) {
+  let state: Edits = { saving: false };
+  const listeners = new Set<() => void>();
+  return {
+    connection,
+    read: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(change: Partial<Edits>) {
+      state = { ...state, ...change };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+const editsBySource = new WeakMap<SessionSource, ReturnType<typeof createEdits>>();
+
+function editsFor(source: SessionSource, connection: ConnectionStatus) {
+  const current = editsBySource.get(source);
+  if (current?.connection === connection) return current;
+  const edits = createEdits(connection);
+  editsBySource.set(source, edits);
+  return edits;
+}
+
 function MachineFields() {
   const source = useSource();
   const connection = useConnection();
   const { branchPrefix, worktreeFolder, worktreeIdleDays, worktreeSweep } =
     useSourceState()?.settings ?? {};
-  const [editing, setEditing] = useState<string>();
   const [choosing, setChoosing] = useState(false);
-  const [prefixError, setPrefixError] = useState<string>();
-  const [folderError, setFolderError] = useState<string>();
-  const [saving, setSaving] = useState(false);
-  const [days, setDays] = useState<{ text: string; rejected?: boolean }>();
-  const [daysError, setDaysError] = useState<string>();
-  const [sweepError, setSweepError] = useState<string>();
+  const edits = editsFor(source, connection);
+  const { saving, editing, days, daysError, sweepError, prefixError, folderError } =
+    useSyncExternalStore(edits.subscribe, edits.read);
   const disabled = saving || !connected(connection);
-  const writable = () => !disabled && source.getConnection() === connection;
   const range = "Enter a whole number from 1 to 365 days.";
-  async function saveDays() {
-    if (!writable() || worktreeIdleDays === undefined || days === undefined) return;
+
+  async function save(
+    change: SettingsChange,
+    error: "daysError" | "sweepError" | "prefixError" | "folderError",
+    clear: Partial<Edits> = {},
+  ) {
+    if (edits.read().saving || !connected(connection) || source.getConnection() !== connection)
+      return;
+    edits.update({ saving: true, [error]: undefined });
+    const result = await source.updateSettings(change);
+    if (source.getConnection() !== connection) return;
+    edits.update({
+      saving: false,
+      ...(result.ok ? clear : { [error]: plainText(result.failure.message) }),
+    });
+  }
+
+  function saveDays() {
+    if (worktreeIdleDays === undefined || days === undefined) return;
     const value = Number(days.text);
     if (days.rejected || !/^\d{1,3}$/.test(days.text) || value < 1 || value > 365) {
-      setDaysError(range);
+      edits.update({ daysError: range });
       return;
     }
-    if (value === worktreeIdleDays) {
-      setDays(undefined);
-      return;
-    }
-    setSaving(true);
-    const result = await source.updateSettings({ worktreeIdleDays: value });
-    setSaving(false);
-    if (result.ok) {
-      setDays(undefined);
-      setDaysError(undefined);
-    } else setDaysError(plainText(result.failure.message));
+    if (value === worktreeIdleDays) edits.update({ days: undefined, daysError: undefined });
+    else void save({ worktreeIdleDays: value }, "daysError", { days: undefined });
   }
-  async function saveSweep(checked: boolean) {
-    if (!writable() || worktreeSweep === undefined) return;
-    setSaving(true);
-    setSweepError(undefined);
-    const result = await source.updateSettings({ worktreeSweep: checked });
-    setSaving(false);
-    if (!result.ok) setSweepError(plainText(result.failure.message));
-  }
-  async function save() {
-    if (!writable()) return;
-    if (editing === undefined || editing === branchPrefix) {
-      setEditing(undefined);
-      return;
-    }
-    setSaving(true);
-    const result = await source.updateSettings({ branchPrefix: editing });
-    setSaving(false);
-    if (result.ok) setEditing(undefined);
-    else setPrefixError(plainText(result.failure.message));
-  }
-  async function reset() {
-    if (!writable()) return;
-    setFolderError(undefined);
-    setSaving(true);
-    const result = await source.updateSettings({ worktreeFolder: null });
-    setSaving(false);
-    if (!result.ok) setFolderError(plainText(result.failure.message));
+
+  function savePrefix() {
+    if (editing === undefined || editing === branchPrefix) edits.update({ editing: undefined });
+    else void save({ branchPrefix: editing }, "prefixError", { editing: undefined });
   }
   const unavailable = "This setting is unavailable on this server.";
   return (
@@ -146,14 +172,15 @@ function MachineFields() {
                 onChange={(event) => {
                   const text = event.currentTarget.value;
                   if (text.length > 3 || plainText(text) !== text) {
-                    setDays({ text: days?.text ?? String(worktreeIdleDays), rejected: true });
-                    setDaysError(range);
+                    edits.update({
+                      days: { text: days?.text ?? String(worktreeIdleDays), rejected: true },
+                      daysError: range,
+                    });
                     return;
                   }
-                  setDays({ text });
-                  setDaysError(undefined);
+                  edits.update({ days: { text }, daysError: undefined });
                 }}
-                onBlur={() => void saveDays()}
+                onBlur={saveDays}
               />
               days
             </div>
@@ -180,7 +207,7 @@ function MachineFields() {
               aria-labelledby={id}
               disabled={disabled}
               checked={worktreeSweep}
-              onCheckedChange={(checked) => void saveSweep(checked)}
+              onCheckedChange={(checked) => void save({ worktreeSweep: checked }, "sweepError")}
             />
           )
         }
@@ -198,13 +225,16 @@ function MachineFields() {
                 aria-describedby={id}
                 disabled={disabled}
                 onClick={() => {
-                  setFolderError(undefined);
+                  edits.update({ folderError: undefined });
                   setChoosing(true);
                 }}
               >
                 Change…
               </Button>
-              <Button disabled={disabled || worktreeFolder === null} onClick={() => void reset()}>
+              <Button
+                disabled={disabled || worktreeFolder === null}
+                onClick={() => void save({ worktreeFolder: null }, "folderError")}
+              >
                 Use default
               </Button>
             </div>
@@ -232,10 +262,9 @@ function MachineFields() {
             readOnly={saving}
             value={editing ?? branchPrefix ?? ""}
             onChange={(e) => {
-              setEditing(e.currentTarget.value);
-              setPrefixError(undefined);
+              edits.update({ editing: e.currentTarget.value, prefixError: undefined });
             }}
-            onBlur={() => void save()}
+            onBlur={savePrefix}
           />
         )}
       />
