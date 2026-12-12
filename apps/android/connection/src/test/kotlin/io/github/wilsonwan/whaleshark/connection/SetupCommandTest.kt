@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.time.Duration
@@ -369,14 +370,20 @@ class SetupCommandTest {
         val change = thread(start = false) { phone.knownHosts.forget(target.id, target.address) }
         val result = async {
             setup.step {
+                val threads = ManagementFactory.getThreadMXBean()
+                val owner = Thread.currentThread().threadId()
+                fun waitingForPin(): Boolean {
+                    val info = threads.getThreadInfo(change.threadId(), 1) ?: return false
+                    val frame = info.stackTrace.firstOrNull() ?: return false
+                    return info.threadState == Thread.State.BLOCKED &&
+                        info.lockOwnerId == owner &&
+                        frame.className == KnownHosts::class.java.name &&
+                        frame.methodName == "forget"
+                }
                 change.start()
                 val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-                while (
-                    change.isAlive &&
-                        change.state != Thread.State.BLOCKED &&
-                        System.nanoTime() < end
-                ) Thread.yield()
-                assertEquals(Thread.State.BLOCKED, change.state)
+                while (change.isAlive && !waitingForPin() && System.nanoTime() < end) Thread.yield()
+                assertTrue(waitingForPin())
             }
         }
         link.paused.await()
