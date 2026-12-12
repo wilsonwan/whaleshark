@@ -1,3 +1,4 @@
+import { PiCheckLog, dummyValue, exercisePiTools, piCheckFailure } from "./pi-tools-check.ts";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -414,18 +415,22 @@ export async function exercisePiConversation(
   out("Passed image and file");
 }
 
-export async function runPiCheck(conversation = false) {
+export async function runPiCheck(conversation = false, tools = false) {
   const out: Out = (text) => console.log(text);
   const folder = piFolder(process.env as Record<string, string>);
-  const before = await piHashes(folder);
+  const before = tools ? undefined : await piHashes(folder);
+  const toolsLog = new PiCheckLog();
+  const controller = new AbortController();
   const root = await mkdtemp(join(tmpdir(), "ws-pi-"));
   const data = join(root, "data");
+  const store = join(root, "sessions");
   let server: RunningServer | undefined;
   let connection: Awaited<ReturnType<typeof connectToServer>> | undefined;
   let interrupted = false;
   let passed = false;
   const interrupt = () => {
     interrupted = true;
+    controller.abort();
     connection?.close();
     server?.child.kill("SIGTERM");
   };
@@ -441,8 +446,16 @@ export async function runPiCheck(conversation = false) {
   async function connect() {
     await stop();
     requireResult(!interrupted, "Interrupted");
-    const log = new ServerLog();
-    server = startServer(data, { ...process.env, WHALESHARK_TERMINAL_HOST: "detached" }, log);
+    const log = tools ? toolsLog : new ServerLog();
+    server = startServer(
+      data,
+      {
+        ...process.env,
+        WHALESHARK_TERMINAL_HOST: "detached",
+        ...(tools && { PI_CODING_AGENT_SESSION_DIR: store }),
+      },
+      log,
+    );
     requireResult(
       await waitUntilListening(server, log, () => interrupted),
       "The server did not start",
@@ -453,7 +466,18 @@ export async function runPiCheck(conversation = false) {
     return { client: connection.client, view };
   }
   try {
-    if (conversation) {
+    let inspect: (() => Promise<void>) | undefined;
+    if (tools) {
+      inspect = await exercisePiTools(await connect(), {
+        root,
+        data,
+        folder,
+        store,
+        log: toolsLog,
+        out,
+        ask: (signal) => dummyValue(AbortSignal.any([controller.signal, signal])),
+      });
+    } else if (conversation) {
       const env = process.env as Record<string, string>;
       const program = installedPi(env);
       requireResult(!!program, "Pi is missing. Skipped the conversation check.");
@@ -464,26 +488,35 @@ export async function runPiCheck(conversation = false) {
       });
     } else await exercisePi(root, connect, out);
     await stop();
+    await inspect?.();
     passed = true;
   } catch (error) {
-    out(error instanceof Error ? oneLine(error.message) : "Pi check failed");
+    out(
+      tools
+        ? piCheckFailure(error)
+        : error instanceof Error
+          ? oneLine(error.message)
+          : "Pi check failed",
+    );
   } finally {
     try {
       await stop();
     } finally {
       for (const signal of stopSignals) process.off(signal, interrupt);
       try {
-        const after = await piHashes(folder);
-        passed = comparePiFiles(before, after, out) && passed;
-        const logs = await Promise.all(
-          [rotatedRawLogFileName, rawLogFileName].map((name) =>
-            readOptional(join(data, logsFolderName, name)),
-          ),
-        );
-        piHistory(
-          logs.filter((file) => file !== undefined),
-          out,
-        );
+        if (before) {
+          const after = await piHashes(folder);
+          passed = comparePiFiles(before, after, out) && passed;
+          const logs = await Promise.all(
+            [rotatedRawLogFileName, rawLogFileName].map((name) =>
+              readOptional(join(data, logsFolderName, name)),
+            ),
+          );
+          piHistory(
+            logs.filter((file) => file !== undefined),
+            out,
+          );
+        }
       } finally {
         await rm(root, { recursive: true, force: true });
       }

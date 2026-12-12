@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  Page,
   FilesFindResult,
   GitTarget,
   SessionsCommandsResult,
@@ -293,6 +294,7 @@ export interface SessionSource {
   /** Switches the session's permission mode. The new mode reaches the UI through a change. */
   setMode: (session: string, mode: PermissionMode) => Promise<Outcome<void>>;
 
+  listPages: (session: string) => Promise<Outcome<Page[]>>;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.

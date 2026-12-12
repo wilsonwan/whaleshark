@@ -1,3 +1,5 @@
+import { registerPageScheme } from "./page-view";
+import { installPages } from "./pages";
 import { app, BrowserWindow, ipcMain, net, screen, shell } from "electron";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -25,6 +27,7 @@ import { socketCarrier } from "./socket-carrier";
 import { installPermissions, windowOptions } from "./window";
 import { installWindowControls } from "./window-controls";
 
+registerPageScheme();
 const smoke = process.argv.includes("--smoke");
 if (smoke) app.commandLine.appendSwitch("use-fake-device-for-media-stream");
 const home = homedir();
@@ -121,6 +124,7 @@ async function openWindow() {
   );
   window.on("page-title-updated", (event) => event.preventDefault());
   installWindowControls(ipcMain, window);
+  app.on("will-quit", installPages(ipcMain, window, registry.server, registry.machines));
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installSetupBridge(ipcMain, window, setup);
   installMachinesBridge(ipcMain, window, registry.machines);

@@ -1,3 +1,4 @@
+import { PageCard } from "../pages/PageCard";
 import { AttachmentChips } from "../composer/AttachmentChips";
 import { uploaded } from "../composer/drafts";
 import { CircleAlert, CirclePause, CircleStop, Info, LoaderCircle } from "lucide-react";
@@ -162,6 +163,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "compaction":
       content = <CompactionLine item={item} />;
+      break;
+    case "page":
+      content = <PageCard item={item} now={now} />;
       break;
     case "unknown":
       content = <UnknownLine />;

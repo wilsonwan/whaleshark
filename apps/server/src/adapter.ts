@@ -151,7 +151,7 @@ export interface AdapterOpenOptions {
 /**
  * Whaleshark's tools for one adapter session. The adapter hands the address and the token to its
  * agent, and never on a command line, in the environment, in a file, in a log or in the user's
- * own agent configuration. The token works until this adapter session closes; it is never logged.
+ * own agent configuration. The token works until release or session close and is never logged.
  */
 export interface AdapterTools {
   /** The endpoint's address: `http://127.0.0.1:<port>/mcp`. */
@@ -160,6 +160,8 @@ export interface AdapterTools {
   token: string;
   /** The catalogue's tools that change nothing: an agent that can pre-allow tools pre-allows them. */
   preAllowed: readonly string[];
+  /** Ends this grant early if the agent cannot take the tools. */
+  release?: () => void;
 }
 
 /** A session as an adapter holds it. */

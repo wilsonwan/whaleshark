@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
-import type { Writable } from "node:stream";
+import type { Duplex, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -45,6 +45,7 @@ export interface AgentProcessOptions {
   log: (line: string) => void;
   rawLog: (text: string) => void;
   processes: AgentProcessRecorder;
+  extraPipe?: boolean;
   onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;
@@ -84,12 +85,14 @@ export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
     detached: true,
     env: options.env,
     shell: false,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   });
   return new AgentProcess(child, options);
 }
 
 export class AgentProcess {
+  /** When requested, a duplex channel to file descriptor 3 of the child. */
+  readonly extraPipe?: Duplex;
   /** The process's id, or undefined when it could not be started. */
   readonly pid: number | undefined;
   /** Resolves once the process runs, and rejects with a message for people when it cannot start. */
@@ -102,6 +105,12 @@ export class AgentProcess {
 
   constructor(child: ChildProcess, options: AgentProcessOptions) {
     this.#child = child;
+    if (options.extraPipe) {
+      this.extraPipe = child.stdio[3] as Duplex;
+      this.extraPipe.on("error", () => {});
+      child.once("exit", () => this.extraPipe?.destroy());
+      child.once("error", () => this.extraPipe?.destroy());
+    }
     this.#options = options;
     this.pid = child.pid;
     const { log, sessionId } = options;
@@ -208,6 +217,7 @@ export class AgentProcess {
 
   async #close(): Promise<void> {
     if (this.pid === undefined) return;
+    this.extraPipe?.destroy();
     this.#signalGroup("SIGTERM");
     this.#child.stdin?.end();
     const deadline = Date.now() + killGraceMs;

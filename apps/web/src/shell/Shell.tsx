@@ -1,3 +1,5 @@
+import { PageProvider } from "../pages/PageProvider";
+import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
 import {
   ArrowLeft,
@@ -325,7 +327,13 @@ function useFocusRescue(
   }, [root, sidebar, tools, bottom]);
 }
 
-export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
+export function Shell({
+  desktopWindow,
+  pages,
+}: {
+  desktopWindow?: DesktopWindow;
+  pages?: DesktopPages;
+}) {
   const { state, window } = useLayout();
   const sizes = paneSizes(state, window);
   const desktop = desktopWindow !== undefined;
@@ -335,7 +343,7 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
   const cluster = (
     <ControlCluster tools={state.tools} bottom={state.bottom} desktopWindow={desktopWindow} />
   );
-  return (
+  const layout = (
     <div ref={root} className="flex h-dvh w-full overflow-hidden bg-canvas text-ui text-primary">
       <Region
         as="aside"
@@ -429,5 +437,10 @@ export function Shell({ desktopWindow }: { desktopWindow?: DesktopWindow }) {
         </Region>
       </div>
     </div>
+  );
+  return (
+    <PageProvider desktop={pages} session={shown?.session ?? null}>
+      {layout}
+    </PageProvider>
   );
 }
