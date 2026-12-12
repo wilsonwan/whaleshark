@@ -168,6 +168,7 @@ export const errorCode = {
   forgeBusy: "forge_busy",
   forgeFailed: "forge_failed",
   forgeConflict: "forge_conflict",
+  mergeRefused: "merge_refused",
   forgeRateLimited: "forge_rate_limited",
   forgeNoPermission: "forge_no_permission",
   generationBusy: "generation_busy",

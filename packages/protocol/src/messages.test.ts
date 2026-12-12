@@ -108,6 +108,7 @@ describe("examples", () => {
       "forge_busy",
       "forge_failed",
       "forge_conflict",
+      "merge_refused",
       "forge_rate_limited",
       "forge_no_permission",
       "generation_busy",

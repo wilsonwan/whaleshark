@@ -95,12 +95,85 @@ export interface ForgeWriteRequest extends ForgeRequest {
   login: string;
 }
 
-type WriteInput<M extends "forge.createIssue" | "forge.editIssue" | "forge.setIssueState"> = Omit<
-  ParsedParams<M>,
-  "target" | "repository" | "login" | "number"
->;
+type WriteFields<P> = P extends unknown
+  ? Omit<P, "target" | "repository" | "login" | "number">
+  : never;
+
+type WriteInput<
+  M extends
+    | "forge.createIssue"
+    | "forge.editIssue"
+    | "forge.setIssueState"
+    | "forge.lineComment"
+    | "forge.review"
+    | "forge.merge"
+    | "forge.editPullRequest"
+    | "forge.setAutoMerge",
+> = WriteFields<ParsedParams<M>>;
 
 export interface Forge {
+  addLineComment(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.lineComment">,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeComment>;
+  reply(
+    repository: ForgeRepository,
+    number: number,
+    threadId: string,
+    body: string,
+    request: ForgeWriteRequest,
+  ): Promise<ForgeComment>;
+  review(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.review">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.review">["review"]>;
+  setThreadResolved(
+    repository: ForgeRepository,
+    number: number,
+    threadId: string,
+    resolved: boolean,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.resolveThread">["thread"]>;
+  editPullRequest(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.editPullRequest">,
+    request: ForgeWriteRequest,
+  ): Promise<UnlinkedPull>;
+  setDraft(
+    repository: ForgeRepository,
+    number: number,
+    draft: boolean,
+    request: ForgeWriteRequest,
+  ): Promise<UnlinkedPull>;
+  updateBranch(
+    repository: ForgeRepository,
+    number: number,
+    expectedHead: string,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.updateBranch">>;
+  merge(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.merge">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.merge">>;
+  setAutoMerge(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.setAutoMerge">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.setAutoMerge">["autoMerge"]>;
+  setPullRequestState(
+    repository: ForgeRepository,
+    number: number,
+    state: "open" | "closed",
+    request: ForgeWriteRequest,
+  ): Promise<UnlinkedPull>;
   createIssue(
     repository: ForgeRepository,
     input: WriteInput<"forge.createIssue">,

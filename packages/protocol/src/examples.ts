@@ -3552,6 +3552,97 @@ const forgeWriteExamples = {
   },
   "forge.cancelRun": { params: [{ ...destination, run: "1001" }], result: [{ run: runSummary }] },
 };
+const existingPull = { ...destination, number: pullSummary.number };
+const expectedHead = pullSummary.headCommit;
+const reviewLine = {
+  path: "src/login.ts",
+  side: "new",
+  line: 9,
+  startLine: 7,
+  body: forgeComment.body,
+};
+const postedComment = forgeWriteExamples["forge.addComment"].result;
+const pullWriteExamples = {
+  "forge.lineComment": {
+    params: [{ ...existingPull, ...reviewLine, commit: expectedHead }],
+    result: postedComment,
+  },
+  "forge.reply": {
+    params: [{ ...existingPull, thread: "thread_1", body: forgeComment.body }],
+    result: postedComment,
+  },
+  "forge.review": {
+    params: [
+      { ...existingPull, commit: expectedHead, event: "approve", body: "", comments: [] },
+      {
+        ...existingPull,
+        commit: expectedHead,
+        event: "request-changes",
+        body: "Please update this.",
+        comments: [reviewLine],
+      },
+      {
+        ...existingPull,
+        commit: expectedHead,
+        event: "comment",
+        body: "One question.",
+        comments: [],
+      },
+    ],
+    result: ["approved", "changes-requested", "commented"].map((state) => ({
+      review: { state, submittedAt: forgeTimes.updatedAt },
+    })),
+  },
+  "forge.resolveThread": {
+    params: [{ ...existingPull, thread: "thread_1", resolved: true }],
+    result: [{ thread: { id: "thread_1", resolved: true } }],
+  },
+  "forge.editPullRequest": {
+    params: [
+      {
+        ...existingPull,
+        title: pullSummary.title,
+        body: "",
+        expectedUpdatedAt: forgeTimes.updatedAt,
+      },
+    ],
+    result: [{ pullRequest: pullSummary }],
+  },
+  "forge.setDraft": {
+    params: [{ ...existingPull, draft: true }],
+    result: [{ pullRequest: pullSummary }],
+  },
+  "forge.updateBranch": {
+    params: [{ ...existingPull, expectedHead }],
+    result: [{ accepted: true }],
+  },
+  "forge.merge": {
+    params: [
+      {
+        ...existingPull,
+        method: "squash",
+        expectedHead,
+        title: pullSummary.title,
+        message: "Fix the expiry.",
+      },
+    ],
+    result: [{ merged: true, commit: "a".repeat(40) }],
+  },
+  "forge.setAutoMerge": {
+    params: [
+      { ...existingPull, enabled: true, method: "merge", expectedHead },
+      { ...existingPull, enabled: false },
+    ],
+    result: [
+      { autoMerge: { enabled: true, method: "merge" } },
+      { autoMerge: { enabled: false, method: null } },
+    ],
+  },
+  "forge.setPullRequestState": {
+    params: [{ ...existingPull, state: "closed" }],
+    result: [{ pullRequest: { ...pullSummary, state: "closed" } }],
+  },
+};
 const forgeExamples = {
   "forge.issues": {
     params: [
@@ -3898,6 +3989,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 7200 + index * 10, examples.params),
     ),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
+    ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
+      requests(name as MethodName, 2960 + index * 10, examples.params),
+    ),
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
@@ -4096,6 +4190,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(3045, "timed_out", "The agent switch took too long. Try again."),
     refusal(3046, "agent_unavailable", "Whaleshark could not switch the agent. Try again."),
     refusal(3047, "invalid_params", "There is nothing to compact with this agent yet."),
+    ...Object.values(pullWriteExamples).flatMap((examples, index) =>
+      replies(2960 + index * 10, examples.result),
+    ),
+    refusal(
+      3060,
+      "merge_refused",
+      "GitHub did not merge this pull request: Required checks are failing.",
+    ),
     ...Object.values(scheduleExamples).flatMap((examples, index) =>
       replies(3200 + index * 10, examples.result),
     ),
@@ -4933,6 +5035,7 @@ export const methodExamples: Record<
   ...forgeWriteExamples,
   ...oauthExamples,
   "sessions.switchAgent": sessionsSwitchAgent,
+  ...pullWriteExamples,
   ...scheduleExamples,
 };
 
