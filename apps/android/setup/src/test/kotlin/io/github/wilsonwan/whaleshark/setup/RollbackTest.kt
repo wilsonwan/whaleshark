@@ -50,6 +50,7 @@ class RollbackTest {
                     "{$PAIR}",
                     good + good,
                     good.padEnd(4097),
+                    good.padStart(4097),
                     good.replace("2.0.0", "1.0.0+x"),
                     good.replace("2.0.0", "0.0.0"),
                     good.replace("1.0.0", "bad"),
@@ -79,6 +80,7 @@ class RollbackTest {
         for (bad in
             listOf(
                 ROLLED.replace("server.db", "../server.db"),
+                ROLLED.replace("server.db.rolled-back-", ""),
                 ROLLED.replace("rolled-back-$DATE", "rolled-back-20240230T000000Z"),
                 ROLLED.replace("keptDatabase", "other"),
                 ROLLED.replace("restoredBackup", "other"),
@@ -115,6 +117,26 @@ class RollbackTest {
                 assertEquals(!preview, result.change != null)
                 assertNull((read(preview, ROLLED.padEnd(4097), code) as RunResult.Failure).change)
             }
+        }
+    }
+
+    @Test
+    fun trailingByteOrderMarksDoNotHideTheLastDiagnostic() {
+        for (preview in listOf(true, false)) {
+            val result = read(preview, "", 3, "first\nuseful\n \ufeff\n").failure()
+            assertTrue(result.message.endsWith("useful"))
+        }
+    }
+
+    @Test
+    fun onlyTheLastLineAndItsFinal512BytesAreShown() {
+        for (preview in listOf(true, false)) {
+            val short = read(preview, "", 3, "hidden\nuseful\n").failure()
+            assertFalse(short.message.contains("hidden"))
+            assertTrue(short.message.endsWith("useful"))
+            val tail = "é".repeat(256)
+            val long = read(preview, "", 3, "X" + tail).failure()
+            assertTrue(long.message.endsWith(" " + tail))
         }
     }
 }

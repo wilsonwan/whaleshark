@@ -82,7 +82,12 @@ private fun Output.rollbackFailure(code: Int, change: Rollback? = null): RunResu
             10 -> "No matching backup is kept, so the older server cannot open the database."
             else -> "Check the installed version."
         }
-    val last = stderr.text().trimEnd().substringAfterLast('\n').encodeToByteArray()
+    val last =
+        stderr
+            .text()
+            .trimEnd { it.isWhitespace() || it == '\ufeff' }
+            .substringAfterLast('\n')
+            .encodeToByteArray()
     val diagnostic = last.decodeToString(maxOf(0, last.size - 512))
     val message = "Rollback failed (exit $code). $reason $diagnostic".trimEnd()
     return RunResult.Failure(

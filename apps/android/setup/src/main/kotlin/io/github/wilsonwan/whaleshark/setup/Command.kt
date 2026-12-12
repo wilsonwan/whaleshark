@@ -75,6 +75,8 @@ internal suspend fun <T> Channel.execute(
         is CommandResult.Rejected ->
             when {
                 result.reason is ExcessPreamble -> interrupted(result.launched, EXCESS)
+                result.reason is DuplicateMarker ->
+                    interrupted(result.launched, "Invalid setup output.")
                 !result.launched -> RunResult.Refused(step)
                 else -> interrupted(true, "Could not read the setup result.")
             }

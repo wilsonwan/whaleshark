@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.setup
 
+import java.nio.charset.CharacterCodingException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -26,20 +27,22 @@ internal enum class Operation(val first: Step, val limit: Duration, val capacity
     LINGER(Step.LINGER, 20.seconds, 4096),
 }
 
-private val marker = "WHALESHARK-SETUP\n".encodeToByteArray()
+private val marker = "WHALESHARK-SETUP".encodeToByteArray()
 private const val PREAMBLE_LIMIT = 65536
 internal const val MESSAGE_LIMIT = 4000
 
 internal class ExcessPreamble : Exception()
+
+internal class DuplicateMarker : Exception()
 
 internal class Stream(private val capacity: Int) {
     private val tail = ByteArray(capacity)
     private var size = 0
     private var next = 0
     private var seen = 0
-    private var matched = 0
-    val marked
-        get() = matched == marker.size
+    private var lineMatch = 0
+    var marked = false
+        private set
 
     val excess
         get() = !marked && seen > PREAMBLE_LIMIT
@@ -49,16 +52,21 @@ internal class Stream(private val capacity: Int) {
 
     fun read(chunk: ByteArray): Int {
         var start = 0
-        while (!marked && start < chunk.size) {
-            val byte = chunk[start++]
-            seen++
-            matched =
-                when (byte) {
-                    marker[matched] -> matched + 1
-                    marker[0] -> 1
-                    else -> 0
+        for (byte in chunk) {
+            if (!marked) {
+                seen++
+                start++
+            }
+            if (byte == 10.toByte()) {
+                if (lineMatch == marker.size) {
+                    if (marked) throw DuplicateMarker()
+                    marked = true
                 }
-            if (seen - matched > PREAMBLE_LIMIT) throw ExcessPreamble()
+                lineMatch = 0
+            } else if (lineMatch >= 0) {
+                lineMatch = if (marker.getOrNull(lineMatch) == byte) lineMatch + 1 else -1
+            }
+            if (!marked && seen - maxOf(lineMatch, 0) > PREAMBLE_LIMIT) throw ExcessPreamble()
         }
         val count = chunk.size - start
         if (count == 0) return start
@@ -108,13 +116,21 @@ internal class Output(private val operation: Operation, private val progress: (S
         for (i in start until chunk.size) {
             val byte = chunk[i]
             if (byte == 10.toByte()) {
-                completeLine(if (length < line.size) line.decodeToString(0, length) else "")
+                completeLine()
                 length = 0
             } else if (length < line.size) line[length++] = byte
         }
     }
 
-    private fun completeLine(text: String) {
+    private fun completeLine() {
+        staged = false
+        if (length == line.size) return
+        val text =
+            try {
+                line.decodeToString(0, length, throwOnInvalidSequence = true)
+            } catch (_: CharacterCodingException) {
+                return
+            }
         staged = text.startsWith("STAGED /") && text.none { it.isISOControl() }
         val next = steps[text] ?: return
         if (next == step) return

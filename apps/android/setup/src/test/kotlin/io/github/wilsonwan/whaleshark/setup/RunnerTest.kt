@@ -24,8 +24,8 @@ class RunnerTest : SetupFixture() {
         connected {
             server.setup = {
                 it.input()
-                it.write("x".repeat(65536) + "WHALE")
-                it.stderr.write(("y".repeat(65536) + "WHALE").encodeToByteArray())
+                it.write("x".repeat(65535) + "\nWHALE")
+                it.stderr.write(("y".repeat(65535) + "\nWHALE").encodeToByteArray())
                 it.stderr.flush()
                 it.write("SHARK-SETUP\n" + FACTS)
                 it.stderr.write("SHARK-SETUP\ndiagnostic".encodeToByteArray())
@@ -54,7 +54,7 @@ class RunnerTest : SetupFixture() {
         assertEquals(1, server.authCalls.get())
         assertFalse(phone.log.text().contains("private"))
         for (error in listOf(true, false)) {
-            val noise = "x".repeat(65537) + MARKER
+            val noise = "x".repeat(65536) + "\n" + MARKER
             reply(if (error) MARKER + FACTS else noise + FACTS, if (error) noise else "")
             assertTrue(connected { probe {} }.failure().message.contains("64 KiB"))
         }
@@ -166,5 +166,52 @@ class RunnerTest : SetupFixture() {
         assertTrue(call.isCancelled)
         server.awaitNoSessions()
         assertEquals(2, server.channelRequests.size)
+    }
+
+    @Test
+    fun markerTextInsideALoginLineCannotIntroduceAProbe() = loopback {
+        reply("welcome " + MARKER + FACTS)
+        assertTrue(connected { probe {} }.failure().unknown)
+    }
+
+    @Test
+    fun loginLinesCannotSupplyProgressOrDiagnostics() = loopback {
+        val steps = mutableListOf<Step>()
+        val login = "welcome " + MARKER + "STEP install\nprivate profile\n"
+        reply(login + MARKER + "STEP download\n", login + MARKER + "real diagnostic", 1)
+        val failure = connected(progress = steps::add) { stage(Cpu.X64) {} }.failure()
+        assertEquals(listOf(Step.SPACE, Step.DOWNLOAD), steps)
+        assertFalse(failure.message.contains("private"))
+        assertTrue(failure.message.endsWith("real diagnostic"))
+        reply(MARKER + FACTS, login, 2)
+        assertFalse(connected { probe {} }.failure().message.contains("private"))
+    }
+
+    @Test
+    fun aBannerSuffixCannotBypassThePreambleBound() = loopback {
+        val banner = "welcome " + MARKER + "x".repeat(65536) + "\n"
+        reply(banner + MARKER + "STAGED /ok\n")
+        val failure = connected { stage(Cpu.X64) {} }.failure()
+        assertTrue(failure.message.contains("64 KiB"))
+        assertTrue(failure.launched)
+        assertTrue(failure.unknown)
+    }
+
+    @Test
+    fun aSecondMarkerLineInvalidatesEitherStream() = loopback {
+        for (error in listOf(false, true)) {
+            val steps = mutableListOf<Step>()
+            val duplicate = MARKER + "profile\n" + MARKER + "STEP install\nSTAGED /ok\n"
+            reply(
+                if (error) MARKER + "STAGED /ok\n" else duplicate,
+                if (error) duplicate else MARKER,
+            )
+            val result = connected(progress = steps::add) { stage(Cpu.X64) {} }.failure()
+            assertTrue(result.message.contains("Invalid setup output"))
+            assertFalse(result.message.contains("profile"))
+            assertTrue(result.launched)
+            assertTrue(result.unknown)
+            assertFalse(Step.INSTALL in steps)
+        }
     }
 }

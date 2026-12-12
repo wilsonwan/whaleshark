@@ -17,7 +17,7 @@ class OutputTest {
                     output.stderr to if (short) 4096 else 16384,
                 )) {
                 stream.read(ByteArray(65535))
-                for (b in ("W" + MARKER).encodeToByteArray()) stream.read(byteArrayOf(b))
+                for (b in ("\n" + MARKER).encodeToByteArray()) stream.read(byteArrayOf(b))
                 assertTrue(stream.marked)
                 val bytes = ByteArray(limit) { it.toByte() }
                 bytes.asList().chunked(1023).forEach { stream.read(it.toByteArray()) }
@@ -40,7 +40,7 @@ class OutputTest {
         val out = Output(Operation.STAGE) {}
         for (stream in listOf(out.stdout, out.stderr)) {
             stream.read("secret".encodeToByteArray())
-            stream.read(ByteArray(65530))
+            stream.read(ByteArray(65529) + 10.toByte())
             assertFalse(stream.marked)
             assertFalse(stream.excess)
             stream.read("W".encodeToByteArray())
@@ -99,5 +99,36 @@ class OutputTest {
         val long = out.diagnostic(1, "reason")
         assertEquals(4000, long.length)
         assertTrue(long.endsWith("end"))
+    }
+
+    @Test
+    fun splitDuplicateMarkersAreRejectedOnlyOnCompleteLines() {
+        for (i in 1 until MARKER.length) {
+            val stream = Stream(4096)
+            val data = "embedded $MARKER" + "WHALESHARK-SETUP extra\n"
+            stream.read((MARKER + data + MARKER.take(i)).encodeToByteArray())
+            assertEquals(data + MARKER.take(i), stream.text())
+            assertThrows(DuplicateMarker::class.java) {
+                stream.read(MARKER.drop(i).encodeToByteArray())
+            }
+        }
+    }
+
+    @Test
+    fun theStagedPathMustBeUtf8() {
+        val out = Output(Operation.STAGE) {}
+        out.read((MARKER + "STAGED /é\n").encodeToByteArray())
+        assertTrue(out.completeStage)
+        out.read("STAGED /".encodeToByteArray() + 0xff.toByte() + 10.toByte())
+        assertFalse(out.completeStage)
+    }
+
+    @Test
+    fun combinedDiagnosticUsesExactlyTheLast64KiB() {
+        val out = Output(Operation.INSTALL) {}
+        out.read((MARKER + "XY" + " ".repeat(65534)).encodeToByteArray())
+        assertEquals("install failed (exit 1). reason\nY", out.diagnostic(1, "reason"))
+        out.read(("\nhelpful" + " ".repeat(20000)).encodeToByteArray())
+        assertTrue(out.diagnostic(1, "reason").endsWith("helpful"))
     }
 }
