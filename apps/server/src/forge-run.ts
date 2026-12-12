@@ -27,6 +27,9 @@ const browserReads = [
   "listComments",
   "readComment",
   "listChoices",
+  "listRuns",
+  "runBranch",
+  "readRun",
 ] as const;
 
 type Operation =
@@ -394,7 +397,17 @@ class RateLimit extends MethodError {
   }
 }
 
-function response(stdout: Buffer) {
+function exactId(key: string, value: unknown, context?: { source?: string }) {
+  if (
+    (key === "id" || key === "run_id") &&
+    typeof value === "number" &&
+    context?.source !== String(value)
+  )
+    return null;
+  return value;
+}
+
+function response(stdout: Buffer, operation: Operation) {
   const headers = new Map<string, string>();
   const status = /^HTTP\/\d+(?:\.\d+)? (\d{3})\b/.exec(stdout.toString("latin1", 0, 32))?.[1];
   if (status) {
@@ -410,7 +423,10 @@ function response(stdout: Buffer) {
     }
   }
   try {
-    const json: unknown = JSON.parse(decodeLine(stdout) ?? "");
+    const json: unknown = JSON.parse(
+      decodeLine(stdout) ?? "",
+      operation === "readRun" || operation === "listRuns" ? exactId : undefined,
+    );
     return { status, headers, json };
   } catch {
     return { status, headers, json: undefined };
@@ -441,7 +457,7 @@ function apiReply(
   graphql: boolean,
   now: number,
 ) {
-  const { status, headers, json } = response(stdout);
+  const { status, headers, json } = response(stdout, operation);
   const data = record(json);
   const http = status ?? fallbackStatus(data, code === 0 ? "" : stderr);
   const errors = data?.errors;
@@ -496,9 +512,11 @@ function apiReply(
   if ((http === "404" && operation !== "account") || hasGraphError("NOT_FOUND"))
     throw new MethodError(
       errorCode.notFound,
-      browserReads.some((read) => read === operation)
-        ? "GitHub has no such issue or pull request, or this sign-in cannot see it."
-        : "GitHub has no such pull request, or this sign-in cannot see it.",
+      operation === "readRun"
+        ? "GitHub has no such run, or this sign-in cannot see it."
+        : browserReads.some((read) => read === operation)
+          ? "GitHub has no such issue or pull request, or this sign-in cannot see it."
+          : "GitHub has no such pull request, or this sign-in cannot see it.",
     );
   const error = diagnostic((http === "422" || graphError) && message ? message : stderr, folders);
   if (http === "422" && /pull request already exists/i.test(reason))

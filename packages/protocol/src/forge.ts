@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
+import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
@@ -158,7 +159,82 @@ const milestones = z
     return open <= 100 && items.length - open <= 100;
   });
 
+export { forgeJobIdSchema, forgeRunIdSchema };
+const runFilter = z
+  .object({
+    branch: z
+      .string()
+      .min(1)
+      .refine(noNul)
+      .refine((value) => byteLength(value) <= 255)
+      .optional(),
+    event: z
+      .string()
+      .regex(/^[a-z_]{1,50}$/)
+      .optional(),
+    status: z.enum(["queued", "running", "completed", "failed", "passed"]).optional(),
+    actor: login.optional(),
+    pullRequest: number.optional(),
+  })
+  .refine(({ branch, pullRequest }) => branch === undefined || pullRequest === undefined);
+const progress = {
+  status: z.enum(["queued", "waiting", "running", "completed"]),
+  result: z
+    .enum(["passed", "failed", "cancelled", "skipped", "timed-out", "needs-action", "neutral"])
+    .nullable(),
+  startedAt: safeCount().nullable(),
+};
+const task = {
+  ...progress,
+  name: codePointsUpTo(200),
+  completedAt: safeCount().nullable(),
+};
+const step = z.object({ ...task, number: safeCount().positive() });
+const job = z.object({
+  ...task,
+  id: forgeJobIdSchema,
+  url: pullRequestSchema.shape.url,
+  steps: z.array(step).max(100),
+  stepsMore: safeCount(),
+});
+export const forgeRunSummarySchema = z.object({
+  ...progress,
+  ...times,
+  id: forgeRunIdSchema,
+  number: safeCount().positive(),
+  attempt: safeCount().positive(),
+  title: codePointsUpTo(300),
+  workflow: codePointsUpTo(200),
+  event: codePointsUpTo(50),
+  branch: pullRequestSchema.shape.head.nullable(),
+  headCommit: pullRequestSchema.shape.headCommit,
+  actor: author,
+  pullRequests: z.array(number).max(10),
+  pullRequestsMore: z.boolean(),
+  url: pullRequestSchema.shape.url,
+});
+const run = forgeRunSummarySchema.extend({
+  jobs: z.array(job).max(300),
+  jobsMore: safeCount(),
+  canRerun: z.boolean(),
+  canCancel: z.boolean(),
+});
+
+export type ForgeRunFilter = z.output<typeof runFilter>;
+export type ForgeRunSummary = z.output<typeof forgeRunSummarySchema>;
+export type ForgeRun = z.output<typeof run>;
+export type ForgeJob = z.output<typeof job>;
+export type ForgeStep = z.output<typeof step>;
+
 export const forgeMethods = {
+  "forge.runs": {
+    params: list.extend({ filter: runFilter.optional() }),
+    result: page.extend({ items: z.array(forgeRunSummarySchema).max(50) }),
+  },
+  "forge.run": {
+    params: z.object({ target, run: forgeRunIdSchema.regex(/^[1-9][0-9]*$/), refresh }),
+    result: z.object({ repository, run }),
+  },
   "forge.issues": {
     params: list.extend({ filter: issueFilter.optional() }),
     result: page.extend({ items: z.array(issueSummary).max(50) }),

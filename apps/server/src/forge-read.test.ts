@@ -37,7 +37,22 @@ function fixture() {
       unreadable: 0,
     };
   });
+  const run = methods["forge.run"].result.parse(methodExamples["forge.run"].result[0]).run;
+  const listRuns = vi.fn<Forge["listRuns"]>(async (_repo, filter, cursor, limit, request) => {
+    expect(request.folders).toContain(folder);
+    const start = Number(cursor);
+    const total = filter.branch === "topic" ? 1000 : 1001;
+    return {
+      items: Array.from({ length: limit - 1 }, (_, i) => ({ ...run, number: start + i + 1 })),
+      next: start + limit < total ? String(start + limit) : null,
+      total,
+      unreadable: 1,
+    };
+  });
   const forge: Forge = {
+    runBranch: async () => "topic",
+    listRuns,
+    readRun: async () => run,
     id: "github",
     cache,
     repositoryOf: (name) => ({ host: "test", owner: "bay", name }),
@@ -68,7 +83,7 @@ function fixture() {
     runGit: gitRunner({ clock, environment: async () => env }),
     targets: new GitTargets({ db, projects: { get: () => ({ path: folder }) } }),
   });
-  return { db, forges, env, cache, read: forgeReads(forges, db), listIssues };
+  return { db, forges, env, cache, read: forgeReads(forges, db), listRuns, listIssues };
 }
 
 test("callers sharing an invalidated page get the same fresh read", async () => {
@@ -166,6 +181,50 @@ test("only the same list, repository, filter, page size and server accept the cu
       code: "invalid_params",
     });
     expect(listIssues).toHaveBeenCalledTimes(2);
+  } finally {
+    db.close();
+  }
+});
+
+test("run reads use the forge and count unreadable rows towards the cap", async () => {
+  const { db, read, listRuns, forges, env } = fixture();
+  try {
+    const { run } = await read["forge.run"]({ target, run: "1001" });
+    expect(run.jobs[0]!.steps[0]!.name).toBe("Compile");
+    const list = read["forge.runs"];
+    const first = await list({ target });
+    expect(listRuns.mock.calls[0]!.slice(1, 4)).toEqual([{}, null, 30]);
+    const cursor = first.next!;
+    for (const call of [
+      () => list({ target, cursor, limit: 31 }),
+      () => list({ target, cursor, filter: { event: "push" } }),
+      () => list({ target, cursor: cursor + "x" }),
+      () => read["forge.issues"]({ target, cursor }),
+      () => forgeReads(forges, db)["forge.runs"]({ target, cursor }),
+    ])
+      await expect(call()).rejects.toMatchObject({
+        code: "invalid_params",
+        message: "This list changed. Load it again from the start.",
+      });
+    for (const capped of [true, false]) {
+      let next: string | undefined;
+      for (let i = 0; i < 20; i++) {
+        const page = await list({
+          target,
+          limit: 50,
+          cursor: next,
+          filter: capped ? {} : { pullRequest: 42 },
+        });
+        expect(page.items[0]!.number).toBe(i * 50 + 1);
+        expect(page.unreadable).toBe(1);
+        expect(page.total).toBe(capped ? 1001 : 1000);
+        expect(page.capped).toBe(capped && i === 19);
+        expect(page.next === null).toBe(i === 19);
+        next = page.next ?? undefined;
+      }
+    }
+    git(env, folder, "remote", "set-url", "origin", "different");
+    await expect(list({ target, cursor })).rejects.toMatchObject({ code: "invalid_params" });
   } finally {
     db.close();
   }

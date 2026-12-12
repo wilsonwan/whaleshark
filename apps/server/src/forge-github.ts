@@ -1,3 +1,5 @@
+import { checkJob } from "./forge-github-runs-map.ts";
+import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { GitHubReads } from "./forge-github-reads.ts";
 import {
@@ -41,8 +43,8 @@ function pathOf({ host, owner, name }: ForgeRepository) {
   return `repos/${owner}/${name}`;
 }
 
-function checkRun(value: unknown): Check {
-  const { name, status, conclusion, html_url } = record(value);
+function checkRun(value: unknown, path: string): Check {
+  const { name, status, conclusion, html_url, app, details_url } = record(value);
   if (typeof status !== "string" || (status === "completed" && typeof conclusion !== "string"))
     throw unreadable();
   const state =
@@ -53,7 +55,12 @@ function checkRun(value: unknown): Check {
         : conclusion === "skipped" || conclusion === "neutral"
           ? "skipped"
           : "failed";
-  return { name: text(name, 200), url: address(html_url), state };
+  return {
+    name: text(name, 200),
+    url: address(html_url),
+    state,
+    ...checkJob(path, app, html_url, details_url),
+  };
 }
 
 function commitStatus(value: unknown): Check {
@@ -67,7 +74,7 @@ function commitStatus(value: unknown): Check {
   };
 }
 
-function checkPage(json: unknown, runs: boolean, page: number) {
+function checkPage(json: unknown, runs: boolean, page: number, path: string) {
   const data = record(json);
   const items = runs ? data.check_runs : data.statuses;
   const count = data.total_count;
@@ -80,7 +87,7 @@ function checkPage(json: unknown, runs: boolean, page: number) {
   )
     throw unreadable();
   return {
-    checks: items.map(runs ? checkRun : commitStatus),
+    checks: items.map((item) => (runs ? checkRun(item, path) : commitStatus(item))),
     more: items.length === 100 && count > page * 100,
   };
 }
@@ -154,6 +161,24 @@ export class GitHub extends GitHubReads implements Forge {
       }
       throw error;
     }
+  }
+
+  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest) {
+    return runBranch(this.runner, pathOf(repository), number, request);
+  }
+
+  listRuns(
+    repository: ForgeRepository,
+    filter: Parameters<Forge["listRuns"]>[1],
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ) {
+    return listRuns(this.runner, pathOf(repository), filter, cursor, limit, request);
+  }
+
+  readRun(repository: ForgeRepository, id: string, request: ForgeRequest) {
+    return readRun(this.runner, pathOf(repository), repository, id, request);
   }
 
   defaultBranch(repository: ForgeRepository, request: ForgeRequest) {
@@ -300,7 +325,7 @@ export class GitHub extends GitHubReads implements Forge {
           request,
           operation,
           `${endpoint}?per_page=100&page=${page}`,
-          (json) => checkPage(json, runs, page),
+          (json) => checkPage(json, runs, page, path),
         );
         for (const check of checks) {
           counts[check.state]++;

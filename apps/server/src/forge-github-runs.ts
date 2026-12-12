@@ -1,0 +1,133 @@
+import {
+  errorCode,
+  isRefName,
+  type ForgeRun,
+  type ForgeRunFilter,
+  type ForgeRunSummary,
+} from "@whaleshark/protocol";
+import type { ForgeRepository, ForgeRequest } from "./forge.ts";
+import { record } from "./forge-github-fields.ts";
+import { count, invalid, nullable } from "./forge-github-map.ts";
+import { jobHeader, runSummary, step, validRunId } from "./forge-github-runs-map.ts";
+import { redact, type GhRunner } from "./forge-run.ts";
+import { RunSize } from "./forge-run-size.ts";
+import { MethodError } from "./method-error.ts";
+
+const statuses = {
+  queued: "queued",
+  running: "in_progress",
+  completed: "completed",
+  failed: "failure",
+  passed: "success",
+};
+
+export function runBranch(runner: GhRunner, path: string, number: number, request: ForgeRequest) {
+  return runner.api(request, "runBranch", path + "/pulls/" + number, (json) => {
+    const pull = record(json);
+    const branch = record(pull.head).ref;
+    if (
+      pull.number !== number ||
+      typeof branch !== "string" ||
+      Buffer.byteLength(branch) > 255 ||
+      !isRefName("refs/heads/" + branch) ||
+      /\p{Cc}/u.test(branch) ||
+      redact(branch) !== branch
+    )
+      invalid();
+    return branch;
+  });
+}
+
+export function listRuns(
+  runner: GhRunner,
+  path: string,
+  filter: Omit<ForgeRunFilter, "pullRequest">,
+  cursor: string | null,
+  limit: number,
+  request: ForgeRequest,
+) {
+  const page = Number(cursor ?? 1);
+  const start = (page - 1) * limit;
+  const query = new URLSearchParams({ per_page: String(limit), page: String(page) });
+  if (filter.branch !== undefined) query.set("branch", filter.branch);
+  if (filter.event !== undefined) query.set("event", filter.event);
+  if (filter.status !== undefined) query.set("status", statuses[filter.status]);
+  if (filter.actor !== undefined) query.set("actor", filter.actor);
+  return runner.api(request, "listRuns", path + "/actions/runs?" + query, (json) => {
+    const { total_count, workflow_runs } = record(json);
+    const total = count(total_count);
+    if (!Array.isArray(workflow_runs) || workflow_runs.length > limit) invalid();
+    const items: ForgeRunSummary[] = [];
+    const length = Math.min(workflow_runs.length, 1000 - start);
+    for (let i = 0; i < length; i++) {
+      try {
+        items.push(runSummary(workflow_runs[i], path));
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+      }
+    }
+    return {
+      items,
+      total,
+      unreadable: length - items.length,
+      next: length === limit && start + length < Math.min(1000, total) ? String(page + 1) : null,
+    };
+  });
+}
+
+const pageSize = 25;
+
+export async function readRun(
+  runner: GhRunner,
+  path: string,
+  { owner, name }: ForgeRepository,
+  id: string,
+  request: ForgeRequest,
+) {
+  if (!validRunId(id)) throw new MethodError(errorCode.invalidParams, "Use a positive run id.");
+  const endpoint = path + "/actions/runs/" + id;
+  const summary = await runner.api(request, "readRun", endpoint, (json) => {
+    const value = runSummary(json, path);
+    if (value.id !== id) invalid();
+    return value;
+  });
+  const write = await runner.api(
+    request,
+    "readRun",
+    path,
+    (json) => nullable(record(json).permissions, record)?.push === true,
+  );
+  const completed = summary.status === "completed";
+  const run: ForgeRun = {
+    ...summary,
+    jobs: [],
+    jobsMore: 0,
+    canRerun: write && completed,
+    canCancel: write && !completed,
+  };
+  const jobs = endpoint + "/attempts/" + summary.attempt + "/jobs?per_page=" + pageSize + "&page=";
+  const size = new RunSize({ forge: "github", owner, name }, run);
+  for (let page = 1; run.jobs.length < 300; page++) {
+    const more = await runner.api(request, "readRun", jobs + page, (json) => {
+      const data = record(json);
+      const total = count(data.total_count);
+      if (
+        !Array.isArray(data.jobs) ||
+        data.jobs.length > pageSize ||
+        total < run.jobs.length + data.jobs.length
+      )
+        invalid();
+      run.jobsMore = total - run.jobs.length;
+      for (const value of data.jobs) {
+        const { job, steps } = jobHeader(value, summary);
+        if (!size.addJob(job)) return false;
+        for (let i = 0; i < Math.min(100, steps.length); i++) {
+          if (!size.addStep(job, step(steps[i]))) break;
+        }
+      }
+      return data.jobs.length === pageSize && run.jobsMore > 0;
+    });
+    if (!more) break;
+  }
+  return run;
+}

@@ -10,6 +10,9 @@ import {
   type ForgePullRequestFilter,
   type ForgePullRequestSummary,
   type ForgeComment,
+  type ForgeRun,
+  type ForgeRunFilter,
+  type ForgeRunSummary,
 } from "@whaleshark/protocol";
 import type { ForgeCache } from "./forge-cache.ts";
 import { chooseRemote } from "./git-remote.ts";
@@ -39,6 +42,8 @@ export interface ForgeRepository {
 }
 
 export interface Check {
+  run?: string;
+  job?: string;
   name: string;
   state: "passed" | "failed" | "pending" | "skipped";
   url: string | null;
@@ -84,6 +89,15 @@ export type UnlinkedPullFull = Omit<ForgePullRequest, "sessions">;
 
 export interface Forge {
   readonly cache: ForgeCache;
+  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<string>;
+  listRuns(
+    repository: ForgeRepository,
+    filter: Omit<ForgeRunFilter, "pullRequest">,
+    cursor: string | null,
+    limit: number,
+    request: ForgeRequest,
+  ): Promise<ForgePage<ForgeRunSummary>>;
+  readRun(repository: ForgeRepository, run: string, request: ForgeRequest): Promise<ForgeRun>;
   listIssues(
     repository: ForgeRepository,
     filter: ForgeIssueFilter,

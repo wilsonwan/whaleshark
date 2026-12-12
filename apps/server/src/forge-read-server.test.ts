@@ -192,6 +192,8 @@ test("every read rejects another host before requesting an account", async () =>
     () => client.call("forge.comments", { target, number: 2 }),
     () => client.call("forge.comment", { target, id: "a" }),
     () => client.call("forge.choices", { target }),
+    () => client.call("forge.runs", { target }),
+    () => client.call("forge.run", { target, run: "1" }),
   ])
     expect(await refusal(call())).toMatchObject({ code: "not_on_forge" });
   expect(gh.calls()).toEqual([]);
