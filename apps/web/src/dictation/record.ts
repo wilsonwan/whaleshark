@@ -13,14 +13,17 @@ export interface Recording {
   cancel: () => void;
 }
 
+export type SetupCode = typeof errorCode.cloudConsentNeeded | typeof errorCode.cloudKeyMissing;
+
 interface Capture {
   machine: string;
   started: (model: string) => void;
   text: (piece: string) => void;
   preview: (committed: string, tentative: string) => void;
   transcribing: () => void;
-  missing: () => void;
-  ended: (reason: "finished" | "cancelled" | "error", message?: string) => void;
+  missing: (message: string) => void;
+  notice: (text?: string) => void;
+  ended: (reason: "finished" | "cancelled" | "error", message?: string, code?: SetupCode) => void;
 }
 
 const blocked =
@@ -45,6 +48,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
   let remote: Result<"dictation.begin"> | undefined;
   let stop: (() => Promise<void>) | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let warning: string | undefined;
   const held: Int16Array[] = [];
   let samples = 0;
@@ -61,6 +65,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
     phase = "closed";
     unsubscribe();
     clearTimeout(timeout);
+    clearTimeout(noticeTimer);
     held.length = 0;
     if (stop) void stop().catch(() => {});
     abort.abort();
@@ -88,6 +93,11 @@ export function record(source: DictationSource, capture: Capture): Recording {
   function onEvent(event: DictationEvent) {
     if (phase === "closed") return;
     switch (event.name) {
+      case "dictation.notice":
+        clearTimeout(noticeTimer);
+        capture.notice(event.data.text);
+        noticeTimer = setTimeout(() => capture.notice(), 5000);
+        break;
       case "dictation.preview":
         if (remote?.liveText) capture.preview(event.data.committed, event.data.tentative);
         break;
@@ -201,7 +211,10 @@ export function record(source: DictationSource, capture: Capture): Recording {
       const { code } = reply.failure;
       if (code === errorCode.modelMissing) {
         close();
-        capture.missing();
+        capture.missing(reply.failure.message);
+      } else if (code === errorCode.cloudConsentNeeded || code === errorCode.cloudKeyMissing) {
+        close();
+        capture.ended("error", reply.failure.message, code);
       } else if (code === errorCode.dictationBusy) end("error", busyMessage(capture.machine));
       else requestFailed(reply.failure);
       return;

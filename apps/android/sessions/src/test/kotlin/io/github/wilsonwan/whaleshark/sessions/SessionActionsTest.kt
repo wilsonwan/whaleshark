@@ -47,6 +47,20 @@ class SessionActionsTest {
     }
 
     @Test
+    fun startAndListCannotMoveToAnotherConnection() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val first = machine.state.value as MachineState.Connected
+        machine.drop()
+        machine.connect()
+        assertTrue(actions.agents(first) is Failure)
+        assertTrue(actions.start("p", "fake", "hello", connection = first) is StartResult.Refused)
+        assertTrue(actions.start("p", "fake", "hello") { false } is StartResult.Refused)
+        assertTrue(machine.calls("agents.list").isEmpty())
+        assertTrue(machine.calls("sessions.start").isEmpty())
+    }
+
+    @Test
     fun startSendsOnlyAfterCreationAndActionsLeaveChangesToTheServer() = runTest {
         val machine = fake()
         val actions = testActions(machine)
@@ -258,5 +272,39 @@ class SessionActionsTest {
         actions.open("s")
         assertFalse(read.await() === caller)
         assertFalse(listThread === caller)
+    }
+
+    @Test
+    fun theFirstMessageCannotFollowAReconnectAfterCreation() = runTest {
+        val machine = fake()
+        val link =
+            object : MachineLink by machine {
+                override suspend fun callOn(
+                    connection: MachineState.Connected,
+                    method: String,
+                    params: JsonObject,
+                ): JsonObject {
+                    val reply = machine.callOn(connection, method, params)
+                    if (method == "sessions.start") {
+                        machine.drop()
+                        machine.connect()
+                    }
+                    return reply
+                }
+            }
+        val result = testActions(link).start("p", "fake", "hello") as StartResult.Started
+        assertTrue(machine.state.value is MachineState.Connected)
+        assertEquals(Failure("Not connected to Demo."), result.sendFailure)
+        assertEquals(1, machine.calls("sessions.start").size)
+        assertTrue(machine.calls("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aNullStartingModeIsOmitted() = runTest {
+        val machine = fake()
+        val result =
+            testActions(machine).start("p", "fake", "hello", mode = null) as StartResult.Started
+        assertNull(result.sendFailure)
+        assertFalse("mode" in machine.calls("sessions.start").single())
     }
 }

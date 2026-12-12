@@ -39,6 +39,7 @@ export interface AgentAdapter {
   readonly capabilities: AgentCapabilities;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;
+  pullRequestText?: IsolatedTextOperation;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
    * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends
@@ -69,6 +70,10 @@ export interface AgentAdapter {
    */
   check(options: CheckOptions): Promise<AgentCheck>;
 }
+
+type IsolatedTextOperation = (
+  options: TitleOptions & { sessionId?: never; reference?: never; tools?: never },
+) => Promise<string>;
 
 export interface TitleOptions extends CheckOptions {
   text: string;
@@ -301,7 +306,7 @@ export type AdapterEvent =
    */
   | { type: "conversation-gone" }
   /** `details` is checked against the protocol's schema. `key` is unique within the session. */
-  | { type: "request"; key: string; details: ReportedContent }
+  | { type: "request"; key: string; personOnly?: true; details: ReportedContent }
   | { type: "request-withdrawn"; key: string }
   /**
    * The agent refused a mode during the session, with a text for people. The server stops

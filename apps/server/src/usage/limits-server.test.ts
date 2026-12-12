@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
 import { latestVersion, migrations } from "../migrations.ts";
@@ -19,31 +19,70 @@ import {
   turn,
   useSessionServers,
 } from "../test-session-server.ts";
+import type { ServerProcess } from "../test-support.ts";
 
 useSessionServers();
 
-test.each(["hold-usage", "ignore-usage-term"])(
-  "stopping the server during get_usage cleans up the %s child and directory",
-  async (flag) => {
-    const server = await start("claude-code-" + flag);
-    const client = await connect();
-    const reading = client.client.call("usage.limits", {}).catch(() => {});
-    const marker = join(home, "usage-started");
-    await expect.poll(() => existsSync(marker), { timeout: 20000 }).toBe(true);
-    const pid = Number(readFileSync(marker, "utf8"));
-    expect(pid).toBeGreaterThan(1);
+async function checkUsageShutdown(server: ServerProcess, beforeStop: (pid: number) => void) {
+  let pid = 0;
+  try {
+    let dir: string;
+    let reading: Promise<unknown>;
     try {
-      const dir = readFileSync(join(home, startFoldersFile), "utf8").trim();
+      const client = await connect();
+      reading = client.client.call("usage.limits", {}).catch(() => {});
+      const marker = join(home, "usage-started");
+      await expect
+        .poll(() => existsSync(marker), {
+          timeout: 4000,
+          message: "The stand-in did not publish usage-started",
+        })
+        .toBe(true);
+      pid = Number(readFileSync(marker, "utf8"));
+      expect(pid).toBeGreaterThan(1);
+      dir = readFileSync(join(home, startFoldersFile), "utf8").trim();
       expect(existsSync(dir)).toBe(true);
-      await stop(server);
-      await reading;
-      expect(isRunning(pid)).toBe(false);
-      expect(existsSync(dir)).toBe(false);
+      beforeStop(pid);
     } finally {
-      if (isRunning(pid)) process.kill(pid, "SIGKILL");
+      await stop(server);
     }
-  },
-);
+    await reading;
+    expect(isRunning(pid)).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    if (pid > 1 && isRunning(pid)) process.kill(pid, "SIGKILL");
+  }
+}
+
+test("the stand-in publishes the complete marker by rename and an early failure still stops it", async () => {
+  const staging = join(home, "usage-started.tmp");
+  writeFileSync(staging, "");
+  const inode = statSync(staging).ino;
+  const server = await start("claude-code-hold-usage");
+  const failure = new Error("failed before stop");
+  let child = 0;
+  await expect(
+    checkUsageShutdown(server, (pid) => {
+      child = pid;
+      throw failure;
+    }),
+  ).rejects.toBe(failure);
+  expect(server.child.exitCode).toBe(0);
+  expect(isRunning(child)).toBe(false);
+  expect(existsSync(staging)).toBe(false);
+  expect(statSync(join(home, "usage-started")).ino).toBe(inode);
+});
+
+describe.each(["hold-usage", "ignore-usage-term"])("%s", (flag) => {
+  let server: ServerProcess;
+  beforeEach(async () => {
+    server = await start("claude-code-" + flag);
+  });
+
+  test("stopping the server during get_usage cleans up the child and directory", async () => {
+    await checkUsageShutdown(server, (pid) => expect(isRunning(pid)).toBe(true));
+  });
+});
 
 test("the previous database is backed up with usage intact and no continues scheduled", async () => {
   const previous = migrations.findIndex(

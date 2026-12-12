@@ -3,7 +3,7 @@ import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-ag
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
 import { MessageChannel } from "node:worker_threads";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -40,7 +40,6 @@ import {
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
 const behaviours = [
   ...titleAnswers.map((answer) => "title-" + answer),
-  "title-retry",
   "no-cancel",
   "keeps-queued",
   "no-limits",
@@ -406,17 +405,26 @@ function userText(message: unknown): string {
 async function answerTitle(prompt: string): Promise<void> {
   const { message } = JSON.parse(prompt) as { message: string };
   const answer = flags.find((flag) => flag.startsWith("title-"))?.slice(6) ?? "normal";
-  const title = await testTitle(answer, message, {
-    instructions: titleInstructions,
-    model: currentModel,
-    tools: argumentValue("--tools"),
-    maxTurns: argumentValue("--max-turns"),
-    safeMode: writingTitle,
-    settings: started.settingSources,
-    strict: sdkArguments.includes("--strict-mcp-config"),
-    mcp: argumentValue("--mcp-config") ?? null,
-    persist: !sdkArguments.includes("--no-session-persistence"),
-  });
+  const pullRequest =
+    Array.isArray(titleInstructions) && titleInstructions[0]?.startsWith("Write a pull request ");
+  const title = await testTitle(
+    answer,
+    message,
+    {
+      instructions: titleInstructions,
+      model: currentModel,
+      tools: argumentValue("--tools"),
+      maxTurns: argumentValue("--max-turns"),
+      safeMode: writingTitle,
+      namesConversation,
+      sessionTools: server !== undefined,
+      settings: started.settingSources,
+      strict: sdkArguments.includes("--strict-mcp-config"),
+      mcp: argumentValue("--mcp-config") ?? null,
+      persist: !sdkArguments.includes("--no-session-persistence"),
+    },
+    pullRequest,
+  );
   if (answer === "retry") {
     await write({
       type: "system",
@@ -431,7 +439,7 @@ async function answerTitle(prompt: string): Promise<void> {
     type: "result",
     subtype: "success",
     is_error: false,
-    result: answer === "long" ? title : JSON.stringify({ title }),
+    result: pullRequest || answer === "long" ? title : JSON.stringify({ title }),
   });
 }
 
@@ -546,7 +554,9 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
         process.on("SIGTERM", () => {});
         new MessageChannel().port1.on("message", () => {});
       }
-      writeFileSync(join(homedir(), "usage-started"), String(process.pid));
+      const marker = join(homedir(), "usage-started");
+      writeFileSync(marker + ".tmp", String(process.pid));
+      renameSync(marker + ".tmp", marker);
       return;
     }
     const available = !flags.includes("no-limits");

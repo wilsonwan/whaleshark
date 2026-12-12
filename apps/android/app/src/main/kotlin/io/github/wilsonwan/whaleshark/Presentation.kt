@@ -96,10 +96,14 @@ internal data class SessionRow(
         }
     val status = session.status()
     val background = session.hold?.let { "In the background: ${it.reason}" }
-    val label =
-        "$title, $project, ${status.words}" +
+
+    fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
+
+    fun label(agent: String) =
+        "$title, $project, $agent, ${status.words}" +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
                 ?: "")
+
     val announcement
         get() = "$title ${status.words.replaceFirstChar { it.lowercase() }}"
 

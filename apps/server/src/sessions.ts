@@ -1691,7 +1691,7 @@ export class Sessions implements ToolSessions {
       case "reference":
         return this.#storeReference(live, event.reference);
       case "request":
-        return this.#openRequest(live, event.key, event.details);
+        return this.#openRequest(live, event.key, event.details, event.personOnly);
       case "request-withdrawn":
         return this.#withdraw(live, event.key);
       case "message-pending":
@@ -1778,7 +1778,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #openRequest(live: Live, key: unknown, reported: unknown): void {
+  #openRequest(live: Live, key: unknown, reported: unknown, personOnly?: true): void {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
@@ -1815,7 +1815,13 @@ export class Sessions implements ToolSessions {
     this.#registerRequest(
       live,
       turn,
-      { ...base, kind: details.kind, key, form: answerForm(details) },
+      {
+        ...base,
+        kind: details.kind,
+        key,
+        form: answerForm(details),
+        ...(details.kind === "question" && personOnly && { personOnly }),
+      },
       next,
     );
   }
@@ -2436,6 +2442,25 @@ export class Sessions implements ToolSessions {
 
   #logCompaction(sessionId: string, trigger: string, status: string): void {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
+  }
+
+  pullRequestWriter(session: string) {
+    const { record, secrets } = this.#get(session);
+    const { agent, title, worktree } = record;
+    const adapter = this.#adapters.has(agent) ? this.adapter(agent) : undefined;
+    const write = adapter?.pullRequestText?.bind(adapter);
+    if (!write)
+      throw new MethodError(
+        errorCode.unsupported,
+        "This agent cannot write a pull request title and description.",
+      );
+    return {
+      title,
+      worktree: worktree?.folder,
+      request: this.#store.firstRequest(session),
+      scrub: (text: string) => secrets.scrub(text),
+      write: (text: string, startedAt: number) => this.#titles.pullRequest(text, startedAt, write),
+    };
   }
 
   givenBase(session: string) {

@@ -28,7 +28,7 @@ export async function removeEmptyTitleFolders(dataDir: string): Promise<void> {
 }
 
 interface TitleJob {
-  session: string;
+  result: { session: string } | { resolve: (answer: string | undefined) => void };
   text: string;
   write: NonNullable<AgentAdapter["title"]>;
   deadline: number;
@@ -57,21 +57,37 @@ export class TitleQueue {
   }
 
   add(session: string, text: string, sent: number, adapter: AgentAdapter): void {
-    if (this.#closed || !adapter.title) return;
-    const { log } = this.#options;
-    this.#expireDue();
-    if (this.#waiting.size >= maxWaiting) {
-      log(`Skipped the title of session ${session} because 50 titles are waiting`);
+    if (adapter.title)
+      this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter));
+  }
+
+  pullRequest(
+    text: string,
+    startedAt: number,
+    write: TitleJob["write"],
+  ): Promise<string | undefined> {
+    return new Promise((resolve) => this.#enqueue({ resolve }, text, startedAt, write));
+  }
+
+  #enqueue(result: TitleJob["result"], text: string, startedAt: number, write: TitleJob["write"]) {
+    const controller = new AbortController();
+    if ("resolve" in result)
+      controller.signal.addEventListener("abort", () => result.resolve(undefined), { once: true });
+    if (this.#closed) {
+      controller.abort();
       return;
     }
-    const deadline = sent + timeoutMs;
-    const job: TitleJob = {
-      session,
-      text: prefix(text, 2000),
-      write: adapter.title.bind(adapter),
-      deadline,
-      controller: new AbortController(),
-    };
+    this.#expireDue();
+    if (this.#waiting.size >= maxWaiting) {
+      if ("session" in result)
+        this.#options.log(
+          `Skipped the title of session ${result.session} because 50 titles are waiting`,
+        );
+      controller.abort();
+      return;
+    }
+    const job: TitleJob = { result, text, write, deadline: startedAt + timeoutMs, controller };
+    if (!this.#current(job)) return;
     this.#waiting.add(job);
     this.#startNext();
   }
@@ -113,7 +129,8 @@ export class TitleQueue {
     if (this.#options.clock.now() < job.deadline) return true;
     this.#waiting.delete(job);
     job.controller.abort();
-    this.#options.log(`The title of session ${job.session} timed out`);
+    if ("session" in job.result)
+      this.#options.log(`The title of session ${job.result.session} timed out`);
     return false;
   }
 
@@ -136,7 +153,8 @@ export class TitleQueue {
   async #run(job: TitleJob): Promise<void> {
     const { log, environment, dataDir, processes, apply } = this.#options;
     const { signal } = job.controller;
-    let title: string;
+    const { result } = job;
+    let answer: string;
     try {
       await setImmediate(undefined, { signal });
       const env = await Promise.race([
@@ -149,16 +167,21 @@ export class TitleQueue {
       const folder = await mkdtemp(join(dataDir, folderPrefix));
       try {
         if (!this.#current(job)) return;
-        title = agentTitle(await job.write({ text: job.text, env, signal, folder, processes }));
+        answer = await job.write({ text: job.text, env, signal, folder, processes });
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
     } catch {
-      if (this.#current(job)) log(`The agent could not write the title of session ${job.session}`);
+      if (this.#current(job)) {
+        if ("resolve" in result) result.resolve(undefined);
+        else log(`The agent could not write the title of session ${result.session}`);
+      }
       return;
     }
     if (!this.#current(job)) return;
-    if (title === "") log(`The agent gave an empty title for session ${job.session}`);
-    else apply(job.session, title);
+    if ("resolve" in result) return result.resolve(answer);
+    const title = agentTitle(answer);
+    if (title === "") log(`The agent gave an empty title for session ${result.session}`);
+    else apply(result.session, title);
   }
 }
