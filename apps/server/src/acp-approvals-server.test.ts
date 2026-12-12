@@ -478,7 +478,7 @@ test.each([
   [copilot, true, "auto"],
   [copilot, false, "auto"],
 ] as const)(
-  "agent trust questions reach a person with $0.name, initial grant $1 in $2",
+  "agent trust questions reach a person with $name, initial grant $1 in $2",
   async (hooks, grant, mode) => {
     const { session, client, project, ask, finish } = await openSession(
       mode,
@@ -527,7 +527,7 @@ test.each([
   [antigravity, "acp"],
   [copilot, "copilot-modes"],
 ] as const)(
-  "a late mode change closes $0.name without committing the new mode",
+  "a late mode change closes $name without committing the new mode",
   async (hooks, setup) => {
     const { client, session, server, items } = await openSession("ask", setup, hooks);
     chooseStartScript("held-switch");
@@ -682,6 +682,19 @@ test.each(["mode-refused", "mode-error"] as const)(
     expect(await turn(client, session, "mode")).toBe("done");
     const error = await refusal(client.client.call("sessions.setMode", { session, mode: "auto" }));
     expect(error.code).toBe(script === "mode-refused" ? "mode_unavailable" : "agent_unavailable");
+    if (script === "mode-error") {
+      const evidence = rawEntries(session).filter(
+        (line) =>
+          line.includes('"method":"session/set_config_option"') ||
+          line.includes('"sessionUpdate":"config_option_update"'),
+      );
+      expect(evidence).toEqual([
+        expect.stringContaining('"value":"assisted"'),
+        expect.stringContaining('"currentValue":"assisted"'),
+        expect.stringContaining('"value":"interactive"'),
+        expect.stringContaining('"currentValue":"interactive"'),
+      ]);
+    }
     expect(await copilotOffers(client)).toEqual(
       script === "mode-refused" ? [copilotModes[0], copilotModes[2]] : copilotModes,
     );
@@ -731,4 +744,16 @@ test("a withdrawn Copilot trust request grants nothing", async () => {
   const all = await items();
   expect(all.filter((i) => i.kind === "request")).toMatchObject([{ outcome: "cancelled" }]);
   expect(permissionReplies(session)).toEqual([{ outcome: { outcome: "cancelled" } }]);
+});
+
+test("a live Copilot switch into ask returns the next command to a person", async () => {
+  const { client, session, ask, finish } = await openSession("auto", "copilot-modes", copilot);
+  expect(await turn(client, session, "mode")).toBe("done");
+  await client.client.call("sessions.setMode", { session, mode: "ask" });
+  const [request] = await ask("copilot-ask");
+  const items = await finish(request, choose(request, false));
+  expect(lastAgentText(items)).toBe(askText("reject_once"));
+  expect((await entityData(client, "session", session)).mode).toBe("ask");
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(lastAgentText(known(await timeline(client, session)))).toBe("interactive");
 });

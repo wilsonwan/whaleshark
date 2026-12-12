@@ -344,8 +344,6 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
-    if (startScript === "mode-error" && params?.value === "assisted")
-      return fail(id, -32603, startupErrorText);
     if (startScript === "held-switch") await untilReleased();
     modeSet = String(params?.modeId ?? params?.value);
     const update = (change: object) =>
@@ -356,6 +354,8 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     } else {
       const { configOptions } = modeState();
       await update({ sessionUpdate: "config_option_update", configOptions });
+      if (startScript === "mode-error" && modeSet === "assisted")
+        return fail(id, -32603, startupErrorText);
       await respond(id, { configOptions });
     }
     if (running?.script === "slow") {

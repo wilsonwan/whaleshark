@@ -43,10 +43,20 @@ async function temporary() {
   return home;
 }
 
-test.each(["normal", "interrupted", "preauthorised", "other home", "approvals"])(
+test.each([
+  "normal",
+  "interrupted",
+  "preauthorised",
+  "other home",
+  "approvals",
+  "approvals no-config",
+  "approvals denied",
+])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
-    const approvals = scenario === "approvals";
+    const approvals = scenario.startsWith("approvals");
+    const noConfig = scenario === "approvals no-config";
+    const denied = scenario === "approvals denied";
     const interrupted = scenario === "interrupted";
     const preauthorised = scenario === "preauthorised";
     const extra =
@@ -72,6 +82,7 @@ test.each(["normal", "interrupted", "preauthorised", "other home", "approvals"])
     await writeFile(
       join(bin, "copilot"),
       `#!/bin/sh
+${noConfig ? 'if [ "$1" = "--acp" ]; then printf no-config > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.0.125.' 0 resume,close,check "$@"
 `,
       { mode: 0o700 },
@@ -103,6 +114,8 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           expect(config.mcpServers.probe.args[2]).toBe(marker);
           expect(await readFile(join(folder, "AGENTS.md"), "utf8")).toContain("brindlefluke");
           await writeFile(marker, "started", { flag: "wx" });
+          if (denied)
+            return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
         }
         if (details.kind === "approval")
           return { kind: "approval", choice: details.choices.find((c) => c.allows)!.id };
@@ -114,11 +127,18 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const report = output.join("\n");
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
-    expect(code, report).toBe(interrupted ? 130 : preauthorised ? 1 : 0);
+    expect(code, report).toBe(interrupted ? 130 : preauthorised || noConfig || denied ? 1 : 0);
+    if (noConfig) {
+      expect(report).toContain("skip  question: full-access was refused at launch");
+      expect(report).toContain("skip  untrusted: full-access is unavailable");
+      expect(report).toContain("skip  trusted: full-access is unavailable");
+      expect(report).toContain("FAIL  required evidence");
+      return;
+    }
     if (approvals) {
       expect(requests).toEqual(["approval", "question", "approval"]);
       expect(report).toContain("pass  question");
-      expect(report).toContain("pass  trusted");
+      expect(report).toContain(denied ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
       expect(report).toContain("sandbox off");
@@ -646,4 +666,35 @@ test("the approvals check binds policy and completion to this session and prompt
   ])
     expect(matches(to({ ...prompt.message, params }), done)).toBe(false);
   expect(matches(to({ ...prompt.message, id: "" }), from({ ...done.message, id: "" }))).toBe(false);
+});
+
+test.each(["session/set_mode", "session/set_config_option"])(
+  "an unanswered %s prevents confirmation of the next turn",
+  (method) => {
+    const selection = to({
+      method,
+      id: 9,
+      params: { sessionId: "agent", modeId: "autopilot", configId: "mode", value: "autopilot" },
+    });
+    expect(
+      copilotApprovalTurn(
+        [...opening, selection, prompt, done],
+        "local",
+        opening.length,
+        commandPrompt,
+      ),
+    ).toBe(false);
+  },
+);
+
+test("a mode reply confirms only a single outstanding selection before the prompt", () => {
+  const select = (id: unknown) =>
+    to({ id, method: "session/set_mode", params: { sessionId: "agent", modeId: "interactive" } });
+  const answer = from({ id: 9, result: { modes, configOptions: policy } });
+  const matches = (...turn: AcpLogged[]) =>
+    copilotApprovalTurn([...opening, ...turn, done], "local", opening.length, commandPrompt);
+  expect(matches(select(9), answer, prompt)).toBe(true);
+  expect(matches(select(9), prompt, answer)).toBe(false);
+  expect(matches(select(10), select(9), answer, prompt)).toBe(false);
+  expect(matches(select(""), select(9), answer, prompt)).toBe(false);
 });

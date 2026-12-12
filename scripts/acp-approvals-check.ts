@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { isDeepStrictEqual } from "node:util";
 import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
@@ -98,6 +99,73 @@ function targets(tool: ApprovalSubject | Tool, matches: (path: unknown) => boole
   }
 }
 
+function matchesParent(params: Fields, id: unknown) {
+  const meta = isFields(params._meta) ? params._meta : {};
+  return [params.requestId, meta.requestId].every(
+    (parent) => parent === undefined || parent === id,
+  );
+}
+
+function permissionExchange(entries: readonly AcpLogged[], offer: AcpLogged) {
+  const { id, params } = offer.message;
+  if (
+    (!Number.isSafeInteger(id) && !readId(id)) ||
+    !isFields(params) ||
+    !Array.isArray(params.options) ||
+    params.options.length > maxListed
+  )
+    return;
+  const ids = params.options.map((o: unknown) => isFields(o) && readId(o.optionId));
+  if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) return;
+  let pending: AcpLogged | undefined;
+  let reply: AcpLogged | undefined;
+  for (const entry of entries) {
+    const { message, direction } = entry;
+    if (entry.session !== offer.session || message.id !== id) continue;
+    if (direction === "from" && message.method !== undefined) {
+      if (pending) return;
+      pending = entry;
+    } else if (direction === "to" && message.method === undefined) {
+      if (!pending) return;
+      if (pending === offer) reply = entry;
+      pending = undefined;
+    }
+  }
+  if (!reply || reply.message.error !== undefined) return;
+  return { reply, kind: permissionObservations([offer, reply])[0]?.chosen };
+}
+
+function editTargets(call: Fields, matches: (path: unknown) => boolean) {
+  const input = isFields(call.rawInput) ? call.rawInput : {};
+  const paths = [input.path, input.TargetFile, input.file_path, input.filePath].filter(
+    (path) => path !== undefined,
+  );
+  if (!paths.every(matches)) return false;
+  let found = paths.length > 0;
+  if (Array.isArray(call.content)) {
+    for (const part of call.content) {
+      if (!isFields(part) || part.type !== "diff") continue;
+      if (!matches(part.path)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
+function operationEntries(entries: readonly AcpLogged[], start: number) {
+  const operation = entries[start];
+  const end = entries.findIndex(
+    ({ direction, message, session }, i) =>
+      i > start &&
+      session === operation.session &&
+      ((direction === "from" &&
+        message.method === undefined &&
+        message.id === operation.message.id) ||
+        (direction === "to" && message.method === "session/prompt")),
+  );
+  return entries.slice(start + 1, end < 0 ? undefined : end);
+}
+
 function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) => boolean) {
   const start = entries.findIndex(
     ({ direction, message }) => direction === "to" && message.method === "session/prompt",
@@ -105,26 +173,17 @@ function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) =>
   if (start < 0) return;
   const { message: prompt } = entries[start];
   if (!isFields(prompt.params) || !readId(prompt.params.sessionId)) return;
-  const end = entries.findIndex(
-    ({ direction, message }, i) =>
-      i > start &&
-      ((direction === "from" && message.method === undefined && message.id === prompt.id) ||
-        (direction === "to" && message.method === "session/prompt")),
-  );
-  const turn = entries.slice(start + 1, end < 0 ? undefined : end);
+  const turn = operationEntries(entries, start);
   const calls = new Map<string, Fields>();
-  let offer: AcpLogged | undefined;
-  let response: AcpLogged | undefined;
+  let exchange: ReturnType<typeof permissionExchange>;
+  let answered = false;
   let tool: string | undefined;
-  let completed = false;
+  let finished: "completed" | "failed" | undefined;
   for (const entry of turn) {
     const { direction, message } = entry;
     if (entry.session !== entries[start].session) continue;
     if (direction === "to") {
-      if (offer && message.method === undefined && message.id === offer.message.id) {
-        if (response || message.error !== undefined) return;
-        response = entry;
-      }
+      if (entry === exchange?.reply) answered = true;
       continue;
     }
     const params = message.params;
@@ -150,50 +209,38 @@ function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) =>
     const current: Fields = { ...previous, ...call, _meta: meta };
     calls.set(key, current);
     const { ordinary, trust } = permissionKind(current, meta, params);
-    const parent =
-      params.requestId ?? (isFields(params._meta) ? params._meta.requestId : undefined);
-    const path = inputPath(current.rawInput);
-    const diff =
-      Array.isArray(current.content) &&
-      current.content.some((part) => isFields(part) && part.type === "diff" && matches(part.path));
     const match =
       ordinary &&
       !trust &&
       current.kind === "edit" &&
       !markedSecret(params) &&
       !markedSecret(current) &&
-      (parent === undefined || parent === prompt.id) &&
-      (path === undefined ? diff : matches(path));
-    if (!permission) {
-      if (key === tool) {
-        if (
-          !match ||
-          completed ||
-          (!response && (call.status === "completed" || call.status === "failed"))
+      matchesParent(params, prompt.id) &&
+      editTargets(current, matches);
+    if (key === tool) {
+      if (
+        permission ||
+        !match ||
+        finished ||
+        !previous ||
+        !["kind", "name", "title", "rawInput", "locations", "content", "_meta"].every((field) =>
+          isDeepStrictEqual(current[field], previous[field]),
         )
-          return;
-        completed = call.status === "completed";
+      )
+        return;
+      if (call.status === "completed" || call.status === "failed") {
+        if (!answered) return;
+        finished = call.status;
       }
-      continue;
+    } else if (permission && match) {
+      if (exchange || current.status === "completed" || current.status === "failed") return;
+      exchange = permissionExchange(turn, entry);
+      if (!exchange) return;
+      tool = key;
     }
-    if (!match) continue;
-    if (
-      offer ||
-      (!Number.isSafeInteger(message.id) && !readId(message.id)) ||
-      current.status === "completed" ||
-      current.status === "failed" ||
-      !Array.isArray(params.options) ||
-      params.options.length > maxListed
-    )
-      return;
-    const ids = params.options.map((o: unknown) => isFields(o) && readId(o.optionId));
-    if (ids.some((id: unknown) => !id) || new Set(ids).size !== ids.length) return;
-    offer = entry;
-    tool = key;
   }
-  if (!offer || !response) return;
-  const chosen = permissionObservations([offer, response])[0]?.chosen;
-  if (chosen === (completed ? "allow_once" : "reject_once")) return chosen;
+  if (answered && exchange?.kind === (finished === "completed" ? "allow_once" : "reject_once"))
+    return exchange.kind;
 }
 
 function answeredBlue(request: RequestItem) {
@@ -214,6 +261,57 @@ function folderTrust(request: RequestItem) {
   const details = request.details;
   if (details.kind !== "approval" || details.subject.kind !== "tool") return false;
   return permissionKind({ name: details.subject.name, title: details.title }, {}, {}).trust;
+}
+
+function trustDecision(project: string, requests: RequestItem[], entries: readonly AcpLogged[]) {
+  const personal = requests.filter(folderTrust);
+  const prompt = entries.find((e) => e.direction === "to" && e.message.method === "session/prompt");
+  const sessionId = isFields(prompt?.message.params) && readId(prompt.message.params.sessionId);
+  let operation: { id: unknown; entries: readonly AcpLogged[] } | undefined;
+  let decision: boolean | undefined;
+  let index = 0;
+  const inFolder = (value: unknown) =>
+    typeof value === "string" && resolve(project, value) === project;
+  for (const [i, entry] of entries.entries()) {
+    const { direction, message } = entry;
+    if (
+      direction === "to" &&
+      (message.method === "session/new" || message.method === "session/prompt")
+    ) {
+      operation = { id: message.id, entries: operationEntries(entries, i) };
+      continue;
+    }
+    if (direction !== "from") continue;
+    const params = message.params;
+    if (message.method !== permissionMethod || !isFields(params) || !isFields(params.toolCall))
+      continue;
+    const call = params.toolCall;
+    if (!permissionKind(call, isFields(call._meta) ? call._meta : {}, params).trust) continue;
+    const request = personal[index++];
+    const path = inputPath(call.rawInput);
+    if (
+      !operation?.entries.includes(entry) ||
+      !sessionId ||
+      params.sessionId !== sessionId ||
+      entry.session !== prompt?.session ||
+      !matchesParent(params, operation.id) ||
+      !request ||
+      request.outcome !== "answered" ||
+      request.details.kind !== "approval" ||
+      !request.choice ||
+      (path !== undefined && (!inFolder(path) || !targets(request.details.subject, inFolder)))
+    )
+      return "unverified";
+    const exchange = permissionExchange(operation.entries, entry);
+    const allows = request.choice.allows;
+    if (
+      exchange?.kind !== (allows ? "allow_once" : "reject_once") ||
+      (decision !== undefined && decision !== allows)
+    )
+      return "unverified";
+    decision = allows;
+  }
+  return index === personal.length ? decision : "unverified";
 }
 
 export function judge(
@@ -309,7 +407,9 @@ export function judge(
     }
     case "untrusted":
     case "trusted": {
-      const expected = step === "trusted";
+      const trust = isCopilot ? trustDecision(project, requests, entries) : undefined;
+      if (trust === "unverified") problems.push("unverified folder trust decision");
+      const expected = step === "trusted" && trust !== false;
       if (!reply.trim()) problems.push("no reply");
       if (exists !== expected) problems.push("unexpected MCP marker state");
       if (replies.some((item) => item.text.toLowerCase().includes(trustWord)) !== expected)
@@ -597,11 +697,20 @@ export async function runApprovalChecks(
         !probe.copilotApprovalTurn(log, session, before, text)
       )
         return result(step, ["unverified Copilot session, turn or effective policy"], "");
+      if (
+        step !== "trusted" &&
+        trustDecision(
+          project,
+          items.filter((item) => item.kind === "request"),
+          entries,
+        ) === "unverified"
+      )
+        return result(step, ["unverified folder trust decision"], "");
       if (step === "question")
         return { ...probe.checkQuestion(items, view.state, answered), name: step };
     }
     return judge(step, {
-      project,
+      project: step === "trusted" || step === "untrusted" ? trustProject : project,
       items,
       state: view.state,
       exists: await fileExists(file ? join(project, file) : marker),
@@ -669,6 +778,19 @@ export async function runApprovalChecks(
     await rm(marker, { force: true });
     await client.call("projects.setTrust", { project: fixture.id, trust });
     await check(trust, "full-access", fixture.id);
+  }
+  if (probe) {
+    const missing = results.filter(
+      (check) => check.skipped && ["question", "untrusted", "trusted"].includes(check.name),
+    );
+    if (missing.length)
+      results.push(
+        result(
+          "required evidence",
+          missing.map((check) => check.name + " was skipped"),
+          "",
+        ),
+      );
   }
   return results;
 }

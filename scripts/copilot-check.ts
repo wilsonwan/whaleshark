@@ -228,6 +228,9 @@ export function commandAllowed(entries: readonly AcpLogged[], session: string, s
   return false;
 }
 
+const modeSelection = (method: unknown) =>
+  method === "session/set_mode" || method === "session/set_config_option";
+
 function copilotSession(entries: readonly AcpLogged[]) {
   const pending = new Map<unknown, Fields>();
   let sessionId: string | undefined;
@@ -245,6 +248,11 @@ function copilotSession(entries: readonly AcpLogged[]) {
     const { method, id } = message;
     const params = fields(message.params);
     if (direction === "to") {
+      if (modeSelection(method)) {
+        verified = false;
+        safe &&=
+          rpcId(id) && ![...pending.values()].some((request) => modeSelection(request.method));
+      }
       if (method === "session/prompt") {
         safe &&= verified && !!sessionId && params.sessionId === sessionId;
         if (resumed) resumedPrompt = true;
@@ -304,10 +312,7 @@ function copilotSession(entries: readonly AcpLogged[]) {
       if (creating) sessionId = readId(body.sessionId);
       resumed = !creating && !!target;
       verified = !!target && choice?.current === true;
-    } else if (
-      request.method === "session/set_config_option" ||
-      request.method === "session/set_mode"
-    ) {
+    } else if (modeSelection(request.method)) {
       const params = fields(request.params);
       const reply = policyChoice(body);
       verified =
