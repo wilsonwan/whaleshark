@@ -1,0 +1,239 @@
+import { maxNoticeLength, type Tool } from "@whaleshark/protocol";
+import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
+import { cutString, jsonBytes } from "./item-size.ts";
+import { quote } from "./log.ts";
+import { fields, type Fields } from "./pi-rpc.ts";
+import { finishedTool, piTool, resultText } from "./pi-tools.ts";
+
+export function piError(value: unknown, fallback = "Pi did not start the turn."): string {
+  if (typeof value !== "string") return fallback;
+  return (
+    cutString(value, 2000)
+      .replace(/\p{Cc}/gu, " ")
+      .trim() || fallback
+  );
+}
+
+type BlockKind = "text" | "thinking";
+type Output = Pick<AdapterOpenOptions, "report" | "log" | "drop">;
+interface Call {
+  name: string;
+  tool: Tool;
+  bytes: number;
+}
+
+export class PiTurn {
+  #number: number;
+  #output: Output;
+  #message = 0;
+  #notices = 0;
+  #blocks = new Map<number, BlockKind>();
+  #calls = new Map<string, Call | null>();
+  #bytes = 0;
+  #assistantError?: string;
+  #retryError?: string;
+
+  constructor(number: number, output: Output) {
+    this.#number = number;
+    this.#output = output;
+  }
+
+  end(aborted: boolean): ReportedTurnEnd {
+    if (aborted) return { outcome: "interrupted" };
+    const error = this.#retryError ?? this.#assistantError;
+    return error ? { outcome: "failed", error } : { outcome: "done" };
+  }
+
+  notice(message: string) {
+    const text = cutString(message, maxNoticeLength);
+    if (!text) return false;
+    this.#output.report({
+      type: "item-added",
+      key: `${this.#number}/notice/${++this.#notices}`,
+      content: { kind: "notice", text },
+    });
+    return true;
+  }
+
+  event(record: Fields): boolean {
+    switch (record.type) {
+      case "message_start":
+        return fields(record.message) && typeof record.message.role === "string";
+      case "message_update":
+        return fields(record.assistantMessageEvent) && this.#update(record.assistantMessageEvent);
+      case "message_end":
+        return fields(record.message) && this.#finish(record.message);
+      case "tool_execution_start":
+        return this.#start(record.toolCallId, record.toolName, record.args);
+      case "tool_execution_update":
+      case "tool_execution_end":
+        return this.#execution(record);
+      case "auto_retry_start":
+        if (
+          typeof record.attempt !== "number" ||
+          typeof record.delayMs !== "number" ||
+          !Number.isSafeInteger(record.attempt) ||
+          !Number.isSafeInteger(record.delayMs)
+        )
+          return false;
+        this.#output.log(`Pi retry ${record.attempt} after ${record.delayMs} ms`);
+        return true;
+      case "auto_retry_end":
+        if (typeof record.success !== "boolean") return false;
+        this.#retryError = record.success
+          ? undefined
+          : piError(record.finalError, "Pi could not retry the turn.");
+        return true;
+      case "extension_error":
+        if (typeof record.extensionPath !== "string" || typeof record.event !== "string")
+          return false;
+        this.#output.log(
+          `Pi extension ${quote(record.extensionPath, 256)} failed on ${quote(record.event)}`,
+        );
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  #update(event: Fields): boolean {
+    const { type, contentIndex: index, content, delta, toolCall } = event;
+    if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) return false;
+    switch (type) {
+      case "toolcall_start":
+        return typeof event.id === "string" && typeof event.toolName === "string";
+      case "toolcall_delta":
+        return typeof delta === "string";
+      case "toolcall_end":
+        return fields(toolCall) && this.#start(toolCall.id, toolCall.name, toolCall.arguments);
+      case "thinking_start":
+      case "text_start":
+        return true;
+      case "thinking_delta":
+      case "text_delta":
+        return (
+          typeof delta === "string" &&
+          this.#block(index, type === "text_delta" ? "text" : "thinking", delta, "append")
+        );
+      case "thinking_end":
+      case "text_end":
+        return (
+          typeof content === "string" &&
+          this.#block(index, type === "text_end" ? "text" : "thinking", content, "replace")
+        );
+      default:
+        return false;
+    }
+  }
+
+  #block(index: number, kind: BlockKind, text: string, action: "append" | "replace" | "finish") {
+    const previous = this.#blocks.get(index);
+    if (previous && previous !== kind) return false;
+    if (!previous && this.#blocks.size >= 1000) return false;
+    const key = `${this.#number}/${this.#message}/${index}`;
+    if (previous && action === "append") this.#output.report({ type: "text-appended", key, text });
+    else {
+      const streaming = action !== "finish";
+      const content =
+        kind === "text"
+          ? { kind: "agent", text, author: "Pi", model: null, streaming }
+          : { kind: "thinking", text, streaming };
+      this.#output.report({ type: previous ? "item-changed" : "item-added", key, content });
+      this.#blocks.set(index, kind);
+    }
+    return true;
+  }
+
+  #finish(message: Fields): boolean {
+    if (message.role !== "assistant") return typeof message.role === "string";
+    if (
+      !Array.isArray(message.content) ||
+      typeof message.stopReason !== "string" ||
+      !["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"].includes(
+        message.stopReason,
+      )
+    )
+      return false;
+    this.#assistantError =
+      message.stopReason === "error"
+        ? piError(message.errorMessage, "Pi could not finish the turn.")
+        : undefined;
+    let valid = true;
+    for (const [index, block] of (message.content as unknown[]).entries()) {
+      if (fields(block)) {
+        if (block.type === "toolCall") continue;
+        if (block.type === "text" || block.type === "thinking") {
+          const text = block[block.type];
+          if (typeof text === "string" && this.#block(index, block.type, text, "finish")) continue;
+        }
+      }
+      valid = false;
+    }
+    this.#blocks.clear();
+    this.#message++;
+    return valid;
+  }
+
+  #start(id: unknown, name: unknown, args: unknown): boolean {
+    if (
+      typeof id !== "string" ||
+      !id ||
+      id.length > 1024 ||
+      typeof name !== "string" ||
+      !name ||
+      !fields(args)
+    )
+      return false;
+    if (this.#calls.has(id)) return this.#calls.get(id)?.name === cutString(name);
+    if (this.#calls.size >= 1000) {
+      this.#output.drop("a Pi tool call past the first 1,000");
+      return true;
+    }
+    const tool = piTool(name, args, this.#output.log);
+    if (!tool) return false;
+    const bytes = jsonBytes(tool);
+    if (this.#bytes + bytes > 16 * 1024 * 1024) {
+      this.#output.drop("a Pi tool call beyond 16 MiB of running tools");
+      return true;
+    }
+    this.#calls.set(id, { name: tool.kind === "other" ? tool.name : name, tool, bytes });
+    this.#bytes += bytes;
+    this.#output.report({
+      type: "item-added",
+      key: `${this.#number}/tool/${id}`,
+      content: { kind: "tool", tool, status: "running", duration: null },
+    });
+    return true;
+  }
+
+  #execution(record: Fields): boolean {
+    const id = record.toolCallId;
+    if (typeof id !== "string" || typeof record.toolName !== "string") return false;
+    const call = this.#calls.get(id);
+    if (!call || call.name !== cutString(record.toolName)) return false;
+    const key = `${this.#number}/tool/${id}`;
+    const partial = record.type === "tool_execution_update";
+    const result = partial ? record.partialResult : record.result;
+    if (!fields(result)) return false;
+    const text = resultText(result);
+    if (text === undefined) return false;
+    if (partial) {
+      if ("output" in call.tool) this.#output.report({ type: "text-appended", key, text });
+      return true;
+    }
+    if (typeof record.isError !== "boolean") return false;
+    this.#bytes -= call.bytes;
+    this.#calls.set(id, null);
+    this.#output.report({
+      type: "item-changed",
+      key,
+      content: {
+        kind: "tool",
+        tool: finishedTool(call.tool, result, text),
+        duration: null,
+        status: record.isError ? "failed" : "done",
+      },
+    });
+    return true;
+  }
+}

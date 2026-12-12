@@ -8,6 +8,7 @@ import { checkCacheMs } from "./agent-checks.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { claudeCodeAdapter, type ClaudeCodeProgram } from "./claude-code.ts";
 import { codexAdapter, type CodexProgram } from "./codex.ts";
+import { piAdapter } from "./pi.ts";
 import { createDictationHandlers } from "./dictation/handlers.ts";
 import { fakeDictation, testDictation } from "./dictation/test-dictation.ts";
 import { fakeAdapter, fakeAdapterWith } from "./fake-agent.ts";
@@ -452,7 +453,23 @@ function onlyCodexChanging(
   );
 }
 
+export function piStandIn(version = "1.10.0", auth = 0) {
+  return {
+    command: process.execPath,
+    args: [
+      "--disable-sigusr1",
+      fileURLToPath(new URL("../../../scripts/pi-stand-in.ts", import.meta.url)),
+      version,
+      String(auth),
+    ],
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
+  pi: withAdapters([piAdapter(() => piStandIn())]),
+  "pi-missing": withAdapters([piAdapter(() => undefined)]),
+  "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
+  "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
   // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),

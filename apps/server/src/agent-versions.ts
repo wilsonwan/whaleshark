@@ -8,9 +8,11 @@ export type Version = readonly [number, number, number];
 export const minimumVersions: {
   readonly claudecode: Version;
   readonly codex: Version;
+  readonly pi: Version;
 } = {
   claudecode: [2, 1, 341],
   codex: [0, 177, 1],
+  pi: [1, 10, 0],
 };
 
 const readLimitMs = 10_000;
