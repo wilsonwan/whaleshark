@@ -149,11 +149,18 @@ describe("row menu", () => {
     expect(menuItems()).toEqual(["Rename", "Mark as unread", "Unarchive"]);
   });
 
-  test("Archive is disabled while the session is working", async () => {
-    start([session("a", { title: "Busy", state: "working" })]);
+  test("Archive is offered while the session is working, and the refusal is shown", async () => {
+    const { user } = start([session("a", { title: "Busy", state: "working" })]);
     await openMenu("Busy");
     const archive = screen.getByRole("menuitem", { name: "Archive" });
-    expect(archive.getAttribute("aria-disabled")).toBe("true");
+    expect(archive.getAttribute("aria-disabled")).toBeNull();
+    await user.click(archive);
+    await waitFor(() =>
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        'Could not archive "Busy"',
+      ),
+    );
+    expect(row("Busy")).toBeTruthy();
   });
 
   test.each([
