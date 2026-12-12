@@ -513,11 +513,14 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     };
     expect(offered.protocolVersion).toBe(1);
     expect(offered.clientInfo).toMatchObject({ name: "whaleshark", title: "Whaleshark" });
-    expect(offered.clientCapabilities).toEqual(clientCapabilities);
+    expect(offered.clientCapabilities).toEqual({
+      ...clientCapabilities,
+      ...(hooks.clientMeta && { _meta: hooks.clientMeta }),
+    });
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe(hooks.id === "antigravity" ? "accept-edits" : "none");
+    expect(mode).toBe(hooks.fullAccessBase ?? "none");
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(

@@ -88,12 +88,17 @@ export class AcpModes {
     return { outcome: "switched" };
   }
 
+  #requiresPolicy(mode: PermissionMode) {
+    return this.#hooks.modeAllowed?.(mode, []) === false;
+  }
+
   #readPolicy(answer: unknown) {
-    if (!this.#hooks.modeAllowed || !isObject(answer) || !Array.isArray(answer.configOptions))
-      return;
-    this.#blocked.clear();
+    if (!this.#hooks.modeAllowed) return;
+    const options =
+      isObject(answer) && Array.isArray(answer.configOptions) ? answer.configOptions : undefined;
+    if (options) this.#blocked.clear();
     for (const mode of permissionModes) {
-      if (!this.#hooks.modeAllowed(mode, answer.configOptions)) this.#blocked.add(mode);
+      if (!this.#hooks.modeAllowed(mode, options ?? [])) this.#blocked.add(mode);
     }
   }
 
@@ -133,6 +138,13 @@ export class AcpModes {
       id = current(update);
       if (id === undefined) {
         this.#readPolicy(update);
+        const target = this.#target(this.#mode);
+        if (
+          target &&
+          this.#targets.get(target)?.type === "config" &&
+          this.#requiresPolicy(this.#mode)
+        )
+          this.#blocked.add(this.#mode);
         if (this.#selection || !this.#blocked.has(this.#mode)) return false;
         this.#verified = false;
         return true;
@@ -172,7 +184,8 @@ export class AcpModes {
     if (this.#verified && id === this.#target(this.#mode)) {
       return this.#blocked.has(mode) ? this.#refused() : this.remember(mode);
     }
-    if (id === undefined) return this.#refused();
+    if (id === undefined || (this.#blocked.has(mode) && this.#requiresPolicy(mode)))
+      return this.#refused();
     const target = this.#targets.get(id);
     if (!target) return this.#refused();
     const previous = this.#verified;
@@ -202,6 +215,7 @@ export class AcpModes {
       } else {
         timer = this.#clock.setTimeout(selection.wake, limit);
         const answer = await link.request("session/set_mode", { sessionId, modeId: id }, limit);
+        if (this.#requiresPolicy(mode)) this.#readPolicy(answer);
         const state = current(answer);
         if (state === undefined) await observed;
         else if (state !== id) return this.#refused();

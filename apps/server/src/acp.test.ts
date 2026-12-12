@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   readdirSync,
+  readFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -16,6 +17,7 @@ import type { AcpHooks } from "./acp-hooks.ts";
 import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -73,7 +75,7 @@ const minimumOf = (hooks: AcpHooks) =>
 
 const env = () => ({ PATH: `${onPath}:${process.env.PATH ?? ""}`, HOME: home });
 
-describe.each(hookSets)("finding the program of $name", (hooks) => {
+describe.each([...hookSets, copilot])("finding the program of $name", (hooks) => {
   const file = hooks.program.file;
 
   test("a program on the PATH is found", () => {
@@ -125,7 +127,7 @@ describe.each(hookSets)("finding the program of $name", (hooks) => {
 });
 
 describe("the adapter's members", () => {
-  test.each(hookSets)(
+  test.each([...hookSets, copilot])(
     "$name offers its modes in ladder order, with only full access enforced by the app",
     async (hooks) => {
       const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
@@ -156,6 +158,9 @@ describe("the adapter's members", () => {
         files: false,
       });
       expect(adapter.tools).toBeUndefined();
+      expect(adapter).not.toHaveProperty("title");
+      expect(adapter).not.toHaveProperty("readLimits");
+      expect(adapter).not.toHaveProperty("spendReset");
       expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual(
         [],
       );
@@ -385,7 +390,7 @@ function failure(run: Opened, text: string) {
   );
 }
 
-describe.each(hookSets)("opening a session of $name", (hooks) => {
+describe.each([...hookSets, copilot])("opening a session of $name", (hooks) => {
   const name = hooks.name;
 
   test("a program that is not found fails the open with the text, and starts nothing", async () => {
@@ -1162,4 +1167,182 @@ test("a mode stored before launch is checked on first use", async () => {
   expect(await run.session.setMode("auto")).toEqual({ outcome: "switched" });
   expect(await failure(run, "mode")).toBe(acpTexts.modeUnavailable(antigravity.name));
   expect(sent(run, "session/prompt")).toEqual([]);
+});
+
+describe("client metadata", () => {
+  test("generic ACP modules name no Copilot agent or vendor key", () => {
+    const directory = new URL(".", import.meta.url);
+    const files = readdirSync(directory).filter(
+      (file) =>
+        /^acp(?:-.*)?\.ts$/.test(file) &&
+        !file.endsWith(".test.ts") &&
+        !file.startsWith("acp-stand-in") &&
+        file !== "acp-server-support.ts",
+    );
+    expect(files).toContain("acp.ts");
+    for (const file of files)
+      expect(readFileSync(new URL(file, directory), "utf8"), file).not.toMatch(/copilot/i);
+  });
+
+  test("the limit is 4 KiB of encoded JSON including multibyte text", () => {
+    const text = "é".repeat(2044);
+    const build = (x: string) => acpAdapter({ ...antigravity, clientMeta: { x } });
+    expect(Buffer.byteLength(JSON.stringify({ x: text }))).toBe(4096);
+    expect(() => build(text)).not.toThrow();
+    expect(() => build(text + "x")).toThrow(/4 KiB/);
+  });
+  test.each([null, 1, true, "text", [], { toJSON: () => [] }])(
+    "rejects %j at construction",
+    (value) => {
+      expect(() =>
+        acpAdapter({ ...antigravity, clientMeta: value as AcpHooks["clientMeta"] }),
+      ).toThrow();
+    },
+  );
+});
+
+describe("GitHub Copilot CLI", () => {
+  const program = (capabilities: AcpStandInCapability[] = ["resume", "close"]) =>
+    acpStandIn({ version: minimumOf(copilot), capabilities });
+
+  test("the default version check reads the first version from the CLI banner", async () => {
+    const adapter = acpAdapter(copilot, {
+      locate: () => acpStandIn({ version: "GitHub Copilot CLI 1.0.100. 9.0.0" }),
+    });
+    expect(
+      await adapter.check({
+        env: { HOME: home, PATH: onPath },
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({
+      state: "outdated",
+      version: "1.0.100",
+      message: acpTexts.outdated(copilot.name, "1.0.100", "1.0.125"),
+    });
+  });
+
+  test("without the statement the stand-in denies a command and answers for the person", async () => {
+    const run = await openWith({ ...copilot, clientMeta: undefined }, { program: program() });
+    for (const text of ["ask", "question"]) {
+      const since = run.events.length;
+      await run.session.startTurn(text, []);
+      await turnEnd(run, since);
+      expect(agentTexts(run).at(-1)).toBe("Permission denied. The user is unavailable.");
+    }
+    expect(run.raw.join("")).not.toMatch(/session\/request_permission|elicitation\/create/);
+    expect(run.events.some((e) => e.type === "request")).toBe(false);
+  });
+
+  test("with the statement a command reaches the adapter and a form is for a person only", async () => {
+    const run = await openWith(copilot, { program: program() });
+    await run.session.startTurn("ask", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["The permission was answered with allow_once."]);
+    expect(run.raw.join("")).toContain("session/request_permission");
+    await run.session.startTurn("question", []);
+    await vi.waitFor(
+      () =>
+        expect(run.events.find((e) => e.type === "request")).toMatchObject({
+          personOnly: true,
+          details: { kind: "question" },
+        }),
+      wait,
+    );
+    expect(turnEnds(run)).toHaveLength(1);
+    run.session.interrupt();
+    await vi.waitFor(() => expect(turnEnds(run)).toHaveLength(2), wait);
+    expect(agentTexts(run).at(-1)).toBe('{"action":"cancel"}');
+  });
+
+  test.each(["resume", "load"] as const)("the client statement survives %s", async (route) => {
+    const options = { program: program([route, "close"]) };
+    const first = await openWith(copilot, options);
+    await first.session.startTurn("env", []);
+    await turnEnd(first);
+    await first.session.close();
+    const reference = first.events.find((e) => e.type === "reference")!.reference;
+    const second = await openWith(copilot, { ...options, reference });
+    await second.session.startTurn("env", []);
+    await turnEnd(second);
+    expect(sent(second, "session/" + route)).toHaveLength(1);
+    for (const run of [first, second]) {
+      const [text] = agentTexts(run);
+      expect(text).toContain("\nargs: --acp\n");
+      const params: unknown = JSON.parse(text.split("\ninitialize: ")[1].split("\nmode: ")[0]);
+      expect(params).toMatchObject({
+        clientInfo: { name: "whaleshark" },
+        clientCapabilities: {
+          ...clientCapabilities,
+          _meta: { "github.com/copilot": { interactive: true } },
+        },
+      });
+      expect(sent(run, "session/set_config_option")).toEqual([]);
+    }
+  });
+
+  test.each([
+    "autopilot",
+    "mismatch",
+    "no-mode",
+    "no-config",
+    "sandbox",
+    "unknown-sandbox",
+    "sandbox-selected",
+    "missing-selected",
+  ])("%s cannot start work on new, resume or load", async (startScript) => {
+    const first = await openWith(copilot, { program: program() });
+    await first.session.startTurn("mode", []);
+    await turnEnd(first);
+    await first.session.close();
+    const reference = first.events.find((e) => e.type === "reference")!.reference;
+    for (const route of ["new", "resume", "load"] as const) {
+      const run = await openWith(copilot, {
+        startScript,
+        program: program([route === "load" ? "load" : "resume", "close"]),
+        reference: route === "new" ? undefined : reference,
+      });
+      expect(await failure(run, "ask")).toBe(acpTexts.modeUnavailable(copilot.name));
+      expect(sent(run, "session/" + route)).toHaveLength(1);
+      expect(sent(run, "session/prompt")).toEqual([]);
+      expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+      await run.session.close();
+    }
+  });
+
+  test.each(["policy-change", "policy-change missing", "policy-change no-mode"])(
+    "%s withdraws advance permission",
+    async (text) => {
+      const run = await openWith(copilot, { program: program() });
+      await run.session.startTurn(text, []);
+      expect(await turnEnd(run)).toMatchObject({
+        outcome: "failed",
+        error: acpTexts.modeUnavailable(copilot.name),
+      });
+      await run.session.close();
+      expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+    },
+  );
+
+  test.each([false, true])("only interactive is selected from plan (legacy %s)", async (legacy) => {
+    const run = await openWith(copilot, {
+      program: program(legacy ? ["resume", "modes-only"] : ["resume"]),
+      startScript: "plan",
+    });
+    await run.session.startTurn("mode", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["interactive"]);
+    const selected = sent(run, legacy ? "session/set_mode" : "session/set_config_option");
+    expect(selected).toHaveLength(1);
+    expect(selected[0]).toContain('"interactive"');
+    expect(selected[0]).not.toMatch(/plan|autopilot/);
+  });
+
+  test("an untrusted resume is refused before running even the version check", async () => {
+    const marker = join(root, "ran");
+    const command = install(onPath, "copilot", "#!/bin/sh\ntouch " + marker + "\n");
+    await expect(
+      openWith(copilot, { program: { command, args: [] }, trusted: false, reference: "saved" }),
+    ).rejects.toThrow(acpTexts.untrusted(copilot.name));
+    expect(existsSync(marker)).toBe(false);
+  });
 });

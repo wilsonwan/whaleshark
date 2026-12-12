@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
+import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
@@ -43,6 +44,7 @@ import {
   type RunningServer,
   type Timing,
 } from "./claude-code-check.ts";
+import type { AnswerOptions } from "./acp-approvals-check.ts";
 import { type SignalSource } from "./smoke-server.ts";
 
 export interface CheckedAgent {
@@ -56,6 +58,7 @@ export const checkedAgents: Readonly<Record<string, CheckedAgent>> = {
     hooks: antigravity,
     configFiles: [".gemini/antigravity-cli/settings.json", ".gemini/config/mcp_config.json"],
   },
+  [copilot.id]: { hooks: copilot, configFiles: [] },
 };
 
 export const defaultAgentId = antigravity.id;
@@ -529,6 +532,7 @@ export function formatReport(report: Report): string[] {
 export interface CheckOptions {
   agent?: string;
   approvals?: boolean;
+  answer?: AnswerOptions["answer"];
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
   out?: (line: string) => void;
@@ -626,12 +630,50 @@ export function configurationNotes(before: Configuration, after: Configuration):
   return notes;
 }
 
+interface TurnOptions {
+  timing?: Timing;
+  announce?: (name: string) => void;
+  person?: AnswerOptions;
+}
+
+function checkedTurns(client: Client, view: CheckView, session: string, options: TurnOptions) {
+  const tools = turnTools(client, view, session, options.timing ?? defaultTiming, options.announce);
+  const { person } = options;
+  const wait = async (since: number, settled: () => boolean) => {
+    if (!person) throw new Error("An interactive terminal is required");
+    const { answerUntil } = await import("./acp-approvals-check.ts");
+    return answerUntil(client, view, session, since, settled, person);
+  };
+  const plain = async (
+    name: string,
+    prompt: string,
+    evaluate: (
+      items: TimelineItem[],
+      state: SessionState | undefined,
+      answered: Set<string>,
+    ) => CheckResult,
+  ) => {
+    if (!person)
+      return tools.plain(name, prompt, (items, state) => evaluate(items, state, new Set()));
+    const { since, seq } = await tools.begin(name, prompt);
+    try {
+      const answered = await wait(since, tools.settledAfter(seq));
+      return evaluate(view.itemsAfter(since), view.state, answered);
+    } catch (error) {
+      if (view.aborted || person.signal.aborted) throw error;
+      await tools.recover(seq);
+      return result(name, ["could not obtain a decision or finish the turn in time"], "");
+    }
+  };
+  return { ...tools, plain, wait: person ? wait : undefined };
+}
+
 async function stopTurn(
   client: Client,
   view: CheckView,
   sessionId: string,
   timing: Timing,
-  tools: ReturnType<typeof turnTools>,
+  tools: ReturnType<typeof checkedTurns>,
 ): Promise<CheckResult> {
   const name = "turn 3: stop";
   const { since, seq } = await tools.begin(name, prompts.list);
@@ -639,10 +681,12 @@ async function stopTurn(
   let streamed = false;
   let elapsedMs: number | undefined;
   try {
-    await view.waitFor("the reply to start streaming", timing.turnMs, () => {
+    const started = () => {
       streamed = agentTextLength(view.itemsAfter(since)) > 0;
       return streamed || settled();
-    });
+    };
+    if (tools.wait) await tools.wait(since, started);
+    else await view.waitFor("the reply to start streaming", timing.turnMs, started);
     if (streamed && !settled()) {
       const stoppedAt = Date.now();
       await client.call("sessions.stop", { session: sessionId });
@@ -682,7 +726,7 @@ export async function runTurns(
   hooks: AcpHooks,
   projectPath: string,
   readEntries: () => Promise<readonly AcpLogged[]>,
-  options: { timing?: Timing; announce?: (name: string) => void } = {},
+  options: TurnOptions = {},
 ): Promise<TurnsRun> {
   const timing = options.timing ?? defaultTiming;
   const directory = await client.call("directory.subscribe", {});
@@ -704,11 +748,16 @@ export async function runTurns(
     timing.stopMs,
     () => view.session !== undefined,
   );
-  const tools = turnTools(client, view, session.id, timing, options.announce);
+  const tools = checkedTurns(client, view, session.id, options);
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
-  const before = (await readEntries()).length;
-  results.push(await tools.plain("turn 2: a command", prompts.command, checkCommand));
-  const notes = permissionNotes(permissionObservations((await readEntries()).slice(before)));
+  const before = options.person ? 0 : (await readEntries()).length;
+  const command = options.person
+    ? (await import("./copilot-check.ts")).commandPrompt
+    : prompts.command;
+  results.push(await tools.plain("turn 2: a command", command, checkCommand));
+  const notes = options.person
+    ? []
+    : permissionNotes(permissionObservations((await readEntries()).slice(before)));
   results.push(await stopTurn(client, view, session.id, timing, tools));
   results.push(await tools.plain("turn 4: an edit", prompts.edit, checkEdit));
   return { results, notes, session: session.id, agent };
@@ -719,7 +768,7 @@ export async function runResumeTurn(
   client: Client,
   view: CheckView,
   sessionId: string,
-  options: { timing?: Timing; announce?: (name: string) => void } = {},
+  options: TurnOptions = {},
 ): Promise<CheckResult> {
   const timing = options.timing ?? defaultTiming;
   const directory = await client.call("directory.subscribe", {});
@@ -732,7 +781,7 @@ export async function runResumeTurn(
     () => view.session !== undefined,
   );
   const earlier = [...view.items.values()];
-  const { plain } = turnTools(client, view, sessionId, timing, options.announce);
+  const { plain } = checkedTurns(client, view, sessionId, options);
   return plain("turn 5: resume after a restart", prompts.resume, (items, state) =>
     checkResumeWord(earlier, items, state),
   );
@@ -755,6 +804,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     out(`Unknown agent. Known: ${Object.keys(checkedAgents).join(", ")}`);
     return 1;
   }
+  const isCopilot = checked.hooks === copilot;
+  if (isCopilot && !options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
+    out("Run the Copilot check in an interactive terminal to answer the requests.");
+    return 1;
+  }
+  const probe = isCopilot ? await import("./copilot-check.ts") : undefined;
   const signals = options.signals ?? process;
   const env: NodeJS.ProcessEnv = {
     ...(options.env ?? process.env),
@@ -782,7 +837,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
-    if (!interrupted && options.approvals) out("The server did not start listening.");
+    if (!interrupted && (options.approvals || probe)) out("The server did not start listening.");
     else if (!interrupted) {
       out("The server did not start listening. The end of its log:");
       for (const line of log.tail().slice(-maxServerLogLines)) out(`  ${line}`);
@@ -790,7 +845,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     return undefined;
   };
   const cannotRun = (error: unknown) => {
-    out(`The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`);
+    if (probe) out("The Copilot check could not run.");
+    else
+      out(
+        `The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`,
+      );
     return 1;
   };
   try {
@@ -810,6 +869,15 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const trustProject = join(tempRoot, "trust");
     const projects = [project, trustProject];
     const configBefore = await configuration(configPaths, projects);
+    const settings = await probe?.copilotSettings(home, env.COPILOT_HOME);
+    const reportSettings = async () => {
+      if (!probe || !settings) return;
+      for (const note of probe.settingsNotes(
+        settings,
+        await probe.copilotSettings(home, env.COPILOT_HOME),
+      ))
+        out(note);
+    };
     const announce = (name: string) => out(`Running ${name}`);
 
     const first = await startListening(dataDir);
@@ -843,22 +911,39 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
       }
       for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
-      for (const line of configurationNotes(
-        configBefore,
-        await configuration(configPaths, projects),
-      ))
-        out(line);
+      if (probe) await reportSettings();
+      else
+        for (const line of configurationNotes(
+          configBefore,
+          await configuration(configPaths, projects),
+        ))
+          out(line);
       return results.every((check) => check.passed) ? 0 : 1;
     }
+    const turns: TurnOptions = {
+      timing: options.timing,
+      announce,
+      person: probe
+        ? {
+            signal: controller.signal,
+            timing: options.timing ?? defaultTiming,
+            answer: options.answer,
+          }
+        : undefined,
+    };
     const results: CheckResult[] = [];
     let notes: string[];
     let session: string;
     let version: string | null = null;
     try {
-      const run = await runTurns(connection.client, view, checked.hooks, project, readEntries, {
-        timing: options.timing,
-        announce,
-      });
+      const run = await runTurns(
+        connection.client,
+        view,
+        checked.hooks,
+        project,
+        readEntries,
+        turns,
+      );
       results.push(...run.results);
       notes = run.notes;
       session = run.session;
@@ -878,9 +963,15 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (!second) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
     try {
-      results.push(
-        await runResumeTurn(connection.client, view, session, { timing: options.timing, announce }),
-      );
+      results.push(await runResumeTurn(connection.client, view, session, turns));
+      if (probe)
+        results.push(
+          await checkedTurns(connection.client, view, session, turns).plain(
+            "turn 6: a question",
+            probe.questionPrompt,
+            probe.checkQuestion,
+          ),
+        );
     } catch (error) {
       return interrupted ? interruptedCode() : cannotRun(error);
     }
@@ -890,6 +981,21 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
 
     const reading = readAcpRawLog(await rawLogFiles());
+    if (probe) {
+      const report = probe.copilotReport(reading.entries, session);
+      results.push(...report.checks);
+      out(`GitHub Copilot CLI version: ${version ?? "not reported"}`);
+      for (const check of results)
+        out(
+          cut(
+            `${check.passed ? "pass" : "FAIL"}  ${check.name}${check.passed || report.checks.includes(check) ? ": " + check.reason : ""}`,
+            maxTextLength,
+          ),
+        );
+      for (const note of report.notes) out(note);
+      await reportSettings();
+      return results.every((check) => check.passed) ? 0 : 1;
+    }
     const configAfter = await configuration(configPaths, projects);
     for (const line of formatReport({
       agent: checked.hooks.name,
@@ -910,6 +1016,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     return results.every((check) => check.passed) ? 0 : 1;
   } catch (error) {
     if (interrupted) return interruptedCode();
+    if (probe) return cannotRun(error);
     if (!options.approvals) throw error;
     out("Could not complete the approvals check.");
     return 1;

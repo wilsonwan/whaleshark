@@ -63,6 +63,7 @@ export interface AcpHooks {
    * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.
    */
   readonly authMethod?: string;
+  readonly clientMeta?: Readonly<Record<string, unknown>>;
   readonly tool?: AcpToolHook;
   /**
    * The agent's mode selected in full access: the one that asks least while still asking before it

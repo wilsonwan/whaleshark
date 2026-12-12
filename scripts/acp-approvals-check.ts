@@ -384,6 +384,41 @@ interface RunOptions {
   launched: (session: string) => boolean;
 }
 
+export type AnswerOptions = Pick<RunOptions, "signal" | "timing" | "answer">;
+
+export async function answerUntil(
+  client: Client,
+  view: CheckView,
+  session: string,
+  since: number,
+  settled: () => boolean,
+  { signal, timing, answer = answerAtTerminal }: AnswerOptions,
+) {
+  const answered = new Set<string>();
+  const end = Date.now() + timing.turnMs;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(timing.turnMs)]);
+  const pending = () => nextRequestToAnswer(view.itemsAfter(since), answered);
+  while (!settled()) {
+    await view.waitFor(
+      "an answer or the turn to end",
+      end - Date.now(),
+      () => settled() || !!pending(),
+    );
+    const request = pending();
+    if (!request || settled()) break;
+    deadline.throwIfAborted();
+    const decision = await answer(request, deadline);
+    deadline.throwIfAborted();
+    answered.add(request.request);
+    await client.call("sessions.answer", {
+      session,
+      request: request.request,
+      answer: decision,
+    });
+  }
+  return answered;
+}
+
 export async function runApprovalChecks(
   client: Client,
   view: CheckView,
@@ -432,32 +467,14 @@ export async function runApprovalChecks(
     const before = (await readEntries()).length;
     const { since, seq } = await tools.begin(step, prompts[step]);
     const settled = tools.settledAfter(seq);
-    const answered = new Set<string>();
-    const end = Date.now() + timing.turnMs;
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timing.turnMs)]);
-    const pending = () => nextRequestToAnswer(view.itemsAfter(since), answered);
-    try {
-      while (!settled()) {
-        await view.waitFor(
-          "an answer or the turn to end",
-          end - Date.now(),
-          () => settled() || !!pending(),
-        );
-        const request = pending();
-        if (!request || settled()) break;
-        const decision = await answer(request, deadline);
-        deadline.throwIfAborted();
-        answered.add(request.request);
-        await client.call("sessions.answer", {
-          session,
-          request: request.request,
-          answer: decision,
-        });
-      }
-    } catch (error) {
+    const answered = await answerUntil(client, view, session, since, settled, {
+      signal,
+      timing,
+      answer,
+    }).catch(async (error: unknown) => {
       await tools.recover(seq);
       throw error;
-    }
+    });
     if (
       view.state === "error" &&
       (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false

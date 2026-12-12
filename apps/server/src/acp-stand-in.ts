@@ -23,8 +23,11 @@ import {
 const [version = "0.0.0", signIn = "0", capabilityList = "none", ...hookArgs] =
   process.argv.slice(2);
 const capabilities = new Set(capabilityList.split(","));
+const copilot = hookArgs[0] === "--acp";
+const check = copilot && capabilities.has("check");
 
 if (hookArgs.includes("--version")) {
+  if (hookArgs.length !== 1) process.exit(1);
   process.stdout.write(`${version}\n`);
   if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
   process.exit(0);
@@ -52,6 +55,45 @@ const modes = [
 ];
 
 function modeState(): Record<string, unknown> {
+  if (copilot) {
+    const currentModeId = modeSet ?? "interactive";
+    const availableModes = ["interactive", "plan", "autopilot"]
+      .filter((id) => id !== "interactive" || startScript !== "autopilot")
+      .map((id) => ({ id, name: id }));
+    const modes = { currentModeId, availableModes };
+    if (startScript === "no-config") return { modes };
+    const policy = ["sandbox", "allow_all"].map((id) => ({
+      id,
+      name: id,
+      type: "select",
+      category: "permissions",
+      options: ["off", "on"].map((value) => ({ value, name: value })),
+      currentValue:
+        id === "sandbox" &&
+        (startScript === "sandbox" ||
+          (startScript === "sandbox-selected" && currentModeId === "interactive"))
+          ? "on"
+          : "off",
+    }));
+    if (
+      startScript === "unknown-sandbox" ||
+      (startScript === "missing-selected" && currentModeId === "interactive")
+    )
+      policy.shift();
+    if (startScript === "no-mode") return { configOptions: policy };
+    const selector = {
+      id: "mode",
+      name: "Mode",
+      category: "mode",
+      type: "select",
+      currentValue: startScript === "mismatch" ? "plan" : currentModeId,
+      options: availableModes.map(({ id, name }) => ({ value: id, name })),
+    };
+    return {
+      modes,
+      configOptions: capabilities.has("modes-only") ? policy : [selector, ...policy],
+    };
+  }
   const state: Record<string, unknown> = {
     modes: { currentModeId: modeSet ?? "default", availableModes: modes },
   };
@@ -117,7 +159,16 @@ interface Running {
 
 let running: Running | undefined;
 let prompted = false;
-let modeSet: string | undefined;
+let modeSet = copilot
+  ? startScript === "autopilot"
+    ? "autopilot"
+    : startScript === "plan" ||
+        startScript === "sandbox-selected" ||
+        startScript === "missing-selected"
+      ? "plan"
+      : "interactive"
+  : undefined;
+let interactive = !copilot;
 let initializeParams: unknown;
 let projectConfig: unknown;
 let counter = 0;
@@ -136,7 +187,12 @@ function ask(method: string, params: unknown, withdraw = false): Promise<unknown
 }
 
 async function play(id: unknown, sessionId: string, message: string): Promise<void> {
-  const name = standInScriptName(message);
+  const name =
+    !interactive && (check || message === "ask" || message === "question")
+      ? "unavailable"
+      : check
+        ? "check"
+        : standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };
@@ -232,6 +288,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   }
   if (method === "initialize") {
     initializeParams = params;
+    const client = params?.clientCapabilities as Params;
+    const meta = client?._meta as Params;
+    interactive = !copilot || (meta?.["github.com/copilot"] as Params)?.interactive === true;
     if (startScript === "startup") {
       await fail(id, -32603, startupErrorText);
       process.exit(1);
@@ -257,7 +316,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
     const sessionId = createSession();
-    if (startScript === "trust-ask") {
+    if (startScript === "trust-ask" || check) {
       await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
         _meta: { requestId: id },
@@ -268,6 +327,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (sessionId === undefined) return sessionNotFound(id);
+    if (check)
+      await ask("session/request_permission", {
+        ...trustPermission(sessionId, process.cwd()),
+        _meta: { requestId: id },
+      });
     if (method === "session/load") await replay(sessionId);
     await respond(id, modeState());
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
@@ -279,7 +343,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
     if (method === "session/set_mode") {
-      await respond(id, {});
+      await respond(id, copilot ? modeState() : {});
       await update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
     } else {
       const { configOptions } = modeState();
