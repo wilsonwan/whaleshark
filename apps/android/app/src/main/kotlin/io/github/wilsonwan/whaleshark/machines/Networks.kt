@@ -7,10 +7,6 @@ import android.net.NetworkRequest
 import io.github.wilsonwan.whaleshark.connection.Vpn
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Calls [changed] when the default network is another one than the last, or is back after it was
- * lost. The first one is no change.
- */
 internal class DefaultNetworkChanges<N : Any>(private val changed: () -> Unit) {
     private var last: N? = null
     private var lost = false
@@ -29,7 +25,7 @@ internal class DefaultNetworkChanges<N : Any>(private val changed: () -> Unit) {
     }
 }
 
-/** Watches the app's default network until it is closed. [changed] runs on a system thread. */
+/** [changed] runs on a system thread. */
 internal class DefaultNetworkWatcher(
     private val connectivity: ConnectivityManager,
     changed: () -> Unit,
@@ -53,12 +49,10 @@ internal val anyVpn: NetworkRequest =
     NetworkRequest.Builder()
         .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .setIncludeOtherUidNetworks(true)
         .build()
 
-/**
- * Every VPN network of the phone, until it is closed. The default network shows a VPN only to the
- * apps it covers, and a VPN can leave this app out.
- */
+/** The default network shows a VPN only to the apps it covers, and a VPN can leave this app out. */
 internal class VpnWatcher(private val connectivity: ConnectivityManager) : Vpn, AutoCloseable {
     private val networks = ConcurrentHashMap.newKeySet<Network>()
     private val callback =

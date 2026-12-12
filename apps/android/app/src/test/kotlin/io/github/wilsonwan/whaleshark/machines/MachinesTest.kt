@@ -147,6 +147,11 @@ class MachinesTest {
     }
 
     @Test
+    fun theVpnRequestMatchesAVpnThatLeavesThisAppOut() {
+        assertFalse(anyVpn.toString(), anyVpn.toString().contains("Uid"))
+    }
+
+    @Test
     fun theAppStaysVisibleWhileAnActivityIsMadeAgain() {
         val calls = mutableListOf<String>()
         VisibilityWatcher(application, { calls.add("visible") }, { calls.add("hidden") }).use {
