@@ -119,7 +119,9 @@ export class OutputWaits {
     condition: WaitCondition,
     timeoutMs: number,
     state: "running" | "exited" | "lost",
+    signal?: AbortSignal,
   ): Promise<WaitOutcome> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (condition.kind === "text") {
       const length = Array.from(condition.text).length;
       if (length < 1 || length > maxWaitTextLength) {
@@ -141,19 +143,28 @@ export class OutputWaits {
     }
     const kept = this.#kept.get(terminal);
     const offset = () => this.#kept.get(terminal)?.end ?? kept?.end ?? 0;
-    return new Promise<WaitOutcome>((resolve) => {
+    return new Promise<WaitOutcome>((resolve, reject) => {
       const timer = this.#clock.setTimeout(() => wait.finish("timed_out"), timeoutMs);
+      const release = () => {
+        this.#waits.delete(wait);
+        this.#clock.clearTimeout(timer);
+        this.#clock.clearTimeout(wait.quietTimer);
+        signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => {
+        release();
+        reject(signal?.reason);
+      };
       const wait: Wait = {
         terminal,
         condition,
         finish: (kind) => {
-          if (!this.#waits.delete(wait)) return;
-          this.#clock.clearTimeout(timer);
-          this.#clock.clearTimeout(wait.quietTimer);
+          release();
           resolve({ kind, offset: offset() });
         },
       };
       this.#waits.add(wait);
+      signal?.addEventListener("abort", abort);
       if (condition.kind === "exit" && state !== "running") return wait.finish(state);
       if (condition.kind === "output" && (kept?.end ?? 0) > condition.after) {
         return wait.finish("output");

@@ -206,9 +206,14 @@ export class Terminals {
     return result;
   }
 
-  async waitFor(id: string, condition: WaitCondition, timeoutMs: number): Promise<WaitOutcome> {
+  async waitFor(
+    id: string,
+    condition: WaitCondition,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<WaitOutcome> {
     const entry = this.#get(id);
-    return this.#waits.wait(id, condition, timeoutMs, entry.terminal.state);
+    return this.#waits.wait(id, condition, timeoutMs, entry.terminal.state, signal);
   }
 
   /**

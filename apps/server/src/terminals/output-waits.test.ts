@@ -144,6 +144,20 @@ describe("waits on a terminal's output", () => {
     });
   });
 
+  test("cancelling a wait clears both timers, including when already cancelled", async () => {
+    const { waits, clock } = setup();
+    const controller = new AbortController();
+    const wait = () =>
+      waits.wait("t1", { kind: "quiet", quietMs: 500 }, 1000, "running", controller.signal);
+    const first = wait();
+    expect(clock.pending).toBe(2);
+    controller.abort();
+    expect(clock.pending).toBe(0);
+    await expect(first).rejects.toBe(controller.signal.reason);
+    await expect(wait()).rejects.toBe(controller.signal.reason);
+    expect(clock.pending).toBe(0);
+  });
+
   test("text of 1 to 200 characters is waited for, and other lengths are refused", async () => {
     const { waits } = setup();
     for (const text of ["", "x".repeat(201)]) {
