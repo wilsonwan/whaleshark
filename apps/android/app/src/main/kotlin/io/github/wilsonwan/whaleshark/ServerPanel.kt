@@ -87,6 +87,8 @@ internal interface ServerPanel {
     fun current(): ServerView
 
     fun send(command: ServerCommand, shown: ServerView)
+
+    fun close() = Unit
 }
 
 internal class MachineServerPanel(
@@ -96,6 +98,20 @@ internal class MachineServerPanel(
 ) : ServerPanel {
     private var lastChange by mutableStateOf<Progress?>(null)
     private var refused by mutableStateOf<Pair<Progress, Outcome.Failure>?>(null)
+
+    private val observation = scope.launch {
+        setup.progress.collect { progress ->
+            when (progress.action) {
+                Operation.INSTALL,
+                Operation.UPDATE,
+                Operation.ROLLBACK,
+                Operation.LINGER -> if (progress.result != null) lastChange = progress
+                else -> Unit
+            }
+        }
+    }
+
+    override fun close() = observation.cancel()
 
     @Composable
     override fun view(): ServerView {
@@ -145,13 +161,6 @@ internal class MachineServerPanel(
 
     override fun send(command: ServerCommand, shown: ServerView) {
         val offer = shown.offer?.source
-        if (
-            command == ServerCommand.OPEN &&
-                shown.progress.action != Operation.PROBE &&
-                shown.progress.result != null
-        )
-            lastChange = shown.progress
-        if (command != ServerCommand.OPEN) lastChange = null
         refused = null
         val before = setup.progress.value
         scope.launch {

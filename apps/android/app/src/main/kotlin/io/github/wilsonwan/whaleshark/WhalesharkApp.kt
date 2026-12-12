@@ -152,7 +152,10 @@ internal class Shell(
         for ((id, machine) in previous) {
             val replaced = machine.connection !== connections.get(id)
             if (replaced) machine.sessions?.cancel()
-            if (replaced || machine.entry != entries[id]) machine.setup?.cancel()
+            if (replaced || machine.entry != entries[id]) {
+                machine.server?.close()
+                machine.setup?.cancel()
+            }
         }
         machines.value =
             all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }).map { entry ->

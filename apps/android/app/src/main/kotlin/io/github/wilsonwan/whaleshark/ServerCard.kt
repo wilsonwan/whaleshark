@@ -86,8 +86,9 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
                     Text(
                         "The server stops when you log out of $name. To keep it running, turn on lingering."
                     )
-                    Action("Turn on lingering", "server-linger", !view.busy) {
-                        panel.sendIfCurrent(ServerCommand.LINGER, view)
+                    var sent by remember(panel, view) { mutableStateOf(false) }
+                    Action("Turn on lingering", "server-linger", !view.busy && !sent) {
+                        if (!sent) sent = panel.sendIfCurrent(ServerCommand.LINGER, view)
                     }
                 }
                 "unknown" -> Text("The server may stop when you log out of $name.")
@@ -122,6 +123,7 @@ private fun OfferButton(
     dialogs: ServerDialogs,
     row: Boolean = false,
 ) {
+    if (view.busy) return
     val version = view.release ?: return
     val offer = view.offer ?: return
     val missing = !row && offer.status == ServerStatus.MISSING_TOOLS
@@ -145,14 +147,16 @@ private fun OfferButton(
     Action(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
-        !view.busy && !missing,
+        !missing,
     ) {
         dialogs.confirm(panel, view)
     }
 }
 
 internal fun ServerPanel.sendIfCurrent(command: ServerCommand, shown: ServerView): Boolean {
-    if (current() != shown) return false
+    if (command == ServerCommand.CANCEL) {
+        if (!shown.progress.canCancel || !current().progress.canCancel) return false
+    } else if (current() != shown) return false
     send(command, shown)
     return true
 }
@@ -183,13 +187,17 @@ internal fun WaitingActions(
         }
     }
     if ((view.progress.waiting || view.signIn) && view.release != null) {
+        var sent by remember(panel, view) { mutableStateOf(false) }
         IdleHold(name, offer?.idle)
         Action(
             if (row) "Update now on $name" else "Update now",
             "server-now$suffix",
-            offer?.idle == Idle.IDLE && offer.canWait && !view.checking,
+            offer?.idle == Idle.IDLE && offer.canWait && !view.checking && !sent,
         ) {
-            if (panel.sendIfCurrent(ServerCommand.NOW, view) && view.signIn) dialogs.progress(panel)
+            if (!sent && panel.sendIfCurrent(ServerCommand.NOW, view)) {
+                sent = true
+                if (view.signIn) dialogs.progress(panel)
+            }
         }
     }
     if (view.progress.canCancel) {
@@ -202,6 +210,14 @@ internal fun WaitingActions(
 }
 
 private const val LINGER_COMMAND = "sudo loginctl enable-linger <user>"
+
+private fun markedName(name: String) = buildString {
+    for (c in name) {
+        if (c in hiddenCharacters)
+            append("[U+" + c.code.toString(16).uppercase().padStart(4, '0') + "]")
+        else append(c)
+    }
+}
 
 @Composable
 internal fun ServerReport(
@@ -234,14 +250,15 @@ internal fun ServerReport(
     for (change in progress.changedHostKeys) ConnectionStatus(MachineState.NeedsPerson(change))
     view.failure?.let { failure ->
         FailureBlock(failure, compact, "server-error")
+        val marked = markedName(name)
         if (
             !compact &&
                 progress.action == Operation.LINGER &&
                 failure.step == Step.LINGER &&
                 failure.message ==
-                    "$name needs an administrator for this. Run $LINGER_COMMAND on $name, then press Check again."
+                    "$marked needs an administrator for this. Run $LINGER_COMMAND on $marked, then press Check again."
         ) {
-            Text("In your own terminal on $name, replace <user> with your username.")
+            Text("In your own terminal on $marked, replace <user> with your username.")
             CopyButton("Copy command", "server-command", LINGER_COMMAND)
         }
     }
