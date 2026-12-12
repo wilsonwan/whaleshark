@@ -1,3 +1,4 @@
+import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -60,7 +61,7 @@ const supported: AgentCapabilities = {
   models: true,
   compact: true,
   contextUsage: true,
-  limits: false,
+  limits: true,
   limitStop: true,
   spendReset: false,
   commands: true,
@@ -94,6 +95,9 @@ export function openCodeAdapter({
       { mode: "full-access", enforcedBy: "agent" },
     ],
     capabilities,
+    async readLimits(options) {
+      return readOpenCodeLimits(locate(options.env), options);
+    },
     async listModels(options) {
       const program = locate(options.env);
       if (!program) throw new Error("OpenCode is not installed on this machine.");

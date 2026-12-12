@@ -112,7 +112,7 @@ test.each([
         models: true,
         compact: true,
         contextUsage: true,
-        limits: false,
+        limits: true,
         limitStop: true,
         spendReset: false,
         steer: true,

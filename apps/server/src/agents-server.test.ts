@@ -383,7 +383,7 @@ describe("the production server on a machine without Claude Code", () => {
           models: true,
           compact: true,
           contextUsage: true,
-          limits: false,
+          limits: true,
           limitStop: true,
           spendReset: false,
           steer: true,
