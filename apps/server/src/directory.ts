@@ -4,7 +4,15 @@ import type {
   DirectoryChanged,
   DirectorySubscribeResult,
   Entity,
+  SessionEntity,
 } from "@whaleshark/protocol";
+import { maxEntityIdLength } from "@whaleshark/protocol";
+import { quote } from "./log.ts";
+
+interface SessionObserver {
+  changed(previous: SessionEntity | undefined, current: SessionEntity): void;
+  log(line: string): void;
+}
 
 /** An entity as it is put in the directory: the directory stamps its `seq`. */
 export type EntityChange = {
@@ -49,9 +57,14 @@ export class Directory {
   #archived = new Set<string>();
   #forgotten = 0;
   #listeners = new Set<{ listener: (change: DirectoryChanged) => void }>();
+  #observer?: SessionObserver;
 
   constructor(epoch = newEpoch()) {
     this.epoch = epoch;
+  }
+
+  observeSessions(observer: SessionObserver): void {
+    this.#observer = observer;
   }
 
   /** The `seq` of the last change. */
@@ -77,6 +90,7 @@ export class Directory {
     const seq = ++this.#seq;
     const entity = { ...change, seq } as Entity;
     const name = key(entity.kind, entity.id);
+    const previous = entity.kind === "session" ? this.get("session", entity.id) : undefined;
     // Deleting first keeps the map in the order of the last change.
     this.#entities.delete(name);
     this.#entities.set(name, entity);
@@ -94,6 +108,15 @@ export class Directory {
     // A listener may end its own or another subscription while it is called; a Set visits only
     // the entries still in it.
     for (const entry of this.#listeners) entry.listener(event);
+    if (this.#observer && entity.kind === "session") {
+      try {
+        this.#observer.changed(previous, entity);
+      } catch {
+        this.#observer.log(
+          `Could not observe the change to session ${quote(entity.id, maxEntityIdLength)}`,
+        );
+      }
+    }
     return entity;
   }
 
