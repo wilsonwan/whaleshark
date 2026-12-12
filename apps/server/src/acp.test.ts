@@ -282,6 +282,7 @@ interface OpenOptions {
   startScript?: string;
   hooks?: AcpHooks;
   folder?: string;
+  onLog?: (line: string) => void;
 }
 
 const sessions: AdapterSession[] = [];
@@ -317,7 +318,10 @@ async function openWith(
     report: (event) => events.push(event),
     drop: (reason) => drops.push(reason),
     rawLog: (text) => raw.push(text),
-    log: (line) => logs.push(line),
+    log: (line) => {
+      logs.push(line);
+      options.onLog?.(line);
+    },
     env: { PATH: process.env.PATH ?? "", HOME: home },
     processes: { add: () => {}, remove: () => {} },
   });
@@ -537,6 +541,18 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
     expect(exits(run)[0]).toEqual({ type: "exited", code: 1, signal: null });
     expect(run.events.some((event) => event.type === "turn-ended")).toBe(false);
     expect(await failure(run, "default")).toBe(acpTexts.didNotStart(name));
+  });
+
+  test("an exit between turns is reported as soon as the process has ended, so that no turn can start in between", async () => {
+    let reported: number | undefined;
+    const run = await openWith(hooks, {
+      onLog: (line) => {
+        if (line.includes(" ended with ")) queueMicrotask(() => (reported = exits(run).length));
+      },
+    });
+    await run.session.startTurn("exit", []);
+    await vi.waitFor(() => expect(reported).toBeDefined(), wait);
+    expect(reported).toBe(1);
   });
 
   test("a crash during an edit that has no diff yet adds the edit before the exit", async () => {

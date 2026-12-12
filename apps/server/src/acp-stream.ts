@@ -99,6 +99,7 @@ export class AcpLink {
   #answerPulled = false;
   #gone = false;
   #endFinished = false;
+  #onFinished: () => void = () => {};
   #encoder = new TextEncoder();
   #decoder = new TextDecoder();
 
@@ -141,10 +142,14 @@ export class AcpLink {
     if (!this.#closed && !this.#ended) this.#lines.push(text);
   }
 
-  /** What was pushed before is still read. */
-  end(): void {
+  /**
+   * What was pushed before is still read. `onFinished` is called once every answer in it has been
+   * handled: before `end` returns when none waits, and never when the link is closed first.
+   */
+  end(onFinished: () => void = () => {}): void {
     if (this.#closed || this.#ended) return;
     this.#ended = true;
+    this.#onFinished = onFinished;
     this.#lines.end();
     this.#drain();
   }
@@ -286,9 +291,8 @@ export class AcpLink {
     this.#batch.flush();
     try {
       this.#input?.close();
-    } catch {
-      return;
-    }
+    } catch {}
+    this.#onFinished();
   }
 
   #handle(line: string): boolean {

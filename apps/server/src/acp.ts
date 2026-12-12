@@ -543,15 +543,22 @@ class AcpSession implements AdapterSession {
 
   #processEnded(exit: ProcessExit): void {
     this.#exit = exit;
-    this.#link?.end();
-    if (this.#phase.type !== "closed" && this.#phase.type !== "idle")
+    if (this.#phase.type === "opening") {
+      this.#link?.end();
       this.#phase = { type: "exited" };
-    void (this.#opening ?? Promise.resolve()).then(() => setImmediate(() => this.#reportExited()));
+      void this.#opening?.then(() => setImmediate(() => this.#reportExited()));
+    } else if (this.#phase.type === "closed" || this.#link === undefined) {
+      this.#link?.end();
+      this.#reportExited();
+    } else {
+      this.#link.end(() => this.#reportExited());
+    }
   }
 
   #reportExited(): void {
     if (this.#exitReported) return;
     this.#exitReported = true;
+    if (this.#phase.type !== "closed") this.#phase = { type: "exited" };
     this.#mapping.close();
     this.#open.report({
       type: "exited",
