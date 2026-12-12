@@ -24,7 +24,11 @@ import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { requestLabels } from "../requests/model";
 import type { Section, Session } from "./model";
+import { useOrigin } from "./Origin";
+import { displayTitle, newSessionTitle } from "./title";
 import { sinceText, untilText } from "./time";
+
+export { newSessionTitle, titleBound } from "./title";
 
 const stateLabels = {
   working: "Working",
@@ -34,15 +38,11 @@ const stateLabels = {
   idle: "Idle",
 } as const;
 
-export const newSessionTitle = "New session";
-
-/** How much of a title the DOM holds. Titles longer than a row can show are cut by its width. */
-export const titleBound = 200;
 const agentNameBound = 100;
 
 /** The isolate keeps a bidirectional control in a title from reordering the rest of its line. */
 export function TitleText({ title }: { title: string }) {
-  return <bdi>{cut(title || newSessionTitle, titleBound)}</bdi>;
+  return <bdi>{displayTitle(title)}</bdi>;
 }
 
 /** The state as words, with the request kind for a session that needs the user. */
@@ -184,6 +184,7 @@ function Details({ session, project }: { session: Session; project: string }) {
             <Revealed text={cut(session.agentName, agentNameBound)} />
           </span>
         </span>
+        {session.startedBy && <Badge className="shrink-0">Agent</Badge>}
         {session.worktree && <GitBranch aria-hidden className="size-3 shrink-0 text-muted" />}
         {session.pullRequest ? <PullRequestBadge summary={session.pullRequest} /> : null}
         <StateDisplay session={session} />
@@ -226,6 +227,8 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
+  const launcher = useOrigin(session.startedBy, session.project);
+  const started = launcher && `Started by ${launcher.name}`;
   const tree = session.worktree ? "Worktree · " + plainText(session.worktree.branch) : undefined;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
@@ -246,7 +249,9 @@ export function SessionRow({
       type="button"
       data-row-id={session.id}
       aria-label={rowName(session, project)}
-      aria-describedby={machine || session.pullRequest || tree ? descriptionId : undefined}
+      aria-describedby={
+        machine || session.pullRequest || tree || started ? descriptionId : undefined
+      }
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
       onClick={onOpen}
@@ -276,11 +281,12 @@ export function SessionRow({
       {machine && (
         <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
       )}
-      {machine || session.pullRequest || tree ? (
+      {machine || session.pullRequest || tree || started ? (
         <span id={descriptionId} className="sr-only">
           {[
             session.pullRequest && pullRequestDescription(session.pullRequest),
             tree,
+            started,
             machine && machineDescription(machine),
           ]
             .filter(Boolean)
@@ -289,12 +295,21 @@ export function SessionRow({
       ) : null}
     </button>
   );
-  return session.worktree ? (
+  return session.worktree || started ? (
     <Tooltip
       side="right"
       content={
         <span className="wrap-anywhere">
-          Worktree · <PathText text={session.worktree.branch} />
+          {session.worktree && (
+            <span className="block">
+              Worktree · <PathText text={session.worktree.branch} />
+            </span>
+          )}
+          {launcher && (
+            <span className="block">
+              Started by <bdi>{launcher.name}</bdi>
+            </span>
+          )}
         </span>
       }
     >

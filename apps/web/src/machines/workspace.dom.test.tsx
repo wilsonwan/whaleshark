@@ -20,7 +20,15 @@ import { missingMachine } from "../sessions/whole-id";
 import { renderApp } from "../test/app";
 import { deferred } from "../test/agents";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
-import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
+import {
+  agent,
+  archivedEntity,
+  connectedState,
+  fakeServer,
+  machine,
+  result,
+  sessionEntity,
+} from "../test/server";
 import { createWorkspace } from "./workspace";
 
 const row = (key: string) =>
@@ -630,4 +638,69 @@ test("a late initial machine list cannot replace a newer route or restore its dr
   } finally {
     stop();
   }
+});
+
+test("a filtered-out conversation looks up and opens its own archived launcher with hidden characters revealed", async () => {
+  const { a, b, user, local, remote, machines } = await desktopApp();
+  const launcher = "origin/" + "🐋".repeat(193);
+  act(() => {
+    a.changed(1, "e", 1, 2, [sessionEntity(launcher, 2, { title: "Local copy" })]);
+    b.changed(1, "e", 1, 2, [
+      { kind: "project", id: "other", seq: 2, data: { name: "Build\u202e", path: "/other" } },
+      sessionEntity(raw, 2, { startedBy: launcher }),
+    ]);
+  });
+  const description = () =>
+    document.getElementById(row(key)!.getAttribute("aria-describedby")!)!.textContent;
+  await waitFor(() => expect(description()).toContain("Started by another session"));
+  expect(description()).toContain("On Forge, Connected");
+  await user.click(row(key)!);
+  act(() => machines.set([{ ...local, selection: 1 }, remote]));
+  expect(row(key)).toBeNull();
+  expect(b.requests.filter((r) => r.method === "sessions.get").map((r) => r.params)).toEqual([
+    { sessions: [launcher] },
+  ]);
+  expect(a.waiting()).not.toContain("sessions.get");
+  await act(async () =>
+    b.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e",
+        missing: [],
+        sessions: [
+          archivedEntity(launcher, 2, 1, { project: "other", title: "Plan\u200b", unread: true }),
+        ],
+      }),
+    ),
+  );
+  const link = await screen.findByRole("button", {
+    name: "Open session Plan[U+200B] (Build[U+202E])",
+  });
+  expect(b.waiting()).not.toContain("sessions.markRead");
+  await user.click(link);
+  expect(view()).toEqual({ kind: "session", id: forgeId + "/" + launcher });
+  expect(b.requests.find((r) => r.method === "sessions.markRead")?.params).toEqual({
+    session: launcher,
+  });
+  expect(a.waiting()).not.toContain("sessions.markRead");
+});
+
+test("the sample keeps launchers, queued senders and question handlers on their sessions' machines", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  const sessions = () => workspace.source.getState()!.sessions;
+  const first = sessions().find((s) => s.id.endsWith("/s01"))!;
+  await user.click(row(first.id)!);
+  await screen.findByRole("button", { name: "Open session Set up the workspace" });
+  const entries = await workspace.source.queue(first.id);
+  expect(entries.ok && entries.value.map((entry) => entry.from?.session)).toEqual([
+    first.machine + "/s09",
+    first.machine + "/s05",
+  ]);
+  for (const id of ["s09", "s05", "s20"])
+    expect(sessions().some((s) => s.id === first.machine + "/" + id)).toBe(true);
+  const handled = sessions().find((s) => s.id.endsWith("/s06"))!;
+  expect(sessions().some((s) => s.id === handled.machine + "/s02")).toBe(true);
+  expect(handled.startedBy).toBe(handled.machine + "/s02");
 });

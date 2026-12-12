@@ -803,3 +803,55 @@ test("cancelling four unanswered subscriptions keeps the other four queued and c
   source.close();
   expect(vi.getTimerCount()).toBe(before);
 });
+
+test("launchers and queued senders keep opaque suffixes and are qualified only on their machine", async () => {
+  const { source, a, b } = await live();
+  const sender = "x/" + "🐋".repeat(198);
+  const whole = forgeId + "/" + sender;
+  a.changed(1, "e0", 1, 2, [sessionEntity(raw, 2, { startedBy: null })]);
+  b.changed(1, "e1", 1, 2, [sessionEntity(raw, 2, { startedBy: sender })]);
+  await tick();
+  const sessions = source.getState()!.sessions;
+  expect(sessions.find((s) => s.id === key)?.startedBy).toBe(whole);
+  expect(sessions.find((s) => s.id === "local/" + raw)?.startedBy).toBeNull();
+  const read = source.forMachine(forgeId).queue(key);
+  expect(b.requests[0]?.params).toEqual({ session: raw });
+  const entry = { id: "entry/1", kind: "steer", text: "work", at: 1 };
+  b.replyTo(
+    "sessions.queue",
+    result({
+      entries: [
+        { ...entry, from: { session: sender } },
+        { ...entry, id: "person" },
+      ],
+    }),
+  );
+  expect(await read).toStrictEqual(
+    ok([
+      { ...entry, from: { session: whole } },
+      { ...entry, id: "person" },
+    ]),
+  );
+  expect(a.waiting()).toEqual([]);
+});
+
+test("displayed references reject foreign ids and stop once when their source retires", async () => {
+  const { source, parts, machines, rows } = await mock();
+  const stop = vi.fn();
+  const show = vi.spyOn(parts[1]!, "showReference").mockReturnValue(stop);
+  const localShow = vi.spyOn(parts[0]!, "showReference");
+  const remote = source.forMachine(forgeId);
+  source.showReference(raw)();
+  source.showReference(anvilId + "/" + raw)();
+  source.forMachine("local").showReference(key)();
+  expect(localShow).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
+  const leave = remote.showReference(key);
+  expect(show).toHaveBeenCalledExactlyOnceWith(raw);
+  machines.set([rows[0]!]);
+  expect(stop).toHaveBeenCalledOnce();
+  leave();
+  remote.showReference(key)();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledOnce();
+});

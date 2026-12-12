@@ -16,6 +16,7 @@ import {
   createContext,
   createElement,
   useContext,
+  useEffect,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -229,6 +230,7 @@ export type Delivery = "start" | "steer" | "queue";
 */
 export interface QueueEntry {
   id: string;
+  from?: { session: string };
   kind: "steer" | "follow-up" | "unknown";
   text: string;
   attachments?: readonly Attachment[];
@@ -351,6 +353,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     call replaces the last.
   */
   retain: (ids: readonly string[]) => void;
+  /** Looks up a displayed reference without retaining it. Stop when it leaves the view. */
+  showReference: (id: string) => () => void;
 
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
@@ -447,6 +451,20 @@ export function useSource(): SessionSource {
 export function useSourceState(): SourceState | undefined {
   const source = useSource();
   return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+const noSubscription = () => () => {};
+const noState = () => undefined;
+
+export function useSessionReference(id: string | null | undefined) {
+  const provider = useContext(SourceContext);
+  const source = id ? provider : null;
+  const read = source?.getState ?? noState;
+  const state = useSyncExternalStore(source?.subscribe ?? noSubscription, read, read);
+  useEffect(() => {
+    if (id && source) return source.showReference(id);
+  }, [id, source]);
+  return { source, state };
 }
 
 /** The state of the connection behind the source's data. */

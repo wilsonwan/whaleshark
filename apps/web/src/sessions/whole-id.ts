@@ -27,19 +27,26 @@ export function translated(machine: string) {
   function session(row: Session) {
     const saved = sessions.get(row);
     if (saved) return saved;
-    const next = { ...row, machine, id: key(row.id), project: key(row.project) };
+    const next = {
+      ...row,
+      machine,
+      id: key(row.id),
+      project: key(row.project),
+      ...(row.startedBy && { startedBy: key(row.startedBy) }),
+    };
     sessions.set(row, next);
     return next;
+  }
+  function sender<T extends { from?: { session: string } }>(row: T): T {
+    return row.from ? { ...row, from: { session: key(row.from.session) } } : row;
   }
   function item(row: TimelineItem): TimelineItem {
     if (row.kind === "request" && "answeredBy" in row && row.answeredBy)
       return { ...row, answeredBy: { session: key(row.answeredBy.session) } };
-    return row.kind === "user" && row.from
-      ? { ...row, from: { session: key(row.from.session) } }
-      : row;
+    return row.kind === "user" ? sender(row) : row;
   }
   function page(value: TimelinePage): TimelinePage {
     return { ...value, items: value.items.map(item) };
   }
-  return { key, project, session, item, page };
+  return { key, project, session, sender, item, page };
 }

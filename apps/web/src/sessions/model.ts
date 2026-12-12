@@ -36,6 +36,7 @@ export type SessionState = (typeof sessionStates)[number];
 interface SessionFields {
   machine: string;
   id: string;
+  startedBy?: string | null;
   /** The id of its project. */
   project: string;
   /** The id of its agent. */

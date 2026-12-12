@@ -83,7 +83,10 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
 
 function samplePart(row: MachineSummary, index: number) {
   const sample = sampleSet(Date.now());
-  const sessions = sample.sessions.filter((_, i) => i % 3 === index);
+  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s20"]);
+  const sessions = sample.sessions.filter(
+    ({ id }, i) => (linkedSessions.has(id) ? 1 : i % 3) === index,
+  );
   const projects = sample.projects.filter((p) => sessions.some((s) => s.project === p.id));
   const ids = new Set(sessions.map((s) => s.id));
   const scripts = sample.scripts?.filter((script) => ids.has(script.session));
@@ -112,7 +115,7 @@ function samplePart(row: MachineSummary, index: number) {
   });
   const terminals = createMockTerminalSource(
     source,
-    index
+    !ids.has("s01")
       ? []
       : [
           {

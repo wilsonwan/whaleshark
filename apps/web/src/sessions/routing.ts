@@ -39,11 +39,22 @@ export function routed(
   }
   function entity<T>(
     whole: string,
-    run: (source: SessionSource, id: string) => Promise<Outcome<T>>,
+    run: (source: SessionSource, id: string, target: ArchivePart) => Promise<Outcome<T>>,
   ) {
     const parsed = splitId(whole);
     if (!parsed) return Promise.resolve(failed<T>(missingMachine));
-    return call(parsed.machine, (source) => run(source, parsed.id));
+    return call(parsed.machine, (source, target) => run(source, parsed.id, target));
+  }
+  function subscribe(whole: string, start: (target: ArchivePart, id: string) => () => void) {
+    const parsed = splitId(whole);
+    const target = parsed && part(parsed.machine);
+    if (!parsed || !target || target.retired.aborted) return noop;
+    const stop = start(target, parsed.id);
+    target.retired.addEventListener("abort", stop, { once: true });
+    return () => {
+      target.retired.removeEventListener("abort", stop);
+      if (!target.retired.aborted) stop();
+    };
   }
   return {
     ...directory,
@@ -72,7 +83,11 @@ export function routed(
         : entity(target.project!, (s, project) => s.findFiles({ project }, query));
     },
     send: (id, ...args) => entity(id, (s, key) => s.send(key, ...args)),
-    queue: (id) => entity(id, (s, key) => s.queue(key)),
+    queue: (id) =>
+      entity(id, async (s, key, { translate }) => {
+        const entries = await s.queue(key);
+        return entries.ok ? ok(entries.value.map(translate.sender)) : entries;
+      }),
     unqueue: (id, entry) => entity(id, (s, key) => s.unqueue(key, entry)),
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
@@ -91,23 +106,18 @@ export function routed(
       if (target.retired.aborted) throw Error(appFailures.connection_lost);
       return target.translate.page(page);
     },
+    showReference: (whole) => subscribe(whole, (target, id) => target.source.showReference(id)),
     subscribeTimeline(whole, listener) {
-      const parsed = splitId(whole);
-      const target = parsed && part(parsed.machine);
-      if (!parsed || !target) return noop;
-      const stop = target.source.subscribeTimeline(parsed.id, {
-        item: (item) => {
-          if (!target.retired.aborted) listener.item(target.translate.item(item));
-        },
-        reload: (page) => {
-          if (!target.retired.aborted) listener.reload(target.translate.page(page));
-        },
-      });
-      target.retired.addEventListener("abort", stop, { once: true });
-      return () => {
-        target.retired.removeEventListener("abort", stop);
-        if (!target.retired.aborted) stop();
-      };
+      return subscribe(whole, (target, id) =>
+        target.source.subscribeTimeline(id, {
+          item: (item) => {
+            if (!target.retired.aborted) listener.item(target.translate.item(item));
+          },
+          reload: (page) => {
+            if (!target.retired.aborted) listener.reload(target.translate.page(page));
+          },
+        }),
+      );
     },
     async startSession(request) {
       const parsed = splitId(request.project);
