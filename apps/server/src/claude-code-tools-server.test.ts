@@ -124,6 +124,41 @@ test("an untrusted project gets the live server over input, with a fresh token o
   checkFiles(server, [first.token, next.token]);
 });
 
+test("streamed text and thinking are replaced live, on stop and on disk", async () => {
+  const { server, client, session, items } = await open();
+  await client.client.call("timeline.subscribe", { session });
+  await client.client.call("sessions.send", { session, text: "mcp-stream" });
+  await vi.waitFor(
+    async () => {
+      expect((await items()).some((item) => item.kind === "agent" && item.text.endsWith("."))).toBe(
+        true,
+      );
+    },
+    { timeout: 20_000 },
+  );
+  const { token } = await received(server, session);
+  const needles = [token.slice(0, 21), token.slice(21)];
+  const check = async () => {
+    const entries = await items();
+    expect(needles.some((part) => JSON.stringify([entries, client.events]).includes(part))).toBe(
+      false,
+    );
+    expect(
+      entries.some((item) => item.kind === "thinking" && item.text === "thinking [secret]."),
+    ).toBe(true);
+    expect(entries.some((item) => item.kind === "agent" && item.text === "reply [secret].")).toBe(
+      true,
+    );
+    checkFiles(server, needles);
+  };
+  await check();
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  await check();
+  await stop(server);
+  checkFiles(server, needles);
+});
+
 test("find_tools loads ask_for_secret in the turn and the tool line is scrubbed", async () => {
   const { server, client, session, items } = await open();
   await client.client.call("sessions.send", { session, text: "mcp-find-secret" });
@@ -189,10 +224,23 @@ test.each(["mcp-failed", "mcp-not-applied"])(
     const { server, client, session, items } = await open(
       script === "mcp-failed" ? "sessions" : "claude-code-mcp-not-applied",
     );
+    const before = server.stderr().length;
     expect(await turn(client, session, script)).toBe("done");
     expect(await turn(client, session, "recall")).toBe("done");
     expect((await items()).filter((item) => item.kind === "notice")).toHaveLength(1);
-    expect(server.stderr().match(/did not take Whaleshark's tools/gu)).toHaveLength(1);
+    const output = server.stdout() + server.stderr().slice(before);
+    const lines = output
+      .split("\n")
+      .filter((line) => /MCP servers|Whaleshark's tools|MCP_SERVERS_NOT_APPLIED/iu.test(line));
+    if (script === "mcp-not-applied") {
+      const raw = readFileSync(join(dataDir, logsFolderName, rawLogFileName), "utf8");
+      expect(raw.includes("stderr: MCP servers declined by the stand-in.")).toBe(true);
+      expect(output.includes("MCP servers declined by the stand-in.")).toBe(false);
+    }
+    const warnings = lines.filter((line) => line.includes("[CLAUDE_SDK_MCP_SERVERS_NOT_APPLIED]"));
+    expect(warnings.length).toBe(script === "mcp-not-applied" ? 1 : 0);
+    expect(lines.length).toBe(1 + warnings.length);
+    expect(lines.some((line) => line.includes("did not take Whaleshark's tools"))).toBe(true);
   },
 );
 

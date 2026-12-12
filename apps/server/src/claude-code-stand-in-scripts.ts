@@ -916,6 +916,30 @@ export const standInScripts: Record<string, StandInScript> = {
     await closeWith(player, await callWhaleshark(player, "test_turn_wait", {}));
   },
 
+  "mcp-pending": (player) => closeWith(player, "Waiting for tools."),
+  async "mcp-stream"(player) {
+    const { token } = await player.tools();
+    const message = new Assistant(player, { partial: true });
+    await message.thinking(["thinking ", ...Array.from(token), "."]);
+    const index = await message.beginText();
+    await message.textDelta(index, "reply " + token.slice(0, 21));
+    await message.textDelta(index, token.slice(21) + ".");
+    await player.waitForSteer();
+  },
+  async "mcp-output"(player) {
+    const { token } = await player.tools();
+    process.stderr.write(`diagnostic ${token}\n`);
+    await runTool(
+      player,
+      { partial: true },
+      {
+        name: "mcp__notes__lookup",
+        input: { query: token },
+        text: "output " + token,
+      },
+    );
+    await failure(player, ["error " + token]);
+  },
   "mcp-failed": (player) => closeWith(player, "Continuing without tools."),
   "mcp-not-applied": (player) => closeWith(player, "Continuing without tools."),
   "mcp-user-server": (player) =>

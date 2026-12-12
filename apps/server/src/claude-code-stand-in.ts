@@ -306,9 +306,11 @@ async function play(message: Incoming): Promise<void> {
               source: name === "mcp-user-server" ? "user" : "dynamic",
               status: flags.includes("mcp-needs-auth")
                 ? "needs-auth"
-                : name === "mcp-failed"
-                  ? "failed"
-                  : "connected",
+                : name === "mcp-pending"
+                  ? "pending"
+                  : name === "mcp-failed"
+                    ? "failed"
+                    : "connected",
             },
           ],
     tools: async () => {
@@ -431,6 +433,8 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
     ) {
       server = { url: config.url, token: header.slice(7) };
     }
+    if (flags.includes("mcp-not-applied"))
+      process.stderr.write("MCP servers declined by the stand-in.\n");
     askWhenAutoModeCannotCheck = request.askWhenAutoModeCannotCheck === true;
     answer(requestId, {
       ...(servers &&

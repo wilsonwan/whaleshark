@@ -1,18 +1,18 @@
 import type { CanUseTool, Options } from "@anthropic-ai/claude-agent-sdk";
-import type { AdapterTools } from "./adapter.ts";
 
 const prefix = "mcp__whaleshark__";
 
 export function toolOptions(
-  tools: AdapterTools,
+  url: string,
+  token: string,
 ): Pick<Options, "mcpServers" | "mcpServersDelivery"> {
   return {
     mcpServersDelivery: "initialize",
     mcpServers: {
       whaleshark: {
         type: "http",
-        url: tools.url,
-        headers: { Authorization: `Bearer ${tools.token}` },
+        url,
+        headers: { Authorization: `Bearer ${token}` },
         alwaysLoad: true,
         timeout: 24 * 60 * 60 * 1000,
       },
@@ -21,16 +21,16 @@ export function toolOptions(
 }
 
 export function preAllowed(
-  tools: AdapterTools | undefined,
+  names: readonly string[] | undefined,
   name: string,
   server: Parameters<CanUseTool>[2]["mcpServer"],
 ): boolean {
   return (
-    tools !== undefined &&
+    names !== undefined &&
     server?.name === "whaleshark" &&
     server.source === "dynamic" &&
     name.startsWith(prefix) &&
-    tools.preAllowed.includes(name.slice(prefix.length))
+    names.includes(name.slice(prefix.length))
   );
 }
 
