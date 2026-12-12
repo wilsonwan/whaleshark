@@ -253,6 +253,21 @@ export type ToolScript = (
 ) => Promise<void>;
 
 export const toolScripts: Record<string, ToolScript> = {
+  async "tools-all"(player, tools) {
+    await tools.call("show_message", { text: "Hello" });
+    await tools.call("keep_working", { reason: holdReason, minutes: 0 });
+    await tools.call("find_tools", { query: "show_page" });
+    await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
+    await tools.call("find_tools", { query: secretFindQuery });
+    await tools.call(secretTool, {});
+    await tools.call("find_tools", { query: "terminal" });
+    for (const name of await tools.names()) {
+      if (name.startsWith("terminal_"))
+        await tools.call(name, name === "terminal_create" ? { cols: 0 } : {});
+    }
+    await player.emit(done);
+  },
+
   async "tools-page"(player, tools) {
     await tools.call("find_tools", { query: "show_page" });
     await tools.call("show_page", { title: "Daily totals", path: "report.html" });

@@ -2,6 +2,7 @@ import { maxAgentTextLength, maxAgents, type Agent } from "@whaleshark/protocol"
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentModes } from "./agent-modes.ts";
+import { setupOffer } from "./agent-setup/commands.ts";
 import { cutString } from "./item-size.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -23,6 +24,7 @@ export interface AgentChecksOptions {
 }
 
 interface Held {
+  forgotten?: boolean;
   result: Promise<AgentCheck>;
   settled: number | undefined;
 }
@@ -40,13 +42,26 @@ export class AgentChecks {
     this.#options = options;
   }
 
+  forget(id: string): void {
+    const held = this.#held.get(id);
+    if (held) held.forgotten = true;
+  }
+
   /** Never rejects. */
   get(adapter: AgentAdapter): Promise<AgentCheck> {
     const held = this.#held.get(adapter.id);
-    if (held !== undefined && (held.settled === undefined || this.#fresh(held.settled))) {
+    if (
+      held !== undefined &&
+      !held.forgotten &&
+      (held.settled === undefined || this.#fresh(held.settled))
+    ) {
       return held.result;
     }
-    const next: Held = { result: this.#run(adapter), settled: undefined };
+    const result =
+      held && held.settled === undefined
+        ? held.result.then(() => this.#run(adapter))
+        : this.#run(adapter);
+    const next: Held = { result, settled: undefined };
     this.#held.set(adapter.id, next);
     void next.result.then(() => {
       next.settled = this.#options.clock.now();
@@ -66,6 +81,9 @@ export class AgentChecks {
           version: check.version,
           message: "message" in check ? check.message : null,
           tools: adapter.tools !== undefined,
+          ...(adapter.setup && {
+            setup: setupOffer(adapter.setup, await this.#options.environment()),
+          }),
           permissionModes: this.#options.modes.offered(adapter.id),
           capabilities: adapter.capabilities,
         };
