@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
-import { CodexMapping, maxHeldOutput, maxOpenItems } from "./codex-mapping.ts";
+import { CodexMapping, maxEarlyNotifications, maxOpenItems } from "./codex-mapping.ts";
 import { maxItemLines } from "./codex-file-change.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
@@ -306,23 +306,6 @@ describe("reasoning", () => {
 });
 
 describe("a command", () => {
-  test("that streams just past the most output held keeps the end of its output, and says it was cut", () => {
-    const run = start();
-    run.started(command("c1"));
-    for (let sent = 0; sent <= maxHeldOutput / (64 * 1024); sent++) {
-      const piece = Buffer.alloc(64 * 1024, 97 + (sent % 20)).toString("latin1");
-      run.delta("item/commandExecution/outputDelta", "c1", piece);
-    }
-    run.delta("item/commandExecution/outputDelta", "c1", "THE END");
-    run.completed(command("c1", { status: "completed", exitCode: 0 }));
-    const { tool } = contentOf(run.events.at(-1)) as {
-      tool: { output: string; outputTruncated: boolean };
-    };
-    expect(tool.outputTruncated).toBe(true);
-    expect(tool.output.endsWith("THE END")).toBe(true);
-    expect(tool.output.length).toBeGreaterThan(100 * 1024);
-  });
-
   test("is a running command tool with no output, grows with output deltas and ends with the item's output and exit code", () => {
     const run = start();
     run.started(command("c1"));
@@ -339,32 +322,20 @@ describe("a command", () => {
   });
 
   test.each([undefined, null])(
-    "that completes with aggregated output %j keeps what the deltas made",
+    "that completes with aggregated output %j asks to keep what the deltas made",
     (aggregated) => {
       const run = start();
       run.started(command("c1"));
       run.delta("item/commandExecution/outputDelta", "c1", "one ");
-      run.delta("item/commandExecution/outputDelta", "c1", "two");
       run.completed(
         command("c1", { status: "completed", aggregatedOutput: aggregated, exitCode: 3 }),
       );
-      expect(run.events.at(-1)).toEqual(
-        changed(
-          key(turn, "c1"),
-          toolContent(commandTool({ output: "one two", exitCode: 3 }), "done"),
-        ),
-      );
+      expect(run.events.at(-1)).toEqual({
+        ...changed(key(turn, "c1"), toolContent(commandTool({ exitCode: 3 }), "done")),
+        keepOutput: true,
+      });
     },
   );
-
-  test("that completes with no output at all has none", () => {
-    const run = start();
-    run.started(command("c1"));
-    run.completed(command("c1", { status: "completed", exitCode: 0 }));
-    expect(run.events.at(-1)).toEqual(
-      changed(key(turn, "c1"), toolContent(commandTool({ exitCode: 0 }), "done")),
-    );
-  });
 
   test("the item's own output wins over the deltas, and a missing exit code is null", () => {
     const run = start();
@@ -386,15 +357,18 @@ describe("a command", () => {
     ]);
   });
 
-  test("keeps the end of a very long output, and says it was cut", () => {
+  test("only seen at completion, with no output, has none to keep", () => {
     const run = start();
-    run.started(command("c1"));
-    const piece = `${"x".repeat(1023)}\n`;
-    for (let sent = 0; sent < 6 * 1024; sent++) {
-      run.delta("item/commandExecution/outputDelta", "c1", piece);
-    }
-    run.delta("item/commandExecution/outputDelta", "c1", "THE END");
     run.completed(command("c1", { status: "completed", exitCode: 0 }));
+    expect(run.events).toEqual([
+      added(key(turn, "c1"), toolContent(commandTool({ exitCode: 0 }), "done")),
+    ]);
+  });
+
+  test("keeps the end of a very long output of its own, and says it was cut", () => {
+    const run = start();
+    const whole = `${`${"x".repeat(1023)}\n`.repeat(6 * 1024)}THE END`;
+    run.completed(command("c1", { status: "completed", aggregatedOutput: whole, exitCode: 0 }));
     const content = contentOf(run.events.at(-1));
     const { tool } = content as { tool: { output: string; outputTruncated: boolean } };
     expect(tool.outputTruncated).toBe(true);
@@ -888,11 +862,41 @@ describe("the status of a tool", () => {
     },
   );
 
-  test("a completed item with a status Codex does not have is dropped", () => {
+  test.each(["exploded", 7, null, undefined])(
+    "an item with the status %j, which Codex does not have, is dropped, started or completed",
+    (status) => {
+      const run = start();
+      run.started(command("c1", { status }));
+      run.completed(command("c1", { status }));
+      expect(run.events).toEqual([]);
+      expect(run.drops).toEqual(Array(2).fill("an item from Codex that does not match its schema"));
+    },
+  );
+
+  test("a command that completes as inProgress is still running, and its output and its end still land on it", () => {
     const run = start();
-    run.completed(command("c1", { status: "exploded" }));
-    expect(run.events).toEqual([]);
-    expect(run.drops).toEqual(["an item from Codex that does not match its schema"]);
+    run.started(command("c1"));
+    run.completed(command("c1"));
+    run.delta("item/commandExecution/outputDelta", "c1", "more");
+    run.completed(command("c1", { status: "completed", exitCode: 0 }));
+    const k = key(turn, "c1");
+    expect(run.events).toEqual([
+      added(k, toolContent(commandTool())),
+      { ...changed(k, toolContent(commandTool())), keepOutput: true },
+      appended(k, "more"),
+      { ...changed(k, toolContent(commandTool({ exitCode: 0 }), "done")), keepOutput: true },
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a command first seen completing as inProgress is running, and can still end", () => {
+    const run = start();
+    run.completed(command("c1"));
+    run.completed(command("c1", { status: "failed", exitCode: 1 }));
+    expect(run.events.map((event) => [event.type, contentOf(event).status])).toEqual([
+      ["item-added", "running"],
+      ["item-changed", "failed"],
+    ]);
   });
 });
 
@@ -923,6 +927,21 @@ describe("keys", () => {
     run.started(message("m1"));
     expect(run.events).toHaveLength(1);
     expect(run.drops).toEqual(["an item from Codex that started twice"]);
+  });
+
+  test("a completion as another type changes nothing: the item's delta and its right completion still land on it", () => {
+    const run = start();
+    run.started(command("c1"));
+    run.completed(message("c1", "not a command"));
+    run.delta("item/commandExecution/outputDelta", "c1", "out");
+    run.completed(command("c1", { status: "completed", aggregatedOutput: "out", exitCode: 0 }));
+    const k = key(turn, "c1");
+    expect(run.events).toEqual([
+      added(k, toolContent(commandTool())),
+      appended(k, "out"),
+      changed(k, toolContent(commandTool({ output: "out", exitCode: 0 }), "done")),
+    ]);
+    expect(run.drops).toEqual(["an item from Codex that completed as another type"]);
   });
 
   test("started and completed land on one item, whose text is held once by the server", () => {
@@ -986,10 +1005,46 @@ describe("threads and turns", () => {
     expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
   });
 
+  test("what arrives for another turn before the turn's id is known shows nothing and ends nothing", () => {
+    const run = start("gpt-test", "starting");
+    run.completed(message("m1", "foreign"), "turn-9");
+    run.note("error", {
+      threadId: thread,
+      turnId: "turn-9",
+      error: { message: "foreign failure" },
+      willRetry: false,
+    });
+    run.end("failed", { message: "foreign failure" }, "turn-9");
+    run.completed(message("m1", "own"), "turn-7");
+    run.end("failed", undefined, "turn-7");
+    expect(run.events).toEqual([]);
+    run.mapping.turnStarted("turn-7");
+    expect(run.events).toEqual([
+      added(key("turn-7", "m1"), agentContent("own", false)),
+      { type: "turn-ended", outcome: "failed", error: unknownErrorText },
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("of more than 10,000 early notifications the oldest are dropped, and the turn's end is kept", () => {
+    expect(maxEarlyNotifications).toBe(10_000);
+    const run = start("gpt-test", "starting");
+    for (let index = 0; index < 10_001; index++) run.completed(message(`m${index}`, "x"));
+    run.end("completed");
+    expect(run.drops).toEqual(
+      Array(2).fill("a notification from Codex past those held before the turn's id is known"),
+    );
+    run.mapping.turnStarted(turn);
+    expect(run.events).toHaveLength(10_000);
+    expect(run.events[0]).toMatchObject({ key: key(turn, "m2") });
+    expect(run.events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  });
+
   test("items that arrive before the turn's id is known are shown, under the key the id gives", () => {
     const run = start("gpt-test", "starting");
     run.started(message("m1"), "turn-7");
     run.delta("item/agentMessage/delta", "m1", "early", "turn-7");
+    expect(run.events).toEqual([]);
     run.mapping.turnStarted("turn-7");
     run.completed(message("m1", "early bird"), "turn-7");
     expect(run.events).toEqual([
@@ -1039,7 +1094,9 @@ describe("threads and turns", () => {
     run.started(message("m1"), "turn-x");
     run.mapping.turnRefused();
     run.completed(message("m1", "x"), "turn-x");
-    expect(run.events).toHaveLength(1);
+    run.mapping.turnStarting();
+    run.mapping.turnStarted("turn-x");
+    expect(run.events).toEqual([]);
     expect(run.drops).toEqual([]);
   });
 
@@ -1103,15 +1160,21 @@ describe("notifications that are dropped", () => {
     expect(run.drops).toEqual([]);
   });
 
-  test.each(["something/new", "item/new/delta", "newthing", ""])(
-    "the unknown notification %j reports nothing and is dropped once",
-    (method) => {
-      const run = start();
-      run.note(method, { threadId: thread, turnId: turn });
-      expect(run.events).toEqual([]);
-      expect(run.drops).toHaveLength(1);
-    },
-  );
+  test.each([
+    "something/new",
+    "item/new/delta",
+    "newthing",
+    "",
+    "thread/unheardOf",
+    "account/unheardOf",
+    "turn/unheardOf",
+    "mcpServer",
+  ])("the unknown notification %j reports nothing and is dropped once", (method) => {
+    const run = start();
+    run.note(method, { threadId: thread, turnId: turn });
+    expect(run.events).toEqual([]);
+    expect(run.drops).toHaveLength(1);
+  });
 });
 
 describe("what is broken never fails the session", () => {
@@ -1185,6 +1248,28 @@ describe("what is broken never fails the session", () => {
       "a call to an agent whose prompt is a number",
       { type: "collabAgentToolCall", id: "a", tool: "t", prompt: 4 },
     ],
+    [
+      "a dynamic call with a text that is a number",
+      {
+        type: "dynamicToolCall",
+        id: "a",
+        tool: "t",
+        status: "completed",
+        contentItems: [{ type: "inputText", text: 5 }],
+      },
+    ],
+    ["an MCP call whose error's message is a number", mcp("a", { error: { message: 5 } })],
+    ...[{ status: "completed", message: 5 }, "done", null].map((state): [string, unknown] => [
+      `a call to an agent whose state is ${JSON.stringify(state)}`,
+      {
+        type: "collabAgentToolCall",
+        id: "a",
+        tool: "t",
+        status: "completed",
+        prompt: "p",
+        agentsStates: { child: state },
+      },
+    ]),
     ["a web search without a query", { type: "webSearch", id: "a" }],
     ["an image view without a path", { type: "imageView", id: "a", path: null }],
   ])("%s is dropped, started or completed, and shows nothing", (_name, item) => {
@@ -1367,12 +1452,20 @@ describe("the end of a turn", () => {
     expect(failureOf(run.events[0])).toHaveLength(maxOtherStringLength);
   });
 
-  test.each(["inProgress", "paused", "", 7, undefined])(
-    "a turn with the unknown status %j fails with Codex's error, and is dropped once",
+  test.each(["inProgress", "paused", "", 7, null, undefined])(
+    "a turn's end with the status %j is dropped, and the turn goes on to its reply and its end",
     (status) => {
       const run = start();
+      run.started(message("m1"));
       run.end(status as string, { message: "odd" });
-      expect(run.events).toEqual([{ type: "turn-ended", outcome: "failed", error: "odd" }]);
+      run.completed(message("m1", "the reply"));
+      run.end("completed");
+      const k = key(turn, "m1");
+      expect(run.events).toEqual([
+        added(k, agentContent("", true)),
+        changed(k, agentContent("the reply", false)),
+        { type: "turn-ended", outcome: "done" },
+      ]);
       expect(run.drops).toEqual(["a turn's end from Codex with an unknown status"]);
     },
   );
@@ -1485,18 +1578,16 @@ function timelineHarness() {
     reasons,
     failures,
     apply(events: readonly AdapterEvent[]) {
-      timeline.commit(() => {
-        for (const event of events) {
-          let reason: string | undefined;
-          if (event.type === "item-added")
-            reason = timeline.add(event.key, event.content, clock.now());
-          else if (event.type === "item-changed")
-            reason = timeline.change(event.key, event.content, clock.now());
-          else if (event.type === "text-appended")
-            reason = timeline.append(event.key, event.text, clock.now());
-          if (reason !== undefined) reasons.push(reason);
-        }
-      });
+      for (const event of events) {
+        let reason: string | undefined;
+        if (event.type === "item-added")
+          reason = timeline.add(event.key, event.content, clock.now());
+        else if (event.type === "item-changed")
+          reason = timeline.change(event.key, event.content, clock.now(), event.keepOutput);
+        else if (event.type === "text-appended")
+          reason = timeline.append(event.key, event.text, clock.now());
+        if (reason !== undefined) reasons.push(reason);
+      }
     },
     settle() {
       timeline.commit(() => timeline.settle(clock.now(), undefined));
@@ -1567,6 +1658,61 @@ describe("with a real timeline", () => {
   });
 });
 
+describe("the real timeline and long outputs", () => {
+  test("a command's own output at its end replaces what it streamed", () => {
+    const harness = timelineHarness();
+    const run = start();
+    run.started(command("c1"));
+    run.delta("item/commandExecution/outputDelta", "c1", "streamed");
+    run.completed(command("c1", { status: "completed", aggregatedOutput: "whole", exitCode: 0 }));
+    harness.apply(run.events);
+    harness.settle();
+    expect(harness.bodies()).toMatchObject([{ tool: { output: "whole" }, status: "done" }]);
+  });
+
+  test("a command that streams 6 MiB and completes without output keeps its end, and says it was cut", () => {
+    const harness = timelineHarness();
+    const run = start();
+    run.started(command("c1"));
+    for (let sent = 0; sent < 96; sent++) {
+      run.delta("item/commandExecution/outputDelta", "c1", "x".repeat(64 * 1024));
+    }
+    run.delta("item/commandExecution/outputDelta", "c1", "THE END");
+    run.completed(command("c1", { status: "completed", exitCode: 0 }));
+    harness.apply(run.events);
+    expect(harness.reasons).toEqual([]);
+    harness.settle();
+    const [body] = harness.bodies() as [{ tool: { output: string; outputTruncated: boolean } }];
+    expect(body.tool.outputTruncated).toBe(true);
+    expect(body.tool.output.endsWith("THE END")).toBe(true);
+    expect(body.tool.output.length).toBeGreaterThan(1_000_000);
+    expect(jsonBytes(body)).toBeLessThanOrEqual(1_048_576);
+  });
+
+  test("35 commands that run at once, stream 990,003 bytes each and complete without output each keep all of it", () => {
+    const harness = timelineHarness();
+    const run = start();
+    const ids = Array.from({ length: 35 }, (_, index) => `c${index}`);
+    for (const id of ids) run.started(command(id));
+    for (let piece = 0; piece < 3; piece++) {
+      for (const id of ids) {
+        run.delta("item/commandExecution/outputDelta", id, `${piece}`.repeat(330_001));
+      }
+    }
+    for (const id of ids) run.completed(command(id, { status: "completed", exitCode: 0 }));
+    harness.apply(run.events);
+    expect(harness.reasons).toEqual([]);
+    harness.settle();
+    const tools = harness.bodies().map((body) => body.tool) as {
+      output: string;
+      outputTruncated: boolean;
+    }[];
+    expect(tools.map((tool) => [tool.output.length, tool.outputTruncated])).toEqual(
+      Array(35).fill([990_003, false]),
+    );
+  });
+});
+
 describe("what the mapping remembers", () => {
   const mib = 1024 * 1024;
 
@@ -1601,12 +1747,16 @@ const mapping = new CodexMapping({
 });
 mapping.threadOpened("th", "model");
 mapping.turnStarting();
-mapping.turnStarted("t");
+if (process.argv[2] !== "early") mapping.turnStarted("t");
 const notify = (method, params) => mapping.notification(method, { threadId: "th", turnId: "t", ...params });
 
 const before = heapUsed();
 let refused = 0;
-if (process.argv[2] === "completed") {
+if (process.argv[2] === "early") {
+  for (let index = 0; index < 64; index++) {
+    notify("item/agentMessage/delta", { itemId: "m", delta: fresh(4 * mib, 48 + index) });
+  }
+} else if (process.argv[2] === "completed") {
   for (let index = 0; index < 100; index++) {
     const output = fresh(4 * mib, 48 + (index % 64));
     const item = { type: "commandExecution", id: "d" + index, command: "run", status: "completed", aggregatedOutput: output, exitCode: 0 };
@@ -1650,7 +1800,7 @@ console.log(JSON.stringify({ growth, open: reported.size, refused, drops }));
     drops: string[];
   }
 
-  function measure(scenario: "arguments" | "output" | "completed"): Measured {
+  function measure(scenario: "arguments" | "output" | "completed" | "early"): Measured {
     const folder = mkdtempSync(join(tmpdir(), "ws-codex-memory-"));
     try {
       const script = join(folder, "measure.ts");
@@ -1692,14 +1842,22 @@ console.log(JSON.stringify({ growth, open: reported.size, refused, drops }));
     expect(result.growth).toBeLessThan(completedBound);
   }, 300_000);
 
-  // The held output of all commands is at most 32 MiB of one-byte characters. The rest is the
-  // pieces not yet joined, and the items' own records.
-  const outputBound = 56 * mib;
+  // The output is the server's to hold: the mapping keeps only the items' own records.
+  const outputBound = 4 * mib;
 
-  test("100 commands that each stream 4 MiB of output keep the heap under 56 MiB", () => {
+  test("100 commands that each stream 4 MiB of output keep the heap under 4 MiB", () => {
     const result = measure("output");
     expect(result.open).toBe(100);
     expect(result.drops).toEqual([]);
     expect(result.growth).toBeLessThan(outputBound);
+  }, 300_000);
+
+  // At most 32 Mi characters are held, one byte each here.
+  const earlyBound = 40 * mib;
+
+  test("256 MiB of notifications before the turn's id is known keep the heap under 40 MiB", () => {
+    const result = measure("early");
+    expect(result.drops).toHaveLength(64 - 7);
+    expect(result.growth).toBeLessThan(earlyBound);
   }, 300_000);
 });

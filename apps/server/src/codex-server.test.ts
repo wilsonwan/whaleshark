@@ -40,13 +40,19 @@ import {
   failureError,
   floodBytes,
   floodOutput,
+  foreignText,
+  goingOnText,
   imagePath,
   lastError,
   loginStatusText,
   malformedText,
   mcpErrorText,
   mcpText,
+  mismatchedOutput,
   modifiedPath,
+  ownText,
+  parallelCommands,
+  parallelOutputBytes,
   reasoningParts,
   releaseFileName,
   retriedText,
@@ -511,6 +517,68 @@ describe("a turn", () => {
     expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
   });
 
+  test("badend: an end with a broken status is dropped, and the turn goes on to its reply and its end", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "badend")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent"]);
+    expect(items[1]).toMatchObject({ text: goingOnText, streaming: false });
+    expect(
+      server.stderr().match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm")),
+    ).toEqual(
+      Array(3).fill(
+        `Dropped an event of session ${session}: a turn's end from Codex with an unknown status`,
+      ),
+    );
+  });
+
+  test("foreign: what another turn says and how it fails, before turn/start is answered, is not this turn's", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "foreign")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "agent"]);
+    expect(items[1]).toMatchObject({ text: ownText, streaming: false });
+    expect(JSON.stringify(items)).not.toContain(foreignText);
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("parallel: 35 commands that stream 990,003 bytes each at once, and complete without output, each keep all of it", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "parallel")).toBe("done");
+    const commands = known(await timeline(client, session))
+      .slice(1)
+      .map((item) => commandOf(item));
+    expect(commands).toHaveLength(parallelCommands);
+    for (const { status, tool } of commands) {
+      expect(status).toBe("done");
+      expect(tool.output).toHaveLength(parallelOutputBytes);
+      expect(tool.outputTruncated).toBe(false);
+    }
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
+  test("mismatch: a completion as another type leaves the command open for its output and its own end", async () => {
+    const server = await start("codex");
+    const client = await connect();
+    const session = await codex(client);
+    expect(await turn(client, session, "mismatch")).toBe("done");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "tool:command"]);
+    expect(commandOf(items[1])).toMatchObject({
+      status: "done",
+      tool: { command: commandText, output: mismatchedOutput, exitCode: 0 },
+    });
+    expect(server.stderr()).toContain(
+      `Dropped an event of session ${session}: an item from Codex that completed as another type`,
+    );
+  });
+
   test("turn-error: Codex answers turn/start with an error, the turn fails with its text, and the process serves the next turn", async () => {
     const server = await start("codex");
     const client = await connect();
@@ -657,7 +725,7 @@ describe("a turn", () => {
     const dropped = server
       .stderr()
       .match(new RegExp(`^Dropped an event of session ${session}: .*$`, "gm"));
-    expect(dropped).toEqual(
+    expect(dropped?.sort()).toEqual(
       [
         "a line from Codex that is not JSON",
         "a notification from Codex of an unknown type",
@@ -666,7 +734,9 @@ describe("a turn", () => {
         "a delta from Codex for an item that is not open",
         "a response from Codex to a request never sent",
         "a line from Codex over 16 MiB",
-      ].map((reason) => `Dropped an event of session ${session}: ${reason}`),
+      ]
+        .map((reason) => `Dropped an event of session ${session}: ${reason}`)
+        .sort(),
     );
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent"]);

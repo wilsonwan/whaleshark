@@ -151,7 +151,8 @@ if (args[0] === "--version") {
     }, 10);
   } else finish(Number(env.FAKE_VERSION_EXIT ?? 0), env.FAKE_VERSION ?? "codex-cli 0.177.1");
 } else if (args[0] === "login") {
-  note("login", { args, cwd: process.cwd(), home: env.HOME });
+  const outputs = [1, 2].map((fd) => fs.readlinkSync("/proc/self/fd/" + fd));
+  note("login", { args, cwd: process.cwd(), home: env.HOME, outputs });
   const output = env.FAKE_LOGIN_OUTPUT ?? "";
   if (output) process.stderr.write(output + "\\n");
   if (env.FAKE_HANG === "login") hang();
@@ -183,11 +184,20 @@ if (args[0] === "--version") {
       });
     } else if (method === "turn/start") {
       const turn = "turn-" + ++turns;
-      send({ id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } });
-      send({
+      const answer = { id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } };
+      const end = {
         method: "turn/completed",
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
-      });
+      };
+      const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
+      if (!env.FAKE_TURN_WAIT) reply();
+      else {
+        const released = setInterval(() => {
+          if (!fs.existsSync(env.FAKE_TURN_WAIT)) return;
+          clearInterval(released);
+          reply();
+        }, 10);
+      }
     }
   };
   let buffer = "";
@@ -555,6 +565,26 @@ describe("open", () => {
       ]);
     });
 
+    test("is sent no interrupt for a turn whose end came with the answer that gave its id", async () => {
+      const h = harness();
+      const release = join(root, "release");
+      const { session, events } = await open(h, { FAKE_TURN_WAIT: release });
+      const methods = () => h.received().map((message) => message.method);
+      const ended = (count: number) =>
+        vi.waitFor(
+          () => expect(events.filter((event) => event.type === "turn-ended")).toHaveLength(count),
+          wait,
+        );
+      await session.startTurn("one", []);
+      await vi.waitFor(() => expect(methods()).toContain("turn/start"), wait);
+      session.interrupt();
+      writeFileSync(release, "");
+      await ended(1);
+      await session.startTurn("two", []);
+      await ended(2);
+      expect(methods()).not.toContain("turn/interrupt");
+    });
+
     test("is resumed by the reference, with the same settings and without the earlier turns", async () => {
       const h = harness();
       const { session, events } = await open(
@@ -886,7 +916,9 @@ describe("check", () => {
   test("the sign-in is asked with `login status`, without a shell, in the home folder, with the environment", async () => {
     const h = harness();
     await adapterFor(h).check({ env: h.environment(), signal: signal() });
-    expect(h.noted("login")).toEqual([{ args: ["login", "status"], cwd: home, home }]);
+    expect(h.noted("login")).toEqual([
+      { args: ["login", "status"], cwd: home, home, outputs: ["/dev/null", "/dev/null"] },
+    ]);
   });
 
   test.each(["1", "2", "127", "255"])(

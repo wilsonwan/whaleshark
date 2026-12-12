@@ -108,6 +108,13 @@ export const crashCommand = "make build";
 export const exitText = "Done for now.";
 export const malformedText = "Only this message is valid.";
 export const retriedText = "The retry worked.";
+export const goingOnText = "The turn went on after its broken end.";
+export const foreignText = "This message belongs to another turn.";
+export const foreignError = "Another turn failed";
+export const ownText = "This message belongs to the turn that was asked for.";
+export const parallelCommands = 35;
+export const parallelOutputBytes = 990_003;
+export const mismatchedOutput = "the command's own output\n";
 export const earlyText = "This message arrived before the answer to turn/start.";
 export const earlyClosingText = "The turn started after its first item.";
 
@@ -621,6 +628,70 @@ export const standInScripts: Record<string, StandInScript> = {
     await item(player, "completed", agentMessage(id, earlyText));
     await begin(player, "early");
     await say(player, [earlyClosingText], true);
+    await finish(player);
+  },
+
+  async badend(player) {
+    await begin(player, "badend");
+    const id = player.itemId();
+    await item(player, "started", agentMessage(id, ""));
+    for (const status of ["paused", 7, null]) {
+      await player.notify("turn/completed", {
+        threadId: player.thread,
+        turn: { ...player.turnObject("completed", null), status },
+      });
+    }
+    await item(player, "completed", agentMessage(id, goingOnText));
+    await finish(player);
+  },
+
+  async foreign(player) {
+    const other = { threadId: player.thread, turnId: `${player.turn}-other` };
+    await player.notify("item/completed", {
+      ...other,
+      item: agentMessage("other-1", foreignText),
+      completedAtMs: startedAtMs,
+    });
+    await player.notify("turn/completed", {
+      threadId: player.thread,
+      turn: {
+        ...player.turnObject("failed", errorOf(foreignError, "other")),
+        id: other.turnId,
+      },
+    });
+    await begin(player, "foreign");
+    await say(player, [ownText], true);
+    await finish(player);
+  },
+
+  async parallel(player) {
+    await begin(player, "parallel");
+    const ids = Array.from({ length: parallelCommands }, () => player.itemId());
+    for (const id of ids) {
+      await item(player, "started", commandItem(player, id, "yes", undefined));
+    }
+    const pieces = 3;
+    for (let piece = 0; piece < pieces; piece++) {
+      for (const id of ids) {
+        const text = String(piece).repeat(parallelOutputBytes / pieces);
+        await player.notify("item/commandExecution/outputDelta", delta(player, id, text));
+      }
+    }
+    for (const id of ids) {
+      const end = { status: "completed", output: null, exitCode: 0 };
+      await item(player, "completed", commandItem(player, id, "yes", end));
+    }
+    await finish(player);
+  },
+
+  async mismatch(player) {
+    await begin(player, "mismatch");
+    const id = player.itemId();
+    await item(player, "started", commandItem(player, id, commandText, undefined));
+    await item(player, "completed", agentMessage(id, "not a command"));
+    await player.notify("item/commandExecution/outputDelta", delta(player, id, mismatchedOutput));
+    const end = { status: "completed", output: null, exitCode: 0 };
+    await item(player, "completed", commandItem(player, id, commandText, end));
     await finish(player);
   },
 
