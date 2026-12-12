@@ -1,4 +1,4 @@
-import { publishMemory } from "./publish-memory";
+import { editDraft, publishMemory, type PublishEdits, type SavedDraft } from "./publish-memory";
 import { pullRequestReads } from "./pull-request-reads";
 import {
   diagnostic,
@@ -6,6 +6,7 @@ import {
   offerPublish,
   publishAvailability,
   publishFields,
+  validBase,
   type PublishDraft,
   type PullRequestState,
 } from "./publish";
@@ -19,6 +20,7 @@ import {
   fetchAvailability,
   fetchedText,
   fileLists,
+  isClean,
   pathsOf,
   pullAvailability,
   pulledText,
@@ -29,7 +31,14 @@ import {
   type FileRow,
   type Moment,
 } from "./model";
-import type { DiffRequest, GitRepository, GitSource, GitStatus, WriteResult } from "./source";
+import type {
+  DiffRequest,
+  GitRepository,
+  GitSource,
+  GitStatus,
+  Suggestion,
+  WriteResult,
+} from "./source";
 
 export type WriteAction = "stage" | "unstage" | "commit" | "fetch" | "pull" | "push" | "publish";
 
@@ -52,8 +61,15 @@ export interface NoticeLine {
   failed: boolean;
 }
 
+export type SuggestionState =
+  | { kind: "waiting" }
+  | { kind: "ready"; value: Suggestion }
+  | { kind: "failed"; message: string }
+  | { kind: "unsupported" };
+
 export interface GitSnapshot extends PullRequestState {
-  form: PublishDraft | null;
+  form: SavedDraft | null;
+  suggestion: SuggestionState | null;
   publishFailure: NoticeLine | null;
   status: StatusState;
   running: WriteAction | null;
@@ -85,6 +101,7 @@ export interface GitStore {
   canPublish: () => boolean;
   canRefreshPullRequest: () => boolean;
   openPublish: () => void;
+  generate: (confirmed?: PublishEdits) => Promise<void>;
   editPublish: (fields: Partial<PublishDraft>) => void;
   cancelPublish: () => void;
   acknowledgePublish: () => void;
@@ -107,6 +124,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   const machine = source.machine();
   const { memory, save } = publishMemory(source, session);
   let snapshot: GitSnapshot = {
+    suggestion: null,
     form: memory.open ? memory.draft : null,
     publishFailure: null,
     reading: null,
@@ -135,7 +153,24 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   let diffStamps = 0;
   let noticeIds = 0;
 
+  function comparisonChanged(patch: Partial<GitSnapshot>) {
+    if (patch.form && patch.form.base !== snapshot.form?.base) return true;
+    if (patch.reading && patch.reading.branch !== snapshot.reading?.branch) return true;
+    if (patch.status?.kind !== "shown") return false;
+    const before = repository();
+    const after = patch.status.status.repository;
+    return (
+      !before || !after || before.branch !== after.branch || isClean(before) !== isClean(after)
+    );
+  }
+
   function set(patch: Partial<GitSnapshot>) {
+    if (
+      snapshot.suggestion &&
+      snapshot.suggestion.kind !== "unsupported" &&
+      (patch.running === "publish" || comparisonChanged(patch))
+    )
+      patch.suggestion = null;
     snapshot = { ...snapshot, ...patch };
     for (const listener of listeners) listener();
     if (snapshot.status.kind !== "loading") {
@@ -212,6 +247,55 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     );
   }
 
+  const stopSuggestion = source.subscribeConnection(() => {
+    if (snapshot.suggestion && snapshot.suggestion.kind !== "unsupported")
+      set({ suggestion: null });
+  });
+
+  async function generate(confirmed: PublishEdits = {}) {
+    const repo = repository();
+    const { form, suggestion, running } = snapshot;
+    if (
+      disposed ||
+      machine !== source.machine() ||
+      source.connection() === null ||
+      !repo ||
+      !form ||
+      !validBase(form.base) ||
+      running === "publish" ||
+      suggestion?.kind === "waiting" ||
+      suggestion?.kind === "unsupported"
+    )
+      return;
+    const { base, commit } = publishFields(repo, form);
+    const request = { kind: "waiting" } as const;
+    set({ suggestion: request });
+    const result = await source.generate(session, {
+      ...(base ? { base } : {}),
+      includeChanges: !!commit,
+    });
+    const current = snapshot.form;
+    if (snapshot.suggestion !== request || !current) return;
+    if (!result.ok) {
+      set({
+        suggestion:
+          result.failure.code === errorCode.unsupported
+            ? { kind: "unsupported" }
+            : { kind: "failed", message: diagnostic(result.failure.message) },
+      });
+      return;
+    }
+    const { title, body } = result.value;
+    const { edits } = current;
+    memory.draft = {
+      ...current,
+      ...(edits.title === confirmed.title ? { title } : {}),
+      ...(edits.body === confirmed.body ? { body } : {}),
+      ...(commit && !edits.message ? { message: title } : {}),
+    };
+    set({ form: memory.draft, suggestion: { kind: "ready", value: result.value } });
+  }
+
   async function publish() {
     const repo = repository();
     const { form } = snapshot;
@@ -223,7 +307,11 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !publishAvailability(repo, moment(), snapshot, form).enabled
     )
       return;
-    set({ running: "publish", notice: null, publishFailure: null });
+    set({
+      running: "publish",
+      notice: null,
+      publishFailure: null,
+    });
     const pending = source.publish(session, publishFields(repo, form));
     memory.pending = { action: "publish", done: pending };
     save();
@@ -424,15 +512,17 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     canPublish,
     canRefreshPullRequest: () => !!snapshot.reading?.pullRequest && source.connection() !== null,
     openPublish() {
-      if (!canPublish() || !snapshot.reading) return;
-      memory.draft ??= initialDraft(snapshot.reading);
+      if (memory.open || !canPublish() || !snapshot.reading) return;
+      memory.draft ??= { ...initialDraft(snapshot.reading), edits: {} };
       memory.open = true;
       save();
       set({ form: memory.draft });
+      void generate();
     },
+    generate,
     editPublish(fields) {
       if (!snapshot.form || snapshot.running === "publish") return;
-      memory.draft = { ...snapshot.form, ...fields };
+      memory.draft = editDraft(snapshot.form, fields);
       set({ form: memory.draft });
     },
     acknowledgePublish() {
@@ -443,7 +533,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     cancelPublish() {
       if (snapshot.running === "publish") return;
       memory.open = false;
-      set({ form: null, publishFailure: null });
+      set({ form: null, publishFailure: null, suggestion: null });
     },
     publish,
     isAttached: () => attached > 0,
@@ -558,6 +648,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     },
     dispose: () => {
       disposed = true;
+      stopSuggestion();
+      if (snapshot.suggestion) snapshot = { ...snapshot, suggestion: null };
       reads.invalidate();
       removeListeners?.();
       removeListeners = null;

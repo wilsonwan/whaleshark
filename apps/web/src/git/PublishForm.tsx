@@ -2,12 +2,34 @@ import { GitPullRequest } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
+import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { ActionButton } from "./ActionButton";
 import { registerFocusTarget } from "./focus";
 import { isClean } from "./model";
-import { publishAvailability, publishPlan } from "./publish";
+import { plainText } from "./paths";
+import { publishAvailability, publishPlan, validBase } from "./publish";
 import type { PullRequestProps } from "./PullRequestSection";
+import type { SuggestionState } from "./store";
+
+function SuggestionNotice({ suggestion }: { suggestion: SuggestionState | null }) {
+  switch (suggestion?.kind) {
+    case "unsupported":
+      return <p>This agent cannot suggest pull request text.</p>;
+    case "failed":
+      return <p className="whitespace-pre-wrap wrap-anywhere text-error">{suggestion.message}</p>;
+    case "ready":
+      return (
+        <>
+          <p>Suggestion ready. Compared with {plainText(suggestion.value.base)}.</p>
+          {!suggestion.value.generated && <p>The agent did not write this suggestion.</p>}
+          {suggestion.value.cut && <p>The suggestion uses only part of the input.</p>}
+        </>
+      );
+    default:
+      return null;
+  }
+}
 
 const area =
   "block w-full resize-y rounded-md border border-line bg-elevated px-2 py-1 text-small focus:border-line-strong";
@@ -18,9 +40,22 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
     title.current?.focus();
     return registerFocusTarget("publish", () => title.current);
   }, []);
-  const { form, publishFailure } = snapshot;
+  const { form, publishFailure, suggestion } = snapshot;
   if (!form) return null;
   const busy = snapshot.running === "publish";
+  const waiting = suggestion?.kind === "waiting";
+  const placeholder = waiting ? "Writing a title and description…" : undefined;
+  const disabled = busy || waiting || !moment.connected || !validBase(form.base);
+  const needsConfirmation = form.edits.title || form.edits.body;
+  const writeAgain = (
+    <Button
+      disabled={disabled}
+      focusableWhenDisabled
+      onClick={needsConfirmation ? undefined : () => void store.generate()}
+    >
+      Write again
+    </Button>
+  );
   const availability = publishAvailability(repository, moment, snapshot, form);
   const count = Array.from(form.title.trim()).length;
   return (
@@ -31,6 +66,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
       onKeyDown={(event) => {
         if (
           event.key !== "Enter" ||
+          !event.currentTarget.contains(event.target as Node) ||
           !event.ctrlKey ||
           event.shiftKey ||
           event.altKey ||
@@ -53,6 +89,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
           ref={title}
           required
           readOnly={busy}
+          placeholder={placeholder}
           value={form.title}
           onChange={(e) => store.editPublish({ title: e.target.value })}
         />
@@ -63,10 +100,36 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
           className={area}
           rows={5}
           readOnly={busy}
+          placeholder={placeholder}
           value={form.body}
           onChange={(e) => store.editPublish({ body: e.target.value })}
         />
       </label>
+      <div aria-live="polite" className="wrap-anywhere text-muted">
+        <SuggestionNotice suggestion={suggestion} />
+      </div>
+      {suggestion?.kind !== "unsupported" &&
+        (needsConfirmation ? (
+          <Dialog
+            trigger={writeAgain}
+            title="Replace your edits?"
+            description="A new suggestion will replace your edits to the title or description. It will keep any commit message you typed."
+            footer={
+              <>
+                <DialogClose>
+                  <Button>Cancel</Button>
+                </DialogClose>
+                <DialogClose>
+                  <Button disabled={disabled} onClick={() => void store.generate(form.edits)}>
+                    Replace
+                  </Button>
+                </DialogClose>
+              </>
+            }
+          />
+        ) : (
+          writeAgain
+        ))}
       <label>
         Base
         <Input

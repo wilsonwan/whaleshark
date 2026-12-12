@@ -1,12 +1,15 @@
+import { App } from "../App";
+import { DictationProvider } from "../dictation/source";
+import { createMockDictationSource } from "../dictation/mock-source";
 import { deferred } from "../test/agents";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { appFailures, failed } from "../sessions/project-actions";
 import { head, openSession, repositoryOf, startOpen } from "../test/git";
 import { resetCommitDrafts } from "./drafts";
 import { sampleLink, summaryOf } from "./mock-pull-requests";
 import type { MockRepositoryInit } from "./mock-repository";
-import type { MockGitOptions, MockGitSource } from "./mock-source";
+import { createMockGitSource, type MockGitOptions, type MockGitSource } from "./mock-source";
 
 afterEach(resetCommitDrafts);
 
@@ -65,6 +68,16 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
   ],
 ])("sends exactly what the plan describes for %j", async (repo, plan, all) => {
   const { git } = await open(repo);
+  expect(calls(git, "generate")).toStrictEqual([
+    {
+      action: "generate",
+      session: "s1",
+      params: {
+        ...(repo.suggestedBase ? { base: repo.suggestedBase } : {}),
+        includeChanges: all !== null,
+      },
+    },
+  ]);
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
   expect(field("Base").value).toBe(repo.suggestedBase ?? "");
   if (!repo.suggestedBase)
@@ -104,7 +117,7 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
 });
 
 test("field limits count trimmed code points, unchanged body and UTF-8 branch bytes", async () => {
-  const { git } = await open();
+  const { git } = await open({}, { hold: ["generate"] });
   expect(disabled()).toBe(true);
   fill();
   const edit = (name: string, value: string, valid: boolean) => {
@@ -451,4 +464,378 @@ test("publish failures retain line breaks and tabs while exposing hidden control
   const error = form().getByText(/^Pushed/);
   expect(error.textContent).toBe("Pushed.\n\tCreate failed.\r\n[U+202E]\\x1b");
   expect(error.classList.contains("whitespace-pre-wrap")).toBe(true);
+});
+
+const writing = "Writing a title and description…";
+const again = () => form().getByRole("button", { name: "Write again" });
+const release = (git: MockGitSource, index = 0) => act(async () => git.pending()[index]!.release());
+const refresh = () =>
+  act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh" })));
+const arrival = "Suggestion ready. Compared with develop.";
+const replacement = {
+  title: "Another title",
+  body: "New details",
+  generated: true,
+  base: "dev",
+  cut: false,
+};
+const announced = (text: string) =>
+  expect(form().getByText(text).closest('[aria-live="polite"]')).toBeTruthy();
+
+test("refocus, refresh and remount keep a single editable request", async () => {
+  const { git } = await open({}, { hold: ["generate"] });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await refresh();
+  const toggle = () => fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+  toggle();
+  await act(async () => toggle());
+  expect(calls(git, "generate")).toHaveLength(1);
+  for (const name of ["Title", "Description"]) {
+    expect(field(name).placeholder).toBe(writing);
+    expect(field(name).readOnly).toBe(false);
+  }
+  expect(again().getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(again());
+  expect(calls(git, "generate")).toHaveLength(1);
+  field("Description").focus();
+  await release(git);
+  expect(document.activeElement).toBe(field("Description"));
+  expect(field("Title").value).toBe("Update the project");
+  expect(field("Description").value).toBe("Revise the examples and their tests.");
+  expect(field("Commit message").value).toBe("Update the project");
+  expect(field("Title").placeholder).toBe("");
+  expect(field("Description").placeholder).toBe("");
+  announced(arrival);
+  expect(form().queryByText(/only part|did not write/)).toBeNull();
+  expect(field("Base").value).toBe("");
+  expect(disabled()).toBe(false);
+  vi.spyOn(git, "generate").mockResolvedValueOnce({ ok: true, value: replacement });
+  await act(async () => fireEvent.click(again()));
+  expect(field("Title").value).toBe(replacement.title);
+  expect(field("Description").value).toBe(replacement.body);
+  expect(field("Commit message").value).toBe(replacement.title);
+});
+
+test("fallback text reports the actual comparison and cut without changing Base", async () => {
+  const { git } = await open(
+    { suggestedBase: "dev" },
+    {
+      hold: ["generate"],
+      suggestion: { ...replacement, base: "ma\u202ein", generated: false, cut: true },
+    },
+  );
+  change("Title", "My title");
+  await release(git);
+  expect(field("Title").value).toBe("My title");
+  expect(field("Description").value).toBe(replacement.body);
+  expect(field("Commit message").value).toBe(replacement.title);
+  expect(field("Base").value).toBe("dev");
+  announced("Suggestion ready. Compared with ma[U+202E]in.");
+  announced("The agent did not write this suggestion.");
+  announced("The suggestion uses only part of the input.");
+});
+
+test("clearing the description and typing a commit message protect them across openings", async () => {
+  const { git } = await open({}, { hold: ["generate"] });
+  change("Description", "Removed");
+  change("Description", "");
+  change("Commit message", "My commit");
+  await release(git);
+  expect(field("Title").value).toBe("Update the project");
+  expect(field("Description").value).toBe("");
+  expect(field("Commit message").value).toBe("My commit");
+  change("Title", "Mine");
+  fireEvent.click(form().getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await release(git);
+  expect(field("Title").value).toBe("Mine");
+  expect(field("Description").value).toBe("");
+  expect(field("Commit message").value).toBe("My commit");
+});
+
+test.each(["Title", "Description"])(
+  "confirm only the edits to %s present when asking again",
+  async (name) => {
+    const { git, user } = await open({}, { hold: ["generate"] });
+    change(name, "Keep this");
+    change("Commit message", "My commit");
+    await release(git);
+    const dialog = () => screen.getByRole("dialog", { name: "Replace your edits?" });
+    await user.click(again());
+    send(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(calls(git, "publish")).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(again()));
+    await user.click(again());
+    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(calls(git, "generate")).toHaveLength(1);
+    expect(field(name).value).toBe("Keep this");
+    await user.click(again());
+    await user.click(within(dialog()).getByRole("button", { name: "Replace" }));
+    expect(again().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(again());
+    expect(calls(git, "generate")).toHaveLength(2);
+    change(name, "Later");
+    change(name, "Keep this");
+    await release(git);
+    expect(field(name).value).toBe("Keep this");
+    await user.click(again());
+    await user.click(within(dialog()).getByRole("button", { name: "Replace" }));
+    await release(git);
+    expect(field(name).value).toBe(
+      name === "Title" ? "Update the project" : "Revise the examples and their tests.",
+    );
+    expect(field("Commit message").value).toBe("My commit");
+  },
+);
+
+test("unsupported leaves a manual form with a polite explanation", async () => {
+  const { git } = await open({}, { hold: ["generate"] });
+  fill();
+  git.fail({ action: "generate", code: "unsupported", message: "No adapter" });
+  await release(git);
+  announced("This agent cannot suggest pull request text.");
+  expect(form().queryByRole("button", { name: "Write again" })).toBeNull();
+  expect(field("Title").placeholder).toBe("");
+  expect(field("Description").placeholder).toBe("");
+  expect(field("Title").value).toBe(" My title ");
+  expect(field("Description").value).toBe("\nFull details.\n");
+  expect(field("Commit message").value).toBe(" Save\nfiles ");
+  expect(disabled()).toBe(false);
+});
+
+test("an invalid base postpones generation until the user asks with valid parameters", async () => {
+  const { git } = await open({ suggestedBase: "bad..base" }, { hold: ["generate"] });
+  expect(calls(git, "generate")).toHaveLength(0);
+  expect(again().getAttribute("aria-disabled")).toBe("true");
+  change("Base", "é".repeat(128));
+  fireEvent.click(again());
+  expect(calls(git, "generate")).toHaveLength(0);
+  const base = "é".repeat(127) + "a";
+  change("Base", base);
+  git.edit("s1", (repo) => {
+    repo.files = [];
+  });
+  await refresh();
+  expect(calls(git, "generate")).toHaveLength(0);
+  fireEvent.click(again());
+  expect(calls(git, "generate")).toStrictEqual([
+    { action: "generate", session: "s1", params: { base, includeChanges: false } },
+  ]);
+  await release(git);
+  expect(field("Title").value).toBe("Update the project");
+  expect(form().queryByRole("textbox", { name: "Commit message" })).toBeNull();
+});
+
+test.each(["pending", "timed_out", "generation_busy", "unknown_method", "git_failed"])(
+  "manual publication works while generation is %s",
+  async (code) => {
+    const { git } = await open({}, { hold: ["generate", "publish"] });
+    if (code !== "pending") {
+      const message =
+        code === "unknown_method"
+          ? "This server cannot suggest pull request text yet."
+          : code + "\u202e";
+      git.fail({ action: "generate", code, message });
+      await release(git);
+      announced(message.replace("\u202e", "[U+202E]"));
+      expect(field("Title").placeholder).toBe("");
+      expect(field("Description").placeholder).toBe("");
+      expect(again().getAttribute("aria-disabled")).not.toBe("true");
+    }
+    fill();
+    expect(disabled()).toBe(false);
+    if (code === "pending" || code === "unknown_method") send(field("Title"));
+    else fireEvent.click(publish());
+    expect(again().getAttribute("aria-disabled")).toBe("true");
+    expect(field("Description").placeholder).toBe("");
+    expect(calls(git, "generate")).toHaveLength(1);
+    expect(calls(git, "publish")).toStrictEqual([
+      {
+        action: "publish",
+        session: "s1",
+        params: {
+          title: " My title ",
+          body: "\nFull details.\n",
+          draft: false,
+          commit: { message: " Save\nfiles ", all: false },
+        },
+      },
+    ]);
+    await release(git, code === "pending" ? 1 : 0);
+    expect(screen.getByText("Opened #100.")).toBeTruthy();
+  },
+);
+
+test("a failed replacement retains both edited fields and a retry protects later edits independently", async () => {
+  const { git, user } = await open({}, { hold: ["generate"] });
+  fill();
+  await release(git);
+  async function replace() {
+    await user.click(again());
+    await user.click(screen.getByRole("button", { name: "Replace" }));
+  }
+  git.fail({ action: "generate", code: "generation_busy", message: "Still writing.", once: true });
+  await replace();
+  await release(git);
+  announced("Still writing.");
+  expect(field("Title").value).toBe(" My title ");
+  expect(field("Description").value).toBe("\nFull details.\n");
+  expect(field("Commit message").value).toBe(" Save\nfiles ");
+  await replace();
+  change("Description", "Newer");
+  await release(git);
+  expect(field("Title").value).toBe("Update the project");
+  expect(field("Description").value).toBe("Newer");
+  expect(field("Commit message").value).toBe(" Save\nfiles ");
+  expect(form().queryByText("Still writing.")).toBeNull();
+});
+
+for (const outcome of ["success", "failure"]) {
+  test.each([
+    "source",
+    "machine",
+    "connection",
+    "session",
+    "branch",
+    "base",
+    "includeChanges",
+    "cancel",
+  ])("ignore a late " + outcome + " after changing %s and returning", async (reason) => {
+    const { git, rerender, sessions, files } = await startOpen({ options: { hold: ["generate"] } });
+    const old = deferred<Awaited<ReturnType<typeof git.generate>>>();
+    const generate = vi.spyOn(git, "generate").mockReturnValueOnce(old.promise);
+    const show = () => fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    show();
+    expect(field("Title").placeholder).toBe(writing);
+    switch (reason) {
+      case "source": {
+        const dictation = createMockDictationSource({ ticker: () => () => {} });
+        const swap = (source: MockGitSource) =>
+          act(async () =>
+            rerender(
+              <DictationProvider source={dictation}>
+                <App source={sessions} files={files} git={source} />
+              </DictationProvider>,
+            ),
+          );
+        await swap(createMockGitSource({ repositories: { s1: repositoryOf() } }));
+        await swap(git);
+        break;
+      }
+      case "machine":
+        await act(async () => git.setMachine("other"));
+        await act(async () => git.setMachine("sample"));
+        break;
+      case "connection":
+        await act(async () => git.setConnected(false));
+        expect(again().getAttribute("aria-disabled")).toBe("true");
+        expect(field("Title").placeholder).toBe("");
+        await act(async () => git.setConnected(true));
+        break;
+      case "session":
+        await openSession("s2");
+        await openSession("s1");
+        break;
+      case "branch":
+        for (const branch of ["topic", "main"]) {
+          git.edit("s1", (repo) => {
+            repo.branch = branch;
+          });
+          await refresh();
+        }
+        break;
+      case "base":
+        change("Base", "dev");
+        change("Base", "");
+        break;
+      case "includeChanges":
+        for (const files of [[], untracked]) {
+          git.edit("s1", (repo) => {
+            repo.files = files;
+          });
+          await refresh();
+        }
+        break;
+      case "cancel":
+        fireEvent.click(form().getByRole("button", { name: "Cancel" }));
+        show();
+        break;
+    }
+    if (reason !== "cancel") {
+      expect(field("Title").placeholder).toBe("");
+      expect(generate).toHaveBeenCalledOnce();
+      fireEvent.click(again());
+    }
+    expect(generate).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      old.resolve(outcome === "success" ? { ok: true, value: replacement } : failed("Old error.")),
+    );
+    expect(field("Title").placeholder).toBe(writing);
+    expect(field("Title").value).toBe("");
+    expect(field("Description").value).toBe("");
+    expect(field("Commit message").value).toBe("");
+    expect(form().queryByText(/Suggestion ready|Old error/)).toBeNull();
+    await release(git);
+    announced(arrival);
+    expect(field("Title").value).toBe("Update the project");
+  });
+
+  test("ignore a late " + outcome + " after a failed Publish", async () => {
+    const { git } = await open({}, { hold: ["generate"] });
+    git.fail({ action: "publish", code: "git_busy", message: "Publish failed." });
+    change("Title", "Manual");
+    change("Commit message", "Commit");
+    await act(async () => fireEvent.click(publish()));
+    if (outcome === "failure")
+      git.fail({ action: "generate", code: "git_failed", message: "Old error." });
+    await release(git);
+    expect(field("Description").value).toBe("");
+    expect(field("Description").placeholder).toBe("");
+    expect(form().queryByText(/Suggestion ready|Old error/)).toBeNull();
+    announced("Publish failed.");
+    expect(disabled()).toBe(false);
+  });
+}
+
+test("a late answer cannot replace a newer comparison, even with the pane hidden", async () => {
+  const { git } = await open({}, { hold: ["generate"] });
+  change("Base", "next");
+  fireEvent.click(again());
+  expect(calls(git, "generate")[1]?.params).toEqual({ base: "next", includeChanges: true });
+  await release(git, 1);
+  const notice = "Suggestion ready. Compared with next.";
+  announced(notice);
+  await release(git);
+  announced(notice);
+  const toggle = () => fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+  fireEvent.click(again());
+  toggle();
+  await act(async () => git.setConnected(false));
+  await act(async () => git.setConnected(true));
+  await act(async () => toggle());
+  expect(form().queryByText(appFailures.connection_lost)).toBeNull();
+  expect(field("Title").placeholder).toBe("");
+  expect(calls(git, "generate")).toHaveLength(3);
+});
+
+test("publishing clears edit history for the next draft", async () => {
+  const { git } = await open({}, { hold: ["generate"] });
+  fill();
+  await release(git);
+  await act(async () => fireEvent.click(publish()));
+  git.edit("s1", (repo) => {
+    repo.pullRequest = null;
+    repo.files = untracked;
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await release(git);
+  expect(field("Title").value).toBe("Update the project");
+  expect(field("Description").value).toBe("Revise the examples and their tests.");
+  expect(field("Commit message").value).toBe("Update the project");
 });
