@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { connect as connectTcp, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -9,6 +9,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { errorCode, maxNoticeLength, type KnownItem } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { terminalsLogName, terminalsSocketName } from "../terminals/host-protocol.ts";
+import { writeTestShell } from "../terminals/test-shell.ts";
+import { startHost, until } from "../terminals/test-terminals.ts";
 import { serverApp } from "../app.ts";
 import { floodCalls, holdReason, sinkVariable, toolsMessageText } from "../fake-tool-scripts.ts";
 import {
@@ -240,6 +243,118 @@ function opened(host: string, port: number): Promise<Socket> {
     socket.once("error", reject);
   });
 }
+
+describe("session terminals through the tools endpoint", () => {
+  async function withHost(run: (host: ReturnType<typeof startHost>) => Promise<void>) {
+    mkdirSync(dataDir, { mode: 0o700 });
+    const env = {
+      HOME: home,
+      SHELL: writeTestShell(root),
+      PATH: "/usr/bin:/bin",
+      WHALESHARK_TERMINAL_HOST: "detached",
+    };
+    const host = startHost(dataDir, env);
+    try {
+      await until(() => existsSync(join(dataDir, terminalsSocketName)), "the host socket");
+      await start("sessions", {
+        SHELL: env.SHELL,
+        WHALESHARK_TERMINAL_HOST: "detached",
+        [sinkVariable]: sink.path,
+      });
+      await run(host);
+    } finally {
+      host.kill("SIGCONT");
+      host.kill();
+      await until(() => host.exitCode !== null || host.signalCode !== null, "host exit");
+    }
+  }
+
+  test("each token reaches only its own terminals across two projects", () =>
+    withHost(async () => {
+      const client = await connect();
+      const project = await addProject(client);
+      const path = join(root, "another");
+      mkdirSync(path);
+      const other = (await client.client.call("projects.add", { path })).project.id;
+      await client.client.call("projects.setTrust", { project: other, trust: "trusted" });
+      const sessions = [];
+      for (const target of [project, project, other]) {
+        const { session, url, token } = await startWithToolsMessage(client, target);
+        const { client: mcp } = await mcpClient(url, token);
+        const { terminal } = await client.client.call("terminals.create", {
+          target: { session },
+          cols: 80,
+          rows: 24,
+        });
+        sessions.push({ mcp, id: terminal.id });
+      }
+      const shared = await client.client.call("terminals.create", {
+        target: { project },
+        cols: 80,
+        rows: 24,
+      });
+      for (const { mcp, id } of sessions) {
+        const listed = await mcp.callTool({ name: "terminal_list", arguments: {} });
+        const [block] = listed.content as { text: string }[];
+        expect(JSON.parse(block!.text)).toEqual({ terminals: [expect.objectContaining({ id })] });
+        for (const { id: terminal } of [...sessions, shared.terminal]) {
+          for (const [name, args] of [
+            ["terminal_send", { text: "colors", enter: true }],
+            ["terminal_wait", { for: "text", text: "red", after: 0, timeoutMs: 5000 }],
+            ["terminal_read", {}],
+          ] as const) {
+            const result = await mcp.callTool({ name, arguments: { terminal, ...args } });
+            if (terminal === id) {
+              expect(result.isError).not.toBe(true);
+              if (name === "terminal_read") expect(JSON.stringify(result.content)).toContain("red");
+            } else {
+              expect(result).toMatchObject({
+                isError: true,
+                content: [{ text: expect.stringMatching(/^not_found:/) }],
+              });
+            }
+          }
+        }
+      }
+    }));
+
+  test("archiving drains an in-flight create and the three behind it", () =>
+    withHost(async (host) => {
+      const client = await connect();
+      const project = await addProject(client);
+      const { session, url, token } = await startWithToolsMessage(client, project);
+      const { client: mcp } = await mcpClient(url, token);
+      host.kill("SIGSTOP");
+      const calls = Array.from({ length: 5 }, () =>
+        mcp.callTool({ name: "terminal_create", arguments: {} }),
+      );
+      expect(await Promise.race(calls)).toMatchObject({
+        isError: true,
+        content: [{ text: tooManyRunningText }],
+      });
+      const archived = client.client.call("sessions.archive", { session, archived: true });
+      const replies = await Promise.all(calls);
+      expect(
+        replies.filter(
+          (reply) => (reply.content as { text: string }[])[0]?.text === agentClosedText,
+        ),
+      ).toHaveLength(4);
+      host.kill("SIGCONT");
+      await archived;
+      const hostLog = readFileSync(join(dataDir, terminalsLogName), "utf8");
+      const started = hostLog.match(/Created terminal /g)?.length ?? 0;
+      expect(started).toBeLessThanOrEqual(1);
+      expect(hostLog.match(/Closed terminal /g)?.length ?? 0).toBe(started);
+      const { terminal } = await client.client.call("terminals.create", {
+        target: { project },
+        cols: 80,
+        rows: 24,
+      });
+      expect((await client.client.call("terminals.list", {})).terminals.map((t) => t.id)).toEqual([
+        terminal.id,
+      ]);
+    }));
+});
 
 describe("the listener", () => {
   test("listens on 127.0.0.1 only: the machine's other addresses refuse the same port", async () => {
@@ -627,7 +742,7 @@ describe("the scripts", () => {
     expect(lines).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^Tool call in session ${session}: test_large, error in \\d+ ms: its result was ${largeResultBytes} bytes, over ${maxResultBytes}$`,
+          `^Tool call in session ${session}: test_large, error in \\d+ ms: result_too_large: its result was ${largeResultBytes} bytes, over ${maxResultBytes}$`,
         ),
       ),
     ]);
