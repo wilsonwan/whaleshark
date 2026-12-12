@@ -22,13 +22,25 @@ class ManifestTest {
     }
 
     @Test
-    fun itAsksForTheNetworkAndNothingElse() {
+    fun itAsksOnlyForTheNetworkAndOptionalCamera() {
+        val cameras =
+            manifest.elements().filter {
+                it.tagName == "uses-feature" &&
+                    it.getAttributeNS(ANDROID, "name").startsWith("android.hardware.camera")
+            }
+        assertTrue(cameras.any { it.getAttributeNS(ANDROID, "name") == "android.hardware.camera" })
+        assertTrue(cameras.all { it.getAttributeNS(ANDROID, "required") == "false" })
         val asked = manifest.elements().filter { it.tagName.startsWith("uses-permission") }
         val addedByAndroidxCore =
             "io.github.wilsonwan.whaleshark.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         val addedByTestLibraries = "android.permission.REORDER_TASKS"
         assertEquals(
-            setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"),
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.CAMERA",
+                "android.permission.ACCESS_LOCAL_NETWORK",
+            ),
             asked.map { it.getAttributeNS(ANDROID, "name") }.toSet() -
                 addedByAndroidxCore -
                 addedByTestLibraries,

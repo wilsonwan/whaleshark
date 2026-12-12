@@ -1,0 +1,52 @@
+import { z } from "zod";
+import { agentIdSchema, entityIdSchema, maxProjectNameLength, modelIdSchema } from "./directory.ts";
+import { boundedText, safeCount } from "./messages.ts";
+import { maxTitleLength } from "./sessions.ts";
+
+export const usageReportParamsSchema = z
+  .object({
+    since: safeCount(),
+    until: safeCount(),
+    project: entityIdSchema.optional(),
+    agent: agentIdSchema.optional(),
+    by: z.enum(["model", "project", "session"]),
+    offset: safeCount().max(100_000).default(0),
+  })
+  .refine(
+    ({ since, until }) => since < until && until - since <= 400 * 86_400_000,
+    "Choose a time range longer than zero and no longer than 400 days.",
+  );
+
+const amount = z.union([safeCount(), z.string().regex(/^[1-9][0-9]*$/)]);
+const figures = z.object({
+  input: amount,
+  output: amount,
+  cacheRead: amount,
+  cacheWrite: amount,
+  turns: safeCount(),
+  reportedCostMicros: amount,
+  estimatedCostMicros: amount,
+  unpricedTokens: amount,
+  cacheHitRate: z.number().min(0).max(1).nullable(),
+  priced: z.enum(["reported", "estimated", "mixed", "unpriced"]),
+});
+
+export const usageReportResultSchema = z.object({
+  totals: figures,
+  rows: z
+    .array(
+      z.union([
+        figures.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
+        figures.extend({ project: entityIdSchema, name: boundedText(maxProjectNameLength) }),
+        figures.extend({
+          session: entityIdSchema,
+          title: z.union([z.literal(""), boundedText(maxTitleLength)]),
+          agent: agentIdSchema,
+        }),
+      ]),
+    )
+    .max(200),
+  next: safeCount().max(100_000).nullable(),
+  pricesAsOf: z.iso.date().nullable(),
+  overridden: safeCount().max(200),
+});

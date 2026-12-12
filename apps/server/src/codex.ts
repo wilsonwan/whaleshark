@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type {
+  AdapterAttachment,
   AdapterEvent,
   AdapterOpenOptions,
   AdapterSession,
@@ -23,7 +25,15 @@ import {
   readProgramVersion,
   readExitCode,
 } from "./agent-versions.ts";
-import { serverApp } from "./app.ts";
+import { codexInput, readSkills } from "./codex-input.ts";
+import {
+  initialise,
+  listCodexModels,
+  readModels,
+  requestTimeoutMs,
+  type CodexModel,
+} from "./codex-models.ts";
+import { CodexSteers } from "./codex-steers.ts";
 import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
 import { CodexAnswerError, CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -72,8 +82,7 @@ export function tooOldText(found: string, minimum: string): string {
   return `Codex ${found} is older than ${minimum}, the oldest version Whaleshark supports. Update Codex, then send the message again.`;
 }
 
-export const initializeTimeoutMs = 10_000;
-export const requestTimeoutMs = 30_000;
+export { initializeTimeoutMs, requestTimeoutMs } from "./codex-models.ts";
 /** Under the server's 10 seconds for a check, so that a slow one still names what it waited for. */
 export const checkTimeoutMs = 9_000;
 
@@ -106,18 +115,25 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     id: codexId,
     name: codexAuthor,
     capabilities: {
-      models: false,
-      compact: false,
-      contextUsage: false,
-      steer: false,
-      images: false,
-      files: false,
-      commands: false,
+      models: true,
+      compact: true,
+      contextUsage: true,
+      steer: true,
+      images: true,
+      files: true,
+      commands: true,
     },
-    listModels: async () => [],
+    async listModels(check) {
+      const program = options.locate(check.env);
+      if (!program) throw new Error(notInstalledText);
+      return listCodexModels(program, check, clock);
+    },
     permissionModes: [{ mode: "full-access", enforcedBy: "agent" }],
     async open(open) {
-      if (!open.trusted) throw new Error(untrustedText);
+      if (!open.trusted) {
+        open.report({ type: "commands", commands: [] });
+        throw new Error(untrustedText);
+      }
       const program = options.locate(open.env);
       if (program === undefined) throw new Error(notInstalledText);
       checkFolder(open.folder);
@@ -172,7 +188,13 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
   };
 }
 
+type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
+
 interface Turn {
+  steers?: CodexSteers;
+  images?: boolean;
+  starting?: Promise<void>;
+  compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
 }
@@ -184,6 +206,15 @@ class CodexSession implements AdapterSession {
   #agent: AgentProcess | undefined;
   #thread: string | undefined;
   #initialized = false;
+  #clock: SessionClock;
+  #choice: Choice;
+  #models: CodexModel[] = [];
+  #defaultModel: string | undefined;
+  #paths = new Map<string, string>();
+  #reading = false;
+  #again = false;
+  #liveSwitch = true;
+  #previous = new Set<string>();
   #turn: Turn | undefined;
   #failure: string | undefined;
   #over = false;
@@ -211,36 +242,73 @@ class CodexSession implements AdapterSession {
 
   private constructor(open: AdapterOpenOptions, clock: SessionClock) {
     this.#open = open;
+    this.#clock = clock;
+    this.#choice = { model: open.model, thinkingLevel: open.thinkingLevel };
     const drop = (reason: string) => {
       if (!this.#over) open.drop(reason);
     };
     this.#mapping = new CodexMapping({
       report: (event) => {
-        if (this.#failure === undefined) this.#report(event);
+        if (this.#failure !== undefined) return;
+        const turn = this.#turn;
+        if (event.type === "turn-ended" && turn?.steers) return turn.steers.end(event);
+        this.#report(event);
+      },
+      receipt: (id) => this.#turn?.steers?.receipt(id),
+      rerouted: (model) => {
+        if (this.#turn) this.#turn.images = this.#find(model)?.images;
       },
       drop,
     });
     this.#rpc = new CodexRpc({
       write: (text) => this.#agent?.write(text),
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
-      onNotification: (method, params) => this.#mapping.notification(method, params),
+      onNotification: (method, params) => this.#notification(method, params),
       drop,
       rawLog: open.rawLog,
       clock,
     });
   }
 
-  startTurn(text: string): void {
-    const turn: Turn = { id: undefined, interrupt: "none" };
+  startTurn(text: string, attachments: readonly AdapterAttachment[]): void {
+    const turn: Turn = {
+      id: undefined,
+      interrupt: "none",
+    };
+    turn.steers = new CodexSteers({
+      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.images),
+      send: (expectedTurnId, clientUserMessageId, input) =>
+        this.#request("turn/steer", {
+          threadId: this.#thread,
+          expectedTurnId,
+          clientUserMessageId,
+          input,
+        }),
+      taken: (key) => this.#report({ type: "message-taken", key }),
+      end: (event) => this.#report({ type: "turn-ended", ...event }),
+      failed: () =>
+        this.#giveUp(
+          "Codex did not confirm which steered messages it took, so Whaleshark closed it.",
+        ),
+      log: () => this.#open.log("Codex could not take a steered message"),
+    });
+    this.#start(turn, text, attachments);
+  }
+
+  steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void {
+    this.#turn?.steers?.add(key, text, attachments);
+  }
+
+  compact(): void {
+    this.#start({ id: undefined, interrupt: "none", compact: {} }, "", []);
+  }
+
+  #start(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): void {
     this.#turn = turn;
-    this.#run(turn, text).catch((error: unknown) => {
+    turn.starting = this.#run(turn, text, attachments).catch((error: unknown) => {
       if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
     });
   }
-
-  steer(): void {}
-
-  compact(): void {}
 
   answer(): void {}
 
@@ -248,6 +316,7 @@ class CodexSession implements AdapterSession {
     const turn = this.#turn;
     if (turn === undefined || turn.interrupt !== "none") return;
     turn.interrupt = "asked";
+    turn.steers?.stop();
     this.#sendInterrupt(turn);
   }
 
@@ -257,36 +326,149 @@ class CodexSession implements AdapterSession {
       : { outcome: "switched" };
   }
 
-  async setModel(): Promise<ModelSwitch> {
-    return {
-      outcome: "refused",
-      text: "Codex does not switch its model through Whaleshark yet",
-    };
+  #find(model: string): CodexModel | undefined {
+    return this.#models.find((entry) => entry.listed.id === model);
+  }
+
+  #selection(choice: Choice) {
+    const model = choice.model ?? this.#defaultModel;
+    const entry = model && this.#find(model);
+    if (
+      !entry ||
+      (choice.thinkingLevel !== null &&
+        !entry.listed.thinkingLevels.some((level) => level.id === choice.thinkingLevel))
+    ) {
+      throw new CodexAnswerError("Codex does not offer this model or reasoning level");
+    }
+    const effort = choice.thinkingLevel ?? entry.effort;
+    if (effort === null)
+      throw new CodexAnswerError("Codex did not give a default reasoning level for this model");
+    return { model: entry.listed.id, effort };
+  }
+
+  async setModel(model: string | null, thinkingLevel: string | null): Promise<ModelSwitch> {
+    const failed = { outcome: "failed", text: "Codex ended before it switched its model" } as const;
+    if (this.#over || this.#failure) return failed;
+    const choice = { model, thinkingLevel };
+    const turn = this.#turn;
+    let updating = false;
+    try {
+      if (turn?.steers && !turn.id) await turn.starting;
+      if (this.#over || this.#failure) return failed;
+      if (this.#thread) {
+        if (model === null) await this.#resolveDefault();
+        const pair = this.#selection(choice);
+        if (
+          this.#liveSwitch &&
+          turn?.id &&
+          turn === this.#turn &&
+          turn.steers &&
+          turn.interrupt === "none"
+        ) {
+          updating = true;
+          const result = await this.#rpc.request(
+            "turn/settings/update",
+            {
+              threadId: this.#thread,
+              turnId: turn.id,
+              ...pair,
+            },
+            requestTimeoutMs,
+            (answer) => {
+              if (isFields(answer) && answer.status === "applied" && turn === this.#turn) {
+                turn.images = this.#find(pair.model)?.images;
+                this.#mapping.setModel(pair.model);
+              }
+            },
+          );
+          if (
+            !isFields(result) ||
+            (result.status !== "applied" && result.status !== "targetUnavailable")
+          ) {
+            this.#giveUp(unreadableAnswerText);
+            return { outcome: "failed", text: unreadableAnswerText };
+          }
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof CodexAnswerError)) {
+        this.#giveUp(this.#failureOf(error));
+        return failed;
+      }
+      if (
+        !updating ||
+        (error.code !== -32601 &&
+          error.message !== "turn settings updates require the step_model_switching feature")
+      ) {
+        return { outcome: "refused", text: error.message };
+      }
+      this.#liveSwitch = false;
+    }
+    if (this.#over || this.#failure) return failed;
+    this.#choice = choice;
+    return { outcome: "switched" };
+  }
+
+  #clearTurn(): void {
+    const turn = this.#turn;
+    this.#turn = undefined;
+    if (turn?.interrupt === "sent") this.#rpc.interrupted();
+    if (turn?.id) {
+      this.#previous.add(turn.id);
+      if (this.#previous.size > 1000) this.#previous.delete(this.#previous.values().next().value!);
+    }
+    if (turn?.compact?.timer !== undefined) this.#clock.clearTimeout(turn.compact.timer);
+    turn?.steers?.stop();
   }
 
   async close(): Promise<void> {
     this.#over = true;
-    this.#turn = undefined;
+    this.#clearTurn();
     this.#rpc.end();
     await this.#agent?.close();
   }
 
-  async #run(turn: Turn, text: string): Promise<void> {
+  async #run(turn: Turn, text: string, attachments: readonly AdapterAttachment[]): Promise<void> {
     this.#thread ??= await this.#openThread();
     if (this.#turn !== turn || this.#thread === undefined) return;
     if (turn.interrupt !== "none") {
       return this.#report({ type: "turn-ended", outcome: "interrupted" });
     }
-    this.#mapping.turnStarting();
+    this.#mapping.turnStarting(turn.compact !== undefined);
     let result: unknown;
     try {
+      if (turn.compact) {
+        turn.compact.timer = this.#clock.setTimeout(
+          () => this.#giveUp(unansweredText),
+          requestTimeoutMs,
+        );
+        await this.#request("thread/compact/start", { threadId: this.#thread });
+        if (this.#turn === turn) this.#mapping.compactAcknowledged();
+        return;
+      }
+      const pair = this.#selection(this.#choice);
+      turn.images = this.#find(pair.model)?.images;
+      this.#mapping.setModel(pair.model);
+      let input: Fields[];
+      try {
+        input = await codexInput(text, attachments, this.#paths, turn.images);
+      } catch (error) {
+        throw new CodexAnswerError(
+          error instanceof Error ? error.message : "The attachment could not be read",
+        );
+      }
+      if (this.#turn !== turn) return;
+      if (turn.interrupt !== "none")
+        return this.#report({ type: "turn-ended", outcome: "interrupted" });
       result = await this.#request("turn/start", {
         threadId: this.#thread,
-        input: [{ type: "text", text, text_elements: [] }],
+        clientUserMessageId: randomUUID(),
+        input,
+        ...pair,
       });
     } catch (error) {
       if (this.#turn !== turn || !(error instanceof CodexAnswerError)) throw error;
-      this.#mapping.turnRefused();
+      this.#mapping.turnRefused(error.message);
       return this.#report({ type: "turn-ended", outcome: "failed", error: error.message });
     }
     if (this.#turn !== turn) return;
@@ -294,37 +476,135 @@ class CodexSession implements AdapterSession {
     if (typeof started !== "string" || started === "" || started.length > maxTurnIdLength) {
       return this.#giveUp(unreadableAnswerText);
     }
-    turn.id = started;
-    this.#mapping.turnStarted(started);
-    if (this.#turn === turn) this.#sendInterrupt(turn);
+    this.#started(turn, started);
+  }
+
+  #started(turn: Turn, id: string): void {
+    turn.id = structuredClone(id);
+    this.#mapping.turnStarted(turn.id);
+    if (this.#turn !== turn) return;
+    this.#sendInterrupt(turn);
+    turn.steers?.start(turn.id);
+  }
+
+  #notification(method: string, params: unknown): void {
+    if (this.#over || this.#failure) return;
+    if (method === "skills/changed" && (this.#thread || this.#reading)) {
+      void this.#skills();
+      return;
+    }
+    const turn = this.#turn;
+    if (turn?.compact?.timer !== undefined) {
+      if (!isFields(params) || params.threadId !== this.#thread) return;
+      const compact = turn.compact;
+      if (
+        method === "turn/started" &&
+        isFields(params.turn) &&
+        params.turn.status === "inProgress"
+      ) {
+        const id = params.turn.id;
+        if (
+          typeof id === "string" &&
+          id !== "" &&
+          id.length <= maxTurnIdLength &&
+          !this.#previous.has(id)
+        ) {
+          compact.candidate = structuredClone(id);
+          this.#sendInterrupt(turn);
+        }
+        return;
+      }
+      const candidate = compact.candidate;
+      if (!candidate) return;
+      if (method === "thread/tokenUsage/updated" && params.turnId === candidate) {
+        this.#mapping.holdUsage(params);
+        return;
+      }
+      const item = params.item;
+      const begins =
+        (method === "item/started" || method === "item/completed") &&
+        params.turnId === candidate &&
+        isFields(item) &&
+        item.type === "contextCompaction" &&
+        typeof item.id === "string" &&
+        item.id !== "" &&
+        item.id.length <= maxTurnIdLength;
+      const ends =
+        method === "turn/completed" &&
+        isFields(params.turn) &&
+        params.turn.id === candidate &&
+        (params.turn.status === "failed" || params.turn.status === "interrupted");
+      if (!begins && !ends) return;
+      this.#clock.clearTimeout(compact.timer);
+      compact.timer = undefined;
+      this.#started(turn, candidate);
+    }
+    this.#mapping.notification(method, params);
+  }
+
+  async #skills(): Promise<void> {
+    if (this.#reading) {
+      this.#again = true;
+      return;
+    }
+    this.#reading = true;
+    const deadline = this.#clock.now() + requestTimeoutMs;
+    do {
+      this.#again = false;
+      try {
+        const answer = await this.#rpc.request(
+          "skills/list",
+          { cwds: [this.#open.folder] },
+          deadline - this.#clock.now(),
+        );
+        const { commands, paths } = readSkills(answer, this.#open.folder, this.#open.drop);
+        if (!this.#again) {
+          this.#paths = paths;
+          this.#report({ type: "commands", commands });
+        }
+      } catch {
+        if (!this.#over) this.#open.log("Whaleshark could not read the skills of Codex");
+      }
+    } while (this.#again && !this.#over && !this.#failure && this.#clock.now() < deadline);
+    this.#reading = false;
+  }
+
+  async #resolveDefault(): Promise<string> {
+    if (this.#defaultModel) return this.#defaultModel;
+    const result = await this.#request("thread/start", { ...fullAccess, ephemeral: true });
+    const id = threadIdOf(result);
+    if (!isFields(result) || !id || id === this.#thread || id === this.#open.reference)
+      throw new Error(unreadableAnswerText);
+    await this.#request("thread/unsubscribe", { threadId: id });
+    const model = typeof result.model === "string" ? this.#find(result.model) : undefined;
+    if (!model || accessMismatch(result))
+      throw new CodexAnswerError("Codex did not give a usable default model");
+    this.#defaultModel = model.listed.id;
+    return this.#defaultModel;
   }
 
   async #openThread(): Promise<string | undefined> {
-    await this.#rpc.request(
-      "initialize",
-      {
-        clientInfo: { name: "whaleshark", title: "Whaleshark", version: serverApp.version },
-        capabilities: null,
-      },
-      initializeTimeoutMs,
-    );
+    await initialise(this.#rpc, true);
     this.#initialized = true;
-    this.#rpc.notify("initialized");
     const { reference } = this.#open;
+    this.#models = await readModels((params) => this.#request("model/list", params));
+    const model =
+      this.#choice.model ?? (reference === undefined ? undefined : await this.#resolveDefault());
+    const settings = { ...fullAccess, ...(model && { model }) };
     let result: unknown;
     try {
       result =
         reference === undefined
-          ? await this.#request("thread/start", fullAccess)
+          ? await this.#request("thread/start", settings)
           : await this.#request("thread/resume", {
               threadId: reference,
-              ...fullAccess,
+              ...settings,
               excludeTurns: true,
             });
     } catch (error) {
       if (reference === undefined || !isThreadGone(error)) throw error;
       this.#report({ type: "conversation-gone" });
-      this.#turn = undefined;
+      this.#clearTurn();
       return undefined;
     }
     const thread = threadIdOf(result);
@@ -338,8 +618,12 @@ class CodexSession implements AdapterSession {
       this.#giveUp(otherAccess);
       return undefined;
     }
-    this.#mapping.threadOpened(thread, (result as Fields).model);
+    const openedModel = (result as Fields).model;
+    if (model === undefined && typeof openedModel === "string")
+      this.#defaultModel = this.#find(openedModel)?.listed.id;
+    this.#mapping.threadOpened(thread, openedModel);
     this.#report({ type: "reference", reference: thread });
+    await this.#skills();
     return thread;
   }
 
@@ -348,13 +632,18 @@ class CodexSession implements AdapterSession {
   }
 
   #sendInterrupt(turn: Turn): void {
-    if (turn.interrupt !== "asked" || turn.id === undefined || this.#thread === undefined) return;
+    const turnId = turn.id ?? turn.compact?.candidate;
+    if (
+      this.#turn !== turn ||
+      turn.interrupt !== "asked" ||
+      turnId === undefined ||
+      this.#thread === undefined
+    )
+      return;
     turn.interrupt = "sent";
-    this.#request("turn/interrupt", { threadId: this.#thread, turnId: turn.id }).catch(
-      (error: unknown) => {
-        if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
-      },
-    );
+    this.#request("turn/interrupt", { threadId: this.#thread, turnId }).catch((error: unknown) => {
+      if (this.#turn === turn) this.#giveUp(this.#failureOf(error));
+    });
   }
 
   #failureOf(error: unknown): string {
@@ -364,24 +653,27 @@ class CodexSession implements AdapterSession {
 
   #giveUp(text: string): void {
     if (this.#over || this.#failure !== undefined) return;
+    if (this.#turn?.interrupt === "none") this.#mapping.turnRefused(text);
     this.#failure = text;
     void this.#agent?.close();
   }
 
   #exited(exit: ProcessExit): void {
     this.#rpc.end();
+    if (this.#turn?.interrupt === "none" && !this.#failure)
+      this.#mapping.turnRefused("Compaction failed");
     const failure = this.#failure ?? (this.#initialized ? undefined : notStartedText);
     if (this.#turn !== undefined && failure !== undefined) {
       this.#report({ type: "turn-ended", outcome: "failed", error: failure });
     }
     this.#report({ type: "exited", ...exit });
     this.#over = true;
-    this.#turn = undefined;
+    this.#clearTurn();
   }
 
   #report(event: AdapterEvent): void {
     if (this.#over) return;
-    if (event.type === "turn-ended") this.#turn = undefined;
+    if (event.type === "turn-ended") this.#clearTurn();
     this.#open.report(event);
   }
 }

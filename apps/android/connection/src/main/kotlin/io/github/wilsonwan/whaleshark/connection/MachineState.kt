@@ -18,6 +18,7 @@ sealed interface MachineState {
         val app: AppInfo,
         val features: List<String>,
         val changedHostKeys: List<NeedsPersonReason.HostKeyChanged>,
+        val connectionNumber: Long = 0,
     ) : MachineState
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState

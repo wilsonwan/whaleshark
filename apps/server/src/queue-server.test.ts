@@ -509,7 +509,7 @@ describe("migration 7", () => {
     expect((await entityData(client, "session", session)).queue).toEqual({ count: 0, version: 0 });
     expect(await queueOf(client, session)).toEqual([]);
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
-    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(14);
+    expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(15);
     expect(migrated.prepare("SELECT count(*) AS count FROM queue_entries").get()?.count).toBe(0);
     migrated.close();
   });
