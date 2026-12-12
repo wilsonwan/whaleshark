@@ -615,6 +615,14 @@ const directoryChanged = [
   },
 ];
 
+const forwardSetting = { allowPortForwardStreams: false };
+const machineSettings = settings(34, "ask", "trusted");
+const forwardChange = {
+  epoch,
+  previous: 33,
+  seq: 34,
+  entities: [{ ...machineSettings, data: { ...machineSettings.data, ...forwardSetting } }],
+};
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
 const childDirectory = [
   {
@@ -3763,6 +3771,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       features: ["terminal.frames", "files.transfer"],
       app: { name: "whaleshark-desktop", version: "0.0.1-dev+b4e2c1" },
     },
+    {
+      type: "hello",
+      protocol: 1,
+      features: ["dictation", "portForwardStreams"],
+      app: { name: "whaleshark-server", version: "0.0.1" },
+    },
   ],
   request: [
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
@@ -3867,6 +3881,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 31100, [forwardSetting]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -4070,6 +4085,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "merge_refused",
       "GitHub did not merge this pull request: Required checks are failing.",
     ),
+    ...replies(31100, settingsUpdate.result),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -4089,6 +4105,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: forwardChange },
   ],
   bye: [
     {
@@ -4819,7 +4836,10 @@ export const methodExamples: Record<
   "sessions.compact": sessionsCompact,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
-  "settings.update": { ...settingsUpdate, params: [...settingsUpdate.params, childLimits] },
+  "settings.update": {
+    ...settingsUpdate,
+    params: [...settingsUpdate.params, childLimits, forwardSetting],
+  },
   ...mcpExamples,
   "mcp.add": {
     params: [...mcpExamples["mcp.add"].params, registration],
@@ -4907,7 +4927,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
-  "directory.changed": [...directoryChanged, ...childDirectory],
+  "directory.changed": [...directoryChanged, ...childDirectory, forwardChange],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "dictation.wordListChanged": wordListChanged,

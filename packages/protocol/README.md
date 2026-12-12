@@ -10,7 +10,7 @@ Each side of a connection sends a byte stream: the preamble, then frames. The st
 
 - **Preamble.** The 11 bytes of the ASCII text `WHALESHARK` followed by a line feed (`0x0A`). Each side sends it first. A receiver closes a stream that does not start with it, without a `bye`.
 - **Frame.** A 4-byte unsigned big-endian length `N`, then `N` bytes: one byte for the frame's kind, then `N - 1` bytes of body.
-- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. A receiver skips a frame of any other kind, whole, and keeps reading. Kind `0x02` is data, defined in "Terminals" below. A sender sends any other kind only after both sides announced the feature flag that defines it. No other kind is defined yet.
+- **Kinds.** Kind `0x01` is a message: its body is one JSON object as UTF-8 text, with no byte order mark. Kind `0x02` carries terminal and upload data. Kinds `0x03` and `0x04` carry [session port forward streams](#session-port-forward-streams). A receiver skips unknown kinds and keeps reading.
 - **Limits.** `N` is at least 1 and at most 16,777,216 (16 MiB). Until a peer's hello has been accepted, `N` is at most 65,536 (64 KiB). A receiver rejects a length out of bounds as soon as it has read the 4 bytes, without waiting for the body.
 
 A receiver holds at most one incomplete frame per connection, and its memory grows with the bytes that have arrived, never with the length a header declares.
@@ -145,7 +145,7 @@ The server also treats any message of a known type other than `hello` before the
 | `clones.cancel`         | `clone`, the job's UUID.                                                                          | Empty object.                                                                                                                     |
 | `projects.rename`       | `id`: a project's id. `name`: the new name.                                                       | `project`: the project's `id`, `name` and `path`, after the change.                                                               |
 | `projects.setTrust`     | `project`: a project's id. `trust`: `ask`, `trusted` or `untrusted`.                              | An empty object. See [Project trust](#project-trust).                                                                             |
-| `settings.update`       | One or more of `defaultPermissionMode` and `defaultProjectTrust`.                                 | An empty object. See [Settings](#settings).                                                                                       |
+| `settings.update`       | One or more machine settings.                                                                     | An empty object. See [Settings](#settings).                                                                                       |
 | `agents.models`         | `agent`: an agent's id.                                                                           | `models`: the agent's models, each with its thinking levels. See [Models](#models).                                               |
 | `agents.setupStart`     | `agent`, `action` and optional `provider`.                                                        | `run`, see [Agent setup](#agent-setup).                                                                                           |
 | `agents.setupRuns`      | None.                                                                                             | `runs` with active and recent summaries.                                                                                          |
@@ -700,6 +700,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `worktreeFolder`        | Where new worktrees go. `null` at first.                  |
 | `branchPrefix`          | The prefix of formed branch names. `ws/` at first.        |
 
+- `allowPortForwardStreams` is an optional boolean for [session port forward streams](#session-port-forward-streams). It defaults to true. An invalid stored value disables forwarding. Setting it to false cancels pending and live streams on all connections at commit. A client displays “Port forwarding is turned off on this machine.” for `forwarding_disabled`.
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
@@ -1589,6 +1590,28 @@ At `dictation.begin` the server takes the personal list and the list for the opt
 A `dictation.revised` can follow once per piece, before `dictation.ended`, only on the originating connection. Every change must replace up to four words with an exact listed term. Changes to preferred spellings, numbers, negations or punctuation, extra words and replies invalidate the whole answer. The server allows 20 seconds per piece from the original event, including queue time. Without a revision the original text stands.
 
 For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failure stops further clean-ups for the recording and leaves transcription running.
+
+## Session port forward streams
+
+After compatible hellos, both peers must announce `portForwardStreams` before either sends a stream frame. The server announces it even when forwarding is off. A client opts in with `ClientOptions.portForwardStreams` and `unsentBytes` before opening the connection. Call `drained()` on write progress. A client with an older peer continues to use ordinary messages and transfers.
+
+Each call to `openPortForward(session, port, endpoint)` takes the next stream number on this connection. Numbers increase from 1 through 4,294,967,295, including refused opens. They never wrap. The handle supplies a result promise and a reset function. Reset cancels a pending result.
+
+Kind `0x03` carries one UTF-8 JSON object of at most 2,048 bytes. Every object has `type` and `stream`. Only the fields below may follow.
+
+| Type     | Sender | Fields and effect                                                                                                                                                                       |
+| -------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`   | Client | `session` is the raw entity id of 1 to 200 code points. `port` is an integer from 1 to 65,535.                                                                                          |
+| `result` | Server | `code` is `ok` after connect, or `invalid_params`, `not_found`, `session_archived`, `forwarding_disabled`, `limit_reached`, `connect_failed` or `timed_out`. A refusal ends the stream. |
+| `credit` | Either | `bytes` returns 1 to 65,536 previously received bytes after destination writes complete.                                                                                                |
+| `end`    | Either | Finish the destination's write side after all preceding data. The opposite direction stays open.                                                                                        |
+| `reset`  | Either | Cancel both directions immediately without acknowledgement.                                                                                                                             |
+
+Kind `0x04` carries a four-byte unsigned big-endian stream number followed by 1 to 16,384 bytes. The body is at most 16,388 bytes. The complete frame is at most 16,393 bytes. Data and EOF require a successful result. A wrong direction, duplicate open or result, excess credit, early data, repeated EOF or data after EOF resets that stream. Ignore unknown and retired numbers. An invalid frame length, an unusable stream id or stream traffic before agreement ends the connection with `protocol_error`.
+
+Each direction starts with 64 KiB of credit per stream. Of the 256 KiB connection budget in each direction, 2 KiB is reserved for each of 64 streams. Bytes beyond each reservation share 128 KiB. One read of at most 16 KiB may wait per stream and counts against credit. Rotate ready streams, sending at most one data frame per event-loop turn after ordinary messages and controls. Include the frame in the 256 KiB unsent output limit for admitting data. More than 128 KiB of unsent controls cuts the connection.
+
+Only an open for an active, unarchived session on this machine can connect to `127.0.0.1`. The server allows 10 seconds to connect and counts connecting and closing sockets toward the limits of 16 per session and 64 per server. Archive, disabling forwarding, or losing the connection ends the affected streams. They do not resume. Stopping a turn leaves the session and its forwards in place.
 
 ## Terminals
 

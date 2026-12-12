@@ -1,3 +1,4 @@
+import { ForwardStreams, type ForwardEndpoint, type ForwardHandle } from "./forward-streams.ts";
 import { encodeDataFrame, maxDataBytes, preamble } from "./frame.ts";
 import {
   byeReason,
@@ -106,6 +107,9 @@ export interface ClientOptions {
    * carrier's owner calls `drained` when it has sent what it held.
    */
   unsentBytes?(): number;
+  /** Opt in before hello, with unsentBytes and a scheduler for the next event-loop turn.
+   * Call drained on write progress, even when the carrier did not block. */
+  portForwardStreams?: { schedule(work: () => void): void };
 }
 
 /** The most unsent bytes at which an upload still writes its next frame. */
@@ -144,6 +148,7 @@ export class ClientConnection {
 
   #options: ClientOptions;
   #reader: MessageReader;
+  #streams?: ForwardStreams;
   #pending = new Map<number, PendingCall>();
   #nextId = 1;
   #uploads = new Set<number>();
@@ -158,13 +163,26 @@ export class ClientConnection {
 
   constructor(options: ClientOptions) {
     this.#options = options;
-    this.#reader = new MessageReader(
-      options.onData ? { onData: (transfer, data) => options.onData?.(transfer, data) } : {},
-    );
+    const forwarding = options.portForwardStreams;
+    const unsentBytes = options.unsentBytes?.bind(options);
+    if (forwarding && unsentBytes) {
+      this.#streams = new ForwardStreams({
+        schedule: (work) => forwarding.schedule(work),
+        unsentBytes,
+        write: (bytes) => this.#write(bytes),
+        cut: () => this.close(),
+      });
+    }
+    this.#reader = new MessageReader({
+      onData: options.onData?.bind(options),
+      onStream: (frame) => this.#agreed() && !!this.#streams?.receive(frame),
+    });
     this.hello = {
       type: "hello",
       protocol: protocolMajor,
-      features: [...supportedFeatures],
+      features: this.#streams
+        ? [...supportedFeatures, "portForwardStreams"]
+        : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
     this.ready = new Promise<Hello>((resolve, reject) => {
@@ -195,8 +213,19 @@ export class ClientConnection {
   open(): void {
     if (this.#opened) throw new Error("The connection is already open");
     this.#opened = true;
-    this.#options.write(preamble);
+    this.#write(preamble);
     this.#send(this.hello);
+    if (this.#serverHello) this.#features = featuresInUse(this.hello, this.#serverHello);
+  }
+
+  #agreed(): boolean {
+    return this.#opened && !this.#end && this.#features.includes("portForwardStreams");
+  }
+
+  openPortForward(session: string, port: number, endpoint: ForwardEndpoint): ForwardHandle {
+    if (!this.#agreed() || !this.#streams)
+      throw new Error("Port forward streams were not negotiated");
+    return this.#streams.open(session, port, endpoint);
   }
 
   /** Calls a method and resolves with its result, or rejects with a CallError. */
@@ -293,7 +322,7 @@ export class ClientConnection {
           continue;
         }
         const end = Math.min(offset + maxDataBytes, bytes.length);
-        this.#options.write(encodeDataFrame(transfer, bytes.subarray(offset, end)));
+        this.#write(encodeDataFrame(transfer, bytes.subarray(offset, end)));
         offset = end;
       }
     };
@@ -304,6 +333,7 @@ export class ClientConnection {
   /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
   drained(): void {
     for (const wake of this.#drainWaiters) wake();
+    this.#streams?.drained();
   }
 
   /** Feeds bytes that arrived from the server. */
@@ -313,7 +343,7 @@ export class ClientConnection {
     for (;;) {
       if (this.#end) return;
       const result = this.#reader.next();
-      if (result === undefined) return;
+      if (result === undefined || this.#end) return;
       if (result.kind === "no_preamble")
         return this.#finish({
           kind: "protocol_error",
@@ -355,7 +385,7 @@ export class ClientConnection {
         return this.#finish({ kind: "incompatible", serverHello: message });
       }
       this.#reader.helloAccepted();
-      this.#features = featuresInUse(this.hello, message);
+      if (this.#opened) this.#features = featuresInUse(this.hello, message);
       this.#resolveReady(message);
       return;
     }
@@ -413,12 +443,21 @@ export class ClientConnection {
   }
 
   #protocolError(problem: string): void {
-    this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    try {
+      this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
+    } catch {
+      // The carrier may already be gone when reporting a protocol error.
+    }
     this.#finish({ kind: "protocol_error", problem });
   }
 
   #send(message: Message): void {
-    this.#options.write(encodeMessage(message));
+    this.#write(encodeMessage(message));
+  }
+
+  #write(bytes: Uint8Array): void {
+    this.#streams?.written(bytes.length);
+    this.#options.write(bytes);
   }
 
   #sendBye(reason: string, message: string): void {
@@ -428,6 +467,7 @@ export class ClientConnection {
   #finish(end: ConnectionEnd, closeCarrier = true): void {
     if (this.#end) return;
     this.#end = end;
+    this.#streams?.close();
     if (closeCarrier) this.#options.close();
     const error = new CallError({ kind: "ended", end });
     this.#rejectReady(error);

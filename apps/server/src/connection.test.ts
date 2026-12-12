@@ -1,4 +1,4 @@
-import { encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
+import { encodeStreamControl, encodeFrame, encodeMessage, preamble } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { helloTimeoutMs } from "./connection.ts";
 import { setupConnection as setup } from "./test-connection.ts";
@@ -151,4 +151,15 @@ describe("messages", () => {
     expect(waiting.sent.map((message) => message.type)).toEqual(["hello"]);
     expect(waiting.clock.pending).toBe(0);
   });
+});
+
+test("before agreement and after an older hello, stream frames end only that connection", () => {
+  for (const greeting of [[], [encodeMessage(clientHello())]]) {
+    const { connection, sent, logs } = setup();
+    const open = encodeStreamControl({ type: "open", stream: 1, port: 1, session: "private" });
+    connection.receive(Buffer.concat([preamble, ...greeting, open, ping(1)]));
+    expect(sent.map((m) => m.type)).toEqual(["hello", "bye"]);
+    expect(sent[1]).toMatchObject({ reason: "protocol_error" });
+    expect(logs).toEqual(["Closed a connection (protocol_error): invalid stream frame"]);
+  }
 });
