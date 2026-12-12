@@ -1129,6 +1129,7 @@ export class Sessions implements ToolSessions {
    * runs closes when the turn ends. The next message resumes the conversation.
    */
   trustChanged(projectId: string): void {
+    this.#options.tools?.trustChanged?.(projectId);
     this.#commands.clearWhere(
       (id) => (this.#find(id)?.record ?? this.#store.session(id))?.project === projectId,
     );
@@ -1560,7 +1561,20 @@ export class Sessions implements ToolSessions {
         }
         const project = this.#projectOf(live);
         if (project === undefined) throw new Error("The session's project no longer exists");
-        const granted = adapter.tools === undefined ? undefined : this.#options.tools?.grant(id);
+        const granted =
+          adapter.tools === undefined
+            ? undefined
+            : this.#options.tools?.grant(
+                id,
+                adapter.capabilities.relayedServers
+                  ? {
+                      project: live.record.project,
+                      agent: adapter.id,
+                      env,
+                      scrub: (text) => live.secrets.scrub(text),
+                    }
+                  : undefined,
+              );
         const release = () => {
           granted?.revoke();
           this.#endHold(live, generation);

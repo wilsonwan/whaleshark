@@ -1,0 +1,245 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { isDeepStrictEqual } from "node:util";
+import type { AgentEnvironment } from "../agent-environment.ts";
+import type { AgentProcessRecorder } from "../agent-records.ts";
+import { commandEnvironment, startCommand, type Command } from "../mcp/command.ts";
+import type { McpList } from "../mcp/list.ts";
+import type { SessionClock } from "../timeline.ts";
+import type { Grant } from "./tokens.ts";
+import { RelayBudget } from "./relay-buffers.ts";
+import { RelayLink, refuse, startMs } from "./relay-link.ts";
+import type { decodeMessage } from "./relay-message.ts";
+
+export interface RelaySession {
+  project: string;
+  agent: string;
+  env: AgentEnvironment;
+  scrub: (text: string) => string;
+}
+
+export interface RelayOptions {
+  list: McpList;
+  folder: (session: string) => Promise<{ path: string }>;
+  trusted: (project: string) => boolean;
+  notice: (session: string, text: string) => void;
+  processes: AgentProcessRecorder;
+  log: (line: string) => void;
+  clock: SessionClock;
+}
+
+interface Route {
+  id: string;
+  name: string;
+  command: Command;
+  session: string;
+  context: RelaySession;
+  confirmed: boolean;
+  notified: boolean;
+  reading: AbortController;
+  link?: RelayLink;
+}
+
+export const perSession = 16;
+export const perMachine = 64;
+
+export class CommandRelay {
+  readonly budget = new RelayBudget();
+  #options: RelayOptions;
+  #grants = new Map<Grant, Map<string, Route>>();
+  #groups = new Map<string, Map<string, Promise<void>>>();
+  #count = 0;
+
+  constructor(options: RelayOptions) {
+    this.#options = options;
+    options.list.changed = (credential) => this.#refresh(credential);
+  }
+
+  offer(grant: Grant, context: RelaySession, url: string) {
+    const routes = new Map<string, Route>();
+    this.#grants.set(grant, routes);
+    const servers = this.#options.list.commands(context.project, context.agent).map((server) => {
+      routes.set(server.id, {
+        ...server,
+        context,
+        session: grant.session,
+        confirmed: false,
+        notified: false,
+        reading: new AbortController(),
+      });
+      return { name: server.name, url: url + "/s/" + server.id };
+    });
+    return {
+      servers,
+      confirmServers: (names: readonly string[]) => {
+        for (const route of routes.values()) {
+          if (names.includes(route.name)) route.confirmed = true;
+          else this.#withdraw(routes, route);
+        }
+      },
+    };
+  }
+
+  #withdraw(routes: Map<string, Route>, route: Route) {
+    routes.delete(route.id);
+    route.reading.abort();
+    route.link?.close();
+  }
+
+  #refresh(credential?: string) {
+    for (const routes of this.#grants.values()) {
+      const first = routes.values().next().value;
+      if (!first) continue;
+      const { project, agent } = first.context;
+      const commands = this.#options.list.commands(project, agent);
+      for (const route of routes.values()) {
+        const next = commands.find((server) => server.id === route.id);
+        if (!next || !isDeepStrictEqual(next.command, route.command)) this.#withdraw(routes, route);
+        else if (credential === route.id) {
+          route.reading.abort();
+          route.reading = new AbortController();
+          route.link?.close();
+        }
+      }
+    }
+  }
+
+  trustChanged(project: string) {
+    for (const routes of this.#grants.values()) {
+      for (const route of routes.values()) {
+        if (route.context.project !== project) continue;
+        route.reading.abort();
+        route.reading = new AbortController();
+        if (!this.#options.trusted(project)) route.link?.close();
+      }
+    }
+  }
+
+  revoke(grant: Grant) {
+    const routes = this.#grants.get(grant);
+    if (!routes) return;
+    this.#grants.delete(grant);
+    for (const route of routes.values()) this.#withdraw(routes, route);
+  }
+
+  stop() {
+    for (const grant of this.#grants.keys()) this.revoke(grant);
+    return Promise.all([...this.#groups.values()].flatMap((groups) => [...groups.values()]));
+  }
+
+  find(grant: Grant, id: string) {
+    const route = this.#grants.get(grant)?.get(id);
+    return route?.confirmed ? route : undefined;
+  }
+
+  handle(
+    route: Route,
+    req: IncomingMessage,
+    res: ServerResponse,
+    body: ReturnType<typeof decodeMessage>,
+    since: number,
+  ) {
+    const version = req.headers["mcp-protocol-version"];
+    if (Array.isArray(version)) return res.writeHead(400).end();
+    const accept = req.headers.accept
+      ?.split(",")
+      .map((item) => item.split(";")[0]?.trim().toLowerCase());
+    const method = req.method!;
+    if (
+      method !== "DELETE" &&
+      (!accept?.includes("text/event-stream") ||
+        (method === "POST" && !accept.includes("application/json")))
+    )
+      return res.writeHead(406).end();
+    const { clock, trusted, notice, log } = this.#options;
+    const elapsed = clock.now() - since;
+    if (req.headers["mcp-session-id"] !== undefined)
+      return route.link?.handle(res, method, version, body, elapsed);
+    if (!body || body.message.kind !== "request" || body.message.method !== "initialize")
+      return res.writeHead(400).end();
+    const { id } = body.message;
+    const { session, name, context } = route;
+    const refused = (limit: string) =>
+      log("Refused MCP work for " + route.id + " in session " + session + ": " + limit);
+    if (!trusted(context.project)) {
+      const message = "The MCP server " + name + " runs only in trusted projects.";
+      if (!route.notified) {
+        route.notified = true;
+        notice(session, message);
+      }
+      refused("project is not trusted");
+      return refuse(res, id, message);
+    }
+    if (route.link?.starting) {
+      refused("one start per address");
+      return refuse(res, id, "The MCP server is already starting.");
+    }
+    const groups = this.#groups.get(session) ?? new Map<string, Promise<void>>();
+    const previous = groups.get(route.id);
+    if (!previous && (this.#count >= perMachine || groups.size >= perSession)) {
+      refused("16 groups per session or 64 per machine");
+      return refuse(res, id, "Too many MCP servers are running");
+    }
+    route.link?.close();
+    let resolve!: () => void;
+    const done = new Promise<void>((finish) => {
+      resolve = finish;
+    });
+    groups.set(route.id, done);
+    this.#groups.set(session, groups);
+    if (!previous) this.#count++;
+    let child: ReturnType<typeof startCommand>;
+    const link = new RelayLink({
+      clock,
+      budget: this.budget,
+      scrub: context.scrub,
+      name,
+      refused,
+      ended: () => {
+        route.link = undefined;
+        route.reading.abort();
+        route.reading = new AbortController();
+        void Promise.all([previous, child?.stop()]).then(() => {
+          if (groups.get(route.id) === done) {
+            groups.delete(route.id);
+            this.#count--;
+            if (!groups.size) this.#groups.delete(session);
+          }
+          resolve();
+        });
+      },
+    });
+    route.link = link;
+    link.handle(res, method, version, body, elapsed);
+    const missing = "The MCP server " + name + " could not be started: its command was not found.";
+    const start = async () => {
+      await previous;
+      if (link.closed) return;
+      const { path } = await this.#options.folder(session);
+      if (link.closed) return;
+      const secrets = this.#options.list.environment(route.id);
+      if (!secrets) return link.close("The MCP server " + name + " needs a secret.");
+      const env = commandEnvironment(context.env, route.command, secrets);
+      if (link.closed || !trusted(context.project)) return link.close();
+      if (clock.now() - since >= startMs)
+        return link.close("The MCP server " + name + " did not start within 30 seconds.");
+      child = startCommand({
+        command: route.command,
+        env,
+        folder: path,
+        server: route.id,
+        session,
+        log,
+        processes: this.#options.processes,
+        output: (chunk) => link.read(chunk),
+        ended: (notFound) => link.close(notFound ? missing : undefined),
+      });
+      if (!child) return link.close(missing);
+      link.attach(
+        child.input,
+        Object.values(secrets),
+        [...Object.values(route.command.env), ...route.command.args].filter(Boolean),
+      );
+    };
+    void start().catch(() => link.close("The MCP server " + name + " could not be started."));
+  }
+}

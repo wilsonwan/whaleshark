@@ -43,7 +43,12 @@ function setup(options: { db?: DatabaseSync; clock?: TestClock; takesTools?: boo
       const grant = { session, token: `token-${grants.length + 1}`, revoked: 0 };
       grants.push(grant);
       return {
-        tools: { url: "http://127.0.0.1:9/mcp", token: grant.token, preAllowed: ["show_message"] },
+        tools: {
+          url: "http://127.0.0.1:9/mcp",
+          token: grant.token,
+          servers: [],
+          preAllowed: ["show_message"],
+        },
         revoke: () => grant.revoked++,
       };
     },
@@ -117,6 +122,7 @@ describe("the session token", () => {
     expect(last().options.tools).toEqual({
       url: "http://127.0.0.1:9/mcp",
       token: "token-1",
+      servers: [],
       preAllowed: ["show_message"],
     });
     expect(grants).toEqual([{ session: id, token: "token-1", revoked: 0 }]);

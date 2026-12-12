@@ -370,6 +370,7 @@ describe("the adapter's description", () => {
       spendReset: false,
       subagents: false,
       stopSubagent: false,
+      relayedServers: false,
       steer: true,
       images: true,
       files: true,
