@@ -9,6 +9,8 @@ import { ActionButton } from "./ActionButton";
 import { CommitBox } from "./CommitBox";
 import { FileLists } from "./FileLists";
 import { dropFocusRequest, focusPendingRequest, registerFocusTarget } from "./focus";
+import { PublishForm } from "./PublishForm";
+import { PullRequestSection } from "./PullRequestSection";
 import { GitDiff } from "./GitDiff";
 import { gitStoreFor } from "./holder";
 import {
@@ -156,22 +158,34 @@ function Loaded({
   if (repository === null) return <Message>This folder is not a Git repository.</Message>;
   return (
     <>
-      <div className="shrink-0">
+      <ScrollArea className={snapshot.form ? "flex-1" : "max-h-[70%] shrink-0"}>
         <Header repository={repository} />
+        <PullRequestSection
+          store={store}
+          snapshot={snapshot}
+          repository={repository}
+          moment={moment}
+        />
         <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
         <Notices status={status} running={agent} />
         <NoticeLine snapshot={snapshot} />
-        <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col border-t border-line">
-        <ScrollArea
-          aria-label="Files"
-          className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}
-        >
-          <FileLists store={store} snapshot={snapshot} repository={repository} moment={moment} />
-        </ScrollArea>
-        <GitDiff store={store} snapshot={snapshot} />
-      </div>
+        {snapshot.form ? (
+          <PublishForm store={store} snapshot={snapshot} repository={repository} moment={moment} />
+        ) : (
+          <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
+        )}
+      </ScrollArea>
+      {snapshot.form ? null : (
+        <div className="flex min-h-0 flex-1 flex-col border-t border-line">
+          <ScrollArea
+            aria-label="Files"
+            className={snapshot.chosen ? "max-h-[45%] shrink-0" : "flex-1"}
+          >
+            <FileLists store={store} snapshot={snapshot} repository={repository} moment={moment} />
+          </ScrollArea>
+          <GitDiff store={store} snapshot={snapshot} />
+        </div>
+      )}
     </>
   );
 }
@@ -188,10 +202,13 @@ function Body({
   agent: boolean;
 }) {
   const { status } = snapshot;
-  const moment: Moment = { connected, running: snapshot.running !== null };
+  const moment: Moment = {
+    connected: connected && status.kind === "shown",
+    running: snapshot.running !== null,
+  };
   const last =
     status.kind === "shown" ? status.status : status.kind === "failed" ? status.lastShown : null;
-  const shown = connected ? (status.kind === "shown" ? status.status : null) : last;
+  const shown = !connected || snapshot.form || status.kind === "shown" ? last : null;
   return (
     <>
       {connected ? null : (
@@ -208,7 +225,7 @@ function Body({
         <div className="flex flex-col items-start gap-2 px-3 py-2">
           <p className="text-error">{status.failure.message}</p>
           <Button onClick={store.retry}>Try again</Button>
-          <NoticeLine snapshot={snapshot} />
+          {shown ? null : <NoticeLine snapshot={snapshot} />}
         </div>
       ) : null}
       {shown ? (
@@ -220,7 +237,15 @@ function Body({
 
 export function GitView({ session }: { session: Session }) {
   const source = useGitSource();
-  const store = useMemo(() => gitStoreFor(source, session.id), [source, session.id]);
+  const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
+  const store = useMemo(() => gitStoreFor(source, session.id), [source, machine, session.id]);
+  const summary = JSON.stringify(session.pullRequest);
+  const previous = useRef({ store, summary });
+  useEffect(() => {
+    if (previous.current.store === store && previous.current.summary !== summary)
+      store.readPullRequest("directory");
+    previous.current = { store, summary };
+  }, [store, summary]);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
   const agent = agentRunning(session);

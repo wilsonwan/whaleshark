@@ -43,7 +43,11 @@ describe("where the view is", () => {
       repositories: { s1: repositoryOf({ branch: "alpha" }), s2: repositoryOf({ branch: "beta" }) },
     });
     await screen.findByText("alpha");
-    expect(git.calls.map((call) => call.session)).toEqual(["s1"]);
+    expect(git.calls.filter((c) => c.action !== "account").map((c) => c.session)).toEqual([
+      "s1",
+      "s1",
+      "s1",
+    ]);
   });
 
   test("a hidden tools pane reads nothing until it is shown", async () => {
@@ -52,7 +56,12 @@ describe("where the view is", () => {
     expect(git.calls).toEqual([]);
     await showGitTab();
     await screen.findByText("main");
-    expect(git.calls).toHaveLength(1);
+    expect(git.calls.map((c) => c.action)).toEqual([
+      "status",
+      "getPullRequest",
+      "account",
+      "refreshPullRequest",
+    ]);
   });
 
   test("when the open session changes it shows the new session's state", async () => {

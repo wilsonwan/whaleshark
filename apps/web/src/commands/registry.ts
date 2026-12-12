@@ -4,6 +4,13 @@ import { canCompact } from "../agent-line/compact";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
 import {
+  publishTarget,
+  canPublish,
+  showPublish,
+  canRefreshPullRequest,
+  refreshPullRequest,
+  pullRequestUrl,
+  openPullRequest,
   commitTarget,
   fetchGit,
   filesTarget,
@@ -254,7 +261,7 @@ export const commands: readonly Command[] = [
   {
     id: "git.push",
     title: "Git: Push",
-    words: ["remote", "upload", "origin", "publish"],
+    words: ["remote", "upload", "origin"],
     available: gitCommandAvailable,
     run: pushGit,
   },
@@ -265,6 +272,25 @@ export const commands: readonly Command[] = [
     available: gitCommandAvailable,
     run: showGitCommit,
     focusAfter: commitTarget,
+  },
+  {
+    id: "git.publish",
+    title: "Git: Publish",
+    available: canPublish,
+    run: showPublish,
+    focusAfter: publishTarget,
+  },
+  {
+    id: "git.refreshPullRequest",
+    title: "Git: Refresh pull request",
+    available: canRefreshPullRequest,
+    run: refreshPullRequest,
+  },
+  {
+    id: "git.openPullRequest",
+    title: "Git: Open pull request on GitHub",
+    available: () => !!pullRequestUrl(),
+    run: openPullRequest,
   },
 ];
 
