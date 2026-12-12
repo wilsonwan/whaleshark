@@ -200,6 +200,19 @@ class AttachCarrierTest {
     }
 
     @Test
+    fun theCarrierKeepsTheLast16KibibytesOfStandardError() =
+        runBlocking<Unit> {
+            for ((blankLines, message) in listOf(16_380 to "kept", 16_381 to "ept")) {
+                val errors = "kept" + "\n".repeat(blankLines)
+                server.behaviour = scripted(stderr = errors.toByteArray(), exit = 3)
+                assertEquals(
+                    CarrierEnd(CarrierEndReason.CommandEnded, message),
+                    ended(phone.carrier(server.address)),
+                )
+            }
+        }
+
+    @Test
     fun aServerThatStopsReadingEndsTheCarrierWhenTheQueueIsFull() =
         runBlocking<Unit> {
             server.behaviour = scripted(peer = { it.awaitExit() })
@@ -230,7 +243,7 @@ class AttachCarrierTest {
         }
 
     @Test
-    fun threeMissedKeepAlivesEndTheConnectionAndTwoDoNot() =
+    fun threeIntervalsWithoutAnAnswerEndTheConnectionAndTwoDoNot() =
         runBlocking<Unit> {
             LoopbackRelay(server.address).use { relay ->
                 phone.knownHosts.trust("machine-1", relay.address, server.hostKey)
@@ -251,8 +264,6 @@ class AttachCarrierTest {
 
                 settled()
                 relay.pause()
-                intervalPasses()
-                settled()
                 repeat(2) {
                     intervalPasses()
                     settled()
@@ -271,7 +282,8 @@ class AttachCarrierTest {
     fun aHealthyConnectionOutlivesManyKeepAlives() =
         runBlocking<Unit> {
             server.behaviour = scripted(peer = ::echoInput)
-            val limits = AttachLimits(keepAlive = KeepAlive(interval = 200.milliseconds))
+            val limits =
+                AttachLimits(keepAlive = KeepAlive(interval = 200.milliseconds, misses = 50))
             val carrier = phone.carrier(server.address, limits = limits)
             server.awaitProbes(10)
             echoed(carrier, "still here")

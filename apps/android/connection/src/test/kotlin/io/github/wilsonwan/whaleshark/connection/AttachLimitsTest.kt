@@ -306,21 +306,39 @@ class AttachLimitsTest {
     }
 
     @Test
-    fun aLinkThatIsDeadFromTheFirstProbeEndsAfterThreeMissesOf15Seconds() = runTest {
+    fun aLinkThatIsDeadFromTheStartEndsAfter45Seconds() = runTest {
         val carrier = attached(FakeSsh())
         val end = async { carrier.awaitEnd() }
-        end.completesAfter(60.seconds)
+        end.completesAfter(45.seconds)
         assertEquals(CarrierEndReason.NoKeepAliveAnswer, end.await().reason)
     }
 
     @Test
-    fun anAnswerStartsTheCountOfMissesAgain() = runTest {
+    fun aLinkEnds45SecondsAfterItsLastAnswerHoweverLateThatCame() = runTest {
+        val answered = CompletableDeferred<Unit>()
+        val ssh =
+            object : FakeSsh() {
+                override suspend fun probe() {
+                    if (answered.isCompleted) stop()
+                    delay(7.seconds)
+                    answered.complete(Unit)
+                }
+            }
+        val carrier = attached(ssh)
+        val end = async { carrier.awaitEnd() }
+        answered.await()
+        end.completesAfter(45.seconds)
+        assertEquals(CarrierEndReason.NoKeepAliveAnswer, end.await().reason)
+    }
+
+    @Test
+    fun anAnswerWithin45SecondsOfTheLastStartsTheCountAgain() = runTest {
         var probes = 0
         val ssh =
             object : FakeSsh() {
                 override suspend fun probe() {
                     probes++
-                    delay(40.seconds)
+                    delay(29.seconds)
                 }
             }
         val carrier = attached(ssh)

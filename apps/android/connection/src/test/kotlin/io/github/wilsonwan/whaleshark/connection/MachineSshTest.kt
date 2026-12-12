@@ -260,7 +260,7 @@ class MachineSshTest {
     @Test
     fun aCollectorThatIsBehindForManyKeepAlivesLosesNeitherEventsNorTheConnection() = sshTest {
         val ssh = ssh()
-        val limits = AttachLimits(keepAlive = KeepAlive(interval = 200.milliseconds))
+        val limits = AttachLimits(keepAlive = KeepAlive(interval = 200.milliseconds, misses = 50))
         val machine = machine(ssh.address, limits = limits)
         machine.start()
         machine.reaches<MachineState.Connected>()

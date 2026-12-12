@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -161,19 +162,15 @@ internal constructor(
     }
 
     private suspend fun keepAlive() {
-        var probe: Job? = null
-        var misses = 0
         while (true) {
             limits.keepAlive.awaitNext()
-            if (probe?.isActive != true) {
-                misses = 0
-                probe = work.launch { command.probe() }
-                continue
-            }
-            misses++
-            if (misses == limits.keepAlive.misses) {
-                end(CarrierEndReason.NoKeepAliveAnswer, "$name stopped answering.")
-                return
+            coroutineScope {
+                val limit = launch {
+                    repeat(limits.keepAlive.misses - 1) { limits.keepAlive.awaitNext() }
+                    end(CarrierEndReason.NoKeepAliveAnswer, "$name stopped answering.")
+                }
+                command.probe()
+                limit.cancel()
             }
         }
     }

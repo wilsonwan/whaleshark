@@ -66,8 +66,8 @@ sealed interface AttachResult {
 }
 
 /**
- * Sends a probe each [interval] unless one is unanswered. [misses] intervals in a row on the same
- * unanswered probe end the connection.
+ * Sends a probe [interval] after the last answer. [misses] intervals since that answer without
+ * another end the connection.
  */
 open class KeepAlive(val interval: Duration = 15.seconds, val misses: Int = 3) {
     open suspend fun awaitNext() = delay(interval)
