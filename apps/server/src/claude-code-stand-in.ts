@@ -3,7 +3,7 @@ import type { McpServerConfigForProcessTransport } from "@anthropic-ai/claude-ag
 import type { FakeTools, ToolsAccess } from "./fake-tool-scripts.ts";
 import { once } from "node:events";
 import { MessageChannel } from "node:worker_threads";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -546,7 +546,9 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
         process.on("SIGTERM", () => {});
         new MessageChannel().port1.on("message", () => {});
       }
-      writeFileSync(join(homedir(), "usage-started"), String(process.pid));
+      const marker = join(homedir(), "usage-started");
+      writeFileSync(marker + ".tmp", String(process.pid));
+      renameSync(marker + ".tmp", marker);
       return;
     }
     const available = !flags.includes("no-limits");
