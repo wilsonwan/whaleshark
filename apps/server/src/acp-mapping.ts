@@ -76,6 +76,7 @@ interface StoredCall {
   obscured?: boolean;
   textCut: boolean;
   outputCut: boolean;
+  emptyEdits?: number[];
   changesOmitted: number;
   changesBytes: number;
   size: number;
@@ -93,6 +94,7 @@ const callKey = (id: string, childSession?: string) => JSON.stringify([childSess
 interface ParsedContent {
   text: string | null;
   textCut: boolean;
+  emptyEdits?: number[];
   changes: FileChange[];
   changesBytes: number;
   omitted: number;
@@ -533,6 +535,7 @@ export class AcpMapping {
     const kind = existing?.call.kind ?? fields.kind ?? null;
     const parts: string[] = [];
     const changes: FileChange[] = [];
+    const emptyEdits: number[] = [];
     let omitted = 0;
     let unreadable = false;
     for (const part of content) {
@@ -550,6 +553,8 @@ export class AcpMapping {
         (part.oldText === undefined || part.oldText === null || typeof part.oldText === "string")
       ) {
         if (changes.length < maxChangesPerToolCall) {
+          if (kind === null && part.oldText != null && part.newText === "")
+            emptyEdits.push(changes.length);
           changes.push(
             fileChange(part.path, part.oldText, part.newText, kind, (line) => this.#sink.log(line)),
           );
@@ -561,7 +566,7 @@ export class AcpMapping {
       }
     }
     if (unreadable) this.#sink.drop("tool call content that could not be read");
-    const fitted = fitChanges(changes, omitted, maxContentBytes);
+    const fitted = { ...fitChanges(changes, omitted, maxContentBytes), emptyEdits };
     if (parts.length === 0) return { text: null, textCut: false, ...fitted };
     const joined = parts.join("\n");
     const kept = keepEnd(joined, maxContentBytes);
@@ -686,7 +691,7 @@ function sameAction(before: StoredCall, after: StoredCall, fields: ToolCallField
   const b = after.call;
   return (
     !after.obscured &&
-    a.kind === (fields.kind ?? b.kind) &&
+    (a.kind === null || a.kind === (fields.kind ?? b.kind)) &&
     a.name === b.name &&
     a.title === b.title &&
     a.input.json === b.input.json &&
@@ -733,6 +738,7 @@ function merge(
       ),
     textCut: content?.textCut ?? existing?.textCut ?? false,
     outputCut: output?.cut ?? existing?.outputCut ?? false,
+    emptyEdits: content?.emptyEdits ?? existing?.emptyEdits,
     changesOmitted: content?.omitted ?? existing?.changesOmitted ?? 0,
     changesBytes: content?.changesBytes ?? existing?.changesBytes ?? 0,
     size: 0,
@@ -819,9 +825,16 @@ function genericTool(stored: StoredCall): Tool {
     case "edit":
     case "delete":
     case "move":
-      return call.changes.length > 0
-        ? { kind: "edit", changes: [...call.changes], changesOmitted }
-        : otherTool(stored);
+      if (!call.changes.length) return otherTool(stored);
+      return {
+        kind: "edit",
+        changes: call.changes.map((change, index) =>
+          call.kind === "delete" && stored.emptyEdits?.includes(index)
+            ? { ...change, change: "deleted" }
+            : change,
+        ),
+        changesOmitted,
+      };
     case "read":
       return call.path === null
         ? otherTool(stored)

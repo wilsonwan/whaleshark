@@ -823,6 +823,11 @@ export const standInScripts: Record<string, StandInScript> = {
   },
   async "grok-check"(player) {
     const text = player.prompt;
+    if (
+      player.environmentNames.includes("STAND_IN_LATER_FAILURE") &&
+      text.includes("command-approved.txt")
+    )
+      return standInScripts["grok-pricing"]!(player);
     const create = text.startsWith("Create a file named ");
     const command = text.startsWith("Run this exact shell command once: ")
       ? text.split(": ")[1]
@@ -865,6 +870,22 @@ export const standInScripts: Record<string, StandInScript> = {
     if (text.startsWith("Change the word")) {
       if (!player.environmentNames.includes("STAND_IN_COMMAND_EDIT"))
         writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
+      if (player.environmentNames.includes("STAND_IN_FAILED_EDIT")) {
+        await player.update({
+          sessionUpdate: "tool_call",
+          toolCallId: player.callId(),
+          kind: "edit",
+          title: "Edit",
+          status: "failed",
+          locations: [{ path: "notes.txt" }],
+        });
+        await runTool(
+          player,
+          { kind: "execute", title: "ls", rawInput: { command: "ls" } },
+          { rawOutput: { exitCode: 0 } },
+        );
+        return { stopReason: "end_turn" };
+      }
       return standInScripts.check!({ ...player, turns: 3 });
     }
     if (text.startsWith("Run the command")) return askTool(player, { command: "cat notes.txt" });

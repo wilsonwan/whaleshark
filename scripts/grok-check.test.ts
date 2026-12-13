@@ -5,10 +5,11 @@ import type { AcpLogged } from "./acp-check.ts";
 import { readFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, onTestFinished } from "vite-plus/test";
+import { ClientConnection } from "../packages/protocol/src/index.ts";
+import { expect, test, onTestFinished, vi } from "vite-plus/test";
 import { acpStandInPath, grokStandInVersion } from "../apps/server/src/test-setups.ts";
 import { runAcpCheck, checkedAgents } from "./acp-check.ts";
-import { grokReport } from "./grok-check.ts";
+import { grokReport, grokFailure } from "./grok-check.ts";
 
 test.each([
   [false, "usage"],
@@ -19,6 +20,9 @@ test.each([
   [true, "mixed"],
   [true, "other"],
   [true, "wrong"],
+  [true, "later-failure"],
+  [true, "no-auto"],
+  [false, "failed-edit"],
   [true, "ignores-denial"],
   [false, "command-edit"],
   [false, "unchanged"],
@@ -60,10 +64,30 @@ ${script === "mixed" ? "export STAND_IN_MIXED=1" : ""}
 ${script === "ignores-denial" ? "export STAND_IN_IGNORES_DENIAL=1" : ""}
 ${script === "command-edit" || script === "unchanged" ? "export STAND_IN_COMMAND_EDIT=1" : ""}
 ${script === "unchanged" ? "export STAND_IN_UNCHANGED=1" : ""}
+${script === "later-failure" ? "export STAND_IN_LATER_FAILURE=1" : ""}
+${script === "failed-edit" ? "export STAND_IN_FAILED_EDIT=1" : ""}
 exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
     const lines: string[] = [];
+    if (script === "no-auto") {
+      const call = Reflect.get(ClientConnection.prototype, "call");
+      const spy = vi.spyOn(ClientConnection.prototype, "call").mockImplementation(async function (
+        this: ClientConnection,
+        method,
+        params,
+        options,
+      ) {
+        const response = await call.call(this, method, params, options);
+        if (method === "agents.list" && "agents" in response) {
+          for (const agent of response.agents)
+            if ("permissionModes" in agent)
+              agent.permissionModes = agent.permissionModes?.filter((m) => m.mode !== "auto");
+        }
+        return response;
+      });
+      onTestFinished(() => spy.mockRestore());
+    }
     const exit = await runAcpCheck({
       agent: "grok",
       approvals,
@@ -79,12 +103,39 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       out: (l) => lines.push(l),
       answer: async ({ details }) => {
         if (details.kind !== "approval") throw new Error("unexpected question");
-        const allow = script === "wrong" || !details.title.includes("denied");
+        const allow =
+          script === "wrong" || script === "later-failure" || !details.title.includes("denied");
         return { kind: "approval", choice: details.choices.find((c) => c.allows === allow)!.id };
       },
     });
     const report = lines.join("\n");
-    const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    const commands =
+      script === "no-auto"
+        ? []
+        : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "failed-edit") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("FAIL  turn 4: an edit");
+      expect(report).not.toContain("the agent used a command");
+      return;
+    }
+    if (script === "later-failure") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("pass  approval");
+      expect(report).toContain("FAIL  denial");
+      expect(report).toContain("FAIL  approve command");
+      expect(report).not.toContain("Running deny command");
+      expect(report).not.toContain("unverified  denial");
+      expect(report).toContain("unverified  deny command");
+      return;
+    }
+    if (script === "no-auto") {
+      expect(exit, report).toBe(0);
+      for (const step of ["approval", "denial", "approve command", "deny command"])
+        expect(report).toContain("not checked  " + step + ": auto is unavailable");
+      expect(report).not.toContain("FAIL");
+      return;
+    }
     if (usage) {
       expect(exit, report).toBe(0);
       expect(commands.filter((command) => command !== "--version")).toEqual([
@@ -135,12 +186,17 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       if (script === "auto-refused" && !approvals)
         expect(report).toContain("switch auto to full access: skipped");
       if (script === "full-pricing") {
+        expect(report).toContain("FAIL  switch auto to full access: This model");
+        expect(report).not.toContain("Running turn 2");
         expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
         expect(report.match(/FAIL  /gu)).toHaveLength(1);
       }
       return;
     }
     if (script === "pricing") {
+      expect(report).toContain("switch auto to full access: skipped");
+      expect(report).toContain("FAIL  turn 1: a reply: This model");
+      expect(report).not.toContain("unverified  turn 1");
       expect(exit, report).toBe(1);
       expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
       expect(report).toContain("unverified  turn 2: a command");
@@ -175,6 +231,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     if (script === "resume-plan") {
       expect(report).toContain("pass  turn 1: a reply");
       expect(report).toContain("FAIL  switch auto to full access: mode-other");
+      expect(report).not.toContain("Running turn 2");
       expect(report).toContain("session/resume: failed (mode-other)");
       expect(report).toContain("unsupported  HTTP MCP tools");
       return;
@@ -305,10 +362,24 @@ function transcript(path: string, fault = "") {
   return grokReport(exchanges(path, fault), "one")[0].passed;
 }
 
+test("Grok Build prompt failures require both error state and a failed turn end", () => {
+  const view = new CheckView();
+  const state = vi.spyOn(view, "state", "get").mockReturnValue("done");
+  const end = (outcome: "failed" | "stopped", seq: number) =>
+    view.applyItems([{ kind: "turn-end", id: String(seq), seq, rev: seq, time: 0, outcome }]);
+  end("failed", 1);
+  expect(grokFailure(view)).toBeUndefined();
+  state.mockReturnValue("error");
+  expect(grokFailure(view)).toContain("failed");
+  end("stopped", 2);
+  expect(grokFailure(view)).toBeUndefined();
+});
+
 test("the replacement needs a new initialization, full access and a prompt", () => {
   const entries = exchanges("session/resume", "full");
   const verify = (log: AcpLogged[]) => grokReport(log, "one", true, "auto", true)[0].passed;
   expect(verify(exchanges("session/resume"))).toBe(false);
+  expect(grokReport(entries.slice(0, 6), "one", false, "auto", true)[0].passed).toBe(false);
   expect(verify(entries)).toBe(true);
   expect(verify(entries.filter((_, index) => index !== 6))).toBe(false);
   expect(verify(entries.slice(0, -1))).toBe(false);

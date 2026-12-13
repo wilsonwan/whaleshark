@@ -19,6 +19,10 @@ import { antigravity } from "../apps/server/src/antigravity.ts";
 import type { Agent, ItemContent, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   runAcpCheck,
+  checkExit,
+  confirmedReplacement,
+  grokEdit,
+  AcpCheckView,
   modelListFailure,
   changedWord,
   checkAgentsList,
@@ -370,6 +374,74 @@ describe("checkCommand", () => {
     expect(checkCommand([command("declined")], "done").reason).toContain("is done");
     expect(checkCommand([command("done")], "error").passed).toBe(false);
   });
+});
+
+test("only failed steps change the check exit code", () => {
+  const failed = judgement("step", false);
+  const skipped = [
+    { ...failed, skipped: true },
+    judgement("step", "unverified"),
+    { ...failed, status: "unsupported" as const },
+  ];
+  expect(checkExit(skipped)).toBe(0);
+  expect(checkExit([...skipped, failed])).toBe(1);
+});
+
+test("replacement requires a successful prompt, opening evidence and full-access state", () => {
+  expect(confirmedReplacement(true, true, "full-access")).toBe(true);
+  expect(confirmedReplacement(false, true, "full-access")).toBe(false);
+  expect(confirmedReplacement(true, false, "full-access")).toBe(false);
+  expect(confirmedReplacement(true, true, "auto")).toBe(false);
+});
+
+test("only the command that produced the final contents can pass a completed edit turn", () => {
+  const project = mkdtempSync(join(tmpdir(), "edit-"));
+  try {
+    const path = join(project, "notes.txt");
+    const view = new AcpCheckView();
+    const expected = Buffer.from("one\ndeux\nthree\n");
+    const observed = view.watchFile(path, expected);
+    const ls = command("done");
+    const failed = command("declined");
+    const other = item({
+      kind: "tool",
+      status: "done",
+      duration: null,
+      tool: { kind: "read", path, lines: null },
+    });
+    const edit = item({
+      kind: "tool",
+      status: "done",
+      duration: null,
+      tool: {
+        kind: "edit",
+        changesOmitted: 0,
+        changes: [
+          {
+            path,
+            change: "modified",
+            binary: false,
+            linesOmitted: 0,
+            hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "deux" }] }],
+          },
+        ],
+      },
+    });
+    writeFileSync(path, expected);
+    view.applyItems([failed, ls]);
+    expect(observed()).toBe(failed.id);
+    expect(grokEdit(project, [ls], "done", ls.id).passed).toBe(true);
+    expect(grokEdit(project, [edit, ls], "done", ls.id).reason).not.toContain("used a command");
+    expect(grokEdit(project, [ls], "error", ls.id).passed).toBe(false);
+    expect(grokEdit(project, [ls], "done", "unrelated").passed).toBe(false);
+    for (const tool of [failed, other, agentItem("ls")])
+      expect(grokEdit(project, [tool, ls], "done", tool.id).passed).toBe(false);
+    writeFileSync(path, "unchanged");
+    expect(grokEdit(project, [ls], "done", ls.id).passed).toBe(false);
+    expect(grokEdit(project, [edit], "done", edit.id).passed).toBe(false);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
 });
 
 describe("checkResumeWord", () => {

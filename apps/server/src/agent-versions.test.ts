@@ -10,6 +10,7 @@ import {
   readProgramVersion,
   readExitCode,
   runProgram,
+  removedOrAbsent,
 } from "./agent-versions.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -142,6 +143,20 @@ describe("compareVersions and formatVersion", () => {
   });
 });
 
+test.each(["", "\\n"])(
+  "a missing conversation on stderr accepts the exact line ending %j",
+  async (suffix) => {
+    const expected = 'Error: conversation "test" not found';
+    const command = script("printf '" + expected + suffix + "' >&2; exit 1");
+    expect(
+      await removedOrAbsent(
+        { command, args: [], env: {}, cwd: folder, clock: new TestClock() },
+        expected,
+      ),
+    ).toBe(true);
+  },
+);
+
 describe("readExitCode", () => {
   const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
   const run = (body: string) =>
@@ -186,16 +201,19 @@ describe("runProgram", () => {
     expect(output).toEqual({ code: 3, stdout: "{}\n" });
   });
 
-  test("keeps at most 64 KiB of stdout", async () => {
-    const output = await runProgram({
-      command: script("head -c 200000 /dev/zero | tr '\\0' x"),
-      args: [],
-      env,
-      cwd: folder,
-      clock: new TestClock(),
-    });
-    expect(output?.stdout).toHaveLength(64 * 1024);
-  });
+  test.each([65536, 65537, 200000])(
+    "keeps at most 64 KiB of stdout from %i bytes",
+    async (size) => {
+      const output = await runProgram({
+        command: script("head -c " + size + " /dev/zero | tr '\\0' x"),
+        args: [],
+        env,
+        cwd: folder,
+        clock: new TestClock(),
+      });
+      expect(output?.stdout).toHaveLength(64 * 1024);
+    },
+  );
 
   test("an aborted signal ends the program's group and gives undefined", async () => {
     const pidFile = join(folder, "pid");

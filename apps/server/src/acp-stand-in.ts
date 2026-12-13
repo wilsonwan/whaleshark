@@ -151,13 +151,12 @@ if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
 const conversation = check || capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
 if (hookArgs[0] === "conversations") {
-  const id = hookArgs[3];
+  const id = hookArgs[3] ?? "";
   writeFileSync(join(homedir(), "cleanup-args"), JSON.stringify(hookArgs));
   if (
     hookArgs.length !== 4 ||
     hookArgs[1] !== "clean" ||
     hookArgs[2] !== "--yes" ||
-    !id ||
     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id)
   )
     process.exit(2);
@@ -381,7 +380,14 @@ function modeState(): Record<string, unknown> {
 function createSession(): string {
   mkdirSync(sessionsFolder, { recursive: true });
   for (let number = readdirSync(sessionsFolder).length + 1; ; number++) {
-    const id = agy && listing !== "bad-id" ? crypto.randomUUID() : standInSessionId(number);
+    const id =
+      listing === "upper-id"
+        ? "abcdef12-3456-7890-abcd-0123456789ab".toUpperCase()
+        : listing === "compact-id"
+          ? crypto.randomUUID().replaceAll("-", "")
+          : agy && listing !== "bad-id"
+            ? crypto.randomUUID()
+            : standInSessionId(number);
     try {
       writeFileSync(join(sessionsFolder, id), copilot ? "" : "0", { flag: "wx" });
       return id;
@@ -1132,6 +1138,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (knownSession(params) === undefined) return sessionNotFound(id);
     if (agy && listing === "record")
       writeFileSync(join(homedir(), "closed"), String(params?.sessionId));
+    if (listing === "close-timeout" || listing === "close-held") {
+      writeFileSync(join(homedir(), "closing"), "");
+      if (listing === "close-timeout") return;
+      await untilReleased(join(homedir(), "finish-close"));
+    }
     if (!capabilities.has("deaf-close")) await respond(id, listing === "bad-close" ? [] : {});
   } else {
     await fail(id, -32601, `The stand-in does not know ${method}`);

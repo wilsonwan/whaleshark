@@ -25,9 +25,10 @@ import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
 import { agentMode, copilot } from "./copilot.ts";
+import { AcpLink } from "./acp-stream.ts";
 import { AgentProcess } from "./agent-process.ts";
 import { grok } from "./grok.ts";
-import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
+import { formatVersion, readExitCode, readProgramVersion, type Version } from "./agent-versions.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
@@ -1029,8 +1030,77 @@ describe("stopping a turn of Antigravity", () => {
   });
 });
 
-test.each(["record", "bad-id", "absent", "wrong-id", "wrong-code", "extra", "hang-clean"])(
-  "Antigravity removes the listing session before any turn: %s",
+test("Antigravity drains and closes the link before stopping the listing process", async () => {
+  const settled = vi.spyOn(AcpLink.prototype, "settled");
+  const close = vi.spyOn(AcpLink.prototype, "close");
+  const request = vi.spyOn(AcpLink.prototype, "request");
+  const shutdown = vi.spyOn(AgentProcess.prototype, "close");
+  try {
+    const adapter = acpAdapter(antigravity, { locate: () => acpStandIn(), versions: acpVersions });
+    await adapter.listModels({ env: env(), signal: new AbortController().signal });
+    const last = request.mock.invocationCallOrder.at(-1)!;
+    expect(request.mock.calls.at(-1)?.[0]).toBe("session/close");
+    const closing = close.mock.invocationCallOrder[0]!;
+    expect(settled.mock.invocationCallOrder.some((n) => n > last && n < closing)).toBe(true);
+    expect(closing).toBeLessThan(shutdown.mock.invocationCallOrder[0]!);
+  } finally {
+    settled.mockRestore();
+    close.mockRestore();
+    request.mockRestore();
+    shutdown.mockRestore();
+  }
+});
+
+test("Antigravity requires close support before invoking cleanup", async () => {
+  const adapter = acpAdapter(antigravity, {
+    locate: () => acpStandIn({ capabilities: ["resume"] }),
+    versions: acpVersions,
+  });
+  await expect(
+    adapter.listModels({ env: env(), signal: new AbortController().signal }),
+  ).rejects.toThrow(/could not list/);
+  expect(existsSync(join(home, "cleanup-args"))).toBe(false);
+});
+
+const validId = "abcdef12-3456-7890-abcd-0123456789ab";
+test.each([
+  ["wrong flag", ["clean", "--all", validId]],
+  ["wrong verb", ["remove", "--yes", validId]],
+  ["extra argument", ["clean", "--yes", validId, validId]],
+  ["missing id", ["clean", "--yes"]],
+  ["empty id", ["clean", "--yes", ""]],
+  ["invalid id", ["clean", "--yes", "not-a-uuid"]],
+  ["running process", ["clean", "--yes", validId]],
+] as const)("the cleanup stand-in rejects %s", async (fault, args) => {
+  const program = acpStandIn({ listing: fault === "running process" ? "record" : "ordinary" });
+  expect(
+    await readExitCode({
+      ...program,
+      args: [...program.args, "conversations", ...args],
+      env: env(),
+      cwd: project,
+      clock: new TestClock(),
+    }),
+  ).toBe(2);
+});
+
+test("Antigravity advertises the recorded session capabilities only", async () => {
+  const run = await openWith(antigravity);
+  await run.session.startTurn("default", []);
+  await turnEnd(run);
+  const response = run.raw.find((line) => line.includes('"sessionCapabilities"'))!;
+  expect(JSON.parse(response).result.agentCapabilities.sessionCapabilities).toEqual({
+    resume: {},
+    close: {},
+    load: {},
+    list: {},
+    additionalDirectories: {},
+    fork: {},
+  });
+});
+
+test.each(["bad-close", "close-timeout", "close-held"])(
+  "Antigravity never runs cleanup after %s",
   async (listing) => {
     const clock = new TestClock();
     const adapter = acpAdapter(antigravity, {
@@ -1039,29 +1109,59 @@ test.each(["record", "bad-id", "absent", "wrong-id", "wrong-code", "extra", "han
       versions: acpVersions,
     });
     const result = adapter.listModels({ env: env(), signal: new AbortController().signal });
-    const args = join(home, "cleanup-args");
-    if (listing === "record" || listing === "absent") {
-      expect(await result).toHaveLength(8);
-      expect(readdirSync(join(home, ".acp-stand-in"))).toEqual([]);
-      if (listing === "record")
-        expect(JSON.parse(readFileSync(args, "utf8"))).toEqual([
-          "conversations",
-          "clean",
-          "--yes",
-          readFileSync(join(home, "closed"), "utf8"),
-        ]);
-    } else {
-      if (listing === "hang-clean") {
-        await vi.waitFor(() => expect(existsSync(args)).toBe(true), wait);
-        clock.advance(9999);
-        expect(clock.pending).toBe(1);
-        clock.advance(1);
+    if (listing !== "bad-close") {
+      await vi.waitFor(() => expect(existsSync(join(home, "closing"))).toBe(true), wait);
+      if (listing === "close-timeout") clock.advance(2000);
+      else {
+        clock.jump(30000);
+        writeFileSync(join(home, "finish-close"), "");
       }
-      await expect(result).rejects.toThrow(/could not list/);
-      expect(existsSync(args)).toBe(listing !== "bad-id");
     }
+    await expect(result).rejects.toThrow(/could not list/);
+    expect(existsSync(join(home, "cleanup-args"))).toBe(false);
   },
 );
+
+test.each([
+  "record",
+  "upper-id",
+  "compact-id",
+  "bad-id",
+  "absent",
+  "wrong-id",
+  "wrong-code",
+  "extra",
+  "hang-clean",
+])("Antigravity removes the listing session before any turn: %s", async (listing) => {
+  const clock = new TestClock();
+  const adapter = acpAdapter(antigravity, {
+    locate: () => acpStandIn({ listing }),
+    clock,
+    versions: acpVersions,
+  });
+  const result = adapter.listModels({ env: env(), signal: new AbortController().signal });
+  const args = join(home, "cleanup-args");
+  if (listing === "record" || listing === "absent") {
+    expect(await result).toHaveLength(8);
+    expect(readdirSync(join(home, ".acp-stand-in"))).toEqual([]);
+    if (listing === "record")
+      expect(JSON.parse(readFileSync(args, "utf8"))).toEqual([
+        "conversations",
+        "clean",
+        "--yes",
+        readFileSync(join(home, "closed"), "utf8"),
+      ]);
+  } else {
+    if (listing === "hang-clean") {
+      await vi.waitFor(() => expect(existsSync(args)).toBe(true), wait);
+      clock.advance(9999);
+      expect(clock.pending).toBe(1);
+      clock.advance(1);
+    }
+    await expect(result).rejects.toThrow(/could not list/);
+    expect(existsSync(args)).toBe(!["bad-id", "upper-id", "compact-id"].includes(listing));
+  }
+});
 
 test("Antigravity lists, confirms and keeps the selected model and level across mode changes", async () => {
   const run = await openWith(antigravity, {

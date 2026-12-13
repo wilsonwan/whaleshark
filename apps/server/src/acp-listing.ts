@@ -212,6 +212,7 @@ export async function isolatedAcp<T>(
       }
       const afterExit = !deletion && forget?.afterExit;
       if (afterExit) {
+        if (!facts.close || !closed) throw new Error(failed);
         await link.settled();
         link.close();
         await agent?.close();

@@ -188,6 +188,8 @@ const compactionCases = {
   absent: "items=0",
   auto: "trigger=auto",
   cancelled: "status=cancelled",
+  "stopped-refusal": "state=stopped",
+  "error-incomplete": "before=missing",
   timeout: "wait expired",
 };
 test.each([
@@ -222,7 +224,14 @@ test.each([
         if (name !== "compaction") return;
         if (setup === "timeout") throw new Error("wait expired");
         if (setup === "idle") vi.spyOn(view, "state", "get").mockReturnValueOnce("idle");
-        if (setup === "state" || setup === "failed" || setup === "broken")
+        if (setup === "stopped-refusal")
+          vi.spyOn(view, "state", "get").mockReturnValueOnce("stopped");
+        if (
+          setup === "state" ||
+          setup === "failed" ||
+          setup === "broken" ||
+          setup === "error-incomplete"
+        )
           vi.spyOn(view, "state", "get").mockReturnValueOnce("error");
         const after = view.itemsAfter.bind(view);
         vi.spyOn(view, "itemsAfter").mockImplementationOnce((seq) => {
@@ -231,6 +240,7 @@ test.each([
           switch (setup) {
             case "duplicate":
               return [item, item];
+            case "error-incomplete":
             case "before":
               return [{ ...item, tokensBefore: null }];
             case "after":
@@ -238,7 +248,8 @@ test.each([
             case "auto":
               return [{ ...item, trigger: "auto" }];
             case "cancelled":
-              return [{ ...item, status: "cancelled" }];
+              return [{ ...item, status: "cancelled", error: "Nothing to compact" }];
+            case "stopped-refusal":
             case "idle":
             case "failed":
             case "refused":

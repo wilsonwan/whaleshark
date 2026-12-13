@@ -130,19 +130,17 @@ function run(
       settle(undefined);
       return;
     }
-    const chunks: Buffer[] = [];
+    let captured: Buffer | undefined;
     let bytes = 0;
     (output === "stderr" ? child.stderr : child.stdout)?.on("data", (chunk: Buffer) => {
-      if (bytes >= maxOutputBytes) return;
-      const part = chunk.subarray(0, maxOutputBytes - bytes);
-      bytes += part.length;
-      chunks.push(part);
+      captured ??= Buffer.alloc(maxOutputBytes);
+      bytes += chunk.copy(captured, bytes);
     });
     child.stdout?.on("error", () => {});
     child.stderr?.on("error", () => {});
     child.once("error", () => settle(undefined));
     child.once("close", (code) => {
-      settle({ code, text: Buffer.concat(chunks).toString("utf8") });
+      settle({ code, text: captured?.toString("utf8", 0, bytes) ?? "" });
     });
   });
 }

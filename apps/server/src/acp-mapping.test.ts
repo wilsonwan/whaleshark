@@ -171,6 +171,21 @@ const added = (key: string, content: unknown) => ({ type: "item-added", key, con
 const changed = (key: string, content: unknown) => ({ type: "item-changed", key, content });
 const appended = (key: string, text: string) => ({ type: "text-appended", key, text });
 
+test.each([undefined, "execute", "edit"])(
+  "Antigravity waits for a kind before interpreting CommandLine: %s",
+  (kind) => {
+    const run = start(antigravity);
+    run.feed(
+      toolCall("t", { rawInput: { CommandLine: "ls" } }),
+      toolUpdate("t", { kind, status: "completed", content: [diff("file", "a", "b")] }),
+    );
+    expect(toolOf(run.events[0])?.kind).toBe("other");
+    expect(toolOf(run.events.at(-1))).toMatchObject(
+      kind === "execute" ? { kind: "command", command: "ls" } : { kind: kind ?? "other" },
+    );
+  },
+);
+
 describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
   const name = hooks.name;
 
@@ -526,6 +541,38 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
             ),
           ),
         ]);
+      });
+
+      test.each(["delete", "edit"])(
+        "a diff before %s has the same classification as a diff after it",
+        (kind) => {
+          const content = [
+            diff("empty", "old", ""),
+            diff("nonempty", "old", "new"),
+            diff("new", null, ""),
+          ];
+          const run = start(hooks);
+          run.feed(
+            toolCall("late", { content }),
+            toolUpdate("late", { kind, status: "completed" }),
+            toolCall("first", { kind, content, status: "completed" }),
+          );
+          expect(toolOf(run.events[1])).toEqual(toolOf(run.events[2]));
+        },
+      );
+
+      test.each(["delete", "edit"])("a conflicting diff cannot replace the initial %s", (kind) => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t", { kind }),
+          toolUpdate("t", {
+            kind: kind === "delete" ? "edit" : "delete",
+            content: [diff("file", "old", "")],
+          }),
+        );
+        expect(toolOf(run.events.at(-1))).toMatchObject({
+          changes: [{ change: kind === "delete" ? "deleted" : "modified" }],
+        });
       });
 
       test("a delete that leaves no text deletes a file", () => {
