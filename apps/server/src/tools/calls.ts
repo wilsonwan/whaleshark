@@ -138,6 +138,7 @@ export class ToolCalls {
       needsTurn: entry.needsTurn,
       ...(request.answered && { answered: request.answered }),
     };
+    let warning = "";
     const { signal } = running.controller;
     const dropped = () => running.controller.abort();
     request.signal.addEventListener("abort", dropped, { once: true });
@@ -156,6 +157,9 @@ export class ToolCalls {
             conversation: this.#options.conversation?.(),
             forge: this.#options.forge?.(),
             scrubGrant: request.scrubGrant,
+            onDispatch: (message) => {
+              warning = message;
+            },
             logDetail: (detail) => {
               logDetail = detail;
             },
@@ -171,7 +175,7 @@ export class ToolCalls {
       ]);
       if (signal.aborted || outcome === undefined) {
         return end(
-          { error: running.reason ?? cancelledText },
+          { error: (running.reason ?? cancelledText) + warning },
           "error",
           cancellationCodes.get(running.reason ?? cancelledText) ?? "cancelled",
         );

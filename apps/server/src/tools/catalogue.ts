@@ -67,6 +67,7 @@ export interface ToolCall<Input> {
   conversation?: Conversation;
   forge?: ForgeTools;
   scrubGrant?: (text: string) => string;
+  onDispatch?: (warning: string) => void;
   logDetail?: (detail: string) => void;
   started?: number;
   now: () => number;

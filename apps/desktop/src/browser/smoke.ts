@@ -1,4 +1,5 @@
-import { readPage } from "./reader";
+import type { BrowserActInput } from "@whaleshark/protocol";
+import { readPage, perform, settled } from "./reader";
 import { clean } from "./views";
 import { app, netLog, session, type BrowserWindow } from "electron";
 import { strict as assert } from "node:assert";
@@ -303,6 +304,8 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   await Promise.all([navigating, assert.rejects(readPage(wc, 0), /Document changed/)]);
   await wc.loadURL(origin + "/");
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
+  await drive(wc);
+  await wc.loadURL(origin + "/");
   placed.focus();
   assert.equal(
     await wc.executeJavaScript(`new Promise(resolve=>{
@@ -471,4 +474,325 @@ async function quietFailures(p: Electron.Session, origin: string) {
     }
   }
   assert.deepEqual(outputs, [false, false], "Failed toolbar and page loads must be silent");
+}
+
+async function drive(wc: Electron.WebContents) {
+  const document = randomBytes(16).toString("hex");
+  const outline = async (from = 0) => {
+    const page = await readPage(wc, from, undefined, "outline", document);
+    assert(page.part === "outline");
+    assert(Buffer.byteLength(JSON.stringify(page)) <= 8192);
+    assert.equal(page.document, document);
+    return page;
+  };
+  await wc.executeJavaScript(`
+    document.body.innerHTML='<h2>Title</h2><label for="t">Entry</label><input id="t" style="width:60px"><button id="go">Go</button><select id="s"><option>First</option><option>Next</option><option>Same</option><option>Same</option><option disabled>Disabled</option></select><input id="check" type=checkbox><input type=password id="pass"><input id="file" type=file><input autocomplete="one-time-code"><input autocomplete="cc-number"><textarea style="width:60px">private</textarea><button disabled>Off</button><span hidden>private</span><div style="height:200vh"></div>'
+    window.clicked=0
+    window.chosen=false
+    window.picker=false
+    window.gesture=false
+    window.pasted=false
+    document.addEventListener("paste",()=>window.pasted=true)
+    document.getElementById("file").addEventListener("change",()=>window.picker=true)
+    document.getElementById("s").onchange=()=>window.chosen=true
+    const tryPicker=document.getElementById("file").click.bind(document.getElementById("file"))
+    document.getElementById("go").onclick=()=>{
+      window.clicked++
+      window.gesture=navigator.userActivation.isActive
+      tryPicker()
+      dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))
+      window.popup=!!open("/")
+    }
+    Element.prototype.matches=()=>false
+    HTMLInputElement.prototype.setRangeText=()=>{throw Error()}
+    HTMLElement.prototype.click=()=>{throw Error()}
+    window.getComputedStyle=()=>({display:"none"})
+    true
+  `);
+  const page = await outline();
+  assert.equal(page.items.filter((item) => item.role === "textbox").length, 2);
+  assert(!JSON.stringify(page).includes("private"));
+  assert.deepEqual(
+    page.items.map(({ role, name }) => [role, name]),
+    [
+      ["heading", "Title"],
+      ["textbox", "Entry"],
+      ["button", "Go"],
+      ["combobox", ""],
+      ["checkbox", ""],
+      ["textbox", ""],
+      ["button", "Off"],
+    ],
+  );
+  assert.equal(page.items[0]!.level, 2);
+  assert(page.items.at(-1)!.disabled);
+  for (const { ref } of page.items) assert.match(ref, /^[a-f0-9]{32}$/);
+  const [, field, go, select, checkbox] = page.items;
+  const click = (ref: string) => perform(wc, { action: "click", document, ref });
+  const press = (key: Extract<BrowserActInput, { action: "press" }>["key"]) =>
+    perform(wc, { action: "press", document, key });
+  const choose = (text: string) =>
+    perform(wc, { action: "select", document, ref: select!.ref, text });
+  await assert.rejects(click(page.items.at(-1)!.ref), { code: "not_allowed" });
+  await perform(wc, {
+    action: "type",
+    document,
+    ref: field!.ref,
+    text: '");window.injected=true;//',
+  });
+  assert(
+    await wc.executeJavaScript(
+      `!window.injected && !pasted && document.activeElement.id==="t" && document.activeElement.value.endsWith("//")`,
+    ),
+  );
+  await press("Backspace");
+  assert(await wc.executeJavaScript(`document.activeElement.value.endsWith(";/")`));
+  await press("Tab");
+  assert.equal(await wc.executeJavaScript("document.activeElement.id"), "go");
+  await press("Enter");
+  await click(go!.ref);
+  assert(await wc.executeJavaScript("clicked===2 && !picker && !popup && !gesture"));
+  await assert.rejects(choose("Same"), { code: "not_allowed" });
+  await assert.rejects(choose("Disabled"), { code: "not_allowed" });
+  await choose("Next");
+  assert(await wc.executeJavaScript('chosen && document.getElementById("s").selectedIndex===1'));
+  await click(checkbox!.ref);
+  assert((await outline()).items.find((item) => item.role === "checkbox")!.checked);
+  await perform(wc, { action: "scroll", document, direction: "up" });
+  await perform(wc, { action: "scroll", document, direction: "down" });
+  assert(await wc.executeJavaScript("scrollY>0"));
+  for (const id of ["file", "pass"]) {
+    await wc.executeJavaScript(`document.getElementById("${id}").focus()`);
+    await assert.rejects(press("Enter"), { code: "not_allowed" });
+  }
+  await wc.executeJavaScript(`
+    const cover=document.createElement("div")
+    cover.style.cssText="position:fixed;inset:0;background:blue;z-index:99"
+    document.body.append(cover)
+    true
+  `);
+  await assert.rejects(click(go!.ref), { code: "not_allowed" });
+  await wc.executeJavaScript(
+    'cover.remove();document.getElementById("go").textContent="Changed";true',
+  );
+  await assert.rejects(click(go!.ref), { code: "not_found" });
+  const changed = (await outline()).items.find((item) => item.name === "Changed")!;
+  await wc.executeJavaScript(
+    'const original=document.getElementById("go"); original.replaceWith(original.cloneNode(true));true',
+  );
+  await assert.rejects(click(changed.ref), { code: "not_found" });
+  await wc.executeJavaScript('document.getElementById("go").replaceWith(original);true');
+  await assert.rejects(click(changed.ref), { code: "not_found" });
+  assert.equal(await wc.executeJavaScript("clicked"), 2);
+  await wc.executeJavaScript(`document.body.innerHTML="<button>B</button>".repeat(65);true`);
+  const first = await outline();
+  assert.equal(first.items.length, 64);
+  assert.equal(first.next, 64);
+  assert(first.truncated);
+  const last = await outline(64);
+  assert.equal(last.items.length, 1);
+  assert.equal(last.next, null);
+  await wc.executeJavaScript(
+    `document.body.innerHTML=("<button>"+"🦈".repeat(101)+"</button>").repeat(65);true`,
+  );
+  const large = await outline();
+  assert(large.next && large.next < 64 && large.next === large.items.length);
+  assert(large.items.every((item) => item.name === "🦈".repeat(100)));
+  await wc.executeJavaScript(
+    `document.body.innerHTML="<span></span>".repeat(5000)+"<button>late</button>";true`,
+  );
+  const limited = await outline();
+  assert(limited.truncated && limited.next === null && !limited.items.length);
+  await wc.executeJavaScript(`document.body.textContent="a".repeat(1048577);true`);
+  const huge = await outline();
+  assert(huge.truncated && huge.next === null);
+  await wc.executeJavaScript('document.body.innerHTML="<button>Again</button>";true');
+  const expired = (await outline()).items[0]!;
+  await readPage(wc, 0, undefined, "text", randomBytes(16).toString("hex"));
+  await assert.rejects(click(expired.ref), { code: "not_found" });
+  assert(await settled(wc));
+  async function check(name: string, run: () => Promise<void>) {
+    try {
+      await run();
+    } catch (error) {
+      throw new Error(name, { cause: error });
+    }
+  }
+  for (const kind of ["checkbox", "radio", "text", "textarea"]) {
+    await check("changed " + kind, async () => {
+      const text = kind === "text" || kind === "textarea";
+      await wc.executeJavaScript(
+        `document.body.innerHTML='${kind === "textarea" ? "<textarea></textarea>" : "<input type=" + kind + ">"}';true`,
+      );
+      const ref = (await outline()).items[0]!.ref;
+      await wc.executeJavaScript(
+        `document.body.firstElementChild.${text ? 'value="page"' : "checked=true"};true`,
+      );
+      await assert.rejects(
+        text ? perform(wc, { action: "type", document, ref, text: "new" }) : click(ref),
+        { code: "not_found" },
+      );
+      assert(
+        await wc.executeJavaScript(
+          `document.body.firstElementChild.${text ? 'value==="page"' : "checked===true"}`,
+        ),
+      );
+      assert.notEqual((await outline()).items[0]!.ref, ref);
+    });
+  }
+  await check("bounded field state stays in the guest", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<input>";document.body.firstElementChild.value="😀".repeat(2000);document.body.firstElementChild.focus();true',
+    );
+    const field = await outline();
+    assert.equal(field.items.length, 1);
+    assert(!JSON.stringify(field).includes("😀"));
+    await press("Backspace");
+    assert.equal(await wc.executeJavaScript("document.activeElement.value.length"), 3998);
+    await wc.executeJavaScript('document.activeElement.value="x".repeat(4001);true');
+    const oversized = await outline();
+    assert(!oversized.items.length && oversized.truncated && oversized.next === null);
+    await assert.rejects(press("Backspace"), { code: "not_allowed" });
+    assert.equal(await wc.executeJavaScript("document.activeElement.value.length"), 4001);
+  });
+  await check("a field changed by focus cannot receive text", async () => {
+    wc.debugger.attach();
+    try {
+      await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await wc.executeJavaScript(
+        'document.body.innerHTML="<input>";document.body.firstElementChild.onfocus=event=>event.target.value="page";true',
+      );
+      const ref = (await outline()).items[0]!.ref;
+      await assert.rejects(perform(wc, { document, action: "type", ref, text: "new" }), {
+        code: "not_allowed",
+      });
+      assert(await wc.executeJavaScript('document.activeElement.value==="page"'));
+    } finally {
+      wc.debugger.detach();
+    }
+  });
+  for (const key of ["Backspace", "Delete"] as const) {
+    await check(key + " preserves Unicode", async () => {
+      await wc.executeJavaScript(
+        `document.body.innerHTML="<input>";document.body.firstElementChild.focus();document.activeElement.value="A😀";document.activeElement.setSelectionRange(${key === "Backspace" ? "3,3" : "1,1"});true`,
+      );
+      await press(key);
+      assert(
+        await wc.executeJavaScript(
+          'document.activeElement.value==="A" && document.activeElement.selectionStart===1',
+        ),
+      );
+    });
+  }
+  for (const [key, start, end] of [
+    ["Home", 3, 0],
+    ["End", 0, 3],
+    ["ArrowLeft", 3, 1],
+    ["ArrowRight", 1, 3],
+  ] as const) {
+    await check(key + " moves the caret", async () => {
+      await wc.executeJavaScript(
+        `document.body.innerHTML="<input>";document.body.firstElementChild.focus();document.activeElement.value="A😀";document.activeElement.setSelectionRange(${start},${start});true`,
+      );
+      await press(key);
+      assert.equal(await wc.executeJavaScript("document.activeElement.selectionStart"), end);
+    });
+  }
+  for (const [key, start, end] of [
+    ["ArrowDown", 0, 2],
+    ["ArrowUp", 2, 0],
+    ["ArrowRight", 0, 2],
+    ["ArrowLeft", 2, 0],
+    ["Home", 2, 0],
+    ["End", 0, 2],
+  ] as const) {
+    await check(key + " selects an enabled option", async () => {
+      await wc.executeJavaScript(`
+        document.body.innerHTML="<select><option>A</option><option disabled>B</option><option>C</option></select>"
+        document.body.firstElementChild.focus()
+        document.activeElement.selectedIndex=${start}
+        window.events=[]
+        document.activeElement.oninput=()=>events.push("input")
+        document.activeElement.onchange=()=>events.push("change")
+        true
+      `);
+      await press(key);
+      assert.equal(await wc.executeJavaScript("document.activeElement.selectedIndex"), end);
+      assert.deepEqual(await wc.executeJavaScript("events"), ["input", "change"]);
+    });
+  }
+  await check("PageDown and PageUp scroll the page", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<div style=height:400vh></div>";scrollTo(0,0);true',
+    );
+    await press("PageDown");
+    assert(await wc.executeJavaScript("scrollY===innerHeight"));
+    await press("PageUp");
+    assert.equal(await wc.executeJavaScript("scrollY"), 0);
+  });
+  await check("shadow controls are not advertised", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<div></div><button>Outside</button>";document.body.firstElementChild.attachShadow({mode:"open"}).innerHTML="<button>Inside</button>";true',
+    );
+    assert.deepEqual(
+      (await outline()).items.map((item) => item.name),
+      ["Outside"],
+    );
+    assert((await readPage(wc, 0)).text.includes("Inside"));
+  });
+  await check("a changed selection invalidates the old reference", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<select><option>First</option><option>Second</option></select>";true',
+    );
+    const ref = (await outline()).items[0]!.ref;
+    await wc.executeJavaScript("document.body.firstElementChild.selectedIndex=1;true");
+    await assert.rejects(perform(wc, { document, action: "select", ref, text: "First" }), {
+      code: "not_found",
+    });
+    assert.equal(await wc.executeJavaScript("document.body.firstElementChild.selectedIndex"), 1);
+  });
+  await check("nested interactive target", async () => {
+    await wc.executeJavaScript(
+      `document.body.innerHTML='<button><span role="button">Child</span></button>';window.activated=false;document.body.firstElementChild.onclick=()=>window.activated=true;true`,
+    );
+    const parent = (await outline()).items[0]!;
+    await assert.rejects(click(parent.ref), { code: "not_allowed" });
+    assert.equal(await wc.executeJavaScript("activated"), false);
+  });
+  await check("bounded handle table across reads", async () => {
+    await wc.executeJavaScript("document.body.replaceChildren();true");
+    const refs = new Set<string>();
+    for (let i = 0; i < 79; i++) {
+      await wc.executeJavaScript(
+        `document.body.insertAdjacentHTML("afterbegin","<button>B</button>".repeat(64));true`,
+      );
+      const batch = await outline();
+      assert.equal(
+        batch.items.length,
+        i === 78 ? 8 : 64,
+        "batch " + i + " count " + batch.items.length,
+      );
+      for (const item of batch.items) refs.add(item.ref);
+      if (i === 78) assert(batch.truncated && batch.next === null);
+    }
+    assert.equal(refs.size, 5000);
+  });
+  await check("only the click's synchronous navigation is attributed to it", async () => {
+    await wc.executeJavaScript(`
+      document.body.innerHTML="<button>Route</button>"
+      document.body.firstElementChild.onclick=()=>history.pushState({}, "", "/clicked")
+      true
+    `);
+    const ref = (await outline()).items[0]!.ref;
+    assert.equal(await click(ref), new URL("/clicked", wc.getURL()).href);
+  });
+  await check("do not borrow real user activation", async () => {
+    await wc.executeJavaScript(
+      'document.body.innerHTML="<button>Go</button>";window.activated=false;document.body.firstElementChild.onclick=()=>window.activated=true;true',
+    );
+    const ref = (await outline()).items[0]!.ref;
+    assert(await wc.executeJavaScript("navigator.userActivation.isActive", true));
+    await assert.rejects(click(ref), { code: "not_allowed" });
+    assert.equal(await wc.executeJavaScript("activated"), false);
+  });
 }
