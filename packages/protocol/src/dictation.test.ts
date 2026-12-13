@@ -192,9 +192,12 @@ test("a full list of maximum length spellings fits in two megabytes", () => {
   expect(accepts(schema, { ...result, terms: [...terms, terms[0]] })).toBe(false);
 });
 
-test("old state and endings default to no clean-up and a switch alone is a setting", () => {
+test("old states preserve missing clean-up, old endings default to none and the switch works alone", () => {
   const { cleanUp: _, ...old } = dictationStateSchema.parse(eventExamples["dictation.changed"][0]);
-  expect(dictationStateSchema.parse(old).cleanUp).toBe(false);
+  for (const schema of [methods["dictation.subscribe"].result, events["dictation.changed"].data]) {
+    expect(schema.parse(old)).not.toHaveProperty("cleanUp");
+    expect(schema.parse({ ...old, cleanUp: false }).cleanUp).toBe(false);
+  }
   expect(accepts(dictationStateSchema, { ...old, cleanUp: 1 })).toBe(false);
   const configure = methods["dictation.configure"].params;
   for (const cleanUp of [true, false]) expect(configure.parse({ cleanUp })).toEqual({ cleanUp });

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
 import { readDesktop } from "../desktop/desktop";
 import { renderApp } from "../test/app";
+import { session } from "../test/sessions";
 import { allCapabilities, createAgentSource, deferred } from "../test/agents";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { Draft } from "../composer/drafts";
@@ -252,7 +253,7 @@ test("two drafts remain busy until both uploads settle and a refused start reads
 
 test("starting dictation reserves activity before microphone access and releases it on failure", async () => {
   const { desktop, raw } = api();
-  const source = createAgentSource({ sessions: [] });
+  const source = createAgentSource({ sessions: [session("a")] });
   const start = vi.fn(async () => {
     throw Error();
   });
@@ -261,8 +262,11 @@ test("starting dictation reserves activity before microphone access and releases
     microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
   });
   renderApp({ desktop, source, dictation });
-  const run = () =>
-    dictate(new Draft(), dictation, source, "a", "machine", document.createElement("textarea"));
+  const run = (id = "a") =>
+    dictate(new Draft(), dictation, source, id, "machine", document.createElement("textarea"));
+  run("missing");
+  expect(raw.busy).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
   run();
   expect(raw.busy).toHaveBeenCalledExactlyOnceWith("dictation", true);
   expect(raw.busy).toHaveBeenCalledBefore(start);
