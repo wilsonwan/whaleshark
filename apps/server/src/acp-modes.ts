@@ -43,7 +43,64 @@ export function currentMode(answer: unknown): string | null | undefined {
   return ids.every((id) => id === ids[0]) ? (readId(ids[0]) ?? null) : null;
 }
 
+export function permissionChoice(
+  hooks: AcpHooks,
+  mode: PermissionMode,
+  answer: unknown,
+  current?: string,
+) {
+  const setting = hooks.permissionOption;
+  const value = setting?.values[mode];
+  const id = hooks.modes?.[mode];
+  if (
+    !setting ||
+    !value ||
+    !id ||
+    !isObject(answer) ||
+    !Array.isArray(answer.configOptions) ||
+    hooks.clientAccepted?.(answer._meta) === false ||
+    hooks.modeAllowed?.(mode, answer.configOptions) === false
+  )
+    return;
+  const base = chooseMode(answer, id);
+  const actual = current ?? currentMode(answer);
+  if (!actual || !base) return;
+  const options = answer.configOptions.filter(
+    (entry: unknown) => isObject(entry) && entry.id === setting.id,
+  );
+  const [option] = options;
+  if (
+    options.length !== 1 ||
+    !isObject(option) ||
+    option.type !== "select" ||
+    !Array.isArray(option.options) ||
+    !option.options.some((entry: unknown) => isObject(entry) && entry.value === value)
+  )
+    return;
+  const permission: ModeTarget = { type: "config", configId: setting.id, value };
+  return {
+    base: actual === id,
+    current: actual === id && option.currentValue === value,
+    selector: base.target,
+    target: actual === id && option.currentValue !== value ? permission : base.target,
+  };
+}
+
+export function confirmsSelection(
+  target: ModeTarget | undefined,
+  choice: ReturnType<typeof permissionChoice>,
+  setting: string,
+) {
+  if (!target || !choice?.base) return false;
+  if (target.type === "mode") return true;
+  if (target.configId === setting) return choice.current;
+  return choice.selector.type === "config" && choice.selector.configId === target.configId;
+}
+
 export class AcpModes {
+  #settings?: unknown;
+  #current?: string;
+  #confirm?: (state: unknown) => void;
   readonly #hooks: AcpHooks;
   readonly #clock: SessionClock;
   readonly #targets = new Map<string, ModeTarget>();
@@ -127,6 +184,14 @@ export class AcpModes {
       this.#verified = confirmed && this.#hooks.modeAllowed?.(this.#mode, [], confirmed) === true;
       return this.#verified ? { outcome: "switched" } : this.#refused();
     }
+    if (this.#hooks.permissionOption) {
+      this.#settings = answer;
+      const choice = permissionChoice(this.#hooks, this.#mode, answer);
+      if (!choice) return this.#refused();
+      if (!choice.current) return undefined;
+      this.#verified = true;
+      return { outcome: "switched" };
+    }
     const id = currentMode(answer);
     if (id === null || !offeredModes(this.#hooks).some((offer) => offer.mode === this.#mode))
       return this.#refused();
@@ -146,6 +211,24 @@ export class AcpModes {
   /** True when the session must restore its mode. */
   update(update: Fields): boolean {
     if (this.#hooks.opening) return false;
+    if (this.#hooks.permissionOption) {
+      if (update.sessionUpdate === "config_option_update") {
+        this.#current = undefined;
+        this.#settings = update;
+        if (this.#confirm) {
+          this.#confirm(update);
+          return false;
+        }
+      } else if (update.sessionUpdate === "current_mode_update") {
+        this.#current = readId(update.currentModeId) ?? "";
+        if (this.#confirm && this.#current === this.#target(this.#mode)) return false;
+        if (this.#confirm) this.#confirm(undefined);
+      } else return false;
+      if (permissionChoice(this.#hooks, this.#mode, this.#settings, this.#current)?.current)
+        return false;
+      this.#verified = false;
+      return true;
+    }
     let id: string | null | undefined;
     if (update.sessionUpdate === "current_mode_update") id = readId(update.currentModeId) ?? null;
     else if (update.sessionUpdate === "config_option_update") {
@@ -190,8 +273,79 @@ export class AcpModes {
   }
 
   close() {
+    this.#confirm?.(undefined);
     this.#selection?.wake();
     this.#verified = false;
+  }
+
+  async #selectSettings(
+    mode: PermissionMode,
+    link: AcpLink,
+    sessionId: string,
+    limit: number,
+    observe?: (answer: unknown) => void,
+  ): Promise<ModeSwitch> {
+    const failed = { outcome: "failed", text: acpTexts.didNotAnswer(this.#hooks.name) } as const;
+    if (this.#settings === undefined) return failed;
+    for (let step = 0; step < 2; step++) {
+      const choice = permissionChoice(this.#hooks, mode, this.#settings, this.#current);
+      if (!choice) return this.#refused();
+      if (choice.current) {
+        this.#verified = true;
+        return this.remember(mode);
+      }
+      const { target } = choice;
+      const previous = this.#verified;
+      this.#verified = false;
+      let seen = false;
+      let mismatch = false;
+      let resolve: () => void = () => {};
+      const promise = new Promise<void>((wake) => {
+        resolve = wake;
+      });
+      this.#confirm = (state) => {
+        seen = true;
+        const next = permissionChoice(this.#hooks, mode, state);
+        mismatch ||= !confirmsSelection(target, next, this.#hooks.permissionOption!.id);
+        resolve();
+      };
+      const timer = this.#clock.setTimeout(resolve, limit);
+      try {
+        const answer =
+          target.type === "mode"
+            ? await link.request("session/set_mode", { sessionId, modeId: target.modeId }, limit)
+            : await link.request(
+                "session/set_config_option",
+                { sessionId, configId: target.configId, value: target.value },
+                limit,
+              );
+        if (isObject(answer) && ("configOptions" in answer || "modes" in answer)) {
+          observe?.(answer);
+          this.#confirm(answer);
+          this.#current = undefined;
+          this.#settings = answer;
+        } else if (target.type === "mode") return this.#refused();
+        await promise;
+        await link.settled();
+        if (!seen) this.#settings = undefined;
+        if (!seen || mismatch) return this.#refused();
+        if (permissionChoice(this.#hooks, mode, this.#settings, this.#current)?.current) {
+          this.#verified = true;
+          return this.remember(mode);
+        }
+      } catch (error) {
+        if (!(error instanceof RequestError) || (error.code !== -32602 && error.code !== -32601)) {
+          if (!seen) this.#settings = undefined;
+          return failed;
+        }
+        this.#verified = previous && !seen;
+        return this.#refused();
+      } finally {
+        this.#clock.clearTimeout(timer);
+        this.#confirm = undefined;
+      }
+    }
+    return this.#refused();
   }
 
   async select(
@@ -201,6 +355,8 @@ export class AcpModes {
     limit: number,
     observe?: (answer: unknown) => void,
   ): Promise<ModeSwitch> {
+    if (this.#hooks.permissionOption)
+      return this.#selectSettings(mode, link, sessionId, limit, observe);
     const id = this.#target(mode);
     if (this.#verified && id === this.#target(this.#mode)) {
       return this.#blocked.has(mode) ? this.#refused() : this.remember(mode);

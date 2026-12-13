@@ -430,6 +430,17 @@ export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): Chec
       problems.push("expected agent-enforced ask only");
     return result(name, problems, "ask enforced by Grok Build");
   }
+  if (hooks === copilot) {
+    const offered = agent.permissionModes;
+    if (
+      offered?.length !== 2 ||
+      offered[0].mode !== "ask" ||
+      offered[1].mode !== "auto" ||
+      offered.some((m) => m.enforcedBy !== "agent")
+    )
+      problems.push("expected agent-enforced ask and auto");
+    return result(name, problems, "ask and auto enforced by Copilot");
+  }
   const full = agent.permissionModes?.find((offered) => offered.mode === "full-access");
   if (full?.enforcedBy !== "app") {
     problems.push(`full-access is ${full ? `enforced by ${full.enforcedBy}` : "not offered"}`);
@@ -769,7 +780,7 @@ export async function runTurns(
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
     agent: hooks.id,
-    mode: hooks === grok ? "ask" : "full-access",
+    mode: hooks === grok || hooks === copilot ? "ask" : "full-access",
   });
   view.watch(session.id);
   view.applyItems((await client.call("timeline.subscribe", { session: session.id })).items);
@@ -780,7 +791,13 @@ export async function runTurns(
   );
   const tools = checkedTurns(client, view, session.id, options);
   const deadline = Date.now() + 120_000;
+  if (hooks === copilot) options.announce?.("Copilot in ask");
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
+  if (hooks === copilot && view.state === "error") {
+    const probe = await import("./copilot-check.ts");
+    const notes = probe.openingRefusal(await readEntries(), session.id);
+    if (notes) return { results, notes, session: session.id, agent, words: [] };
+  }
   if (conversation) {
     const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
     if (title) {
@@ -1075,7 +1092,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       if (interrupted) return interruptedCode();
       for (const check of results) {
-        const mark = !check.passed ? "FAIL" : check.skipped ? "skip" : "pass";
+        for (const line of check.refusal ?? []) out(line);
+        const mark = check.unverified
+          ? "unverified"
+          : !check.passed
+            ? "FAIL"
+            : check.skipped
+              ? "skip"
+              : "pass";
         out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
       }
       if (checkingGrok) return results.every((check) => check.passed) ? 0 : 1;
@@ -1102,7 +1126,52 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         readEntries,
         turns,
       );
+      if (probe && run.notes.length) {
+        for (const line of run.notes) out(line);
+        for (const name of [
+          "reply",
+          "command permission",
+          "stop",
+          "edit",
+          "conversation checks",
+          "resume",
+          "question",
+        ])
+          out("unverified  " + name + ": ask opening was refused");
+      }
       results.push(...run.results);
+      if (probe && view.session) {
+        const auto = await openSession(
+          connection.client,
+          view,
+          view.session.data.project,
+          "auto",
+          turns.person!.timing,
+          copilot.id,
+        );
+        const before = (await readEntries()).length;
+        const reply = await checkedTurns(connection.client, view, auto, turns).plain(
+          "Copilot in auto",
+          prompts.reply,
+          checkReply,
+        );
+        const log = await readEntries();
+        const refusal = probe.openingRefusal(log, auto);
+        if (refusal) {
+          for (const line of refusal) out(line);
+          out("unverified  reply: auto opening was refused");
+        }
+        results.push(
+          judgement(
+            "auto opening",
+            reply.passed && probe.copilotApprovalTurn(log, auto, before, prompts.reply, "auto"),
+          ),
+        );
+      }
+      if (probe && run.notes.length) {
+        await reportSettings();
+        return 1;
+      }
       words = run.words;
       session = run.session;
       version = run.agent?.version ?? null;
@@ -1124,7 +1193,17 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const beforeResume = words.length
         ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)
         : 0;
+      const beforeLoad = probe ? (await readEntries()).length : 0;
       results.push(await runResumeTurn(connection.client, view, session, turns));
+      if (probe && view.state === "error") {
+        const refusal = probe.openingRefusal((await readEntries()).slice(beforeLoad), session);
+        if (refusal) {
+          for (const line of refusal) out(line);
+          out("unverified  resume and question: ask opening was refused");
+          await reportSettings();
+          return 1;
+        }
+      }
       if (words.length) {
         const resumed = view.itemsAfter(beforeResume);
         const queued = (await connection.client.call("sessions.queue", { session })).entries;

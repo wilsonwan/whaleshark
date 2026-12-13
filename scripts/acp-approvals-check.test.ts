@@ -807,13 +807,19 @@ test("Copilot reports recognised values and bounds unknown policy data without p
     from({
       result: {
         modes: {
-          currentModeId: "interactive",
-          availableModes: [{ id: "autopilot" }, { id: hidden }],
+          currentModeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
+          availableModes: [
+            { id: "https://agentclientprotocol.com/protocol/session-modes#autopilot" },
+            { id: hidden },
+          ],
         },
         configOptions: [
           { id: "sandbox", currentValue: "on" },
           { id: "allow_all", currentValue: hidden },
-          { category: "mode", currentValue: "plan" },
+          {
+            category: "mode",
+            currentValue: "https://agentclientprotocol.com/protocol/session-modes#plan",
+          },
           { category: "permissions", currentValue: "manual" },
           { category: "permissions", currentValue: hidden },
         ],
@@ -843,7 +849,7 @@ test("Copilot reports recognised values and bounds unknown policy data without p
   const lines = approvalNotes(entries, copilot);
   expect(lines).toHaveLength(50);
   expect(lines.at(-1)).toHaveLength(600);
-  expect(lines[0]).toContain("interactive, autopilot, unknown, plan");
+  expect(lines[0]).toContain("Agent, Autopilot, unknown, Plan");
   expect(lines[2]).toContain("sandbox on, allow_all unknown, manual, unknown, assisted");
   expect(lines.join("")).not.toContain(hidden);
 });

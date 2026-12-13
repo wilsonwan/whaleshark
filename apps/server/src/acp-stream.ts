@@ -53,6 +53,7 @@ type Reply<T> = T | Promise<T>;
 export interface AcpLinkOptions {
   token?: string;
   onNotification?: (method: string, params: unknown, early: boolean) => boolean;
+  onPromptWritten?: () => void;
   onInvalidLine?: () => void;
   write: (text: string, written: () => void) => void;
   pauseOutput: () => void;
@@ -188,8 +189,10 @@ export class AcpLink {
             (sent.method === "session/new" ||
               sent.method === "session/load" ||
               sent.method === "session/resume");
-          options.write(text, () => {
+          options.write(text, (error?: Error | null) => {
+            if (error) return;
             if (opening) this.#openingWritten = true;
+            if (isRecord(sent) && sent.method === "session/prompt") options.onPromptWritten?.();
           });
         } else {
           this.#writing.add(replyId);

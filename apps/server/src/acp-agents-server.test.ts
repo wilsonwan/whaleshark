@@ -82,7 +82,12 @@ function listing(
             { mode: "auto", enforcedBy: "agent" },
           ]
         : []),
-      { mode: "full-access", enforcedBy: "app" },
+      ...(hooks === copilot
+        ? [
+            { mode: "ask", enforcedBy: "agent" },
+            { mode: "auto", enforcedBy: "agent" },
+          ]
+        : [{ mode: "full-access", enforcedBy: "app" }]),
     ],
     capabilities:
       hooks === antigravity

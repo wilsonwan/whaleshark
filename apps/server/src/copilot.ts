@@ -2,18 +2,20 @@ import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 
-function offersOff(options: unknown): boolean {
-  if (!Array.isArray(options)) return false;
-  const values = new Set<string>();
-  for (const entry of options) {
-    if (!isObject(entry) || typeof entry.name !== "string" || !entry.name.trim()) return false;
-    const value = readId(entry.value);
-    if (!value || values.has(value)) return false;
-    const label = entry.name.trim().toLowerCase();
-    if ((label === "on" || label === "off") && label !== value) return false;
-    values.add(value);
-  }
-  return values.has("off");
+const prefix = "https://agentclientprotocol.com/protocol/session-modes#";
+export const agentMode = prefix + "agent";
+export function copilotModeName(id: unknown) {
+  if (id === agentMode) return "Agent";
+  if (id === prefix + "plan") return "Plan";
+  if (id === prefix + "autopilot") return "Autopilot";
+  return "unknown";
+}
+
+export function copilotPermission(options: readonly unknown[]) {
+  const matches = options.filter((option) => isObject(option) && option.id === "allow_all");
+  const [option] = matches;
+  const value = matches.length === 1 && isObject(option) ? option.currentValue : undefined;
+  return value === "auto" || value === "off" || value === "on" ? value : "unknown";
 }
 
 export function copilotPolicy(options: readonly unknown[]): boolean {
@@ -23,12 +25,21 @@ export function copilotPolicy(options: readonly unknown[]): boolean {
     const id = readId(option.id);
     if (!id || seen.has(id)) return false;
     seen.add(id);
-    if (id === "sandbox" || id === "allow_all") {
-      if (option.type !== "select" || option.currentValue !== "off" || !offersOff(option.options))
-        return false;
-    } else if (option.category === "permissions") return false;
+    if (id === "mode" && (option.type !== "select" || option.category !== "mode")) return false;
+    if (id !== "allow_all") continue;
+    if (option.type !== "select" || !Array.isArray(option.options)) return false;
+    const values = new Set<string>();
+    for (const entry of option.options) {
+      if (!isObject(entry) || typeof entry.name !== "string" || !entry.name.trim()) return false;
+      const value = readId(entry.value);
+      if (!value || values.has(value)) return false;
+      const label = entry.name.trim().toLowerCase();
+      if ((label === "on" || label === "off") && label !== value) return false;
+      values.add(value);
+    }
+    if (!values.has("off")) return false;
   }
-  return seen.has("sandbox") && seen.has("allow_all");
+  return copilotPermission(options) !== "unknown";
 }
 
 export const copilot: AcpHooks = {
@@ -92,7 +103,8 @@ export const copilot: AcpHooks = {
     "config",
     "settings",
   ],
-  modes: { "full-access": "app" },
-  fullAccessBase: "interactive",
-  modeAllowed: (mode, options) => mode === "full-access" && copilotPolicy(options),
+  modes: { ask: agentMode, auto: agentMode },
+  permissionOption: { id: "allow_all", values: { ask: "off", auto: "auto" } },
+  modeAllowed: (_, options) => copilotPolicy(options),
+  referenceOnPrompt: true,
 };

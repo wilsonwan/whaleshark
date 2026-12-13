@@ -2,11 +2,12 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual } from "node:util";
+import { permissionChoice } from "../apps/server/src/acp-modes.ts";
 import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { copilot } from "../apps/server/src/copilot.ts";
+import { copilot, copilotModeName, copilotPermission } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
 import {
@@ -71,7 +72,7 @@ const prompts = {
   trusted: trustPrompt,
 };
 type Step = keyof typeof prompts;
-type Verdict = CheckResult & { skipped?: boolean };
+type Verdict = CheckResult & { skipped?: boolean; refusal?: string[]; unverified?: boolean };
 type Client = Pick<ClientConnection, "call">;
 
 function skip(name: string, reason: string): Verdict {
@@ -487,18 +488,15 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     "mcp/message",
   ]);
   const isCopilot = hooks.id === copilot.id;
-  const knownModes = new Set(
-    isCopilot
-      ? ["interactive", "plan", "autopilot"]
-      : [...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"],
-  );
+  const knownModes = new Set([...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"]);
   const policy = new Set<string>();
+  const effective = new Set<string>();
   let trust = false;
   const methods = new Set<string>();
   const modes = new Set<string>();
   const add = (id: unknown) => {
     if (modes.size < maxListed && typeof id === "string")
-      modes.add(knownModes.has(id) ? id : isCopilot ? "unknown" : "(other)");
+      modes.add(isCopilot ? copilotModeName(id) : knownModes.has(id) ? id : "(other)");
   };
   for (const { direction, message } of entries) {
     if (direction !== "from") continue;
@@ -513,17 +511,24 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     if (!isFields(state)) continue;
     const { modes: offered, configOptions } = state;
     if (isCopilot) {
+      if (Array.isArray(configOptions)) {
+        for (const mode of ["ask", "auto"] as const)
+          if (permissionChoice(copilot, mode, state)?.current) effective.add(mode);
+      }
       if (isFields(offered)) add(offered.currentModeId);
       if (state.sessionUpdate === "current_mode_update") add(state.currentModeId);
     }
     if (isFields(offered) && Array.isArray(offered.availableModes))
       for (const mode of offered.availableModes) if (isFields(mode)) add(mode.id);
+    const reported =
+      isCopilot && Array.isArray(configOptions) ? copilotPermission(configOptions) : "unknown";
     if (Array.isArray(configOptions))
       for (const option of configOptions) {
         if (!isFields(option)) continue;
         if (isCopilot) {
           const value = option.currentValue;
-          if (option.id === "sandbox" || option.id === "allow_all")
+          if (option.id === "allow_all") policy.add("allow_all " + reported);
+          else if (option.id === "sandbox")
             policy.add(`${option.id} ${value === "on" || value === "off" ? value : "unknown"}`);
           else if (option.category === "permissions")
             policy.add(
@@ -550,6 +555,7 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     ...(isCopilot
       ? [
           describe("Reported permission values", policy),
+          describe("Confirmed settings", effective),
           `Folder trust request: ${trust ? "observed" : "not observed"}`,
         ]
       : []),
@@ -729,7 +735,10 @@ export async function runApprovalChecks(
   const marker = join(trustProject, "..", "mcp-started");
   let session: string | undefined;
   let currentMode: PermissionMode | undefined;
+  const refused = new Set<PermissionMode>();
   const run = async (step: Step, mode: PermissionMode, id = main.id) => {
+    if (refused.has(mode))
+      return { ...skip(step, mode + " opening was refused"), unverified: true };
     if (!modes.has(mode)) return skip(step, `${mode} is unavailable`);
     if (step === "switch") {
       if (!session || currentMode === mode) return skip(step, "no open session in a lower mode");
@@ -756,9 +765,20 @@ export async function runApprovalChecks(
       view.state === "error" &&
       (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false
     ) {
+      const refusal = probe?.openingRefusal(await readEntries(), session);
       modes.delete(mode);
       session = undefined;
       currentMode = undefined;
+      if (refusal) {
+        refused.add(mode);
+        return {
+          name: step,
+          passed: false,
+          unverified: true,
+          refusal,
+          reason: mode + " opening was refused",
+        };
+      }
       return skip(step, `${mode} was refused at launch`);
     }
     const items = view.itemsAfter(since);
@@ -777,7 +797,7 @@ export async function runApprovalChecks(
         view.session?.data.mode !== mode ||
         items[0].text !== text ||
         items.slice(1).some((item) => item.kind === "user") ||
-        !probe.copilotApprovalTurn(log, session, before, text)
+        !probe.copilotApprovalTurn(log, session, before, text, mode)
       )
         return result(step, ["unverified Copilot session, turn or effective policy"], "");
       if (
@@ -837,7 +857,10 @@ export async function runApprovalChecks(
     return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
   }
   await check("accept-edits", "accept-edits");
-  await check("question", currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask");
+  await check(
+    "question",
+    probe ? "ask" : (currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask"),
+  );
   await check("switch", "full-access");
   await check("auto", "auto");
 
@@ -865,11 +888,14 @@ export async function runApprovalChecks(
   for (const trust of ["untrusted", "trusted"] as const) {
     await rm(marker, { force: true });
     await client.call("projects.setTrust", { project: fixture.id, trust });
-    await check(trust, "full-access", fixture.id);
+    await check(trust, probe ? "ask" : "full-access", fixture.id);
   }
   if (probe) {
     const missing = results.filter(
-      (check) => check.skipped && ["question", "untrusted", "trusted"].includes(check.name),
+      (check) =>
+        check.skipped &&
+        !check.unverified &&
+        ["question", "untrusted", "trusted"].includes(check.name),
     );
     if (missing.length)
       results.push(

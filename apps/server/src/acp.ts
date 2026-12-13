@@ -106,6 +106,12 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   hooks = checkedHooks(hooks);
+  const option = hooks.permissionOption;
+  if (
+    option &&
+    (!readId(option.id) || offeredModes(hooks).some(({ mode }) => !readId(option.values?.[mode])))
+  )
+    throw new Error("Invalid ACP permission option");
   if (hooks.clientMeta !== undefined) {
     const encoded = JSON.stringify(hooks.clientMeta);
     const clientMeta: unknown =
@@ -700,7 +706,14 @@ class AcpSession implements AdapterSession {
       if (this.#opened) this.#fail(acpTexts.unconfirmed(this.#hooks.name));
       else this.#link?.close();
     };
+    let pendingReference = this.#hooks.referenceOnPrompt && open.reference === undefined;
     const link = new AcpLink({
+      onPromptWritten: () => {
+        if (pendingReference && this.#sessionId && !this.#ended() && !this.#outputEnded) {
+          pendingReference = false;
+          open.report({ type: "reference", reference: this.#sessionId });
+        }
+      },
       ...(evidence && {
         onInvalidLine: refuse,
         onNotification: (method: string, params: unknown, early: boolean) => {
@@ -816,7 +829,8 @@ class AcpSession implements AdapterSession {
         );
       this.#sessionId = sessionId;
       this.#mapping.setSession(sessionId);
-      if (!this.#evidence) this.#open.report({ type: "reference", reference: sessionId });
+      if (!this.#evidence && !this.#hooks.referenceOnPrompt)
+        this.#open.report({ type: "reference", reference: sessionId });
       return answered.result;
     }
     if (!readId(reference)) throw new AcpFailure(acpTexts.unreadableAnswer(name));

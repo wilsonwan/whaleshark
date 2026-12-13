@@ -17,7 +17,7 @@ import {
 } from "./acp-server-support.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
-import { copilot } from "./copilot.ts";
+import { agentMode, copilot } from "./copilot.ts";
 import {
   addProject,
   agentPids,
@@ -303,9 +303,13 @@ test("SIGTERM cancels the approval and the next send resumes the same session", 
   expect(lastAgentText(known(await timeline(client, session)))).toBe("default");
 });
 
-describe.each([antigravity, copilot])("questions in full access with $name", (hooks) => {
+describe.each([antigravity, copilot])("questions with $name", (hooks) => {
   test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
-    const { ask, finish } = await openSession("full-access", "acp", hooks);
+    const { ask, finish } = await openSession(
+      hooks === copilot ? "ask" : "full-access",
+      "acp",
+      hooks,
+    );
     const [request] = await ask("question");
     expect(request.details).toMatchObject({
       kind: "question",
@@ -344,7 +348,11 @@ describe.each([antigravity, copilot])("questions in full access with $name", (ho
   });
 
   test("an unsupported property and a URL are cancelled with one notice each", async () => {
-    const { client, session, items } = await openSession("full-access", "acp", hooks);
+    const { client, session, items } = await openSession(
+      hooks === copilot ? "ask" : "full-access",
+      "acp",
+      hooks,
+    );
     expect(await turn(client, session, "question-other")).toBe("done");
     const all = await items();
     expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
@@ -357,7 +365,11 @@ describe.each([antigravity, copilot])("questions in full access with $name", (ho
   test.each(["question-secret", "question-secret form", "question-secret field"])(
     "%s is cancelled and its contents reach neither the app nor the logs",
     async (script) => {
-      const { client, server, session, items } = await openSession("full-access", "acp", hooks);
+      const { client, server, session, items } = await openSession(
+        hooks === copilot ? "ask" : "full-access",
+        "acp",
+        hooks,
+      );
       expect(await turn(client, session, script)).toBe("done");
       const all = await items();
       expect(all.some((item) => item.kind === "request")).toBe(false);
@@ -471,8 +483,6 @@ describe("switching permission modes", () => {
 
 test.each([
   [antigravity, true, "full-access"],
-  [copilot, true, "full-access"],
-  [copilot, false, "full-access"],
   [copilot, true, "ask"],
   [copilot, false, "ask"],
   [copilot, true, "auto"],
@@ -538,7 +548,12 @@ test.each([
       timeout: 10000,
     });
     expect(
-      await refusal(client.client.call("sessions.setMode", { session, mode: "full-access" })),
+      await refusal(
+        client.client.call("sessions.setMode", {
+          session,
+          mode: hooks === copilot ? "ask" : "full-access",
+        }),
+      ),
     ).toMatchObject({ code: "session_busy" });
     expect(await switching).toMatchObject({ code: "timed_out" });
     releaseStartScript();
@@ -547,15 +562,15 @@ test.each([
     expect((await items()).at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed" });
     expect((await entityData(client, "session", session)).mode).toBe("ask");
     expect(await turn(client, session, "mode")).toBe("done");
-    expect(lastAgentText(await items())).toBe(hooks === copilot ? "interactive" : "default");
+    expect(lastAgentText(await items())).toBe(hooks === copilot ? agentMode : "default");
   },
 );
 
 test.each([
-  ["question", "ask-ending eof"],
+  ["question", "ask-ending eof question"],
   ["approval", "ask-ending eof trust"],
 ])("Copilot ending stdout withdraws an unanswered %s and ends the turn", async (kind, text) => {
-  const { session, client, items } = await openSession("full-access", "acp", copilot);
+  const { session, client, items } = await openSession("ask", "acp", copilot);
   await client.client.call("sessions.send", { session, text });
   const [request] = await waitForOpenRequests(client, session);
   expect(request.details.kind).toBe(kind);
@@ -569,7 +584,6 @@ test.each([
 const copilotModes = [
   { mode: "ask", enforcedBy: "agent" },
   { mode: "auto", enforcedBy: "agent" },
-  { mode: "full-access", enforcedBy: "app" },
 ];
 
 async function copilotOffers(client: ProtocolClient) {
@@ -588,7 +602,7 @@ function permissionReplies(session: string) {
 
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } });
 
-test("the simulated Copilot modes narrow only the missing judge until restart", async () => {
+test("the Copilot modes narrow only the missing judge until restart", async () => {
   const server = await begin("copilot-modes");
   const client = await connect();
   expect(await copilotOffers(client)).toEqual(copilotModes);
@@ -597,7 +611,7 @@ test("the simulated Copilot modes narrow only the missing judge until restart", 
   const session = await startSession(client, copilot.id, await addProject(client), "auto");
   expect(await turn(client, session, "copilot-judge")).toBe("error");
   expect(sentMethods(session)).not.toContain("session/prompt");
-  expect(await copilotOffers(client)).toEqual([copilotModes[0], copilotModes[2]]);
+  expect(await copilotOffers(client)).toEqual([copilotModes[0]]);
   await stop(server);
   await begin("copilot-modes");
   expect(await copilotOffers(await connect())).toEqual(copilotModes);
@@ -614,12 +628,13 @@ test("Copilot leaves a pending command with the person and never selects a lasti
     { id: "0", label: "Allow — Once", allows: true },
     { id: "1", label: "Deny — No", allows: false },
   ]);
-  await client.client.call("sessions.setMode", { session, mode: "full-access" });
+  await client.client.call("sessions.setMode", { session, mode: "auto" });
   expect(await waitForOpenRequests(client, session)).toEqual([pending]);
   const denied = await finish(pending, choose(pending, false));
   expect(denied.find((i) => i.kind === "tool")).toMatchObject({ status: "declined" });
-  expect(await turn(client, session, "copilot-ask")).toBe("done");
-  expect((await items()).filter((i) => i.kind === "request")).toHaveLength(1);
+  const [next] = await ask("copilot-ask");
+  await finish(next, choose(next, true));
+  expect((await items()).filter((i) => i.kind === "request")).toHaveLength(2);
   const [unknown] = await ask("copilot-ask unknown");
   expect(approval(unknown).subject.kind).toBe("tool");
   await finish(unknown, choose(unknown, false));
@@ -646,14 +661,10 @@ test("a sibling edit and the command passed on by the judge both need the person
   expect(permissionReplies(session)).toEqual([selected("once"), selected("no")]);
 });
 
-test.each(["ask", "auto", "full-access"] as const)(
+test.each(["ask", "auto"] as const)(
   "Copilot asks both questions in %s and accepts dismissal",
   async (mode) => {
-    const { ask, finish } = await openSession(
-      mode,
-      mode === "full-access" ? "acp" : "copilot-modes",
-      copilot,
-    );
+    const { ask, finish } = await openSession(mode, "copilot-modes", copilot);
     const [form] = await ask("copilot-question");
     expect(form.details).toMatchObject({
       kind: "question",
@@ -688,22 +699,22 @@ test.each(["mode-refused", "mode-error"] as const)(
           line.includes('"method":"session/set_config_option"') ||
           line.includes('"sessionUpdate":"config_option_update"'),
       );
-      expect(evidence).toEqual([
-        expect.stringContaining('"value":"assisted"'),
-        expect.stringContaining('"currentValue":"assisted"'),
-        expect.stringContaining('"value":"interactive"'),
-        expect.stringContaining('"currentValue":"interactive"'),
+      expect(evidence.slice(-4)).toEqual([
+        expect.stringContaining('"value":"auto"'),
+        expect.stringContaining('"currentValue":"auto"'),
+        expect.stringContaining('"value":"off"'),
+        expect.stringContaining('"currentValue":"off"'),
       ]);
     }
     expect(await copilotOffers(client)).toEqual(
-      script === "mode-refused" ? [copilotModes[0], copilotModes[2]] : copilotModes,
+      script === "mode-refused" ? [copilotModes[0]] : copilotModes,
     );
     expect(await turn(client, session, "mode")).toBe("done");
-    expect(lastAgentText(await items())).toBe("interactive");
+    expect(lastAgentText(await items())).toBe(agentMode);
   },
 );
 
-test.each(["sandbox", "unknown-sandbox"])(
+test.each(["sandbox", "unknown-sandbox", "sandbox-off"])(
   "a lower mode with %s cannot switch to full access",
   async (script) => {
     const { client, session, ask, finish } = await openSession("ask", "copilot-modes", copilot);
@@ -718,28 +729,27 @@ test.each(["sandbox", "unknown-sandbox"])(
   },
 );
 
-test.each(["plan", "autopilot"])(
-  "Copilot restores interactive after changing to %s",
-  async (mode) => {
-    const { client, session, items } = await openSession("full-access", "acp", copilot);
-    expect(await turn(client, session, "mode-self " + mode)).toBe("done");
-    const all = await items();
-    expect(all[1]).toMatchObject({ kind: "notice", text: acpTexts.modeChanged(copilot.name) });
-    expect(lastAgentText(all)).toBe("interactive");
-    expect(
-      rawEntries(session).some(
-        (line) =>
-          line.includes('"currentModeId":"' + mode + '"') && line.includes("current_mode_update"),
-      ),
-    ).toBe(true);
-    expect(
-      rawEntries(session).filter((l) => l.includes('"method":"session/set_config_option"')),
-    ).toEqual([expect.stringContaining('"value":"interactive"')]);
-  },
-);
+test.each(["plan", "autopilot"])("Copilot restores Agent after changing to %s", async (mode) => {
+  const { client, session, items } = await openSession("ask", "acp", copilot);
+  expect(await turn(client, session, "mode-self " + mode)).toBe("done");
+  const all = await items();
+  expect(all[1]).toMatchObject({ kind: "notice", text: acpTexts.modeChanged(copilot.name) });
+  expect(lastAgentText(all)).toBe(agentMode);
+  expect(
+    rawEntries(session).some(
+      (line) =>
+        line.includes(
+          '"currentModeId":"https://agentclientprotocol.com/protocol/session-modes#' + mode + '"',
+        ) && line.includes("current_mode_update"),
+    ),
+  ).toBe(true);
+  expect(
+    rawEntries(session).filter((l) => l.includes('"method":"session/set_config_option"')),
+  ).toEqual([expect.stringContaining(JSON.stringify(agentMode))]);
+});
 
 test("a withdrawn Copilot trust request grants nothing", async () => {
-  const { client, session, items, ask } = await openSession("full-access", "acp", copilot);
+  const { client, session, items, ask } = await openSession("ask", "acp", copilot);
   chooseStartScript("held-withdraw");
   await ask("trust-ask withdraw");
   releaseStartScript();
@@ -759,5 +769,5 @@ test("a live Copilot switch into ask returns the next command to a person", asyn
   expect(lastAgentText(items)).toBe(askText("reject_once"));
   expect((await entityData(client, "session", session)).mode).toBe("ask");
   expect(await turn(client, session, "mode")).toBe("done");
-  expect(lastAgentText(known(await timeline(client, session)))).toBe("interactive");
+  expect(lastAgentText(known(await timeline(client, session)))).toBe(agentMode);
 });

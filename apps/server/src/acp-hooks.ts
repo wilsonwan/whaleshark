@@ -110,6 +110,11 @@ export interface AcpHooks {
    * runs a command. Absent: the agent's mode is left as it starts.
    */
   readonly fullAccessBase?: string;
+  readonly referenceOnPrompt?: boolean;
+  readonly permissionOption?: {
+    id: string;
+    values: Partial<Record<PermissionMode, string>>;
+  };
   readonly modes?: Partial<Record<PermissionMode, string>>;
   /** Returning false for an empty list means the session must supply its own policy evidence. */
   readonly modeAllowed?: (

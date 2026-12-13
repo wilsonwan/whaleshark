@@ -5,9 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
-import { copilot, copilotPolicy } from "./copilot.ts";
+import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
-import { conversationHooks, acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
+import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
 import type { AgentProcessOptions } from "./agent-process.ts";
@@ -163,7 +163,7 @@ async function openWith(
     sessionId: "order",
     tools,
     folder,
-    mode: "full-access",
+    mode: hooks.permissionOption ? "ask" : "full-access",
     model: null,
     thinkingLevel: null,
     trusted: true,
@@ -344,6 +344,7 @@ async function peer(
   method = "session/new",
   hooks = antigravity,
   initializeMeta?: object,
+  promptWrite?: (written: () => void) => void,
 ) {
   const sent: Message[] = [];
   let send: (lines: string) => void = () => {};
@@ -355,8 +356,9 @@ async function peer(
       return {
         ...answeringProcess(options),
         write(text: string, written: () => void) {
-          written();
           const msg = JSON.parse(text) as Message;
+          if (msg.method === "session/prompt" && promptWrite) promptWrite(written);
+          else written();
           sent.push(msg);
           const { id } = msg;
           setImmediate(() => {
@@ -773,7 +775,7 @@ const policy = (sandbox = "off") =>
     currentValue: id === "sandbox" ? sandbox : "off",
     options: ["off", "on"].map((value) => ({ value, name: value })),
   }));
-const ordinary = (currentValue = "interactive", name = "Interactive", sandbox = "off") => ({
+const ordinary = (currentValue = agentMode, name = "Agent", sandbox = "off") => ({
   configOptions: [
     {
       id: "mode",
@@ -781,18 +783,18 @@ const ordinary = (currentValue = "interactive", name = "Interactive", sandbox = 
       type: "select",
       currentValue,
       options: [
-        { value: "interactive", name },
+        { value: agentMode, name },
         { value: "plan", name: "Plan" },
       ],
     },
     ...policy(sandbox),
   ],
 });
-const legacy = (currentModeId: string, name = "Interactive", sandbox = "off") => ({
+const legacy = (currentModeId: string, name = "Agent", sandbox = "off") => ({
   modes: {
     currentModeId,
     availableModes: [
-      { id: "interactive", name },
+      { id: agentMode, name },
       { id: "plan", name: "Plan" },
     ],
   },
@@ -804,6 +806,106 @@ const policyChange = (state: object, sessionId = "a1") =>
     params: { sessionId, update: { sessionUpdate: "config_option_update", ...state } },
   });
 
+const sandboxHooks: AcpHooks = {
+  ...acpTest,
+  modes: { ask: agentMode, auto: "assisted", "full-access": "app" },
+  fullAccessBase: agentMode,
+  modeAllowed: (mode, options) =>
+    mode !== "full-access" ||
+    options.some(
+      (o) =>
+        typeof o === "object" &&
+        o !== null &&
+        "id" in o &&
+        o.id === "sandbox" &&
+        "currentValue" in o &&
+        o.currentValue === "off",
+    ),
+};
+
+test.each([
+  "interactive",
+  agentMode.replace("#agent", "#plan"),
+  agentMode.replace("#agent", "#autopilot"),
+  agentMode.toUpperCase(),
+  agentMode + "/",
+  agentMode.split("#")[0],
+])("Copilot refuses a substitute for Agent: %s", async (id) => {
+  const run = await peer(
+    {
+      modes: { currentModeId: id, availableModes: [{ id, name: "Agent" }] },
+      configOptions: policy(),
+    },
+    () => "",
+    "session/new",
+    copilot,
+  );
+  await expect(run.session.startTurn("never", [])).rejects.toThrow();
+  expect(run.count("session/set_mode")).toBe(0);
+  expect(run.count("session/prompt")).toBe(0);
+  await run.session.close();
+});
+
+test("Copilot saves its reference only after the first prompt write completes", async () => {
+  const writes: (() => void)[] = [];
+  const run = await peer(
+    ordinary(),
+    () => "",
+    "session/new",
+    copilot,
+    undefined,
+    (done) => writes.push(done),
+  );
+  await run.session.startTurn("work", []);
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(run.events.filter((e) => e.type === "reference")).toEqual([]);
+  writes[0]!();
+  expect(run.events.filter((e) => e.type === "reference")).toEqual([
+    { type: "reference", reference: "a1" },
+  ]);
+  await run.session.close();
+});
+
+test("a failed permission exchange with no policy evidence closes without narrowing the offer", async () => {
+  const initial = ordinary();
+  initial.configOptions[2]!.options.push({ value: "auto", name: "Assisted" });
+  const run = await peer(
+    initial,
+    ({ method, id }) =>
+      method === "session/set_config_option"
+        ? line({ id, error: { code: -32603, message: "unrelated" } })
+        : "",
+    "session/new",
+    copilot,
+  );
+  await run.session.startTurn("work", []);
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+  expect(run.events.some((e) => e.type === "mode-refused")).toBe(false);
+  expect(run.events).toContainEqual(
+    expect.objectContaining({ type: "turn-ended", outcome: "failed" }),
+  );
+  await run.session.close();
+});
+
+test("Copilot refuses an empty selection reply without a confirming update", async () => {
+  const initial = ordinary();
+  initial.configOptions[2]!.currentValue = "on";
+  const run = await peer(
+    initial,
+    ({ method, id }) => (method === "session/set_config_option" ? response(id, {}) : ""),
+    "session/new",
+    copilot,
+  );
+  const failure = expect(run.session.startTurn("never", [])).rejects.toThrow(
+    "does not offer this mode",
+  );
+  await vi.waitFor(() => expect(run.count("session/set_config_option")).toBe(1));
+  run.clock.advance(30_000);
+  await failure;
+  expect(run.count("session/prompt")).toBe(0);
+  await run.session.close();
+});
+
 test("Copilot cannot open if initialization reports automation", async () => {
   const run = await peer(ordinary(), () => "", "session/new", copilot, {
     "github.com/copilot": { interactive: false },
@@ -813,11 +915,11 @@ test("Copilot cannot open if initialization reports automation", async () => {
   await run.session.close();
 });
 
-test.each([copilot, antigravity])(
+test.each([sandboxHooks, antigravity])(
   "$name checks whether a child needs its own evidence",
   async (hooks) => {
     const run = await peer(
-      hooks === copilot ? ordinary() : modeState("accept-edits"),
+      hooks === sandboxHooks ? ordinary() : modeState("accept-edits"),
       () => "",
       "session/new",
       hooks,
@@ -831,13 +933,13 @@ test.each([copilot, antigravity])(
           update: { sessionUpdate: "subagent_update", sessionId: "child" },
         },
       }) +
-        policyChange(ordinary("interactive", "Interactive", "on"), "child") +
+        policyChange(ordinary(agentMode, "Interactive", "on"), "child") +
         grant("child-request", { sessionId: "child" }) +
         grant("parent-request"),
     );
     await vi.waitFor(() => expect(JSON.stringify(run.sent)).toContain("parent-request"));
     const requests = run.events.filter((event) => event.type === "request");
-    if (hooks === copilot) {
+    if (hooks === sandboxHooks) {
       expect(requests).toMatchObject([
         { details: { kind: "approval", reason: "From a subagent." } },
       ]);
@@ -846,15 +948,34 @@ test.each([copilot, antigravity])(
       expect(requests).toHaveLength(0);
       expect(JSON.stringify(run.sent)).toContain("child-request");
     }
-    expect(run.sent.filter((message) => message.result)).toHaveLength(hooks === copilot ? 1 : 2);
+    expect(run.sent.filter((message) => message.result)).toHaveLength(
+      hooks === sandboxHooks ? 1 : 2,
+    );
     expect(run.sent.at(-1)?.result).toMatchObject({ outcome: { optionId: "yes" } });
     await run.session.close();
   },
 );
 
 test.each([
-  ["autopilot as an ordinary choice", ordinary("interactive", "Autopilot")],
-  ["legacy autopilot", legacy("interactive", "Autopilot")],
+  [
+    "a mode option without its category",
+    {
+      ...legacy(agentMode),
+      configOptions: [...policy(), { id: "mode", type: "select", currentValue: "plan" }],
+    },
+  ],
+  [
+    "a mode option of the wrong type",
+    {
+      ...legacy(agentMode),
+      configOptions: [
+        ...policy(),
+        { id: "mode", category: "mode", type: "boolean", currentValue: agentMode },
+      ],
+    },
+  ],
+  ["autopilot as an ordinary choice", ordinary(agentMode, "Autopilot")],
+  ["legacy autopilot", legacy(agentMode, "Autopilot")],
   ["automation", { ...ordinary(), _meta: { "github.com/copilot": { interactive: false } } }],
   [
     "two off choices",
@@ -892,32 +1013,32 @@ test.each([
   [
     "a configuration update naming plan for a legacy mode",
     true,
-    legacy("interactive"),
-    policyChange(ordinary("interactive", "Plan")),
+    legacy(agentMode),
+    policyChange(ordinary(agentMode, "Plan")),
   ],
-  ["a legacy reply naming plan", true, legacy("interactive", "Plan"), ""],
-  ["a legacy reply with a sandbox", true, legacy("interactive", "Interactive", "on"), ""],
-  ["a selection reply with a sandbox", false, ordinary("interactive", "Interactive", "on"), ""],
+  ["a legacy reply naming plan", true, legacy(agentMode, "Plan"), ""],
+  ["a legacy reply without permissions", true, { ...legacy(agentMode), configOptions: [] }, ""],
   [
-    "an update with a sandbox",
+    "a selection reply without permissions",
+    false,
+    { configOptions: ordinary().configOptions.slice(0, 2) },
+    "",
+  ],
+  [
+    "an update without permissions",
     false,
     ordinary(),
-    policyChange(ordinary("interactive", "Interactive", "on")),
+    policyChange({ configOptions: ordinary().configOptions.slice(0, 2) }),
   ],
   ["an update without policy", false, ordinary(), policyChange({})],
   ["an update without the mode", false, ordinary(), policyChange({ configOptions: policy() })],
-  [
-    "an update naming autopilot",
-    false,
-    ordinary(),
-    policyChange(ordinary("interactive", "Autopilot")),
-  ],
+  ["an update naming autopilot", false, ordinary(), policyChange(ordinary(agentMode, "Autopilot"))],
   [
     "a conflicting update after the reply",
     false,
     ordinary(),
     "",
-    policyChange(ordinary("interactive", "Interactive", "on")),
+    policyChange({ configOptions: ordinary().configOptions.slice(0, 2) }),
   ],
 ] as const)("Copilot refuses %s during selection", async (_, old, result, before, after = "") => {
   const method = old ? "session/set_mode" : "session/set_config_option";
@@ -937,18 +1058,18 @@ test.each([0, 1, 1024, 1025])("Copilot checks option ids and values of length %i
   const value = "x".repeat(length);
   const valid = length === 1 || length === 1024;
   expect(copilotPolicy([...policy(), { id: value }])).toBe(valid);
-  const [first, second] = policy();
+  const [second, first] = policy();
   expect(
     copilotPolicy([{ ...first, options: [...first.options, { value, name: "Other" }] }, second]),
   ).toBe(valid);
 });
 
-test("a partial policy update cannot promote Copilot ask to full access", async () => {
+test("a partial policy update cannot promote ask to full access", async () => {
   const run = await peer(
-    ordinary("interactive", "Interactive", "on"),
+    ordinary(agentMode, "Interactive", "on"),
     () => "",
     "session/new",
-    simulatedCopilot,
+    sandboxHooks,
   );
   await run.session.setMode("ask");
   await run.session.startTurn("work", []);
@@ -976,7 +1097,7 @@ test("a partial policy update cannot promote Copilot ask to full access", async 
 });
 
 test.each(["on", "off"])(
-  "a partially applied Copilot switch must reverify full access with sandbox %s",
+  "a partially applied switch must reverify full access with sandbox %s",
   async (sandbox) => {
     const state = (current: string, sandbox = "off") => {
       const [selector, ...policy] = ordinary(current, "Interactive", sandbox).configOptions;
@@ -988,7 +1109,7 @@ test.each(["on", "off"])(
       };
     };
     const run = await peer(
-      state("interactive"),
+      state(agentMode),
       ({ method, id, params }) => {
         if (method !== "session/set_config_option") return "";
         if (params.value === "assisted")
@@ -996,16 +1117,16 @@ test.each(["on", "off"])(
             policyChange(state("assisted")) +
             line({ id, error: { code: -32603, message: "Switch failed" } })
           );
-        return grant("during") + response(id, state("interactive", sandbox));
+        return grant("during") + response(id, state(agentMode, sandbox));
       },
       "session/new",
-      simulatedCopilot,
+      sandboxHooks,
     );
     await run.session.startTurn("work", []);
     expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
     expect(
       run.sent.filter((m) => m.method === "session/set_config_option").map((m) => m.params.value),
-    ).toEqual(["assisted", "interactive"]);
+    ).toEqual(["assisted", agentMode]);
     expect(JSON.stringify(run.sent)).not.toContain('"selected"');
     if (sandbox === "on")
       expect(run.events).toContainEqual(

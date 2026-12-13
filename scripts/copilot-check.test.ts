@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
+import { agentMode, copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
 import type { TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   checkedAgents,
@@ -51,12 +51,15 @@ test.each([
   "other home",
   "approvals",
   "approvals no-config",
+  "no-config",
+  "autopilot",
   "approvals denied",
 ])(
   "the Copilot check against the stand-in, %s",
   async (scenario) => {
     const approvals = scenario.startsWith("approvals");
-    const noConfig = scenario === "approvals no-config";
+    const noConfig = scenario.endsWith("no-config");
+    const autopilot = scenario === "autopilot";
     const noCommands = scenario === "no-commands";
     const denied = scenario === "approvals denied";
     const interrupted = scenario === "interrupted";
@@ -84,6 +87,7 @@ test.each([
     await writeFile(
       join(bin, "copilot"),
       `#!/bin/sh
+${autopilot ? 'if [ "$1" = "--acp" ]; then printf autopilot > stand-in-script; fi' : ""}
 ${noConfig ? 'if [ "$1" = "--acp" ]; then printf no-config > stand-in-script; fi' : ""}
 ${noCommands ? 'if [ "$1" = "--acp" ]; then printf no-commands > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.0.125.' 0 resume,close,check "$@"
@@ -106,7 +110,9 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
           signals.emit("SIGINT", "SIGINT");
           signal.throwIfAborted();
         }
-        if (approvals && details.kind === "approval" && requests.length === 3) {
+        if (approvals && details.kind === "approval" && requests.length === 3)
+          return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
+        if (approvals && details.kind === "approval" && requests.length === 6) {
           const root = (await readdir(home)).find((name) => name.startsWith("ws-acp-"))!;
           const folder = join(home, root, "trust");
           const marker = join(home, root, "mcp-started");
@@ -131,26 +137,37 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
     expect(code, report).toBe(
-      interrupted ? 130 : preauthorised || noConfig || denied || noCommands ? 1 : 0,
+      interrupted ? 130 : preauthorised || noConfig || autopilot || denied || noCommands ? 1 : 0,
     );
-    if (noConfig) {
-      expect(report).toContain("skip  question: full-access was refused at launch");
-      expect(report).toContain("skip  untrusted: full-access is unavailable");
-      expect(report).toContain("skip  trusted: full-access is unavailable");
-      expect(report).toContain("FAIL  required evidence");
+    if (noConfig || autopilot) {
+      expect(report).toContain("GitHub Copilot CLI does not offer this mode now.");
+      expect(report).toContain(autopilot ? "Mode: Autopilot" : "Mode: Agent");
+      expect(report).toContain(autopilot ? "allow_all: off" : "allow_all: unknown");
+      expect(report).not.toContain("agentclientprotocol.com");
+      expect(output).toContain("sandbox: not reported");
+      expect(report).toContain("unverified");
+      expect(report).not.toContain("FAIL  turn");
       return;
     }
     if (approvals) {
-      expect(requests).toEqual(["approval", "question", "approval"]);
+      expect(requests).toEqual([
+        "approval",
+        "approval",
+        "approval",
+        "question",
+        "approval",
+        "approval",
+      ]);
       expect(report).toContain("pass  question");
       expect(report).toContain(denied ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
-      expect(report).toContain("sandbox off");
+      expect(report).toContain("Confirmed settings: ask, auto");
+      expect(report).toContain("allow_all auto");
       expect(report).toContain("allow_all off");
       expect(report).toContain("Only existence, size and modification time");
       expect(report).not.toContain("brindlefluke");
-      for (const step of ["approval", "denial", "accept-edits", "auto", "switch"])
+      for (const step of ["accept-edits", "switch"])
         expect(report).toContain("skip  " + step + ":");
       expect(await readFile(join(home, ".copilot", "config.json"), "utf8")).toBe("{}");
       expect(await readdir(join(home, ".copilot"))).toEqual(["config.json"]);
@@ -161,7 +178,11 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       expect(report).not.toContain("alternate");
     }
     if (scenario === "normal") expect(report).not.toContain(".json unchecked");
-    expect(requests).toEqual(interrupted ? ["approval"] : ["approval", "approval", "question"]);
+    expect(requests).toEqual(
+      interrupted
+        ? ["approval"]
+        : ["approval", ...(preauthorised ? [] : ["approval"]), "approval", "approval", "question"],
+    );
     if (!interrupted) {
       expect(report).toContain("Folder trust request: observed");
       if (preauthorised) {
@@ -170,6 +191,11 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         expect(report).toContain("pre-authorisation is inconclusive");
       } else expect(report).toContain("pass  command permission");
       expect(report).toContain("pass  turn 6");
+      expect(output.indexOf("Running Copilot in ask")).toBeGreaterThanOrEqual(0);
+      expect(output.indexOf("Running Copilot in auto")).toBeGreaterThan(
+        output.indexOf("Running Copilot in ask"),
+      );
+      expect(report).toContain("pass  auto opening");
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
       if (noCommands) expect(report).not.toContain("Running compaction");
@@ -336,8 +362,8 @@ const sandbox = {
 const permissions = { ...sandbox, id: "allow_all" };
 const policy = [sandbox, permissions];
 const modes = {
-  currentModeId: "interactive",
-  availableModes: [{ id: "interactive", name: "Interactive" }],
+  currentModeId: agentMode,
+  availableModes: [{ id: agentMode, name: "Interactive" }],
 };
 const session = { sessionId: "agent", modes, configOptions: policy };
 const initialise = [
@@ -405,27 +431,27 @@ test("the context tier must match on opening, updates and resume, without any wr
   ).toMatchObject({ passed: false, reason: "not confirmed" });
 });
 
-test("only explicit, unique off values for sandbox and permissions qualify", () => {
+test("only explicit, unique permission selectors offering off qualify", () => {
   expect(copilotPolicy(policy)).toBe(true);
   for (const invalid of [
     [],
     [sandbox],
-    [permissions],
+    [permissions, permissions],
     [...policy, null],
     [...policy, {}],
     [...policy, sandbox],
-    [...policy, { id: "assisted", category: "permissions", currentValue: "on" }],
-    [{ ...sandbox, currentValue: true }, permissions],
-    [{ ...sandbox, type: "other" }, permissions],
-    [{ ...sandbox, options: null }, permissions],
-    [{ ...sandbox, options: [{ value: "on" }] }, permissions],
-    [sandbox, { ...permissions, currentValue: "on" }],
-    [{ ...sandbox, currentValue: undefined }, permissions],
+    [{ ...permissions, currentValue: "unknown" }],
+    [{ ...permissions, currentValue: true }, sandbox],
+    [{ ...permissions, type: "other" }, sandbox],
+    [{ ...permissions, options: null }, sandbox],
+    [{ ...permissions, options: [{ value: "on" }] }, sandbox],
+
+    [{ ...permissions, currentValue: undefined }, sandbox],
   ])
     expect(copilotPolicy(invalid)).toBe(false);
 });
 
-test("mode and sandbox must be verified for the original session and again on resume", () => {
+test("mode and permissions must be verified for the original session and again on resume", () => {
   const checked = (...entries: AcpLogged[]) => copilotReport(entries, "local").checks[0].passed;
   expect(checked(...opening, prompt, ...resume, prompt)).toBe(true);
   expect(checked(...opening, prompt)).toBe(false);
@@ -625,13 +651,13 @@ test.each([
   [{ value: "off", name: "On" }],
   [...sandbox.options, { value: "x".repeat(1025), name: "Other" }],
 ])("the entire policy selector must be valid, including %j", (...options) => {
-  expect(copilotPolicy([{ ...sandbox, options }, permissions])).toBe(false);
+  expect(copilotPolicy([{ ...permissions, options }, sandbox])).toBe(false);
 });
 test("policy choice ids can be 1024 characters", () => {
   expect(
     copilotPolicy([
-      { ...sandbox, options: [...sandbox.options, { value: "x".repeat(1024), name: "Other" }] },
-      permissions,
+      { ...permissions, options: [...sandbox.options, { value: "x".repeat(1024), name: "Other" }] },
+      sandbox,
     ]),
   ).toBe(true);
 });
@@ -643,7 +669,7 @@ test("a mode selection must confirm the requested selector and session before a 
     id,
     currentValue,
     options: [
-      { value: "interactive", name: "Interactive" },
+      { value: agentMode, name: "Interactive" },
       { value: "plan", name: "Plan" },
     ],
   });
@@ -655,10 +681,10 @@ test("a mode selection must confirm the requested selector and session before a 
     to({
       id: 9,
       method: "session/set_config_option",
-      params: { sessionId: "agent", configId: "mode", value: "interactive", ...params },
+      params: { sessionId: "agent", configId: "mode", value: agentMode, ...params },
     });
   const answer = (id = "mode") =>
-    from({ id: 9, result: { configOptions: [...policy, mode("interactive", id)] } });
+    from({ id: 9, result: { configOptions: [...policy, mode(agentMode, id)] } });
   const checked = (...entries: AcpLogged[]) =>
     copilotReport(
       [...opening.slice(0, -1), initial, ...entries, prompt, ...resume, prompt],
@@ -675,7 +701,7 @@ test("a mode selection must confirm the requested selector and session before a 
   expect(checked(request(), from({ id: 9, error: { code: -32602 } }))).toBe(false);
 });
 
-test("a legacy mode choice must be interactive on the same session", () => {
+test("a legacy mode choice must be Agent on the same session", () => {
   const initial = from({
     id: 8,
     result: { ...session, modes: { ...modes, currentModeId: "plan" } },
@@ -693,7 +719,7 @@ test("a legacy mode choice must be interactive on the same session", () => {
       ],
       "local",
     ).checks[0].passed;
-  expect(checked("interactive")).toBe(true);
+  expect(checked(agentMode)).toBe(true);
   expect(checked("plan")).toBe(false);
 });
 
@@ -751,7 +777,7 @@ test.each(["session/set_mode", "session/set_config_option"])(
 
 test("a mode reply confirms only a single outstanding selection before the prompt", () => {
   const select = (id: unknown) =>
-    to({ id, method: "session/set_mode", params: { sessionId: "agent", modeId: "interactive" } });
+    to({ id, method: "session/set_mode", params: { sessionId: "agent", modeId: agentMode } });
   const answer = from({ id: 9, result: { modes, configOptions: policy } });
   const matches = (...turn: AcpLogged[]) =>
     copilotApprovalTurn([...opening, ...turn, done], "local", opening.length, commandPrompt);

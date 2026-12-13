@@ -369,6 +369,52 @@ describe.each(hookSets)("restart with $name", (hooks) => {
   });
 });
 
+test("Copilot never replaces history after a missing session/load", async () => {
+  const first = await begin("acp-load");
+  const client = await connect();
+  const session = await startSession(client, copilot.id, undefined, "auto");
+  expect(await turn(client, session, "mode")).toBe("done");
+  await stop(first);
+  rmSync(join(home, ".acp-stand-in", storedReference(session)!));
+  await begin("acp-load");
+  const next = await connect();
+  expect(await turn(next, session, "history")).toBe("error");
+  expect((await itemsOf(next, session)).at(-1)).toMatchObject({
+    kind: "turn-end",
+    error: conversationGoneText,
+  });
+  expect(
+    sentMethods(session).filter((method) =>
+      ["session/new", "session/load", "session/prompt"].includes(method),
+    ),
+  ).toEqual(["session/new", "session/prompt", "session/load"]);
+});
+
+test.each(["missing", "blocked command"])(
+  "Copilot reopens an empty session after %s without loading it",
+  async (scenario) => {
+    const first = await begin("acp-load");
+    const client = await connect();
+    const session = await startSession(client, copilot.id, undefined, "ask");
+    if (scenario === "missing") chooseStartScript("missing");
+    expect(await turn(client, session, scenario === "missing" ? "mode" : "/allow-all text")).toBe(
+      "error",
+    );
+    expect(sentMethods(session)).toContain("session/new");
+    expect(sentMethods(session)).not.toContain("session/prompt");
+    await stop(first);
+    expect(storedReference(session)).toBeNull();
+    chooseStartScript("off");
+    await begin("acp-load");
+    const next = await connect();
+    expect(await turn(next, session, "history")).toBe("done");
+    expect(sentMethods(session).filter((method) => method === "session/new")).toHaveLength(2);
+    expect(sentMethods(session)).not.toContain("session/load");
+    expect(lastAgentText(await itemsOf(next, session))).toBe(historyText(0));
+    expect(JSON.stringify(await itemsOf(next, session))).not.toContain(conversationGoneText);
+  },
+);
+
 test("Copilot holds a streamed reply until release or stop, independently of Antigravity", async () => {
   const server = await begin();
   const client = await connect();
