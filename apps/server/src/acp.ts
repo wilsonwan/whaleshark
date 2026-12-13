@@ -345,9 +345,13 @@ class AcpSession implements AdapterSession {
         log: (line) => open.log(`${hooks.id} ${line} in session ${open.sessionId}`),
         overflow: () => this.#fail(acpTexts.overflow(hooks.name)),
         onceOnly: !!hooks.opening,
+        verifyDenials: !!hooks.permissionOption,
         verified: () => this.#modes.verified,
         preAllowed: (call) =>
-          !hooks.opening && this.#modes.mode !== "full-access" && this.#tools.allows(call),
+          !hooks.opening &&
+          this.#modes.verified &&
+          this.#modes.mode !== "full-access" &&
+          this.#tools.allows(call),
       },
       this.#mapping,
     );
@@ -1031,13 +1035,15 @@ class AcpSession implements AdapterSession {
     const request =
       params.requestId ?? (isObject(params._meta) ? params._meta.requestId : undefined);
     const scope = this.#scope(params.sessionId, request);
-    if (!scope || (scope !== "opening" && !this.#modes.verified)) return cancel;
+    const changingSettings = this.#modes.selectingSettings && this.#switching !== undefined;
+    if (!scope || (scope !== "opening" && !this.#modes.verified && !changingSettings))
+      return cancel;
     return this.#requests.permission(
       id,
       params,
       scope === "child",
       scope === "opening",
-      this.#modes.canAdvance(scope === "child"),
+      !changingSettings && this.#modes.canAdvance(scope === "child"),
     );
   }
 

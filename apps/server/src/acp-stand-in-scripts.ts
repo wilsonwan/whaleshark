@@ -304,7 +304,13 @@ async function askTool(
   if (
     allowed &&
     (player.args[0] === "agent" || player.args[0] === "--acp") &&
-    ["approved.txt", "denied.txt", "command-approved.txt", "command-denied.txt"].includes(path)
+    [
+      "approved.txt",
+      "denied.txt",
+      "full-access.txt",
+      "command-approved.txt",
+      "command-denied.txt",
+    ].includes(path)
   )
     writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
   await say(player, [askText(chosen)], toolCallId);
@@ -776,9 +782,10 @@ export const standInScripts: Record<string, StandInScript> = {
               {
                 id: "allow_all",
                 type: "select",
-                currentValue: "on",
+                currentValue: player.words[0] ?? "on",
                 options: [
                   { value: "off", name: "Manual" },
+                  { value: "auto", name: "Assisted" },
                   { value: "on", name: "Allow All" },
                 ],
               },
@@ -1564,6 +1571,10 @@ export const startScripts: ReadonlySet<string> = new Set([
   "duplicate",
   "missing",
   "no-off",
+  "no-on",
+  "on-reply-only",
+  "on-update-only",
+  "on-unconfirmed",
   "not-select",
   "reply-only",
   "update-only",

@@ -603,7 +603,9 @@ test.each([
   ["ask allow_always,reject_once", false, "reject_once"],
   ["ask allow_always,reject_always", false, "reject_always"],
 ] as const)("Copilot sends the person's choice for %s", async (text, allow, answer) => {
-  const { client, session } = await openSession(copilot);
+  await begin();
+  const client = await connect();
+  const session = await startSession(client, copilot.id, undefined, "ask");
   const from = client.events.length;
   await client.client.call("sessions.send", { session, text });
   const [request] = await waitForOpenRequests(client, session);

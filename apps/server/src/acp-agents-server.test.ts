@@ -86,6 +86,7 @@ function listing(
         ? [
             { mode: "ask", enforcedBy: "agent" },
             { mode: "auto", enforcedBy: "agent" },
+            { mode: "full-access", enforcedBy: "agent" },
           ]
         : [{ mode: "full-access", enforcedBy: "app" }]),
     ],

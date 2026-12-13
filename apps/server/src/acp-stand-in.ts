@@ -241,6 +241,7 @@ function modeState(): Record<string, unknown> {
       ].filter(
         ({ value }) =>
           !(startScript === "modes-without-auto" && value === "auto") &&
+          !(startScript === "no-on" && value === "on") &&
           !(startScript === "no-off" && value === "off"),
       ),
     };
@@ -361,7 +362,13 @@ let prompted = false;
 const modeUri = (name: string) => "https://agentclientprotocol.com/protocol/session-modes#" + name;
 const agentId = modeUri("agent");
 let corrected = false;
-let allowAll = startScript === "start-auto" ? "auto" : startScript === "start-on" ? "on" : "off";
+const confirmationScript = startScript?.replace(/^on-/u, "");
+let allowAll =
+  startScript === "start-auto"
+    ? "auto"
+    : startScript === "start-on" || startScript?.startsWith("on-")
+      ? "on"
+      : "off";
 let modeSet = copilot
   ? startScript?.startsWith("autopilot")
     ? modeUri("autopilot")
@@ -903,7 +910,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
     if (startScript === "held-switch") await untilReleased();
     if (copilot && params?.configId === "allow_all") {
-      if (startScript !== "unconfirmed") allowAll = String(params.value);
+      if (confirmationScript !== "unconfirmed") allowAll = String(params.value);
     } else modeSet = String(params?.modeId ?? params?.value);
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
@@ -912,11 +919,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       await update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
     } else {
       const { configOptions } = modeState();
-      if (startScript === "update-only" || startScript === "unconfirmed") {
+      if (confirmationScript === "update-only" || confirmationScript === "unconfirmed") {
         await respond(id, {});
         return update({ sessionUpdate: "config_option_update", configOptions });
       }
-      if (startScript !== "reply-only")
+      if (confirmationScript !== "reply-only")
         await update({ sessionUpdate: "config_option_update", configOptions });
       if (copilot && startScript === "mode-error" && allowAll === "auto")
         return fail(id, -32603, startupErrorText);

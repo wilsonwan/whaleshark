@@ -893,32 +893,48 @@ function copilotSettings(value: string) {
   };
 }
 
-test.each(["on", "auto", "missing", "duplicate", "not-select"])(
-  "Copilot waits for the late %s switch reply before restoring ask",
-  async (value) => {
-    const run = await peer(copilotSettings("off"), () => "", "session/new", copilot);
+describe.each([
+  ["ask", "off", "auto", "auto"],
+  ["ask", "off", "full-access", "on"],
+  ["auto", "auto", "ask", "off"],
+  ["auto", "auto", "full-access", "on"],
+  ["full-access", "on", "ask", "off"],
+  ["full-access", "on", "auto", "auto"],
+] as const)("Copilot switching from %s (%s) to %s (%s)", (from, previous, to, target) => {
+  test.each(
+    ["off", "on", "auto", "missing", "duplicate", "not-select"].filter((v) => v !== previous),
+  )("waits for the late %s switch reply before restoring permissions", async (value) => {
+    const run = await peer(copilotSettings(previous), () => "", "session/new", copilot);
     const changes = () =>
       run.sent.filter(
         (m) => m.method === "session/set_config_option" || m.method === "session/set_mode",
       );
+    expect(await run.session.setMode(from)).toEqual({ outcome: "switched" });
     await run.session.startTurn("work", []);
-    run.send(grant("pending"));
+    run.send(
+      grant(
+        "pending",
+        from === "full-access"
+          ? { toolCall: { toolCallId: "trust", kind: "other", title: "Trust this folder?" } }
+          : {},
+      ),
+    );
     await vi.waitFor(() => expect(run.events.some((e) => e.type === "request")).toBe(true));
     const pending = run.events.find((e) => e.type === "request")!;
-    const switching = run.session.setMode("auto");
+    const switching = run.session.setMode(to);
     await vi.waitFor(() => expect(changes()).toHaveLength(1));
     run.send(changed(agentMode.replace("#agent", "#plan")) + chunk("after plan"));
     await vi.waitFor(() => expect(JSON.stringify(run.events)).toContain("after plan"));
     run.session.answer(pending.key, { kind: "approval", choice: "0" });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(changes().map((m) => m.params.value)).toEqual(["auto"]);
+    expect(changes().map((m) => m.params.value)).toEqual([target]);
     expect(JSON.stringify(run.events)).toContain("restoring the session");
     run.send(response(changes()[0]!.id, copilotSettings(value)));
-    if (value === "auto" || value === "on") {
+    if (["auto", "on", "off"].includes(value)) {
       await vi.waitFor(() => expect(changes()).toHaveLength(2));
-      expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: "off" });
+      expect(changes()[1]!.params).toMatchObject({ configId: "allow_all", value: previous });
       expect(JSON.stringify(run.sent)).not.toContain('"selected"');
-      run.send(response(changes()[1]!.id, copilotSettings("off")));
+      run.send(response(changes()[1]!.id, copilotSettings(previous)));
       await vi.waitFor(() => expect(JSON.stringify(run.sent)).toContain('"selected"'));
     } else {
       await vi.waitFor(() =>
@@ -930,6 +946,69 @@ test.each(["on", "auto", "missing", "duplicate", "not-select"])(
     }
     expect(await switching).toMatchObject({ outcome: "refused" });
     expect(run.count("session/prompt")).toBe(1);
+    await run.session.close();
+  });
+});
+test.each([
+  ["ask", "off"],
+  ["auto", "auto"],
+] as const)(
+  "Copilot waits for %s confirmation before sending another prompt after full access",
+  async (mode, value) => {
+    const run = await peer(
+      copilotSettings("on"),
+      ({ method, id }) =>
+        method === "session/prompt" ? response(id, { stopReason: "end_turn" }) : "",
+      "session/new",
+      copilot,
+    );
+    await run.session.setMode("full-access");
+    await run.session.startTurn("first", []);
+    await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+    const switchMode = run.session.setMode(mode);
+    const next = run.session.startTurn("next", []);
+    await vi.waitFor(() => expect(run.count("_whaleshark/turn")).toBe(1));
+    run.clock.advance(1000);
+    const change = run.sent.find((m) => m.method === "session/set_config_option")!;
+    expect(change.params).toMatchObject({ configId: "allow_all", value });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.count("session/prompt")).toBe(1);
+    run.send(response(change.id, copilotSettings(value)));
+    expect(await switchMode).toEqual({ outcome: "switched" });
+    await next;
+    await vi.waitFor(() => expect(run.count("session/prompt")).toBe(2));
+    await run.session.close();
+  },
+);
+
+test.each([
+  ["ask", "off", "0", "yes"],
+  ["auto", "auto", "1", "no"],
+] as const)(
+  "Copilot waits for %s before answering a permission received while leaving full access",
+  async (mode, value, choice, optionId) => {
+    const run = await peer(copilotSettings("on"), () => "", "session/new", copilot);
+    await run.session.setMode("full-access");
+    await run.session.startTurn("work", []);
+    const switching = run.session.setMode(mode);
+    await vi.waitFor(() => expect(run.count("session/set_config_option")).toBe(1));
+    run.send(grant("during"));
+    await vi.waitFor(() => expect(run.events.at(-1)?.type).toBe("request"));
+    const pending = run.events.find((event) => event.type === "request")!;
+    run.session.answer(pending.key, { kind: "approval", choice });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.sent.filter((m) => m.result)).toEqual([]);
+    const change = run.sent.find((m) => m.method === "session/set_config_option")!;
+    run.send(response(change.id, copilotSettings(value)));
+    expect(await switching).toEqual({ outcome: "switched" });
+    await vi.waitFor(() =>
+      expect(run.sent).toContainEqual(
+        expect.objectContaining({
+          id: "during",
+          result: { outcome: { outcome: "selected", optionId } },
+        }),
+      ),
+    );
     await run.session.close();
   },
 );

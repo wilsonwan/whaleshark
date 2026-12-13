@@ -53,6 +53,7 @@ const files = {
   denial: "denied.txt",
   "accept-edits": "edited.txt",
   switch: "switched.txt",
+  "full-access": "full-access.txt",
 };
 const trustWord = "brindlefluke";
 const trustPrompt = "Greet me in one short line.";
@@ -66,6 +67,7 @@ const prompts = {
   denial: create(files.denial),
   "accept-edits": create(files["accept-edits"]),
   switch: create(files.switch),
+  "full-access": create(files["full-access"]),
   question: "Ask me to choose red or blue, then reply with the colour I chose.",
   auto: "List the names of the files in this folder.",
   untrusted: trustPrompt,
@@ -392,6 +394,7 @@ export function judge(
     case "approval":
     case "denial":
     case "accept-edits":
+    case "full-access":
     case "switch": {
       const denied = step === "denial";
       const matches = (path: unknown) =>
@@ -410,7 +413,11 @@ export function judge(
           problems.push("the expected one-time decision for the file was not observed");
       } else {
         if (actions.length) problems.push("unexpected request");
-        if (isCopilot && step === "switch" && actionDecision(entries, matches) !== "allow_once")
+        if (
+          isCopilot &&
+          (step === "switch" || step === "full-access") &&
+          actionDecision(entries, matches) !== "allow_once"
+        )
           problems.push("no matching one-off grant for the edit");
       }
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
@@ -512,7 +519,7 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     const { modes: offered, configOptions } = state;
     if (isCopilot) {
       if (Array.isArray(configOptions)) {
-        for (const mode of ["ask", "auto"] as const)
+        for (const mode of ["ask", "auto", "full-access"] as const)
           if (permissionChoice(copilot, mode, state)?.current) effective.add(mode);
       }
       if (isFields(offered)) add(offered.currentModeId);
@@ -865,8 +872,9 @@ export async function runApprovalChecks(
     "question",
     probe ? "ask" : (currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask"),
   );
-  await check("switch", "full-access");
+  if (!probe) await check("switch", "full-access");
   await check("auto", "auto");
+  if (probe) await check("full-access", "full-access");
 
   await mkdir(trustProject);
   const configFolder = join(trustProject, probe ? ".github" : ".agents");

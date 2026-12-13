@@ -433,13 +433,14 @@ export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): Chec
   if (hooks === copilot) {
     const offered = agent.permissionModes;
     if (
-      offered?.length !== 2 ||
+      offered?.length !== 3 ||
       offered[0].mode !== "ask" ||
       offered[1].mode !== "auto" ||
+      offered[2].mode !== "full-access" ||
       offered.some((m) => m.enforcedBy !== "agent")
     )
-      problems.push("expected agent-enforced ask and auto");
-    return result(name, problems, "ask and auto enforced by Copilot");
+      problems.push("expected agent-enforced ask, auto and full-access");
+    return result(name, problems, "ask, auto and full-access enforced by Copilot");
   }
   const full = agent.permissionModes?.find((offered) => offered.mode === "full-access");
   if (full?.enforcedBy !== "app") {
@@ -1116,7 +1117,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const results: Verdict[] = [];
     let words: string[];
     let session: string;
-    let autoSession: string | undefined;
+    const additionalSessions: string[] = [];
     let version: string | null = null;
     try {
       const run = await runTurns(
@@ -1142,33 +1143,36 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       results.push(...run.results);
       if (probe && view.session) {
-        const auto = await openSession(
-          connection.client,
-          view,
-          view.session.data.project,
-          "auto",
-          turns.person!.timing,
-          copilot.id,
-        );
-        const before = (await readEntries()).length;
-        const reply = await checkedTurns(connection.client, view, auto, turns).plain(
-          "Copilot in auto",
-          prompts.reply,
-          checkReply,
-        );
-        const log = await readEntries();
-        autoSession = auto;
-        const refusal = probe.openingRefusal(log, auto, view.itemsAfter(0));
-        if (refusal) {
-          for (const line of refusal) out(line);
-          out("unverified  reply: " + refusal[0]);
+        const projectId = view.session.data.project;
+        for (const mode of ["auto", "full-access"] as const) {
+          const id = await openSession(
+            connection.client,
+            view,
+            projectId,
+            mode,
+            turns.person!.timing,
+            copilot.id,
+          );
+          const before = (await readEntries()).length;
+          const reply = await checkedTurns(connection.client, view, id, turns).plain(
+            "Copilot in " + mode,
+            prompts.reply,
+            checkReply,
+          );
+          const log = await readEntries();
+          additionalSessions.push(id);
+          const refusal = probe.openingRefusal(log, id, view.itemsAfter(0));
+          if (refusal) {
+            for (const line of refusal) out(line);
+            out("unverified  reply: " + refusal[0]);
+          }
+          results.push(
+            judgement(
+              mode + " opening",
+              reply.passed && probe.copilotApprovalTurn(log, id, before, prompts.reply, mode),
+            ),
+          );
         }
-        results.push(
-          judgement(
-            "auto opening",
-            reply.passed && probe.copilotApprovalTurn(log, auto, before, prompts.reply, "auto"),
-          ),
-        );
       }
       if (probe && run.notes.length) {
         await reportSettings();
@@ -1261,7 +1265,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
 
     const reading = readAcpRawLog(await rawLogFiles());
     if (probe) {
-      const report = probe.copilotReport(reading.entries, session, autoSession);
+      const report = probe.copilotReport(reading.entries, session, additionalSessions);
       results.push(...report.checks);
       out(`GitHub Copilot CLI version: ${version ?? "not reported"}`);
       for (const check of results.slice(0, maxListed))

@@ -452,7 +452,11 @@ export function copilotApprovalTurn(
   );
 }
 
-export function copilotReport(log: readonly AcpLogged[], session: string, autoSession?: string) {
+export function copilotReport(
+  log: readonly AcpLogged[],
+  session: string,
+  additionalSessions: readonly string[] = [],
+) {
   const entries = log.filter((e) => e.session === session);
   const {
     sessionId,
@@ -486,9 +490,7 @@ export function copilotReport(log: readonly AcpLogged[], session: string, autoSe
     `Explicit client classification: ${classification}`,
     `Background work: ${background ? "observed" : "not observed"}`,
     ...approvalNotes(
-      log.filter(
-        (e) => e.session === session || (autoSession !== undefined && e.session === autoSession),
-      ),
+      log.filter((e) => e.session === session || additionalSessions.includes(e.session)),
       copilot,
     ),
   ]

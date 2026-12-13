@@ -103,8 +103,8 @@ export const copilot: AcpHooks = {
     "config",
     "settings",
   ],
-  modes: { ask: agentMode, auto: agentMode },
-  permissionOption: { id: "allow_all", values: { ask: "off", auto: "auto" } },
+  modes: { ask: agentMode, auto: agentMode, "full-access": agentMode },
+  permissionOption: { id: "allow_all", values: { ask: "off", auto: "auto", "full-access": "on" } },
   modeAllowed: (_, options) => copilotPolicy(options),
   referenceOnPrompt: true,
 };

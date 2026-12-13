@@ -116,7 +116,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         }
         if (approvals && details.kind === "approval" && requests.length === 3)
           return { kind: "approval", choice: details.choices.find((c) => !c.allows)!.id };
-        if (approvals && details.kind === "approval" && requests.length === 6) {
+        if (approvals && details.kind === "approval" && requests.length === 7) {
           const root = (await readdir(home)).find((name) => name.startsWith("ws-acp-"))!;
           const folder = join(home, root, "trust");
           const marker = join(home, root, "mcp-started");
@@ -153,7 +153,7 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       );
       expect(report).not.toMatch(/does not offer this mode|Authentication required|FAIL  /);
       for (const step of approvals
-        ? ["approval", "denial", "question", "auto", "trusted"]
+        ? ["approval", "denial", "question", "auto", "full-access", "trusted"]
         : ["reply", "command permission", "stop", "edit", "resume", "question"])
         expect(
           output.some(
@@ -181,18 +181,20 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         "question",
         "approval",
         "approval",
+        "approval",
       ]);
       expect(report).toContain("pass  question");
       expect(report).toContain(denied ? "FAIL  trusted" : "pass  trusted");
       expect(report).toContain("pass  untrusted: refused before launch");
       expect(report).toContain("Folder trust request: observed");
-      expect(report).toContain("Confirmed settings: ask, auto");
+      expect(report).toContain("Confirmed settings: ask, auto, full-access");
       expect(report).toContain("allow_all auto");
       expect(report).toContain("allow_all off");
       expect(report).toContain("Only existence, size and modification time");
       expect(report).not.toContain("brindlefluke");
-      for (const step of ["accept-edits", "switch"])
-        expect(report).toContain("skip  " + step + ":");
+      expect(report).toContain("skip  accept-edits:");
+      expect(report).toContain("pass  full-access:");
+      expect(report).toContain("allow_all on");
       expect(await readFile(join(home, ".copilot", "config.json"), "utf8")).toBe("{}");
       expect(await readdir(join(home, ".copilot"))).toEqual(["config.json"]);
       return;
@@ -205,7 +207,14 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     expect(requests).toEqual(
       interrupted
         ? ["approval"]
-        : ["approval", ...(preauthorised ? [] : ["approval"]), "approval", "approval", "question"],
+        : [
+            "approval",
+            ...(preauthorised ? [] : ["approval"]),
+            "approval",
+            "approval",
+            "approval",
+            "question",
+          ],
     );
     if (!interrupted) {
       expect(report).toContain("Folder trust request: observed");
@@ -220,7 +229,11 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         output.indexOf("Running Copilot in ask"),
       );
       expect(report).toContain("pass  auto opening");
-      expect(report).toContain("Confirmed settings: ask, auto");
+      expect(output.indexOf("Running Copilot in full-access")).toBeGreaterThan(
+        output.indexOf("Running Copilot in auto"),
+      );
+      expect(report).toContain("pass  full-access opening");
+      expect(report).toContain("Confirmed settings: ask, auto, full-access");
       for (const name of ["commands", "hidden commands", "compaction", "context"])
         expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
       if (noCommands) expect(report).not.toContain("Running compaction");

@@ -129,7 +129,9 @@ export class AcpModes {
     return (
       (!child || !this.#requiresPolicy(this.#mode)) &&
       this.#mode === "full-access" &&
-      (!this.#hooks.modes || this.#hooks.modes["full-access"] === "app")
+      (!this.#hooks.modes ||
+        this.#hooks.modes["full-access"] === "app" ||
+        !!this.#hooks.permissionOption)
     );
   }
 
