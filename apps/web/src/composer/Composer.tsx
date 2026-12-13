@@ -10,7 +10,7 @@ import { useNoticeMachine } from "../machines/context";
 import { activeRecording, dictate, finishBeforeSend } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
-import { agentRunning } from "../sessions/current";
+import { agentRunning, openedSession } from "../sessions/current";
 import {
   useConnection,
   useSource,
@@ -29,7 +29,7 @@ import { blockedBy } from "./attachments";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
 import { families, runningBelow } from "../sessions/subagents";
-import { heldWork, StopDialog } from "./StopDialog";
+import { StopDialog } from "./StopDialog";
 import { QueueList } from "./QueueList";
 
 /** The text as sent: spaces and line breaks trimmed from both ends. */
@@ -83,7 +83,6 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   );
   const running = agentRunning(session);
   const children = runningBelow(families(useSourceState()?.sessions), id);
-  const holds = heldWork(session, children);
   const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
   const tree = session.worktree?.state;
@@ -218,9 +217,11 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
+    const opened = openedSession();
     if (
-      source.getConnection() === connection &&
-      source.getState()?.sessions.some((row) => row.id === id)
+      opened?.source === source &&
+      opened.session.id === id &&
+      source.getConnection() === connection
     )
       runCommand(commandById("session.stop"));
     field.current?.focus();
@@ -278,14 +279,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   return (
     <div className="flex flex-col gap-2">
       {session.limitWait && <LimitStop {...session.limitWait} />}
-      {holds ? (
-        <StopDialog
-          key={JSON.stringify([machine, id, holds])}
-          session={id}
-          machine={machine}
-          hold={holds}
-        />
-      ) : null}
+      <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       <QueueList
         entries={entries}
         failure={queueFailure}

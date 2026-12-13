@@ -302,6 +302,10 @@ export type StartOutcome =
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forMachine?: (id: string) => SessionSource;
   routeKey?: string;
+  /** Read the owning machine before an action, without publishing the next merged frame. */
+  readOwner?: (
+    connection: ConnectionStatus,
+  ) => Pick<SourceState, "sessions" | "settings"> | undefined;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
   subscribeClones: (...args: [...T, listener: () => void]) => () => void;
@@ -460,6 +464,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
+}
+
+export function actionState(source: SessionSource, connection: ConnectionStatus) {
+  if (source.getConnection() !== connection) return;
+  return source.readOwner ? source.readOwner(connection) : source.getState();
 }
 
 const SourceContext = createContext<SessionSource | null>(null);

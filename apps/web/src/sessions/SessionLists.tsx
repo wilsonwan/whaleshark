@@ -23,6 +23,7 @@ import { families, runningBelow, treeLines, sessionTitle } from "./subagents";
 import { Dialog } from "../ui/Dialog";
 import { ActionNotice } from "./ActionNotice";
 import {
+  actionState,
   SourceProvider,
   noArchived,
   useSource,
@@ -350,6 +351,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const currentRoute = (target: MenuState) =>
     (source.forMachine?.(target.session.machine) ?? source) === target.source &&
     target.source.getConnection() === target.connection;
+  const archiveTree = (target: MenuState) => {
+    const live = families(actionState(target.source, target.connection)?.sessions);
+    if (live.directory.get(target.id)?.archivedAt === null) return live;
+  };
   const menuOpen =
     menu !== null && menu.open && currentRoute(menu) && sectionNow(menu.id) === menu.section;
   useEffect(() => {
@@ -543,10 +548,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
   };
   const [archive, setArchive] = useState<MenuState | null>(null);
-  const chosen = archive && currentRoute(archive) && sessions.get(archive.id);
-  const count = chosen
-    ? (tree.descendants.get(chosen.id)?.filter((row) => row.archivedAt === null).length ?? 0)
-    : 0;
+  const confirming = archive && archiveTree(archive);
+  const chosen = archive && confirming?.directory.get(archive.id);
+  const count =
+    chosen && confirming
+      ? (confirming.descendants.get(chosen.id)?.filter((row) => row.archivedAt === null).length ??
+        0)
+      : 0;
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
@@ -632,14 +640,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           )}
         </div>
       ) : null}
-      {archive && chosen && chosen.archivedAt === null && (
+      {archive && chosen && confirming && (
         <Dialog
           open
           onOpenChange={(open) => {
             if (!open) setArchive(null);
           }}
           title="Archive this session and its subagents?"
-          description={`Archiving ${sessionTitle(chosen)} also archives all its unarchived subagents. Known unarchived subagents: ${count}.${tree.unresolved.has(chosen.machine) ? " Some parent sessions could not be found." : ""}`}
+          description={`Archiving ${sessionTitle(chosen)} also archives all its unarchived subagents. Known unarchived subagents: ${count}.${confirming.unresolved.has(chosen.machine) ? " Some parent sessions could not be found." : ""}`}
           footer={
             <>
               <Button onClick={() => setArchive(null)}>Cancel</Button>
@@ -647,7 +655,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 variant="primary"
                 onClick={() => {
                   setArchive(null);
-                  if (!currentRoute(archive)) return;
+                  if (!archiveTree(archive)) return;
                   void run(chosen, "archive", () => archive.source.archive(chosen.id));
                 }}
               >
@@ -672,8 +680,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             invoker={() => focusTarget(menu.id, menu.index)}
             run={(action, call) => {
               if (!currentRoute(menu)) return;
-              if (action === "archive" && tree.descendants.has(menuSession.id)) setArchive(menu);
-              else void run(menuSession, action, call);
+              if (action === "archive") {
+                const live = archiveTree(menu);
+                if (!live) return;
+                if (live.descendants.has(menu.id) || live.unresolved.has(menuSession.machine)) {
+                  setArchive(menu);
+                  return;
+                }
+              }
+              void run(menuSession, action, call);
             }}
             onRename={() => {
               setMenu({ ...menu, open: false, renaming: true });

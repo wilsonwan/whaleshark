@@ -1,5 +1,11 @@
 import { useRef, useState } from "react";
-import { useConnection, useSource, useSourceState, type SettingsChange } from "../sessions/data";
+import {
+  actionState,
+  useConnection,
+  useSource,
+  useSourceState,
+  type SettingsChange,
+} from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Input } from "../ui/Input";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
@@ -49,8 +55,7 @@ function Limit({ limit, value }: { limit: (typeof limits)[number]; value: number
       disabled ||
       saving.current ||
       text === undefined ||
-      connection !== source.getConnection() ||
-      source.getState()?.settings?.[field] !== value
+      actionState(source, connection)?.settings?.[field] !== value
     )
       return;
     const number = Number(text);

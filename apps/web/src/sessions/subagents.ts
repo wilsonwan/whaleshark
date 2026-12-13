@@ -77,6 +77,7 @@ export function treeLines(
   const roots = new Map<string, Branch>();
   const nodes = new Map<string, Branch>();
   const reveal = new Set(selected ? tree.paths.get(selected)?.parents.map((row) => row.id) : []);
+  const pathKeys = new Set([...reveal, selected].map((id) => "session:" + id));
   for (const row of rows) nodes.set(row.id, { row, label: sessionTitle(row), children: new Map() });
   for (const row of rows) {
     const path = tree.paths.get(row.id);
@@ -100,9 +101,10 @@ export function treeLines(
     siblings.set("session:" + row.id, nodes.get(row.id)!);
   }
   const result: TreeLine[] = [];
-  function visit(branches: Map<string, Branch>, depth: number) {
+  function visit(branches: Map<string, Branch>, depth: number, pathOnly = false) {
     for (const [key, branch] of branches) {
       const { row, label, children } = branch;
+      if (pathOnly && !pathKeys.has(key)) continue;
       const expandable = !!row && tree.descendants.has(row.id);
       const open = !row || expanded.has(row.id);
       result.push({
@@ -114,17 +116,8 @@ export function treeLines(
         expanded: open,
         elsewhere: expandable && !children.size,
       });
-      if (open) visit(children, depth + 1);
-      else if (row && reveal.has(row.id)) {
-        visit(
-          new Map(
-            [...children].filter(
-              ([, child]) => !child.row || child.row.id === selected || reveal.has(child.row.id),
-            ),
-          ),
-          depth + 1,
-        );
-      }
+      if (open) visit(children, depth + 1, !row && pathOnly);
+      else if (row && reveal.has(row.id)) visit(children, depth + 1, true);
     }
   }
   visit(roots, 0);

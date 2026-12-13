@@ -309,7 +309,29 @@ export function mergedSource(
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
-    const view = { ...bind(scoped, id), forMachine, routeKey: id + "/" + (part?.route ?? "off") };
+    let lastSessions: SourceState["sessions"] | undefined;
+    let translatedSessions: SourceState["sessions"] = [];
+    function readOwner(expected: ConnectionStatus) {
+      if (!part?.ready() || part.source.getConnection() !== expected) return;
+      const data = part.source.getState();
+      if (!data) return;
+      return {
+        settings: data.settings,
+        get sessions() {
+          if (lastSessions !== data.sessions) {
+            lastSessions = data.sessions;
+            translatedSessions = data.sessions.map(part.translate.session);
+          }
+          return translatedSessions;
+        },
+      };
+    }
+    const view = {
+      ...bind(scoped, id),
+      forMachine,
+      readOwner,
+      routeKey: id + "/" + (part?.route ?? "off"),
+    };
     if (known(id) || id === "local") views.set(id, view);
     return view;
   }

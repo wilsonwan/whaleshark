@@ -2,7 +2,7 @@ import { LoaderCircle } from "lucide-react";
 import { sessionDraft } from "../composer/drafts";
 import { knownAgent, useAgentList, useKnownAgent } from "../new-session/agents";
 import { families, type Families } from "../sessions/subagents";
-import { useConnection, useSource, useSourceState } from "../sessions/data";
+import { actionState, useConnection, useSource, useSourceState } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { Select, type SelectItem } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
@@ -66,9 +66,8 @@ export function SessionModePicker({ session }: { session: Session }) {
 
   const choose = (next: string) => {
     if (next === mode || !isPermissionMode(next) || switching) return;
-    const tree = families(source.getState()?.sessions);
+    const tree = families(actionState(source, connection)?.sessions);
     if (
-      source.getConnection() !== connection ||
       tree.directory.get(session.id)?.agent !== session.agent ||
       tree.directory.get(session.id)?.mode !== mode ||
       !knownAgent(source, session.agent)?.modes?.some((item) => item.mode === next) ||

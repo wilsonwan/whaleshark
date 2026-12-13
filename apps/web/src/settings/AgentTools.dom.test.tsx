@@ -1,3 +1,4 @@
+import { startApp } from "../test/agents";
 import { liveSource, onLocal, result } from "../test/server";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
@@ -96,4 +97,16 @@ test("the server receives only the changed limit, pending edits wait and a recon
   expect(failures().disabled).toBe(true);
   expect(failures().value).toBe("10");
   expect(fake.waiting()).not.toContain("settings.update");
+});
+
+test("a new connection discards an edited limit even if blur precedes redraw", async () => {
+  const { source } = startApp({ sessions: [] });
+  const update = vi.spyOn(source, "updateSettings");
+  const [depth] = await open();
+  fireEvent.change(depth!, { target: { value: "6" } });
+  act(() => {
+    source.reconnect();
+    fireEvent.blur(depth!);
+  });
+  expect(update).not.toHaveBeenCalled();
 });
