@@ -432,6 +432,7 @@ export interface ProtocolClient {
 export async function connectProtocolClient(
   path: string,
   browserRead?: ClientOptions["browserRead"],
+  browserAct?: ClientOptions["browserAct"],
 ): Promise<ProtocolClient> {
   const socket = await connectClient(path);
   socket.on("error", () => {});
@@ -439,6 +440,7 @@ export async function connectProtocolClient(
   const listeners = new Set<() => void>();
   const client = new ClientConnection({
     browserRead,
+    browserAct,
     app: { name: "test-client", version: "1.0.0" },
     write: (bytes) => {
       if (!socket.destroyed) socket.write(bytes);
