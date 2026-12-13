@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.sessions
 
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
@@ -7,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
@@ -31,7 +33,15 @@ internal class RequestDetailsStore(
     private val scope: CoroutineScope,
     private val timelines: Timelines,
 ) {
-    private data class Key(val session: String, val summary: SessionRequest, val epoch: String)
+    private data class Key(
+        val session: String,
+        val summary: SessionRequest,
+        val epoch: String,
+        val connection: Connected?,
+    )
+
+    private fun key(session: String, summary: SessionRequest, epoch: String) =
+        Key(session, summary, epoch, client.online.takeIf { summary.kind == "secret" })
 
     private class Pending(val job: Deferred<SessionResult<RequestDetails>>, var readers: Int = 0)
 
@@ -58,7 +68,12 @@ internal class RequestDetailsStore(
     private fun current(key: Key): Boolean {
         val snapshot = directory.value
         val data = snapshot.entities[EntityKey("session", key.session)]?.data as? EntityData.Session
-        return snapshot.cursor?.epoch == key.epoch && data?.request == key.summary
+        return snapshot.cursor?.epoch == key.epoch &&
+            data?.request == key.summary &&
+            (key.summary.kind != "secret" ||
+                data.state == SessionState.NEEDS_YOU &&
+                    key.connection != null &&
+                    key.connection === client.online)
     }
 
     private fun details(
@@ -94,12 +109,12 @@ internal class RequestDetailsStore(
 
     fun available(session: String, summary: SessionRequest): RequestDetails? {
         val epoch = directory.value.cursor?.epoch ?: return null
-        return (lookup(Key(session, summary, epoch)) as? Success)?.value
+        return (lookup(key(session, summary, epoch)) as? Success)?.value
     }
 
     suspend fun read(session: String, summary: SessionRequest): SessionResult<RequestDetails> {
-        if (summary.kind !in setOf("approval", "trust", "question")) return newer
-        val key = Key(session, summary, directory.value.cursor?.epoch ?: return missing)
+        if (summary.kind !in setOf("approval", "trust", "question", "secret")) return newer
+        val key = key(session, summary, directory.value.cursor?.epoch ?: return missing)
         lookup(key)?.let {
             return it
         }

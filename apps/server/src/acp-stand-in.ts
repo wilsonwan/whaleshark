@@ -64,6 +64,12 @@ if (
   process.exit(0);
 }
 
+if (hookArgs[0] === "--headless") {
+  const { playQuota } = await import("./acp-stand-in-quota.ts");
+  await playQuota(hookArgs);
+  process.exit(process.exitCode ?? 0);
+}
+
 if (hookArgs[0] === "usage") {
   const folder = process.cwd();
   if (
@@ -158,10 +164,17 @@ const title = hookArgs.includes("--isolated-title")
   : undefined;
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
-let selected = "one";
+let selected = startScript === "priced" ? "gpt-5.6-sol" : "one";
 let level = "low";
 let authenticated = false;
-const ids = ["one", "two", "three", "four", ...(copilot ? ["auto"] : [])];
+const ids = [
+  ...(startScript === "priced" ? [selected] : []),
+  "one",
+  "two",
+  "three",
+  "four",
+  ...(copilot ? ["auto"] : []),
+];
 function modelState() {
   const choices = ids.map((value) => ({
     value,
@@ -499,7 +512,7 @@ async function play(
     outcome = { stopReason: "cancelled" };
   }
   if (cancel.signal.aborted && message !== "grok-usage after-cancel")
-    outcome = { stopReason: "cancelled" };
+    outcome = { stopReason: "cancelled", ...("usage" in outcome && { usage: outcome.usage }) };
   if (name === "steer-keep" && cancel.signal.aborted && kept) await sayKept(sessionId);
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
@@ -826,8 +839,16 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         requestedSchema: { type: "object", properties: { note: { type: "string" } } },
       });
     if (startScript === "trust-ask" || check || title === "early-permission") {
+      const trust = trustPermission(sessionId, process.cwd());
+      if (process.env.STAND_IN_USAGE) {
+        Object.assign(trust.toolCall.rawInput, {
+          login: "made-up-login",
+          padding: "x".repeat(700),
+        });
+        for (const option of trust.options) option.name = "private-option";
+      }
       const answer = await ask("session/request_permission", {
-        ...trustPermission(sessionId, process.cwd()),
+        ...trust,
         _meta: { requestId: id },
       });
       reportTitle("permission", { answer });

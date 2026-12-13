@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -67,15 +68,17 @@ internal suspend fun <T> SshConnection.abortOnCancellation(
     work: suspend CoroutineScope.() -> T
 ): T = coroutineScope {
     val breaker = Job(coroutineContext.job)
-    breaker.invokeOnCompletion { if (it != null) abort() }
-    try {
-        work()
-    } catch (e: Throwable) {
-        breaker.cancel()
-        throw e
-    } finally {
-        breaker.complete()
+    breaker.invokeOnCompletion { cause ->
+        if (cause == null) return@invokeOnCompletion
+        try {
+            abort()
+        } catch (failure: IOException) {
+            cause.addSuppressed(failure)
+        }
     }
+    val result = work()
+    breaker.complete()
+    result
 }
 
 interface SignInHandler {
