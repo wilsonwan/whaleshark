@@ -398,8 +398,6 @@ class DirectoryStore(private val scope: CoroutineScope) {
                                     previous.project != session.project))
                 )
                     archiveRevision++
-                // The wire only carries a boolean. Marking activity unread by hand publishes
-                // a new session version with the same visible fields.
                 if (!session.unread) unreadSince.remove(entity.id)
                 else if (previous?.unread != true || previous == session)
                     unreadSince[entity.id] = entity.seq

@@ -99,7 +99,6 @@ private fun checkAddress(value: String, limit: Int): AddressCheck {
     )
         return AddressCheck.INVALID
     // URI requires an RFC server name and escapes in the path that URL.canParse does not.
-    // Check the host separately, preserving the original spelling for the browser.
     if ('%' in host) return AddressCheck.UNSUPPORTED
     return try {
         val ascii = IDN.toASCII(host)

@@ -181,8 +181,6 @@ internal class AgentSetups(private val machine: MachineSessions) {
                     if (unsupported) reconcile(emptyList()) else failure = result.message
                 }
                 is Success -> {
-                    // Snapshots have no output cursor. A fresh tail can repeat or miss text at the
-                    // boundary.
                     if (before != revision || retryOverlap && output != writes) {
                         refresh(false)
                         return@launch

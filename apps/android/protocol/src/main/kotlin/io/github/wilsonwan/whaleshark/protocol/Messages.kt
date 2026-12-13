@@ -121,7 +121,7 @@ object ByeReasons {
 sealed interface ParsedMessage {
     data class Known(val message: Message) : ParsedMessage
 
-    /** A message of a type this version does not know. It is ignored. */
+    /** It is ignored. */
     data class UnknownType(val type: String) : ParsedMessage
 
     /** The body breaks the rules: the reader sends `bye` with `protocol_error`. */

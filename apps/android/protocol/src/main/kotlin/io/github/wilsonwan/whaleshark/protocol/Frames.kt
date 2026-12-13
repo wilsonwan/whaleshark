@@ -59,7 +59,7 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     val unreadBytes: Long
         get() = pieces.sumOf { it.size.toLong() } - pieceOffset
 
-    /** Takes the next piece of the stream. The array is read in place until [next] has read it. */
+    /** The array is read in place until [next] has read it. */
     fun push(bytes: ByteArray) {
         if (failure == null && bytes.isNotEmpty()) pieces.addLast(bytes)
     }
@@ -161,7 +161,7 @@ class FrameDecoder(limit: Int = ProtocolLimits.MAX_FRAME_LENGTH_BEFORE_HELLO) {
     }
 }
 
-/** Encodes one frame. Throws [IllegalArgumentException] for a frame over 16 MiB. */
+/** Throws [IllegalArgumentException] for a frame over 16 MiB. */
 fun encodeFrame(kind: Int, body: ByteArray): ByteArray {
     require(kind in 0..0xff) { "A frame kind is one byte, not $kind" }
     val length = 1L + body.size

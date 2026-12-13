@@ -72,7 +72,6 @@ internal class PullWatchActions(private val machine: MachineSessions) {
         get() = navigation.get()
 
     init {
-        // See both changes even if selection returns to its original value before the next frame.
         for (selection in listOf(machine.selected, machine.project)) {
             machine.scope.launch(Dispatchers.Unconfined) {
                 selection.collect { navigation.incrementAndGet() }

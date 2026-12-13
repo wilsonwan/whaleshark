@@ -81,8 +81,6 @@ class NoticeHistory {
                 last[n.session] = Seen(n.id, missing)
         }
         val standing = reply?.notifications.orEmpty()
-        // A repeat subscription may overlap the previous listener. Its snapshot supersedes
-        // events for that session through the matching id, regardless of the server clock.
         val through = mutableMapOf<String, Int>()
         for (n in standing) {
             val overlap = events.indexOfLast { it.epoch == current && it.notification.id == n.id }

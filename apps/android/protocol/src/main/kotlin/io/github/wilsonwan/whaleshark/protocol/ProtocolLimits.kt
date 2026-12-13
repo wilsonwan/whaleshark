@@ -1,10 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
-/**
- * The limits of the protocol package that this module enforces, each named as in the package, so
- * that a test compares every one with the exported value. Frame lengths and page sizes are in
- * bytes. Every other length is in Unicode code points.
- */
+/** Frame lengths and page sizes are in bytes. Every other length is in Unicode code points. */
 object ProtocolLimits {
     const val MAX_DICTATION_MODELS = 64
     const val MAX_DICTATION_MODEL_ID_LENGTH = 64

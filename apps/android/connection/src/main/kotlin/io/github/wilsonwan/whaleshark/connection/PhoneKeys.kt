@@ -75,10 +75,7 @@ class PhoneKeys(
      */
     fun read(): PhoneKeyState = synchronized(lock) { readLocked() }
 
-    /**
-     * Makes the key when there is none. Throws [KeyUnreadableException] and overwrites nothing when
-     * [read] is unreadable.
-     */
+    /** Throws [KeyUnreadableException] and overwrites nothing when [read] is unreadable. */
     fun getOrMake(): PhoneKey =
         synchronized(lock) {
             when (val state = readLocked()) {

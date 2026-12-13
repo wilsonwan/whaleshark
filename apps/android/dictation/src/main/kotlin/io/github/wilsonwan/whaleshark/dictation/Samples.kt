@@ -38,8 +38,6 @@ internal class Samples(rate: Int, private val chunk: (ShortArray) -> Boolean) {
 private const val RADIUS = 40
 private const val TAPS = RADIUS * 2 + 1
 
-// Both fallback rates and the output rate are multiples of 100 Hz. A tick is 1/160th
-// of an input sample, so even the 44.1 kHz positions stay exact between reads.
 private const val TICKS = DICTATION_SAMPLE_RATE / 100
 
 private class Resampler(rate: Int, private val emit: (Short) -> Boolean) {
