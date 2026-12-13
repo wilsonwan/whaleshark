@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { keyLimit, parseReleaseKey } from "../apps/desktop/src/update/signature.ts";
+import { smallFile } from "./release-files.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
 import {
   checkBundleVersion,
@@ -68,7 +70,21 @@ export function windowsBuild(
   };
 }
 
-export function writeDesktopRelease(resources: string, release?: Buffer) {
+export const keyName = "release-key.pub";
+
+export function trustedKey(folder = appDir) {
+  const path = join(folder, keyName);
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  const bytes = smallFile(path, keyLimit);
+  parseReleaseKey(bytes.toString());
+  return bytes;
+}
+
+export function writeDesktopRelease(resources: string, release?: Buffer, source = appDir) {
+  const key = release && trustedKey(source);
+  const path = join(resources, keyName);
+  rmSync(path, { force: true });
+  if (key) writeFileSync(path, key, { flag: "wx" });
   const target = join(resources, releaseListFileName);
   rmSync(target, { force: true });
   if (release) writeFileSync(target, release);

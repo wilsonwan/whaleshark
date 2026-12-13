@@ -1,5 +1,6 @@
+import { testSignature } from "./test-release-signature.ts";
 import { writeServerRelease } from "./server-release.ts";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -7,6 +8,7 @@ import { writeManifest } from "./server-bundle.ts";
 import { repositoryVersion } from "./release-version.ts";
 import {
   checkSize,
+  helperName,
   fromDesktop,
   packageDesktop,
   writeDesktopRelease,
@@ -14,6 +16,7 @@ import {
 } from "./desktop-package.ts";
 import {
   checkArchive,
+  checkWindowsResources,
   checkRelease,
   checkEntry,
   checkExtractedServer,
@@ -135,4 +138,53 @@ test("Linux carries the exact supplied list and checks the rebuilt tarball", ({
   }
   writeDesktopRelease(resources);
   checkRelease(resources, version + "+abc", dir);
+});
+
+test("both release layouts carry exactly the optional checkout key and remove stale copies", async ({
+  onTestFinished,
+}) => {
+  const root = mkdtempSync(join(tmpdir(), "keys-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const resources = mkdtempSync(join(root, "resources-"));
+  const owner = join(root, "release-key.pub");
+  const key = join(resources, "release-key.pub");
+  const original = testSignature(Buffer.alloc(0)).keyText.replace("\n", "\r\n");
+  const version = "1.0.0";
+  for (const arch of ["x64", "arm64"])
+    writeFileSync(join(root, `whaleshark-server-1.0.0-linux-${arch}.tar.gz`), arch);
+  const { path } = writeServerRelease([root]);
+  const helper = join(root, "helper");
+  writeFileSync(helper, "stub");
+  writeFileSync(join(resources, helperName), "stub");
+  writeFileSync(join(resources, "app.asar"), "archive");
+  const pack = () => writeDesktopRelease(resources, desktopRelease(path, version), root);
+  const linux = () => checkRelease(resources, version, root, path, root);
+  const windows = () => checkWindowsResources(resources, helper, version, path, 32, root);
+  pack();
+  linux();
+  await windows();
+  for (const bad of ["bad", original.repeat(2), "x".repeat(1025)]) {
+    writeFileSync(owner, bad);
+    expect(pack).toThrow();
+  }
+  writeFileSync(owner, original);
+  expect(linux).toThrow();
+  await expect(windows()).rejects.toThrow();
+  pack();
+  expect(readFileSync(key)).toEqual(Buffer.from(original));
+  linux();
+  await windows();
+  writeFileSync(key, original.trimEnd());
+  expect(linux).toThrow();
+  await expect(windows()).rejects.toThrow();
+  writeDesktopRelease(resources, undefined, root);
+  expect(existsSync(key)).toBe(false);
+  pack();
+  rmSync(owner);
+  expect(linux).toThrow();
+  await expect(windows()).rejects.toThrow();
+  pack();
+  expect(existsSync(key)).toBe(false);
+  linux();
+  await windows();
 });
