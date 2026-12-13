@@ -769,7 +769,7 @@ export class OpenCodeSession {
         reply.data.length > 200
       )
         break;
-      const latest = reply.data[0];
+      const latest: unknown = reply.data[0];
       if (
         !messages.length &&
         (turn.phase === "enqueued" || turn.phase === "running") &&

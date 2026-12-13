@@ -24,7 +24,7 @@ function plain(value: unknown, depth = 0): boolean {
   if (typeof value !== "object" || value === null) return value !== undefined;
   if (depth > 3) return false;
   const array = Array.isArray(value);
-  const prototype = Object.getPrototypeOf(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
   if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
     return false;
   const keys = Reflect.ownKeys(value);

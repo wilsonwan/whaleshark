@@ -1,3 +1,4 @@
+import { callable } from "../desktop/callable";
 import { agentIdSchema, entityIdSchema, forwardingDisabledMessage } from "@whaleshark/protocol";
 
 export const reasons = {
@@ -144,15 +145,9 @@ function snapshot(value: unknown, target: Target): value is Snapshot {
 export function readBrowser(value: unknown): DesktopBrowser | undefined {
   if (!value || typeof value !== "object") return;
   const { request, onChange, onView } = value as Record<string, unknown>;
-  if (typeof request !== "function" || typeof onChange !== "function") return;
+  if (!callable(request) || !callable(onChange)) return;
   return {
-    pane:
-      typeof onView === "function"
-        ? readPane(
-            (value) => request(value),
-            (listener) => onView(listener),
-          )
-        : undefined,
+    pane: callable(onView) ? readPane(request, onView) : undefined,
     async list(target) {
       try {
         if (!valid(target)) return;
@@ -177,7 +172,7 @@ export function readBrowser(value: unknown): DesktopBrowser | undefined {
           if (positive(revision)) listener(revision);
         });
         return () => {
-          if (typeof off === "function") off();
+          if (callable(off)) off();
         };
       } catch {
         return () => {};
@@ -264,7 +259,7 @@ function isView(value: unknown, target: Target): value is View {
   );
 }
 function readPane(
-  request: (value: unknown) => Promise<unknown>,
+  request: (value: unknown) => unknown,
   listen: (fn: (value: unknown) => void) => unknown,
 ): Pane {
   async function send(value: unknown) {
@@ -331,7 +326,7 @@ function readPane(
       return () => {
         active = false;
         subscribers.delete(deliver);
-        if (!subscribers.size && typeof off === "function") off();
+        if (!subscribers.size && callable(off)) off();
       };
     },
     async load(target, connection, text) {

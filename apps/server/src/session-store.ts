@@ -577,6 +577,7 @@ export class SessionStore {
       .prepare("SELECT * FROM session_pull_requests WHERE session_id = ?")
       .get(session);
     if (!row) return undefined;
+    const checks: unknown = JSON.parse(String(row.checks));
     return {
       forge: String(row.forge),
       repository: { host: String(row.host), owner: String(row.owner), name: String(row.name) },
@@ -586,7 +587,7 @@ export class SessionStore {
         headCommit: row.head_commit,
         linkedBy: row.linked_by,
         checkedAt: row.checked_at,
-        checks: JSON.parse(String(row.checks)),
+        checks,
       }),
     };
   }

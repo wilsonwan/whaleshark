@@ -457,7 +457,8 @@ function execute(
     child.stdin.end(input);
     const consume = async () => {
       try {
-        for await (const chunk of child.stdout) {
+        const streamBytes: AsyncIterable<Buffer> = child.stdout;
+        for await (const chunk of streamBytes) {
           if (stream) await untilAborted(stream.push(chunk), signal);
           else {
             size += chunk.length;

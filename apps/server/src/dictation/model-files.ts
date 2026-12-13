@@ -10,7 +10,8 @@ import { makePrivateFolder } from "./private-folder.ts";
 /** The SHA-256 of a file as 64 lowercase hex characters. Rejects when the signal aborts. */
 export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
+  const streamBytes: AsyncIterable<Buffer> = createReadStream(path, { signal });
+  for await (const chunk of streamBytes) hash.update(chunk);
   return hash.digest("hex");
 }
 

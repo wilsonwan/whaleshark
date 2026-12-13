@@ -27,6 +27,14 @@ export interface Received {
   body?: { id?: number | string; method?: string };
 }
 
+function isRequest(value: unknown): value is NonNullable<Received["body"]> {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    (!("id" in value) || typeof value.id === "string" || typeof value.id === "number") &&
+    (!("method" in value) || typeof value.method === "string")
+  );
+}
 export function reply(res: ServerResponse, id: unknown, result: unknown) {
   res
     .writeHead(200, { "Content-Type": "application/json" })
@@ -66,11 +74,13 @@ export async function httpDocs() {
       text += chunk;
     });
     req.on("end", () => {
+      const body: unknown = text ? JSON.parse(text) : undefined;
+      if (body !== undefined && !isRequest(body)) throw new Error("Invalid request body");
       const call: Received = {
         method: req.method!,
         url: req.url!,
         headers: req.headers,
-        body: text ? JSON.parse(text) : undefined,
+        body,
       };
       received.push(call);
       docs.handle(call, res);

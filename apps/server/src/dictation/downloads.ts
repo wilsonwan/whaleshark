@@ -333,7 +333,8 @@ export class Downloader {
       const cancelled = signal.reason instanceof DownloadCancelled;
       if (cancelled) rmSync(part, { force: true });
       this.#log(`Download of ${file.file} ${cancelled ? "cancelled" : "stopped"}`);
-      return signal.reason ?? error;
+      const reason: unknown = signal.reason;
+      return reason ?? error;
     }
     const failure =
       error instanceof DownloadError

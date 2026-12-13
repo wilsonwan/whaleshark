@@ -112,7 +112,8 @@ export async function packageApk(source = apk) {
   const target = join(dirname(source), name);
   renameSync(source, target);
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(target)) hash.update(chunk);
+  const streamBytes: AsyncIterable<Buffer> = createReadStream(target);
+  for await (const chunk of streamBytes) hash.update(chunk);
   writeFileSync(target + ".sha256", `${hash.digest("hex")}  ${name}\n`);
 }
 

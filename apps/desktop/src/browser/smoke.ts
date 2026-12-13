@@ -340,7 +340,9 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
     blocks++;
     return true;
   });
-  const download = once(p, "will-download");
+  const download = new Promise<Electron.Event>((resolve) =>
+    p.once("will-download", (event) => resolve(event)),
+  );
   assert(
     await wc.executeJavaScript(
       `(async()=>{
@@ -363,7 +365,7 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
       true,
     ),
   );
-  assert((await download)[0].defaultPrevented);
+  assert((await download).defaultPrevented);
   assert(await wc.executeJavaScript("fetch('/test').then(r=>r.ok,()=>false)"));
   blocks = 0;
   await wc.loadURL(origin + "/#hash");
@@ -466,11 +468,13 @@ async function quietFailures(p: Electron.Session, origin: string) {
         printed = true;
         return true;
       };
-      const failed = once(wc, "did-fail-load");
+      const failed = new Promise<{ url: string; main: boolean }>((resolve) =>
+        wc.once("did-fail-load", (_event, _code, _reason, url, main) => resolve({ url, main })),
+      );
       if (fromPage)
         void wc.executeJavaScript("location.href='/silent?fixture=page';true").catch(() => {});
       else void wc.loadURL(origin + "/silent?fixture=toolbar").catch(() => {});
-      const [, , , url, main] = await failed;
+      const { url, main } = await failed;
       assert(main && url.startsWith(origin + "/silent?"));
       await new Promise<void>((resolve) => setImmediate(resolve));
       outputs.push(printed);

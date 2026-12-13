@@ -1,3 +1,4 @@
+import { isRecord } from "../record.ts";
 import { linux, type Platform } from "../platform";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -86,7 +87,8 @@ function question(text: string, hint: unknown): Question | undefined {
 
 function parseLine(bytes: Buffer) {
   try {
-    const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!isRecord(data)) return;
     const { token, prompt, kind } = data;
     if (
       typeof token !== "string" ||

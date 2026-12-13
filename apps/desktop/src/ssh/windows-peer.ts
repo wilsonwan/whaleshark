@@ -59,7 +59,7 @@ const transport = new Duplex({
   read() {
     process.stdin.resume();
   },
-  write(bytes, _encoding, done) {
+  write(bytes: Buffer, _encoding, done) {
     process.stdout.write(bytes, done);
   },
 });

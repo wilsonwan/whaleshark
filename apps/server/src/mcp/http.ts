@@ -283,7 +283,8 @@ export class OAuthHttp {
         if (status !== 200 && !(post && status === 201)) throw new Error();
         const chunks: Buffer[] = [];
         let bytes = 0;
-        for await (const chunk of response) {
+        const streamBytes: AsyncIterable<Buffer> = response;
+        for await (const chunk of streamBytes) {
           bytes += chunk.length;
           if (bytes > maxOAuthBytes) throw new Error();
           chunks.push(chunk);

@@ -107,7 +107,8 @@ export class Requests {
       if (!receive || status !== 200) throw new Unreadable();
       const total = lengthOf(response, limit);
       let received = 0;
-      for await (const chunk of response) {
+      const chunks: AsyncIterable<Buffer> = response;
+      for await (const chunk of chunks) {
         stop.throwIfAborted();
         received += chunk.length;
         if (received > (total ?? limit)) throw new Unreadable();

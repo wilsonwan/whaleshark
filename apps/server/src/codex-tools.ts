@@ -187,7 +187,7 @@ export class CodexTools {
           )
           .catch(() => undefined);
         if (!this.#servers.has(name)) continue;
-        const listed =
+        const listed: unknown =
           isFields(result) && Array.isArray(result.data)
             ? result.data.find(
                 (s: unknown) =>

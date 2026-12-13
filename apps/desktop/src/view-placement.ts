@@ -1,3 +1,4 @@
+import { isRecord } from "./record.ts";
 import type { BrowserWindow, Input, Rectangle, WebContentsView } from "electron";
 
 interface Shortcut {
@@ -13,11 +14,10 @@ export function shortcuts(value: unknown): Shortcut[] {
   const limit = 16 * 1024;
   if (!Array.isArray(value) || value.length > limit) return [];
   let bytes = 2;
-  for (const item of value) {
+  const items: unknown[] = Array.from(value);
+  const valid = items.every((item): item is Shortcut => {
     if (
-      !item ||
-      typeof item !== "object" ||
-      Array.isArray(item) ||
+      !isRecord(item) ||
       !Object.keys(item).every((k) =>
         ["key", "code", "release", "ctrl", "alt", "shift"].includes(k),
       ) ||
@@ -29,11 +29,11 @@ export function shortcuts(value: unknown): Shortcut[] {
       typeof item.alt !== "boolean" ||
       typeof item.shift !== "boolean"
     )
-      return [];
+      return false;
     bytes += Buffer.byteLength(JSON.stringify(item)) + (bytes === 2 ? 0 : 1);
-    if (bytes > limit) return [];
-  }
-  return value;
+    return bytes <= limit;
+  });
+  return valid ? items : [];
 }
 
 function matches(input: Input, shortcut: Shortcut) {

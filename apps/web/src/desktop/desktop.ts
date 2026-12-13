@@ -1,3 +1,4 @@
+import { callable } from "./callable";
 import { readSignIn, type Bridge } from "../mcp/source";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
@@ -75,7 +76,7 @@ function readWindow(value: unknown): DesktopWindow | undefined {
         listener(maximised === true),
       );
       return () => {
-        if (typeof unsubscribe === "function") unsubscribe();
+        if (callable(unsubscribe)) unsubscribe();
       };
     },
   };
@@ -119,10 +120,7 @@ export function readDesktop(source: unknown): Desktop {
     (value) => (typeof value === "boolean" ? value : undefined),
     "localServer",
   );
-  const denied = part(
-    (value) => (typeof value === "function" ? value : undefined),
-    "microphoneDenied",
-  );
+  const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
     localServer !== false && instance?.kind === "default"
       ? part(readVersion, "carriedServer")
@@ -245,18 +243,13 @@ function readPrompts(value: unknown): DesktopPrompts | undefined {
   const source = record(value);
   if (!source) return;
   const { onPrompt, answer, cancel, openInBrowser } = source;
-  if (
-    typeof onPrompt !== "function" ||
-    typeof answer !== "function" ||
-    typeof cancel !== "function" ||
-    typeof openInBrowser !== "function"
-  )
+  if (!callable(onPrompt) || !callable(answer) || !callable(cancel) || !callable(openInBrowser))
     return;
   return {
     onPrompt(listener) {
       const off: unknown = onPrompt((value: unknown) => listener(readPrompt(value)));
       return () => {
-        if (typeof off === "function") off();
+        if (callable(off)) off();
       };
     },
     answer: (machine, id, value) => answer(machine, id, value),

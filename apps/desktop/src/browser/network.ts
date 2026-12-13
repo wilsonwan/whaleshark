@@ -119,7 +119,7 @@ function quietLoadWarning(_event: Electron.Event, code: number, _reason: string,
         restore();
         return;
       }
-      return Reflect.apply(target, receiver, args);
+      Reflect.apply(target, receiver, args);
     },
   });
   function restore() {

@@ -12,9 +12,9 @@ export function read(
     source.off("readable", ready);
     if (source.destroyed && !source.readableEnded) return;
     if (source.readableEnded) return done(null);
-    const bytes: Buffer | null =
+    const bytes: unknown =
       limit === undefined ? source.read() : source.read(Math.min(limit, source.readableLength));
-    if (bytes) return done(bytes);
+    if (Buffer.isBuffer(bytes)) return done(bytes);
     source.once("end", ready);
     source.once("readable", ready);
   }

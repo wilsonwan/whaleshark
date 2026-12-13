@@ -1,11 +1,13 @@
+import { isRecord } from "../record.ts";
 import type { Duplex } from "node:stream";
 import { posix } from "node:path";
 import { isAskpassPipe, questionExpired, questionTimeoutMs } from "./askpass-protocol.ts";
 
 function answer(bytes: Buffer): string | undefined {
   try {
-    const reply = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    const value: unknown = reply.answer;
+    const reply: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!isRecord(reply)) return;
+    const value = reply.answer;
     if (
       Object.keys(reply).length === 1 &&
       typeof value === "string" &&

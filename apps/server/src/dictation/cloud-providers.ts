@@ -114,8 +114,8 @@ function readBody(response: IncomingMessage, limit: number): Promise<Buffer | un
         response.destroy();
         return;
       }
-      const chunk = response.read();
-      if (chunk) {
+      const chunk: unknown = response.read();
+      if (Buffer.isBuffer(chunk)) {
         chunks.push(chunk);
         length += chunk.length;
       }
@@ -130,7 +130,16 @@ function parseBody(
 ): { text?: unknown; error?: { message?: unknown } } | null {
   if (!body) return null;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    if (!value || typeof value !== "object") return null;
+    const error = "error" in value && value.error;
+    return {
+      text: "text" in value ? value.text : undefined,
+      error:
+        error && typeof error === "object" && "message" in error
+          ? { message: error.message }
+          : undefined,
+    };
   } catch {
     return null;
   }

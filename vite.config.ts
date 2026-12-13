@@ -86,7 +86,20 @@ export default defineConfig({
       "react/purity": "off",
       "react-hooks/exhaustive-deps": "error",
     },
-    overrides: [{ files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } }],
+    overrides: [
+      {
+        files: ["**/*"],
+        excludeFiles: ["**/*.test.ts", "**/*.test.tsx", "**/test/**", "**/*stand-in*"],
+        rules: {
+          "typescript/no-unsafe-assignment": "error",
+          "typescript/no-unsafe-member-access": "error",
+          "typescript/no-unsafe-call": "error",
+          "typescript/no-unsafe-return": "error",
+          "typescript/no-unsafe-argument": "error",
+        },
+      },
+      { files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } },
+    ],
     ignorePatterns: ["apps/android/**"],
     options: { typeAware: true, typeCheck: true },
   },
