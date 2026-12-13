@@ -78,6 +78,7 @@ class SessionActions(
     private val client = SessionClient(link, machine)
     private val dispatcher = worker.limitedParallelism(1)
     private val owner = scope + dispatcher
+    val dictation = DictationCalls(client, dispatcher)
     private val timelines = Timelines(client, owner, dispatcher, random)
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()

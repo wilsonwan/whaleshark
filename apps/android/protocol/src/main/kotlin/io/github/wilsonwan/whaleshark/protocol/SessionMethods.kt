@@ -97,6 +97,13 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val dictationSubscribe = SessionMethod("dictation.subscribe", ::readDictationState)
+    val dictationBegin = SessionMethod("dictation.begin", ::readDictationBegin)
+    val dictationAudio = SessionMethod("dictation.audio") { Unit }
+    val dictationFinish = SessionMethod("dictation.finish") { Unit }
+    val dictationCancel = SessionMethod("dictation.cancel") { Unit }
+    val dictationDownload = SessionMethod("dictation.download") { Unit }
+    val dictationCancelDownload = SessionMethod("dictation.cancelDownload") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupInput = SessionMethod("agents.setupInput") { Unit }
@@ -164,6 +171,13 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                dictationSubscribe,
+                dictationBegin,
+                dictationAudio,
+                dictationFinish,
+                dictationCancel,
+                dictationDownload,
+                dictationCancelDownload,
                 notifications,
                 folders,
                 addProject,

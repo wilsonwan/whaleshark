@@ -4,15 +4,55 @@ import android.util.AtomicFile
 import io.github.wilsonwan.whaleshark.watch.HOUR
 import java.io.*
 
+internal data class Refusal(val time: Long, val sequence: Long) : Serializable
+
 internal data class WatchFlags(
     val asked: Boolean = false,
     val refused: Long = 0,
     val warned: Long? = null,
+    val sequence: Long = 0,
 ) {
+    val nextSequence
+        get() = if (sequence == Long.MAX_VALUE) 1L else sequence + 1
+
     fun canWarn(now: Long) = warned == null || now - warned >= HOUR
 }
 
+internal data class SetupFlags(
+    val shown: Boolean = false,
+    val samsung: Boolean = false,
+    val hidden: Boolean = false,
+    val acknowledged: Long = 0,
+    val acknowledgedSequence: Long = 0,
+)
+
 internal class WatchFiles(folder: File, private val boot: Int) {
+    private val setup = AtomicFile(File(folder, "notification-setup"))
+
+    fun setup() =
+        read(setup, 32, SetupFlags()) {
+            val version = readUnsignedByte()
+            require(version in 1..2)
+            fun flag() = readUnsignedByte().also { require(it <= 1) } == 1
+            SetupFlags(
+                flag(),
+                flag(),
+                flag(),
+                readLong().also { require(it >= 0) },
+                if (version == 1) 0 else readLong().also { require(it >= 0) },
+            )
+        }
+
+    fun save(flags: SetupFlags) =
+        write(setup, 32) {
+            writeByte(2)
+            writeBoolean(flags.shown)
+            writeBoolean(flags.samsung)
+            writeBoolean(flags.hidden)
+            writeLong(flags.acknowledged)
+            writeLong(flags.acknowledgedSequence)
+        }
+
     private val links = AtomicFile(File(folder, "watch-links"))
     private val settings = AtomicFile(File(folder, "watch-settings"))
 
@@ -85,20 +125,28 @@ internal class WatchFiles(folder: File, private val boot: Int) {
 
     fun flags(now: Long) =
         read(settings, 64, WatchFlags()) {
-            val asked = readUnsignedByte()
+            val header = readUnsignedByte()
+            require(header in 0..3)
+            val asked = header and 1
             val refused = readLong()
             val warned = readLong()
             val previousBoot = readInt()
-            require(asked in 0..1 && refused >= 0 && warned >= -1 && previousBoot >= 0)
+            require(refused >= 0 && warned >= -1 && previousBoot >= 0)
             require(previousBoot != boot || warned <= now)
-            WatchFlags(asked == 1, refused, warned.takeIf { it >= 0 && previousBoot == boot })
+            WatchFlags(
+                asked == 1,
+                refused,
+                warned.takeIf { it >= 0 && previousBoot == boot },
+                if (header < 2) 0 else readLong().also { require(it >= 0) },
+            )
         }
 
     fun save(flags: WatchFlags) =
         write(settings, 64) {
-            writeByte(if (flags.asked) 1 else 0)
+            writeByte(if (flags.asked) 3 else 2)
             writeLong(flags.refused)
             writeLong(flags.warned ?: -1)
             writeInt(boot)
+            writeLong(flags.sequence)
         }
 }

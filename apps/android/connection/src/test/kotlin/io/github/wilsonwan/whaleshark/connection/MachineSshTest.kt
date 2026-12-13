@@ -172,7 +172,7 @@ class MachineSshTest {
             machine.reaches<MachineState.Connected>(),
         )
         assertEquals(
-            Hello(1, emptyList(), AppInfo("whaleshark-android", AttachFixture.APP_VERSION)),
+            Hello(1, listOf("dictation"), AppInfo("whaleshark-android", AttachFixture.APP_VERSION)),
             server.received.first(),
         )
         assertEquals("workstation", machine.directory.snapshot.value.machineName)
