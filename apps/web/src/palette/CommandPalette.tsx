@@ -176,6 +176,8 @@ export function CommandPalette() {
   }
   const canSwitch = useAgentPickerAvailable();
   const matched = commands.filter((command) => {
+    if (palette && command.id === "session.moveToWorktree")
+      return command.available() && commandMatches(command, query);
     const shown =
       palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
     return shown && commandMatches(command, query);

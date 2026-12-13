@@ -270,6 +270,7 @@ class CodexSession implements AdapterSession {
         else session.#open.rawLog(line);
       },
       processes: open.processes,
+      clock,
       onOutput: (text) => session.#rpc.push(text),
       onOutputEnd: () => {
         session.#outputEnded = true;

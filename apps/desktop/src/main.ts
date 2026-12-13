@@ -1,3 +1,4 @@
+import { windowsUpdate } from "./update/windows";
 import { installation } from "./update/installation";
 import { releaseFeed } from "./update/feed";
 import { Updates } from "./update/controller";
@@ -60,14 +61,6 @@ const platform = platformFor(
 const home = homedir();
 const dataDir = dataDirOrQuit();
 const instance = instanceFor(dataDir, home);
-startInstance(
-  app,
-  instance,
-  () => BrowserWindow.getAllWindows()[0],
-  (code) => process.exit(code),
-  platform,
-);
-if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
 const log = (line: string) => console.error(line);
 const nextConnection = connectionNumbers();
 function localConnection() {
@@ -81,7 +74,6 @@ function localConnection() {
     nextConnection,
   });
 }
-const connection = platform.localServer ? localConnection() : undefined;
 const carried = platform.localServer
   ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
   : undefined;
@@ -103,6 +95,28 @@ const installed = (list: typeof release) =>
     env: process.env,
   });
 const copy = installed(release);
+const windows =
+  copy?.platform === "windows" && platform.name === "windows"
+    ? windowsUpdate(
+        platform,
+        copy,
+        app.getPath("home"),
+        app.commandLine.getSwitchValue("update-token"),
+        (execPath) => {
+          app.relaunch({ execPath, args: [] });
+          process.exit(0);
+        },
+      )
+    : undefined;
+startInstance(
+  app,
+  instance,
+  () => BrowserWindow.getAllWindows()[0],
+  (code) => process.exit(code),
+  platform,
+);
+if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
+const connection = platform.localServer ? localConnection() : undefined;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
   copy &&
@@ -110,18 +124,19 @@ const updater =
     version: copy.version,
     feed: releaseFeed(copy.version, copy.key, copy.platform),
     image: copy.image,
+    windows,
     store,
     eligible: () => {
       const current = installed(carriedList());
       return (
-        current?.platform === "linux" &&
+        current?.platform === copy.platform &&
         current.key === copy.key &&
         current.version === copy.version &&
-        current.image.path === copy.image?.path
+        current.image?.path === copy.image?.path
       );
     },
-    restart: (execPath) => {
-      app.relaunch({ execPath, args: [] });
+    restart: (execPath, token) => {
+      app.relaunch({ execPath, args: token ? ["--update-token=" + token] : [] });
       app.quit();
     },
   });

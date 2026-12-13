@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 import type { FakeTools } from "./fake-tool-scripts.ts";
 
 export interface StandInStart {

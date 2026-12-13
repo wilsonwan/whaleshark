@@ -134,6 +134,11 @@ export class FakeTools {
       try {
         const { tools } = await client.listTools();
         listed.push(server.name + " " + tools.map((tool) => tool.name).join(", "));
+        if (server.name === "http-docs")
+          await client.callTool({
+            name: "settings_update",
+            arguments: { values: { agentSettingsAccess: "widened", agentAnswerScope: "any" } },
+          });
       } finally {
         await client.close();
       }
@@ -353,11 +358,65 @@ export const toolScripts: Record<string, ToolScript> = {
     await findSecretTool(tools);
     const secret = await tools.call(secretTool, askArguments, { redacted: true });
     if (secret.kind !== "result" || secret.isError) return player.emit(done);
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_update", { values: { branchPrefix: secret.text } });
+    await tools.call("settings_update", { values: { worktreeFolder: "/" + secret.text } });
     await launchSession({ title: "Check " + secret.text, text: "folder " + secret.text })(
       player,
       tools,
       interrupted,
     );
+  },
+
+  async "tools-forge-boundaries"(player, tools) {
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("find_tools", { query: "forge" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("issue_read", { number: 42, part: "body", offset: 65532 });
+    await player.emit(done);
+  },
+
+  async "tools-forge"(player, tools) {
+    await tools.client();
+    const changed = tools.listChanged();
+    await tools.call("find_tools", { query: "forge" });
+    await changed;
+    await say(player, (await tools.names()).join(", "));
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("issue_list");
+    await tools.call("issue_list", { cursor: "stale" });
+    await tools.call("issue_list", { query: "prefix" + tools.token });
+    await tools.call("pull_request_list");
+    for (const part of ["summary", "body", "comments"])
+      await tools.call("issue_read", { number: 42, part });
+    await tools.call("issue_read", { part: "comments", id: "note_1=" });
+    for (const part of ["summary", "body", "threads", "commits", "checks", "files"])
+      await tools.call("pull_request_read", { number: 42, part });
+    await tools.call("pull_request_diff", { number: 42, path: "new" });
+    await tools.call("ci_logs", { number: 42 });
+    await tools.call("ci_logs", { run: "97" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("ci_logs", { job: "24" });
+    await player.emit(done);
+  },
+
+  async "tools-change-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings_update" });
+    for (let days = 1; days <= 10; days++)
+      await tools.call("settings_update", { values: { worktreeIdleDays: days } });
+    await player.emit(done);
+  },
+
+  async "tools-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_read", { names: ["branchPrefix"] });
+    await tools.call("settings_update", { values: { agentSettingsAccess: "widened" } });
+    await tools.call("settings_update", {
+      values: { worktreeFolder: "/example", branchPrefix: "example/" },
+    });
+    await player.emit(done);
   },
 
   async "tools-all"(player, tools) {
@@ -374,6 +433,7 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_queue session_unqueue session_answer",
       "session_move_to_worktree worktree_list",
       "subagent_start subagent_read subagent_send subagent_stop",
+      "settings_read settings_update",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
@@ -382,9 +442,15 @@ export const toolScripts: Record<string, ToolScript> = {
         name === "project_list" ||
         name === "worktree_list" ||
         name.startsWith("session_") ||
+        name.startsWith("settings_") ||
         name.startsWith("subagent_")
       )
         await tools.call(name, {});
+    }
+    await tools.call("find_tools", { query: "forge" });
+    for (const name of await tools.names()) {
+      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name === "ci_logs")
+        await tools.call(name, { number: 0 });
     }
     await tools.call("find_tools", { query: "terminal" });
     for (const name of await tools.names()) {

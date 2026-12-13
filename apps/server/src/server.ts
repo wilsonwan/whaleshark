@@ -32,6 +32,7 @@ import {
   stopSeen,
   unwritableDatabaseFailure,
 } from "./storage.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 /** How often the server checks that its socket file is still the one it created. */
 const socketCheckMs = 1000;
@@ -52,6 +53,8 @@ export interface ServerSetup {
   handlers: (parts: ServerParts) => Handlers;
   /** Where the machine's host name comes from, and how often it is read. */
   hostName: HostNameSetup;
+  /** Clock for shutdown waits. Defaults to real time. */
+  clock?: SessionClock;
 }
 
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
@@ -112,7 +115,7 @@ interface Running {
 
 async function start(
   dataDir: string,
-  { migrations, handlers, hostName }: ServerSetup,
+  { migrations, handlers, hostName, clock = systemSessionClock }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
 ): Promise<Running> {
   const realDataDir = prepareDataDir(dataDir);
@@ -134,7 +137,7 @@ async function start(
     process.exit(exitCode.stopped);
   }
   const recordsFolder = prepareRecordsFolder(realDataDir);
-  await endLeftoverAgents({ folder: recordsFolder, log });
+  await endLeftoverAgents({ folder: recordsFolder, log, clock });
   await recoverClones(realDataDir);
   await removeEmptyTitleFolders(realDataDir).catch(() =>
     log("Could not check for empty session title folders"),
@@ -205,7 +208,7 @@ async function start(
       const toolsStopped = tools.stop();
       stopListener(listener, pool, socketPath, isOurs);
       // The lock is kept until the agents are closed, so that no other server starts meanwhile.
-      void finishWork([...stopWork, () => toolsStopped]).then(() => {
+      void finishWork([...stopWork, () => toolsStopped], clock).then(() => {
         closeDatabase(db, storage.path);
         lock.close();
         log("Stopped");
@@ -216,8 +219,11 @@ async function start(
 }
 
 /** Runs the work registered for a stop, and waits for it within the time a stop has. */
-export async function finishWork(work: readonly (() => Promise<void>)[]): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
+export async function finishWork(
+  work: readonly (() => Promise<void>)[],
+  clock: SessionClock = systemSessionClock,
+): Promise<void> {
+  let timer: unknown;
   const all = Promise.all(
     work.map((close) =>
       close().catch((error: unknown) => {
@@ -226,13 +232,13 @@ export async function finishWork(work: readonly (() => Promise<void>)[]): Promis
     ),
   );
   const late = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
+    timer = clock.setTimeout(() => {
       log(`The work of the stop did not finish within ${stopWorkMs / 1000} seconds`);
       resolve();
     }, stopWorkMs);
   });
   await Promise.race([all, late]);
-  clearTimeout(timer);
+  clock.clearTimeout(timer);
 }
 
 /**
