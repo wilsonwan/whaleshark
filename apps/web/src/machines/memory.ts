@@ -1,20 +1,16 @@
-import { remember, resetNewSession } from "../new-session/memory";
-import { draftFor, dropMachineUploads } from "../composer/drafts";
+import { forgetTarget, newMachine } from "../new-session/memory";
+import { dropMachineUploads } from "../composer/drafts";
 import { currentView, getHistory, showView, subscribeHistory } from "../history/history";
 import { abandonStart } from "../new-session/start";
 import type { SessionSource } from "../sessions/data";
 
 export function keepConversations(source: SessionSource): () => void {
   if (source.forMachine) {
-    const target = () => source.forMachine!(source.getState()?.filter ?? "local");
-    let current = target();
-    return source.subscribe(() => {
-      const next = target();
-      if (current === next) return;
-      current = next;
-      abandonStart();
-      resetNewSession();
-      remember({ draft: draftFor("", source.getState()?.filter ?? "local").read().text });
+    return source.subscribe((change) => {
+      for (const id of change.retired ?? []) {
+        if (id === newMachine()) abandonStart();
+        forgetTarget(id, !change.machines?.some((row) => row.id === id));
+      }
     });
   }
   const lastOpen = new Map<string, string>();

@@ -18,6 +18,7 @@ import type {
   ModelSwitch,
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
+import { acpLimits, quotaStop } from "./acp-limits.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { acpInput, acpCommands, checkedHooks } from "./acp-input.ts";
 import { badCommandReason } from "./agent-commands.ts";
@@ -158,6 +159,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   );
   return {
     ...(title && { title }),
+    ...(hooks.readLimits && { readLimits: acpLimits(hooks.readLimits, locate) }),
     ...(hooks.tools && { tools: "http" }),
     id: hooks.id,
     ...(hooks.setup && {
@@ -172,8 +174,8 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       models: hooks.models ?? false,
       compact: hooks.compactCommand !== undefined,
       contextUsage: hooks.contextUsage ?? false,
-      limits: false,
-      limitStop: false,
+      limits: !!hooks.readLimits,
+      limitStop: !!hooks.limitStop,
       spendReset: false,
       subagents: false,
       stopSubagent: false,
@@ -904,6 +906,7 @@ class AcpSession implements AdapterSession {
     const sessionId = this.#sessionId;
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
+    if (this.#hooks.reportsCost) this.#mapping.startUsage(sessionId, this.#open);
     this.#prompted = true;
     this.#answered = false;
     this.#steering =
@@ -924,7 +927,9 @@ class AcpSession implements AdapterSession {
 
   #promptFailed(error: unknown): void {
     if (error instanceof RequestError) {
-      this.#promptAnswered({ error: { code: error.code, message: error.message } });
+      if (this.#phase.type !== "prompting") return;
+      const limit = this.#phase.cancelSent ? undefined : quotaStop(this.#hooks.limitStop, error);
+      this.#promptAnswered({ error: { code: error.code, message: error.message }, limit });
     } else if (
       (error instanceof PromptTooLarge || error instanceof TooManyRequests) &&
       this.#phase.type === "prompting"
@@ -961,6 +966,7 @@ class AcpSession implements AdapterSession {
       void change.then(() => this.#finish(answer));
       return;
     }
+    if (this.#phase.cancelSent && "error" in answer) answer = { error: answer.error };
     this.#phase = { type: "ready" };
     this.#mapping.endTurn(
       promptAnswerEnd(this.#hooks.name, answer, (line) =>

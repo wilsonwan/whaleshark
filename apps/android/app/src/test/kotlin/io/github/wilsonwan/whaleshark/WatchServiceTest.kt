@@ -157,7 +157,7 @@ class WatchServiceTest : ShellFixture() {
         grant()
         val fake = openList()
         fake.setState("done")
-        val key = Destination("m", "s1")
+        val key = NoticeDestination("m", "s1")
         val directory = fake.directory.snapshot.value
         owner.notices.show(
             "m",
@@ -183,9 +183,9 @@ class WatchServiceTest : ShellFixture() {
         assertEquals(1, fake.calls.count { it.method == "sessions.markRead" })
         tap("back")
         awaitTag("session-s1")
-        owner.tap(Opening(Destination("m", "missing")))
+        owner.tap(Opening(NoticeDestination("m", "missing")))
         compose.onNodeWithText("This session no longer exists.").assertExists()
-        owner.tap(Opening(Destination("gone", "s1")))
+        owner.tap(Opening(NoticeDestination("gone", "s1")))
         awaitTag("open-m")
     }
 
@@ -310,7 +310,7 @@ class WatchServiceTest : ShellFixture() {
         compose.waitForIdle()
         assertEquals(2, fake.calls.count { it.method == "notifications.subscribe" })
         assertEquals(1, active.count { it.id == 1 })
-        owner.screen(Destination("m", "s1"))
+        owner.screen(NoticeDestination("m", "s1"))
         fake.notifySession(notice("2", session = "s1"))
         testScheduler.runCurrent()
         assertTrue(active.isEmpty())

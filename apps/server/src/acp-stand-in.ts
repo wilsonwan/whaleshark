@@ -64,6 +64,36 @@ if (
   process.exit(0);
 }
 
+if (hookArgs[0] === "usage") {
+  const folder = process.cwd();
+  if (
+    hookArgs.length !== 2 ||
+    hookArgs[1] !== "--json" ||
+    readdirSync(folder).length ||
+    statSync(folder).mode & 0o077
+  )
+    process.exit(2);
+  const reply = readFileSync(join(homedir(), "quota"));
+  appendFileSync(
+    join(homedir(), "quota-reads"),
+    JSON.stringify({ pid: process.pid, folder }) + "\n",
+  );
+  if (reply.toString() === "hold")
+    await signalFile("release", new AbortController().signal, homedir());
+  if (reply.toString() === "fail") process.exit(1);
+  if (reply.toString().startsWith("fail:")) {
+    process.stdout.write(reply.subarray(5), () => process.exit(1));
+    await new Promise(() => {});
+  }
+  if (reply.toString().startsWith("stderr:")) {
+    process.stderr.write(reply.subarray(7));
+    process.stdout.write('{"plan":null,"windows":[{"id":"a","label":"A","percentUsed":0}]}');
+  } else process.stdout.write(reply);
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+  await new Promise<void>((resolve) => process.stderr.write("", () => resolve()));
+  process.exit(0);
+}
+
 const [
   { LineSplitter },
   { setTimeout: sleep },
@@ -377,7 +407,9 @@ async function play(
           ? "grok-check"
           : "check"
         : conversation && message === "/compact" && startScript !== "no-compact"
-          ? "compact"
+          ? startScript === "limit-compact"
+            ? "limit-stop"
+            : "compact"
           : conversation && message.startsWith("/")
             ? "commands"
             : conversation && !message
@@ -467,7 +499,7 @@ async function play(
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
   await ("error" in outcome
-    ? fail(id, outcome.error.code, outcome.error.message)
+    ? write({ jsonrpc: "2.0", id, error: outcome.error })
     : respond(id, outcome));
   for (const run of after) await run();
 }
@@ -476,7 +508,12 @@ async function replay(sessionId: string): Promise<void> {
   const turns = turnsOf(sessionId) ?? 0;
   if (conversation)
     for (const update of [
-      { sessionUpdate: "usage_update", used: 87, size: 100 },
+      {
+        sessionUpdate: "usage_update",
+        used: 87,
+        size: 100,
+        cost: { currency: "USD", amount: 999 },
+      },
       { sessionUpdate: "compaction_update", compactionId: "old", status: "completed" },
       {
         sessionUpdate: "available_commands_update",

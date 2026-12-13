@@ -1,4 +1,4 @@
-import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { createMachinesStore } from "./store";
 import { createGitStore } from "../git/store";
@@ -19,7 +19,14 @@ import { ok, failed, type Outcome } from "../sessions/project-actions";
 import { missingMachine } from "../sessions/whole-id";
 import { renderApp } from "../test/app";
 import { deferred } from "../test/agents";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  anvilId,
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+} from "../test/machines";
 import {
   agent,
   archivedEntity,
@@ -36,6 +43,10 @@ const row = (key: string) =>
 const button = (name: string) => screen.getByRole("button", { name });
 const build = "000000000001";
 const view = () => currentView(getHistory());
+async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: RegExp) {
+  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  await user.click(await screen.findByRole("option", { name }));
+}
 
 test("the sample picker filters the sidebar and Projects without leaving a conversation or moving its recording", async () => {
   const workspace = createWorkspace({});
@@ -143,7 +154,7 @@ test("a link loss keeps a disabled conversation and retirement prunes its histor
     machines.set([local, { ...remote, state: lost }]);
   });
   await screen.findByText("Forge is not connected");
-  expect(row(key)?.textContent).toContain("Reconnecting, last known");
+  await waitFor(() => expect(row(key)?.textContent).toContain("Reconnecting, last known"));
   expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
@@ -268,8 +279,34 @@ test.each(["allow", "withdraw"])(
   },
 );
 
-test("a changed target abandons the start and preserves only that target's draft and upload", async () => {
-  const { workspace, machines, local, remote, a, b } = await desktopApp();
+test.each(["success", "failure"])(
+  "returning to Forge ignores the earlier agent listing's late %s on the same connection",
+  async (reply) => {
+    const { b, user } = await desktopApp();
+    await chooseMachine(user, /^Forge/);
+    expect(b.waiting()).toContain("agents.list");
+    await chooseMachine(user, /^This computer/);
+    await chooseMachine(user, /^Forge/);
+    await act(async () =>
+      b.replyTo(
+        "agents.list",
+        reply === "success"
+          ? result({ agents: [agent("old", "Abandoned agent")] })
+          : { outcome: "error", code: "failed", message: "Abandoned failure" },
+      ),
+    );
+    expect(screen.queryByText(/Abandoned/)).toBeNull();
+    const picker = () => screen.getByRole("combobox", { name: "Agent" });
+    expect(picker().textContent).toContain("Loading agents");
+    await act(async () =>
+      b.replyTo("agents.list", result({ agents: [agent("new", "Current agent")] })),
+    );
+    expect(picker().textContent).toContain("Current agent");
+  },
+);
+
+test("changing target abandons the start and upload but changing the filter preserves both", async () => {
+  const { workspace, user, machines, local, remote, a, b } = await desktopApp();
   const field = () =>
     screen.getByPlaceholderText("Describe a task or ask a question") as HTMLTextAreaElement;
   const here = workspace.source.forMachine!("local");
@@ -295,6 +332,10 @@ test("a changed target abandons the start and preserves only that target's draft
   });
   expect(getMemory().starting).toBe(true);
   act(() => machines.set([local, { ...remote, selection: 1 }]));
+  expect(getMemory().starting).toBe(true);
+  expect(field().value).toBe("local text");
+  expect(controller.signal.aborted).toBe(false);
+  await chooseMachine(user, /^Forge/);
   expect(getMemory().starting).toBe(false);
   expect(field().value).toBe("");
   expect(draftFor("", forgeId).read().chips).toEqual([]);
@@ -306,9 +347,11 @@ test("a changed target abandons the start and preserves only that target's draft
   expect(view().kind).toBe("new");
   expect(field().value).toBe("other text");
   act(() => machines.set([local, remote]));
+  expect(field().value).toBe("other text");
+  await chooseMachine(user, /^This computer/);
   expect(field().value).toBe("local text");
-  expect(controller.signal.aborted).toBe(false);
-  expect(draftFor("", "local").read().chips).toHaveLength(1);
+  expect(controller.signal.aborted).toBe(true);
+  expect(draftFor("", "local").read().chips[0]?.state).toBe("failed");
   expect([...a.waiting(), ...b.waiting()]).not.toContain("sessions.send");
 });
 
@@ -404,6 +447,40 @@ test("All on a client without a local server shows the remote directory but neve
   expect(fake.waiting()).not.toContain("sessions.start");
 });
 
+test("removing the chosen machine on a client without This computer requires another choice", async () => {
+  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const other = sshSummary(anvilId, "Anvil", undefined, { active: false });
+  const machines = fakeMachines([remote, other]);
+  const forge = fakeServer(remote.state);
+  machines.part.server = () => forge.server;
+  const desktop = {
+    localServer: false,
+    server: fakeServer(noMachine).server,
+    machines: machines.part,
+  };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await waitFor(() => expect(forge.waiting()).toContain("directory.subscribe"));
+  await act(async () => forge.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  await screen.findByRole("button", { name: "Machines: all, 1 connected of 2" });
+  await chooseMachine(user, /^Forge/);
+  const picker = () => screen.getByRole("combobox", { name: "Machine" });
+  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
+  expect(picker().textContent).toContain("Forge");
+  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/old" } });
+  act(() => machines.set([other]));
+  expect(picker().textContent).toBe("Choose a machine");
+  expect(screen.getByLabelText<HTMLInputElement>("Folder").value).toBe("");
+  expect((button("Home") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Cancel"));
+  expect(picker().textContent).toBe("Choose a machine");
+  expect(screen.getByText("Choose a machine to start a session.")).toBeTruthy();
+  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  await chooseMachine(user, /^Anvil/);
+  expect(picker().textContent).toContain("Anvil");
+  expect(machines.mocks.connect).not.toHaveBeenCalled();
+});
+
 test("cleanup follows one explicit machine, qualifying reports and rejecting mixed selections", async () => {
   const { workspace, machines, a, b, local, remote } = await desktopApp();
   expect(cleanupTarget()?.source).toBe(workspace.source.forMachine!("local"));
@@ -448,17 +525,17 @@ test("cleanup follows one explicit machine, qualifying reports and rejecting mix
   expect(a.waiting()).not.toContain("worktrees.cleanUp");
 });
 
-test.each(["filter", "route"])("a clone retry closes when its %s changes", async (change) => {
+test("a clone retry stays on its machine through filter changes and clears on replacement", async () => {
   const { workspace, machines, local, remote } = await desktopApp();
   const retry = { url: "https://example.test/repo.git", parent: "/work", name: "repo" };
   act(() => reviewClone(retry, workspace.source.forMachine!("local")));
   await screen.findByDisplayValue(retry.url);
-  act(() =>
-    machines.set(
-      change === "filter" ? [local, { ...remote, selection: 1 }] : [{ ...local, route: 2 }, remote],
-    ),
-  );
-  expect(getOverlays().addProject).toBeNull();
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  expect(screen.getByDisplayValue(retry.url)).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("This computer");
+  act(() => machines.set([{ ...local, route: 2 }, remote]));
+  expect(screen.queryByDisplayValue(retry.url)).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Repository URL").value).toBe("");
   expect(getOverlays().cloneReview).toBeUndefined();
 });
 

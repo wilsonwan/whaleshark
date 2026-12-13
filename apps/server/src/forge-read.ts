@@ -1,11 +1,22 @@
 import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { stat } from "node:fs/promises";
+import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { ForgeCursors, repositoryKey } from "./forge-cache.ts";
 import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
 import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
 
-type Reader = { signal?: AbortSignal };
+export type ForgeDestination = {
+  repository: Result<"forge.issue">["repository"];
+  login: string;
+  checkout: Awaited<ReturnType<typeof checkoutOf>>;
+};
+type Reader = {
+  signal?: AbortSignal;
+  expected?: ForgeDestination;
+  scrub?: (text: string) => string;
+};
 type List = "forge.issues" | "forge.pullRequests";
 
 export async function resolveForge(forges: Forges, target: GitTarget, request = forges.request()) {
@@ -13,12 +24,63 @@ export async function resolveForge(forges: Forges, target: GitTarget, request = 
   const location = await forges.locate(target, request);
   request.signal.throwIfAborted();
   request.folders = location.folders;
-  const { forge, repository: repo } = await forges.forTarget(
-    { ...location, branch: await forges.branch(location) },
-    request,
-  );
+  const branch = await forges.branch(location);
+  const {
+    forge,
+    repository: repo,
+    remote,
+  } = await forges.forTarget({ ...location, branch }, request);
   request.signal.throwIfAborted();
-  return { forge, repo, request };
+  return { forge, repo, request, location, branch, remote };
+}
+
+type Resolved = Awaited<ReturnType<typeof resolveForge>>;
+
+export async function checkoutOf({ location, branch, remote, repo, request }: Resolved) {
+  const { gitDir } = location.repository;
+  const { dev, ino } = await stat(gitDir, { bigint: true });
+  request.signal.throwIfAborted();
+  const head = await refCommit(location, "HEAD");
+  request.signal.throwIfAborted();
+  return { gitDir, dev, ino, head, branch, remote, host: repo.host };
+}
+
+export function checkCheckout(
+  actual: ForgeDestination["checkout"],
+  expected: ForgeDestination["checkout"],
+) {
+  if (
+    actual.gitDir !== expected.gitDir ||
+    actual.dev !== expected.dev ||
+    actual.ino !== expected.ino ||
+    actual.head !== expected.head ||
+    actual.branch !== expected.branch ||
+    actual.remote !== expected.remote ||
+    actual.host !== expected.host
+  )
+    changedDestination();
+}
+
+export async function checkDestination(
+  resolved: Resolved,
+  repository: ForgeDestination["repository"],
+  checkout?: ForgeDestination["checkout"],
+) {
+  const { forge, repo } = resolved;
+  if (checkout) checkCheckout(await checkoutOf(resolved), checkout);
+  if (
+    forge.id !== repository.forge ||
+    repo.owner.toLowerCase() !== repository.owner.toLowerCase() ||
+    repo.name.toLowerCase() !== repository.name.toLowerCase()
+  )
+    changedDestination();
+}
+
+export function changedDestination(): never {
+  throw new MethodError(
+    errorCode.forgeConflict,
+    "The repository or sign-in changed. Load it again, then make your change.",
+  );
 }
 
 export function linkedSessions(db: DatabaseSync) {
@@ -36,11 +98,18 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     target,
     refresh = false,
     signal,
+    expected,
+    scrub,
   }: Reader & { target: GitTarget; refresh?: boolean }) {
     const own = forges.request();
     const stop = own.signal;
     if (signal) own.signal = AbortSignal.any([stop, signal]);
-    const { forge, repo, request } = await resolveForge(forges, target, own);
+    const resolved = await resolveForge(forges, target, own);
+    if (expected) {
+      await checkDestination(resolved, expected.repository, expected.checkout);
+      own.scrub = scrub;
+    }
+    const { forge, repo, request } = resolved;
     const { host, owner, name } = repo;
     const repository = { forge: forge.id, owner, name };
     async function withAccount<T>(load: (login: string, force: boolean) => Promise<T | undefined>) {
@@ -54,6 +123,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
             account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
             account.message,
           );
+        if (expected && account.login !== expected.login) changedDestination();
         const value = await load(account.login, force);
         request.signal.throwIfAborted();
         if (value !== undefined) return value;
@@ -64,6 +134,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       params: readonly unknown[],
       load: (shared: typeof request) => Promise<T>,
     ) {
+      if (expected) return withAccount(() => load(request));
       return withAccount((login, force) =>
         forge.cache.read(
           repo,

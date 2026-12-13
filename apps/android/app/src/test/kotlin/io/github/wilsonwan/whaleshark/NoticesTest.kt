@@ -63,7 +63,7 @@ class NoticesTest {
         session: String,
         cause: String = "finished",
         machine: String = "m",
-        screen: Destination? = null,
+        screen: NoticeDestination? = null,
     ) =
         notices.show(
             machine,
@@ -92,7 +92,7 @@ class NoticesTest {
             manager.getNotificationChannel(id).importance,
         )
         post("s", "other")
-        post("s", screen = Destination("m", "s"))
+        post("s", screen = NoticeDestination("m", "s"))
         assertTrue(active.isEmpty())
         val intents = mutableSetOf<android.app.PendingIntent>()
         for (cause in listOf("needs-you", "finished", "failed")) {
@@ -104,12 +104,15 @@ class NoticesTest {
             assertEquals(1L, notification.`when`)
             val tap = notification.contentIntent
             assertTrue(tap.isImmutable)
-            assertEquals(Destination("m", "s"), shadowOf(tap).savedIntent.opening()?.target)
+            assertEquals(NoticeDestination("m", "s"), shadowOf(tap).savedIntent.opening()?.target)
             intents.add(tap)
         }
         post("s", machine = "another")
         intents.add(
-            active.single { it.tag == Destination("another", "s").tag }.notification.contentIntent
+            active
+                .single { it.tag == NoticeDestination("another", "s").tag }
+                .notification
+                .contentIntent
         )
         assertEquals(2, intents.size)
         assertNull(
@@ -136,11 +139,11 @@ class NoticesTest {
         assertEquals(24, active.count { it.id == 1 })
         post("s24")
         assertEquals(24, active.count { it.id == 1 })
-        assertFalse(active.any { it.tag == Destination("m", "s0").tag })
+        assertFalse(active.any { it.tag == NoticeDestination("m", "s0").tag })
         val summary = active.single { it.id == 3 }.notification
         assertEquals(6, summary.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size)
         val restored = Notices(app)
-        val last = active.single { it.tag == Destination("m", "s24").tag }
+        val last = active.single { it.tag == NoticeDestination("m", "s24").tag }
         restored.dismiss(shadowOf(last.notification.deleteIntent).savedIntent.identifier)
         assertEquals(23, active.count { it.id == 1 })
         restored.reconcile(
@@ -165,7 +168,7 @@ class NoticesTest {
         assertTrue(marked.startsWith("hidden character U+202E"))
         assertEquals(100, marked.length)
         assertEquals(200, noticeText("x".repeat(201), 200).length)
-        assertNotEquals(Destination("a", "bc").tag, Destination("ab", "c").tag)
+        assertNotEquals(NoticeDestination("a", "bc").tag, NoticeDestination("ab", "c").tag)
     }
 
     @Test
@@ -209,7 +212,7 @@ class NoticesTest {
         val controller =
             org.robolectric.Robolectric.buildActivity(MainActivity::class.java, cold).create()
         try {
-            assertEquals(Destination("m", "s"), app.watch.opening.value?.target)
+            assertEquals(NoticeDestination("m", "s"), app.watch.opening.value?.target)
             assertTrue(active.isEmpty())
             app.watch.opening.value = null
             controller.newIntent(
@@ -221,7 +224,7 @@ class NoticesTest {
             post("second")
             val warm = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
             controller.newIntent(warm)
-            assertEquals(Destination("m", "second"), app.watch.opening.value?.target)
+            assertEquals(NoticeDestination("m", "second"), app.watch.opening.value?.target)
         } finally {
             controller.destroy()
         }

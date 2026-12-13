@@ -22,12 +22,12 @@ private const val BACKGROUND = "background"
 private const val TAP = "io.github.wilsonwan.whaleshark.NoticeTap"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
-internal data class Destination(val machine: String, val session: String) {
+internal data class NoticeDestination(val machine: String, val session: String) {
     val tag
         get() = "${machine.length}:$machine$session"
 }
 
-internal class Opening(val target: Destination?)
+internal class Opening(val target: NoticeDestination?)
 
 internal fun Intent.opening(): Opening? {
     if (component?.className != TAP) return null
@@ -35,7 +35,7 @@ internal fun Intent.opening(): Opening? {
     val session = getStringExtra("session") ?: return null
     if (machine.length !in 1..128 || session.codePointCount(0, session.length) !in 1..200)
         return null
-    return Opening(Destination(machine, session))
+    return Opening(NoticeDestination(machine, session))
 }
 
 internal fun noticeText(raw: String, limit: Int = 100): String = buildString {
@@ -79,7 +79,7 @@ internal class Notices(private val context: Context) {
         val epoch: String,
     )
 
-    private val children = linkedMapOf<Destination, Child>()
+    private val children = linkedMapOf<NoticeDestination, Child>()
     private val stopped = mutableSetOf<String>()
     val granted
         get() =
@@ -104,7 +104,7 @@ internal class Notices(private val context: Context) {
             val n = item.notification
             val extras = n.extras
             val key =
-                Destination(
+                NoticeDestination(
                     extras.getString("machine").orEmpty(),
                     extras.getString("session").orEmpty(),
                 )
@@ -137,7 +137,7 @@ internal class Notices(private val context: Context) {
         if (children.isNotEmpty() || active.any { it.id == SUMMARY }) summary()
     }
 
-    private fun tap(key: Destination? = null): PendingIntent {
+    private fun tap(key: NoticeDestination? = null): PendingIntent {
         val intent =
             Intent()
                 .setClassName(context, TAP)
@@ -237,13 +237,13 @@ internal class Notices(private val context: Context) {
         }
     }
 
-    fun opened(target: Destination) = remove { key, _ -> key == target }
+    fun opened(target: NoticeDestination) = remove { key, _ -> key == target }
 
     fun dismiss(token: String?) {
         remove { _, child -> token == child.token || token == GROUP }
     }
 
-    private fun remove(test: (Destination, Child) -> Boolean) {
+    private fun remove(test: (NoticeDestination, Child) -> Boolean) {
         val gone = children.filter { test(it.key, it.value) }.keys
         if (gone.isEmpty()) return
         for (key in gone) {
@@ -267,9 +267,9 @@ internal class Notices(private val context: Context) {
         directory: DirectorySnapshot,
         n: SessionNotice,
         mode: NoticeDelivery,
-        onScreen: Destination?,
+        onScreen: NoticeDestination?,
     ): Boolean {
-        val key = Destination(machine, n.session)
+        val key = NoticeDestination(machine, n.session)
         if (mode == NoticeDelivery.SKIP || key == onScreen) return false
         val epoch = directory.cursor?.epoch ?: return false
         val old = children[key]

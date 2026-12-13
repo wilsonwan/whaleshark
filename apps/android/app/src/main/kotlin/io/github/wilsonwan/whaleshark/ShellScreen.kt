@@ -112,7 +112,7 @@ internal fun ShellScreen(shell: Shell) {
             management == null
     val screen =
         if (uncovered && currentMachine != null)
-            session?.let { Destination(currentMachine.entry.id, it) }
+            session?.let { NoticeDestination(currentMachine.entry.id, it) }
         else null
     DisposableEffect(watch, screen) {
         watch?.screen(screen)
@@ -307,7 +307,8 @@ internal fun ShellScreen(shell: Shell) {
                                     if (current != null)
                                         key(current.sessions) {
                                             val id =
-                                                if (route.startsWith("session/"))
+                                                if (route == "files") opened
+                                                else if (route.startsWith("session/"))
                                                     route.removePrefix("session/")
                                                 else null
                                             val creating = route == "new"
@@ -341,7 +342,20 @@ internal fun ShellScreen(shell: Shell) {
                                             else if (id == null) Panes(wide, list, sessionsList)
                                             else
                                                 Panes(wide, sessionsList) {
-                                                    ConversationPane(current, id, back)
+                                                    if (
+                                                        route == "files" && current.sessions != null
+                                                    )
+                                                        FilesRoute(
+                                                            current,
+                                                            current.sessions,
+                                                            id,
+                                                            over == route && management == null,
+                                                            back,
+                                                        )
+                                                    else
+                                                        ConversationPane(current, id, back) {
+                                                            over = "files"
+                                                        }
                                                 }
                                         }
                             }

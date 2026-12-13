@@ -60,7 +60,7 @@ internal class WatchOwner(
     private val machines = app.shell.machines
     private val links = mutableMapOf<String, Link>()
     private var visible = false
-    private var onScreen: Destination? = null
+    private var onScreen: NoticeDestination? = null
     private var paused = false
     private var starting = false
     private var stopService: (() -> Unit)? = null
@@ -206,7 +206,7 @@ internal class WatchOwner(
         refresh()
     }
 
-    fun screen(key: Destination?) {
+    fun screen(key: NoticeDestination?) {
         onScreen = key
         if (key != null) notices.opened(key)
     }

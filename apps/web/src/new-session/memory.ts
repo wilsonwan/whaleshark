@@ -1,8 +1,10 @@
+import { splitId } from "../sessions/whole-id";
+import { draftFor, newSessionKey } from "../composer/drafts";
+import type { PermissionMode } from "../permissions/modes";
 import type { Base, SessionSource } from "../sessions/data";
 import { useSyncExternalStore } from "react";
 
-/** The key the New session composer registers under, which no session's id can equal. */
-export const newSessionKey = "";
+export { newSessionKey };
 
 export interface WorktreeChoice {
   source: SessionSource;
@@ -15,6 +17,9 @@ export interface WorktreeChoice {
 }
 
 export interface NewSessionMemory {
+  machine: string | null;
+  picked?: { agent: string; mode: PermissionMode };
+  pickedModel?: { agent: string; model: string | null; level: string | null };
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
@@ -25,6 +30,9 @@ export interface NewSessionMemory {
 }
 
 const empty: NewSessionMemory = {
+  machine: null,
+  picked: undefined,
+  pickedModel: undefined,
   choice: undefined,
   creating: false,
   draft: "",
@@ -34,6 +42,57 @@ const empty: NewSessionMemory = {
 };
 
 let memory = empty;
+const saved = new Map<string, NewSessionMemory>();
+
+export function newMachine() {
+  return memory.machine ?? (memory.project && splitId(memory.project)?.machine) ?? "local";
+}
+
+export function useNewMachine() {
+  return useSyncExternalStore(subscribe, newMachine, newMachine);
+}
+
+export function memoryFor(machine: string) {
+  return machine === newMachine() ? memory : (saved.get(machine) ?? empty);
+}
+
+export function selectTarget(machine: string, project?: string, explicit = true) {
+  const previous = newMachine();
+  const next = memoryFor(machine);
+  if (previous !== machine) {
+    draftFor(newSessionKey, previous).dropUploads();
+    saved.set(previous, memory);
+  }
+  saved.delete(machine);
+  remember({
+    ...next,
+    machine: explicit ? machine : null,
+    ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
+  });
+}
+
+export function visitedProject(source: SessionSource, project: string) {
+  const machine = source.machineId;
+  if (!machine) return remember({ project });
+  if (memory.machine === null && !memory.starting) return selectTarget(machine, project, false);
+  if (machine === newMachine()) return remember({ project });
+  const old = memoryFor(machine);
+  saved.set(machine, {
+    ...old,
+    project,
+    choice: old.choice?.project === project ? old.choice : undefined,
+  });
+}
+
+export function forgetTarget(id: string, removed: boolean) {
+  saved.delete(id);
+  if (id !== newMachine()) return;
+  if (removed && id !== "local") {
+    const local = saved.get("local");
+    saved.delete("local");
+    remember(local ?? empty);
+  } else remember({ ...empty, machine: id });
+}
 const listeners = new Set<() => void>();
 
 export function getMemory(): NewSessionMemory {
@@ -63,5 +122,6 @@ export function useMemory(): NewSessionMemory {
 }
 
 export function resetNewSession() {
+  saved.clear();
   remember(empty);
 }
