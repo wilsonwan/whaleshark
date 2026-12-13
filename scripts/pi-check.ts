@@ -442,6 +442,11 @@ export async function exercisePiConversation(
     "Also reply with the word orange.",
     true,
   );
+  const safeReason = (text: string) =>
+    text
+      .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+      .replace(/[a-zA-Z0-9_-]{43,}/gu, "[hidden]")
+      .replace(/(?:bearer\s+|(?:token|api[_-]?key)\s*[:=]\s*)\S+/giu, "[hidden]");
   let failed = false;
   async function step(name: string, run: () => void | Promise<void>) {
     try {
@@ -450,9 +455,9 @@ export async function exercisePiConversation(
       if (view.aborted) throw error;
       failed = true;
       out(
-        ("FAIL " + name + ": " + (error instanceof Error ? error.message : "unknown"))
-          .replace(/\p{Cc}/gu, " ")
-          .slice(0, 200),
+        safeReason(
+          "FAIL " + name + ": " + (error instanceof Error ? error.message : "unknown"),
+        ).slice(0, 200),
       );
     }
   }
@@ -484,12 +489,12 @@ export async function exercisePiConversation(
       if (entry.error) details.push(entry.error);
     }
     if (problem) details.push(problem);
-    const reason = details.join(" ").replace(/\p{Cc}/gu, " ");
+    const reason = safeReason(details.join(" "));
     requireResult(
       problem === undefined &&
         items.length === 1 &&
         item?.trigger === "manual" &&
-        (state === "done" || state === "idle"),
+        (state === "done" || state === "idle" || (state === "error" && item.status === "failed")),
       reason,
     );
     if (

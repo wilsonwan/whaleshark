@@ -76,6 +76,7 @@ interface StoredCall {
   obscured?: boolean;
   textCut: boolean;
   outputCut: boolean;
+  emptyEdits?: number[];
   changesOmitted: number;
   changesBytes: number;
   size: number;
@@ -93,6 +94,7 @@ const callKey = (id: string, childSession?: string) => JSON.stringify([childSess
 interface ParsedContent {
   text: string | null;
   textCut: boolean;
+  emptyEdits?: number[];
   changes: FileChange[];
   changesBytes: number;
   omitted: number;
@@ -221,7 +223,7 @@ export class AcpMapping {
       unchanged:
         this.#completeHistory &&
         !this.#past.has(key) &&
-        (!existing || (!existing.reviewed && sameAction(existing, stored))),
+        (!existing || (!existing.reviewed && sameAction(existing, stored, fields))),
       meta: stored.meta,
       subject: stored.obscured ? undefined : approvalSubject(call, tool, this.#hooks.commandField),
     };
@@ -446,7 +448,7 @@ export class AcpMapping {
     const others = this.#kept - (existing?.size ?? 0);
     const room = this.#roomBeside(others);
     const merged = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
-    const same = existing && sameAction(existing, merged);
+    const same = existing && sameAction(existing, merged, fields);
     const trustOnly = permission === "trust" && (!existing || existing.trustOnly);
     if (permission && same && existing.trustOnly === trustOnly) {
       existing.reviewed = true;
@@ -483,13 +485,10 @@ export class AcpMapping {
     return Math.max(minUnitsPerCall, maxUnitsOfOpenCalls - others) / 2;
   }
 
-  /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
   #showTool(id: string, stored: StoredCall, mapped: Tool, room: number, final = false): void {
     const { shown } = stored;
     let tool = mapped;
-    if (shown !== undefined && shown.kind !== mapped.kind) {
-      tool = shown.kind === "other" ? otherTool(stored) : shown;
-    }
+    if (shown && shown.kind !== "other" && shown.kind !== mapped.kind) tool = shown;
     const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
     if (stored.denied && (content.status === "failed" || final)) content.status = "declined";
     stored.shown = content.tool;
@@ -533,9 +532,10 @@ export class AcpMapping {
   ): ParsedContent | undefined {
     const { content } = fields;
     if (content === undefined) return undefined;
-    const kind = fields.kind ?? existing?.call.kind ?? null;
+    const kind = existing?.call.kind ?? fields.kind ?? null;
     const parts: string[] = [];
     const changes: FileChange[] = [];
+    const emptyEdits: number[] = [];
     let omitted = 0;
     let unreadable = false;
     for (const part of content) {
@@ -553,6 +553,8 @@ export class AcpMapping {
         (part.oldText === undefined || part.oldText === null || typeof part.oldText === "string")
       ) {
         if (changes.length < maxChangesPerToolCall) {
+          if (kind === null && part.oldText != null && part.newText === "")
+            emptyEdits.push(changes.length);
           changes.push(
             fileChange(part.path, part.oldText, part.newText, kind, (line) => this.#sink.log(line)),
           );
@@ -564,7 +566,7 @@ export class AcpMapping {
       }
     }
     if (unreadable) this.#sink.drop("tool call content that could not be read");
-    const fitted = fitChanges(changes, omitted, maxContentBytes);
+    const fitted = { ...fitChanges(changes, omitted, maxContentBytes), emptyEdits };
     if (parts.length === 0) return { text: null, textCut: false, ...fitted };
     const joined = parts.join("\n");
     const kept = keepEnd(joined, maxContentBytes);
@@ -684,12 +686,12 @@ function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolea
   return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
 }
 
-function sameAction(before: StoredCall, after: StoredCall): boolean {
+function sameAction(before: StoredCall, after: StoredCall, fields: ToolCallFields): boolean {
   const a = before.call;
   const b = after.call;
   return (
     !after.obscured &&
-    a.kind === b.kind &&
+    (a.kind === null || a.kind === (fields.kind ?? b.kind)) &&
     a.name === b.name &&
     a.title === b.title &&
     a.input.json === b.input.json &&
@@ -713,7 +715,7 @@ function merge(
     call: {
       title: text(fields.title) ?? before?.title ?? "",
       name: text(fields.name) ?? before?.name ?? null,
-      kind: fields.kind ?? before?.kind ?? null,
+      kind: before?.kind ?? fields.kind ?? null,
       status: fields.status ?? before?.status ?? "pending",
       input: input?.input ?? before?.input ?? { json: null, command: null, query: null, url: null },
       output: output?.output ?? before?.output ?? { json: null, exitCode: null },
@@ -736,6 +738,7 @@ function merge(
       ),
     textCut: content?.textCut ?? existing?.textCut ?? false,
     outputCut: output?.cut ?? existing?.outputCut ?? false,
+    emptyEdits: content?.emptyEdits ?? existing?.emptyEdits,
     changesOmitted: content?.omitted ?? existing?.changesOmitted ?? 0,
     changesBytes: content?.changesBytes ?? existing?.changesBytes ?? 0,
     size: 0,
@@ -822,9 +825,16 @@ function genericTool(stored: StoredCall): Tool {
     case "edit":
     case "delete":
     case "move":
-      return call.changes.length > 0
-        ? { kind: "edit", changes: [...call.changes], changesOmitted }
-        : otherTool(stored);
+      if (!call.changes.length) return otherTool(stored);
+      return {
+        kind: "edit",
+        changes: call.changes.map((change, index) =>
+          call.kind === "delete" && stored.emptyEdits?.includes(index)
+            ? { ...change, change: "deleted" }
+            : change,
+        ),
+        changesOmitted,
+      };
     case "read":
       return call.path === null
         ? otherTool(stored)

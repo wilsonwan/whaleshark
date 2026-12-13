@@ -17,6 +17,11 @@ export const antigravity: AcpHooks = {
   images: true,
   models: true,
   inspectLevels: true,
+  forget: {
+    args: ["conversations", "clean", "--yes"],
+    accepts: (id) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(id),
+    afterExit: { notFound: (id) => 'Error: conversation "' + id + '" not found' },
+  },
   reopenMode: (mode) =>
     mode === "ask"
       ? {
@@ -45,11 +50,7 @@ export const antigravity: AcpHooks = {
     });
   },
   tool(call, mapped) {
-    if (
-      (mapped.kind !== "command" && mapped.kind !== "other") ||
-      call.input.json === null ||
-      call.input.command !== null
-    )
+    if (mapped.kind !== "command" || call.input.json === null || call.input.command !== null)
       return;
     const input: unknown = JSON.parse(call.input.json);
     if (isObject(input) && typeof input[commandField] === "string") {

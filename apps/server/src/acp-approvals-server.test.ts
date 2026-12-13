@@ -126,6 +126,20 @@ test.each([true, false])("Antigravity command allowed %s", async (allow) => {
 });
 
 describe("permissions", () => {
+  test.each(["before", "after"])(
+    "a request %s the command kind keeps its original subject",
+    async (when) => {
+      const { ask, finish } = await openSession();
+      const [request] = await ask("ask-late " + when);
+      const subject = approval(request).subject;
+      expect(subject.kind).toBe(when === "before" ? "tool" : "command");
+      const items = await finish(request, choose(request, true));
+      expect(items.filter((i) => i.kind === "tool")).toMatchObject([
+        { status: "done", tool: { kind: "command", command: "ls" } },
+      ]);
+      expect(items.find((i) => i.kind === "request")?.details).toMatchObject({ subject });
+    },
+  );
   test("the two once choices follow their kinds and denying the command declines its tool", async () => {
     const { client, session, ask, finish } = await openSession();
     const from = client.events.length;

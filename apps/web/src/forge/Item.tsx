@@ -1,3 +1,5 @@
+import { Writes } from "./Writes";
+import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -20,6 +22,7 @@ export function Item() {
   const access = useForge();
   const { forge, view, redirect } = access;
   const [detail, setDetail] = useState<{
+    source: Reply<"issue" | "pullRequest" | "run">;
     row: Detail;
     revision: number;
     repository: string;
@@ -70,6 +73,7 @@ export function Item() {
         expectedRepository.current = repository;
         setMismatch(false);
         setDetail({
+          source: result,
           verify: verifyItem(forge, result),
           row: next,
           revision: (detail?.revision ?? 0) + 1,
@@ -83,6 +87,7 @@ export function Item() {
           return false;
         }
         if (
+          createdNotices.has(view) ||
           view.redirected ||
           view.tab === "runs" ||
           failure.code !== "not_found" ||
@@ -139,6 +144,25 @@ export function Item() {
         {startable && proposal.controls}
       </div>
       {load.status}
+      {detail && !("pullRequest" in detail.source) && (
+        <Writes
+          target={detail.source}
+          stale={load.stale}
+          reload={refresh}
+          accept={(source) => {
+            setDetail(
+              (latest) =>
+                latest && {
+                  ...latest,
+                  source,
+                  row: "run" in source ? source.run : source.issue,
+                  verify: verifyItem(forge, source),
+                  revision: latest.revision + 1,
+                },
+            );
+          }}
+        />
+      )}
       {mismatch && (
         <p role="alert">
           Could not match this item to its original repository. The link has not changed.

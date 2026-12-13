@@ -23,6 +23,7 @@ import {
   askPerson,
   judge,
   runApprovalChecks,
+  grokApprovalEvidence,
 } from "./acp-approvals-check.ts";
 import {
   configuration,
@@ -166,6 +167,42 @@ const completed = (toolCallId = "write-1", sessionId = "agent") =>
       update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
     },
   });
+test("Grok Build checks only the requested tool kind and target", () => {
+  const shown = (step: "approval" | "approve command", tool: TimelineItem) =>
+    grokApprovalEvidence(step, "/a", [tool], [prompt()], "done")!.tool.passed;
+  const command = (command: string) =>
+    item({
+      kind: "tool",
+      status: "done",
+      duration: null,
+      tool: { kind: "command", command, exitCode: 0, output: null, outputTruncated: false },
+    });
+  expect(grokApprovalEvidence("question", "/a", [], [], "done")).toBeUndefined();
+  expect(shown("approval", edit("approved.txt"))).toBe(true);
+  expect(shown("approval", edit("other.txt"))).toBe(false);
+  expect(shown("approval", command("ls"))).toBe(false);
+  expect(shown("approve command", command("printf whaleshark > command-approved.txt"))).toBe(true);
+  expect(shown("approve command", command("ls"))).toBe(false);
+  expect(shown("approve command", edit("command-approved.txt"))).toBe(false);
+});
+
+test("an unasked Grok Build action needs a completed outbound prompt and no request in either record", () => {
+  const unasked = (
+    entries: AcpLogged[],
+    items: TimelineItem[] = [],
+    state: SessionState = "done",
+  ) => grokApprovalEvidence("approval", "/a", items, entries, state)!.unasked;
+  expect(unasked([prompt()])).toBe(true);
+  expect(unasked([prompt()], [], "error")).toBe(false);
+  expect(unasked([])).toBe(false);
+  expect(unasked([from(prompt().message)])).toBe(false);
+  expect(unasked([prompt(), offer])).toBe(false);
+  expect(unasked([prompt()], [approval(true)])).toBe(false);
+  expect(unasked([offer, prompt()])).toBe(true);
+  expect(unasked([prompt(), { ...offer, direction: "to" }])).toBe(true);
+  expect(unasked([prompt(), completed()])).toBe(true);
+});
+
 const done = { project: "/a", state: "done", exists: true, items: [], entries: [] } as const;
 
 test.each([

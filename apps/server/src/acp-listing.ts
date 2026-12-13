@@ -11,7 +11,7 @@ import { modelOptions } from "./acp-models.ts";
 import { AcpLink } from "./acp-stream.ts";
 import { isObject } from "./acp-updates.ts";
 import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
-import { readExitCode } from "./agent-versions.ts";
+import { readExitCode, removedOrAbsent } from "./agent-versions.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const listingFailure = "The agent could not list its models and remove the temporary session.";
@@ -210,25 +210,36 @@ export async function isolatedAcp<T>(
           closed = isObject(await link.request("session/close", { sessionId }, 2000));
         } catch {}
       }
+      const afterExit = !deletion && forget?.afterExit;
+      if (afterExit) {
+        if (!facts.close || !closed) throw new Error(failed);
+        await link.settled();
+        link.close();
+        await agent?.close();
+      }
       signal.addEventListener("abort", end, { once: true });
       const timeoutMs = Math.min(
         title && signal.aborted ? 2000 : 10_000,
         deadline + 10_000 - clock.now(),
       );
+      const removeSession = async (command: NonNullable<AcpHooks["forget"]>) => {
+        const run = {
+          command: program.command,
+          args: [...program.args, ...command.args, sessionId],
+          env,
+          cwd: folder,
+          clock,
+          signal: signal.aborted ? undefined : signal,
+          timeoutMs,
+        };
+        return afterExit
+          ? timeoutMs > 0 && removedOrAbsent(run, afterExit.notFound(sessionId))
+          : (await readExitCode(run)) === 0;
+      };
       const removed = deletion
         ? isObject(await link.request("session/delete", { sessionId }, timeoutMs))
-        : accepted &&
-          forget &&
-          (await readExitCode({
-            command: program.command,
-            args: [...program.args, ...forget.args, sessionId],
-            env,
-            cwd: folder,
-            clock,
-            signal: signal.aborted ? undefined : signal,
-            timeoutMs,
-          })) === 0;
-      if (facts.sessionCapabilities.includes("list")) {
+        : accepted && forget && (await removeSession(forget));
+      if (!afterExit && facts.sessionCapabilities.includes("list")) {
         const checked = await link.request(
           "session/list",
           { cwd: folder },

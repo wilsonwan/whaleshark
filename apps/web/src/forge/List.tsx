@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Writes, blockedKey } from "./Writes";
 import { showView } from "../history/history";
 
 import { Button } from "../ui/Button";
@@ -148,7 +149,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
               )
             }
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.repeat && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !blockedKey(e)) {
                 e.preventDefault();
                 fetchPage(fields);
               }
@@ -160,6 +161,21 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
         </Button>
         <Filters fields={fields} change={change} />
       </div>
+      {tab === "issues" && page && (
+        <Writes
+          target={page}
+          stale={load.stale || page.fields !== fields}
+          reload={refresh}
+          list={
+            valid?.tab === "issues"
+              ? {
+                  read: () => forge.issues({ filter: valid.value, limit: 30, refresh: true }),
+                  accept: (value) => setPage({ ...accumulate(value), fields }),
+                }
+              : undefined
+          }
+        />
+      )}
       {!valid && (
         <p role="alert">
           {fields.branch && fields.pullRequest

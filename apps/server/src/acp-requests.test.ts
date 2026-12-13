@@ -352,11 +352,26 @@ test.each([
   expect(formOf(form(properties))).toBeUndefined();
 });
 
+test("a kind settling while approval is pending preserves the subject and delivers yes", async () => {
+  const { events, update, mapping, requests, approval } = harness(antigravity);
+  update({ rawInput: { command: "ls" } });
+  const reply = requests.permission(1, ask(), false, false, false);
+  const shown = approval().subject;
+  expect(shown.kind).toBe("tool");
+  mapping.update({
+    sessionId: "s",
+    update: { sessionUpdate: "tool_call_update", toolCallId: "tool", kind: "execute" },
+  });
+  expect(approval().subject).toEqual(shown);
+  requests.answer(events.find((e) => e.type === "request")!.key, { kind: "approval", choice: "0" });
+  expect(await reply).toMatchObject({ outcome: { optionId: "allow_once" } });
+});
+
 test("a permission arriving before the first tool update can still be declined", async () => {
   const { events, mapping, requests, approval } = harness(antigravity);
   const reply = requests.permission(
     1,
-    ask({ title: "Run it", rawInput: { CommandLine: "pwd" } }),
+    ask({ title: "Run it", kind: "execute", rawInput: { CommandLine: "pwd" } }),
     false,
     false,
     false,

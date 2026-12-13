@@ -60,7 +60,7 @@ function start(hooks: Pick<AcpHooks, "name" | "tool">, options: { turn?: boolean
         const { content } = event;
         if (content.kind === "tool") {
           const { kind } = content.tool as Tool;
-          if ((toolKinds.get(event.key) ?? kind) !== kind) {
+          if (toolKinds.get(event.key) !== "other" && (toolKinds.get(event.key) ?? kind) !== kind) {
             violations.push(`${event.key} changed its tool kind, which the server drops`);
           }
           toolKinds.set(event.key, kind);
@@ -170,6 +170,21 @@ function noticeText(event: AdapterEvent | undefined): string {
 const added = (key: string, content: unknown) => ({ type: "item-added", key, content });
 const changed = (key: string, content: unknown) => ({ type: "item-changed", key, content });
 const appended = (key: string, text: string) => ({ type: "text-appended", key, text });
+
+test.each([undefined, "execute", "edit"])(
+  "Antigravity waits for a kind before interpreting CommandLine: %s",
+  (kind) => {
+    const run = start(antigravity);
+    run.feed(
+      toolCall("t", { rawInput: { CommandLine: "ls" } }),
+      toolUpdate("t", { kind, status: "completed", content: [diff("file", "a", "b")] }),
+    );
+    expect(toolOf(run.events[0])?.kind).toBe("other");
+    expect(toolOf(run.events.at(-1))).toMatchObject(
+      kind === "execute" ? { kind: "command", command: "ls" } : { kind: kind ?? "other" },
+    );
+  },
+);
 
 describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
   const name = hooks.name;
@@ -528,6 +543,38 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         ]);
       });
 
+      test.each(["delete", "edit"])(
+        "a diff before %s has the same classification as a diff after it",
+        (kind) => {
+          const content = [
+            diff("empty", "old", ""),
+            diff("nonempty", "old", "new"),
+            diff("new", null, ""),
+          ];
+          const run = start(hooks);
+          run.feed(
+            toolCall("late", { content }),
+            toolUpdate("late", { kind, status: "completed" }),
+            toolCall("first", { kind, content, status: "completed" }),
+          );
+          expect(toolOf(run.events[1])).toEqual(toolOf(run.events[2]));
+        },
+      );
+
+      test.each(["delete", "edit"])("a conflicting diff cannot replace the initial %s", (kind) => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t", { kind }),
+          toolUpdate("t", {
+            kind: kind === "delete" ? "edit" : "delete",
+            content: [diff("file", "old", "")],
+          }),
+        );
+        expect(toolOf(run.events.at(-1))).toMatchObject({
+          changes: [{ change: kind === "delete" ? "deleted" : "modified" }],
+        });
+      });
+
       test("a delete that leaves no text deletes a file", () => {
         const run = start(hooks);
         run.feed(toolCall("t1", { kind: "delete", content: [diff("/a.txt", "a\n", "")] }));
@@ -723,7 +770,7 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         ]);
       });
 
-      test("a call of no kind that gets one later stays an other, with its output", () => {
+      test("a late kind settles the original call with its output", () => {
         const run = start(hooks);
         run.feed(
           toolCall("t1"),
@@ -731,9 +778,78 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
         );
         expect(run.events).toEqual([
           added("1/tool/t1", toolItem(other())),
-          changed("1/tool/t1", toolItem(other({ output: "out" }), "done")),
+          changed(
+            "1/tool/t1",
+            toolItem(
+              {
+                kind: "command",
+                command: "A tool",
+                output: "out",
+                outputTruncated: false,
+                exitCode: null,
+              },
+              "done",
+            ),
+          ),
         ]);
       });
+    });
+
+    test("approval subjects follow the first specific kind and command input alone is inconclusive", () => {
+      const run = start(hooks);
+      const request = { toolCallId: "t", title: "Run" };
+      run.feed(toolCall("t", { title: "Run", rawInput: { command: "ls" } }));
+      expect(run.mapping.permission(request, false)?.subject?.kind).toBe("tool");
+      run.feed(toolUpdate("t", { kind: "execute" }), toolUpdate("t", { kind: "edit" }));
+      expect(run.mapping.permission(request, false)?.subject).toEqual({
+        kind: "command",
+        command: "ls",
+      });
+      run.feed(
+        toolUpdate("t", { status: "completed", rawOutput: { exitCode: 0 } }),
+        toolUpdate("t", { kind: "read" }),
+      );
+      expect(run.events.map((e) => toolOf(e)?.kind)).toEqual([
+        "other",
+        "command",
+        "command",
+        "command",
+      ]);
+      expect(toolOf(run.events.at(-1))).toMatchObject({ command: "ls", exitCode: 0 });
+    });
+
+    test.each([undefined, "edit", "think"])(
+      "a call without details stays other for %s, even after a late execute",
+      (kind) => {
+        const run = start(hooks);
+        run.feed(
+          toolCall("t", { rawInput: { command: "ls" } }),
+          toolUpdate("t", { kind, status: "completed" }),
+          toolUpdate("t", { kind: "execute" }),
+        );
+        expect(run.events.map((e) => toolOf(e)?.kind)).toEqual(["other", "other"]);
+      },
+    );
+
+    test.each([0, 1])("a late command at the item byte budget plus %i", (extra) => {
+      const run = start(hooks);
+      const empty = toolItem(
+        { kind: "command", command: "A tool", output: "", outputTruncated: false, exitCode: null },
+        "done",
+      );
+      const size = maxContentBytes - JSON.stringify(empty).length;
+      run.feed(
+        toolCall("t"),
+        toolUpdate("t", {
+          kind: "execute",
+          status: "completed",
+          content: [output("x".repeat(size + extra))],
+        }),
+      );
+      const event = run.events.at(-1)!;
+      expect(toolOf(event)).toMatchObject({ kind: "command", outputTruncated: extra === 1 });
+      if ("content" in event)
+        expect(JSON.stringify(event.content).length).toBeLessThanOrEqual(maxContentBytes);
     });
 
     describe("updates", () => {
@@ -811,6 +927,10 @@ describe.each(hookSets)("the mapping with the %s hook set", (_label, hooks) => {
       test(`the ids of finished tool calls are kept for ${maxFinishedToolCalls} calls, the oldest forgotten first`, () => {
         const run = start(hooks);
         for (let call = 0; call <= maxFinishedToolCalls; call++) {
+          if (call === maxFinishedToolCalls) {
+            run.feed(toolUpdate("t0", { kind: "execute" }));
+            expect(run.events).toHaveLength(maxFinishedToolCalls);
+          }
           run.feed(toolCall(`t${call}`, { status: "completed" }));
         }
         const before = run.events.length;

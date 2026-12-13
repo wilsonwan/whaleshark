@@ -7,6 +7,7 @@ import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
+import { grokFailure, refusedOpening } from "./grok-check.ts";
 import { grok } from "../apps/server/src/grok.ts";
 import { copilot, copilotModeName, copilotPermission } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
@@ -41,7 +42,6 @@ import {
   openSession,
   result,
   turnTools,
-  type CheckResult,
   type CheckView,
   type Fields,
   type RequestItem,
@@ -81,7 +81,7 @@ const prompts = {
   trusted: trustPrompt,
 };
 type Step = keyof typeof prompts;
-type Verdict = CheckResult & {
+type Verdict = import("./acp-conversation-check.ts").Verdict & {
   note?: string;
   skipped?: boolean;
   refusal?: string[];
@@ -879,6 +879,40 @@ export async function answerUntil(
   return answered;
 }
 
+export function grokApprovalEvidence(
+  step: Step,
+  project: string,
+  items: TimelineItem[],
+  entries: readonly AcpLogged[],
+  state: SessionState | undefined,
+) {
+  const file = (files as Partial<Record<Step, string>>)[step];
+  if (!file) return;
+  const command = step === "approve command" || step === "deny command";
+  const kind = command ? "command" : "edit";
+  const shown = items.some(
+    (item) =>
+      item.kind === "tool" &&
+      (command
+        ? item.tool.kind === "command" && item.tool.command === commandFor(file)
+        : item.tool.kind === "edit" &&
+          item.tool.changes.some(
+            (change) => resolve(project, change.path) === join(project, file),
+          )),
+  );
+  const prompt = entries.findIndex(
+    (e) => e.direction === "to" && e.message.method === "session/prompt",
+  );
+  const unasked =
+    state === "done" &&
+    prompt >= 0 &&
+    !operationEntries(entries, prompt).some(
+      (e) => e.direction === "from" && e.message.method === permissionMethod,
+    ) &&
+    !items.some((item) => item.kind === "request" && !folderTrust(item));
+  return { tool: result(step + " tool kind", shown ? [] : ["missing " + kind], kind), unasked };
+}
+
 export async function runApprovalChecks(
   client: Client,
   view: CheckView,
@@ -947,6 +981,8 @@ export async function runApprovalChecks(
       throw error;
     });
     const items = view.itemsAfter(since);
+    if (hooks === grok && refusedOpening(await readEntries(), session)) return;
+    if (hooks === grok && grokFailure(view)) return result(step, ["prompt failed"], "");
     const refusal =
       view.state === "error" && probe && step !== "untrusted"
         ? probe.openingRefusal(await readEntries(), session, items)
@@ -981,6 +1017,19 @@ export async function runApprovalChecks(
       return result(step, ["the evidence did not match this turn"], "");
     const log = await readEntries();
     const entries = log.slice(before).filter((e) => e.session === session);
+    if (hooks === grok) {
+      const evidence = grokApprovalEvidence(step, project, items, entries, view.state);
+      if (evidence) {
+        results.push(evidence.tool);
+        if (evidence.unasked)
+          return {
+            name: step,
+            passed: true,
+            status: "unverified" as const,
+            reason: hooks.name + " asked for nothing in " + mode,
+          };
+      }
+    }
     if (probe && step !== "untrusted") {
       if (
         view.session?.data.mode !== mode ||
@@ -1028,7 +1077,9 @@ export async function runApprovalChecks(
   const check = async (...args: Parameters<typeof run>) => {
     const [step, mode] = args;
     try {
-      results.push(await run(...args));
+      const verdict = await run(...args);
+      if (!verdict) return false;
+      results.push(verdict);
     } catch (error) {
       if (view.aborted || signal.aborted) throw error;
       if (
@@ -1047,6 +1098,7 @@ export async function runApprovalChecks(
       session = undefined;
       currentMode = undefined;
     }
+    return true;
   };
   if (hooks === antigravity) {
     await check("accept-edits", "accept-edits");
@@ -1054,14 +1106,12 @@ export async function runApprovalChecks(
     await check("deny command", "accept-edits");
     await check("auto command", "auto");
     await check("full-access command", "full-access");
-    return results.map((step) =>
-      step.skipped ? { ...step, passed: false, unverified: true } : step,
-    );
+    return results.map((step) => (step.skipped ? { ...step, unverified: true } : step));
   }
   if (hooks === grok) {
     for (const step of ["approval", "denial", "approve command", "deny command"] as const)
-      await check(step, "auto");
-    return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
+      if (!(await check(step, "auto")) || grokFailure(view)) break;
+    return results;
   }
   await check("approval", "ask");
   await check("denial", "ask");
