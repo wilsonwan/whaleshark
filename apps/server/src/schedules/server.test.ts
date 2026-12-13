@@ -1,8 +1,9 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
-import { migrations } from "../migrations.ts";
+import { ScheduleStore } from "./store.ts";
+import { migrations, scheduleCheckMigration } from "../migrations.ts";
 import { openStorage } from "../storage.ts";
 import {
   addProject,
@@ -212,19 +213,39 @@ test("a new session keeps its schedule and waits for the person to answer trust"
   await stop(server);
 });
 
-test("the socket accepts 100 schedules including disabled ones and refuses the 101st", async () => {
+test("100 checked schedules fit a directory reset and catch-up without exposing checks", async () => {
   const server = await start("sessions", { WHALESHARK_TERMINAL_HOST: "detached" });
   const client = await connect();
   const session = await startSession(client);
+  const cursor = await client.client.call("directory.subscribe", {});
+  const file = join(folder, "check");
+  writeFileSync(file, "#".repeat(16384));
+  const script = readFileSync(file, "utf8");
   const create = () =>
     client.client.call("schedules.create", {
       name: "Check",
       enabled: false,
+      script,
       prompt: "Check",
       trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
       target: { kind: "self", session },
     });
   for (let i = 0; i < 100; i++) await create();
+  for (const params of [{}, { cursor: { epoch: cursor.epoch, seq: cursor.seq } }]) {
+    const result = await client.client.call("directory.subscribe", params);
+    expect(result.reset).toBe(!("cursor" in params));
+    const summaries = result.entities.filter((entity) => entity.kind === "schedule");
+    expect(summaries).toHaveLength(100);
+    for (const summary of summaries) {
+      expect(Buffer.byteLength(JSON.stringify(summary))).toBeLessThan(256);
+      expect(Object.keys(summary.data).sort()).toEqual([
+        "enabled",
+        "lastRun",
+        "nextDueAt",
+        "updatedAt",
+      ]);
+    }
+  }
   expect(await refusal(create())).toMatchObject({
     code: "limit_reached",
     message: expect.stringContaining("100"),
@@ -248,4 +269,124 @@ test("the socket refuses a signed-out agent even when no model is selected", asy
     ),
   ).toMatchObject({ code: "agent_unavailable" });
   await stop(server);
+});
+
+test.each([...new Set([24, scheduleCheckMigration - 1])])(
+  "the check migration from %i backs up unchecked schedules, claims and history",
+  async (version) => {
+    mkdirSync(dataDir, { mode: 0o700 });
+    const options = { dataDir, uid: process.getuid!(), stopRequested: () => false };
+    const old = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+    const id = "a".repeat(22);
+    const run = "b".repeat(22);
+    const definition = {
+      name: "Review",
+      prompt: "Go",
+      createdBy: { kind: "person" },
+      modeCap: null,
+      createdAt: 1,
+      trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+      target: { kind: "new", agent: "fake", project: "p" },
+    };
+    old.db
+      .prepare(
+        "INSERT INTO schedules (id,definition,enabled,next_due_at,updated_at) VALUES(?,?,1,900001,1)",
+      )
+      .run(id, JSON.stringify(definition));
+    old.db.prepare("INSERT INTO schedule_claims VALUES(?,1)").run(id);
+    old.db
+      .prepare(
+        "INSERT INTO schedule_runs(id,schedule,due_at,started_at,ended_at,outcome,manual) VALUES(?,?,1,1,2,'started',0)",
+      )
+      .run(run, id);
+    old.db.close();
+    const { db, backupsFolder } = await openStorage({ ...options, migrations });
+    const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+      readOnly: true,
+    });
+    try {
+      expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+      expect(() => backup.prepare("SELECT script FROM schedules")).toThrow();
+      expect(backup.prepare("SELECT id FROM schedule_runs").get()?.id).toBe(run);
+      const store = new ScheduleStore(db);
+      const schedule = store.get(id);
+      expect(schedule).toEqual({
+        ...definition,
+        id,
+        check: null,
+        enabled: true,
+        nextDueAt: 900001,
+        updatedAt: 1,
+        disabledReason: null,
+      });
+      store.save({ ...schedule, name: "Edited" });
+      expect(store.get(id).check).toBeNull();
+      expect(store.runs({ id }).runs).toEqual([
+        {
+          id: run,
+          schedule: id,
+          dueAt: 1,
+          startedAt: 1,
+          endedAt: 2,
+          outcome: "started",
+          manual: false,
+          session: null,
+          reason: null,
+        },
+      ]);
+      expect(db.prepare("SELECT * FROM schedule_claims").get()).toEqual({
+        schedule: id,
+        due_at: 1,
+      });
+    } finally {
+      backup.close();
+      db.close();
+    }
+  },
+);
+
+test("the socket exposes exact script bytes, refuses mixed approval, and records no work without a turn", async () => {
+  const server = await start("sessions", {
+    WHALESHARK_TERMINAL_HOST: "detached",
+    SHELL: "/bin/sh",
+  });
+  const client = await connect();
+  const session = await startSession(client);
+  const file = join(folder, "check");
+  writeFileSync(file, "printf nothing; exit 1\n# 🐋\r\n");
+  const script = readFileSync(file, "utf8");
+  const input = {
+    name: "Review",
+    enabled: false,
+    trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+    target: { kind: "self", session },
+    prompt: "Review this",
+    script,
+    check: { approved: false },
+  } as const;
+  const { schedule } = await client.client.call("schedules.create", input);
+  const { id, check } = schedule;
+  expect(check).toMatchObject({ approved: true, script });
+  const approve = { id, approveScript: true, scriptSha256: check!.sha256 } as const;
+  const mixed = { ...approve, name: "Change" };
+  expect(await refusal(client.client.call("schedules.update", mixed))).toMatchObject({
+    code: "invalid_params",
+  });
+  expect(await client.client.call("schedules.get", { id })).toEqual({ schedule });
+  await client.client.call("schedules.runNow", { id });
+  await vi.waitFor(
+    async () => {
+      expect((await client.client.call("schedules.runs", { id })).runs).toMatchObject([
+        { outcome: "no-work", checkExit: 1 },
+      ]);
+    },
+    { timeout: 10000 },
+  );
+  expect(await timeline(client, session)).toHaveLength(0);
+  await client.client.call("schedules.update", { id, script: null });
+  expect(await refusal(client.client.call("schedules.update", approve))).toMatchObject({
+    code: "conflict",
+  });
+  await stop(server);
+  expect(server.stderr()).not.toContain("nothing");
 });

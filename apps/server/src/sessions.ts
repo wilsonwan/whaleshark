@@ -12,6 +12,7 @@ import {
   maxArchivedReads,
   maxHoldReasonLength,
   maxNoticeLength,
+  maxMessageLength,
   subagentLimits,
   maxQueryWords,
   maxSessionQueue,
@@ -1220,7 +1221,7 @@ export class Sessions implements ToolSessions {
           source.push !== undefined || live.record.parent === source.session
             ? live.secrets.scrub(params.text)
             : params.text,
-          maxForwardedMessageLength,
+          schedule ? maxMessageLength : maxForwardedMessageLength,
         )
       : params.text;
     this.#refuseWorktree(live);

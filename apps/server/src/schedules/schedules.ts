@@ -9,17 +9,25 @@ import {
   type Schedule,
   type ScheduleRun,
 } from "@whaleshark/protocol";
+import type { EnvironmentReader } from "../agent-environment.ts";
+import type { GitTargets } from "../git-target.ts";
 import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
 import { sender, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { noScheduleMode, startMode } from "../tools/session-tools.ts";
+import { prefix, report, runCheck } from "./check.ts";
 import { scheduleDelivery, type Scheduled } from "./delivery.ts";
-import { newId, ScheduleStore } from "./store.ts";
+import { newId, ScheduleStore, scriptCheck } from "./store.ts";
 import { checkTime, nextTime } from "./time.ts";
 
+const unapproved = "its check script is not approved";
+
 interface Options {
+  shell: () => string;
+  environment: EnvironmentReader;
+  folder: GitTargets["workingFolder"];
   db: DatabaseSync;
   directory: Directory;
   sessions: Sessions;
@@ -43,6 +51,11 @@ function failureReason(error: MethodError) {
 function checkFuture(time: Schedule["trigger"]["time"], now: number) {
   if (time.kind === "once" && time.at <= now)
     throw new MethodError(errorCode.invalidParams, "its time has passed");
+}
+
+function checkSession({ target, createdBy }: Schedule) {
+  if (target.kind === "self") return target.session;
+  return createdBy.kind === "agent" ? createdBy.session : undefined;
 }
 
 interface Job {
@@ -146,8 +159,10 @@ export class Schedules {
     }
     const now = this.#clock.now();
     if (params.enabled) checkFuture(params.trigger.time, now);
-    return this.#save({
-      ...params,
+    const { script, ...definition } = params;
+    const saved = this.#save({
+      ...definition,
+      check: scriptCheck(script, createdBy.kind === "person"),
       id: newId(),
       createdBy,
       modeCap,
@@ -156,9 +171,32 @@ export class Schedules {
       disabledReason: null,
       nextDueAt: params.enabled ? nextTime(params.trigger.time, now) : null,
     });
+    if (script && createdBy.kind === "agent")
+      this.#options.sessions.addNotice(
+        createdBy.session,
+        `The check script of the schedule "${params.name}" waits for your approval in Schedules.`,
+      );
+    return saved;
   }
 
-  async update({ id, ...changes }: ParsedParams<"schedules.update">) {
+  async update(params: ParsedParams<"schedules.update">) {
+    if (params.approveScript) {
+      const { id, scriptSha256 } = params;
+      const schedule = inTransaction(this.#options.db, () => {
+        const current = this.#store.get(id);
+        if (current.check?.sha256 !== scriptSha256)
+          throw new MethodError(errorCode.conflict, "The check script has changed");
+        if (!current.check.approved) {
+          current.check.approved = true;
+          current.updatedAt = this.#clock.now();
+          this.#store.save(current);
+        }
+        return current;
+      });
+      this.#publish(id);
+      return { schedule };
+    }
+    const { id, script, ...changes } = params;
     let old = this.#store.get(id);
     if (changes.trigger) checkTime(changes.trigger.time, this.#clock.now());
     else if (changes.enabled) checkFuture(old.trigger.time, this.#clock.now());
@@ -176,6 +214,8 @@ export class Schedules {
     }
     const now = this.#clock.now();
     const schedule = { ...old, ...changes, updatedAt: now };
+    if (script !== undefined && script !== old.check?.script)
+      schedule.check = scriptCheck(script, true);
     const { time } = schedule.trigger;
     if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);
     if (!schedule.enabled) schedule.nextDueAt = null;
@@ -213,6 +253,8 @@ export class Schedules {
     const schedule = this.#store.get(id);
     if (this.#store.busy(id)) throw new MethodError(errorCode.busy, "A run is starting");
     const now = this.#clock.now();
+    if (schedule.check && !schedule.check.approved)
+      throw new MethodError(errorCode.notAllowed, unapproved);
     const run = this.#claim(schedule, now, now, true);
     this.#pump();
     return { run: { ...run } };
@@ -242,15 +284,16 @@ export class Schedules {
 
   #claim(schedule: Schedule, dueAt: number, now: number, manual: boolean) {
     const missed = now - dueAt > 12 * 3600_000;
+    const skipped = schedule.check && !schedule.check.approved;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
       dueAt,
       startedAt: now,
-      endedAt: missed ? now : null,
-      outcome: missed ? "missed" : "starting",
+      endedAt: missed || skipped ? now : null,
+      outcome: missed ? "missed" : skipped ? "skipped" : "starting",
       session: null,
-      reason: missed ? "more than 12 hours late" : null,
+      reason: missed ? "more than 12 hours late" : skipped ? unapproved : null,
       manual,
     };
     const inserted = inTransaction(this.#options.db, () => {
@@ -258,7 +301,7 @@ export class Schedules {
       return this.#store.insert(run);
     });
     if (inserted) {
-      if (missed) this.#log(run);
+      if (missed || skipped) this.#log(run);
       else this.#waiting.push({ schedule, run });
     }
     this.#publish(schedule.id);
@@ -288,6 +331,60 @@ export class Schedules {
     return startMode(sessions.conversation(), agent, ceiling, requested, "schedule");
   }
 
+  async #folder(schedule: Schedule, beforeCheck = false) {
+    const { sessions, folder } = this.#options;
+    const { target, id } = schedule;
+    const owner = checkSession(schedule);
+    const guard = () => {
+      if (this.#stop.signal.aborted || !this.#store.has(id))
+        throw new MethodError("cancelled", "The schedule has stopped");
+      const record = owner ? sessions.scheduleTarget(owner) : undefined;
+      if (record && record.archivedAt !== null)
+        throw new MethodError(errorCode.sessionArchived, "the session is archived");
+      return record;
+    };
+    const record = guard();
+    const resolve = () =>
+      folder(target.kind === "self" ? { session: target.session } : { project: target.project });
+    const { path } =
+      beforeCheck && target.kind === "self" && record?.worktree
+        ? await sessions.inWorktree(target.session, resolve)
+        : await resolve();
+    guard();
+    return path;
+  }
+
+  async #check(schedule: Schedule, run: ScheduleRun, script: string) {
+    const { sessions, environment, shell, log } = this.#options;
+    const owner = checkSession(schedule);
+    const started = this.#clock.now();
+    try {
+      const result = await runCheck({
+        script,
+        clock: this.#clock,
+        signal: this.#stop.signal,
+        prepare: async () => {
+          const env = await environment();
+          const cwd = await this.#folder(schedule, true);
+          return {
+            shell: shell(),
+            cwd,
+            env: { ...env, WHALESHARK_SCHEDULE: schedule.id, WHALESHARK_DUE_AT: String(run.dueAt) },
+          };
+        },
+        scrub: (text) => (owner ? sessions.conversation().scrub(owner, text) : text),
+      });
+      run.checkMs = result.checkMs;
+      run.checkExit = result.checkExit;
+      return result;
+    } finally {
+      run.checkMs ??= Math.max(0, this.#clock.now() - started);
+      log(
+        `Schedule ${schedule.id} check exit ${run.checkExit ?? "unavailable"} in ${run.checkMs} ms`,
+      );
+    }
+  }
+
   async #run({ schedule, run }: Job) {
     const { target, createdBy, modeCap } = schedule;
     const signal = this.#stop.signal;
@@ -310,6 +407,27 @@ export class Schedules {
     };
     const source = { ...from, [scheduleDelivery]: delivery };
     try {
+      let text = schedule.prompt;
+      if (schedule.check) {
+        const result = await this.#check(schedule, run, schedule.check.script);
+        if (signal.aborted) return;
+        if (result.kind !== "work") {
+          run.endedAt = this.#clock.now();
+          run.outcome = result.kind;
+          if (result.kind === "failed") {
+            run.stage = "check";
+            run.reason = result.reason;
+          }
+          this.#store.finish(run);
+          this.#log(run);
+          this.#publish(schedule.id);
+          return;
+        }
+        run.output = prefix(result.output, 2048);
+        run.outputCut = result.outputCut;
+        text = report(schedule.prompt, result.output);
+        await this.#folder(schedule);
+      }
       if (target.kind === "new") {
         if (createdBy.kind === "agent")
           delivery.mode = () => this.#mode(target.agent, createdBy.session, modeCap!, target.mode);
@@ -329,7 +447,7 @@ export class Schedules {
       if (signal.aborted) return;
       await this.#options.send({
         session: run.session,
-        text: schedule.prompt,
+        text,
         delivery: "queue",
         ...source,
       });
@@ -344,6 +462,13 @@ export class Schedules {
       run.endedAt = this.#clock.now();
       run.outcome = archived ? "skipped" : "failed";
       run.reason = gone ? "its session no longer exists" : failureReason(error);
+      if (schedule.check && run.output === undefined && !archived) run.stage = "check";
+      if (
+        schedule.check &&
+        error.code === errorCode.notFound &&
+        error.message === "The working folder no longer exists."
+      )
+        run.reason = "its folder does not exist";
       inTransaction(this.#options.db, () => {
         this.#store.finish(run);
         if (!gone) return;

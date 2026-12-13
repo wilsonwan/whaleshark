@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import {
   errorCode,
@@ -16,10 +16,17 @@ export function newId() {
 
 type Row = Record<string, SQLOutputValue>;
 
+export function scriptCheck(script: string | null | undefined, approved: boolean) {
+  return script == null
+    ? null
+    : { script, approved, sha256: createHash("sha256").update(script).digest("hex") };
+}
+
 function readSchedule(row: Row) {
   return scheduleSchema.parse({
     ...JSON.parse(String(row.definition)),
     id: row.id,
+    check: scriptCheck(row.script as string | null, !!row.script_approved),
     enabled: !!row.enabled,
     nextDueAt: row.next_due_at,
     updatedAt: row.updated_at,
@@ -30,6 +37,7 @@ function readSchedule(row: Row) {
 function readRun(row: Row) {
   return scheduleRunSchema.parse({
     ...row,
+    ...JSON.parse(String(row.check_result ?? "{}")),
     manual: !!row.manual,
     dueAt: row.due_at,
     startedAt: row.started_at,
@@ -45,6 +53,10 @@ export class ScheduleStore {
   #db: DatabaseSync;
   constructor(db: DatabaseSync) {
     this.#db = db;
+  }
+
+  has(id: string) {
+    return !!this.#db.prepare("SELECT 1 FROM schedules WHERE id=?").get(id);
   }
 
   hasSession(id: string) {
@@ -84,13 +96,13 @@ export class ScheduleStore {
       throw new MethodError(errorCode.limitReached, "This session already has 5 schedules");
   }
 
-  save({ id, enabled, nextDueAt, updatedAt, disabledReason, ...definition }: Schedule) {
+  save({ id, enabled, nextDueAt, updatedAt, disabledReason, check, ...definition }: Schedule) {
     const { createdBy } = definition;
     this.#db
-      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
+      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason,script,script_approved)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
       enabled=excluded.enabled,next_due_at=excluded.next_due_at,updated_at=excluded.updated_at,
-      disabled_reason=excluded.disabled_reason`)
+      disabled_reason=excluded.disabled_reason,script=excluded.script,script_approved=excluded.script_approved`)
       .run(
         id,
         JSON.stringify(definition),
@@ -99,6 +111,8 @@ export class ScheduleStore {
         nextDueAt,
         updatedAt,
         disabledReason,
+        check?.script ?? null,
+        Number(check?.approved ?? false),
       );
   }
 
@@ -169,9 +183,16 @@ export class ScheduleStore {
   }
 
   finish(run: ScheduleRun) {
+    const { stage, checkMs, checkExit, output, outputCut } = run;
+    const result =
+      checkMs === undefined
+        ? null
+        : JSON.stringify({ stage, checkMs, checkExit, output, outputCut });
     this.#db
-      .prepare("UPDATE schedule_runs SET ended_at=?,outcome=?,session=?,reason=? WHERE id=?")
-      .run(run.endedAt, run.outcome, run.session, run.reason, run.id);
+      .prepare(
+        "UPDATE schedule_runs SET ended_at=?,outcome=?,session=?,reason=?,check_result=? WHERE id=?",
+      )
+      .run(run.endedAt, run.outcome, run.session, run.reason, result, run.id);
     this.prune(run.schedule);
   }
 

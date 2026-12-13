@@ -88,7 +88,7 @@ describe("hello and states", () => {
     expect(hello).toEqual({
       type: "hello",
       protocol: protocolMajor,
-      features: ["dictation"],
+      features: ["dictation", "schedule-checks"],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });
   });

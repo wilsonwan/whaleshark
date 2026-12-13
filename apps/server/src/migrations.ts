@@ -19,6 +19,8 @@ export interface Migration {
   run(db: DatabaseSync): undefined;
 }
 
+export const scheduleCheckMigration = 25;
+
 /** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
   {
@@ -446,6 +448,17 @@ export const migrations: readonly Migration[] = [
         CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
         CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
         CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
+      `);
+    },
+  },
+  {
+    number: scheduleCheckMigration,
+    name: "store schedule check scripts, approval and results",
+    run(db) {
+      db.exec(`
+        ALTER TABLE schedules ADD COLUMN script TEXT;
+        ALTER TABLE schedules ADD COLUMN script_approved INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE schedule_runs ADD COLUMN check_result TEXT;
       `);
     },
   },

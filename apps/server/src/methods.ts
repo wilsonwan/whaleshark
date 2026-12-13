@@ -420,13 +420,14 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
-    shell: () => userShell(process.env, () => userInfo().shell ?? undefined),
+    shell,
     launch: () =>
       hostLaunch({
         serviceManager: options.serviceManager ?? false,
@@ -474,6 +475,9 @@ function serverHandlers(
     sessions,
     clock: sessionClock,
     check: checkStart,
+    shell,
+    environment: () => environments.get(),
+    folder: (target) => gitTargets.workingFolder(target),
     start,
     send,
   });

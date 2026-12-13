@@ -57,14 +57,18 @@ const target = z.discriminatedUnion("kind", [
     ),
 ]);
 const reason = boundedText(500).nullable();
-const create = z.object({
+const script = boundedText(16384).refine((text) => !/[\0\p{Cs}]/u.test(text));
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const definition = z.object({
   name: boundedText(60).refine((name) => !/[\p{Cc}]/u.test(name)),
   enabled: z.boolean(),
   prompt: boundedText(8000).refine((prompt) => /\S/u.test(prompt)),
   trigger,
   target,
 });
-export const scheduleSchema = create.extend({
+const create = definition.extend({ script: script.nullable().optional() });
+export const scheduleSchema = definition.extend({
+  check: z.object({ script, sha256, approved: z.boolean() }).nullable().optional(),
   id: scheduleIdSchema,
   createdBy: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("person") }),
@@ -87,6 +91,15 @@ export const scheduleRunSchema = z.object({
   session: entityIdSchema.nullable(),
   reason,
   manual: z.boolean(),
+  stage: z.literal("check").optional(),
+  checkMs: safeCount().optional(),
+  checkExit: z.union([z.int(), boundedText(32)]).optional(),
+  outputCut: z.boolean().optional(),
+  output: z
+    .string()
+    .max(2048)
+    .refine((text) => new TextEncoder().encode(text).length <= 2048)
+    .optional(),
 });
 export type ScheduleRun = z.output<typeof scheduleRunSchema>;
 const id = z.object({ id: scheduleIdSchema });
@@ -94,10 +107,17 @@ const result = z.object({ schedule: scheduleSchema });
 export const scheduleMethods = {
   "schedules.create": { params: create, result },
   "schedules.update": {
-    params: create
-      .partial()
-      .extend(id.shape)
-      .refine((value) => Object.keys(value).length > 1),
+    params: z.union([
+      z.strictObject({ ...id.shape, approveScript: z.literal(true), scriptSha256: sha256 }),
+      create
+        .partial()
+        .extend({
+          ...id.shape,
+          approveScript: z.never().optional(),
+          scriptSha256: z.never().optional(),
+        })
+        .refine((value) => Object.keys(value).length > 1),
+    ]),
     result,
   },
   "schedules.get": { params: id, result },
