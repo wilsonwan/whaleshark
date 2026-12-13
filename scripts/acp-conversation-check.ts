@@ -18,7 +18,7 @@ import {
 import { mentionOf, redPng } from "./claude-code-conversation-check.ts";
 
 type Client = Pick<ClientConnection, "call" | "upload">;
-export type Verdict = CheckResult & { status?: "unsupported" | "unverified" };
+export type Verdict = CheckResult & { skipped?: boolean; status?: "unsupported" | "unverified" };
 
 export function judgement(name: string, outcome: boolean | "unsupported" | "unverified"): Verdict {
   if (typeof outcome === "string")
@@ -29,8 +29,14 @@ export function judgement(name: string, outcome: boolean | "unsupported" | "unve
 export function conversationReport(results: readonly Verdict[]) {
   return results
     .slice(0, maxListed)
-    .map(({ name, status, passed }) =>
-      cut((status ?? (passed ? "pass" : "FAIL")) + "  " + name, maxTextLength),
+    .map(({ name, status, passed, skipped, reason }) =>
+      cut(
+        (skipped ? "not checked" : (status ?? (passed ? "pass" : "FAIL"))) +
+          "  " +
+          name +
+          (skipped || (status === "unverified" && reason !== status) ? ": " + reason : ""),
+        maxTextLength,
+      ),
     );
 }
 
