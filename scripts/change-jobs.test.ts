@@ -175,6 +175,7 @@ test("gate depends on every job, including Windows, without separate lint or bun
       .map((name) => name.trim())
       .filter(Boolean)
       .sort(),
+    ".github/workflows/check.yml must define gate with needs listing every other job.",
   ).toEqual(jobs.sort());
 });
 

@@ -283,9 +283,8 @@ test("only ordinary installs restore the pnpm store and the documented exception
         restore-keys: pnpm-\${{ runner.os }}-\${{ runner.arch }}-`,
     "shell: bash\n      run: pnpm install --frozen-lockfile",
   ]);
-  const rules = read("AGENTS.md").split("### Workflows")[1];
-  expect(rules).toContain("The following exceptions apply. `android-release.yml`");
-  expect(rules).toContain(
-    "`release-build.yml` runs only by workflow_call from the read-only pull-request rehearsal or the tag build, with no secrets or write permission. `release.yml` runs only on pushes of tags matching `v*`. Only its `draft` job has `contents: write`, to create a draft release, and installs no packages. Its `android` job passes only the four named signing secrets to `android-release.yml`. All other jobs have `contents: read` only. Every other rule here holds.",
-  );
+  const rules = read("AGENTS.md");
+  expect(rules).toContain("the repository rule tests under `scripts/`");
+  for (const file of ["android-release.yml", "release-build.yml", "release.yml"])
+    expect(rules).not.toContain(file);
 });
