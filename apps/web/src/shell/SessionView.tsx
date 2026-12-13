@@ -8,7 +8,14 @@ import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { ApprovalsPanel } from "../requests/ApprovalsPanel";
 import { arrivalWords } from "../requests/model";
-import { useSource, type SessionSource } from "../sessions/data";
+import { sessionTitle } from "../sessions/subagents";
+import { stateText } from "../sessions/SessionRow";
+import { byLastActivity } from "../sessions/model";
+import { openSession } from "../sessions/open";
+import { Button } from "../ui/Button";
+import { Revealed } from "../ui/Revealed";
+import { cut } from "../ui/cut";
+import { useSourceState, useSource, type SessionSource } from "../sessions/data";
 import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
@@ -67,14 +74,52 @@ export function SessionView({ session }: { session: Session }) {
   );
 }
 
-function StartedBy({ id }: { id: string }) {
-  const launcher = useOrigin(id);
+function Subagents({ session }: { session: Session }) {
+  const source = useSource();
+  const state = useSourceState();
+  const origin = useOrigin(session.parent ?? session.startedBy);
+  const [all, showAll] = useState(false);
+  const firstExtra = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (all) firstExtra.current?.focus();
+  }, [all]);
+  const children = byLastActivity(
+    state?.sessions.filter(
+      (child) =>
+        child.parent === session.id && child.machine === session.machine && child.id !== session.id,
+    ) ?? [],
+  );
+  if (!origin && !children.length) return null;
   return (
-    launcher && (
-      <div className={`${composerColumn} py-1`}>
-        <OriginLine label="Started by" origin={launcher} />
-      </div>
-    )
+    <div className={`${composerColumn} max-h-[25cqh] overflow-auto py-1`}>
+      {origin && (
+        <OriginLine label={session.parent ? "Subagent of" : "Started by"} origin={origin} />
+      )}
+      {children.length > 0 && (
+        <div
+          role="group"
+          aria-label="Subagents"
+          className="flex flex-wrap items-center gap-1 text-small text-muted"
+        >
+          <span>Subagents (loaded sessions)</span>
+          {children.slice(0, all ? children.length : 8).map((child, index) => (
+            <Button
+              ref={index === 8 ? firstExtra : null}
+              key={child.id}
+              className="max-w-full"
+              onClick={() => openSession(source, child)}
+            >
+              <bdi className="truncate">{sessionTitle(child)}</bdi> ·{" "}
+              <Revealed text={cut(child.agentName, 100)} /> · {stateText(child)}
+              {child.archivedAt !== null && " · Archived"}
+            </Button>
+          ))}
+          {!all && children.length > 8 && (
+            <Button onClick={() => showAll(true)}>{children.length - 8} more</Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -87,7 +132,7 @@ function Conversation({ session }: { session: Session }) {
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
-      {session.startedBy && <StartedBy key={`launcher-${session.id}`} id={session.startedBy} />}
+      <Subagents key={`family-${session.id}`} session={session} />
       <Timeline key={session.id} session={session} handle={timeline} />
       {/* The timeline keeps room for its scrollbar on both sides; this keeps the same room, so
           the panel and the composer line up with the timeline's column. */}

@@ -438,7 +438,7 @@ test("a pending share can always be turned off and the renderer cannot choose a 
 });
 
 test("changing the sample session agent withdraws browser sharing", async () => {
-  const { user, workspace } = await start(undefined, "s11");
+  const { user, workspace } = await start(undefined, "s06");
   const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
   await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
   await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
@@ -446,7 +446,7 @@ test("changing the sample session agent withdraws browser sharing", async () => 
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   await act(async () => {
     expect(
-      await workspace.source.switchAgent(target.machine + "/s11", "sample-careful"),
+      await workspace.source.switchAgent(target.machine + "/s06", "sample-careful"),
     ).toMatchObject({ ok: true });
   });
   await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("false"));

@@ -97,6 +97,7 @@ function StateDisplay({ session }: { session: Session }) {
 }
 
 export interface RowKeys {
+  onExpand?: (open: boolean) => void;
   /** Up, Down, Home or End on the row. */
   onNavigate: (key: string) => void;
   onRename: () => void;
@@ -199,6 +200,7 @@ function Details({ session, project }: { session: Session; project: string }) {
 }
 
 export interface SessionRowProps {
+  subagents?: { open: boolean; elsewhere: boolean; count: number; waiting: boolean } | undefined;
   machine?: SourceMachine;
   session: Session;
   project: string;
@@ -215,6 +217,7 @@ export interface SessionRowProps {
 
 /** A session row. Two lines: title and time, then project and state. */
 export function SessionRow({
+  subagents,
   machine,
   session,
   project,
@@ -227,13 +230,21 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
-  const launcher = useOrigin(session.startedBy, session.project);
+  const count = subagents && !subagents.open ? `${subagents.count} subagents running` : null;
+  const launcher = useOrigin(session.parent ? null : session.startedBy, session.project);
   const started = launcher && `Started by ${launcher.name}`;
   const tree = session.worktree ? "Worktree · " + plainText(session.worktree.branch) : undefined;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
     if (!plain) return;
-    if (!event.shiftKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    if (
+      !event.shiftKey &&
+      keys.onExpand &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
+      event.preventDefault();
+      keys.onExpand(event.key === "ArrowRight");
+    } else if (!event.shiftKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
       event.preventDefault();
       keys.onNavigate(event.key);
     } else if (!event.shiftKey && event.key === "F2") {
@@ -250,7 +261,7 @@ export function SessionRow({
       data-row-id={session.id}
       aria-label={rowName(session, project)}
       aria-describedby={
-        machine || session.pullRequest || tree || started ? descriptionId : undefined
+        machine || session.pullRequest || tree || started || subagents ? descriptionId : undefined
       }
       aria-current={current ? "page" : undefined}
       tabIndex={tabbable ? 0 : -1}
@@ -276,17 +287,34 @@ export function SessionRow({
         >
           <TitleText title={session.title} />
         </span>
+        {subagents?.open && subagents.elsewhere && (
+          <span className="text-meta text-muted">In other lists</span>
+        )}
+        {count && subagents && (
+          <Badge className="shrink-0">
+            <span role="img" aria-label={count}>
+              {subagents.count}
+            </span>
+          </Badge>
+        )}
+        {subagents?.waiting && (
+          <Badge variant="approval" className="shrink-0">
+            Needs you
+          </Badge>
+        )}
       </TitleLine>
       <Details session={session} project={project} />
       {machine && (
         <span className="truncate text-meta text-muted">{machineDescription(machine)}</span>
       )}
-      {machine || session.pullRequest || tree || started ? (
+      {machine || session.pullRequest || tree || started || subagents ? (
         <span id={descriptionId} className="sr-only">
           {[
             session.pullRequest && pullRequestDescription(session.pullRequest),
             tree,
             started,
+            count,
+            subagents?.waiting && "A subagent needs you",
             machine && machineDescription(machine),
           ]
             .filter(Boolean)
