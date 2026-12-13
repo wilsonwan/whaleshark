@@ -17,8 +17,11 @@ jobs:
       test: ${{ steps.paths.outputs.test }}
       windows: ${{ steps.paths.outputs.windows }}
       build: ${{ steps.paths.outputs.build }}
+      build_job: ${{ steps.paths.outputs.build_job }}
       bundle: ${{ steps.paths.outputs.bundle }}
       package: ${{ steps.paths.outputs.package }}
+      package_job: ${{ steps.paths.outputs.package_job }}
+      bundle_only: ${{ steps.paths.outputs.bundle_only }}
       android: ${{ steps.paths.outputs.android }}
       release: ${{ steps.paths.outputs.release }}
     steps:
@@ -34,17 +37,6 @@ jobs:
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/changes.ts "$BEFORE" "$GITHUB_SHA"
-  lint:
-    needs: changes
-    if: needs.changes.outputs.lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install
-      - run: pnpm lint
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -73,22 +65,31 @@ jobs:
       - run: pnpm test:windows
   build:
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.build_job == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.build == 'true'
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
-      - run: pnpm build
+      - uses: ./.github/actions/install
+        with:
+          save-cache: "true"
+      - name: Lint
+        if: needs.changes.outputs.lint == 'true'
+        run: pnpm lint
+      - if: needs.changes.outputs.build == 'true'
+        run: pnpm build
       - name: Allow the Electron sandbox to create user namespaces
+        if: needs.changes.outputs.build == 'true'
         run: node scripts/allow-electron-userns.ts apps/desktop/node_modules/electron/dist/electron
-      - run: pnpm smoke
+      - if: needs.changes.outputs.build == 'true'
+        run: pnpm smoke
   package-windows:
     needs: changes
     if: needs.changes.outputs.package == 'true'
@@ -99,6 +100,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
+        with:
+          save-cache: "true"
       - id: installer
         run: node scripts/windows-build-id.ts
       - run: pnpm package --build ${{ steps.installer.outputs.build }}
@@ -111,7 +114,7 @@ jobs:
           if-no-files-found: error
   package:
     needs: changes
-    if: needs.changes.outputs.package == 'true'
+    if: needs.changes.outputs.package_job == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -120,49 +123,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.package == 'true'
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+      - uses: ./.github/actions/install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/whaleshark-build/node
           key: node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/node-runtime.json') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.package == 'true'
         with:
           path: ~/.cache/electron-builder
           key: electron-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
-      - env:
+      - if: needs.changes.outputs.package == 'true'
+        env:
           BUILD_ID: ${{ github.sha }}
         run: pnpm package --build "${BUILD_ID:0:12}"
-      - run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"
-      - run: pnpm check:package
+      - if: needs.changes.outputs.bundle_only == 'true'
+        env:
+          BUILD_ID: ${{ github.sha }}
+        run: pnpm bundle:server --build "${BUILD_ID:0:12}"
+      - if: needs.changes.outputs.package == 'true'
+        run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"
+      - if: needs.changes.outputs.package == 'true'
+        run: pnpm check:package
+      - if: needs.changes.outputs.bundle == 'true'
+        run: pnpm check:bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.changes.outputs.package == 'true'
         with:
           name: whaleshark-linux-x64
           path: apps/desktop/dist/package/Whaleshark-*-x86_64.AppImage
           retention-days: 7
           if-no-files-found: error
-  bundle:
-    needs: changes
-    if: needs.changes.outputs.bundle == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/install
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/whaleshark-build/node
-          key: node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/server/node-runtime.json') }}
-      - env:
-          BUILD_ID: ${{ github.sha }}
-        run: pnpm bundle:server --build "${BUILD_ID:0:12}"
-      - run: pnpm check:bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.changes.outputs.bundle == 'true'
         with:
           name: whaleshark-server-linux-x64
           path: apps/server/dist/bundle/whaleshark-server-*-linux-x64.tar.gz
@@ -178,6 +176,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
+        with:
+          save-cache: "true"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/whaleshark-build/node
@@ -218,6 +218,19 @@ jobs:
             ~/.gradle/caches/modules-2/metadata-*
           key: android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
           restore-keys: android-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-build
+        continue-on-error: true
+        with:
+          path: &android-build |
+            ~/.gradle/caches/build-cache-*
+            !~/.gradle/caches/build-cache-*/*.lock
+            !~/.gradle/caches/build-cache-*/gc.properties
+            ~/.gradle/caches/*/transforms
+            !~/.gradle/caches/*/transforms/**/*.lock
+            !~/.gradle/caches/*/transforms/**/gc.properties
+          key: android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/gradle/libs.versions.toml', 'apps/android/gradle/verification-metadata.xml', 'apps/android/**/*.gradle.kts', 'apps/android/gradle.properties') }}-
+          restore-keys: android-build-${{ runner.os }}-${{ runner.arch }}-
       - run: node scripts/android-sdk.ts
       - run: node scripts/android-ci.ts snapshot
         id: snapshot
@@ -236,6 +249,12 @@ jobs:
         with:
           path: *android-downloads
           key: ${{ steps.gradle.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.downloads.outputs.build_changed == 'true'
+        continue-on-error: true
+        with:
+          path: *android-build
+          key: ${{ steps.gradle-build.outputs.cache-primary-key }}${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: whaleshark-android-debug
@@ -250,13 +269,11 @@ jobs:
     needs:
       [
         changes,
-        lint,
         test,
         windows,
         build,
         package,
         package-windows,
-        bundle,
         bundle-arm64,
         android,
         release-dry-run,

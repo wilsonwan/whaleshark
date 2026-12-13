@@ -9,21 +9,45 @@ import { setTimeout } from "node:timers/promises";
 const diagnosticCharacters = 64 * 1024;
 const retrySeconds = [30, 60, 120, 240];
 
+function gradleCacheEntries(gradleHome: string) {
+  const downloads = globSync(["wrapper/dists/*/*/*.zip.ok", "caches/modules-2/files-*/*/*/*/*/*"], {
+    cwd: gradleHome,
+  });
+  const build = globSync(["caches/build-cache-*/*", "caches/*/transforms/*"], {
+    cwd: gradleHome,
+  }).filter(
+    (entry) =>
+      !entry.endsWith(".lock") &&
+      !entry.endsWith("/gc.properties") &&
+      !entry.endsWith("/.internal"),
+  );
+  return { downloads, build };
+}
+
 function trackDownloads(command: "snapshot" | "downloads") {
   const { RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
   if (!RUNNER_TEMP || !GITHUB_OUTPUT) throw new Error("Expected RUNNER_TEMP and GITHUB_OUTPUT");
   const snapshot = join(RUNNER_TEMP, "android-downloads.json");
-  const downloads = globSync(["wrapper/dists/*/*/*.zip.ok", "caches/modules-2/files-*/*/*/*/*/*"], {
-    cwd: join(homedir(), ".gradle"),
-  });
+  const current = gradleCacheEntries(join(homedir(), ".gradle"));
   if (command === "snapshot") {
-    writeFileSync(snapshot, JSON.stringify(downloads));
+    writeFileSync(snapshot, JSON.stringify(current));
     return;
   }
-  const restored = new Set<string>(JSON.parse(readFileSync(snapshot, "utf8")));
-  const added = downloads.filter((file) => !restored.has(file));
-  console.log(`Found ${added.length} new Gradle downloads, ${downloads.length} total.`);
-  appendFileSync(GITHUB_OUTPUT, `changed=${added.length > 0}\n`);
+  const restored = JSON.parse(readFileSync(snapshot, "utf8")) as {
+    downloads: string[];
+    build: string[];
+  };
+  const restoredDownloads = new Set(restored.downloads);
+  const restoredBuild = new Set(restored.build);
+  const addedDownloads = current.downloads.filter((file) => !restoredDownloads.has(file));
+  const addedBuild = current.build.filter((file) => !restoredBuild.has(file));
+  console.log(
+    `Found ${addedDownloads.length} new Gradle downloads (${current.downloads.length} total) and ${addedBuild.length} new build/transform entries (${current.build.length} total).`,
+  );
+  appendFileSync(
+    GITHUB_OUTPUT,
+    `changed=${addedDownloads.length > 0}\nbuild_changed=${addedBuild.length > 0}\n`,
+  );
 }
 
 type Run = (
@@ -55,11 +79,10 @@ export async function runAndroidChecks(
 ) {
   for (let attempt = 1; ; attempt++) {
     output.write(`Gradle attempt ${attempt} of ${retrySeconds.length + 1}\n`);
-    const child = run(
-      "./gradlew",
-      ["check", "assembleDebug", "assembleRelease", "--no-build-cache", "--info"],
-      { cwd: "apps/android", stdio: ["ignore", "inherit", "pipe"] },
-    );
+    const child = run("./gradlew", ["check", "assembleDebug", "--info"], {
+      cwd: "apps/android",
+      stdio: ["ignore", "inherit", "pipe"],
+    });
     let tail = "";
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       tail = (tail + chunk).slice(-diagnosticCharacters);

@@ -1,4 +1,24 @@
-export function jobsForPaths(paths: readonly string[] | undefined) {
+export interface PathJobs {
+  windows: boolean;
+  lint: boolean;
+  test: boolean;
+  build: boolean;
+  bundle: boolean;
+  package: boolean;
+  android: boolean;
+  release: boolean;
+}
+
+export function mergedJobFlags(jobs: PathJobs) {
+  return {
+    ...jobs,
+    build_job: jobs.lint || jobs.build,
+    package_job: jobs.package || jobs.bundle,
+    bundle_only: jobs.bundle && !jobs.package,
+  };
+}
+
+export function jobsForPaths(paths: readonly string[] | undefined): PathJobs {
   if (!paths)
     return {
       windows: true,
