@@ -14,12 +14,17 @@ export default defineRule({
     return {
       Program() {
         for (const comment of context.sourceCode.getAllComments()) {
-          const line = comment.value.split(/\r?\n/, 1)[0].trimStart();
-          const ts = /^@ts-(?:ignore|expect-error|nocheck)\b(.*)/.exec(line);
-          if (!ts && !/^(?:ox|es)lint-disable(?:-next-line|-line)?(?:\s|$)/.test(line)) continue;
-          const reason = ts ? ts[1] : line.split(" -- ")[1];
-          if ((reason?.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 3)
-            context.report({ loc: comment.loc, messageId: "violation" });
+          for (const raw of comment.value.split(/\r?\n/)) {
+            const line = raw.replace(/^\s*(?:\*+|\/+)?\s*/u, "");
+            const ts = /^@ts-(?:ignore|expect-error|nocheck)\b(.*)/.exec(line);
+            if (!ts && !/^(?:ox|es)lint-disable(?:-next-line|-line)?(?:\s|$)/.test(line)) continue;
+            const reason = ts ? ts[1] : line.split(" -- ")[1];
+            if ((reason?.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 3) {
+              // Oxlint suppresses reports whose span extends into a blanket disable directive.
+              const start = comment.loc.start;
+              context.report({ loc: { start, end: start }, messageId: "violation" });
+            }
+          }
         }
       },
     };
