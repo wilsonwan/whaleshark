@@ -1,4 +1,9 @@
-import type { PullRequestSummary, SessionHold, WorktreeState } from "@whaleshark/protocol";
+import type {
+  SessionEntity,
+  PullRequestSummary,
+  SessionHold,
+  WorktreeState,
+} from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
@@ -36,6 +41,8 @@ export type SessionState = (typeof sessionStates)[number];
 interface SessionFields {
   machine: string;
   id: string;
+  parent?: string | null;
+  limitWait?: SessionEntity["data"]["limitWait"];
   startedBy?: string | null;
   /** The id of its project. */
   project: string;

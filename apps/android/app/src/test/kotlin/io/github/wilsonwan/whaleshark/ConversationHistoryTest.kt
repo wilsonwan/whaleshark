@@ -58,6 +58,7 @@ abstract class ConversationFixture {
                 backgroundScope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
             )
         sessions.selected.value = "s"
         testScheduler.runCurrent()

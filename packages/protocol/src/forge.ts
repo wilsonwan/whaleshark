@@ -336,6 +336,16 @@ function write<P, R>(params: z.ZodType<P, P>, result: z.ZodType<R, R>, requestMi
   };
 }
 
+const logJob = forgeJobIdSchema.regex(/^[1-9][0-9]*$/);
+const logLine = z.object({
+  line: safeCount().positive(),
+  time: safeCount().nullable(),
+  text: codePointsUpTo(2000).refine((text) => !/(?!\t)\p{Cc}/u.test(text)),
+  cut: z.boolean(),
+});
+export type ForgeLogLine = z.output<typeof logLine>;
+export const maxForgeLogBytes = 1024 * 1024;
+
 export const forgeMethods = {
   "forge.lineComment": write(
     existing.extend({ ...lineFields, commit: headCommit }).refine(validRange),
@@ -509,6 +519,32 @@ export const forgeMethods = {
       milestones: z.object({ items: milestones, more: z.boolean() }),
       assignable: z.object({ items: z.array(person).max(500), more: z.boolean() }),
     }),
+  },
+  "forge.log": {
+    params: z.object({
+      target,
+      job: logJob,
+      from: z.int().refine((n) => n !== 0),
+      count: z.int().min(1).max(2000),
+      refresh,
+    }),
+    result: z
+      .object({
+        lines: z.array(logLine).max(2000),
+        total: safeCount(),
+        dropped: safeCount(),
+        complete: z.boolean(),
+        more: z.boolean(),
+      })
+      .refine((page) => byteLength(JSON.stringify(page)) <= maxForgeLogBytes),
+  },
+  "forge.logSearch": {
+    params: z.object({
+      target,
+      job: logJob,
+      text: codePointsUpTo(200).refine((text) => text.length > 0 && noNul(text)),
+    }),
+    result: z.object({ matches: z.array(safeCount().positive()).max(200), more: z.boolean() }),
   },
 };
 

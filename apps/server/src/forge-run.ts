@@ -5,7 +5,16 @@ import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts
 import { killProcessGroup } from "./agent-process.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
-import type { ForgeRequest } from "./forge.ts";
+import { ForgeSlots } from "./forge-slots.ts";
+import {
+  LogResponse,
+  badLog,
+  logDeadlineMs,
+  logTimeout,
+  maxStdout,
+  outputOverflow,
+} from "./forge-log-stream.ts";
+import type { ForgeRequest, LogSink } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
@@ -17,7 +26,6 @@ const missing =
 const signedOut =
   "GitHub is not signed in on this machine. Run gh auth login in a terminal on it, then try again.";
 const timeLimitMs = 30_000;
-const maxStdout = 4 * 1024 * 1024;
 const maxStderr = 16 * 1024;
 
 const browserReads = [
@@ -34,6 +42,8 @@ const browserReads = [
   "listRuns",
   "runBranch",
   "readRun",
+  "readJob",
+  "downloadLog",
 ] as const;
 
 export type Mutation = {
@@ -93,7 +103,8 @@ export interface GhOptions {
   environment: EnvironmentReader;
   clock: SessionClock;
   log: (line: string) => void;
-  onSignedOut?: () => void;
+  onSignedOut?: (reason: MethodError) => void;
+  onRateLimit?: (reason: MethodError) => void;
 }
 
 function environment(base: AgentEnvironment) {
@@ -127,7 +138,7 @@ function timedOut() {
   return new MethodError(errorCode.timedOut, "GitHub did not answer within 30 seconds.");
 }
 
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
@@ -197,34 +208,43 @@ interface Program {
 export class GhRunner {
   #options: GhOptions;
   #version = new MinuteCache<string | MethodError>();
-  #running = 0;
-  #waiting = new Set<() => void>();
+  #slots = new ForgeSlots();
   #limit?: RateLimit;
 
   constructor(options: GhOptions) {
     this.#options = options;
   }
 
-  #checkLimit() {
+  checkLimit() {
     if (this.#limit && this.#options.clock.now() < this.#limit.until) throw this.#limit;
   }
 
   async withinDeadline<T>(
     request: ForgeRequest,
     work: (signal: AbortSignal) => Promise<T>,
+    download = false,
   ): Promise<T> {
     const { clock } = this.#options;
     request.signal.throwIfAborted();
-    this.#checkLimit();
-    const remaining = request.startedAt + timeLimitMs - clock.now();
-    if (remaining <= 0) throw timedOut();
+    this.checkLimit();
+    const remaining = request.startedAt + (download ? logDeadlineMs : timeLimitMs) - clock.now();
+    const expired = download ? logTimeout : timedOut;
+    if (remaining <= 0) throw expired();
     const controller = new AbortController();
-    const timer = clock.setTimeout(() => controller.abort(timedOut()), remaining);
+    const timer = clock.setTimeout(() => controller.abort(expired()), remaining);
     try {
       return await work(AbortSignal.any([request.signal, controller.signal]));
     } finally {
       clock.clearTimeout(timer);
     }
+  }
+
+  checkJobDeadline(request: ForgeRequest) {
+    if (this.#options.clock.now() >= request.startedAt + timeLimitMs) throw timedOut();
+  }
+
+  stream(request: ForgeRequest, endpoint: string, sink: LogSink) {
+    return this.api(request, "downloadLog", endpoint, () => {}, undefined, undefined, sink);
   }
 
   api<T>(
@@ -234,86 +254,98 @@ export class GhRunner {
     parse: (json: unknown) => T,
     body?: object,
     mutation?: Mutation,
+    sink?: LogSink,
   ): Promise<T> {
-    return this.withinDeadline(request, async (signal) => {
-      await this.#acquire(signal);
-      try {
-        this.#checkLimit();
-        const { clock } = this.#options;
-        const env = environment(await untilAborted(this.#options.environment(), signal));
-        const checkReady = () => {
-          signal.throwIfAborted();
-          this.#checkLimit();
-          const ms = request.startedAt + timeLimitMs - clock.now();
-          if (ms <= 0) throw timedOut();
-        };
-        checkReady();
-        const folders = [
-          ...(request.folders ?? []),
-          env.HOME,
-          env.GH_CONFIG_DIR,
-          env.XDG_CONFIG_HOME,
-        ].filter(Boolean);
-        const command = await this.#program(env, signal, folders);
-        checkReady();
-        mutation?.beforeSpawn();
-        return await this.#logged(operation, async () => {
-          const args = ["api", endpoint, "--hostname", "github.com", "--include"];
-          if (mutation) args.push("--method", mutation.method);
-          if (body) args.push("--input", "-");
-          let sent = false;
-          try {
-            const output = await execute(
-              { command, env },
-              args,
-              signal,
-              JSON.stringify(body),
-              () => {
-                sent = true;
-              },
-            );
-            return parse(
-              apiReply(
-                output,
-                folders,
-                operation,
-                endpoint === "graphql",
-                clock.now(),
-                mutation,
+    return this.withinDeadline(
+      request,
+      async (signal) => {
+        await this.#slots.acquire(signal, !!sink);
+        try {
+          this.checkLimit();
+          const { clock } = this.#options;
+          const env = environment(await untilAborted(this.#options.environment(), signal));
+          const checkReady = () => {
+            signal.throwIfAborted();
+            this.checkLimit();
+            const ms = request.startedAt + (sink ? logDeadlineMs : timeLimitMs) - clock.now();
+            if (ms <= 0) throw sink ? logTimeout() : timedOut();
+          };
+          checkReady();
+          const folders = [
+            ...(request.folders ?? []),
+            env.HOME,
+            env.GH_CONFIG_DIR,
+            env.XDG_CONFIG_HOME,
+          ].filter(Boolean);
+          const command = await this.#program(env, signal, folders);
+          checkReady();
+          mutation?.beforeSpawn();
+          return await this.#logged(operation, async () => {
+            const args = ["api", endpoint, "--hostname", "github.com", "--include"];
+            if (mutation) args.push("--method", mutation.method);
+            if (body) args.push("--input", "-");
+            let sent = false;
+            try {
+              const output = await execute(
+                { command, env },
+                args,
+                signal,
+                JSON.stringify(body),
                 () => {
-                  sent = false;
+                  sent = true;
                 },
-              ),
-            );
-          } catch (error) {
-            if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until))
-              this.#limit = error;
-            if (
-              operation !== "account" &&
-              error instanceof MethodError &&
-              error.code === errorCode.forgeSignedOut
-            )
-              this.#options.onSignedOut?.();
-            if (mutation && sent && error instanceof MethodError)
-              throw new MethodError(
-                error.code,
-                (operation === "merge"
-                  ? "The pull request may have merged. Load it again. "
-                  : "The change may have happened. Load the item again. ") + error.message,
+                sink &&
+                  new LogResponse(async (chunk) => {
+                    signal.throwIfAborted();
+                    if (clock.now() >= request.startedAt + logDeadlineMs) throw logTimeout();
+                    await sink(chunk);
+                  }),
               );
-            throw error;
-          } finally {
-            if (sent) mutation?.invalidate();
-          }
-        });
-      } finally {
-        const next = this.#waiting.values().next().value;
-        if (next) {
-          this.#waiting.delete(next);
-          next();
-        } else this.#running--;
-      }
-    });
+              if (operation === "readJob") this.checkJobDeadline(request);
+              if (sink && clock.now() >= request.startedAt + logDeadlineMs) throw logTimeout();
+              return parse(
+                apiReply(
+                  output,
+                  folders,
+                  operation,
+                  endpoint === "graphql",
+                  clock.now(),
+                  mutation,
+                  () => {
+                    sent = false;
+                  },
+                ),
+              );
+            } catch (error) {
+              if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until)) {
+                this.#limit = error;
+                this.#slots.refuseWaiting(error);
+                this.#options.onRateLimit?.(error);
+              }
+              if (
+                operation !== "account" &&
+                error instanceof MethodError &&
+                error.code === errorCode.forgeSignedOut
+              )
+                this.#options.onSignedOut?.(error);
+              if (mutation && sent && error instanceof MethodError)
+                throw new MethodError(
+                  error.code,
+                  (operation === "merge"
+                    ? "The pull request may have merged. Load it again. "
+                    : "The change may have happened. Load the item again. ") + error.message,
+                );
+              throw error;
+            } finally {
+              if (sent) mutation?.invalidate();
+            }
+          });
+        } finally {
+          this.#slots.release(!!sink);
+        }
+      },
+      !!sink,
+    );
   }
 
   async #program(env: AgentEnvironment, signal: AbortSignal, folders: string[]) {
@@ -352,33 +384,10 @@ export class GhRunner {
       log(`gh ${operation} ended with ${outcome} after ${clock.now() - start} ms`);
     }
   }
-
-  async #acquire(signal: AbortSignal) {
-    if (this.#running < 4) {
-      this.#running++;
-      return;
-    }
-    if (this.#waiting.size >= 32)
-      throw new MethodError(
-        errorCode.forgeBusy,
-        "The server is making too many GitHub calls. Try again in a moment.",
-      );
-    await new Promise<void>((resolve, reject) => {
-      const leave = () => {
-        this.#waiting.delete(wake);
-        reject(signal.reason);
-      };
-      const wake = () => {
-        signal.removeEventListener("abort", leave);
-        resolve();
-      };
-      this.#waiting.add(wake);
-      signal.addEventListener("abort", leave, { once: true });
-    });
-  }
 }
 
 interface Output {
+  streamed?: boolean;
   code: number | null;
   stdout: Buffer;
   stderr: string;
@@ -403,6 +412,7 @@ function execute(
   signal: AbortSignal,
   input?: string,
   onSpawn?: () => void,
+  stream?: LogResponse,
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
     const child = spawn(program.command, args, { cwd: "/", env: program.env, detached: true });
@@ -414,39 +424,62 @@ function execute(
     let size = 0;
     let tail: Buffer = Buffer.alloc(0);
     let partialLine = false;
-    let overflow = false;
+    let failure: MethodError | undefined;
+    let groupStopped = false;
+    const stopGroup = () => {
+      if (!groupStopped) killProcessGroup(pid);
+      groupStopped = true;
+    };
     const stop = () => {
-      killProcessGroup(pid);
+      stopGroup();
       child.stdout.destroy();
       child.stderr.destroy();
     };
     signal.addEventListener("abort", stop, { once: true });
     child.stdin.on("error", () => {});
     child.stdin.end(input);
-    child.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > maxStdout) {
-        overflow = true;
+    const consume = async () => {
+      try {
+        for await (const chunk of child.stdout) {
+          if (stream) await untilAborted(stream.push(chunk), signal);
+          else {
+            size += chunk.length;
+            if (size > maxStdout) throw outputOverflow();
+            chunks.push(chunk);
+          }
+        }
+      } catch (error) {
+        failure = error instanceof MethodError ? error : badLog();
         stop();
-      } else chunks.push(chunk);
-    });
+      }
+    };
+    const consumed = consume();
     child.stderr.on("data", (chunk: Buffer) => {
       const bytes = chunk.length > maxStderr ? chunk : Buffer.concat([tail, chunk]);
       if (bytes.length > maxStderr) partialLine = bytes[bytes.length - maxStderr - 1] !== 10;
       tail = bytes.subarray(-maxStderr);
     });
-    child.stdout.on("error", () => {});
-    child.stderr.on("error", () => {});
-    child.once("exit", () => killProcessGroup(pid));
-    child.once("close", (code) => {
+    child.stderr.on("error", () => {
+      if (stream) {
+        failure = badLog();
+        stop();
+      }
+    });
+    child.once("exit", stopGroup);
+    child.once("close", async (code) => {
+      await consumed;
       signal.removeEventListener("abort", stop);
       if (signal.aborted) reject(signal.reason);
-      else if (overflow)
-        reject(new MethodError(errorCode.tooLarge, "GitHub's output passed 4 MiB."));
+      else if (failure) reject(failure);
       else {
         const start = partialLine ? tail.indexOf(10) + 1 : 0;
         const stderr = partialLine && start === 0 ? "" : tail.toString("utf8", start);
-        resolve({ code, stdout: Buffer.concat(chunks), stderr });
+        resolve({
+          code,
+          stdout: stream?.output() ?? Buffer.concat(chunks),
+          stderr,
+          streamed: stream?.streamed,
+        });
       }
     });
   });
@@ -506,6 +539,7 @@ function response(stdout: Buffer, operation: Operation) {
     const json: unknown = JSON.parse(
       decodeLine(stdout) ?? "",
       operation === "readRun" ||
+        operation === "readJob" ||
         operation === "listRuns" ||
         operation === "readComment" ||
         pullWrites.some((reply) => reply === operation) ||
@@ -537,6 +571,8 @@ function milliseconds(header?: string) {
 }
 
 function missingMessage(operation: Operation, mutation?: Mutation) {
+  if (operation === "readJob" || operation === "downloadLog")
+    return "GitHub has no such job or log, or this sign-in cannot see it.";
   if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
     return "GitHub has no such run, or this sign-in cannot see it.";
   if (operation === "createIssue" || operation === "issueLabels")
@@ -566,7 +602,7 @@ function refusedMutation(detail: unknown, http: string | undefined, field = "add
 }
 
 function apiReply(
-  { code, stdout, stderr }: Output,
+  { code, stdout, stderr, streamed }: Output,
   folders: string[],
   operation: Operation,
   graphql: boolean,
@@ -594,6 +630,10 @@ function apiReply(
     graphql && errors !== undefined && !(Array.isArray(errors) && errors.length === 0);
   const negative = operation === "merge" && data?.merged === false;
   if (code === 0 && Number(http ?? 0) < 400 && !graphError && !negative) {
+    if (operation === "downloadLog") {
+      if (!streamed) throw badLog();
+      return;
+    }
     if (mutation && status !== String(mutation.status))
       throw new MethodError(
         errorCode.forgeFailed,
@@ -661,6 +701,10 @@ function apiReply(
     throw diagnostic(message || "A selected label does not exist in this repository.", folders);
   if ((http === "404" && operation !== "account") || hasGraphError("NOT_FOUND"))
     throw new MethodError(errorCode.notFound, missingMessage(operation, mutation));
+  if (operation === "downloadLog" || operation === "readJob") {
+    if (http === "410") throw new MethodError(errorCode.notFound, missingMessage(operation));
+    throw badLog();
+  }
   const error = diagnostic(
     (mutation || http === "422" || graphError) && message ? message : stderr,
     folders,
