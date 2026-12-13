@@ -14,7 +14,7 @@ internal fun forgePath(value: String) =
         value.codePoints().noneMatch { Character.isISOControl(it) || it in 0xd800..0xdfff } &&
         !token.containsMatchIn(value) &&
         value.split('/').all {
-            it.isNotEmpty() && it != "." && it != ".." && !it.equals(".git", true)
+            it.isNotEmpty() && it != "." && it != ".." && it.lowercase() != ".git"
         }
 
 data class ForgeCommit(

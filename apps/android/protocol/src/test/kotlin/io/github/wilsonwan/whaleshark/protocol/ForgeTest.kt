@@ -636,4 +636,38 @@ class ForgeTest {
             }
         }
     }
+
+    @Test
+    fun gitPathUsesLowercaseInsteadOfCaseFolding() {
+        val path = ".gıt/x"
+        assertEquals(JsonPrimitive(path), forgeFileDiff(project, 42, path).params["path"])
+        rejects { forgeFileDiff(project, 42, ".GiT/x") }
+    }
+
+    @Test
+    fun changedFilesAndBothDiffPathsFollowGitPathRules() {
+        val path = ".gıt/x"
+        for (key in listOf("path", "oldPath")) {
+            boundary(
+                Forge.changedFiles,
+                "items.$key",
+                JsonPrimitive(path),
+                JsonPrimitive(".GiT/x"),
+                JsonPrimitive("../x"),
+            )
+            boundary(
+                Forge.fileDiff,
+                "diff.$key",
+                JsonPrimitive(path),
+                JsonPrimitive(".GiT/x"),
+                JsonPrimitive("../x"),
+            )
+        }
+        val page = sample(Forge.changedFiles).with("unreadable", JsonPrimitive(0))
+        fun files(n: Int) = page.with("items", JsonArray(List(n) { page.objects("items").first() }))
+        assertEquals(100, Forge.changedFiles.result(files(100)).items.size)
+        val error =
+            assertThrows(JsonReadException::class.java) { Forge.changedFiles.result(files(101)) }
+        assertEquals("result.items", error.path)
+    }
 }

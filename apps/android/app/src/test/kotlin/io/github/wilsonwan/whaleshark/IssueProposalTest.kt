@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.forge.PullTab
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -224,5 +225,70 @@ class IssueProposalTest {
         testScheduler.runCurrent()
         assertTrue(fake.params("forge.startText").isEmpty())
         assertTrue(store.state.value.retired)
+    }
+
+    @Test
+    fun nestedNavigationRetiresReplacementEvenAfterBack() = runTest {
+        issue()
+        machine.forge.open("a/b", ForgeTab.PULLS, "42")
+        testScheduler.runCurrent()
+        val store = machine.forge.store!!
+        form.edit("keep")
+        for (file in listOf(true, false)) {
+            store.section(if (file) PullTab.Files else PullTab.Checks)
+            testScheduler.runCurrent()
+            val proposal = IssueProposal(machine, store, { true }) { opened++ }
+            proposal.prepare()
+            testScheduler.runCurrent()
+            val replace = checkNotNull(proposal.replace)
+            if (file) store.openFile("lib/a")
+            else store.check(store.state.value.selection.pull!!.checks.single())
+            testScheduler.runCurrent()
+            store.back()
+            replace()
+            assertEquals("keep", drafts[key].text)
+            assertEquals(0, opened)
+        }
+    }
+
+    @Test
+    fun replacementRequiresOriginalViewAndConnection() = runTest {
+        for (change in listOf("refresh", "closed", "connection", "inactive")) {
+            val proposal = issue()
+            form.edit("keep")
+            proposal.prepare()
+            testScheduler.runCurrent()
+            val replace = checkNotNull(proposal.replace)
+            proposal.prepare()
+            testScheduler.runCurrent()
+            assertEquals(1, fake.params("forge.startText").size)
+            val store = machine.forge.store!!
+            when (change) {
+                "refresh" -> store.refresh()
+                "closed" -> store.close()
+                "connection" -> fake.disconnect(machine.connection!!.copy(connectionNumber = 99))
+                "inactive" -> active = false
+            }
+            replace()
+            assertEquals(change, "keep", drafts[key].text)
+            assertEquals(change, 0, opened)
+            machine.forge.close()
+            testScheduler.runCurrent()
+        }
+    }
+
+    @Test
+    fun inactiveProposalNeverAsksToReplace() = runTest {
+        val proposal = issue()
+        form.edit("keep")
+        val gate = fake.hold("forge.startText")
+        proposal.prepare()
+        testScheduler.runCurrent()
+        active = false
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(proposal.replace)
+        assertEquals("keep", drafts[key].text)
+        assertEquals(0, opened)
     }
 }

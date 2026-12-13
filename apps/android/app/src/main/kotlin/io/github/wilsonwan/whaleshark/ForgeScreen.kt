@@ -115,7 +115,7 @@ internal fun ForgeScreen(
             Panes(wide && view.selection.path == null && view.selection.log == null, list) {
                 key(store, view.item, view.tab) {
                     val proposal =
-                        retain(store, view.version, state) {
+                        retain(store, view.version, view.proposalRevision, state) {
                             IssueProposal(sessions, store, active, create)
                         }
                     SideEffect {

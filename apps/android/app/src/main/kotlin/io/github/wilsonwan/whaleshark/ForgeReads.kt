@@ -52,7 +52,7 @@ internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: 
             append(file.path)
             file.oldPath?.let { append(" from $it") }
             append(" · ${file.change.name.lowercase()} +${file.additions} −${file.deletions}")
-            append(if (file.binary) " · Binary" else " · Text")
+            if (file.binary) append(" · Binary")
         }
         ForgeButton(name, "file-$i", enabled) { store.openFile(file.path) }
     }

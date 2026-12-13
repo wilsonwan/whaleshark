@@ -49,6 +49,7 @@ data class Browser(
     val errors: Map<Part, Failure> = emptyMap(),
     val retired: Boolean = false,
     val version: Long = 0,
+    val proposalRevision: Long = 0,
 ) {
     val list
         get() = lists[tab] ?: BrowserList()
@@ -217,12 +218,18 @@ class ForgeStore(
             ->
             val next = account.login
             if (next == null) {
-                retries[Part.ACCOUNT] = { account(true, then) }
+                invalidate()
+                retries[Part.ACCOUNT] = ::refresh
                 val message =
                     cutMessage(serverText(checkNotNull(account.message))).replace('\n', ' ')
                 view =
                     view.copy(
                         login = null,
+                        detail = null,
+                        expanded = null,
+                        overflow = false,
+                        selection =
+                            Selection(redirected = selected.redirected, section = selected.section),
                         errors = view.errors + (Part.ACCOUNT to Failure(message)),
                     )
             } else {
@@ -517,7 +524,13 @@ class ForgeStore(
 
     fun prepare(ready: (String) -> Unit) {
         val number = view.detail?.number ?: selected.pull?.summary?.number ?: return
-        if (Part.DETAIL in view.busy || Part.START in view.busy || view.login == null) return
+        if (
+            !canReadChild() ||
+                Part.START in view.busy ||
+                selected.path != null ||
+                selected.runId != null
+        )
+            return
         read(
             Part.START,
             forgeStartText(target, number, if (selected.pull != null) "pullRequest" else "issue"),
@@ -658,9 +671,15 @@ class ForgeStore(
         }
     }
 
+    private fun retireProposal() {
+        cancel(Part.START)
+        view = view.copy(proposalRevision = view.proposalRevision + 1)
+    }
+
     fun openFile(path: String) {
         if (!canReadChild()) return
         if (selected.files?.items?.none { it.path == path } != false) return
+        retireProposal()
         selected = selected.copy(path = path, diff = null)
         diff(path, false)
     }
@@ -681,6 +700,7 @@ class ForgeStore(
         if (!canReadChild() || selected.runId != null) return
         val id = check.run ?: return
         if (check.job == null || selected.pull?.checks?.contains(check) != true) return
+        retireProposal()
         cancel(Part.RUN, Part.LOG, Part.MATCHES)
         selected = selected.copy(runId = id, requestedJob = check.job, run = null, log = null)
         run(id, false)
@@ -748,6 +768,10 @@ class ForgeStore(
         range(last + 1, minOf(1000, page.total - last).toInt(), append = true)
     }
 
+    private companion object {
+        const val WINDOW = 5000
+    }
+
     private fun range(
         from: Long,
         count: Int,
@@ -760,16 +784,19 @@ class ForgeStore(
         val log = selected.log ?: return
         val job = log.job
         if (!forgeReadId(job)) return
-        fun again() = range(from, count, refresh, before, prefix, append, hit)
-        read(Part.LOG, forgeLog(target, job, from, count, true.takeIf { refresh }), ::again) { page
-            ->
+        val retry: () -> Unit =
+            if (before != null) ::earlier
+            else {
+                { range(from, count, refresh, append = append, hit = hit) }
+            }
+        read(Part.LOG, forgeLog(target, job, from, count, true.takeIf { refresh }), retry) { page ->
             val start = if (from < 0) page.total - page.lines.size + 1 else from
             if (
                 !page.contiguous(start, count) ||
                     (page.lines.isEmpty() && (from > 0 || page.total > 0)) ||
                     ((before != null || append) && page.total != log.page?.total)
             ) {
-                problem(Part.LOG, "The log range did not advance. Refresh the log.", ::again)
+                problem(Part.LOG, "The log range did not advance. Refresh the log.", retry)
                 return@read
             }
             val lines =
@@ -777,13 +804,16 @@ class ForgeStore(
                     before != null -> {
                         val received = prefix + page.lines
                         val next = from + page.lines.size
+                        val held = checkNotNull(log.page)
+                        val remaining = held.lines.take(WINDOW - received.size)
                         if (next < before) {
+                            updateLog { it.copy(page = held.copy(lines = remaining)) }
                             range(next, (before - next).toInt(), before = before, prefix = received)
                             return@read
                         }
-                        (received + log.page!!.lines).take(5000)
+                        received + remaining
                     }
-                    append -> (log.page!!.lines + page.lines).takeLast(5000)
+                    append -> log.page!!.lines.takeLast(WINDOW - page.lines.size) + page.lines
                     else -> page.lines
                 }
             updateLog {
