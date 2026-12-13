@@ -196,6 +196,13 @@ async function environment(client: ProtocolClient, session: string): Promise<Map
   return fields;
 }
 
+async function waitForCleanExit(server: ServerProcess, session: string): Promise<void> {
+  const [pid] = agentPids(server, session);
+  await server.waitForLog(
+    new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
+  );
+}
+
 async function resumed(
   server: ServerProcess,
   client: ProtocolClient,
@@ -699,10 +706,7 @@ describe("a turn", () => {
     const client = await connect();
     const session = await codex(client);
     expect(await turn(client, session, "exit")).toBe("done");
-    const [pid] = agentPids(server, session);
-    await server.waitForLog(
-      new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
-    );
+    await waitForCleanExit(server, session);
     await resumed(server, client, session, 2);
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent", "user", "agent"]);
@@ -983,8 +987,7 @@ describe("resume", () => {
     const client = await connect();
     const session = await codex(client);
     expect(await turn(client, session, "exit")).toBe("done");
-    const [pid] = agentPids(server, session);
-    await waitUntilGone(pid as number);
+    await waitForCleanExit(server, session);
     const reference = storedReference(session);
     expect(await turn(client, session, "history")).toBe("done");
     expect(lastAgentText(await timeline(client, session))).toBe("Earlier turns: 1");
@@ -1070,7 +1073,7 @@ describe("resume", () => {
     const client = await connect();
     const session = await codex(client);
     expect(await turn(client, session, "exit")).toBe("done");
-    await waitUntilGone(agentPids(server, session)[0] as number);
+    await waitForCleanExit(server, session);
     const reference = storedReference(session);
     chooseStart("thread-error");
     expect(await turn(client, session, "history")).toBe("error");
