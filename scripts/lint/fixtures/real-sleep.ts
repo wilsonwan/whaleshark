@@ -18,6 +18,8 @@ export default {
     "import {setTimeout as wait} from 'other';wait(5)",
   ],
   invalid: [
+    "import timers from 'node:timers/promises'; const pause = timers.setTimeout; pause(4)",
+    "const pause = require('node:timers/promises').setTimeout; pause(8)",
     "const vi={useFakeTimers(){}};vi.useFakeTimers();sleep(1)",
     "require('node:timers/promises').setTimeout(2)",
     "async function f(){(await import('node:timers/promises')).setTimeout(2)}",

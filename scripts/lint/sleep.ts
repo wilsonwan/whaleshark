@@ -42,6 +42,15 @@ function timerImport(source: SourceCode, callee: ESTree.Node) {
   }
   if (
     spec?.type === "VariableDeclarator" &&
+    spec.parent.type === "VariableDeclaration" &&
+    spec.parent.kind === "const" &&
+    spec.id.type === "Identifier" &&
+    spec.init?.type === "MemberExpression" &&
+    property(spec.init) === "setTimeout"
+  )
+    return timerModule(source, spec.init.object);
+  if (
+    spec?.type === "VariableDeclarator" &&
     spec.init &&
     spec.id.type === "ObjectPattern" &&
     spec.id.properties.some(
