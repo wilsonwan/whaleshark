@@ -1,3 +1,4 @@
+import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { pageChannels } from "./page-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
@@ -60,7 +61,34 @@ const startup = argument
   The desktop interface. The web app reads it from window.whaleshark. Only plain functions
   cross the bridge: never ipcRenderer, an Electron object or a Node API.
 */
+let updatePage: unknown;
+function updateAction(action: string) {
+  return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
+}
+
 contextBridge.exposeInMainWorld("whaleshark", {
+  ...(startup?.update && {
+    update: {
+      state: updateAction("state"),
+      check: updateAction("check"),
+      setAutomatic: updateAction("setAutomatic"),
+      later: updateAction("later"),
+      download: updateAction("download"),
+      cancel: updateAction("cancel"),
+      busy: (...args: unknown[]) =>
+        ipcRenderer.sendSync(updates.busy, updatePage, ...args) === true,
+      onChange: (listener: unknown) => {
+        if (typeof listener !== "function") return () => {};
+        const forward = (_event: unknown, page: unknown, value: unknown) => {
+          if (page === updatePage) listener(value);
+        };
+        ipcRenderer.on(updates.changed, forward);
+        return () => {
+          ipcRenderer.off(updates.changed, forward);
+        };
+      },
+    },
+  }),
   browser: {
     request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
     onChange: (listener: unknown) => listen(browserChannels.changed, listener),
@@ -218,6 +246,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
     },
   },
 });
+
+if (startup?.update) updatePage = ipcRenderer.sendSync(updates.attach);
 
 if (process.argv.includes("--smoke")) {
   if (startup?.localServer !== false) contextBridge.exposeInMainWorld("smokeMicrophone", true);
