@@ -1,6 +1,8 @@
+import { DatabaseSync } from "node:sqlite";
 import { constants } from "node:fs";
 import { mkdir, open, opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { hash } from "node:crypto";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
 import { agentRecordsFolder, parseProcessStat } from "../apps/server/src/agent-records.ts";
@@ -59,16 +61,98 @@ async function config(path: string) {
   }
 }
 
-const possibleToken = /(?<![\w-])[\w-]{43}(?![\w-])/u;
 export class PiCheckLog extends ServerLog {
   #tail = "";
+  #issued = new Set<string>();
+  readonly observer = {
+    module: new URL("./pi-check-observer.ts", import.meta.url),
+    receive: (value: unknown) => {
+      if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) this.#issued.add(value);
+    },
+  };
   dummy = "";
   leaked = false;
+
+  match(text: string) {
+    for (const run of text.matchAll(/[\w-]{43,}/g)) {
+      for (let i = 0; i <= run[0].length - 43; i++) {
+        if (this.#issued.has(hash("sha256", run[0].slice(i, i + 43)))) return run.index + i;
+      }
+    }
+    return -1;
+  }
+
+  #jsonField(text: string, root: string): string | undefined {
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      return;
+    }
+    const pending = [{ value, field: root }];
+    for (let item = pending.pop(); item; item = pending.pop()) {
+      const { value, field } = item;
+      if (typeof value === "string" && this.match(value) >= 0) return field || "contents";
+      if (!value || typeof value !== "object") continue;
+      for (const [key, child] of Object.entries(value)) {
+        const next = Array.isArray(value)
+          ? field + "[" + key + "]"
+          : field
+            ? field + "." + key
+            : key;
+        pending.push({ value: child, field: next });
+      }
+    }
+  }
+
+  inspect(path: string, text: string, column = "") {
+    const match = this.match(text);
+    if (match < 0 && !text.includes("\\u")) return;
+    let field = this.#jsonField(text, column);
+    if (!field && text.includes("\n")) {
+      for (const line of text.split("\n")) {
+        const json = line.replace(/^\S+ \S+ (?=\{)/u, "");
+        field = this.#jsonField(json, column);
+        if (field) break;
+      }
+    }
+    if (!field && match < 0) return;
+    field ||= column || "contents";
+    const name = basename(path);
+    const safe = (label: string) =>
+      this.match(label) < 0 && !label.includes(this.dummy || "\0")
+        ? label.slice(0, 100).replace(/\p{Cc}/gu, " ")
+        : "[hidden]";
+    throw new CheckFailure("Issued tool token in " + safe(name) + ", field " + safe(field) + ".");
+  }
+
+  get count() {
+    return this.#issued.size;
+  }
+
   override push(chunk: string) {
     const text = this.#tail + chunk;
-    if (possibleToken.test(text) || (this.dummy && text.includes(this.dummy))) this.leaked = true;
+    if (this.match(text) >= 0 || (this.dummy && text.includes(this.dummy))) this.leaked = true;
     this.#tail = text.slice(-128);
     super.push(chunk);
+  }
+}
+
+function inspectDatabase(path: string, log: PiCheckLog) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    for (const { name, type } of db.prepare("PRAGMA main.table_list").iterate()) {
+      if (type !== "table" || typeof name !== "string") continue;
+      const rows = db.prepare('SELECT * FROM main."' + name.replaceAll('"', '""') + '"');
+      rows.setReadBigInts(true);
+      for (const row of rows.iterate()) {
+        for (const [key, value] of Object.entries(row)) {
+          if (typeof value === "string") log.inspect(path, value, name + "." + key);
+        }
+      }
+    }
+  } finally {
+    db.close();
   }
 }
 
@@ -82,7 +166,8 @@ async function files(root: string) {
   return paths;
 }
 
-async function processes(data: string) {
+export async function checkPiProcesses(data: string, log: PiCheckLog, procRoot = "/proc") {
+  check(log.count >= 2, "Missing issued token hashes for the two sessions.");
   let count = 0;
   for (const path of await files(join(data, agentRecordsFolder))) {
     const record: unknown = JSON.parse((await read(path, 4096)).toString());
@@ -90,7 +175,7 @@ async function processes(data: string) {
       isFields(record) && typeof record.pid === "number" && Number.isSafeInteger(record.pid),
       "Invalid session process record.",
     );
-    const proc = join("/proc", String(record.pid));
+    const proc = join(procRoot, String(record.pid));
     const current = parseProcessStat((await read(join(proc, "stat"), 65536)).toString());
     check(
       current && current.start === record.start && current.group === record.pid,
@@ -99,8 +184,8 @@ async function processes(data: string) {
     for (const part of ["cmdline", "environ"]) {
       const text = (await read(join(proc, part), 4 * 1024 * 1024)).toString("latin1");
       check(
-        text && !possibleToken.test(text),
-        "Unreadable process or possible token in arguments or environment.",
+        text && log.match(text) < 0,
+        "Unreadable process or issued token in arguments or environment.",
       );
     }
     count++;
@@ -263,20 +348,18 @@ export async function exercisePiTools(
     );
   });
   check(Date.now() <= deadline, "The title arrived late.");
-  out(
-    "The token search in files, storage and logs uses a heuristic for standalone 43-character values.",
-  );
-  await processes(data);
+  await checkPiProcesses(data, log);
   out("Passed title and session process checks");
   return async () => {
     const history = await files(store);
     check(history.length === 2, "Expected one Pi file per conversation and none for titles.");
-    for (const path of [...history, ...(await files(data))]) {
-      const bytes = await read(path, 32 * 1024 * 1024);
-      check(!possibleToken.test(bytes.toString("latin1")), "Possible tool token in storage.");
-      check(history.includes(path) || !bytes.includes(value), "Dummy value in Whaleshark storage.");
+    for (const file of [...history, ...(await files(data)), ...(await files(path))]) {
+      const bytes = await read(file, 32 * 1024 * 1024);
+      if (bytes.subarray(0, 16).toString() === "SQLite format 3\0") inspectDatabase(file, log);
+      log.inspect(file, bytes.toString("utf8"));
+      check(history.includes(file) || !bytes.includes(value), "Dummy value in Whaleshark storage.");
     }
-    check(!log.leaked, "Possible tool token or dummy value in the log.");
+    check(!log.leaked, "Issued tool token or dummy value in server output.");
     check(
       before.bytes.equals((await config(settings)).bytes) &&
         servers.bytes.equals((await config(mcp)).bytes),

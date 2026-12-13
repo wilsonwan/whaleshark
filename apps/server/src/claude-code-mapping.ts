@@ -90,6 +90,7 @@ const silentTypes = new Set([
   "prompt_suggestion",
   "conversation_reset",
   "keep_alive",
+  "command_lifecycle",
 ]);
 
 /**

@@ -2148,3 +2148,49 @@ test("session calls queue within a bound and close releases every waiter", async
   expect((await Promise.allSettled(work)).every((r) => r.status === "rejected")).toBe(true);
   expect(clock.pending).toBe(0);
 });
+
+test.each(["session.step.failed", "session.execution.failed"])(
+  "logs only bounded diagnostic fields for %s",
+  async (type) => {
+    const f = transport();
+    const error = {
+      type: "provider.invalid-request",
+      status: 400,
+      message: "private",
+      response: "private",
+      extra: "private",
+    };
+    for (const value of [
+      error,
+      { ...error, response: undefined },
+      { ...error, type: "a".repeat(64) },
+      { ...error, type: "a".repeat(65), status: "400" },
+      { ...error, type: "bad value", status: null },
+    ])
+      f.send(type, { error: value });
+    await vi.waitFor(() =>
+      expect(f.raw.filter((line) => line.startsWith("OpenCode " + type))).toEqual([
+        "OpenCode " + type + " type=provider.invalid-request status=400",
+        "OpenCode " + type + " type=provider.invalid-request status=400",
+        "OpenCode " + type + " type=" + "a".repeat(64) + " status=400",
+        "OpenCode " + type,
+        "OpenCode " + type,
+      ]),
+    );
+    expect(f.raw.join(" ")).not.toContain("private");
+    await f.session.close();
+  },
+);
+
+test("an overflowing numeric status stays out of OpenCode diagnostics", async () => {
+  const f = transport();
+  vi.spyOn(f.http, "parse").mockReturnValueOnce(
+    JSON.parse(
+      '{"type":"session.step.failed","data":{"error":{"status":1e999,"type":"provider"}}}',
+    ),
+  );
+  f.send("session.step.failed");
+  await vi.waitFor(() => expect(f.raw).toContain("OpenCode session.step.failed type=provider"));
+  expect(f.raw.join(" ")).not.toContain("Infinity");
+  await f.session.close();
+});

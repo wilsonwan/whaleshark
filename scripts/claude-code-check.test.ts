@@ -1,3 +1,16 @@
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { isolatedEnvironment, withTimeout } from "../apps/server/src/test-support.ts";
+import {
+  connect,
+  dataDir,
+  home,
+  startSession,
+  timeline,
+  turn,
+  useSessionServers,
+} from "../apps/server/src/test-session-server.ts";
+import { usageReference } from "./opencode-check.ts";
 import { memoryDatabase } from "../apps/server/src/test-connection.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { toolPrompts, toolTurns } from "./claude-code-tools-check.ts";
@@ -12,6 +25,10 @@ import type {
 } from "../packages/protocol/src/index.ts";
 import {
   approvedCommand,
+  checkModel,
+  requireModel,
+  openSession,
+  defaultTiming,
   CheckView,
   ServerLog,
   answerFor,
@@ -484,6 +501,7 @@ interface Helpers {
 }
 
 interface Extras {
+  model?: string;
   reactions?: ((params: { request: string; answer: Answer }, helpers: Helpers) => void)[];
   setModeFails?: boolean;
   anyTrust?: boolean;
@@ -497,7 +515,7 @@ interface Earlier {
 }
 
 function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = {}): Fake {
-  const view = new CheckView();
+  const view = new CheckView(extras.model);
   const starts: Record<string, unknown>[] = [];
   const titles: string[] = [];
   const answers: { request: string; answer: Answer }[] = [];
@@ -511,6 +529,8 @@ function fakeServer(turns: readonly Turn[], earlier?: Earlier, extras: Extras = 
   const add = (...items: TimelineItem[]) => view.applyItems(items);
   const call = async (method: string, params: Record<string, unknown>) => {
     switch (method) {
+      case "agents.models":
+        return { models: [{ id: "provider/model" }] };
       case "directory.subscribe":
         return {
           epoch: "e",
@@ -1476,7 +1496,7 @@ describe("the Whaleshark tool turns", () => {
         outputTruncated: false,
       },
     });
-  function run(label = "check", reply = "9") {
+  function run(label = "check", reply = "9", model?: string) {
     const fake = fakeServer(
       [
         ({ add, setState }) => {
@@ -1506,6 +1526,7 @@ describe("the Whaleshark tool turns", () => {
       ],
       undefined,
       {
+        model,
         reactions: [
           (_, { add, setState }) => {
             add(tool("ask_for_secret"), agent(reply));
@@ -1528,6 +1549,11 @@ describe("the Whaleshark tool turns", () => {
     );
     return { fake, lines, done };
   }
+  test("requests the chosen model for the tools session", async () => {
+    const { fake, done } = run("check", "9", "sonnet");
+    await done;
+    expect(fake.starts[0]?.model).toBe("sonnet");
+  });
   test("uses four prompts in a trusted full access session and answers the labelled request", async () => {
     const { fake, lines, done } = run();
     await done;
@@ -1544,4 +1570,83 @@ describe("the Whaleshark tool turns", () => {
     expect(fake.answers).toHaveLength(0);
     await expect(run("check", "19").done).rejects.toThrow("length");
   });
+});
+
+test.each(["claudecode", "pi", "opencode"])(
+  "%s validates CHECK_MODEL before opening a session",
+  async (agent) => {
+    const lines: string[] = [];
+    const out = (line: string) => lines.push(line);
+    for (const bad of ["", "bad id", "x\n", '"', "\\", "a".repeat(101)])
+      expect(checkModel({ CHECK_MODEL: bad }, out)).toBe(false);
+    expect(checkModel({}, out)).toBeUndefined();
+    const model = "provider/model";
+    expect(checkModel({ CHECK_MODEL: model }, out)).toBe(model);
+    expect(lines.at(-1)).toBe("CHECK_MODEL " + model);
+    const fake = fakeServer([], undefined, { model, anyTrust: true });
+    await expect(requireModel(fake.client, agent, "missing")).rejects.toThrow(
+      "Unknown CHECK_MODEL for " + agent,
+    );
+    expect(fake.starts).toEqual([]);
+    await requireModel(fake.client, agent, undefined);
+    await requireModel(fake.client, agent, model);
+    await openSession(fake.client, fake.view, "p1", "full-access", defaultTiming, agent);
+    expect(fake.starts).toEqual([{ agent, project: "p1", mode: "full-access", model }]);
+  },
+);
+
+describe("check server observations", () => {
+  useSessionServers();
+  test.each(["pi", "opencode"])(
+    "receives only the %s observation through the check server pipe",
+    async (agent) => {
+      const child = fork(
+        new URL("../apps/server/src/test-entry.ts", import.meta.url),
+        [agent, "run", "--data-dir", dataDir],
+        {
+          env: { ...isolatedEnvironment(), HOME: home, WHALESHARK_TERMINAL_HOST: "detached" },
+          execArgv: [
+            "--disable-sigusr1",
+            "--import",
+            new URL("./" + agent + "-check-observer.ts", import.meta.url).href,
+          ],
+          silent: true,
+        },
+      );
+      const exit = once(child, "exit");
+      const seen: unknown[] = [];
+      child.on("message", (value: unknown) => seen.push(value));
+      try {
+        await withTimeout(
+          new Promise<void>((resolve) => {
+            let output = "";
+            child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+              output += chunk;
+              if (output.includes("Listening on ")) resolve();
+            });
+          }),
+          15000,
+          "check server",
+        );
+        const client = await connect();
+        const session = await startSession(client, agent, undefined, "full-access");
+        expect(await turn(client, session, agent === "pi" ? "mcp-info" : "compact")).toBe("done");
+        if (agent === "pi") {
+          const item = (await timeline(client, session)).find((i) => i.kind === "agent");
+          if (item?.kind !== "agent") throw new Error("Missing Pi grant report");
+          const report = JSON.parse(item.text);
+          expect(typeof report.digest).toBe("string");
+          expect(seen.length === 1 && seen[0] === report.digest).toBe(true);
+        } else {
+          expect(await turn(client, session, "compact")).toBe("done");
+          const id = usageReference(dataDir, session);
+          expect(seen).toEqual([1, 2].map((seq) => ({ id, seq, measured: 321, limit: 4096 })));
+        }
+      } finally {
+        child.kill("SIGTERM");
+        await withTimeout(exit, 10000, "check server exit");
+      }
+    },
+    30000,
+  );
 });

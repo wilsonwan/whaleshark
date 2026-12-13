@@ -1885,3 +1885,17 @@ test("a bad thinking difference refuses the whole result before any model is rep
     { model: "second", output: 2, reasoning: 1 },
   ]);
 });
+
+test("command lifecycle messages neither appear nor count as unreadable", () => {
+  const run = start();
+  run.feed({
+    type: "command_lifecycle",
+    command_uuid: "a",
+    state: "queued",
+    uuid: "b",
+    session_id: "c",
+    written_at: "time",
+  });
+  expect(run.events).toEqual([]);
+  expect(run.drops).toEqual([]);
+});

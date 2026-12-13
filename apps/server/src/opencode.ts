@@ -869,17 +869,25 @@ export class OpenCodeSession {
     const value = http.parse(text);
     if (!replay) {
       if (
+        fields(value) &&
+        (value.type === "session.step.failed" || value.type === "session.execution.failed")
+      ) {
+        const error = fields(value.data) ? value.data.error : undefined;
+        let line = "OpenCode " + value.type;
+        if (fields(error)) {
+          if (typeof error.type === "string" && /^[a-zA-Z0-9_.-]{1,64}$/.test(error.type))
+            line += " type=" + error.type;
+          if (typeof error.status === "number" && Number.isFinite(error.status))
+            line += " status=" + error.status;
+        }
+        this.#open.rawLog(line);
+      } else if (
         http.sentFiles ||
         this.#open.reference !== undefined ||
         (fields(value) &&
           (value.type === "session.text.ended" ||
             value.type === "session.reasoning.ended" ||
-            value.type === "session.step.ended" ||
-            value.type === "session.step.failed" ||
-            (value.type === "session.execution.failed" &&
-              fields(value.data) &&
-              fields(value.data.error) &&
-              value.data.error.response !== undefined)))
+            value.type === "session.step.ended"))
       )
         this.#open.rawLog(
           fields(value) && typeof value.type === "string" && /^[a-z.-]{1,64}$/.test(value.type)
