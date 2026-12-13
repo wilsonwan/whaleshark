@@ -187,3 +187,53 @@ test("the move migration keeps a backup at the preceding version", async () => {
     ]);
   expect(db.prepare("SELECT phase, saved FROM worktree_moves").all()).toEqual([]);
 });
+
+test("back up the preceding schema before retaining terminal jobs", async () => {
+  const folder = await temporaryFolder();
+  onTestFinished(folder.remove);
+  const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+  const version = migrations.findIndex(
+    (m) => m.name === "retain terminal jobs and queued job reports",
+  );
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+  previous.db.exec(`
+    INSERT INTO projects(id,name,path) VALUES('p','api','/project');
+    INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq)
+      VALUES('s','p','fake','title','done',1,1,1),('caller','p','fake','title','done',1,1,1);
+    INSERT INTO queue_entries(session_id,id,position,kind,text,at,sender,ceiling,hops,schedule_id)
+      VALUES('s','a',1,'held','first',1,'caller','ask',3,NULL),
+            ('s','b',2,'follow-up','second',2,NULL,NULL,NULL,'review');
+  `);
+  previous.db.close();
+  const { db, backupsFolder } = await openStorage({ ...options, migrations });
+  onTestFinished(() => db.close());
+  const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+    readOnly: true,
+  });
+  onTestFinished(() => backup.close());
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  for (const storage of [backup, db])
+    expect(
+      storage
+        .prepare(
+          "SELECT kind,text,sender,ceiling,hops,schedule_id FROM queue_entries ORDER BY position",
+        )
+        .all(),
+    ).toEqual([
+      { kind: "held", text: "first", sender: "caller", ceiling: "ask", hops: 3, schedule_id: null },
+      {
+        kind: "follow-up",
+        text: "second",
+        sender: null,
+        ceiling: null,
+        hops: null,
+        schedule_id: "review",
+      },
+    ]);
+  expect(backup.prepare("PRAGMA table_info(terminal_jobs)").all()).toHaveLength(0);
+  expect(db.prepare("SELECT * FROM terminal_jobs").all()).toEqual([]);
+  expect(db.prepare("SELECT job_id FROM queue_entries").all()).toEqual([
+    { job_id: null },
+    { job_id: null },
+  ]);
+});
