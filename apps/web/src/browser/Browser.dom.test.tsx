@@ -372,3 +372,67 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
   emit({ ...view, shortcut: 0 });
   expect(seen).toHaveBeenCalledExactlyOnceWith(view);
 });
+
+test("sample sharing starts off and stays marked across tab switches until Space turns it off", async () => {
+  const { user } = await start();
+  const toggle = () => screen.getByRole("switch", { name: "Share with agent" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(toggle().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText(/Sample browser/)).toBeTruthy();
+  expect(
+    document.getElementById(toggle().getAttribute("aria-describedby")!)?.textContent,
+  ).toContain("Pages may contain private information");
+  await user.type(screen.getByRole("textbox", { name: "Browser address" }), "5173{Enter}");
+  await waitFor(() => expect(toggle().hasAttribute("data-disabled")).toBe(false));
+  toggle().focus();
+  await user.keyboard(" ");
+  expect(screen.getByText("Shared with agent · read only").getAttribute("aria-live")).toBe(
+    "polite",
+  );
+  expect(document.activeElement).toBe(toggle());
+  act(() => showToolsTab("files"));
+  expect(screen.getByRole("tab", { name: /Browser .*shared/ })).toBeTruthy();
+  act(() => showToolsTab("browser"));
+  toggle().focus();
+  await user.keyboard(" ");
+  expect(screen.getByText("Sharing stopped.")).toBeTruthy();
+  await user.click(button("Close browser"));
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Browser address" }));
+});
+
+test("a pending share can always be turned off and the renderer cannot choose a generation", async () => {
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async (args: { action: string }) =>
+    args.action === "list" ? snapshot : undefined,
+  );
+  const { user } = await start({
+    request,
+    onChange: () => {},
+    onView(fn: typeof emit) {
+      emit = fn;
+    },
+  });
+  const current = {
+    ...target,
+    view: 1,
+    load: 2,
+    state: "loaded",
+    title: "",
+    address: "http://127.0.0.1:5173/",
+    back: false,
+    forward: false,
+  };
+  const toggle = screen.getByRole("switch", { name: "Share with agent" });
+  act(() => emit(current));
+  expect(toggle.hasAttribute("data-disabled")).toBe(true);
+  act(() => emit({ ...current, sharing: "starting" }));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(toggle.hasAttribute("data-disabled")).toBe(false);
+  toggle.focus();
+  await user.keyboard(" ");
+  expect(request).toHaveBeenCalledWith({ ...target, action: "unshare", view: 1, load: 2 });
+  act(() => emit({ ...current, sharing: "failed" }));
+  expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
+  act(() => emit({ ...current, sharing: "unknown" }));
+  expect(screen.getByText(/Could not start sharing/)).toBeTruthy();
+});

@@ -7,6 +7,8 @@ import { address } from "./address";
 import { Forwards, type Target } from "./forwards";
 import type { Server } from "node:net";
 import { platformFor } from "../platform";
+import type { ServerConnection } from "../server-connection";
+import type { BrowserShares } from "./shares";
 import type { MachineRegistry } from "../ssh/machines";
 
 const origin = "http://127.0.0.1:5050";
@@ -30,7 +32,7 @@ class Guest extends EventEmitter {
     this.url = url;
   });
   reload = vi.fn();
-  executeJavaScriptInIsolatedWorld = vi.fn(async () => false);
+  executeJavaScriptInIsolatedWorld = vi.fn(async (): Promise<unknown> => false);
   stop = vi.fn();
   close = vi.fn(() => {
     this.dead = true;
@@ -110,12 +112,32 @@ function fakeWindow() {
       focus: vi.fn(),
     }),
     isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
     getContentSize: () => [100, 100],
     contentView: { addChildView: vi.fn((_view: Native) => {}), removeChildView: vi.fn() },
   });
   return win;
 }
-function setup() {
+function sharing() {
+  let read!: BrowserShares["read"];
+  const withdraw = vi.fn();
+  const browser: NonNullable<ServerConnection["browser"]> = (_session, _agent, handler, update) => {
+    read = handler;
+    queueMicrotask(() => update("shared"));
+    return () => {
+      withdraw();
+      update("stopped");
+    };
+  };
+  return {
+    browser,
+    withdraw,
+    read: (signal = new AbortController().signal) =>
+      read({ from: 0, part: "text", generation: "1".repeat(32), session: target.session }, signal),
+  };
+}
+function setup(browser?: ServerConnection["browser"]) {
   const win = fakeWindow();
   const route = new AbortController();
   let connected = true;
@@ -124,7 +146,7 @@ function setup() {
     request: vi.fn(),
     select: vi.fn((_target: Target, c: number, text: string) => {
       const url = address(text, true);
-      if (url && c === 1) return { url, current: () => connected, signal: route.signal };
+      if (url && c === 1) return { browser, url, current: () => connected, signal: route.signal };
     }),
   };
   const b = browsers(win as unknown as BrowserWindow, forwards, 4000);
@@ -432,7 +454,12 @@ test("membership is rechecked after pinning before creating native contents", as
   p.forceReloadProxyConfig.mockReturnValue(ready.promise);
   fromPartition.mockReturnValueOnce(p);
   const current = vi.fn(() => true);
-  b.forwards.select.mockReturnValueOnce({ url: new URL(origin), current, signal: b.route.signal });
+  b.forwards.select.mockReturnValueOnce({
+    browser: undefined,
+    url: new URL(origin),
+    current,
+    signal: b.route.signal,
+  });
   await b.request(load);
   await tick();
   expect(p.forceReloadProxyConfig).toHaveBeenCalledOnce();
@@ -465,7 +492,14 @@ test("Windows loads the session forward and tears it down when the machine withd
     interrupted: () => undefined,
     allowPortForwardStreams: true,
   };
-  const connection = { machine: scope.machine, liveConnection: 1, directory, forwardClient: {} };
+  const shared = sharing();
+  const connection = {
+    machine: scope.machine,
+    liveConnection: 1,
+    directory,
+    forwardClient: {},
+    browser: shared.browser,
+  };
   const signal = new AbortController().signal;
   let changed!: () => void;
   const registry = {
@@ -509,11 +543,167 @@ test("Windows loads the session forward and tears it down when the machine withd
   expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");
   wc.finish();
   expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "loaded" });
+  const { view, load } = win.webContents.send.mock.calls.at(-1)![1];
+  await manager.request({ ...scope, view, load, action: "place", rect });
+  await manager.request({ ...scope, view, load, action: "share", agent: "fixture" });
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({
+    text: "Windows",
+    next: null,
+    truncated: false,
+  });
+  expect(await shared.read()).toMatchObject({ text: "Windows", url: origin + "/" });
+  const work = defer();
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
+  const pending = shared.read();
   directory.allowPortForwardStreams = false;
   changed();
+  await expect(pending).rejects.toMatchObject({ code: "browser_not_shared" });
+  expect(shared.withdraw).toHaveBeenCalledOnce();
+  work.resolve();
   expect(server.close).toHaveBeenCalledOnce();
   expect(wc.dead).toBe(true);
   expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "offline" });
   await manager.request({ ...scope, action: "load", text: "5050", connection: 1 });
   expect(contents).toHaveLength(1);
+});
+
+async function shown() {
+  const shared = sharing();
+  const b = setup(shared.browser);
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  await b.command("place", { rect });
+  await b.command("share", { agent: "fixture" });
+  expect(b.last().sharing).toBe("shared");
+  return { b, wc, ...shared };
+}
+
+test("share requires an eligible loaded and placed view and a checked command", async () => {
+  const shared = sharing();
+  const offer = vi.fn(shared.browser);
+  const b = setup(offer);
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  await b.command("share", { agent: "fixture" });
+  wc.finish();
+  await b.command("share", { agent: "fixture" });
+  await b.command("place", { rect });
+  for (const patch of [
+    { agent: 1 },
+    { agent: "" },
+    { agent: "fixture", generation: "x" },
+    { agent: "fixture", load: 0 },
+    { agent: "fixture", view: 2 },
+    { agent: "fixture", machine: "bbbbbbbbbbbb" },
+  ])
+    await b.command("share", patch);
+  expect(offer).not.toHaveBeenCalled();
+  await b.command("share", { agent: "fixture" });
+  await b.command("place", { rect: { ...rect, width: 30 } });
+  expect(offer).toHaveBeenCalledOnce();
+  await b.command("place", { rect: null });
+  await expect(shared.read()).rejects.toMatchObject({ code: "browser_unavailable" });
+  await b.command("place", { rect });
+  wc.url = origin + "/?private#part";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({
+    text: "ok",
+    next: null,
+    truncated: false,
+  });
+  expect(await shared.read()).toMatchObject({ text: "ok", url: origin + "/" });
+  expect(shared.withdraw).not.toHaveBeenCalled();
+});
+
+test.each([
+  "hide",
+  "cover",
+  "navigate",
+  "reload",
+  "abort",
+  "off",
+  "dismiss",
+  "disconnect",
+  "crash",
+  "route",
+  "quit",
+  "renderer",
+  "replace",
+  "evict",
+])("a read cannot survive %s, even when its result arrives later", async (reason) => {
+  const { b, wc, read, withdraw } = await shown();
+  const work = defer();
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
+  const controller = new AbortController();
+  const pending = read(controller.signal);
+  const revoked = !["hide", "cover", "navigate", "reload", "abort"].includes(reason);
+  const check = expect(pending).rejects.toMatchObject({
+    code: revoked ? "browser_not_shared" : "browser_unavailable",
+  });
+  switch (reason) {
+    case "hide":
+      b.win.emit("hide");
+      break;
+    case "cover":
+      await b.command("place", { rect: null });
+      await b.command("place", { rect });
+      break;
+    case "navigate":
+      wc.emit("did-navigate-in-page", {}, wc.url, true);
+      break;
+    case "reload":
+      await b.command("reload");
+      break;
+    case "abort":
+      controller.abort();
+      break;
+    case "off":
+      await b.command("unshare");
+      break;
+    case "dismiss":
+      await b.command("dismiss");
+      break;
+    case "disconnect":
+      b.disconnect();
+      break;
+    case "crash":
+      wc.emit("render-process-gone");
+      break;
+    case "route":
+      b.route.abort();
+      break;
+    case "quit":
+      b.close();
+      break;
+    case "renderer":
+      b.win.webContents.emit("render-process-gone");
+      break;
+    case "replace":
+      await b.request({ ...load, text: "http://127.0.0.1:5051/" });
+      break;
+    case "evict":
+      for (let i = 0; i < 4; i++) await b.request({ ...load, session: String(i) });
+      break;
+  }
+  expect(withdraw).toHaveBeenCalledTimes(revoked ? 1 : 0);
+  work.resolve();
+  await check;
+});
+test("one read occupies the pane until Chromium returns or the view is retired", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { b, wc, read, withdraw } = await shown();
+  const work = defer();
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
+  const pending = read();
+  const check = expect(pending).rejects.toMatchObject({ code: "timed_out" });
+  await expect(read()).rejects.toMatchObject({ code: "limit_reached" });
+  await vi.advanceTimersByTimeAsync(15000);
+  await check;
+  expect(b.last().state).toBe("timeout");
+  expect(withdraw).toHaveBeenCalledOnce();
+  expect(wc.dead).toBe(true);
+  work.resolve();
 });

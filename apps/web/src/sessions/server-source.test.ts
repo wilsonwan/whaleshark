@@ -499,9 +499,17 @@ describe("project actions", () => {
 describe("agents and starting a session", () => {
   const listed = {
     agents: [
-      { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.0", message: null },
+      {
+        id: "claudecode",
+        tools: true,
+        name: "Claude Code",
+        state: "ready",
+        version: "2.1.0",
+        message: null,
+      },
       {
         id: "other",
+        tools: false,
         name: "Other",
         state: "signed-out",
         version: null,
@@ -543,6 +551,7 @@ describe("agents and starting a session", () => {
       value: [
         {
           id: "claudecode",
+          tools: true,
           name: "Claude Code",
           state: "ready",
           version: "2.1.0",
@@ -552,6 +561,7 @@ describe("agents and starting a session", () => {
         },
         {
           id: "other",
+          tools: false,
           name: "Other",
           state: "signed-out",
           version: null,

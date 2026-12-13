@@ -1,6 +1,30 @@
 import type { MessageType } from "./messages.ts";
 import type { EventName, MethodName } from "./methods.ts";
 
+const share = { session: "s1", generation: "0123456789abcdef0123456789abcdef" };
+const announce = {
+  params: [
+    { ...share, shared: true },
+    { ...share, shared: false },
+  ],
+  result: [{}, {}],
+};
+const cancel = [{ id: 2 }];
+export const clientMethodExamples = {
+  "browser.read": {
+    params: [{ ...share, part: "text", from: 0 }],
+    result: [
+      {
+        part: "text",
+        url: "http://127.0.0.1/",
+        title: "Demo",
+        text: "Example",
+        next: null,
+        truncated: false,
+      },
+    ],
+  },
+};
 const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
 const machine = (seq: number, name: string) => ({
   kind: "machine",
@@ -3995,6 +4019,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
+      features: ["clientRequests"],
+      app: { name: "desktop", version: "1" },
+    },
+    {
+      type: "hello",
+      protocol: 1,
       features: [],
       app: { name: "whaleshark-server", version: "0.0.0" },
     },
@@ -4012,6 +4042,13 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     },
   ],
   request: [
+    ...requests("browser.announce", 3400, announce.params),
+    {
+      type: "request",
+      method: "browser.read",
+      id: 1,
+      params: clientMethodExamples["browser.read"].params[0],
+    },
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1500 + index * 10, examples.params),
     ),
@@ -4122,6 +4159,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
+    ...replies(3400, announce.result),
+    ...replies(1, clientMethodExamples["browser.read"].result),
+    refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
+    refusal(3, "browser_unavailable", "The browser is unavailable."),
     ...Object.values(mcpExamples).flatMap((examples, index) =>
       replies(1500 + index * 10, examples.result),
     ),
@@ -4333,6 +4374,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3280, settingsUpdate.result),
   ],
   event: [
+    ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
@@ -5163,6 +5205,7 @@ export const methodExamples: Record<
   "attachments.upload": attachmentsUpload,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "browser.announce": announce,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
@@ -5176,6 +5219,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
+  "browser.cancel": cancel,
   "directory.changed": [
     ...directoryChanged,
     ...childDirectory,

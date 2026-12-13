@@ -1,3 +1,4 @@
+import type { BrowserShares } from "../browser-shares.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { SessionClock } from "../timeline.ts";
 import { cutString } from "../item-size.ts";
@@ -66,6 +67,7 @@ export interface CallRequest {
 export interface ToolCallsOptions {
   catalogue: Catalogue;
   sessions: () => ToolSessions;
+  browser?: () => BrowserShares;
   terminals?: () => Terminals;
   conversation?: () => Conversation;
   forge?: () => ForgeTools;
@@ -146,6 +148,7 @@ export class ToolCalls {
             input: parsed.data,
             signal,
             sessions: sessions(),
+            browser: this.#options.browser?.(),
             terminals: this.#options.terminals?.(),
             conversation: this.#options.conversation?.(),
             forge: this.#options.forge?.(),

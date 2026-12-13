@@ -12,6 +12,7 @@ import type { errorCode, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
+import type { BrowserShares } from "../browser-shares.ts";
 import type { Terminals } from "../terminals/terminals.ts";
 import type { ForgeTools } from "./forge-tools.ts";
 import type { Conversation } from "./session-tools.ts";
@@ -56,6 +57,7 @@ export interface ToolCall<Input> {
   /** Fires when the call is cancelled: its result is then dropped, or replaced by a tool error. */
   signal: AbortSignal;
   sessions: ToolSessions;
+  browser?: BrowserShares;
   terminals?: Terminals;
   conversation?: Conversation;
   forge?: ForgeTools;

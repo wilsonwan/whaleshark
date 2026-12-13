@@ -1,4 +1,4 @@
-import { Browser } from "../browser/Browser";
+import { Browser, BrowserLabel } from "../browser/Browser";
 import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -74,7 +74,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   }, [open]);
   const items: TabItem<ToolsTab>[] = toolsTabs.map((entry) => ({
     value: entry.value,
-    label: entry.label,
+    label: entry.value === "browser" ? <BrowserLabel session={session} /> : entry.label,
     panel: shown && tab === entry.value ? entry.panel(session, branch) : null,
   }));
   if (book)

@@ -94,6 +94,8 @@ describe("examples", () => {
       "network_failed",
       "failed",
       "timed_out",
+      "browser_unavailable",
+      "browser_not_shared",
       "unknown_agent",
       "agent_unavailable",
       "session_busy",

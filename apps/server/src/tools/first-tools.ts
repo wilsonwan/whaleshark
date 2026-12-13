@@ -1,6 +1,7 @@
 import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
+import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeTools } from "./forge-tools.ts";
@@ -88,6 +89,7 @@ export function firstTools(): ToolEntry[] {
     keepWorking,
     askForSecret,
     showPage(),
+    browserRead,
     ...terminalTools,
     ...sessionTools,
     ...subagentTools,

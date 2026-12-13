@@ -1,7 +1,15 @@
 import type { SessionSource } from "../sessions/data";
-import type { DesktopBrowser, Row } from "./desktop";
+import type { DesktopBrowser, Row, Target, View } from "./desktop";
 
 export function sampleBrowser(source: SessionSource) {
+  const views = new Map<string, View>();
+  const watchers = new Set<(view: View) => void>();
+  const key = ({ machine, session }: Target) => machine + "/" + session;
+  function publish(view: View) {
+    if (view.state === "empty") views.delete(key(view));
+    else views.set(key(view), view);
+    for (const notify of watchers) notify(view);
+  }
   const records = new Map<string, Row[]>();
   const listeners = new Set<(revision: number) => void>();
   let revision = 1;
@@ -10,6 +18,41 @@ export function sampleBrowser(source: SessionSource) {
     for (const listener of listeners) listener(revision);
   };
   const browser: DesktopBrowser = {
+    pane: {
+      watch(target, _bindings, listener) {
+        const receive = (view: View) => {
+          if (key(target) === key(view) && view.route === target.route) listener(view);
+        };
+        watchers.add(receive);
+        const view = views.get(key(target));
+        if (view) receive(view);
+        return () => watchers.delete(receive);
+      },
+      async load(target, connection, text) {
+        const port = Number(text);
+        if (connection !== 1 || !/^[0-9]{1,5}$/.test(text) || !port || port > 65535) return false;
+        publish({
+          ...target,
+          view: ++revision,
+          load: revision,
+          state: "loaded",
+          address: "http://127.0.0.1:" + port + "/",
+          title: "Sample dev server",
+          back: false,
+          forward: false,
+        });
+        return true;
+      },
+      share(view, agent) {
+        if (views.get(key(view)) === view)
+          publish({ ...view, sharing: agent === null ? "stopped" : "shared" });
+      },
+      control(view, action) {
+        if (action === "dismiss" && views.get(key(view)) === view)
+          publish({ ...view, state: "empty", address: "", title: "", sharing: undefined });
+      },
+      place() {},
+    },
     async list(target) {
       const rows = records.get(target.machine + "/" + target.session) ?? [];
       const owner = source.getState()?.machines.find((m) => m.id === target.machine);
@@ -68,6 +111,8 @@ export function sampleBrowser(source: SessionSource) {
       ...removedSessions,
       ...sessions.filter((s) => s.archivedAt !== null).map((s) => s.id),
     ]) {
+      const view = views.get(id);
+      if (view) browser.pane?.control(view, "dismiss");
       if (records.delete(id)) change();
     }
   });

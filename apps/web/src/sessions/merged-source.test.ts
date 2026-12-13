@@ -911,7 +911,13 @@ test("a scoped switch uses the selected session's machine for its parent, agent 
   const localList = vi.spyOn(parts[0]!, "listAgents");
   const remoteList = vi.spyOn(remote, "listAgents");
   const scope = source.forMachine(forgeId);
-  await scope.listAgents();
+  expect(await scope.listAgents()).toMatchObject({
+    ok: true,
+    value: expect.arrayContaining([
+      expect.objectContaining({ id: "sample-ready", tools: true }),
+      expect.objectContaining({ id: "sample-careful", tools: false }),
+    ]),
+  });
   expect(remoteList).toHaveBeenCalledOnce();
   expect(localList).not.toHaveBeenCalled();
   expect(await scope.switchAgent(key, "sample-careful")).toEqual(ok(undefined));

@@ -24,7 +24,7 @@ describe("the dictation methods", () => {
     const { sent } = connect();
     expect(sent[0]).toMatchObject({
       type: "hello",
-      features: ["dictation", "portForwardStreams", "schedule-checks"],
+      features: ["dictation", "portForwardStreams", "schedule-checks", "clientRequests"],
     });
   });
 

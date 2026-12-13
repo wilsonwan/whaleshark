@@ -146,6 +146,8 @@ export const errorCode = {
   failed: "failed",
   /** A listing, an MCP sign-in or the checks of an add passed its time limit. */
   timedOut: "timed_out",
+  browserUnavailable: "browser_unavailable",
+  browserNotShared: "browser_not_shared",
   /** No agent this server offers has the agent's id. */
   unknownAgent: "unknown_agent",
   /** The agent cannot start a session now: it is missing, outdated, signed out or not checked. */

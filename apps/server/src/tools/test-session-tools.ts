@@ -120,6 +120,7 @@ export function setup(
   peer.hello();
   return {
     peer,
+    browser: optionsForTools.browser!(),
     high,
     db,
     attachments: optionsForTools.conversation!().attachments,

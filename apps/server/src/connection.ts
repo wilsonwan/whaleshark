@@ -1,5 +1,9 @@
+import { ClientRequests } from "./client-requester.ts";
+export type { ClientRequester } from "./client-requester.ts";
 import {
   byeReason,
+  browserFailure,
+  maxBrowserMessageBytes,
   compatible,
   describeIssue,
   encodeDataFrame,
@@ -133,6 +137,7 @@ export class ServerConnection {
     onStream: (frame) => this.#streams?.receive(frame) ?? false,
   });
   #state: "new" | "hello" | "open" | "closed" = "new";
+  #requester?: ClientRequests;
   #peer: Hello | undefined;
   #features: string[] = [];
   #helloTimer: unknown;
@@ -295,7 +300,13 @@ export class ServerConnection {
       this.#state = "open";
       this.#reader.helloAccepted();
       this.#features = featuresInUse(this.#hello, message);
+      this.#requester = new ClientRequests(
+        this.#features,
+        this.#clock,
+        (bytes) => this.#state === "open" && this.#write(bytes),
+      );
       this.#disconnect = this.#handlers.connected?.({
+        requester: this.#requester,
         forwards: this.#features.includes("portForwardStreams")
           ? (onOpen) => {
               this.#streams = new ForwardStreams({
@@ -322,8 +333,8 @@ export class ServerConnection {
       case "bye":
         return this.#close();
       case "reply":
+        return this.#requester?.receive(message, this.#reader.lastMessageBytes);
       case "event":
-        // A later version may define requests from the server, which a newer client answers.
         return;
     }
   }
@@ -336,8 +347,12 @@ export class ServerConnection {
         message: `The server has no method called ${quote(method, 64)}`,
       });
     }
+    if (method === "browser.announce" && this.#reader.lastMessageBytes > maxBrowserMessageBytes)
+      return this.#replyError(id, browserFailure(errorCode.invalidParams));
     const params = methods[method].params.safeParse(request.params ?? {});
     if (!params.success) {
+      if (method === "browser.announce")
+        return this.#replyError(id, browserFailure(errorCode.invalidParams));
       if (
         (method === "forge.changedFiles" || method === "forge.runs") &&
         params.error.issues.some((issue) => issue.path[0] === "cursor")
@@ -355,6 +370,7 @@ export class ServerConnection {
       for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
     };
     const call: Call = {
+      requester: this.#requester,
       features: this.#features,
       sendEvent: (name, data) => this.#sendEvent(name, data),
       subscribe: (stream, unsubscribe) => {
@@ -372,6 +388,13 @@ export class ServerConnection {
     };
     const failed = (error?: unknown) => {
       abandon();
+      if (method === "browser.announce") {
+        if (!(error instanceof MethodError)) this.#escalate(error);
+        return this.#replyError(
+          id,
+          browserFailure(error instanceof MethodError ? error.code : undefined),
+        );
+      }
       // A refusal is the method's answer, not a failure of the server.
       if (error instanceof MethodError) {
         return this.#replyError(id, { code: error.code, message: error.message });
@@ -400,13 +423,18 @@ export class ServerConnection {
     } catch (error) {
       return failed(error);
     }
+    const reply = (value: unknown) => {
+      if (method === "browser.announce") {
+        const parsed = methods[method].result.safeParse(value);
+        if (!parsed.success) return failed();
+        value = parsed.data;
+      }
+      this.#replyResult(id, value, failed, tooLarge, afterReply);
+    };
     if (result instanceof Promise) {
-      result.then(
-        (value: unknown) => this.#replyResult(id, value, failed, tooLarge, afterReply),
-        failed,
-      );
+      result.then(reply, failed);
     } else {
-      this.#replyResult(id, result, failed, tooLarge, afterReply);
+      reply(result);
     }
   }
 
@@ -561,6 +589,7 @@ export class ServerConnection {
     this.#state = "closed";
     this.#streams?.close();
     this.#streams = undefined;
+    this.#requester?.close();
     this.#disconnect?.();
     this.#disconnect = undefined;
     this.#clock.clearTimeout(this.#helloTimer);

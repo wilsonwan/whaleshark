@@ -419,7 +419,16 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-browser"(player, tools) {
+    await tools.call("find_tools", { query: "browser_read" });
+    const read = await tools.call("browser_read", {}, { redacted: true });
+    await say(player, describeOutcome(read));
+    await player.emit(done);
+  },
+
   async "tools-all"(player, tools) {
+    await tools.call("find_tools", { query: "browser_read" });
+    await tools.call("browser_read");
     await tools.call("show_message", { text: "Hello" });
     await tools.call("keep_working", { reason: holdReason, minutes: 0 });
     await tools.call("find_tools", { query: "show_page" });

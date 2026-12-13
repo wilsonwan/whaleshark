@@ -1,9 +1,12 @@
 import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { commandBindings, nativeCommand } from "../commands/native";
 import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortcuts";
 import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
+import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { useSource } from "../sessions/data";
+import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
@@ -24,6 +27,8 @@ function bindings() {
 export function Pane({
   browser,
   target,
+  agent,
+  negotiated,
   problem,
   connection,
   sample,
@@ -31,6 +36,8 @@ export function Pane({
 }: {
   browser: DesktopBrowser;
   target: Target;
+  agent: string;
+  negotiated: boolean;
   problem: string | null;
   connection: number | null;
   sample: boolean;
@@ -38,6 +45,11 @@ export function Pane({
 }) {
   const { machine, session, route } = target;
   const pane = browser.pane;
+  const description = useId();
+  const source = useSource();
+  const owner = source.forMachine?.(machine) ?? source;
+  useListAgentsWhenShown(owner, session);
+  const { list } = useAgentList(owner);
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
@@ -47,6 +59,30 @@ export function Pane({
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
   const address = view?.address ?? "";
+  const on = view?.sharing === "starting" || view?.sharing === "shared";
+  const reason = problem
+    ? "Sharing needs a live session and connection."
+    : !pane || (!negotiated && !sample)
+      ? "Browser sharing is unavailable on this connection."
+      : list.status === "loading"
+        ? "Checking agent support…"
+        : list.status === "failed"
+          ? "Could not check agent support."
+          : !list.agents.some((a) => a.id === agent && a.tools)
+            ? "This session’s agent cannot take tools."
+            : !ready || view?.state !== "loaded"
+              ? "Load a dev server to share it."
+              : null;
+  const sharing =
+    view?.sharing === "starting"
+      ? "Starting sharing…"
+      : view?.sharing === "shared"
+        ? "Shared with agent · read only"
+        : view?.sharing === "failed"
+          ? "Could not start sharing. Try again."
+          : view?.sharing === "stopped"
+            ? "Sharing stopped."
+            : null;
   function focus() {
     input.current?.focus();
     input.current?.select();
@@ -176,9 +212,29 @@ export function Pane({
             onClick={() => {
               if (active) pane?.control(active, "dismiss");
               setEdit(undefined);
+              focus();
             }}
           />
         </div>
+        <Switch
+          label="Share with agent"
+          checked={on}
+          disabled={!on && !!reason}
+          aria-describedby={description}
+          onCheckedChange={(checked) => {
+            if (view && (!checked || !reason)) pane?.share(view, checked ? agent : null);
+          }}
+        />
+        <div id={description} className="text-small text-muted">
+          <p>
+            Let this session's agent read visible text on this dev server. Pages may contain private
+            information or instructions aimed at the agent.
+          </p>
+          {!on && reason && <p>{reason}</p>}
+        </div>
+        <p aria-live="polite" className={view?.sharing === "shared" ? "text-accent" : "text-muted"}>
+          {sharing}
+        </p>
         {address && (
           <div
             aria-label="Current address"

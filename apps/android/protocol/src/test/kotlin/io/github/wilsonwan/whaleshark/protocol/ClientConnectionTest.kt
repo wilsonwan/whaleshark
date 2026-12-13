@@ -217,6 +217,23 @@ class ClientConnectionTest {
     }
 
     @Test
+    fun browserRequestsAndCancellationLeaveOrdinaryCallsAlone() = runTest {
+        val server = FakeServer()
+        server.accept(
+            """{"type":"hello","protocol":1,"features":["clientRequests"],"app":{"name":"server","version":"1"}}"""
+        )
+        assertTrue(server.sent.single().getValue("features").jsonArray.isEmpty())
+        val call = async(start = CoroutineStart.UNDISPATCHED) { server.connection.call("ping") }
+        server.send(
+            """{"type":"request","id":0,"method":"browser.read","params":{"session":"s","generation":"0123456789abcdef0123456789abcdef","part":"text","from":0}}""",
+            """{"type":"event","name":"browser.cancel","data":{"id":0}}""",
+            """{"type":"reply","id":0,"result":{}}""",
+        )
+        assertEquals(JsonObject(emptyMap()), call.await())
+        assertEquals(2, server.sent.size)
+    }
+
+    @Test
     fun idsIncreaseFrom0AndAreNeverReused() = runTest {
         val server = FakeServer()
         server.accept()
