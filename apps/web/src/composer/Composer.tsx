@@ -83,11 +83,10 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       : tree === "removed"
         ? "The worktree was removed."
         : undefined;
-  const canSend = (agent = session.agent) => {
+  const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
-      current &&
-      current.agent === agent &&
+      current?.agent === session.agent &&
       isCurrentDraft(machine, id, draft) &&
       machineOf(source.getConnection()) === machine &&
       (!current.worktree || current.worktree.state === "ready")
@@ -177,10 +176,10 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     });
   };
 
-  const send = (delivery: Delivery, agent: string) => {
+  const send = (delivery: Delivery) => {
     const { text, chips, spans } = draft.read();
     const current = messageText(text);
-    if (!canSend(agent) || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
+    if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
     draft.update({ text: "", chips: [], failure: null });
     field.current?.focus();
@@ -200,9 +199,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   };
 
   const submit = (delivery: Delivery) =>
-    !offline &&
-    !blocked &&
-    finishBeforeSend(draft, () => send(delivery, active?.agent ?? session.agent));
+    !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
     runCommand(commandById("session.stop"));
@@ -291,6 +288,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         key={machine}
         draft={draft}
         target={{ session: id }}
+        agent={session.agent}
         capabilities={capabilities}
         focusKey={id}
         fieldRef={field}

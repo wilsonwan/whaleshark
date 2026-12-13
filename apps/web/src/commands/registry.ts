@@ -1,6 +1,7 @@
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
+import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 import { stopAgent } from "../composer/StopDialog";
 import { sessionDraft } from "../composer/drafts";
@@ -227,6 +228,12 @@ export const commands: readonly Command[] = [
       return opened !== null && agentRunning(opened.session);
     },
     run: stopAgent,
+  },
+  {
+    id: "session.switchAgent",
+    title: "Switch agent…",
+    available: agentPickerAvailable,
+    run: openAgentPicker,
   },
   {
     id: "session.compact",

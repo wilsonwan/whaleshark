@@ -23,6 +23,8 @@ export interface SelectProps<Value extends string> {
   items: readonly SelectItem<Value>[];
   value?: Value | null;
   defaultValue?: Value | null;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onValueChange?: (value: Value) => void;
   placeholder?: string;
   icon?: ReactNode;
@@ -40,6 +42,8 @@ export function Select<Value extends string>({
   items,
   value,
   defaultValue,
+  open,
+  onOpenChange,
   onValueChange,
   placeholder,
   icon,
@@ -85,6 +89,8 @@ export function Select<Value extends string>({
   }
   return (
     <BaseSelect.Root
+      open={open}
+      onOpenChange={onOpenChange}
       items={items.map(drawn)}
       value={value}
       defaultValue={defaultValue}

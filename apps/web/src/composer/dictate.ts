@@ -15,13 +15,12 @@ import type { Draft } from "./drafts";
 interface Active {
   kind: "listening" | "transcribing";
   recording: Recording;
-  agent: string;
   model: string;
   machine: string;
   since: number;
   notice?: string;
   preview?: { committed: string; tentative: string };
-  send?: () => void;
+  send?: { agent: string; run: () => void };
 }
 
 export type Bar =
@@ -141,7 +140,11 @@ export function dictate(
     scroll: field.scrollTop,
   };
   let expected = text;
+  let changedDuringSend = false;
   const unsubscribe = sessions.subscribe((change) => {
+    const send = activeRecording(draft)?.send;
+    if (send && change.sessions.some((row) => row.id === id && row.agent !== send.agent))
+      changedDuringSend = true;
     if (
       change.removedSessions.includes(id) ||
       change.sessions.some((s) => s.id === id && s.archivedAt !== null)
@@ -234,19 +237,25 @@ export function dictate(
       else {
         if (cleanUp) error(draft, cleanUp);
         else draft.update({ dictation: undefined });
-        if (reason === "finished" && draft.read().text.trim()) send?.();
+        if (
+          reason === "finished" &&
+          !changedDuringSend &&
+          send?.agent === agent &&
+          draft.read().text.trim()
+        )
+          send.run();
       }
     },
   });
   draft.update({
-    dictation: { kind: "listening", recording, agent, machine, model: label, since: Date.now() },
+    dictation: { kind: "listening", recording, machine, model: label, since: Date.now() },
   });
 }
 
-export function finishBeforeSend(draft: Draft, send: () => void) {
+export function finishBeforeSend(draft: Draft, agent: string, send: () => void) {
   const active = activeRecording(draft);
   if (!active) return send();
   if (active.send) return;
-  draft.update({ dictation: { ...active, send } });
+  draft.update({ dictation: { ...active, send: { agent, run: send } } });
   active.recording.finish();
 }

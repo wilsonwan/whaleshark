@@ -1087,15 +1087,15 @@ const revised = (piece: number, text: string, dictation = "sample-1") => ({
 });
 const cleanUp = { revised: 1, unchanged: 0, discarded: 1, skipped: 1, failure: null };
 
-test("the current agent and project start recording, and changing agent during finish leaves a draft", async () => {
+test("the current agent and project start recording, and changing agent before Send leaves a draft", async () => {
   const { source, dictation, tick, send } = await setup();
   const begin = vi.spyOn(dictation, "begin");
   act(() => source.put({ sessions: [session("a", { agent: "newagent" })] }));
   await click("Dictate");
   expect(begin).toHaveBeenCalledWith(expect.any(Function), { project: "p1", agent: "newagent" });
   await tick();
-  await enter();
   act(() => source.put({ sessions: [session("a", { agent: "changed" })] }));
+  await enter();
   await tick();
   expect(send).not.toHaveBeenCalled();
   expect(field().value).toBe("Hello world");
@@ -1479,4 +1479,37 @@ test("a filtered-out remote conversation uses its own machine and only server pr
     term: "pytest",
     heardAs: "pie test",
   });
+});
+
+test("an agent change while Send finishes dictation leaves the draft for review", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "next" })] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("Send keeps the transcript for review after switching away and back", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "other" })] }));
+  act(() => source.put({ sessions: [session("a")] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("a model change while Send finishes dictation still sends the transcript", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { model: "small" })] }));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
 });
