@@ -82,6 +82,7 @@ export function useRead(item?: Verify) {
   return {
     read,
     pending: () => pending.current,
+    version: () => serial.current,
     busy,
     stale: busy || !!error,
     cancel,

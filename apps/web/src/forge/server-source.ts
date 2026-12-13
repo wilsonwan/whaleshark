@@ -28,6 +28,16 @@ export function createForgeServerSource(server: DesktopServer, project: string):
     );
   }
   return {
+    editPullRequest: (p) => request("forge.editPullRequest", { ...p, target }, true),
+    lineComment: (p) => request("forge.lineComment", { ...p, target }, true),
+    review: (p) => request("forge.review", { ...p, target }, true),
+    reply: (p) => request("forge.reply", { ...p, target }, true),
+    resolveThread: (p) => request("forge.resolveThread", { ...p, target }, true),
+    setDraft: (p) => request("forge.setDraft", { ...p, target }, true),
+    updateBranch: (p) => request("forge.updateBranch", { ...p, target }, true),
+    merge: (p) => request("forge.merge", { ...p, target }, true),
+    setAutoMerge: (p) => request("forge.setAutoMerge", { ...p, target }, true),
+    setPullRequestState: (p) => request("forge.setPullRequestState", { ...p, target }, true),
     createIssue: (p) => request("forge.createIssue", { ...p, target }, true),
     editIssue: (p) => request("forge.editIssue", { ...p, target }, true),
     setIssueState: (p) => request("forge.setIssueState", { ...p, target }, true),

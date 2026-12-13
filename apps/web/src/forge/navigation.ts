@@ -85,6 +85,8 @@ export function openForge(tab?: Tab) {
 
 export interface WriteActions {
   newIssue?: () => void;
+  review?: () => void;
+  merge?: () => void;
   comment?: () => void;
   rerunFailed?: () => void;
 }

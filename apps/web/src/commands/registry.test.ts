@@ -59,6 +59,8 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Forge: Open on GitHub", undefined],
   ["Forge: New issue", undefined],
   ["Forge: Comment", undefined],
+  ["Forge: Review", undefined],
+  ["Forge: Merge", undefined],
   ["Forge: Rerun failed jobs", undefined],
   ["Forge: Start session from this", undefined],
 ];

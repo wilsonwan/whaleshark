@@ -19,7 +19,19 @@ export type Read =
   | "run"
   | "log"
   | "logSearch";
+export type PullWrite =
+  | "editPullRequest"
+  | "lineComment"
+  | "review"
+  | "reply"
+  | "resolveThread"
+  | "setDraft"
+  | "updateBranch"
+  | "merge"
+  | "setAutoMerge"
+  | "setPullRequestState";
 export type Write =
+  | PullWrite
   | "createIssue"
   | "editIssue"
   | "setIssueState"
@@ -31,7 +43,8 @@ export type Write =
   | "removeSubIssue"
   | "rerunRun"
   | "cancelRun";
-export type Request<K extends Read | Write> = Omit<Params<`forge.${K}`>, "target" | "forge">;
+type Routed<P> = P extends unknown ? Omit<P, "target" | "forge"> : never;
+export type Request<K extends Read | Write> = Routed<Params<`forge.${K}`>>;
 export type Reply<K extends Read | Write> = Result<`forge.${K}`>;
 export type ForgeSource = {
   [K in Read | Write]: (params: Request<K>) => Promise<Outcome<Reply<K>>>;
@@ -74,9 +87,22 @@ export function routeForge(
   function qualify<T extends ForgePullRequestSummary>(row: T) {
     return { ...row, sessions: row.sessions.map((id) => part!.translate.key(id)) };
   }
+  function qualifyPull<T extends ForgePullRequestSummary>(r: Outcome<{ pullRequest: T }>) {
+    return r.ok ? ok({ pullRequest: qualify(r.value.pullRequest) }) : r;
+  }
   return {
     current: () =>
       !!parsed && !!part && lookup(parsed.machine) === part && !part.retired.aborted && listed(),
+    editPullRequest: (p) => send("editPullRequest", p).then(qualifyPull),
+    lineComment: (p) => send("lineComment", p),
+    review: (p) => send("review", p),
+    reply: (p) => send("reply", p),
+    resolveThread: (p) => send("resolveThread", p),
+    setDraft: (p) => send("setDraft", p).then(qualifyPull),
+    updateBranch: (p) => send("updateBranch", p),
+    merge: (p) => send("merge", p),
+    setAutoMerge: (p) => send("setAutoMerge", p),
+    setPullRequestState: (p) => send("setPullRequestState", p).then(qualifyPull),
     createIssue: (p) => send("createIssue", p),
     editIssue: (p) => send("editIssue", p),
     setIssueState: (p) => send("setIssueState", p),

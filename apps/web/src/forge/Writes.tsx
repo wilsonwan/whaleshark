@@ -1,9 +1,8 @@
-import { useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { formKey } from "./keys";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import { showView } from "../history/history";
 import type { Outcome } from "../sessions/project-actions";
-import { overlayOpen } from "../shell/overlays";
-import { moveDialogOpen } from "../worktrees/move-command";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
@@ -13,14 +12,16 @@ import { registerWrites, repositoryKey } from "./navigation";
 import { useForge } from "./reads";
 import { account, inspect, type Target } from "./identity";
 import type { Reply, Write } from "./source";
-import { classifyFailure, advice, createdNotices, remember, type Editing, type Work } from "./work";
+import { classifyFailure, advice, createdNotices, remember, type Edit, type Work } from "./work";
+import { PullActions } from "./PullActions";
+import { pullTerms, submission, retireSubmission } from "./pull-draft";
+type Item = Reply<"issue" | "run" | "pullRequest">;
 
-type Item = Reply<"issue" | "run">;
-
-type Action = {
+export type Action = {
   success: string;
   send: () => Promise<Outcome<Reply<Write>>>;
-  edit?: Editing;
+  edit?: Edit;
+  active?: () => boolean;
   child?: number;
   question?: string;
   explanation?: string;
@@ -35,16 +36,6 @@ const buttons: Record<Form, [string, string, string]> = {
   setMilestone: ["Milestone", "Apply", "Milestone updated."],
   addSubIssue: ["Add sub-issue", "Add", "Sub-issue added."],
 };
-export function blockedKey(e: KeyboardEvent) {
-  return (
-    e.repeat ||
-    e.nativeEvent.isComposing ||
-    overlayOpen() ||
-    moveDialogOpen() ||
-    !!document.querySelector('[role="dialog"]:not([data-ending-style])')
-  );
-}
-
 function editable(form: Form, issue: ForgeIssue) {
   if (form === "addComment") return issue.viewer.canComment;
   return issue.viewer.canEdit && (form !== "setIssueState" || issue.state === "open");
@@ -54,13 +45,17 @@ export function Writes({
   target,
   stale,
   reload,
+  readVersion,
   accept,
   list,
+  children,
 }: {
+  children?: ReactNode;
   list?: { read: () => Promise<Outcome<Reply<"issues">>>; accept: (page: Reply<"issues">) => void };
   target: Target;
   stale: boolean;
   reload: () => void;
+  readVersion?: () => number;
   accept?: (item: Item) => void;
 }) {
   const { forge, current, view, work, reads } = useForge();
@@ -79,6 +74,7 @@ export function Writes({
   const editor = useRef<HTMLDivElement>(null);
   const { repository } = target;
   const repo = repositoryKey(repository);
+  const pull = "pullRequest" in target ? target.pullRequest : undefined;
   const issue = "issue" in target ? target.issue : undefined;
   const run = "run" in target ? target.run : undefined;
   const keyFor = (user: string) =>
@@ -95,7 +91,8 @@ export function Writes({
   useLayoutEffect(() => {
     latestList.current = list;
   });
-  const edit = form && entry.drafts.get(form);
+  const saved = form && entry.drafts.get(form);
+  const edit = saved && !("pull" in saved) ? saved : undefined;
   const checks = { repository, login };
   const pending = entry.pending;
   const disabled = !!pending || stale || !!problem || !!entry.stale || !login;
@@ -164,11 +161,12 @@ export function Writes({
     trigger.current?.focus();
   }
   function send(action: Action) {
-    if (disabled || entry.pending || !current() || active.current !== target || entry.stale) return;
+    const here = () => mounted.current === entry && current();
+    const canSend = () =>
+      here() && active.current === target && !entry.stale && (action.active?.() ?? true);
+    if (disabled || entry.pending || !canSend()) return;
     ask(undefined);
     entry.notice = undefined;
-    const here = () => mounted.current === entry && current();
-    const canSend = () => here() && active.current === target && !entry.stale;
     const unchanged = () => !action.edit || entry.drafts.get(action.edit.form) === action.edit;
     async function perform() {
       if (!canSend()) return;
@@ -181,6 +179,9 @@ export function Writes({
       }
       const snapshot = before.value;
       if (
+        ("pullRequest" in snapshot &&
+          pull &&
+          pullTerms(snapshot.pullRequest) !== pullTerms(pull)) ||
         ("issue" in snapshot &&
           issue &&
           (snapshot.issue.updatedAt !== issue.updatedAt ||
@@ -202,7 +203,8 @@ export function Writes({
             snapshot.run.result !== run.result))
       ) {
         entry.notice = "Nothing sent. The item changed. Check the latest version.";
-        if ("issue" in snapshot || "run" in snapshot) {
+        if ("pullRequest" in snapshot || "issue" in snapshot || "run" in snapshot) {
+          for (const cancel of reads ?? []) cancel();
           accepted.current = snapshot;
           accept?.(snapshot);
         }
@@ -220,45 +222,76 @@ export function Writes({
       ) {
         for (const cancel of reads ?? []) cancel();
       }
-      const refreshList = conflict && !issue && !run;
-      const after =
-        here() && !blocked && !refreshList && (result.ok || conflict || partial)
-          ? await inspect(forge, target, login, here, latestList.current?.read)
+      const refreshList = conflict && !issue && !run && !pull;
+      const version = readVersion?.();
+      const fresh = () => here() && readVersion?.() === version;
+      const followUp =
+        here() && !refreshList && (result.ok || conflict || (partial && !blocked))
+          ? await inspect(forge, target, login, fresh, latestList.current?.read, conflict)
           : undefined;
-      if (failure?.uncertain && submitted && unchanged()) submitted.retired = true;
-      if ((result.ok || failure?.confirmed) && submitted && unchanged()) {
+      const after = fresh() ? followUp : undefined;
+      const latest = submitted && entry.drafts.get(submitted.form);
+      const same =
+        unchanged() ||
+        !!(
+          latest &&
+          "pull" in latest &&
+          submitted &&
+          "pull" in submitted &&
+          submission(latest) === submission(submitted)
+        );
+      const confirmed = result.ok || failure?.confirmed;
+      if (confirmed && submitted && same) {
         entry.drafts.delete(submitted.form);
         if (here() && selected.current === submitted.form) setForm(undefined);
+      } else if (submitted && latest && (confirmed || failure?.uncertain)) {
+        if ("pull" in latest && "pull" in submitted)
+          retireSubmission(latest, submitted, !!failure?.uncertain);
+        else if (same) latest.retired = true;
       }
       if (partial && submitted && !failure?.confirmed) {
         const latest = entry.drafts.get(submitted.form);
-        if (latest && latest.draft.body === submitted.draft.body)
+        if (latest && !("pull" in latest) && latest.draft.body === submitted.draft.body)
           entry.drafts.set(submitted.form, { ...latest, draft: posted(latest.draft) });
       }
       const created =
         result.ok && submitted?.form === "createIssue"
           ? (result.value as Reply<"createIssue">)
           : undefined;
-      entry.notice = created
-        ? [`Created issue #${created.issue.number}.`, created.metadataFailed, created.parentFailed]
-            .filter(Boolean)
-            .join(" ")
-        : result.ok
-          ? action.success
-          : advice(result.failure);
-      entry.stale ||= !here() || blocked || refreshList || (after !== undefined && !after.ok);
-      if (conflict && submitted) {
-        const latest = entry.drafts.get(submitted.form);
-        if (latest) latest.conflict = true;
-      }
+      const report = here() && (!pull || same);
+      if (report)
+        entry.notice = created
+          ? [
+              `Created issue #${created.issue.number}.`,
+              created.metadataFailed,
+              created.parentFailed,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : result.ok
+            ? "merged" in result.value && result.value.commit
+              ? action.success + " " + result.value.commit
+              : "autoMerge" in result.value
+                ? result.value.autoMerge.enabled
+                  ? "Automatic merging enabled by " + result.value.autoMerge.method + "."
+                  : "Automatic merging disabled."
+                : action.success
+            : [pull && result.failure.code, advice(result.failure)].filter(Boolean).join(" ");
+      entry.stale ||=
+        (!here() && (!pull || confirmed)) ||
+        blocked ||
+        refreshList ||
+        (after !== undefined && !after.ok);
+      if (report && conflict && latest) latest.conflict = true;
       if (!here()) return;
       if (refreshList) return reload();
       if (!after) return;
       if (!after.ok) {
-        entry.notice += " " + advice(after.failure);
+        if (report) entry.notice += " " + advice(after.failure);
         return;
       }
-      if ("issue" in after.value || "run" in after.value) {
+      if ("pullRequest" in after.value || "issue" in after.value || "run" in after.value) {
+        for (const cancel of reads ?? []) cancel();
         accepted.current = after.value;
         accept?.(after.value);
       } else if (
@@ -269,7 +302,7 @@ export function Writes({
           editor.current?.contains(document.activeElement))
       ) {
         const next = { ...view, item: String(created.issue.number), repository: repo };
-        createdNotices.set(next, entry.notice);
+        createdNotices.set(next, entry.notice!);
         showView(next);
       } else latestList.current?.accept(after.value);
     }
@@ -287,15 +320,17 @@ export function Writes({
     });
   const failedJobs = run?.canRerun && run.result === "failed";
   useLayoutEffect(() =>
-    registerWrites(
-      disabled || question
-        ? {}
-        : {
-            newIssue: !issue && !run ? () => open("createIssue") : undefined,
-            comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
-            rerunFailed: failedJobs ? () => rerun(true) : undefined,
-          },
-    ),
+    pull
+      ? undefined
+      : registerWrites(
+          disabled || question
+            ? {}
+            : {
+                newIssue: !issue && !run ? () => open("createIssue") : undefined,
+                comment: issue?.viewer.canComment ? () => open("addComment") : undefined,
+                rerunFailed: failedJobs ? () => rerun(true) : undefined,
+              },
+        ),
   );
   const conflict =
     edit &&
@@ -350,213 +385,235 @@ export function Writes({
     : run
       ? []
       : ["createIssue"];
-  return (
-    <section
-      aria-label="Forge actions"
-      className="flex flex-col gap-2"
-      onClickCapture={(e) => {
-        if (e.detail > 1) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
-      onKeyDownCapture={(e) => {
-        if (e.key === "Enter" && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
-      }}
-    >
-      {login && (
-        <p>
-          <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {forms
-          .filter((f) => !issue || editable(f, issue))
-          .map((f) => (
-            <Button disabled={disabled} key={f} onClick={() => open(f)}>
-              {buttons[f][0]}
+  function frame(controls: ReactNode) {
+    return (
+      <section
+        aria-label="Forge actions"
+        className="flex flex-col gap-2"
+        onClickCapture={(e) => {
+          if (e.detail > 1) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key === "Enter" && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
+        }}
+      >
+        {login && (
+          <p>
+            <Revealed controls text={repository.owner + "/" + repository.name + " · @" + login} />
+          </p>
+        )}
+        <div role="status">
+          {pending && <p>Sending…</p>}
+          {full && <p>Discard a draft before opening another. This project has 32 drafts.</p>}
+          {entry.notice && (
+            <p>
+              <Revealed controls text={entry.notice} />
+            </p>
+          )}
+          {problem && (
+            <p>
+              <Revealed controls text={problem} />
+            </p>
+          )}
+          {(entry.stale || (problem && problem !== "Checking sign-in…")) && (
+            <Button disabled={!!pending} onClick={reload}>
+              Load again
             </Button>
-          ))}
-        {issue?.viewer.canEdit && issue.state === "closed" && (
-          <Button
-            disabled={disabled}
-            onClick={() =>
-              send({
-                success: "Issue reopened.",
-                send: () => forge.setIssueState({ ...checks, number: issue.number, state: "open" }),
-              })
-            }
-          >
-            Reopen
-          </Button>
-        )}
-        {issue?.viewer.canEdit &&
-          issue.subIssueItems
-            .slice(0, 50)
-            .filter((s) => s.number !== issue.number)
-            .map(({ number: child }) => (
-              <Button
-                key={child}
-                disabled={disabled}
-                onClick={() =>
-                  ask({
-                    child,
-                    question: `Remove #${child} from the sub-issues of #${issue.number}?`,
-                    explanation: `This removes the link and leaves #${child}'s state unchanged.`,
-                    success: "Sub-issue removed.",
-                    send: () => forge.removeSubIssue({ ...checks, number: issue.number, child }),
-                  })
-                }
-              >
-                Remove #{child}
-              </Button>
-            ))}
-        {run?.canRerun && (
-          <Button disabled={disabled} onClick={() => rerun(false)}>
-            Rerun all jobs
-          </Button>
-        )}
-        {failedJobs && (
-          <Button disabled={disabled} onClick={() => rerun(true)}>
-            Rerun failed jobs
-          </Button>
-        )}
-        {run?.canCancel && (
-          <Button
-            disabled={disabled}
-            onClick={() =>
-              ask({
-                question: `Cancel run #${run.number}?`,
-                explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
-                success: "Cancellation request accepted.",
-                send: () => forge.cancelRun({ ...checks, run: run.id }),
-              })
-            }
-          >
-            Cancel run
-          </Button>
-        )}
-      </div>
-      <div role="status">
-        {pending && <p>Sending…</p>}
-        {full && <p>Discard a draft before opening another. This project has 32 drafts.</p>}
-        {entry.notice && (
-          <p>
-            <Revealed controls text={entry.notice} />
-          </p>
-        )}
-        {problem && (
-          <p>
-            <Revealed controls text={problem} />
-          </p>
-        )}
-        {(entry.stale || (problem && problem !== "Checking sign-in…")) && (
-          <Button disabled={!!pending} onClick={reload}>
-            Load again
-          </Button>
-        )}
-      </div>
-      {edit && (
-        <div
-          ref={editor}
-          data-forge-form=""
-          className="flex flex-col gap-2"
-          onKeyDown={(e) => {
-            if (blockedKey(e)) return;
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              dismiss();
-            }
-            if (
-              e.ctrlKey &&
-              e.key === "Enter" &&
-              (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
-            ) {
-              e.preventDefault();
-              submit();
-            }
+          )}
+        </div>
+        {controls}
+        <Dialog
+          title={question?.question}
+          open={!!question}
+          onOpenChange={(open) => {
+            if (!open) ask(undefined);
           }}
-        >
-          <Fields
-            key={edit.form}
-            form={edit.form}
-            draft={edit.draft}
-            mismatch={() => {
-              entry.stale = true;
-              ask(undefined);
-              update();
-            }}
-            change={(draft) => {
-              ask(undefined);
-              entry.drafts.set(edit.form, { ...edit, draft, retired: false });
-              update();
-            }}
-            issue={original}
-            login={login}
-            repository={repository}
-          />
-          {conflict && (
-            <div>
-              <p>Compare your draft to the current version before continuing.</p>
+          footer={
+            <>
+              <Button onClick={() => ask(undefined)}>Cancel</Button>
               <Button
                 disabled={disabled}
                 onClick={() => {
-                  const draft =
-                    edit.form === "editIssue" && issue && edit.original
-                      ? rebase(edit.draft, edit.original, issue)
-                      : { ...edit.draft, complete: false };
-                  entry.drafts.set(edit.form, { ...edit, original: issue, conflict: false, draft });
-                  update();
+                  if (question) send(question);
                 }}
               >
-                Use latest version
+                Confirm
               </Button>
+            </>
+          }
+        >
+          <p className="whitespace-pre-wrap">
+            <Revealed controls text={question?.explanation ?? ""} />
+          </p>
+        </Dialog>
+      </section>
+    );
+  }
+  if (pull)
+    return (
+      <PullActions
+        pull={pull}
+        checks={checks}
+        entry={entry}
+        workKey={key}
+        frame={frame}
+        disabled={disabled}
+        asking={!!question}
+        send={send}
+        ask={ask}
+        update={update}
+        setFull={setFull}
+      >
+        {children}
+      </PullActions>
+    );
+  return (
+    <>
+      {frame(
+        <>
+          <div className="flex flex-wrap gap-2">
+            {forms
+              .filter((f) => !issue || editable(f, issue))
+              .map((f) => (
+                <Button disabled={disabled} key={f} onClick={() => open(f)}>
+                  {buttons[f][0]}
+                </Button>
+              ))}
+            {issue?.viewer.canEdit && issue.state === "closed" && (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  send({
+                    success: "Issue reopened.",
+                    send: () =>
+                      forge.setIssueState({ ...checks, number: issue.number, state: "open" }),
+                  })
+                }
+              >
+                Reopen
+              </Button>
+            )}
+            {issue?.viewer.canEdit &&
+              issue.subIssueItems
+                .slice(0, 50)
+                .filter((s) => s.number !== issue.number)
+                .map(({ number: child }) => (
+                  <Button
+                    key={child}
+                    disabled={disabled}
+                    onClick={() =>
+                      ask({
+                        child,
+                        question: `Remove #${child} from the sub-issues of #${issue.number}?`,
+                        explanation: `This removes the link and leaves #${child}'s state unchanged.`,
+                        success: "Sub-issue removed.",
+                        send: () =>
+                          forge.removeSubIssue({ ...checks, number: issue.number, child }),
+                      })
+                    }
+                  >
+                    Remove #{child}
+                  </Button>
+                ))}
+            {run?.canRerun && (
+              <Button disabled={disabled} onClick={() => rerun(false)}>
+                Rerun all jobs
+              </Button>
+            )}
+            {failedJobs && (
+              <Button disabled={disabled} onClick={() => rerun(true)}>
+                Rerun failed jobs
+              </Button>
+            )}
+            {run?.canCancel && (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  ask({
+                    question: `Cancel run #${run.number}?`,
+                    explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
+                    success: "Cancellation request accepted.",
+                    send: () => forge.cancelRun({ ...checks, run: run.id }),
+                  })
+                }
+              >
+                Cancel run
+              </Button>
+            )}
+          </div>
+          {edit && (
+            <div
+              ref={editor}
+              data-forge-form=""
+              className="flex flex-col gap-2"
+              onKeyDown={(e) => formKey(e, submit, dismiss)}
+            >
+              <Fields
+                key={edit.form}
+                form={edit.form}
+                draft={edit.draft}
+                mismatch={() => {
+                  entry.stale = true;
+                  ask(undefined);
+                  update();
+                }}
+                change={(draft) => {
+                  ask(undefined);
+                  entry.drafts.set(edit.form, { ...edit, draft, retired: false });
+                  update();
+                }}
+                issue={original}
+                login={login}
+                repository={repository}
+              />
+              {conflict && (
+                <div>
+                  <p>Compare your draft to the current version before continuing.</p>
+                  <Button
+                    disabled={disabled}
+                    onClick={() => {
+                      const draft =
+                        edit.form === "editIssue" && issue && edit.original
+                          ? rebase(edit.draft, edit.original, issue)
+                          : { ...edit.draft, complete: false };
+                      entry.drafts.set(edit.form, {
+                        ...edit,
+                        original: issue,
+                        conflict: false,
+                        draft,
+                      });
+                      update();
+                    }}
+                  >
+                    Use latest version
+                  </Button>
+                </div>
+              )}
+              {typeof ready === "string" && (
+                <p role="status">
+                  <Revealed controls text={ready} />
+                </p>
+              )}
+              <div className="flex gap-2">
+                <Button
+                  disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
+                  onClick={submit}
+                >
+                  {buttons[edit.form][1]}
+                </Button>
+                <Button onClick={() => dismiss()}>Cancel</Button>
+                <Button disabled={!!pending} onClick={() => dismiss(true)}>
+                  Discard draft
+                </Button>
+              </div>
             </div>
           )}
-          {typeof ready === "string" && (
-            <p role="status">
-              <Revealed controls text={ready} />
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button
-              disabled={disabled || !!conflict || !allowed || typeof ready !== "function"}
-              onClick={submit}
-            >
-              {buttons[edit.form][1]}
-            </Button>
-            <Button onClick={() => dismiss()}>Cancel</Button>
-            <Button disabled={!!pending} onClick={() => dismiss(true)}>
-              Discard draft
-            </Button>
-          </div>
-        </div>
+        </>,
       )}
-      <Dialog
-        title={question?.question}
-        open={!!question}
-        onOpenChange={(open) => {
-          if (!open) ask(undefined);
-        }}
-        footer={
-          <>
-            <Button onClick={() => ask(undefined)}>Cancel</Button>
-            <Button
-              disabled={disabled}
-              onClick={() => {
-                if (question) send(question);
-              }}
-            >
-              Confirm
-            </Button>
-          </>
-        }
-      >
-        <p className="whitespace-pre-wrap">
-          <Revealed controls text={question?.explanation ?? ""} />
-        </p>
-      </Dialog>
-    </section>
+      {children}
+    </>
   );
 }
