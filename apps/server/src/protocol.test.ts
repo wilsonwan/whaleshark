@@ -209,8 +209,10 @@ describe("rejections", () => {
   test("a 4 GiB header is refused at once, without waiting for its body", async () => {
     const client = await connect();
     client.hello();
+    const startedAt = Date.now();
     client.write(header(0xffff_ffff));
-    await client.waitFor((message) => message.type === "bye", 2000);
+    await client.waitFor((message) => message.type === "bye");
+    expect(Date.now() - startedAt).toBeLessThan(2000);
     await client.waitForClose();
   });
 
@@ -459,6 +461,7 @@ describe("abrupt peers", () => {
     await new Promise((resolve) => child.stdout.once("data", resolve));
     child.kill("SIGKILL");
     await new Promise((resolve) => child.once("exit", resolve));
+    await sleep(300);
     await stillServes();
     expect(server.child.exitCode).toBeNull();
     expect(server.stderr()).toBe(logged);

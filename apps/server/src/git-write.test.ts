@@ -1,4 +1,3 @@
-import { withTimeout } from "./test-support.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -1105,11 +1104,13 @@ describe("authentication", () => {
       environment: { ...env, PATH: pathWith(env, bin), GIT_ASKPASS: askpass, SSH_ASKPASS: askpass },
     });
     for (const method of ["git.fetch", "git.pull", "git.push"] as const) {
-      expect(await withTimeout(failure(scene.call(method)), 5000, method), method).toEqual({
+      const startedAt = Date.now();
+      expect(await failure(scene.call(method)), method).toEqual({
         code: errorCode.authenticationFailed,
         message:
           "Git could not sign in to origin. Set up a credential helper or an SSH key that works without a prompt on this machine, then try again.",
       });
+      expect(Date.now() - startedAt).toBeLessThan(5000);
     }
     expect(existsSync(marker)).toBe(false);
   });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { setUpFakeService, uid, type FakeService } from "./bundle/test-bundle.ts";
 import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
-import { listenFakeServer, temporaryFolder, withTimeout } from "./test-support.ts";
+import { listenFakeServer, temporaryFolder } from "./test-support.ts";
 import { unitText } from "./unit.ts";
 
 let root: string;
@@ -230,7 +230,9 @@ describe("status", () => {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     server = createServer((connection) => connection.resume());
     await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
-    expect(await withTimeout(status(context, dataDir()), 4000, "status to return")).toBe(1);
+    const startedAt = Date.now();
+    expect(await status(context, dataDir())).toBe(1);
+    expect(Date.now() - startedAt).toBeLessThan(4000);
     expect(out.at(-1)).toBe("Server answers: no");
   });
 

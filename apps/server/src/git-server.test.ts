@@ -292,7 +292,9 @@ exit $code`,
     try {
       await vi.waitFor(() => expect(busy).toHaveLength(100 - 8 - 64), { timeout: 20_000 });
       await vi.waitFor(() => expect(readdirSync(running)).toHaveLength(8), { timeout: 20_000 });
+      const startedAt = Date.now();
       await withTimeout(bystander.client.call("ping", {}), 2000, "the bystander's ping");
+      expect(Date.now() - startedAt).toBeLessThan(2000);
       expect(readdirSync(running)).toHaveLength(8);
     } finally {
       writeFileSync(gate, "");

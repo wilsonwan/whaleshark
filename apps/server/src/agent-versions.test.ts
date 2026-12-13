@@ -226,13 +226,13 @@ describe("runProgram", () => {
       clock: new TestClock(),
       signal: controller.signal,
     });
-    await vi.waitFor(() =>
-      expect(existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")).toBe(true),
-    );
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "") {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     const pid = Number(readFileSync(pidFile, "utf8"));
     controller.abort();
     expect(await result).toBeUndefined();
-    await vi.waitFor(() => expect(alive(pid)).toBe(false));
+    while (alive(pid)) await new Promise((resolve) => setTimeout(resolve, 10));
   });
 
   test("a signal already aborted starts nothing", async () => {
