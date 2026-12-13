@@ -36,7 +36,7 @@ describe("the UI's items for the server's", () => {
     (_, item) => {
       const { id, seq, rev, time } = item;
       expect(timelineItem(item)).toStrictEqual(
-        item.kind === "subagent" || item.kind === "agent-switch"
+        item.kind === "subagent"
           ? { id, seq, rev, time, kind: "unknown" }
           : JSON.parse(JSON.stringify(item)),
       );

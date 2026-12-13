@@ -24,6 +24,7 @@ object ProtocolLimits {
     const val MAX_REQUEST_KIND_LENGTH = 64
     const val MAX_REQUEST_ID_LENGTH = 64
     const val MAX_FORGE_COMMENT_LENGTH = 65_503
+    const val MAX_FORGE_LOG_BYTES = 1024 * 1024
     const val MAX_ITEM_ID_LENGTH = 100
     const val MAX_NOTICE_LENGTH = 4000
     const val MAX_HOLD_REASON_LENGTH = 80
@@ -60,6 +61,12 @@ object ProtocolLimits {
     const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
     const val MAX_FILE_BYTES = 20 * 1024 * 1024
     const val MAX_MESSAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024
+    const val MAX_COMMANDS = 500
+    const val MAX_COMMAND_NAME_LENGTH = 100
+    const val MAX_COMMAND_HINT_LENGTH = 200
+    const val MAX_COMMAND_DESCRIPTION_LENGTH = 1000
+    const val MAX_FIND_QUERY_LENGTH = 200
+    const val MAX_FIND_PATHS = 50
     const val MAX_MESSAGE_LENGTH = 100_000
     const val MAX_PAGE_HTML_BYTES = 4 * 1024 * 1024
     const val MAX_PAGE_TITLE_LENGTH = 120

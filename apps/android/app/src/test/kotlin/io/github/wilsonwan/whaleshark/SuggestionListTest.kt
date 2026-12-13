@@ -1,0 +1,311 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class SuggestionListTest : ConversationFixture() {
+    private fun tag(name: String) = compose.onNodeWithTag(name)
+
+    private val message
+        get() = tag("message")
+
+    private val first
+        get() = tag("suggestion-0")
+
+    private fun checkList(label: String) {
+        await(hasTestTag("suggestion-0"))
+        tag("suggestions")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, label))
+        text(label)
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        first
+            .assertHasClickAction()
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun tabPicksTheActiveCommandAndEnterStillInsertsANewline() = runTest {
+        val fake =
+            open(0) {
+                capabilities("commands")
+                commands = commandReply("one", "two")
+            }
+        message.performClick().performTextInput("/")
+        settle()
+        checkList("Commands")
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertTextContains("/\n")
+        tag("suggestions").assertDoesNotExist()
+        message.performTextReplacement("/")
+        settle()
+        checkList("Commands")
+        message.performKeyInput { pressKey(Key.DirectionDown) }
+        tag("suggestion-1").assertIsSelected()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertIsFocused().assertTextContains("/two ")
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun tabPicksTheActiveFileAfterMovingDownAndUp() = runTest {
+        val fake = open(0) { foundFiles = fileReply("first", "two words", "third") }
+        message.performClick().performTextInput("@")
+        settle()
+        checkList("Files")
+        message.performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+        }
+        tag("suggestion-2").assertIsSelected()
+        message.performKeyInput { pressKey(Key.DirectionUp) }
+        tag("suggestion-1").assertIsSelected()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertIsFocused().assertTextContains("@\"two words\" ")
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun tabNeedsAnActiveRowAndNoModifiers() = runTest {
+        val fake = open(0) { foundFiles = fileReply("file") }
+        val gate = fake.hold("files.find")
+        message.performClick().performTextInput("@")
+        settle()
+        tag("suggestions-loading").assertExists()
+        message.performKeyInput { pressKey(Key.Tab) }
+        message.assertTextContains("@\t")
+        gate.complete(Unit)
+        message.performTextReplacement("@f")
+        delay(150)
+        settle()
+        checkList("Files")
+        message.performKeyInput {
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Tab)
+            keyUp(Key.ShiftLeft)
+        }
+        message.assertTextContains("@f", substring = true)
+        message.assert(hasText("@file ").not())
+    }
+
+    @Test
+    fun theConversationHeaderDismissesFilesWithoutLeavingTheDraft() = runTest {
+        open(0) { foundFiles = fileReply("file") }
+        message.performClick().performTextInput("@f")
+        settle()
+        checkList("Files")
+        first.assertTextEquals("file")
+        tag("back").performClick()
+        tag("suggestions").assertDoesNotExist()
+        message.assertTextContains("@f")
+    }
+
+    @Test
+    fun aCaretBetweenTheWhaleSurrogatesDismissesFileSuggestions() = runTest {
+        val fake = open(0) { foundFiles = fileReply("file") }
+        message.performClick().performTextInput("@🐋")
+        settle()
+        checkList("Files")
+        message.performTextInputSelection(TextRange(2))
+        delay(150)
+        settle()
+        tag("suggestions").assertDoesNotExist()
+        first.assertDoesNotExist()
+        message.assertTextContains("@🐋")
+        assertEquals(listOf(JsonPrimitive("🐋")), fake.params("files.find").map { it["query"] })
+        message.performTextInputSelection(TextRange(1))
+        settle()
+        checkList("Files")
+        first.performClick()
+        message.assertTextContains("@file 🐋")
+    }
+
+    @Test
+    fun commandProgressBackAndAccessiblePickKeepEditingUntilSend() = runTest {
+        val fake =
+            open(0) {
+                capabilities("commands")
+                commands = commandReply("re\u202eview", "replay")
+            }
+        val gate = fake.hold("sessions.commands")
+        message.performClick().performTextInput("/")
+        settle()
+        tag("suggestions-loading").assertExists()
+        message.performTextInput("re")
+        gate.complete(Unit)
+        settle()
+        checkList("Commands")
+        first
+            .assertTextContains("/rehidden character U+202Eview")
+            .assertTextContains("<path>")
+            .assertTextContains("Run rehidden character U+202Eview")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        tag("suggestions").assertDoesNotExist()
+        message.assertIsFocused().assertTextContains("/re")
+        message.performTextInputSelection(TextRange(0))
+        message.performTextInputSelection(TextRange(3))
+        settle()
+        checkList("Commands")
+        message.performKeyInput { pressKey(Key.DirectionDown) }
+        tag("suggestion-1").assertIsSelected()
+        first.performSemanticsAction(SemanticsActions.OnClick)
+        message.assertIsFocused().assertTextContains("/re\u202eview ")
+        tag("suggestions").assertDoesNotExist()
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.performTextInput("test")
+        assertTrue(fake.params("sessions.send").isEmpty())
+        tag("send").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("/re\u202eview \ntest"),
+            fake.params("sessions.send").single()["text"],
+        )
+    }
+
+    @Test
+    fun fileProgressHiddenMarksAndIncompleteSearchLeadToAnOrdinaryMessage() = runTest {
+        val fake =
+            open(0) {
+                foundFiles = fileReply("fo\u202elder/a\u202e b", complete = false)
+            }
+        val gate = fake.hold("files.find")
+        message.performClick().performTextInput("ask @")
+        settle()
+        tag("suggestions-loading").assertExists()
+        gate.complete(Unit)
+        settle()
+        checkList("Files")
+        text("Not every file was searched.").assertExists()
+        first
+            .assertTextContains("fohidden character U+202Elder/")
+            .assertTextContains("ahidden character U+202E b")
+            .performScrollTo()
+            .performClick()
+        tag("suggestions").assertDoesNotExist()
+        val mention = "ask @\"fo\u202elder/a\u202e b\" "
+        message.assertTextContains(mention)
+        assertTrue(fake.params("sessions.send").isEmpty())
+        message.performTextInput("now")
+        tag("send").performClick()
+        settle()
+        assertEquals(JsonPrimitive(mention + "now"), fake.params("sessions.send").single()["text"])
+    }
+
+    @Test
+    fun rotationDuringEitherLookupKeepsTheDraftAndDropsTheOldList() = runTest {
+        val app = compose.activity.application as ScriptedApp
+        val fake = FakeMachine(backgroundScope)
+        fake.capabilities("commands")
+        fake.commands = commandReply("go")
+        fake.foundFiles = fileReply("go")
+        fake.connect()
+        app.sessions = { _, project ->
+            MachineSessions(
+                fake,
+                "desk",
+                backgroundScope,
+                project,
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        }
+        val entry = MachineEntry("m", "desk", "dev", listOf(Address("desk.example", 22)))
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(listOf(entry))
+        app.shell.load()
+        await(hasTestTag("open-m"))
+        tag("open-m").performClick()
+        await(hasTestTag("session-s"))
+        tag("session-s").performClick()
+        settle()
+        await(hasTestTag("message"))
+        for ((word, method) in listOf("/g" to "sessions.commands", "@g" to "files.find")) {
+            val gate = fake.hold(method)
+            message.performClick().performTextReplacement(word)
+            settle()
+            await(hasTestTag("suggestions-loading"))
+            compose.activityRule.scenario.recreate()
+            await(hasTestTag("message"))
+            gate.complete(Unit)
+            settle()
+            message.assertTextContains(word)
+            tag("suggestions").assertDoesNotExist()
+            assertEquals(1, fake.params(method).size)
+        }
+    }
+
+    @Test
+    fun lookupFailuresUseTheMachineMessageAndLeavingTheFieldClosesTheList() = runTest {
+        val fake =
+            open(0) {
+                capabilities("commands")
+                play("s", Turn.QUESTION)
+            }
+        fake.failNext("sessions.commands", "unsupported", "No commands yet")
+        message.performClick().performTextInput("/")
+        settle()
+        text("No commands yet").assertExists()
+        fake.failNext("files.find", "permission_denied", "Cannot list this folder")
+        message.performTextReplacement("@f")
+        settle()
+        text("Cannot list this folder").assertExists()
+        await(hasTestTag("written-0"))
+        tag("written-0").performScrollTo().performClick().assertIsFocused().performTextInput("@a")
+        tag("suggestions").assertDoesNotExist()
+        message.assertTextContains("@f")
+    }
+}
+
+class NewSessionSuggestionsTest : ShellFixture() {
+    @Test
+    fun projectMentionsSurviveRotationAndStartOnlyWhenAsked() = runTest {
+        val fake = openList()
+        fake.capabilities("commands")
+        fake.foundFiles = fileReply("notes.txt")
+        tap("new-session")
+        testScheduler.runCurrent()
+        val message = tag("message")
+        message.performClick().performTextInput("/")
+        testScheduler.runCurrent()
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.commands").isEmpty())
+        message.performTextReplacement("@n")
+        testScheduler.runCurrent()
+        awaitTag("suggestion-0")
+        assertEquals(
+            buildJsonObject { put("project", "p") },
+            fake.params("files.find").single()["target"],
+        )
+        tap("back")
+        tag("suggestions").assertDoesNotExist()
+        message.assertTextContains("@n")
+        message.performTextInput("o")
+        delay(150)
+        testScheduler.runCurrent()
+        awaitTag("suggestion-0")
+        tag("suggestion-0").performScrollTo().performClick()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        compose.activityRule.scenario.recreate()
+        awaitTag("new-session-pane")
+        tag("message").assertTextContains("@notes.txt ")
+        tag("suggestions").assertDoesNotExist()
+        tap("start")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("@notes.txt "), fake.params("sessions.send").single()["text"])
+    }
+}

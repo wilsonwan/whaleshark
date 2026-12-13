@@ -357,6 +357,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Looks up a displayed reference without retaining it. Stop when it leaves the view. */
   showReference: (id: string) => () => void;
 
+  switchAgent: (session: string, agent: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
