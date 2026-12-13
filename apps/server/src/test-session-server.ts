@@ -242,38 +242,19 @@ export async function waitUntilGone(pid: number, timeoutMs = 5000): Promise<void
   }
 }
 
-async function waitForTimeline<T>(
+export async function waitForTimeline<T>(
   session: string,
   read: () => Promise<T | undefined>,
   timeoutMs: number,
   describe: () => string,
+  path = socketPath,
 ): Promise<T> {
   const initial = await read();
   if (initial !== undefined) return initial;
-  const watcher = await connectProtocolClient(socketPath);
+  const watcher = await connectProtocolClient(path);
   try {
     await watcher.client.call("timeline.subscribe", { session });
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      let seen = watcher.events.length;
-      const value = await read();
-      if (value !== undefined) return value;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error(describe());
-      await watcher.waitForChange(
-        () => {
-          for (; seen < watcher.events.length; seen++) {
-            const event = watcher.events[seen];
-            if (event?.name === "timeline.changed" && event.data.session === session) {
-              return true;
-            }
-          }
-          return undefined;
-        },
-        remaining,
-        describe,
-      );
-    }
+    return await waitForUpdate(watcher, read, timeoutMs, describe);
   } finally {
     watcher.close();
   }
@@ -359,4 +340,64 @@ export function checkOrder(items: TimelineItem[]): void {
     if (index > 0) expect(item.seq).toBeGreaterThan((items[index - 1] as TimelineItem).seq);
     expect(Buffer.byteLength(JSON.stringify(item))).toBeLessThanOrEqual(maxItemBytes);
   });
+}
+
+export async function waitForSession(
+  client: ProtocolClient,
+  session: string,
+  match: (data: SessionEntity["data"]) => boolean,
+  what: string,
+) {
+  let seen = client.events.length;
+  const initial = await entityData(client, "session", session);
+  if (match(initial)) return initial;
+  return client.waitForChange(
+    () => {
+      for (; seen < client.events.length; seen++) {
+        const event = client.events[seen];
+        if (event?.name !== "directory.changed") continue;
+        for (const entity of event.data.entities) {
+          if (entity.kind === "session" && entity.id === session && match(entity.data))
+            return entity.data;
+        }
+      }
+      return undefined;
+    },
+    60000,
+    () => `Timed out waiting for ${what}`,
+  );
+}
+
+export function waitForEmptyQueue(
+  client: ProtocolClient,
+  session: string,
+  state: SessionState = "done",
+) {
+  return waitForSession(
+    client,
+    session,
+    (data) => data.state === state && data.queue?.count === 0,
+    `session ${session} to be ${state} with an empty queue`,
+  );
+}
+
+export async function waitForUpdate<T>(
+  client: ProtocolClient,
+  read: () => Promise<T | undefined>,
+  timeoutMs: number,
+  describe: () => string,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const seen = client.events.length;
+    const value = await read();
+    if (value !== undefined) return value;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(describe());
+    await client.waitForChange(
+      () => (client.events.length > seen ? true : undefined),
+      remaining,
+      describe,
+    );
+  }
 }

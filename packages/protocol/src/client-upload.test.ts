@@ -120,7 +120,7 @@ describe("upload", () => {
   test("writes no frame while 4 MiB or more is unsent, and goes on when drained", async () => {
     const fake = fakeServer();
     const bytes = bytesOf(10 * mebibyte);
-    void fake.client.upload({ name: "big", bytes }).catch(() => {});
+    const upload = fake.client.upload({ name: "big", bytes });
     expect(maxUploadUnsentBytes).toBe(4 * mebibyte);
     expect(fake.frames()).toHaveLength(4);
     await flush();
@@ -135,18 +135,22 @@ describe("upload", () => {
     expect(concat(...fake.frames().map((step) => (step as { data: Uint8Array }).data))).toEqual(
       bytes,
     );
+    fake.send({ type: "reply", id: fake.requests()[0]!.id, result: { attachment } });
+    await expect(upload).resolves.toEqual({ attachment });
   });
 
   test("a frame is written at 4 MiB less one unsent byte, and not at 4 MiB", async () => {
     const fake = fakeServer();
     fake.setUnsent(maxUploadUnsentBytes);
-    void fake.client.upload({ name: "a", bytes: bytesOf(10) }).catch(() => {});
+    const upload = fake.client.upload({ name: "a", bytes: bytesOf(10) });
     fake.client.drained();
     await flush();
     expect(fake.frames()).toHaveLength(0);
     fake.setUnsent(maxUploadUnsentBytes - 1);
     fake.client.drained();
     await vi.waitFor(() => expect(fake.frames()).toHaveLength(1));
+    fake.send({ type: "reply", id: fake.requests()[0]!.id, result: { attachment } });
+    await expect(upload).resolves.toEqual({ attachment });
   });
 
   test("a transfer number is chosen from 1 to 2,147,483,647, and is free among the open uploads", async () => {
@@ -269,4 +273,25 @@ describe("a call with a signal", () => {
     controller.abort(new Error("Late"));
     expect(await call).toEqual({});
   });
+});
+
+test("a failed data write closes the carrier with the cause and settles the upload", async () => {
+  const failure = new Error("data write failed");
+  const close = vi.fn();
+  let fail = false;
+  const client = new ClientConnection({
+    app: serverHello.app,
+    write() {
+      if (fail) throw failure;
+    },
+    close,
+    unsentBytes() {
+      fail = true;
+      return 0;
+    },
+  });
+  client.open();
+  client.receive(concat(preamble, encodeMessage(serverHello)));
+  await expect(client.upload({ name: "a", bytes: bytesOf(1) })).rejects.toBeInstanceOf(CallError);
+  expect(close).toHaveBeenCalledWith(failure);
 });

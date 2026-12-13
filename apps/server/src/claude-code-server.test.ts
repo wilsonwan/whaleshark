@@ -89,6 +89,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForTimeline,
   waitForOpenRequests,
   waitForState,
   waitUntilGone,
@@ -692,13 +693,15 @@ describe("stop", () => {
     const textOf = async () =>
       (known(await timeline(client, two))[1] as KnownItem & { kind: "agent" }).text;
     const atStop = await textOf();
-    const stoppedAt = Date.now();
-    let grown = atStop;
-    while (grown === atStop) {
-      if (Date.now() - stoppedAt > 10_000) throw new Error("The other session's message stopped");
-      await sleep(50);
-      grown = await textOf();
-    }
+    const grown = await waitForTimeline(
+      two,
+      async () => {
+        const current = await textOf();
+        return current === atStop ? undefined : current;
+      },
+      10000,
+      () => "The other session's message stopped",
+    );
     expect(grown.startsWith(atStop)).toBe(true);
     expect(states(client, two).at(-1)).toBe("working");
     await client.client.call("sessions.stop", { session: two });

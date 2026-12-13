@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { constants as flags } from "node:fs";
 import {
   AcpCheckView,
@@ -596,7 +597,8 @@ export async function configuration(
           if (Array.isArray(list) && list.every((entry) => typeof entry === "string"))
             trusted = projects.map((project) => list.includes(project));
         }
-      } catch {
+      } catch (caught) {
+        if (!(caught instanceof SyntaxError)) throw caught;
         return bytes;
       }
     }
@@ -904,7 +906,11 @@ export async function runTurns(
     const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
     if (title) {
       const changed = () => refined(view.session?.data.title, prompts.reply);
-      await view.waitFor("a refined session title", deadline - Date.now(), changed).catch(() => {});
+      await view
+        .waitFor("a refined session title", deadline - Date.now(), changed)
+        .catch((caught: unknown) => {
+          reportFailure("Title refinement", caught);
+        });
       results.push(judgement("title refinement", Date.now() <= deadline && changed()));
       results.push(
         judgement("title model, isolation and deletion outside the session log", "unverified"),
@@ -1488,7 +1494,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         if (await reportGrokFailure(results)) return 1;
         results.push({ ...fullReply, name: "full access reply" });
       }
-    } catch {
+    } catch (caught) {
+      reportFailure("Starting the ACP session", caught);
       if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
@@ -1567,7 +1574,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
             probe.checkQuestion,
           ),
         );
-    } catch {
+    } catch (caught) {
+      reportFailure("Running the ACP check", caught);
       if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
@@ -1605,7 +1613,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       results.push(...report);
     }
     return checkExit(results);
-  } catch {
+  } catch (caught) {
+    reportFailure("Finishing the ACP check", caught);
     if (interrupted) return interruptedCode();
     if (!options.approvals) return cannotRun();
     out("Could not complete the approvals check.");
@@ -1617,7 +1626,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       await current.server.exited;
     }
     if (probe && modelLog) {
-      for (const line of probe.sessionModels(await modelLog().catch(() => []))) out(line);
+      for (const line of probe.sessionModels(
+        await modelLog().catch((caught: unknown) => {
+          reportFailure("Reading model logs", caught);
+          return [];
+        }),
+      ))
+        out(line);
     }
     if (tempRoot !== undefined) await rm(tempRoot, { recursive: true, force: true });
     for (const signal of stopSignals) signals.off(signal, onSignal);

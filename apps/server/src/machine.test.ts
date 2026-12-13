@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
 import { Machine, machineName, systemHostName } from "./machine.ts";
 import { hostname } from "node:os";
@@ -131,16 +131,21 @@ describe("the machine entity", () => {
     expect(directory.seq).toBe(1);
   });
 
-  test("watching reads the name again at each interval", async () => {
+  test("watching reads the name again at each interval", () => {
     const { directory, machine, setHostName } = setup("one");
     machine.start();
-    const stop = machine.watch(5);
-    setHostName("two");
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    stop();
-    expect(directory.get("machine", machine.id)?.data.name).toBe("two");
-    setHostName("three");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(directory.get("machine", machine.id)?.data.name).toBe("two");
+    vi.useFakeTimers();
+    try {
+      const stop = machine.watch(5);
+      setHostName("two");
+      vi.advanceTimersByTime(5);
+      stop();
+      expect(directory.get("machine", machine.id)?.data.name).toBe("two");
+      setHostName("three");
+      vi.advanceTimersByTime(50);
+      expect(directory.get("machine", machine.id)?.data.name).toBe("two");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

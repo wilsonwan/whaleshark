@@ -531,11 +531,13 @@ test("both EOFs keep the shared window charged until the destination finishes wr
 test("a failed protocol-error bye still closes the carrier and settles calls and streams once", async () => {
   let fail = false;
   let closes = 0;
+  let cause: unknown;
   const { client, connect, send, start } = setup({
     write: () => {
       if (fail) throw new Error("lost carrier");
     },
-    close: () => {
+    close: (error) => {
+      cause = error;
       closes++;
     },
   });
@@ -549,6 +551,7 @@ test("a failed protocol-error bye still closes the carrier and settles calls and
   expect(client.end?.kind).toBe("protocol_error");
   client.streamClosed();
   expect(closes).toBe(1);
+  expect(cause).toEqual(new Error("lost carrier"));
   expect(live.destroyed()).toBe(1);
   expect(pending.destroyed()).toBe(1);
   expect(await wait.result).toBe("reset");

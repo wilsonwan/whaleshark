@@ -95,12 +95,8 @@ describe("client connection", () => {
     const ids = fake.requests().map((request) => (request.type === "request" ? request.id : -1));
     expect(new Set(ids).size).toBe(3);
     const settled: number[] = [];
-    calls.forEach(
-      (call, index) =>
-        void call.then(
-          () => settled.push(index),
-          () => {},
-        ),
+    const outcomes = Promise.allSettled(
+      calls.map((call, index) => call.then(() => settled.push(index))),
     );
     fake.send(
       { type: "reply", id: ids[2]!, result: {} },
@@ -114,6 +110,11 @@ describe("client connection", () => {
       code: "internal",
       message: "Broken",
     });
+    expect((await outcomes).map((result) => result.status)).toEqual([
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ]);
     expect(settled).toEqual([2, 1]);
   });
 

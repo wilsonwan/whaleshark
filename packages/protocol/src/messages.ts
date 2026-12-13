@@ -293,13 +293,15 @@ export function parseMessage(body: Uint8Array): ParsedMessage {
   let text: string;
   try {
     text = decoder.decode(body);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     return { kind: "invalid", problem: "a message is not valid UTF-8" };
   }
   let value: unknown;
   try {
     value = JSON.parse(text);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     return { kind: "invalid", problem: "a message is not valid JSON" };
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

@@ -98,7 +98,8 @@ export class PiCheckLog extends ServerLog {
     let value: unknown;
     try {
       value = JSON.parse(text);
-    } catch {
+    } catch (caught) {
+      if (!(caught instanceof SyntaxError)) throw caught;
       return;
     }
     const pending = [{ value, field: root }];

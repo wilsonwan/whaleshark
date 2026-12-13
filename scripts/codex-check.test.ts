@@ -417,7 +417,8 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => {
     try {
       process.kill(pid, 0);
       return true;
-    } catch {
+    } catch (caught) {
+      if ((caught as NodeJS.ErrnoException).code !== "ESRCH") throw caught;
       return false;
     }
   };
@@ -968,7 +969,8 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code !== "ESRCH") throw caught;
     return false;
   }
 }
@@ -1041,11 +1043,17 @@ describe("the stop of turn 3", () => {
   });
 
   test("fails when the answer to the stop itself comes past the limit", async () => {
-    const result = await stopResult(() => new Promise((resolve) => setTimeout(resolve, 400)));
-    expect(result).toMatchObject({
-      passed: false,
-      reason: "timed out after 0.1 seconds waiting for the answer to the stop",
-    });
+    vi.useFakeTimers();
+    try {
+      const result = stopResult(() => new Promise((resolve) => setTimeout(resolve, 400)));
+      await vi.runAllTimersAsync();
+      expect(await result).toMatchObject({
+        passed: false,
+        reason: "timed out after 0.1 seconds waiting for the answer to the stop",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

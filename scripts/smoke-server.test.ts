@@ -86,10 +86,10 @@ test("passes on the check's failure, and still stops the server and removes the 
 }, 30_000);
 
 test("fails and prints the log when the server does not exit with code 0", async () => {
-  const code = await runSmoke(async ({ dataDir }) => {
+  const code = await runSmoke(async ({ dataDir }, exited) => {
     rmSync(join(dataDir, "server.sock"));
     writeFileSync(join(dataDir, "server.sock"), "");
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await exited;
     return 0;
   }, options());
   expect(code).toBe(1);

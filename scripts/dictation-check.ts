@@ -327,7 +327,7 @@ function startServer(
       reject(new Error(`The server ended before it listened: ${signal ?? `exit code ${code}`}`)),
     );
   });
-  listening.catch(() => {});
+
   return { child, listening };
 }
 

@@ -29,6 +29,7 @@ import {
   turn,
   useSessionServers,
   waitForState,
+  waitForOpenRequests,
   withoutTitleChanges,
 } from "./test-session-server.ts";
 import { withTimeout, type ProtocolClient } from "./test-support.ts";
@@ -46,25 +47,9 @@ function requestItems(items: readonly KnownItem[]): RequestItem[] {
   return items.filter((item): item is RequestItem => item.kind === "request");
 }
 
-async function waitForOpen(
-  client: ProtocolClient,
-  session: string,
-  count = 1,
-): Promise<RequestItem[]> {
-  const started = Date.now();
-  for (;;) {
-    const open = requestItems(known(await timeline(client, session))).filter(
-      (item) => item.outcome === "open",
-    );
-    if (open.length >= count) return open;
-    if (Date.now() - started > 30_000) throw new Error(`${open.length} of ${count} requests open`);
-    await sleep(20);
-  }
-}
-
 async function asked(client: ProtocolClient, session: string, script: string, count = 1) {
   await client.client.call("sessions.send", { session, text: script });
-  return waitForOpen(client, session, count);
+  return waitForOpenRequests(client, session, count);
 }
 
 function answer(client: ProtocolClient, session: string, request: string, given: Answer) {
@@ -89,13 +74,14 @@ async function snapshotOf(client: ProtocolClient, session: string) {
 }
 
 async function waitForEnd(client: ProtocolClient, session: string, from: number) {
-  const started = Date.now();
-  for (;;) {
-    const last = states(client, session, from).at(-1);
-    if (last !== undefined && last !== "working" && last !== "needs-you") return last;
-    if (Date.now() - started > 30_000) throw new Error(`The turn did not end: ${String(last)}`);
-    await sleep(20);
-  }
+  return client.waitForChange(
+    () => {
+      const last = states(client, session, from).at(-1);
+      return last !== "working" && last !== "needs-you" ? last : undefined;
+    },
+    30000,
+    () => `The turn did not end: ${states(client, session, from).at(-1)}`,
+  );
 }
 
 describe("approval", () => {
@@ -230,7 +216,7 @@ describe("question", () => {
       expect(refused.message).not.toMatch(/secret|www/);
       expect(refused.message.length).toBeLessThan(200);
     }
-    const [still] = await waitForOpen(client, session);
+    const [still] = await waitForOpenRequests(client, session);
     expect(still?.request).toBe(id);
     expect(states(client, session).at(-1)).toBe("needs-you");
   });
@@ -473,7 +459,7 @@ describe("a large request", () => {
       await sleep(10);
     }
     expect(slowestPing).toBeLessThan(2000);
-    const [request] = await waitForOpen(client, session);
+    const [request] = await waitForOpenRequests(client, session);
     expect(Buffer.byteLength(JSON.stringify(request))).toBeLessThanOrEqual(maxItemBytes);
     if (request?.details.kind !== "approval" || request.details.subject.kind !== "edit") {
       throw new Error("expected an edit approval");

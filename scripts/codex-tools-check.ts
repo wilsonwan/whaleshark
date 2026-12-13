@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { createReadStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -237,7 +238,10 @@ export async function checkTools(run: Run) {
       "Checking tool discovery",
       "Call Whaleshark session_list with startedByMe true. Reply only with OK.",
     )
-    .catch(() => undefined);
+    .catch((caught: unknown) => {
+      reportFailure("Tool discovery", caught);
+      return undefined;
+    });
   await step("resume after restart", async () => {
     try {
       checkResume(await run.read(), session);
@@ -262,7 +266,9 @@ export async function checkTools(run: Run) {
     const settled = turns.settledAfter(secret.seq);
     await view
       .waitFor("secret request", timing.turnMs, () => !!prompt() || settled())
-      .catch(() => {});
+      .catch((caught: unknown) => {
+        reportFailure("Waiting for a secret request", caught);
+      });
     const request = prompt();
     check(
       request?.kind === "request" && request.details.kind === "secret",
@@ -301,7 +307,9 @@ export async function checkTools(run: Run) {
     const ended = turns.settledAfter(held.seq);
     await view
       .waitFor("hold", timing.turnMs, () => !!view.session?.data.hold || ended())
-      .catch(() => {});
+      .catch((caught: unknown) => {
+        reportFailure("Waiting for a hold", caught);
+      });
     const hold = view.session?.data.hold;
     check(
       hold?.reason === "check" && hold.until >= before + 60000 && hold.until <= Date.now() + 60000,

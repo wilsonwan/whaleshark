@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { connect } from "node:net";
@@ -114,7 +115,8 @@ export function readRawLog(files: readonly string[]): RawLogReading {
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
-      } catch {
+      } catch (caught) {
+        if (!(caught instanceof SyntaxError)) throw caught;
         if (text.endsWith("…")) reading.cutEntries++;
         else reading.otherEntries++;
         continue;
@@ -950,8 +952,14 @@ export function turnTools(
       }),
     );
   const recover = async (seq: number) => {
-    await client.call("sessions.stop", { session: sessionId }).catch(() => {});
-    await view.waitFor("the turn to settle", timing.stopMs, settledAfter(seq)).catch(() => {});
+    await client.call("sessions.stop", { session: sessionId }).catch((caught: unknown) => {
+      reportFailure("Stopping the session", caught);
+    });
+    await view
+      .waitFor("the turn to settle", timing.stopMs, settledAfter(seq))
+      .catch((caught: unknown) => {
+        reportFailure("Waiting for the turn to settle", caught);
+      });
   };
   const observed = async (
     name: string,
@@ -1370,7 +1378,8 @@ export function sdkVersionFrom(packageJson: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(packageJson);
     return isFields(parsed) && typeof parsed.version === "string" ? parsed.version : undefined;
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof SyntaxError)) throw caught;
     return undefined;
   }
 }
@@ -1378,7 +1387,8 @@ export function sdkVersionFrom(packageJson: string): string | undefined {
 export async function readOptional(path: string | URL): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof Error && "code" in caught)) throw caught;
     return undefined;
   }
 }
@@ -1387,7 +1397,8 @@ export async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof Error && "code" in caught)) throw caught;
     return false;
   }
 }

@@ -1,3 +1,4 @@
+import { reportFailure } from "./check-failure.ts";
 import { checkSubagents } from "./codex-subagents-check.ts";
 import { checkUsage } from "./codex-usage-check.ts";
 import { checkTools, CodexToolsLog } from "./codex-tools-check.ts";
@@ -321,7 +322,8 @@ export function runProbe(options: ProbeOptions): Promise<ProbeOutcome> {
         let message: unknown;
         try {
           message = JSON.parse(line);
-        } catch {
+        } catch (caught) {
+          if (!(caught instanceof SyntaxError)) throw caught;
           continue;
         }
         if (!isFields(message)) continue;
@@ -414,7 +416,8 @@ export function readCodexRawLog(files: readonly string[]): CodexRawLog {
       let parsed: unknown;
       try {
         parsed = JSON.parse(fromAdapter ? text.slice("sent: ".length) : text);
-      } catch {
+      } catch (caught) {
+        if (!(caught instanceof SyntaxError)) throw caught;
         if (text.endsWith("…")) reading.cutEntries++;
         else reading.otherEntries++;
         continue;
@@ -968,7 +971,10 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       if (options.tools && toolsLog.hasDummy) {
         const passed = await toolsLog.verify(dataDir).then(
           () => true,
-          () => false,
+          (caught: unknown) => {
+            reportFailure("Checking stored output", caught);
+            return false;
+          },
         );
         results.push({
           name: "dummy value in storage and logs",
@@ -1064,7 +1070,8 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
             announce: (name) => out(`Running ${name}`),
           }),
         );
-      } catch {
+      } catch (caught) {
+        reportFailure("Resuming the session", caught);
         results.push({
           name: "turn 5: resume after a restart",
           passed: false,

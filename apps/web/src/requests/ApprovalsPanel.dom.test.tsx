@@ -874,8 +874,13 @@ describe("announcements", () => {
     const { source } = start([asking(approvalRequest())]);
     const answer = vi.spyOn(source, "answer");
     await open();
-    fireEvent.keyDown(document.body, { key: "Enter" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(document.body, { key: "Enter" });
+      await act(() => vi.advanceTimersByTimeAsync(50));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(answer).not.toHaveBeenCalled();
     expect(panel("Run a command")).toBeTruthy();
   });

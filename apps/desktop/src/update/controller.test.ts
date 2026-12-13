@@ -104,10 +104,12 @@ afterEach(() => {
 test.each([true, false])(
   "a daily start survives restarts even on failure (success %s)",
   async (success) => {
-    vi.useFakeTimers();
-    const original = Date.now();
+    const original = Date.UTC(2025, 0, 1);
+    vi.useFakeTimers({ now: original });
+    const starts: Array<number | undefined> = [];
+    const firstStart = original + 30000;
     feed.check.mockImplementation(async () => {
-      expect(store.read().started).toBe(Date.now());
+      starts.push(store.read().started);
       if (!success) throw Error();
       return offer;
     });
@@ -115,12 +117,14 @@ test.each([true, false])(
     await vi.advanceTimersByTimeAsync(29999);
     expect(feed.check).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
+    expect(starts).toEqual([firstStart]);
     expect(updates.snapshot().kind).toBe(success ? "available" : "failed");
     updates.stop();
     const second = await launch();
     await vi.advanceTimersByTimeAsync(86400000 - 1);
     expect(feed.check).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(30001);
+    expect(starts).toEqual([firstStart, firstStart + 86400000 + 30000]);
     expect(feed.check).toHaveBeenCalledTimes(2);
     second.updates.stop();
     vi.setSystemTime(original);
@@ -545,10 +549,11 @@ test("an upload starting during staging delays the request and download progress
 });
 
 test("the daily gate reopens exactly 24 hours after a clock correction", async () => {
-  vi.useFakeTimers();
+  const original = Date.UTC(2025, 0, 1);
+  vi.useFakeTimers({ now: original });
   const { updates } = await launch();
   await updates.check(true);
-  const corrected = Date.now() - 3600000;
+  const corrected = original - 3600000;
   vi.setSystemTime(corrected);
   await updates.check(true);
   expect(store.read().started).toBe(corrected);

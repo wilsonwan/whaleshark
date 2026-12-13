@@ -1,0 +1,28 @@
+export default {
+  valid: [
+    "function f(Date){expect(Date.now())}",
+    "const Date=Fake;expect(new Date())",
+    "let d=Date.now();d=1;d+=1;expect(d)",
+    "expect(run(Date.now()))",
+    "const data={time:Date.now()};expect(data)",
+    "expect(new Date(1))",
+    "const t=Date.now();function f(t){expect(t)}",
+    "let t=Date.now();t=2;expect(t)",
+  ],
+  invalid: [
+    "expect(Date.now() satisfies number)",
+    "let d=Date.now();d=d+1;expect(d)",
+    "let d=Date.now();d-=1;expect(d)",
+    "expect(process.hrtime()[0])",
+    "expect(result).toBeLessThan(Date.now())",
+    "const now=Date.now();expect(result).not.toBe(now)",
+    "expect(Date.now())",
+    "assert(performance.now()>0)",
+    "expect(process.hrtime())",
+    "expect(process.hrtime.bigint())",
+    "expect(new Date())",
+    "expect(new Date().getTime())",
+    "const start=Date.now();const elapsed=end-start;assert(elapsed<10)",
+    "let t;t=Date.now();expect(t)",
+  ],
+};

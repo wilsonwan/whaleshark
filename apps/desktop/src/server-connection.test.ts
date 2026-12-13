@@ -29,6 +29,7 @@ import type { ConnectionState } from "./server-state";
 
 function setup({ random = () => 0 }: { random?: () => number } = {}) {
   const sockets: FakeSocket[] = [];
+  const opened = vi.fn<(socket: FakeSocket) => void>();
   const states: ConnectionState[] = [];
   const events: ServerEvent[] = [];
   const log: string[] = [];
@@ -40,6 +41,7 @@ function setup({ random = () => 0 }: { random?: () => number } = {}) {
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);
       sockets.push(socket);
+      queueMicrotask(() => opened(socket));
       return {
         write: (bytes) => socket.write(bytes),
         unsentBytes: () => socket.unsent,
@@ -55,7 +57,7 @@ function setup({ random = () => 0 }: { random?: () => number } = {}) {
   });
   connection.start();
   const last = () => sockets.at(-1)!;
-  return { connection, sockets, states, events, log, last };
+  return { connection, sockets, states, events, log, last, opened };
 }
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -218,13 +220,11 @@ describe("back-off", () => {
     fail = (socket: FakeSocket) => socket.events.failed({ code: "ENOENT", message: "gone" }),
   ) {
     const from = context.sockets.length - 1;
+    await settle();
+    context.opened.mockImplementation(fail);
     fail(context.last());
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      const count = context.sockets.length;
-      await vi.advanceTimersByTimeAsync(10);
-      if (context.sockets.length > count) fail(context.last());
-    }
+    await vi.advanceTimersByTimeAsync(ms);
+    context.opened.mockReset();
     const times = context.sockets.slice(from).map((socket) => socket.openedAt);
     return times.slice(1).map((time, index) => time - times[index]!);
   }

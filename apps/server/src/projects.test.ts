@@ -308,14 +308,24 @@ describe("the handlers", () => {
     const db = memoryDatabase();
     const directory = new Directory();
     const handlers = setupHandlers({ db, directory, home: "/", dataDir: "/nonexistent" });
-    const client = setupConnection({ handlers, directory });
+    let replied!: () => void;
+    const reply = new Promise<void>((resolve) => {
+      replied = resolve;
+    });
+    const client = setupConnection({
+      handlers,
+      directory,
+      onMessage(message) {
+        if (message.type === "reply" && message.id === 1) replied();
+      },
+    });
     client.hello();
     const seq = directory.seq;
     db.exec(
       "CREATE TEMP TRIGGER refuse BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT, 'disk full'); END",
     );
     client.request(1, "projects.add", { path: "/" });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await reply;
     expect(client.sent).toContainEqual({
       type: "reply",
       id: 1,

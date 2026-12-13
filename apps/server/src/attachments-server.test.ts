@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { watch, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -15,7 +15,8 @@ import {
   entityData,
   known,
   refusal,
-  sleep,
+  waitForEmptyQueue,
+  waitForTimeline,
   start,
   startSession,
   stop,
@@ -58,11 +59,27 @@ const partials = () =>
     ? readdirSync(attachmentsFolder()).filter((entry) => entry.endsWith(".part"))
     : [];
 
-async function until(done: () => boolean | Promise<boolean>, what: string, timeoutMs = 60_000) {
-  const begun = Date.now();
-  while (!(await done())) {
-    if (Date.now() - begun > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
-    await sleep(20);
+async function waitForPartial() {
+  const ready = () => {
+    const names = partials();
+    return names.length === 1 && statSync(join(attachmentsFolder(), names[0]!)).size === 50;
+  };
+  let watcher: ReturnType<typeof watch> | undefined;
+  try {
+    await withTimeout(
+      new Promise<void>((resolve, reject) => {
+        const check = () => {
+          if (ready()) resolve();
+        };
+        watcher = watch(dataDir, { recursive: true }, check);
+        watcher.on("error", reject);
+        check();
+      }),
+      60000,
+      "the partial file to hold 50 bytes",
+    );
+  } finally {
+    watcher?.close();
   }
 }
 
@@ -90,12 +107,6 @@ const users = (list: TimelineItem[]) => known(list).filter((item) => item.kind =
 
 const agentTexts = (list: TimelineItem[]) =>
   known(list).flatMap((item) => (item.kind === "agent" ? [item.text] : []));
-
-const settled = (client: ProtocolClient, session: string) =>
-  until(async () => {
-    const data = await entityData(client, "session", session);
-    return data.state === "done" && data.queue?.count === 0;
-  }, `session ${session} to be done with an empty queue`);
 
 const line = (attachment: Attachment, bytes: Uint8Array) =>
   `${attachment.kind} ${attachment.name} ${attachment.size} ${sha256(bytes)}`;
@@ -288,12 +299,7 @@ describe("uploading", () => {
       .call("attachments.upload", { name: "half.txt", size: 100, transfer: 3 })
       .catch(() => {});
     client.socket.write(encodeDataFrame(3, text(50)));
-    await until(
-      () =>
-        partials().length === 1 &&
-        statSync(join(attachmentsFolder(), partials()[0] ?? "")).size === 50,
-      "the partial file to hold 50 bytes",
-    );
+    await waitForPartial();
     client.close();
     await server.waitForLog(/^The upload of attachment \S+ failed: its connection closed$/m);
     expect(partials()).toEqual([]);
@@ -309,12 +315,7 @@ describe("uploading", () => {
       .call("attachments.upload", { name: "half.txt", size: 100, transfer: 3 })
       .catch(() => {});
     client.socket.write(encodeDataFrame(3, text(50)));
-    await until(
-      () =>
-        partials().length === 1 &&
-        statSync(join(attachmentsFolder(), partials()[0] ?? "")).size === 50,
-      "the partial file to hold 50 bytes",
-    );
+    await waitForPartial();
     server.child.kill("SIGKILL");
     await withTimeout(server.exited, 10_000, "the server to exit");
     expect(partials()).toHaveLength(1);
@@ -356,7 +357,7 @@ describe("sending with attachments", () => {
     const bytes = png(300);
     const image = await upload(client, "shot.png", bytes);
     await send(client, session, "", [image.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(users(list)).toEqual([expect.objectContaining({ text: "", attachments: [image] })]);
     expect(stateById()).toEqual({ [image.id]: "sent" });
@@ -371,7 +372,7 @@ describe("sending with attachments", () => {
     const image = await upload(client, "a.png", imageBytes);
     const file = await upload(client, "b.txt", fileBytes);
     await send(client, session, "attachments", [image.id, file.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(agentTexts(await items(client, session))).toEqual([
       `${line(image, imageBytes)}\n${line(file, fileBytes)}`,
     ]);
@@ -384,19 +385,23 @@ describe("sending with attachments", () => {
       expect.objectContaining({ kind: "follow-up", attachments: [queued] }),
     ]);
     expect(stateById()[queued.id]).toBe("queued");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(agentTexts(await items(client, session)).at(-1)).toBe(line(queued, queuedBytes));
 
     const steeredBytes = png(128);
     const steered = await upload(client, "steered.png", steeredBytes);
     await client.client.call("sessions.send", { session, text: "late-steer" });
-    await until(
+    await waitForTimeline(
+      session,
       async () =>
-        agentTexts(await items(client, session)).includes("Waiting for a steered message."),
-      "late-steer's message",
+        agentTexts(await items(client, session)).includes("Waiting for a steered message.")
+          ? true
+          : undefined,
+      60000,
+      () => "Missing late-steer message",
     );
     await send(client, session, "look", [steered.id], "steer");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(agentTexts(list)).toContain(`Steered: look\n${line(steered, steeredBytes)}`);
     expect(users(list).map((item) => item.attachments)).toEqual([
@@ -425,7 +430,7 @@ describe("sending with attachments", () => {
     await client.client.call("sessions.stop", { session });
     expect((await entityData(client, "session", session)).state).toBe("stopped");
     await send(client, session, "again", [first.id, second.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(users(await items(client, session)).at(-1)).toMatchObject({
       text: "again",
       attachments: [first, second],
@@ -444,7 +449,7 @@ describe("sending with attachments", () => {
       expect.objectContaining({ kind: "steer", attachments: [file] }),
     ]);
     expect(stateById()).toEqual({ [file.id]: "queued" });
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(users(list).at(-1)).toMatchObject({ text: "attachments", attachments: [file] });
     expect(agentTexts(list).at(-1)).toBe(line(file, bytes));
@@ -458,7 +463,7 @@ describe("sending with attachments", () => {
     const sent = await upload(client, "sent.txt", text(10));
     const gone = await upload(client, "gone.txt", text(10));
     await send(client, session, "first", [sent.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(await refusal(send(client, session, "again", [sent.id]))).toEqual({
       code: "already_sent",
       message: `The attachment "${sent.id}" is already on a message`,
@@ -514,7 +519,7 @@ describe("sending with attachments", () => {
     expect(await items(client, session)).toEqual([]);
     expect(stateById()).toEqual({ [image.id]: "pending", [file.id]: "pending" });
     await send(client, session, "attachments", [file.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(stateById()).toEqual({ [image.id]: "pending", [file.id]: "sent" });
   });
 });

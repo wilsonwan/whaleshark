@@ -94,7 +94,8 @@ export function matchesFile(path: string, expected?: Buffer) {
       readSync(file, bytes) === expected.length &&
       bytes.subarray(0, expected.length).equals(expected)
     );
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof Error && "code" in caught)) throw caught;
     return false;
   } finally {
     if (file !== undefined) closeSync(file);

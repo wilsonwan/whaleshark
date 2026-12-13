@@ -27,7 +27,7 @@ import {
   known,
   refusal,
   root,
-  sleep,
+  waitForTimeline,
   start,
   startSession,
   states,
@@ -70,16 +70,6 @@ function needlesOf({ value, random }: { value: string; random: string }): Buffer
 }
 
 const hashOf = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
-
-async function until<T>(found: () => T | undefined | Promise<T | undefined>, what: string) {
-  const begun = Date.now();
-  for (;;) {
-    const value = await found();
-    if (value !== undefined) return value;
-    if (Date.now() - begun > 30_000) throw new Error(`Timed out waiting for ${what}`);
-    await sleep(20);
-  }
-}
 
 async function startServer(): Promise<{ server: ServerProcess; url: string }> {
   const server = await start("sessions", { [sinkVariable]: sink.path });
@@ -225,10 +215,15 @@ describe("the secret scripts", () => {
 
   test("tools-secret-cancel: the agent cancels after a second, the request is cancelled, the session works again, and the turn ends", async () => {
     const { client, session, request, from } = await ask("tools-secret-cancel");
-    await until(async () => {
-      const [item] = await requestItems(client, session);
-      return item?.outcome === "cancelled" ? item : undefined;
-    }, "the request to be cancelled");
+    await waitForTimeline(
+      session,
+      async () => {
+        const [item] = await requestItems(client, session);
+        return item?.outcome === "cancelled" ? item : undefined;
+      },
+      30000,
+      () => "The request was not cancelled",
+    );
     await finished(client, session, from);
     expect(distinct(states(client, session, from))).toEqual([
       "working",
@@ -277,10 +272,15 @@ describe("how it ends", () => {
     expect(open).toMatchObject({ details: { kind: "secret", label: secretLabel, reason: null } });
     server.child.stderr!.pause();
     await mcp.close();
-    await until(async () => {
-      const [item] = await requestItems(client, session);
-      return item?.outcome === "cancelled" ? item : undefined;
-    }, "the request to be cancelled");
+    await waitForTimeline(
+      session,
+      async () => {
+        const [item] = await requestItems(client, session);
+        return item?.outcome === "cancelled" ? item : undefined;
+      },
+      30000,
+      () => "The request was not cancelled",
+    );
     expect(distinct(states(client, session, from)).slice(-2)).toEqual(["needs-you", "working"]);
     const closed = `Closed the secret ${(open as RequestItem).request} in session ${session} as cancelled`;
     expect(server.stderr()).not.toContain(closed);
@@ -423,7 +423,7 @@ describe("the secret stays out of everything", () => {
     const made = madeValue();
     await give(first, session, (open as RequestItem).request, made.value);
     await finished(first, session, from);
-    await until(
+    await watcher.waitForChange(
       () =>
         watcher.events.some(
           (event) =>
@@ -434,7 +434,8 @@ describe("the secret stays out of everything", () => {
         )
           ? true
           : undefined,
-      "the watcher to see the last message",
+      30000,
+      () => "The watcher did not see the last message",
     );
     const bytes = Buffer.concat(received);
     expect(bytes.includes(Buffer.from(secretLabel))).toBe(true);
@@ -477,9 +478,11 @@ describe("answers that meet", () => {
     client.socket.end();
     const watcher = await connect();
     const last = `${secretHashPrefix}${hashOf(made.value)}`;
-    await until(
+    await waitForTimeline(
+      session,
       async () => ((await agentTexts(watcher, session)).at(-1) === last ? true : undefined),
-      "the agent's last message",
+      30000,
+      () => "The agent did not send its last message",
     );
     expect(await requestItems(watcher, session)).toMatchObject([{ outcome: "answered" }]);
     expect(sink.ended(secretTool)).toHaveLength(1);

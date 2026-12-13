@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { RuleTester } from "vite-plus/lint/plugins-dev";
 import { describe, test, expect } from "vite-plus/test";
-import plugin from "./app-boundary.ts";
+import plugin from "./lint/index.ts";
 
 RuleTester.describe = describe;
 RuleTester.it = test;

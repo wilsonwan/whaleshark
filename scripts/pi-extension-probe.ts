@@ -6,7 +6,8 @@ import type register from "../apps/server/src/pi-extension.ts";
 if (process.argv[2] === "--child") {
   try {
     process.exit(fstatSync(3).isSocket() ? 1 : 0);
-  } catch {
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code !== "EBADF") throw caught;
     process.exit(0);
   }
 }
@@ -23,7 +24,8 @@ extension.default(api);
 try {
   fstatSync(3);
   process.exitCode = 1;
-} catch {
+} catch (caught) {
+  if ((caught as NodeJS.ErrnoException).code !== "EBADF") throw caught;
   const child = spawnSync(
     process.execPath,
     ["--disable-sigusr1", import.meta.filename, "--child"],

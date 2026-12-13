@@ -324,7 +324,8 @@ export type ForgeAutoMerge = z.output<typeof autoMerge>;
 function fits(value: unknown, mib = 1) {
   try {
     return byteLength(JSON.stringify(value)) <= mib * 1024 * 1024;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
     return false;
   }
 }

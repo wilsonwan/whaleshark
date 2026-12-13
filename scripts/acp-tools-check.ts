@@ -34,7 +34,8 @@ export function secretResult(items: readonly TimelineItem[], length: number | un
         input[key] === value &&
         (name !== "ask_for_secret" || item.tool.output?.includes("[secret]") === true)
       );
-    } catch {
+    } catch (caught) {
+      if (!(caught instanceof SyntaxError)) throw caught;
       return false;
     }
   };

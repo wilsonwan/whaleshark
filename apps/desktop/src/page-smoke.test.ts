@@ -13,8 +13,10 @@ afterEach(() => {
 });
 
 test("an empty downloads folder passes on the first look", async () => {
-  await waitForEmptyDownloads(() => []);
-  expect(performance.now()).toBe(0);
+  const read = vi.fn(() => []);
+  await waitForEmptyDownloads(read);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test.each([10, 5000])("passes as soon as Chromium removes its entry at %i ms", async (at) => {
