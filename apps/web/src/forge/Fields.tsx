@@ -22,7 +22,14 @@ function Remaining({ text, limit }: { text: string; limit: number }) {
   ) : null;
 }
 
-function Related({ label, draft, repository, change, issue }: FieldProps & { label: string }) {
+function Related({
+  label,
+  draft,
+  repository,
+  change,
+  issue,
+  mismatch: invalidate,
+}: FieldProps & { label: string }) {
   const [query, setQuery] = useState("");
   const [page, show] = useState<Reply<"issues">>();
   const [mismatch, setMismatch] = useState(false);
@@ -36,6 +43,7 @@ function Related({ label, draft, repository, change, issue }: FieldProps & { lab
       (result) => {
         if (repositoryKey(result.repository) !== repositoryKey(repository)) {
           show(undefined);
+          invalidate?.();
           setMismatch(true);
         } else show(result);
       },

@@ -162,7 +162,19 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
         <Filters fields={fields} change={change} />
       </div>
       {tab === "issues" && page && (
-        <Writes target={page} stale={load.stale || page.fields !== fields} reload={refresh} />
+        <Writes
+          target={page}
+          stale={load.stale || page.fields !== fields}
+          reload={refresh}
+          list={
+            valid?.tab === "issues"
+              ? {
+                  read: () => forge.issues({ filter: valid.value, limit: 30, refresh: true }),
+                  accept: (value) => setPage({ ...accumulate(value), fields }),
+                }
+              : undefined
+          }
+        />
       )}
       {!valid && (
         <p role="alert">

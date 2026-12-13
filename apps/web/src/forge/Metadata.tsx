@@ -110,8 +110,10 @@ export function Metadata(props: FieldProps) {
           !active() ||
           repositoryKey(reply.value.repository) !== repositoryKey(repository) ||
           ("issue" in reply.value && reply.value.issue.number !== issue?.number)
-        )
+        ) {
+          if (active()) props.mismatch?.();
           return failed<never>("The repository or issue changed. Load again.");
+        }
       }
       const before = await verify();
       if (before) return before;

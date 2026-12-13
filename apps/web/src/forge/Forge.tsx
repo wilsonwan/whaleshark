@@ -124,6 +124,7 @@ function Repository({
     (forge.current?.() ?? true) &&
     (!source.forMachine || source.forMachine(view.machine) === source) &&
     !!source.getState()?.projects.some((p) => p.id === view.project && p.machine === view.machine);
+  const [reads] = useState(() => new Set<() => void>());
   const memory = navigation.projectMemory(view.project, forge.current);
   if (message)
     return (
@@ -134,6 +135,7 @@ function Repository({
   return (
     <ForgeContext.Provider
       value={{
+        reads,
         work: memory.work,
         view,
         current,

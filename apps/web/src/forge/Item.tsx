@@ -150,13 +150,16 @@ export function Item() {
           stale={load.stale}
           reload={refresh}
           accept={(source) => {
-            setDetail({
-              ...detail,
-              source,
-              row: "run" in source ? source.run : source.issue,
-              verify: verifyItem(forge, source),
-              revision: detail.revision + 1,
-            });
+            setDetail(
+              (latest) =>
+                latest && {
+                  ...latest,
+                  source,
+                  row: "run" in source ? source.run : source.issue,
+                  verify: verifyItem(forge, source),
+                  revision: latest.revision + 1,
+                },
+            );
           }}
         />
       )}

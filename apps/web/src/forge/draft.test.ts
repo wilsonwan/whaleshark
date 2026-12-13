@@ -167,3 +167,11 @@ test("explicitly rebasing keeps edits and takes untouched text from the new vers
   });
   expect(rebase(draft, { ...issue, cut: true, body: "partial" }, next).body).toBe("theirs");
 });
+
+test("an edit identical to the next cut excerpt is still an edit", () => {
+  const cut = { ...issue, cut: true, body: "mine" };
+  const changes = { ...initial("editIssue", issue), title: "new", body: "mine" };
+  const compared = rebase(changes, issue, cut);
+  expect(prepare("editIssue", compared, cut)).toBeTypeOf("string");
+  expect(rebase(compared, cut, { ...issue, body: "mine and more" }).body).toBe("mine");
+});

@@ -87,6 +87,7 @@ export async function inspect(
   target: Target,
   login: string,
   active: () => boolean,
+  list?: () => ReturnType<ForgeSource["issues"]>,
 ) {
   const repo = repositoryKey(target.repository);
   const issue = "issue" in target ? target.issue : undefined;
@@ -98,7 +99,7 @@ export async function inspect(
     ? await forge.issue({ number: issue.number, refresh: true })
     : run
       ? await forge.run({ run: run.id, refresh: true })
-      : await forge.issues({ limit: 1, refresh: true });
+      : await (list?.() ?? forge.issues({ limit: 1, refresh: true }));
   if (!reply.ok) return reply;
   const value = reply.value;
   if (

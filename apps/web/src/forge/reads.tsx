@@ -7,6 +7,7 @@ import type { ForgeSource } from "./source";
 import type { ForgeView } from "./navigation";
 
 export interface Access {
+  reads?: Set<() => void>;
   work?: ReturnType<typeof import("./work").projectWork>;
   verify?: Verify;
   view: ForgeView;
@@ -19,7 +20,7 @@ export const ForgeContext = createContext<Access | null>(null);
 export const useForge = () => useContext(ForgeContext)!;
 
 export function useRead(item?: Verify) {
-  const { current, forge, unavailable, verify = item } = useForge();
+  const { current, forge, reads, unavailable, verify = item } = useForge();
   const serial = useRef(0);
   const pending = useRef(false);
   const [busy, showBusy] = useState(false);
@@ -28,13 +29,14 @@ export function useRead(item?: Verify) {
     showBusy(next);
   }
   const [error, setError] = useState<{ message: string; retry: () => void }>();
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    reads?.add(cancel);
+    return () => {
+      reads?.delete(cancel);
       pending.current = false;
       serial.current++;
-    },
-    [],
-  );
+    };
+  }, [reads]);
   function cancel() {
     serial.current++;
     setBusy(false);

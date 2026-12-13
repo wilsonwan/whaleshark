@@ -20,6 +20,7 @@ export type Form =
 export interface Draft {
   title: string;
   body: string;
+  editedBeforeCut?: boolean;
   labels: string[];
   assignees: string[];
   label: string;
@@ -55,10 +56,12 @@ export function posted(draft: Draft): Draft {
 }
 
 export function rebase(draft: Draft, before: ForgeIssue, after: ForgeIssue): Draft {
+  const edited = before.cut ? draft.editedBeforeCut : draft.body !== before.body;
   return {
     ...draft,
+    editedBeforeCut: after.cut && edited,
     title: draft.title === before.title ? after.title : draft.title,
-    body: before.cut || draft.body === before.body ? after.body : draft.body,
+    body: edited ? draft.body : after.body,
   };
 }
 
@@ -150,7 +153,8 @@ export function prepare(form: Form, draft: Draft, issue?: ForgeIssue): string | 
     case "editIssue": {
       const changeTitle = draft.title !== issue.title && title !== issue.title;
       const changeBody = body !== issue.body;
-      if (changeBody && issue.cut) return "The body was cut short. Only the title can be edited.";
+      if ((changeBody || draft.editedBeforeCut) && issue.cut)
+        return "The body was cut short. Only the title can be edited.";
       if (!changeTitle && !changeBody) return "Change the title or body to save.";
       return (forge, checks) =>
         forge.editIssue({

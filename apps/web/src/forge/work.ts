@@ -8,6 +8,7 @@ export interface Editing {
   draft: Draft;
   original?: ForgeIssue;
   conflict?: boolean;
+  retired?: boolean;
 }
 
 export interface Work {
@@ -45,4 +46,33 @@ export function advice({ code, message }: Failure) {
     invalid_params: "Check the values and try again.",
   };
   return [message, help[code ?? ""]].filter(Boolean).join(" ");
+}
+
+export function classifyFailure({ code, message }: Failure) {
+  const commented = message.startsWith("Commented. ");
+  const outcome = commented ? message.slice("Commented. ".length) : message;
+  const confirmed =
+    /^Created issue #[1-9][0-9]*\./.test(outcome) ||
+    [
+      "Edited the issue.",
+      "Changed the issue state.",
+      "GitHub accepted the request.",
+      "GitHub accepted the cancellation.",
+      "GitHub accepted the rerun.",
+    ].some((prefix) => outcome.startsWith(prefix));
+  const uncertain =
+    !confirmed && (code === "uncertain" || outcome.startsWith("The change may have happened."));
+  const blocked =
+    confirmed ||
+    uncertain ||
+    code === "forge_rate_limited" ||
+    code === "forge_signed_out" ||
+    code === "forge_unavailable";
+  return {
+    confirmed,
+    uncertain,
+    commented,
+    blocked,
+    conflict: !blocked && code === "forge_conflict",
+  };
 }

@@ -10,7 +10,9 @@ import { renderApp } from "../test/app";
 import { project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
-import { projectWork, remember } from "./work";
+import * as overlays from "../shell/overlays";
+import { registerMove } from "../worktrees/move-command";
+import { classifyFailure, projectWork, remember } from "./work";
 import { initial } from "./draft";
 
 const region = () => screen.getByRole("region", { name: "Forge actions" });
@@ -143,12 +145,18 @@ test("comments guard shortcuts, take one request and keep edits made after sendi
   change("Comment", "first");
   const enter = (extra = {}) =>
     fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...extra });
-  enter({ repeat: true });
-  enter({ isComposing: true });
+  await act(async () => {
+    enter({ repeat: true });
+  });
+  await act(async () => {
+    enter({ isComposing: true });
+  });
   act(() => openPalette());
-  fireEvent.keyDown(document.querySelector("textarea[aria-label=Comment]")!, {
-    key: "Enter",
-    ctrlKey: true,
+  await act(async () => {
+    fireEvent.keyDown(document.querySelector("textarea[aria-label=Comment]")!, {
+      key: "Enter",
+      ctrlKey: true,
+    });
   });
   act(() => closePalette());
   expect(send).not.toHaveBeenCalled();
@@ -234,7 +242,9 @@ test("a failed run uses its opaque id, accepts an unchanged result and ignores a
   expect(send).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1002", failedOnly: true });
   expect(region().textContent).toContain("Rerun request accepted.");
   await press("Rerun all jobs");
-  fireEvent.click(button("Rerun all jobs"), { detail: 2 });
+  await act(async () => {
+    fireEvent.click(button("Rerun all jobs"), { detail: 2 });
+  });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.lastCall?.[0]).toEqual({ ...checks, run: "1002", failedOnly: false });
 });
@@ -309,6 +319,11 @@ test.each(["forge_rate_limited", "forge_no_permission", "uncertain", "forge_fail
       expect(button("Post comment").hasAttribute("disabled")).toBe(true);
       await press("Load again");
       expect(field("Comment").value).toBe("held");
+      if (code !== "forge_rate_limited") {
+        expect(button("Post comment").hasAttribute("disabled")).toBe(true);
+        change("Comment", "new text");
+        expect(button("Post comment").hasAttribute("disabled")).toBe(false);
+      }
     }
     expect(send).toHaveBeenCalledTimes(1);
   },
@@ -488,7 +503,7 @@ test("duplicate closing uses an issue selected in this repository, and changed f
   });
 });
 
-test.each(["headCommit", "attempt", "workflow", "number", "canCancel"] as const)(
+test.each(["id", "headCommit", "attempt", "workflow", "number", "canCancel"] as const)(
   "a changed %s cancels a confirmed stop",
   async (key) => {
     const forge = await open(1003);
@@ -497,6 +512,7 @@ test.each(["headCommit", "attempt", "workflow", "number", "canCancel"] as const)
     if (!r.ok) throw Error();
     Object.assign(r.value.run, {
       [key]: {
+        id: "1004",
         headCommit: "b".repeat(40),
         attempt: 2,
         workflow: "another",
@@ -608,4 +624,473 @@ test("an open dialog blocks both local Enter handlers and a held key cannot conf
   await press("Close issue");
   const confirm = within(screen.getByRole("dialog")).getByText("Confirm");
   expect(fireEvent.keyDown(confirm, { key: "Enter", repeat: true })).toBe(false);
+});
+
+test("a confirmed creation reported as an error retires the submitted draft until reload", async () => {
+  const forge = setup();
+  const send = vi
+    .spyOn(forge, "createIssue")
+    .mockResolvedValue(failed("Created issue #42. Load it again.", "forge_failed"));
+  await command("issues");
+  await press("New issue");
+  change("Title", "once");
+  await press("Create issue");
+  expect(button("New issue").hasAttribute("disabled")).toBe(true);
+  expect(region().textContent).toContain("Created issue #42");
+  await press("Load again");
+  await press("New issue");
+  expect(field("Title").value).toBe("");
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test.each(["before", "during"] as const)(
+  "a foreign issue search %s verification blocks creation until reload",
+  async (when) => {
+    const forge = setup();
+    const send = vi.spyOn(forge, "createIssue");
+    await command("issues");
+    await press("New issue");
+    change("Title", "keep");
+    const held = deferred<Outcome<Reply<"issues">>>();
+    const page = await forge.issues({});
+    if (!page.ok) throw Error();
+    page.value.repository.name = "foreign";
+    vi.spyOn(forge, "issues").mockReturnValueOnce(held.promise);
+    await press("Search issues");
+    const account = deferred<Outcome<Reply<"account">>>();
+    if (when === "during") {
+      vi.spyOn(forge, "account").mockReturnValueOnce(account.promise);
+      await press("Create issue");
+    }
+    await act(async () => held.resolve(page));
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "ada" })));
+    await press("Create issue");
+    expect(send).not.toHaveBeenCalled();
+    expect(button("Create issue").hasAttribute("disabled")).toBe(true);
+    await press("Load again");
+    expect(field("Title").value).toBe("keep");
+    expect(button("Create issue").hasAttribute("disabled")).toBe(false);
+  },
+);
+
+test("a foreign metadata verification blocks Apply until reload", async () => {
+  const forge = await open();
+  const item = await forge.issue({ number: 2 });
+  if (!item.ok) throw Error();
+  item.value.repository.name = "foreign";
+  vi.spyOn(forge, "issue").mockResolvedValueOnce(item);
+  await press("Labels");
+  expect(button("Apply").hasAttribute("disabled")).toBe(true);
+  await press("Load again");
+  expect(button("Apply").hasAttribute("disabled")).toBe(false);
+});
+
+test("a refresh started during an edit cannot overwrite the fresh item", async () => {
+  const forge = await open();
+  const held = deferred<Outcome<Reply<"editIssue">>>();
+  const edit = forge.editIssue;
+  const send = vi.spyOn(forge, "editIssue").mockReturnValueOnce(held.promise);
+  await press("Edit");
+  change("Title", "saved title");
+  await press("Save");
+  const old = await forge.issue({ number: 2 });
+  const refresh = deferred<Outcome<Reply<"issue">>>();
+  const read = vi.spyOn(forge, "issue").mockReturnValueOnce(refresh.promise);
+  await command("refresh");
+  const result = await edit(send.mock.calls[0]![0]);
+  await act(async () => held.resolve(result));
+  await act(async () => refresh.resolve(old));
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("saved title");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(region().textContent).toContain("Issue saved.");
+});
+
+test("reopening invalidates an earlier child search", async () => {
+  const forge = await open();
+  await press("Close");
+  await press("Close issue");
+  await confirm();
+  await press("Add sub-issue");
+  const held = deferred<Outcome<Reply<"issues">>>();
+  const old = await forge.issues({});
+  vi.spyOn(forge, "issues").mockReturnValueOnce(held.promise);
+  await press("Search issues");
+  await press("Reopen");
+  await act(async () => held.resolve(old));
+  expect(within(region()).queryByRole("button", { name: /^#3 / })).toBeNull();
+  expect(button("Search issues").hasAttribute("disabled")).toBe(false);
+});
+
+test.each(["dismiss", "focus", "new draft"] as const)(
+  "a late creation after %s updates the list without taking focus",
+  async (mode) => {
+    const forge = setup();
+    const held = deferred<Outcome<Reply<"createIssue">>>();
+    const create = forge.createIssue;
+    const send = vi.spyOn(forge, "createIssue").mockReturnValueOnce(held.promise);
+    await command("issues");
+    await press("New issue");
+    change("Title", "created title");
+    await press("Create issue");
+    if (mode === "dismiss") await press("Cancel");
+    if (mode === "focus") screen.getByRole("button", { name: "Search" }).focus();
+    if (mode === "new draft") {
+      change("Title", "next");
+      field("Title").focus();
+    }
+    const focus = document.activeElement;
+    const result = await create(send.mock.calls[0]![0]);
+    if (!result.ok) throw Error();
+    await act(async () =>
+      held.resolve(
+        ok({ ...result.value, metadataFailed: "metadata warning", parentFailed: "parent warning" }),
+      ),
+    );
+    expect(currentView(getHistory())).not.toHaveProperty("item");
+    expect(document.activeElement).toBe(focus);
+    expect(row(160)?.textContent).toContain("created title");
+    expect(region().textContent).toContain("metadata warning parent warning");
+    if (mode === "new draft") expect(field("Title").value).toBe("next");
+  },
+);
+
+test("an edited body survives comparison through a cut and then a complete version", async () => {
+  const forge = await open();
+  const item = await forge.issue({ number: 2 });
+  if (!item.ok) throw Error();
+  await press("Edit");
+  change("Body", "my unsaved body");
+  for (const cut of [true, false]) {
+    item.value.issue = {
+      ...item.value.issue,
+      cut,
+      updatedAt: item.value.issue.updatedAt + 1,
+      body: cut ? "partial" : "complete",
+    };
+    vi.spyOn(forge, "issue").mockResolvedValueOnce(ok({ ...item.value }));
+    await command("refresh");
+    await press("Use latest version");
+    expect(field("Body").value).toBe("my unsaved body");
+  }
+});
+
+test("server outcomes distinguish accepted, uncertain, partial, conflict and refused changes", () => {
+  for (const message of [
+    "Created issue #42. Load it again.",
+    "Edited the issue. Load it again.",
+    "Changed the issue state. Load it again.",
+    "GitHub accepted the request. Load the issue again.",
+    "GitHub accepted the cancellation. Load the run again.",
+    "GitHub accepted the rerun. Load the run again.",
+  ]) {
+    expect(classifyFailure({ code: "forge_failed", message: message + " More details." })).toEqual({
+      confirmed: true,
+      uncertain: false,
+      blocked: true,
+      commented: false,
+      conflict: false,
+    });
+  }
+  expect(
+    classifyFailure({ message: "Commented. Changed the issue state. Load it again." }),
+  ).toMatchObject({ commented: true, confirmed: true, blocked: true });
+  expect(
+    classifyFailure({ message: "Commented. The change may have happened. Load the item again." }),
+  ).toMatchObject({ commented: true, uncertain: true, blocked: true });
+  expect(classifyFailure({ message: "Commented. Refused." })).toMatchObject({
+    commented: true,
+    confirmed: false,
+    uncertain: false,
+  });
+  expect(classifyFailure({ message: "Refused.", code: "forge_conflict" })).toMatchObject({
+    conflict: true,
+    blocked: false,
+  });
+  for (const code of ["forge_signed_out", "forge_rate_limited", "forge_unavailable", "uncertain"])
+    expect(classifyFailure({ message: "Wait", code }).blocked).toBe(true);
+  expect(classifyFailure({ message: "No. Created issue #2.", code: "forge_failed" })).toEqual({
+    confirmed: false,
+    uncertain: false,
+    commented: false,
+    blocked: false,
+    conflict: false,
+  });
+});
+
+test.each([
+  ["createIssue", 0, "New issue", "Create issue"],
+  ["editIssue", 2, "Edit", "Save"],
+  ["addComment", 2, "Comment", "Post comment"],
+  ["setIssueState", 2, "Close", "Close issue"],
+  ["setIssueState", 7, "Reopen", "Reopen"],
+  ["setLabels", 2, "Labels", "Apply"],
+  ["setAssignees", 2, "Assignees", "Apply"],
+  ["setMilestone", 2, "Milestone", "Apply"],
+  ["addSubIssue", 2, "Add sub-issue", "Add"],
+  ["removeSubIssue", 1, "Remove #2", "Remove #2"],
+  ["rerunRun", 1002, "Rerun all jobs", "Rerun all jobs"],
+  ["rerunRun", 1002, "Rerun failed jobs", "Rerun failed jobs"],
+  ["cancelRun", 1003, "Cancel run", "Cancel run"],
+] as const)(
+  "an immediate refusal sends once on double click for %s on %i via %s",
+  async (method, n, op, primary) => {
+    const forge = setup();
+    if (n === 7) await forge.setIssueState({ ...checks, number: 7, state: "open" });
+    await command(n > 1000 ? "runs" : "issues");
+    if (n) await click(row(n));
+    if (n === 7) {
+      await press("Close");
+      await press("Close issue");
+      await confirm();
+    }
+    const send = vi
+      .spyOn(forge, method)
+      .mockResolvedValue(failed<never>("Refused.", "forge_no_permission"));
+    if (op !== primary) await press(op);
+    if (op === "New issue" || op === "Edit") change("Title", "test title");
+    if (op === "Comment") change("Comment", "body");
+    if (op === "Add sub-issue") {
+      await press("Search issues");
+      await press(/^#6 /);
+    }
+    const asks = op === "Close" || op === "Remove #2" || op === "Cancel run";
+    for (const detail of [1, 2]) {
+      if (asks) await press(primary);
+      const action = asks
+        ? within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm" })
+        : button(primary);
+      expect(action.hasAttribute("disabled")).toBe(false);
+      await act(async () => {
+        fireEvent.click(action, { detail });
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
+test.each(["repeat", "composition", "plain Enter", "palette", "move dialog"] as const)(
+  "a %s key event alone cannot submit a comment",
+  async (mode) => {
+    const forge = await open();
+    const send = vi.spyOn(forge, "addComment");
+    await press("Comment");
+    change("Comment", "unsent");
+    const palette = vi.spyOn(overlays, "overlayOpen").mockReturnValue(mode === "palette");
+    const clear = registerMove(mode === "move dialog", () => false);
+    try {
+      await act(async () => {
+        fireEvent.keyDown(field("Comment"), {
+          key: "Enter",
+          ctrlKey: mode !== "plain Enter",
+          repeat: mode === "repeat",
+          isComposing: mode === "composition",
+        });
+      });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      clear();
+      palette.mockRestore();
+    }
+    fireEvent.keyDown(field("Comment"), { key: "Escape" });
+    expect(within(region()).queryByLabelText("Comment")).toBeNull();
+    await press("Comment");
+    expect(field("Comment").value).toBe("unsent");
+  },
+);
+
+test("new issue is list-only and a confirmation hides commands", async () => {
+  await open();
+  expect(cmd("newIssue").available()).toBe(false);
+  expect(cmd("comment").available()).toBe(true);
+  await press("Close");
+  await press("Close issue");
+  expect(cmd("comment").available()).toBe(false);
+});
+test.each(["state", "assigneesMore", "child", "canEdit"] as const)(
+  "a changed issue %s prevents link removal",
+  async (mode) => {
+    const forge = await open(1);
+    const send = vi.spyOn(forge, "removeSubIssue");
+    const r = await forge.issue({ number: 1 });
+    if (!r.ok) throw Error();
+    const { issue } = r.value;
+    if (mode === "state") issue.state = "closed";
+    if (mode === "assigneesMore") issue.assigneesMore = true;
+    if (mode === "child") issue.subIssueItems = [];
+    if (mode === "canEdit") issue.viewer.canEdit = false;
+    vi.spyOn(forge, "issue").mockResolvedValueOnce(r);
+    await press("Remove #2");
+    await confirm();
+    expect(send).not.toHaveBeenCalled();
+    expect(region().textContent).toContain("Nothing sent.");
+  },
+);
+test.each(["canRerun", "result"] as const)("a changed run %s prevents a rerun", async (mode) => {
+  const forge = await open(1002);
+  const send = vi.spyOn(forge, "rerunRun");
+  const r = await forge.run({ run: "1002" });
+  if (!r.ok) throw Error();
+  if (mode === "result") r.value.run.result = "passed";
+  else r.value.run.canRerun = false;
+  vi.spyOn(forge, "run").mockResolvedValueOnce(r);
+  await command("rerunFailed");
+  expect(send).not.toHaveBeenCalled();
+});
+test("a newer closing comment survives a partially successful close", async () => {
+  const forge = await open();
+  const held = deferred<Outcome<Reply<"setIssueState">>>();
+  vi.spyOn(forge, "setIssueState").mockReturnValueOnce(held.promise);
+  await press("Close");
+  change("Comment", "old");
+  await press("Close issue");
+  await confirm();
+  change("Comment", "new");
+  await act(async () => held.resolve(failed("Commented. Failed to close", "forge_failed")));
+  expect(field("Comment").value).toBe("new");
+});
+test("comment drafts stay with their item and repository", async () => {
+  const forge = await open();
+  await press("Comment");
+  change("Comment", "mine");
+  await act(async () => goBack());
+  await click(row(3));
+  await press("Comment");
+  expect(field("Comment").value).toBe("");
+  await act(async () => goBack());
+  const foreign = createMockForgeSource("other");
+  vi.spyOn(forge, "issues").mockImplementationOnce(foreign.issues);
+  vi.spyOn(forge, "issue").mockImplementationOnce(foreign.issue);
+  await command("refresh");
+  await click(row(2));
+  await press("Comment");
+  expect(field("Comment").value).toBe("");
+});
+test.each(["dismiss", "navigate", "reload"] as const)(
+  "a %s during item verification prevents dispatch",
+  async (mode) => {
+    const forge = await open();
+    const send = vi.spyOn(forge, "addComment");
+    const held = deferred<Outcome<Reply<"issue">>>();
+    const item = await forge.issue({ number: 2 });
+    vi.spyOn(forge, "issue").mockReturnValueOnce(held.promise);
+    await press("Comment");
+    change("Comment", "mine");
+    await press("Post comment");
+    if (mode === "dismiss") await press("Cancel");
+    if (mode === "navigate") await act(async () => goBack());
+    if (mode === "reload") await command("refresh");
+    await act(async () => held.resolve(item));
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+test("navigation in the dispatch turn stops verification before the first await", async () => {
+  const forge = await open(1002);
+  const account = vi.spyOn(forge, "account");
+  const send = vi.spyOn(forge, "rerunRun");
+  await act(async () => {
+    runCommand(cmd("rerunFailed"));
+    goBack();
+  });
+  expect(account).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("a foreign search keeps work stale through a concurrent account reload", async () => {
+  const forge = setup();
+  await command("issues");
+  await press("New issue");
+  change("Title", "keep");
+  const held = deferred<Outcome<Reply<"account">>>();
+  vi.spyOn(forge, "account").mockReturnValueOnce(held.promise);
+  const send = vi.spyOn(forge, "createIssue");
+  const foreign = createMockForgeSource("elsewhere");
+  vi.spyOn(forge, "issues").mockImplementationOnce(foreign.issues);
+  await press("Create issue");
+  await press("Search issues");
+  await command("refresh");
+  await act(async () => held.resolve(ok({ state: "signed-in", login: "ada" })));
+  expect(send).not.toHaveBeenCalled();
+  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
+  await press("Load again");
+  expect(button("Create issue").hasAttribute("disabled")).toBe(false);
+});
+
+test("a late reply after the post-write account check cannot refresh another item", async () => {
+  const forge = await open();
+  const held = deferred<Outcome<Reply<"issue">>>();
+  const item = await forge.issue({ number: 2 });
+  const read = vi
+    .spyOn(forge, "issue")
+    .mockResolvedValueOnce(item)
+    .mockReturnValueOnce(held.promise);
+  await press("Comment");
+  change("Comment", "mine");
+  await press("Post comment");
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => goBack());
+  await click(row(3));
+  const focus = document.activeElement;
+  await act(async () => held.resolve(item));
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Improve navigation 3");
+  expect(document.activeElement).toBe(focus);
+  expect(region().textContent).not.toContain("Comment posted");
+});
+
+test("a confirmed error retires only the submitted creation and keeps a newer draft", async () => {
+  const forge = setup();
+  const held = deferred<Outcome<Reply<"createIssue">>>();
+  vi.spyOn(forge, "createIssue").mockReturnValueOnce(held.promise);
+  await command("issues");
+  await press("New issue");
+  change("Title", "first");
+  await press("Create issue");
+  change("Title", "second");
+  await act(async () => held.resolve(failed("Created issue #42. Load it again.", "forge_failed")));
+  expect(field("Title").value).toBe("second");
+  expect(button("Create issue").hasAttribute("disabled")).toBe(true);
+  await press("Load again");
+  expect(button("Create issue").hasAttribute("disabled")).toBe(false);
+  expect(field("Title").value).toBe("second");
+});
+
+test.each(["rerun", "cancel"] as const)(
+  "an accepted %s error blocks all further actions until reload",
+  async (kind) => {
+    const rerun = kind === "rerun";
+    const forge = await open(rerun ? 1002 : 1003);
+    const message =
+      "GitHub accepted the " + (rerun ? "rerun" : "cancellation") + ". Load the run again.";
+    const send = vi
+      .spyOn(forge, rerun ? "rerunRun" : "cancelRun")
+      .mockResolvedValue(failed(message, "forge_failed"));
+    const name = rerun ? "Rerun all jobs" : "Cancel run";
+    await press(name);
+    if (!rerun) await confirm();
+    expect(button(name).hasAttribute("disabled")).toBe(true);
+    expect(cmd("rerunFailed").available()).toBe(false);
+    await press("Load again");
+    expect(button(name).hasAttribute("disabled")).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("leaving during the creation follow-up cannot open the new issue over another view", async () => {
+  const forge = setup();
+  await command("issues");
+  await press("New issue");
+  change("Title", "once");
+  const held = deferred<Outcome<Reply<"issues">>>();
+  const original = forge.issues;
+  const list = vi
+    .spyOn(forge, "issues")
+    .mockImplementationOnce(original)
+    .mockReturnValueOnce(held.promise);
+  await press("Create issue");
+  expect(list).toHaveBeenCalledTimes(2);
+  await click(row(2));
+  const focus = document.activeElement;
+  await act(async () => held.resolve(await original({})));
+  expect(currentView(getHistory())).toMatchObject({ item: "2" });
+  expect(document.activeElement).toBe(focus);
 });

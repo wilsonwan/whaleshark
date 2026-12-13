@@ -6,6 +6,7 @@ import type { Reply } from "./source";
 export interface FieldProps {
   form: Form;
   draft: Draft;
+  mismatch?: () => void;
   change: (draft: Draft) => void;
   issue?: ForgeIssue;
   login: string;

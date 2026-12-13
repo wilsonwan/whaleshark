@@ -13,7 +13,7 @@ import { registerWrites, repositoryKey } from "./navigation";
 import { useForge } from "./reads";
 import { account, inspect, type Target } from "./identity";
 import type { Reply, Write } from "./source";
-import { advice, createdNotices, remember, type Editing, type Work } from "./work";
+import { classifyFailure, advice, createdNotices, remember, type Editing, type Work } from "./work";
 
 type Item = Reply<"issue" | "run">;
 
@@ -55,13 +55,15 @@ export function Writes({
   stale,
   reload,
   accept,
+  list,
 }: {
+  list?: { read: () => Promise<Outcome<Reply<"issues">>>; accept: (page: Reply<"issues">) => void };
   target: Target;
   stale: boolean;
   reload: () => void;
   accept?: (item: Item) => void;
 }) {
-  const { forge, current, view, work } = useForge();
+  const { forge, current, view, work, reads } = useForge();
   const [login, setLogin] = useState("");
   const [problem, setProblem] = useState("");
   const [form, setForm] = useState<Form>();
@@ -69,6 +71,8 @@ export function Writes({
   const [full, setFull] = useState(false);
   const [, update] = useReducer((i: number) => i + 1, 0);
   const active = useRef<Target>(undefined);
+  const mounted = useRef<Work>(undefined);
+  const latestList = useRef(list);
   const selected = useRef<Form>(undefined);
   const accepted = useRef<Target>(undefined);
   const trigger = useRef<HTMLElement | null>(null);
@@ -82,8 +86,15 @@ export function Writes({
   const key = keyFor(login);
   const entry: Work = work!.get(key) ?? { drafts: new Map() };
   useLayoutEffect(() => {
+    mounted.current = entry;
     if (login) work!.set(key, entry);
+    return () => {
+      mounted.current = undefined;
+    };
   }, [key, work]);
+  useLayoutEffect(() => {
+    latestList.current = list;
+  });
   const edit = form && entry.drafts.get(form);
   const checks = { repository, login };
   const pending = entry.pending;
@@ -97,7 +108,10 @@ export function Writes({
     };
   }, [target, stale, login, form]);
   useLayoutEffect(() => {
-    if (accepted.current === target) return;
+    if (accepted.current === target) {
+      setProblem("");
+      return;
+    }
     let live = true;
     setProblem("Checking sign-in…");
     void account(forge, !!login).then((result) => {
@@ -153,12 +167,13 @@ export function Writes({
     if (disabled || entry.pending || !current() || active.current !== target || entry.stale) return;
     ask(undefined);
     entry.notice = undefined;
-    const here = () => active.current === target && current() && work!.get(key) === entry;
+    const here = () => mounted.current === entry && current();
+    const canSend = () => here() && active.current === target && !entry.stale;
     const unchanged = () => !action.edit || entry.drafts.get(action.edit.form) === action.edit;
     async function perform() {
-      if (!here()) return;
-      const before = await inspect(forge, target, login, here);
-      if (!here() || !unchanged() || selected.current !== form) return;
+      if (!canSend()) return;
+      const before = await inspect(forge, target, login, canSend);
+      if (!canSend() || !unchanged() || selected.current !== form) return;
       if (!before.ok) {
         entry.stale = true;
         entry.notice = "Nothing sent. " + advice(before.failure);
@@ -195,27 +210,27 @@ export function Writes({
       }
       const result = await action.send();
       const submitted = action.edit;
-      const partial =
-        !result.ok &&
-        submitted?.form === "setIssueState" &&
-        result.failure.message.startsWith("Commented. ");
-      const conflict = !result.ok && result.failure.code === "forge_conflict";
-      const blocked =
-        !result.ok &&
-        (result.failure.message.includes("may have happened") ||
-          ["uncertain", "forge_rate_limited", "forge_signed_out", "forge_unavailable"].includes(
-            result.failure.code ?? "",
-          ));
+      const failure = result.ok ? undefined : classifyFailure(result.failure);
+      const partial = failure?.commented && submitted?.form === "setIssueState";
+      const conflict = failure?.conflict;
+      const blocked = failure?.blocked;
+      if (
+        here() &&
+        (result.ok || failure?.confirmed || failure?.uncertain || conflict || partial)
+      ) {
+        for (const cancel of reads ?? []) cancel();
+      }
       const refreshList = conflict && !issue && !run;
       const after =
         here() && !blocked && !refreshList && (result.ok || conflict || partial)
-          ? await inspect(forge, target, login, here)
+          ? await inspect(forge, target, login, here, latestList.current?.read)
           : undefined;
-      if (result.ok && submitted && unchanged()) {
+      if (failure?.uncertain && submitted && unchanged()) submitted.retired = true;
+      if ((result.ok || failure?.confirmed) && submitted && unchanged()) {
         entry.drafts.delete(submitted.form);
         if (here() && selected.current === submitted.form) setForm(undefined);
       }
-      if (partial && submitted) {
+      if (partial && submitted && !failure?.confirmed) {
         const latest = entry.drafts.get(submitted.form);
         if (latest && latest.draft.body === submitted.draft.body)
           entry.drafts.set(submitted.form, { ...latest, draft: posted(latest.draft) });
@@ -231,7 +246,7 @@ export function Writes({
         : result.ok
           ? action.success
           : advice(result.failure);
-      entry.stale = !here() || blocked || refreshList || (after !== undefined && !after.ok);
+      entry.stale ||= !here() || blocked || refreshList || (after !== undefined && !after.ok);
       if (conflict && submitted) {
         const latest = entry.drafts.get(submitted.form);
         if (latest) latest.conflict = true;
@@ -246,11 +261,17 @@ export function Writes({
       if ("issue" in after.value || "run" in after.value) {
         accepted.current = after.value;
         accept?.(after.value);
-      } else if (created && !entry.drafts.has("createIssue")) {
+      } else if (
+        created &&
+        selected.current === "createIssue" &&
+        !entry.drafts.has("createIssue") &&
+        (document.activeElement === document.body ||
+          editor.current?.contains(document.activeElement))
+      ) {
         const next = { ...view, item: String(created.issue.number), repository: repo };
         createdNotices.set(next, entry.notice);
         showView(next);
-      }
+      } else latestList.current?.accept(after.value);
     }
     entry.pending = Promise.resolve()
       .then(perform)
@@ -285,7 +306,11 @@ export function Writes({
           issue?.labelsMore !== edit.original?.labelsMore ||
           issue?.assigneesMore !== edit.original?.assigneesMore)));
   const original = form === "setIssueState" ? issue : edit?.original;
-  const ready = edit && prepare(edit.form, edit.draft, original);
+  const ready =
+    edit &&
+    (edit.retired
+      ? "Check the latest version and edit this draft before submitting again."
+      : prepare(edit.form, edit.draft, original));
   const allowed = !issue || (form && editable(form, issue));
   function submit() {
     if (!edit || typeof ready !== "function" || disabled || conflict || !allowed) return;
@@ -457,9 +482,14 @@ export function Writes({
             key={edit.form}
             form={edit.form}
             draft={edit.draft}
+            mismatch={() => {
+              entry.stale = true;
+              ask(undefined);
+              update();
+            }}
             change={(draft) => {
               ask(undefined);
-              entry.drafts.set(edit.form, { ...edit, draft });
+              entry.drafts.set(edit.form, { ...edit, draft, retired: false });
               update();
             }}
             issue={original}
