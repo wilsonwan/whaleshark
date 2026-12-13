@@ -13,6 +13,7 @@ import { copilot } from "./copilot.ts";
 import {
   acpTest,
   acpTestMinimumVersion,
+  usageHooks,
   conversationHooks,
   simulatedCopilot,
 } from "./test-acp-hooks.ts";
@@ -1156,6 +1157,18 @@ export const testSetups: Record<string, ServerSetup> = {
     () => codexStandIn(codexStandInVersion),
     shortCheckCacheMs,
   ),
+  "acp-usage": withAdapters([
+    acpAdapter(usageHooks, {
+      versions: acpVersions,
+      locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
+    }),
+  ]),
+  "acp-usage-load": withAdapters([
+    acpAdapter(usageHooks, {
+      versions: acpVersions,
+      locate: () => acpStandIn({ capabilities: ["load", "close", "conversation"] }),
+    }),
+  ]),
   "acp-conversation": withAdapters([
     acpAdapter(conversationHooks, {
       versions: acpVersions,

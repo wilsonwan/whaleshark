@@ -539,6 +539,7 @@ export function formatReport(report: Report): string[] {
 export interface CheckOptions {
   agent?: string;
   approvals?: boolean;
+  usage?: boolean;
   answer?: AnswerOptions["answer"];
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
@@ -864,8 +865,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     out(`Unknown agent. Known: ${Object.keys(checkedAgents).join(", ")}`);
     return 1;
   }
+  if (options.usage && (options.approvals || checked.hooks !== antigravity)) {
+    out("Choose antigravity --usage on its own.");
+    return 1;
+  }
   const isCopilot = checked.hooks === copilot;
-  if (!options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
+  if (!options.usage && !options.answer && (!process.stdin.isTTY || !process.stderr.isTTY)) {
     out(
       isCopilot
         ? "Run the Copilot check in an interactive terminal to answer the requests."
@@ -914,7 +919,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const project = join(tempRoot, "project");
     await mkdir(dataDir);
     await mkdir(project);
-    await writeFile(join(project, notesFileName), notesText);
+    if (!options.usage) await writeFile(join(project, notesFileName), notesText);
     const rawLogFiles = () =>
       Promise.all(
         [rotatedRawLogFileName, rawLogFileName].map((name) =>
@@ -937,6 +942,24 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
+    if (options.usage) {
+      const { checkAcpUsage } = await import("./acp-usage-check.ts");
+      const passed = await checkAcpUsage(
+        connection.client,
+        view,
+        checked.hooks,
+        project,
+        readEntries,
+        options.timing ?? defaultTiming,
+        controller.signal,
+        out,
+      );
+      connection.close();
+      connection = undefined;
+      const shutdown = await stopServer(first, "server shutdown");
+      if (interrupted) return interruptedCode();
+      return passed && shutdown.passed ? 0 : 1;
+    }
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {

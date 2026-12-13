@@ -515,6 +515,11 @@ export class AcpLink {
       line = JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: parsed.method, params: {} });
     }
     if (message?.kind === "response" && isRecord(parsed) && parsed.error) {
+      if (isRecord(parsed.error) && "data" in parsed.error)
+        logged = JSON.stringify({
+          id: message.id,
+          error: { code: parsed.error.code, message: parsed.error.message },
+        });
       const method = this.#sent.get(message.id);
       if (method === "session/close" || method === "session/delete")
         this.#options.onCleanupError?.();

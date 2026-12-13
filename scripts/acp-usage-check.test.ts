@@ -1,0 +1,181 @@
+import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vite-plus/test";
+import type { AgentLimits, Result } from "../packages/protocol/src/index.ts";
+import { antigravity } from "../apps/server/src/antigravity.ts";
+import { prompts, runAcpCheck, type AcpLogged } from "./acp-check.ts";
+import { judgeAcpUsage, freshAcpLimits } from "./acp-usage-check.ts";
+
+const session = "test";
+const agent = antigravity.id;
+const hooks = { ...antigravity, reportsCost: true };
+const entry = (
+  message: AcpLogged["message"],
+  direction: AcpLogged["direction"] = "from",
+): AcpLogged => ({ session, direction, message });
+const update = (amount: number, sessionId = "ref", currency = "USD") =>
+  entry({
+    method: "session/update",
+    params: { sessionId, update: { sessionUpdate: "usage_update", cost: { amount, currency } } },
+  });
+const entries = [
+  entry({ id: 1, method: "session/new" }, "to"),
+  entry({
+    id: 1,
+    result: {
+      sessionId: "ref",
+      configOptions: [
+        {
+          id: "engine",
+          type: "select",
+          category: "model",
+          currentValue: "one",
+          options: [{ value: "one", name: "One" }],
+        },
+      ],
+    },
+  }),
+  update(100),
+  entry(
+    {
+      id: 2,
+      method: "session/prompt",
+      params: { sessionId: "ref", prompt: [{ type: "text", text: prompts.reply }] },
+    },
+    "to",
+  ),
+  update(0.000001),
+  update(9, "child"),
+  update(8, "ref", "EUR"),
+  { ...update(4), session: "other" },
+  update(0.0000025),
+  update(0.0000025),
+  update(0),
+  entry({ id: 2, result: { stopReason: "end_turn", usage: { inputTokens: 6 } } }),
+  update(8),
+];
+function report(by: "model" | "session", cost?: number): Result<"usage.report"> {
+  const totals = {
+    turns: cost === undefined ? 0 : 1,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reportedCostMicros: cost ?? 0,
+    estimatedCostMicros: 0,
+    unpricedTokens: 0,
+    cacheHitRate: null,
+    priced: "reported" as const,
+  };
+  return {
+    rows:
+      cost === undefined
+        ? []
+        : [
+            {
+              ...totals,
+              agent,
+              ...(by === "model" ? { model: "one" } : { session, title: "test" }),
+            },
+          ],
+    totals,
+    next: null,
+    pricesAsOf: null,
+    overridden: 0,
+  };
+}
+
+test("judges a whole matching turn without trusting unrelated, late or unsupported fields", () => {
+  const sessions = report("session", 3);
+  const models = report("model", 3);
+  expect(judgeAcpUsage(entries, hooks, session, sessions, models)).toBe(true);
+  expect(judgeAcpUsage(entries, antigravity, session, report("session"), report("model"))).toBe(
+    true,
+  );
+  expect(judgeAcpUsage(entries, antigravity, session, sessions, models)).toBe(false);
+  expect(judgeAcpUsage(entries.slice(0, -2), hooks, session, sessions, models)).toBe(false);
+  expect(judgeAcpUsage([...entries, ...entries], hooks, session, sessions, models)).toBe(false);
+  expect(judgeAcpUsage(entries, hooks, session, report("session", 1), models)).toBe(false);
+  expect(judgeAcpUsage(entries, hooks, session, sessions, report("model", 2))).toBe(false);
+  expect(judgeAcpUsage(entries, hooks, session, sessions, { ...models, next: 1 })).toBe(false);
+  Object.assign(models.rows[0], { model: "wrong" });
+  expect(judgeAcpUsage(entries, hooks, session, sessions, models)).toBe(false);
+});
+
+test("a fresh limit check needs an isolated read and a usable window", () => {
+  const limits = {
+    plan: null,
+    banked: null,
+    windows: [{ id: "a", label: "A", percentUsed: 1, resetsAt: null, lengthMs: null, scope: null }],
+  };
+  const reading: AgentLimits = {
+    agent,
+    state: "ok",
+    message: null,
+    readAt: 1,
+    limits,
+    spendReset: false,
+  };
+  expect(freshAcpLimits(reading, 1, 1, true)).toBe(true);
+  expect(freshAcpLimits(reading, 1, 1, false)).toBe(false);
+  for (const change of [
+    { state: "failed" as const },
+    { readAt: null },
+    { readAt: 0 },
+    { readAt: 3 },
+    { limits: null },
+    { limits: { ...limits, windows: [] } },
+    { spendReset: true },
+  ]) {
+    expect(freshAcpLimits({ ...reading, ...change }, 1, 2, true)).toBe(false);
+  }
+});
+
+test("the usage selection is separate from approvals and other agents", async () => {
+  for (const options of [
+    { agent: "copilot" },
+    {
+      approvals: true,
+      answer: async () => {
+        throw new Error("unexpected approval");
+      },
+    },
+  ]) {
+    expect(await runAcpCheck({ ...options, usage: true, out: () => {} })).toBe(1);
+  }
+});
+
+test("the separate usage check makes one stand-in conversation without exposing account details", async () => {
+  const home = await mkdtemp(join(tmpdir(), "quota-"));
+  try {
+    const shell = join(home, "shell");
+    const standIn = fileURLToPath(new URL("../apps/server/src/acp-stand-in.ts", import.meta.url));
+    await symlink("/usr/bin/env", join(home, "env"));
+    await writeFile(shell, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 });
+    await writeFile(
+      join(home, "agy"),
+      `#!/bin/sh
+exec "${process.execPath}" --disable-sigusr1 "${standIn}" 1.5.29 0 resume,close "$@"
+`,
+      { mode: 0o700 },
+    );
+    const lines: string[] = [];
+    const code = await runAcpCheck({
+      agent,
+      usage: true,
+      root: home,
+      env: { HOME: home, PATH: home, SHELL: shell, TMPDIR: home },
+      out: (line) => lines.push(line),
+    });
+    expect(code, lines.join("\n")).toBe(0);
+    expect(lines.join("\n")).toContain("pass  Session and model reports");
+    expect(lines.join("\n")).not.toMatch(/stand-in|@|jsonrpc/u);
+    expect(lines.every((line) => line.length <= 600)).toBe(true);
+    expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
+    expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}, 30000);
