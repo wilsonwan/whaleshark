@@ -111,7 +111,7 @@ object ForgeWrites {
             removeSubIssue,
             rerunRun,
             cancelRun,
-        )
+        ) + PullWrites.methods
 }
 
 private fun String.valid(max: Int, min: Int = 1) =
@@ -139,7 +139,7 @@ data class ForgeDestination(
                 repository.name.valid(100) &&
                 login.loginValid()
 
-    private fun <T : ForgeChange> call(
+    internal fun <T : ForgeChange> call(
         method: SessionMethod<T>,
         number: Int? = null,
         fields: JsonObjectBuilder.() -> Unit,

@@ -1,4 +1,4 @@
-import { verifyItem, checkedSource } from "./identity";
+import { verifyItem, checkedSource, inspect } from "./identity";
 import { methods, forgeCommentFooter, maxFrameLength, encodeMessage } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { project as sampleProject } from "../test/sessions";
@@ -9,7 +9,14 @@ import { translated } from "../sessions/whole-id";
 import { ok, failed, appFailures } from "../sessions/project-actions";
 import { createForgeServerSource } from "./server-source";
 import { createMockForgeSource } from "./mock-source";
-import { routeForge, type Read, type Request, type Write, type ForgeSource } from "./source";
+import {
+  routeForge,
+  type Read,
+  type Request,
+  type PullWrite,
+  type Write,
+  type ForgeSource,
+} from "./source";
 
 const project = "a/b",
   target = { project };
@@ -27,7 +34,28 @@ const creation = {
   milestone: 1,
   parent: 3,
 };
+const pull = { ...destination, number: 101 };
+const head = "a".repeat(40);
+const line = { path: "README.md", side: "new" as const, line: 1, body: "On a line" };
+const pullRequests = {
+  editPullRequest: {
+    ...pull,
+    expectedUpdatedAt: Date.UTC(2026, 9, 1) - 101000,
+    title: "Revised",
+    body: "New",
+  },
+  lineComment: { ...pull, ...line, commit: head },
+  review: { ...pull, event: "comment", commit: head, body: "A review", comments: [line] },
+  reply: { ...pull, thread: "t101", body: "Answer" },
+  resolveThread: { ...pull, thread: "t101", resolved: true },
+  setDraft: { ...pull, draft: true },
+  updateBranch: { ...pull, number: 108, expectedHead: head },
+  merge: { ...pull, expectedHead: head, method: "squash", title: "Title", message: "Details" },
+  setAutoMerge: { ...pull, number: 106, enabled: true, method: "rebase", expectedHead: head },
+  setPullRequestState: { ...pull, state: "closed" },
+} satisfies { [K in PullWrite]: Request<K> };
 const requests = {
+  ...pullRequests,
   createIssue: creation,
   editIssue: { ...item, expectedUpdatedAt: Date.UTC(2026, 9, 1) - 1000, title: "Edited" },
   setIssueState: {
@@ -89,6 +117,10 @@ test.each(Object.keys(requests) as (Read | Write)[])(
         method,
         params: { ...p, ...(key === "account" ? { forge: "github" } : { target }) },
         options: { timeoutMs: key.startsWith("log") ? 135000 : 45000 },
+      });
+      expect(fake.requests[0]!.params).toEqual({
+        ...p,
+        ...(key === "account" ? { forge: "github" } : { target }),
       });
       if (key === "account") expect(fake.requests[0]!.params).not.toHaveProperty("target");
       fake.replyTo(method, result(value));
@@ -456,7 +488,7 @@ test("sample guards reject changed accounts, repositories and missing items with
       failure: { code: "forge_conflict" },
     });
   }
-  expect(await f.addComment({ ...requests.addComment, number: 100 })).toMatchObject({
+  expect(await f.addComment({ ...requests.addComment, number: 99 })).toMatchObject({
     failure: { code: "not_found" },
   });
   expect(await f.setIssueState({ ...requests.setIssueState, duplicateOf: 100 })).toMatchObject({
@@ -557,7 +589,7 @@ test("sample changes at the page boundaries retain the next comment and mark omi
     expect(await f.comments({ number: 1, cursor })).toMatchObject({
       failure: { code: "invalid_params" },
     });
-  expect(await f.comments({ number: 101 })).toMatchObject({ failure: { code: "not_found" } });
+  expect(await f.comments({ number: 99 })).toMatchObject({ failure: { code: "not_found" } });
   for (let child = 3; child <= 51; child++)
     if (child !== 7) await f.addSubIssue({ ...item, child });
   expect(await f.issue({ number: 1 })).toMatchObject({
@@ -588,3 +620,444 @@ test("sample summaries cap labels at twenty while a list filter sees every appli
     });
   }
 });
+
+test("sample pull writes update the list, detail, review threads and conversation independently", async () => {
+  const f = createMockForgeSource(project);
+  const read = async (number = pull.number) => {
+    const result = await f.pullRequest({ number });
+    if (!result.ok) throw Error(result.failure.message);
+    methods["forge.pullRequest"].result.parse(result.value);
+    return result.value.pullRequest;
+  };
+  const before = await read();
+  expect(await f.fileDiff({ number: 101, path: line.path })).toMatchObject({
+    value: {
+      diff: {
+        hunks: [
+          {
+            oldStart: 1,
+            newStart: 1,
+            lines: [{ kind: "removed" }, { kind: "added" }, { kind: "context" }],
+          },
+        ],
+      },
+    },
+  });
+  await f.editPullRequest(pullRequests.editPullRequest);
+  expect(await f.editPullRequest(pullRequests.editPullRequest)).toMatchObject({
+    failure: { code: "forge_conflict" },
+  });
+  expect(await read()).toMatchObject({ title: "Revised", body: "New", cut: false });
+  expect(await f.pullRequests({ filter: { query: "Revised" } })).toMatchObject({
+    value: { items: [{ number: 101 }] },
+  });
+  expect(await f.startText({ number: 101, kind: "pullRequest" })).toMatchObject({
+    value: { text: expect.stringContaining("New\n~~~") },
+  });
+  await f.editPullRequest({ ...pull, expectedUpdatedAt: (await read()).updatedAt, body: "" });
+  expect(await read()).toMatchObject({ title: "Revised", body: "" });
+  await f.addComment({ ...pull, body: "Posted" });
+  const posted = await f.lineComment(pullRequests.lineComment);
+  if (!posted.ok) throw Error();
+  const { comment } = posted.value;
+  expect(await f.comment({ id: comment.id })).toEqual(posted);
+  const thread = (await read()).threads[1]!;
+  expect(thread.id).not.toBe(comment.id);
+  expect(thread.comments).toEqual([comment]);
+  await f.resolveThread(pullRequests.resolveThread);
+  expect((await read()).threads[0]!.resolved).toBe(true);
+  await f.resolveThread({ ...pullRequests.resolveThread, resolved: false });
+  await f.reply(pullRequests.reply);
+  const withFooter = (text: string) => text + "\n\n" + forgeCommentFooter;
+  const pending = {
+    ...line,
+    side: "old" as const,
+    startLine: 1,
+    line: 2,
+    body: withFooter("Range"),
+  };
+  const review = await f.review({
+    ...pullRequests.review,
+    comments: [pending],
+    event: "request-changes",
+  });
+  if (!review.ok) throw Error();
+  expect(await read()).toMatchObject({
+    comments: 2,
+    review: "changes-requested",
+    reviews: [{ ...review.value.review, author: { login: "ada" } }],
+    threads: [
+      {
+        id: "t101",
+        resolved: false,
+        comments: [{ id: "thread-4" }, { body: withFooter("Answer") }],
+      },
+      { id: thread.id, comments: [{ body: withFooter("On a line") }] },
+      { path: line.path, side: "old", line: 2, startLine: 1, comments: [{ body: pending.body }] },
+    ],
+  });
+  await f.review({ ...pullRequests.review, event: "approve", body: "", comments: [] });
+  await f.review({ ...pullRequests.review, comments: [] });
+  expect(await read()).toMatchObject({
+    review: "approved",
+    reviews: [{ state: "commented" }, { state: "approved" }, { state: "changes-requested" }],
+  });
+  expect(await f.comments({ number: 101 })).toMatchObject({
+    value: {
+      items: [
+        { body: withFooter("Posted") },
+        { body: withFooter("A review") },
+        { body: forgeCommentFooter },
+        { body: withFooter("A review") },
+      ],
+    },
+  });
+  expect(before.threads).toHaveLength(1);
+  expect(before.threads[0]!.comments).toHaveLength(1);
+  await f.addComment({ ...pull, number: 100, body: "Page three" });
+  expect(await f.comments({ number: 100, cursor: "100" })).toMatchObject({
+    value: {
+      items: expect.arrayContaining([expect.objectContaining({ body: withFooter("Page three") })]),
+    },
+  });
+});
+
+test("sample pull state changes use the original head and preserve repository ownership", async () => {
+  const f = createMockForgeSource(project);
+  const check = async (number: number, fields: object) =>
+    expect(await f.pullRequest({ number })).toMatchObject({ value: { pullRequest: fields } });
+  await f.setDraft(pullRequests.setDraft);
+  await check(101, { state: "draft" });
+  await f.setDraft({ ...pull, draft: false });
+  await check(101, { state: "open" });
+  await f.setPullRequestState(pullRequests.setPullRequestState);
+  await check(101, { state: "closed" });
+  await f.setPullRequestState({ ...pull, state: "open" });
+  await check(101, { state: "open" });
+  expect(await f.setAutoMerge(pullRequests.setAutoMerge)).toEqual(
+    ok({ autoMerge: { enabled: true, method: "rebase" } }),
+  );
+  await check(106, { autoMerge: true });
+  expect(await f.setAutoMerge({ ...pull, number: 106, enabled: false })).toEqual(
+    ok({ autoMerge: { enabled: false, method: null } }),
+  );
+  await check(106, { autoMerge: false });
+  const behind = { ...pull, number: 108 };
+  await f.setDraft({ ...behind, draft: true });
+  await check(108, { state: "draft", mergeable: "draft" });
+  await f.setDraft({ ...behind, draft: false });
+  await check(108, { state: "open", mergeable: "behind" });
+  await f.updateBranch(pullRequests.updateBranch);
+  await check(108, {
+    headCommit: "b".repeat(40),
+    mergeable: "clean",
+    threads: [{ outdated: true }],
+  });
+  expect(await f.merge({ ...pullRequests.merge, number: 105 })).toMatchObject({
+    failure: { code: "merge_refused" },
+  });
+  await check(105, { state: "open" });
+  expect(await f.merge(pullRequests.merge)).toEqual(ok({ merged: true, commit: "c".repeat(40) }));
+  await check(101, { state: "merged", viewer: { canMerge: false } });
+  await f.setPullRequestState({ ...pull, number: 118, state: "closed" });
+  await f.setPullRequestState({ ...pull, number: 116, state: "closed" });
+  for (const refused of [
+    await f.updateBranch({ ...pullRequests.updateBranch, number: 118 }),
+    await f.setAutoMerge({ ...pullRequests.setAutoMerge, number: 116 }),
+    await f.setPullRequestState(pullRequests.setPullRequestState),
+    await f.setDraft(pullRequests.setDraft),
+    await f.updateBranch({ ...pullRequests.updateBranch, number: 102 }),
+    await f.setAutoMerge({ ...pullRequests.setAutoMerge, number: 102 }),
+    await f.reply({ ...pullRequests.reply, thread: "t" }),
+    await f.resolveThread({ ...pullRequests.resolveThread, thread: "thread-4" }),
+  ])
+    expect(refused).toMatchObject({ failure: { code: "forge_conflict" } });
+  expect(await f.setDraft({ ...pullRequests.setDraft, number: 1 })).toMatchObject({
+    failure: { code: "not_found" },
+  });
+  expect(await f.editIssue({ ...requests.editIssue, number: 101 })).toMatchObject({
+    failure: { code: "not_found" },
+  });
+});
+
+test.each(["lineComment", "review", "updateBranch", "merge", "setAutoMerge"] as const)(
+  "sample %s rejects a different head without changing the pull request",
+  async (key) => {
+    const f = createMockForgeSource(project);
+    const p = pullRequests[key];
+    const before = await f.pullRequest({ number: p.number });
+    const changed = "f".repeat(40);
+    const send = {
+      lineComment: () => f.lineComment({ ...pullRequests.lineComment, commit: changed }),
+      review: () => f.review({ ...pullRequests.review, commit: changed }),
+      updateBranch: () => f.updateBranch({ ...pullRequests.updateBranch, expectedHead: changed }),
+      merge: () => f.merge({ ...pullRequests.merge, expectedHead: changed }),
+      setAutoMerge: () => f.setAutoMerge({ ...pullRequests.setAutoMerge, expectedHead: changed }),
+    };
+    const result = await send[key]();
+    expect(result).toMatchObject({ failure: { code: "forge_conflict" } });
+    expect(await f.pullRequest({ number: p.number })).toEqual(before);
+  },
+);
+
+test("the sample caps recent reviews, threads and replies with exact overflow flags", async () => {
+  const f = createMockForgeSource(project);
+  for (let i = 0; i < 9; i++) await f.reply(pullRequests.reply);
+  const read = async () => {
+    const detail = await f.pullRequest({ number: 101 });
+    if (!detail.ok) throw Error();
+    return methods["forge.pullRequest"].result.parse(detail.value).pullRequest;
+  };
+  expect((await read()).threads[0]!.commentsMore).toBe(false);
+  await f.reply({ ...pullRequests.reply, body: "Latest" });
+  const t = (await read()).threads[0]!;
+  expect(t.commentsMore).toBe(true);
+  expect(t.comments).toHaveLength(10);
+  expect(t.comments.at(-1)?.body).toContain("Latest");
+  for (let i = 0; i < 50; i++)
+    await f.review({ ...pullRequests.review, comments: i === 0 ? [line] : [line, line] });
+  const atLimit = await read();
+  expect(atLimit.threadsMore).toBe(false);
+  expect(atLimit.threads).toHaveLength(100);
+  expect(atLimit.reviews).toHaveLength(50);
+  await f.review({ ...pullRequests.review, event: "approve" });
+  const over = await read();
+  expect(over.threadsMore).toBe(true);
+  expect(over.threads).toHaveLength(100);
+  expect(over.reviews).toHaveLength(50);
+  expect(over.reviews[0]?.state).toBe("approved");
+});
+
+test("pull summaries from actions qualify linked sessions on the selected machine only", async () => {
+  const machine = "123456abcdef";
+  const source = createMockSource({ projects: [sampleProject(project)], sessions: [] });
+  const sample = createMockForgeSource(project, "s/1");
+  source.forge = () => sample;
+  const part = {
+    source,
+    name: "Build",
+    translate: translated(machine),
+    ready: () => true,
+    retired: new AbortController().signal,
+  };
+  const route = routeForge(machine + "/" + project, (id) => (id === machine ? part : undefined));
+  const p = { ...destination, number: 100 };
+  for (const r of [
+    await route.editPullRequest({
+      ...p,
+      expectedUpdatedAt: Date.UTC(2026, 9, 1) - 100000,
+      title: "Updated",
+    }),
+    await route.setDraft({ ...p, draft: true }),
+    await route.setPullRequestState({ ...p, state: "closed" }),
+  ])
+    expect(r).toMatchObject({ value: { pullRequest: { sessions: [machine + "/s/1"] } } });
+});
+
+const top = 2 ** 31 - 1;
+const maxCommit = "A".repeat(64);
+const longBody = "🌊".repeat(65503);
+const longLine = {
+  ...line,
+  side: "old" as const,
+  body: longBody,
+  path: '"'.repeat(4096),
+  startLine: 1,
+  line: top,
+};
+const maxReview = {
+  ...pullRequests.review,
+  commit: maxCommit,
+  body: longBody,
+  comments: Array.from({ length: 50 }, () => longLine),
+};
+const threadId = "t-0_=".repeat(40);
+const title = "🌊".repeat(256);
+const description = "\u0001".repeat(65536);
+const largest = {
+  ...pullRequests,
+  editPullRequest: { ...pullRequests.editPullRequest, title, body: description },
+  review: maxReview,
+  lineComment: { ...pullRequests.lineComment, ...longLine, commit: maxCommit },
+  reply: { ...pullRequests.reply, thread: threadId, body: longBody },
+  resolveThread: { ...pullRequests.resolveThread, thread: threadId },
+  merge: { ...pullRequests.merge, title, message: description, expectedHead: maxCommit },
+};
+test.each(Object.keys(pullRequests) as PullWrite[])(
+  "the checked bridge enforces the %s request and result limits inside one frame",
+  async (key) => {
+    const fake = fakeServer(connectedState(1));
+    const project = "🌊".repeat(200);
+    const source = createForgeServerSource(fake.server, project);
+    const sample = createMockForgeSource("a/b");
+    const id = Number.MAX_SAFE_INTEGER;
+    const pad = <T extends object>(data: T, mib: number) => {
+      const bytes = new TextEncoder().encode(JSON.stringify({ ...data, padding: "" })).length;
+      return { ...data, padding: "x".repeat(mib * 1024 * 1024 - bytes) };
+    };
+    async function check<K extends PullWrite>(op: K, small: Request<K>, big: Request<K>) {
+      const method = `forge.${op}` as const;
+      const r = await sample[op](small);
+      if (!r.ok) throw Error(r.failure.message);
+      const params = {
+        ...big,
+        number: top,
+        login: "🌊".repeat(39),
+        repository: { forge: "github" as const, owner: "🌊".repeat(39), name: "🌊".repeat(100) },
+        target: { project },
+      };
+      const budget = op === "review" ? 14 : 1;
+      expect(encodeMessage({ id, type: "request", method, params }).length).toBeLessThan(
+        budget * 1024 * 1024,
+      );
+      const full = pad(params, budget);
+      const response = pad(r.value, 1);
+      expect(encodeMessage({ id, type: "request", method, params: full }).length).toBeLessThan(
+        maxFrameLength,
+      );
+      expect(encodeMessage({ id, type: "reply", result: response }).length).toBeLessThan(
+        maxFrameLength,
+      );
+      const pending = source[op](full);
+      expect(fake.waiting()).toEqual([method]);
+      fake.replyTo(method, readOutcome(method, result(response)));
+      expect(await pending).toEqual(r);
+      expect(
+        readOutcome(method, result({ ...response, padding: response.padding + "x" })).outcome,
+      ).toBe("failure");
+      for (const fields of [
+        { ...full, padding: full.padding + "x" },
+        { ...small, number: 0 },
+        { ...small, number: top + 1 },
+      ]) {
+        const rejected = source[op](fields);
+        expect(fake.waiting()).toEqual([]);
+        expect(await rejected).toMatchObject({ failure: { code: "invalid_params" } });
+      }
+    }
+    await check(key, pullRequests[key], largest[key]);
+  },
+);
+
+test("the server source rejects invalid pull fields before any dispatch", async () => {
+  const fake = fakeServer(connectedState(1));
+  const f = createForgeServerSource(fake.server, project);
+  const invalid = async (request: Promise<unknown>) => {
+    expect(fake.waiting()).toEqual([]);
+    expect(await request).toMatchObject({ failure: { code: "invalid_params" } });
+  };
+  for (const patch of [
+    ...["", "/absolute", "../path", "a\0b", "🌊".repeat(1024) + "x"].map((path) => ({ path })),
+    { line: 0 },
+    { line: top + 1 },
+    { startLine: 0 },
+    { startLine: 1 },
+    { startLine: 2 },
+    ...["", " ", forgeCommentFooter, "\ud800", "x\0", "x\u007f", longBody + "x"].map((body) => ({
+      body,
+    })),
+  ]) {
+    await invalid(f.lineComment({ ...pullRequests.lineComment, ...patch }));
+    await invalid(f.review({ ...pullRequests.review, comments: [{ ...line, ...patch }] }));
+    if ("body" in patch) {
+      await invalid(f.review({ ...pullRequests.review, ...patch }));
+      await invalid(f.reply({ ...pullRequests.reply, ...patch }));
+    }
+  }
+  await invalid(f.review({ ...pullRequests.review, comments: Array(51).fill(line) }));
+  for (const thread of ["", "t/1", "t\0", "é", threadId + "x"]) {
+    await invalid(f.reply({ ...pullRequests.reply, thread }));
+    await invalid(f.resolveThread({ ...pullRequests.resolveThread, thread }));
+  }
+  for (const commit of [
+    head.slice(1),
+    head + "f",
+    maxCommit.slice(1),
+    maxCommit + "0",
+    "z".repeat(40),
+  ]) {
+    await invalid(f.lineComment({ ...pullRequests.lineComment, commit }));
+    await invalid(f.review({ ...pullRequests.review, commit }));
+    await invalid(f.updateBranch({ ...pullRequests.updateBranch, expectedHead: commit }));
+    await invalid(f.merge({ ...pullRequests.merge, expectedHead: commit }));
+    await invalid(f.setAutoMerge({ ...pullRequests.setAutoMerge, expectedHead: commit }));
+  }
+  for (const titleText of ["", " ", "a\nb", "a\rb", "x\0", title + " "]) {
+    await invalid(f.merge({ ...pullRequests.merge, title: titleText }));
+    await invalid(f.editPullRequest({ ...pullRequests.editPullRequest, title: titleText }));
+  }
+  for (const body of ["\0", description + " "]) {
+    await invalid(f.merge({ ...pullRequests.merge, message: body }));
+    await invalid(f.editPullRequest({ ...pullRequests.editPullRequest, body }));
+  }
+  await invalid(f.editPullRequest({ ...pull, expectedUpdatedAt: 0 }));
+  await invalid(f.merge({ ...pullRequests.merge, method: "rebase" }));
+});
+
+test("a stale sample edit and a merge on a closed pull leave the original data intact", async () => {
+  const f = createMockForgeSource(project);
+  const before = await f.pullRequest({ number: 101 });
+  expect(
+    await f.editPullRequest({ ...pullRequests.editPullRequest, expectedUpdatedAt: 0 }),
+  ).toMatchObject({ failure: { code: "forge_conflict" } });
+  expect(await f.pullRequest({ number: 101 })).toEqual(before);
+  await f.setPullRequestState(pullRequests.setPullRequestState);
+  const closed = await f.pullRequest({ number: 101 });
+  expect(await f.merge(pullRequests.merge)).toMatchObject({ failure: { code: "merge_refused" } });
+  expect(await f.pullRequest({ number: 101 })).toEqual(closed);
+});
+
+test.each([
+  "inactive",
+  "changed login",
+  "sign-in failure",
+  "different number",
+  "different repository",
+  "read failure",
+])("checking a pull stops on %s", async (mode) => {
+  const f = createMockForgeSource(project);
+  const result = await f.pullRequest({ number: 101 });
+  if (!result.ok) throw Error();
+  const read = vi.spyOn(f, "pullRequest");
+  const account = vi.spyOn(f, "account");
+  if (mode === "sign-in failure")
+    account.mockResolvedValueOnce(failed("No access", "forge_signed_out"));
+  if (mode === "changed login")
+    account.mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
+  if (mode === "different number")
+    read.mockResolvedValueOnce(
+      ok({ ...result.value, pullRequest: { ...result.value.pullRequest, number: 102 } }),
+    );
+  if (mode === "different repository")
+    read.mockResolvedValueOnce(
+      ok({ ...result.value, repository: { ...result.value.repository, name: "elsewhere" } }),
+    );
+  if (mode === "read failure") read.mockResolvedValueOnce(failed("Gone", "not_found"));
+  const checked = await inspect(f, result.value, "ada", () => mode !== "inactive");
+  expect(checked.ok).toBe(false);
+  expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+  if (mode === "inactive" || mode === "changed login" || mode === "sign-in failure")
+    expect(read).not.toHaveBeenCalled();
+  else expect(read).toHaveBeenCalledExactlyOnceWith({ number: 101, refresh: true });
+  if (mode === "read failure") expect(checked).toEqual(failed("Gone", "not_found"));
+  if (mode === "sign-in failure") expect(checked).toEqual(failed("No access", "forge_signed_out"));
+});
+
+test.each(["changed login", "failed account", "matching login"] as const)(
+  "a pull conflict refreshes both checks exactly once with a %s",
+  async (mode) => {
+    const f = createMockForgeSource(project);
+    const target = await f.pullRequest({ number: 101 });
+    if (!target.ok) throw Error();
+    const account = vi.spyOn(f, "account");
+    const read = vi.spyOn(f, "pullRequest");
+    if (mode === "changed login")
+      account.mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
+    if (mode === "failed account")
+      account.mockResolvedValueOnce(failed("No access", "forge_signed_out"));
+    const checked = await inspect(f, target.value, "ada", () => true, undefined, true);
+    expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+    expect(read).toHaveBeenCalledExactlyOnceWith({ number: 101, refresh: true });
+    expect(checked.ok).toBe(mode === "matching login");
+  },
+);

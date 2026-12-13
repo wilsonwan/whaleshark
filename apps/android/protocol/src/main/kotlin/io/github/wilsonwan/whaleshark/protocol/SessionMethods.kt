@@ -171,6 +171,16 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                PullWrites.lineComment,
+                PullWrites.reply,
+                PullWrites.review,
+                PullWrites.resolveThread,
+                PullWrites.editPullRequest,
+                PullWrites.setDraft,
+                PullWrites.updateBranch,
+                PullWrites.merge,
+                PullWrites.setAutoMerge,
+                PullWrites.setPullRequestState,
                 ForgeWrites.createIssue,
                 ForgeWrites.editIssue,
                 ForgeWrites.setIssueState,

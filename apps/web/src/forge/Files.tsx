@@ -1,6 +1,7 @@
+import { PullTools } from "./PullActions";
 import { failed } from "../sessions/project-actions";
 import type { ForgeThread } from "@whaleshark/protocol";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
@@ -38,7 +39,7 @@ export function Files({
   threads: ForgeThread[];
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
-  const refresh = revision > 1;
+  const tools = useContext(PullTools);
   const load = useRead();
   const diff = useRead();
   const [page, setPage] = useState<Page>();
@@ -51,7 +52,7 @@ export function Files({
         forge.changedFiles({
           number,
           ...(cursor && { cursor }),
-          ...((refresh || restarted) && { refresh: true }),
+          refresh: true,
         }),
       (value) => {
         const next = appendFiles(previous, value);
@@ -69,6 +70,7 @@ export function Files({
   }
   function clearSelection() {
     diff.cancel();
+    tools?.clear();
     select(undefined);
     setFile(undefined);
   }
@@ -81,19 +83,27 @@ export function Files({
   }, [page, path]);
   function open(next: string) {
     if (next === path && diff.pending()) return;
+    tools?.clear();
     select(next);
     if (next !== path) setFile(undefined);
     diff.read(async (forge) => {
       const response = await forge.fileDiff({
         number,
         path: next,
-        ...(refresh && { refresh: true }),
+        refresh: true,
       });
       return response.ok && response.value.diff.path !== next
         ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
         : response;
     }, setFile);
   }
+  useLayoutEffect(() => {
+    if (file?.shown === true) tools?.viewed();
+  }, [file]);
+  useLayoutEffect(() => {
+    tools?.loading(load.stale);
+  }, [load.stale]);
+  useLayoutEffect(() => () => tools?.clear(), []);
   const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
   return (
     <>
@@ -130,6 +140,7 @@ export function Files({
           {file.shown === true ? (
             <DiffView
               key={path}
+              onSelectLine={diff.stale || load.stale ? undefined : tools?.select}
               path={file.diff.path}
               hunks={file.diff.hunks ?? []}
               full

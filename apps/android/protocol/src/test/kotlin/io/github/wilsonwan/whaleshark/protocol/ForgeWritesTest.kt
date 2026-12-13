@@ -138,7 +138,7 @@ class ForgeWritesTest {
                 d.rerun(id, true),
                 d.cancel(id),
             )
-        assertEquals(ForgeWrites.methods, calls.map { it.method }.toSet())
+        assertEquals(ForgeWrites.methods - PullWrites.methods, calls.map { it.method }.toSet())
         fun fits(message: Message) {
             val size = encodeMessage(message).size
             assertTrue(size < 1024 * 1024 && size < ProtocolLimits.MAX_FRAME_LENGTH)

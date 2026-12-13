@@ -13,6 +13,7 @@ import {
 import { askText, secretCanary } from "./acp-stand-in-scripts.ts";
 import {
   home,
+  entityData,
   addProject,
   agentPids,
   connect,
@@ -117,6 +118,49 @@ test("auto and full access are available, trust waits at opening and in the turn
   expect(rawEntries(session).join("")).not.toContain(secretCanary);
   expect(sentMethods(session)).not.toContain("session/set_mode");
 });
+
+test.each(["auto", "full-access"] as const)(
+  "full access survives restart after starting in %s",
+  async (mode) => {
+    const server = await begin("grok");
+    const client = await connect();
+    const session = await startSession(client, "grok", await addProject(client), mode);
+    expect(await turn(client, session, "mode")).toBe("done");
+    const reference = storedReference(session);
+    if (mode === "auto") {
+      await client.client.call("sessions.setMode", { session, mode: "full-access" });
+      expect(await turn(client, session, "env")).toBe("done");
+      expect(new Set(agentPids(server, session)).size).toBe(2);
+    }
+    client.close();
+    await stop(server);
+    await begin("grok");
+    const next = await connect();
+    expect(await turn(next, session, "env")).toBe("done");
+    expect(lastAgentText(known(await timeline(next, session)))).toContain("--always-approve");
+    expect((await entityData(next, "session", session)).mode).toBe("full-access");
+    expect(storedReference(session)).toBe(reference);
+    expect(rawEntries(session).join("")).toContain('"permissionMode":"default","source":"load"');
+    const from = next.events.length;
+    await next.client.call("sessions.send", { session, text: "ask" });
+    const [request] = await waitForOpenRequests(next, session);
+    if (request.details.kind !== "approval") throw new Error("Missing approval");
+    const deny = request.details.choices.find((choice) => !choice.allows)!;
+    await next.client.call("sessions.answer", {
+      session,
+      request: request.request,
+      answer: { kind: "approval", choice: deny.id },
+    });
+    await waitForState(next, session, "done", from);
+    expect(lastAgentText(known(await timeline(next, session)))).toBe(askText("reject_once"));
+    await next.client.call("sessions.setMode", { session, mode: "auto" });
+    expect(await turn(next, session, "env")).toBe("done");
+    expect(lastAgentText(known(await timeline(next, session)))).toContain(
+      "agent --no-leader stdio",
+    );
+    expect((await entityData(next, "session", session)).mode).toBe("auto");
+  },
+);
 
 test("stopping one process preserves the other approval and an immediate retry opens a fresh process", async () => {
   const { server, client, session, ask, answer, start } = await setup();

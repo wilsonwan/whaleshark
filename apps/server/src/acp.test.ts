@@ -2761,7 +2761,7 @@ describe("Grok Build", () => {
     expect(run.session.closing).toBe(false);
     expect(await run.session.setMode("auto")).toEqual({ outcome: "switched" });
     expect(sent(run)).toEqual(["initialize", "session/new", "session/prompt"]);
-    writeFileSync(join(run.folder, "stand-in-script"), "start-default");
+    writeFileSync(join(run.folder, "stand-in-script"), "start-default-new");
     const change = run.session.setMode("full-access");
     try {
       await vi.waitFor(() => expect(existsSync(join(run.folder, "closing"))).toBe(true), wait);
@@ -2789,7 +2789,7 @@ describe("Grok Build", () => {
     const run = await open();
     await run.session.startTurn("mode", []);
     await turnEnd(run);
-    writeFileSync(join(run.folder, "stand-in-script"), "start-default");
+    writeFileSync(join(run.folder, "stand-in-script"), "start-default-new");
     const change = run.session.setMode("full-access");
     const prompt = failure(run, "never");
     expect(await change).toMatchObject({ outcome: "failed" });
@@ -2946,7 +2946,7 @@ describe("Grok Build", () => {
       await seed.session.close();
       return reference;
     }
-    test(path + " admits full access only with bypassPermissions", async () => {
+    test(path + " checks the full-access start policy", async () => {
       const reference = await savedReference();
       for (const policy of ["auto", "default", "bypassPermissions"]) {
         const run = await open(
@@ -2956,14 +2956,15 @@ describe("Grok Build", () => {
         );
         await run.session.setMode("full-access");
         const outcome = await failure(run, "mode");
-        if (policy === "bypassPermissions") {
+        const admitted = policy === "bypassPermissions" || (path !== "new" && policy === "default");
+        if (admitted) {
           expect(outcome).toBeUndefined();
           await turnEnd(run);
         } else expect(outcome).toBe(acpTexts.unconfirmed(grok.name, "full-access", policy));
         expect(sent(run)).toEqual([
           "initialize",
           "session/" + path,
-          ...(policy === "bypassPermissions" ? ["session/prompt"] : []),
+          ...(admitted ? ["session/prompt"] : []),
         ]);
         await run.session.close();
       }

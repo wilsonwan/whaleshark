@@ -302,9 +302,13 @@ test.each(["route", "project", "connection"] as const)(
   },
 );
 
-test.each(["route", "project", "connection"] as const)(
-  "a %s change cannot replay a comment or attach it to the same raw id on another machine",
-  async (mode) => {
+test.each(
+  (["issues", "pullRequests"] as const).flatMap((tab) =>
+    ["route", "project", "connection"].map((mode) => ({ tab, mode })),
+  ),
+)(
+  "a $mode change in $tab cannot replay a comment or attach it to the same raw id on another machine",
+  async ({ tab, mode }) => {
     const { here, there, machines } = await start();
     const held = deferred<Outcome<Reply<"addComment">>>();
     const send = vi.spyOn(there.forge, "addComment").mockReturnValueOnce(held.promise);
@@ -313,8 +317,8 @@ test.each(["route", "project", "connection"] as const)(
       kind: "forge",
       project: whole,
       machine: forgeId,
-      tab: "issues",
-      item: "2",
+      tab,
+      item: tab === "issues" ? "2" : "100",
     } as const;
     await act(async () => showView(view));
     const comment = () => click(within(region()).getByText("Comment"));

@@ -71,7 +71,7 @@ export function checkedSource(
   };
 }
 
-export type Target = Reply<"issue" | "run"> | Pick<Reply<"issues">, "repository">;
+export type Target = Reply<"issue" | "run" | "pullRequest"> | Pick<Reply<"issues">, "repository">;
 export async function account(forge: ForgeSource, refresh: boolean) {
   const reply = await forge.account(refresh ? { refresh } : {});
   if (!reply.ok) return reply;
@@ -88,22 +88,31 @@ export async function inspect(
   login: string,
   active: () => boolean,
   list?: () => ReturnType<ForgeSource["issues"]>,
+  conflict = false,
 ) {
   const repo = repositoryKey(target.repository);
   const issue = "issue" in target ? target.issue : undefined;
   const run = "run" in target ? target.run : undefined;
-  const signed = await account(forge, true);
+  const pull = "pullRequest" in target ? target.pullRequest : undefined;
+  const readPull = (number: number) => forge.pullRequest({ number, refresh: true });
+  const [signed, refreshed] = await Promise.all([
+    account(forge, true),
+    conflict && pull ? readPull(pull.number) : undefined,
+  ]);
   if (!signed.ok) return signed;
   if (!active() || signed.value !== login) return failed<never>("The sign-in changed. Load again.");
-  const reply = issue
-    ? await forge.issue({ number: issue.number, refresh: true })
-    : run
-      ? await forge.run({ run: run.id, refresh: true })
-      : await (list?.() ?? forge.issues({ limit: 1, refresh: true }));
+  const reply = pull
+    ? (refreshed ?? (await readPull(pull.number)))
+    : issue
+      ? await forge.issue({ number: issue.number, refresh: true })
+      : run
+        ? await forge.run({ run: run.id, refresh: true })
+        : await (list?.() ?? forge.issues({ limit: 1, refresh: true }));
   if (!reply.ok) return reply;
   const value = reply.value;
   if (
     repositoryKey(value.repository) !== repo ||
+    ("pullRequest" in value && value.pullRequest.number !== pull?.number) ||
     ("issue" in value && value.issue.number !== issue?.number) ||
     ("run" in value && value.run.id !== run?.id)
   )

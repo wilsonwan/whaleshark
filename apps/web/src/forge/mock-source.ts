@@ -6,10 +6,13 @@ import {
   type ForgePullRequestSummary,
   type ForgeRunSummary,
   type ForgeComment,
+  type ForgePullRequest,
+  type ForgeReviewComment,
+  type ForgeThread,
   type ForgePullRequestFilter,
 } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import type { ForgeSource, Reply, Request, Read, Write } from "./source";
+import type { ForgeSource, Reply, Request, Read, Write, PullWrite } from "./source";
 
 const author = { login: "ada" };
 const labels = [
@@ -111,8 +114,17 @@ export function createMockForgeSource(
       subIssues: n === 1 ? { total: 2, completed: 1 } : null,
     };
   }
+  const changes = new Map<number, Partial<ForgePullRequestSummary>>();
+  const mergeability: Record<number, ForgePullRequestSummary["mergeable"]> = {
+    5: "conflicting",
+    6: "unknown",
+    8: "behind",
+  };
   function pull(n: number): ForgePullRequestSummary {
     const i = n % 10;
+    const state =
+      changes.get(n)?.state ??
+      (i === 3 ? "draft" : i === 4 ? "merged" : i === 7 ? "closed" : "open");
     const linked = typeof session === "function" ? session() : session;
     const summary = i === 0 ? "pending" : i === 1 ? "failed" : "passed";
     return {
@@ -120,17 +132,19 @@ export function createMockForgeSource(
       comments: n === 100 ? 120 : 0,
       title: "Update the sidebar " + n,
       url: root + "/pull/" + n,
-      state: i === 3 ? "draft" : i === 4 ? "merged" : i === 7 ? "closed" : "open",
+      state,
       head: "topic-" + n,
       base: "main",
       headCommit,
       checks: { summary, counts: { passed: 0, failed: 0, pending: 0, skipped: 0, [summary]: 1 } },
       review: i === 2 ? "approved" : i === 1 ? "changes-requested" : "required",
-      mergeable: i === 5 ? "conflicting" : i === 3 ? "draft" : i === 6 ? "unknown" : "clean",
       autoMerge: false,
       additions: 12,
       deletions: 4,
       changedFiles: 1,
+      ...changes.get(n),
+      mergeable:
+        state === "draft" ? "draft" : (changes.get(n)?.mergeable ?? mergeability[i] ?? "clean"),
       sessions: n === 100 && linked ? [linked] : [],
     };
   }
@@ -171,7 +185,7 @@ export function createMockForgeSource(
   }
   const body =
     "Send this now.\n\n![Layout](https://example.org/layout.png)\n\n<img src=x onerror=alert(1)> <script>alert(1)</script>\n\n[Unsafe](javascript:alert(1))";
-  const detail = { body, cut: true, locked: false };
+  const isPullNumber = (n: number) => n >= 100 && n < 160;
 
   const file = { path: "README.md", binary: false, change: "modified" as const };
   const job = {
@@ -236,23 +250,28 @@ export function createMockForgeSource(
     issues.set(number, next);
     return summary(next);
   }
-  function post(number: number, text: string) {
+  function makeComment(text: string) {
     const now = Date.now();
     const comment = {
       id: String(121 + byId.size),
       author,
       createdAt: now,
       updatedAt: now,
-      body: forgeCommentText(text) + "\n\n" + forgeCommentFooter,
+      body: text ? forgeCommentText(text) + "\n\n" + forgeCommentFooter : forgeCommentFooter,
       cut: false,
       fromApp: true,
       editable: true,
     };
     byId.set(comment.id, comment);
+    return comment;
+  }
+  function post(number: number, text: string) {
+    const comment = makeComment(text);
     const notes = posted.get(number) ?? [];
     notes.push(comment);
     posted.set(number, notes);
-    update(number, { comments: issues.get(number)!.comments + 1 });
+    if (isPullNumber(number)) updatePull(number, { comments: pull(number).comments + 1 });
+    else update(number, { comments: issues.get(number)!.comments + 1 });
     return comment;
   }
   function notes(number: number, offset = 0) {
@@ -268,7 +287,7 @@ export function createMockForgeSource(
         ? milestone
         : { ...milestone, number, title: "Milestone " + number };
   const conflict = () =>
-    failed<never>("The repository, account or issue changed.", "forge_conflict");
+    failed<never>("The repository, account or item changed.", "forge_conflict");
   function changeRun(id: string, cancel: boolean, failedOnly = false) {
     const old = runs.get(id);
     if (!old) return missing();
@@ -285,7 +304,147 @@ export function createMockForgeSource(
     return ok({ run: next });
   }
   let lastIssue = 159;
-  const handlers: { [K in Read | Write]: (p: Request<K>) => Outcome<Reply<K>> } = {
+  type Handlers = { [K in Read | Write]: (p: Request<K>) => Outcome<Reply<K>> };
+  const threads = new Map<number, ForgeThread[]>();
+  const reviews = new Map<number, ForgePullRequest["reviews"]>();
+  function pullThreads(number: number) {
+    const found = threads.get(number);
+    if (found) return found;
+    const initial: ForgeThread[] = [
+      {
+        id: number === 100 ? "t" : "t" + number,
+        path: file.path,
+        line: 1,
+        startLine: null,
+        side: "new",
+        resolved: false,
+        outdated: false,
+        comments: [{ ...note(4), id: "thread-4" }],
+        commentsMore: false,
+        canResolve: true,
+        canReply: true,
+      },
+    ];
+    threads.set(number, initial);
+    return initial;
+  }
+  function updatePull(number: number, fields: Partial<ForgePullRequestSummary>) {
+    changes.set(number, {
+      ...changes.get(number),
+      ...fields,
+      updatedAt: Math.max(Date.now(), pull(number).updatedAt + 1),
+    });
+    return pull(number);
+  }
+  function addThread(number: number, { path, side, line, startLine, body }: ForgeReviewComment) {
+    const comment = makeComment(body);
+    pullThreads(number).push({
+      id: "thread-" + comment.id,
+      path,
+      side,
+      line,
+      startLine: startLine ?? null,
+      comments: [comment],
+      commentsMore: false,
+      resolved: false,
+      outdated: false,
+      canReply: true,
+      canResolve: true,
+    });
+    return comment;
+  }
+  const pullWrites: Pick<Handlers, PullWrite> = {
+    editPullRequest: ({ number, expectedUpdatedAt, title, body }) => {
+      if (pull(number).updatedAt !== expectedUpdatedAt) return conflict();
+      if (body !== undefined) bodies.set(number, body);
+      return ok({
+        pullRequest: updatePull(number, title === undefined ? {} : { title: title.trim() }),
+      });
+    },
+    lineComment: (p) => {
+      if (pull(p.number).headCommit !== p.commit) return conflict();
+      updatePull(p.number, {});
+      return ok({ comment: addThread(p.number, p) });
+    },
+    review: ({ number, event, body, comments, commit }) => {
+      if (pull(number).headCommit !== commit) return conflict();
+      const state =
+        event === "approve"
+          ? "approved"
+          : event === "request-changes"
+            ? "changes-requested"
+            : "commented";
+      const review: Reply<"review">["review"] = { state, submittedAt: Date.now() };
+      reviews.set(number, [{ ...review, author }, ...(reviews.get(number) ?? [])].slice(0, 50));
+      for (const comment of comments) addThread(number, comment);
+      post(number, body);
+      updatePull(number, state === "commented" ? {} : { review: state });
+      return ok({ review });
+    },
+    reply: ({ number, thread, body }) => {
+      const target = pullThreads(number).find((t) => t.id === thread);
+      if (!target) return conflict();
+      const comment = makeComment(body);
+      target.comments.push(comment);
+      if (target.comments.length > 10) {
+        target.comments.shift();
+        target.commentsMore = true;
+      }
+      updatePull(number, {});
+      return ok({ comment });
+    },
+    resolveThread: ({ number, thread, resolved }) => {
+      const target = pullThreads(number).find((t) => t.id === thread);
+      if (!target) return conflict();
+      target.resolved = resolved;
+      updatePull(number, {});
+      return ok({ thread: { id: thread, resolved } });
+    },
+    setDraft: ({ number, draft }) => {
+      if (pull(number).state !== (draft ? "open" : "draft")) return conflict();
+      return ok({
+        pullRequest: updatePull(number, {
+          state: draft ? "draft" : "open",
+        }),
+      });
+    },
+    updateBranch: ({ number, expectedHead }) => {
+      const row = pull(number);
+      if (row.headCommit !== expectedHead || row.state !== "open" || row.mergeable !== "behind")
+        return conflict();
+      updatePull(number, { headCommit: "b".repeat(40), mergeable: "clean" });
+      for (const thread of pullThreads(number)) thread.outdated = true;
+      return ok({ accepted: true });
+    },
+    merge: ({ number, expectedHead }) => {
+      const row = pull(number);
+      if (row.headCommit !== expectedHead) return conflict();
+      if (row.state !== "open" || row.mergeable === "conflicting")
+        return failed(
+          "GitHub cannot merge this pull request in its current state.",
+          "merge_refused",
+        );
+      updatePull(number, { state: "merged", autoMerge: false });
+      return ok({ merged: true, commit: "c".repeat(40) });
+    },
+    setAutoMerge: ({ number, expectedHead, method, enabled }) => {
+      const row = pull(number);
+      if (enabled) {
+        if (row.headCommit !== expectedHead || row.state !== "open" || row.mergeable === "clean")
+          return conflict();
+        updatePull(number, { autoMerge: true });
+        return ok({ autoMerge: { enabled: true, method } });
+      }
+      updatePull(number, { autoMerge: false });
+      return ok({ autoMerge: { enabled: false, method: null } });
+    },
+    setPullRequestState: ({ number, state }) => {
+      if (pull(number).state === "merged") return conflict();
+      return ok({ pullRequest: updatePull(number, { state }) });
+    },
+  };
+  const handlers: Handlers = {
+    ...pullWrites,
     createIssue: ({ title, body, labels, assignees, milestone, parent }) => {
       const number = ++lastIssue;
       const now = Math.max(Date.now(), epoch + number);
@@ -385,7 +544,7 @@ export function createMockForgeSource(
       );
     },
     issue: ({ number: n }) => {
-      if (n >= 100 && n < 160) return failed("#" + n + " is a pull request.", "not_found");
+      if (isPullNumber(n)) return failed("#" + n + " is a pull request.", "not_found");
       const row = issues.get(n);
       if (!row) return missing();
       const parent = parents.get(n);
@@ -406,7 +565,7 @@ export function createMockForgeSource(
       });
     },
     comments: ({ number, cursor }) => {
-      const count = number === 100 ? 120 : issues.get(number)?.comments;
+      const count = isPullNumber(number) ? pull(number).comments : issues.get(number)?.comments;
       if (count === undefined) return missing();
       const offset = Number(cursor ?? 0);
       if (
@@ -423,14 +582,16 @@ export function createMockForgeSource(
       return comment ? ok({ comment }) : missing();
     },
     pullRequest: ({ number: n }) => {
-      if (n < 100 || n >= 160) return missing();
+      if (!isPullNumber(n)) return missing();
       const row = pull(n);
       return ok({
         repository,
         pullRequest: {
           ...row,
-          ...detail,
-          commentPage: n === 100 ? comments(0) : { items: [], next: null },
+          body: bodies.get(n) ?? body,
+          cut: n === 100 && !bodies.has(n),
+          locked: false,
+          commentPage: notes(n),
           checks: {
             ...row.checks,
             items: [
@@ -444,28 +605,16 @@ export function createMockForgeSource(
             ],
             truncated: false,
           },
-          commits: [{ headline: row.title, author, id: headCommit, committedAt: epoch }],
-          commitsTotal: 1,
-          reviews: [],
-          requestedReviewers: row.review === "required" ? [author] : [],
-          threads: [
-            {
-              id: "t",
-              path: file.path,
-              line: 1,
-              startLine: null,
-              side: "new",
-              resolved: false,
-              outdated: false,
-              comments: [{ ...note(4), id: "thread-4" }],
-              commentsMore: false,
-              canResolve: false,
-              canReply: false,
-            },
+          commits: [
+            { headline: "Update the sidebar " + n, author, id: row.headCommit, committedAt: epoch },
           ],
-          threadsMore: false,
-          mergeMethods: ["merge"],
-          viewer: { canEdit: false, canMerge: false, canReview: true },
+          commitsTotal: 1,
+          reviews: reviews.get(n) ?? [],
+          requestedReviewers: row.review === "required" ? [author] : [],
+          threads: pullThreads(n).slice(-100),
+          threadsMore: pullThreads(n).length > 100,
+          mergeMethods: ["merge", "squash", "rebase"],
+          viewer: { canEdit: true, canMerge: row.state === "open", canReview: true },
         },
       });
     },
@@ -487,7 +636,7 @@ export function createMockForgeSource(
     changedFiles: ({ number, cursor }) =>
       cursor
         ? invalid()
-        : number < 100 || number >= 160
+        : !isPullNumber(number)
           ? missing()
           : ok({
               items: [{ ...file, additions: 12, deletions: 4 }],
@@ -496,11 +645,21 @@ export function createMockForgeSource(
               unreadable: 0,
             }),
     fileDiff: ({ number, path }) =>
-      number >= 100 && number < 160 && path === file.path
+      isPullNumber(number) && path === file.path
         ? ok({
             diff: {
               ...file,
-              hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "Welcome" }] }],
+              hunks: [
+                {
+                  oldStart: 1,
+                  newStart: 1,
+                  lines: [
+                    { kind: "removed", text: "Hello" },
+                    { kind: "added", text: "Welcome" },
+                    { kind: "context", text: "Getting started" },
+                  ],
+                },
+              ],
               linesOmitted: 0,
             },
             shown: true,
@@ -510,7 +669,7 @@ export function createMockForgeSource(
         : missing(),
     startText: ({ kind, number }) => {
       const isPull = kind === "pullRequest";
-      if (isPull ? number < 100 || number >= 160 : !issues.has(number)) return missing();
+      if (isPull ? !isPullNumber(number) : !issues.has(number)) return missing();
       const row = isPull ? pull(number) : issues.get(number)!;
       return ok({
         text: [
@@ -526,7 +685,7 @@ export function createMockForgeSource(
           "Labels: " + row.labels.map((l) => l.name).join(", "),
           "",
           (bodies.get(number) ?? body) +
-            (isPull || (number === 1 && !bodies.has(number)) ? "[cut]" : ""),
+            ((number === 100 || number === 1) && !bodies.has(number) ? "[cut]" : ""),
           "~~~",
         ].join("\n"),
       });
@@ -575,12 +734,27 @@ export function createMockForgeSource(
           input.repository.name !== repository.name
         )
           return conflict();
-        if ("number" in input && !issues.has(input.number)) return missing();
+        if ("number" in input) {
+          const pull = isPullNumber(input.number);
+          if (key in pullWrites || (key === "addComment" && pull)) {
+            if (!pull) return missing();
+          } else if (!issues.has(input.number)) return missing();
+        }
       }
       return structuredClone(handlers[key](p));
     }) as ForgeSource[K];
   }
   return {
+    editPullRequest: checked("editPullRequest"),
+    lineComment: checked("lineComment"),
+    review: checked("review"),
+    reply: checked("reply"),
+    resolveThread: checked("resolveThread"),
+    setDraft: checked("setDraft"),
+    updateBranch: checked("updateBranch"),
+    merge: checked("merge"),
+    setAutoMerge: checked("setAutoMerge"),
+    setPullRequestState: checked("setPullRequestState"),
     createIssue: checked("createIssue"),
     editIssue: checked("editIssue"),
     setIssueState: checked("setIssueState"),
