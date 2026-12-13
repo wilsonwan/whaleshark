@@ -1,4 +1,4 @@
-import type { AgentLimits } from "@whaleshark/protocol";
+import type { AgentLimits, PriceRow } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { currentAgentList, listAgents } from "../new-session/agents";
 import type { Agent, ConnectionStatus, SessionSource } from "../sessions/data";
@@ -17,6 +17,7 @@ type Spend =
   | { state: "failed" | "spent"; message: string };
 
 class MachineSpends {
+  savingPrices = false;
   spends = new Map<string, Spend>();
   version = 0;
   listeners = new Set<() => void>();
@@ -261,6 +262,21 @@ export class Usage {
     }
     this.#notify();
     this.#schedule();
+  }
+
+  get savingPrices() {
+    return this.#shared.savingPrices;
+  }
+  async savePrices(priceOverrides: PriceRow[]) {
+    if (this.#shared.savingPrices) return;
+    this.#shared.savingPrices = true;
+    this.#notify();
+    try {
+      return await this.source.updateSettings({ priceOverrides });
+    } finally {
+      this.#shared.savingPrices = false;
+      this.#notify();
+    }
   }
 
   async write(key: Setting, value: boolean) {

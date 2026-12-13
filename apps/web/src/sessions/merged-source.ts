@@ -284,7 +284,7 @@ export function mergedSource(
     searchArchived: (text: string) => archive.searchArchived(text),
   };
   const known = (id: string) => rows.some((row) => row.id === id);
-  const merged = routed(directory, (id) => parts.get(id), known);
+  const merged = routed(directory, (id) => parts.get(id), known, flush);
   function forMachine(id: string): SessionSource {
     const existing = views.get(id);
     if (existing) return existing;
@@ -314,6 +314,7 @@ export function mergedSource(
       },
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
+      flush,
     );
     let lastSessions: SourceState["sessions"] | undefined;
     let translatedSessions: SourceState["sessions"] = [];

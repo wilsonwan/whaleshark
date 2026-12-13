@@ -1,7 +1,7 @@
 import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
 import { cloneStore, type CloneSnapshot } from "./clones";
-import type { SessionSource } from "./data";
+import type { SessionSource, SourceMachine } from "./data";
 import { appFailures, failed, ok, type Outcome } from "./project-actions";
 import { missingMachine, splitId } from "./whole-id";
 
@@ -27,7 +27,15 @@ export function routed(
   directory: Directory,
   part: (machine: string) => ArchivePart | undefined,
   known: (id: string) => boolean,
+  flush: () => void,
 ): Explicit {
+  function currentPrices(shown: SourceMachine | undefined, source: SessionSource) {
+    return (
+      shown?.connection === source.getConnection() &&
+      JSON.stringify(shown.settings?.priceOverrides ?? []) ===
+        JSON.stringify(source.getState()?.settings?.priceOverrides ?? [])
+    );
+  }
   function problem(machine: string) {
     return known(machine) ? appFailures.not_connected : missingMachine;
   }
@@ -142,7 +150,14 @@ export function routed(
       if (target.retired.aborted) throw Error(appFailures.connection_lost);
       return target.translate.page(page);
     },
-    showReference: (whole) => subscribe(whole, (target, id) => target.source.showReference(id)),
+    showReference: (whole, settled) =>
+      subscribe(whole, (target, id) => {
+        if (!settled) return target.source.showReference(id);
+        return target.source.showReference(id, () => {
+          flush();
+          settled();
+        });
+      }),
     subscribeTimeline(whole, listener) {
       return subscribe(whole, (target, id) =>
         target.source.subscribeTimeline(id, {
@@ -214,6 +229,14 @@ export function routed(
             })
           : reply;
       }),
+    usageReport: (machine, params) =>
+      call(machine, async (source) => {
+        const shown = directory.getState()?.machines.find((row) => row.id === machine);
+        const stale = () => failed<never>("The connection or prices changed. Refresh usage.");
+        if (!currentPrices(shown, source)) return stale();
+        const reply = await source.usageReport(params);
+        return currentPrices(shown, source) ? reply : stale();
+      }),
     usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
     spendReset: (machine, params) => {
       const target = part(machine);
@@ -235,7 +258,17 @@ export function routed(
             : { ...entry, project: target.translate.key(entry.project) };
         return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
       }),
-    updateSettings: (machine, change) => call(machine, (s) => s.updateSettings(change)),
+    updateSettings: (machine, change) =>
+      call(machine, (source) => {
+        if ("priceOverrides" in change) {
+          const shown = directory.getState()?.machines.find((row) => row.id === machine);
+          if (!shown?.settings || !source.getState()?.settings || !currentPrices(shown, source))
+            return Promise.resolve(
+              failed("The connection or prices changed. Check the latest prices before saving."),
+            );
+        }
+        return source.updateSettings(change);
+      }),
     addProject: (machine, path) =>
       call(machine, async (s, target) => {
         const result = await s.addProject(path);
@@ -280,6 +313,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    usageReport: (params) => source.usageReport(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
     listAgents: (fresh) => source.listAgents(machine, fresh),
