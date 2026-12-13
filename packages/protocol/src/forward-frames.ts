@@ -80,7 +80,8 @@ export function decodeStreamFrame({ kind, body }: Frame): StreamFrame | undefine
   let value: unknown;
   try {
     value = JSON.parse(decoder.decode(body));
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
     return;
   }
   const parsed = control.safeParse(value);

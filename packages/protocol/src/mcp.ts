@@ -81,7 +81,8 @@ function secureAddress(max: number) {
       return false;
     try {
       return clean(decodeURIComponent(value)) && distinct([...parsed.searchParams.keys()]);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
       return false;
     }
   });

@@ -43,7 +43,7 @@ export interface ForwardCarrier {
   unsentBytes(): number;
   /** Runs work on a later event-loop turn. */
   schedule(work: () => void): void;
-  cut(): void;
+  cut(cause?: unknown): void;
   onOpen?(open: StreamOpen, request: ForwardRequest): void;
 }
 
@@ -239,8 +239,8 @@ export class ForwardStreams {
           this.#write(entry, io, next);
         } else if (io.destination === "ending") this.#end(entry, io);
       });
-    } catch {
-      this.#reset(entry);
+    } catch (error) {
+      this.#reset(entry, error);
     }
   }
 
@@ -266,8 +266,8 @@ export class ForwardStreams {
         io.destination = "finished";
         this.#finish(entry, io);
       });
-    } catch {
-      this.#reset(entry);
+    } catch (error) {
+      this.#reset(entry, error);
     }
   }
 
@@ -324,8 +324,8 @@ export class ForwardStreams {
             else io.ready = data;
             this.#wake();
           });
-        } catch {
-          this.#reset(entry);
+        } catch (error) {
+          this.#reset(entry, error);
         }
       }
       if (
@@ -364,8 +364,8 @@ export class ForwardStreams {
   #emit(bytes: Uint8Array, stream?: number): void {
     try {
       this.#carrier.write(bytes, stream);
-    } catch {
-      this.#carrier.cut();
+    } catch (error) {
+      this.#carrier.cut(error);
     }
   }
 
@@ -395,13 +395,13 @@ export class ForwardStreams {
     this.#wake();
   }
 
-  #reset(entry: Entry): void {
+  #reset(entry: Entry, cause?: unknown): void {
     if (entry.abort.signal.aborted) return;
-    this.#remove(entry);
+    this.#remove(entry, true, cause);
     this.#send({ type: "reset", stream: entry.id });
   }
 
-  #remove(entry: Entry, discard = true): void {
+  #remove(entry: Entry, discard = true, cause?: unknown): void {
     if (!this.#entries.delete(entry.id)) return;
     if (discard)
       this.#carrier.discardStream?.(entry.id, (size, behind) => {
@@ -415,7 +415,7 @@ export class ForwardStreams {
         }
       });
     const { io } = entry;
-    entry.abort.abort();
+    entry.abort.abort(cause);
     if (io.state === "pending") io.result?.("reset");
     else {
       io.waiting = undefined;

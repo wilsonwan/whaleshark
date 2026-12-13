@@ -102,7 +102,7 @@ export interface ClientOptions {
   /** Writes bytes to the carrier, in order. */
   write(bytes: Uint8Array): void;
   /** Closes the carrier. Called once, after the last write. */
-  close(): void;
+  close(cause?: unknown): void;
   /** The program and its version, for the hello. */
   app: { name: string; version: string };
   /**
@@ -183,7 +183,7 @@ export class ClientConnection {
         schedule: (work) => forwarding.schedule(work),
         unsentBytes,
         write: (bytes) => this.#write(bytes),
-        cut: () => this.close(),
+        cut: (cause) => this.#finish({ kind: "closed" }, true, cause),
       });
     }
     this.#reader = new MessageReader({
@@ -206,7 +206,9 @@ export class ClientConnection {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
     });
-    this.ready.catch(() => {});
+    this.ready.catch((error: unknown) => {
+      if (!(error instanceof CallError)) throw error;
+    });
     this.ended = new Promise((resolve) => (this.#resolveEnded = resolve));
   }
 
@@ -321,12 +323,11 @@ export class ClientConnection {
     let settled = false;
     let wake: (() => void) | undefined;
     const reply = this.call("attachments.upload", params, options);
-    const settle = () => {
+    const result = reply.finally(() => {
       settled = true;
       this.#uploads.delete(transfer);
       wake?.();
-    };
-    reply.then(settle, settle);
+    });
     const write = async () => {
       const { bytes } = file;
       for (let offset = 0; offset < bytes.length;) {
@@ -348,8 +349,8 @@ export class ClientConnection {
         offset = end;
       }
     };
-    write().catch(() => {});
-    return reply;
+    write().catch((error: unknown) => this.#finish({ kind: "closed" }, true, error));
+    return result;
   }
 
   /** The carrier's owner calls it when the carrier sent what it held, so waiting uploads write on. */
@@ -572,21 +573,19 @@ export class ClientConnection {
         return this.close();
       this.#write(bytes);
       if (held() > maxUploadUnsentBytes) this.close();
-    } catch {
-      this.close();
+    } catch (error) {
+      this.#finish({ kind: "closed" }, true, error);
     }
   }
 
   #protocolError(problem: string): void {
-    this.#tryProtocolBye(problem);
-    this.#finish({ kind: "protocol_error", problem });
-  }
-  #tryProtocolBye(problem: string) {
+    const end: ConnectionEnd = { kind: "protocol_error", problem };
     try {
       this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
-    } catch {
-      return;
+    } catch (error) {
+      return this.#finish(end, true, error);
     }
+    this.#finish(end);
   }
 
   #send(message: Message): void {
@@ -602,12 +601,12 @@ export class ClientConnection {
     this.#send({ type: "bye", reason, message });
   }
 
-  #finish(end: ConnectionEnd, closeCarrier = true): void {
+  #finish(end: ConnectionEnd, closeCarrier = true, cause?: unknown): void {
     if (this.#end) return;
     this.#end = end;
     for (const read of this.#reads.values()) read.cancel();
     this.#streams?.close();
-    if (closeCarrier) this.#options.close();
+    if (closeCarrier) this.#options.close(cause);
     const error = new CallError({ kind: "ended", end });
     this.#rejectReady(error);
     const pending = [...this.#pending.values()];

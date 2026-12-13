@@ -29,16 +29,13 @@ const visible = (limit: number) =>
     );
 const metadata = {
   url: visible(2048).refine((value) => {
-    try {
-      const address = new URL(value);
-      return (
-        (address.protocol === "http:" || address.protocol === "https:") &&
-        address.hostname === "127.0.0.1" &&
-        address.origin + address.pathname === value
-      );
-    } catch {
-      return false;
-    }
+    const address = URL.parse(value);
+    if (!address) return false;
+    return (
+      (address.protocol === "http:" || address.protocol === "https:") &&
+      address.hostname === "127.0.0.1" &&
+      address.origin + address.pathname === value
+    );
   }),
   title: visible(120),
 };
@@ -90,7 +87,8 @@ const result = z.discriminatedUnion("part", [
 const bounded = jsonObject.refine((value) => {
   try {
     return new TextEncoder().encode(JSON.stringify(value)).length <= 8192;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
     return false;
   }
 });
@@ -124,17 +122,14 @@ const direction = z.enum(["up", "down"]).meta({ maxLength: 4 });
 const text = entry(2000);
 const url = entry(2048)
   .refine((value) => {
-    try {
-      const address = new URL(value);
-      return (
-        /^https?:\/\//i.test(value) &&
-        !/[\p{Cc}\s\\]/u.test(value) &&
-        !address.username &&
-        !address.password
-      );
-    } catch {
-      return false;
-    }
+    const address = URL.parse(value);
+    if (!address) return false;
+    return (
+      /^https?:\/\//i.test(value) &&
+      !/[\p{Cc}\s\\]/u.test(value) &&
+      !address.username &&
+      !address.password
+    );
   })
   .meta({ maxLength: 2048 });
 const documentField = { document: handle };
