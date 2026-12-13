@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,5 +81,28 @@ internal fun Folder(path: String) {
         context
             .getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText("Folder", path))
+    }
+}
+
+internal fun markedText(original: AnnotatedString): AnnotatedString {
+    if (original.none { it in hiddenCharacters }) return original
+    val offsets = IntArray(original.length + 1)
+    original.forEachIndexed { i, c ->
+        offsets[i + 1] = offsets[i] + if (c in hiddenCharacters) hiddenMark(c).length else 1
+    }
+    return buildAnnotatedString {
+        append(revealHidden(original.text))
+        for (span in original.spanStyles) addStyle(
+            span.item,
+            offsets[span.start],
+            offsets[span.end],
+        )
+        for (link in
+            original.getStringAnnotations("address", 0, original.length)) addStringAnnotation(
+            link.tag,
+            link.item,
+            offsets[link.start],
+            offsets[link.end],
+        )
     }
 }

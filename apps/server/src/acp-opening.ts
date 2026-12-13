@@ -24,11 +24,25 @@ export type OpeningInput =
   | { type: "notification"; method: string; params: unknown; early: boolean }
   | { type: "reply"; sessionId: string; result: unknown };
 
+export const refusalReasons = [
+  "mode-auto",
+  "mode-other",
+  "mismatch",
+  "late",
+  "missing",
+  "malformed",
+  "differing",
+] as const;
+export type OpeningRefusal = (typeof refusalReasons)[number];
+
 export interface OpeningHooks {
   metadata(id: string): Record<string, unknown>;
   evidence(
     id: string,
-  ): (input: OpeningInput) => "accepted" | "refused" | "waiting" | "ignored" | "signed-out";
+    refused?: (reason: OpeningRefusal) => void,
+  ): (
+    input: OpeningInput,
+  ) => "accepted" | "refused" | "waiting" | "wait-without-writing" | "ignored" | "signed-out";
 }
 
 export class AcpOpening {
@@ -42,10 +56,24 @@ export class AcpOpening {
   #timer?: unknown;
   #state: "waiting" | "accepted" | "refused" | "signed-out" = "waiting";
 
+  #reason?: OpeningRefusal;
+  #silent = false;
+  #pending: string | undefined;
+
   constructor(hooks: OpeningHooks, clock: SessionClock) {
     this.metadata = hooks.metadata(this.id);
-    this.#judge = hooks.evidence(this.id);
+    this.#judge = hooks.evidence(this.id, (reason) => {
+      if (!this.#reason || this.#reason === "mode-auto") this.#reason = reason;
+    });
     this.#clock = clock;
+  }
+
+  get canWrite() {
+    return !this.#silent && this.#state !== "refused";
+  }
+
+  get reason() {
+    return this.#reason;
   }
 
   get state() {
@@ -55,12 +83,13 @@ export class AcpOpening {
   begin(limit: number, expire: () => void) {
     this.#deadline = this.#clock.now() + limit;
     this.#timer = this.#clock.setTimeout(() => {
-      this.refuse();
+      this.refuse("missing");
       expire();
     }, limit + 1);
   }
 
-  refuse() {
+  refuse(reason: OpeningRefusal = "malformed") {
+    if (!this.#reason || this.#reason === "mode-auto") this.#reason = reason;
     this.#state = "refused";
     this.finish();
   }
@@ -79,12 +108,28 @@ export class AcpOpening {
       ((input.type === "notification" && input.early) ||
         (this.#state === "waiting" && this.#clock.now() > this.#deadline))
     ) {
+      this.#reason = input.type === "notification" && input.early ? "mismatch" : "late";
       this.refuse();
+    } else if (verdict === "wait-without-writing") {
+      this.#silent = true;
     } else if (verdict !== "waiting") {
       this.#state = verdict;
       this.finish();
     }
+    if (input.type === "notification" && this.#state !== "refused")
+      this.#pending = JSON.stringify({
+        jsonrpc: "2.0",
+        method: input.method,
+        params: input.params,
+      });
     return true;
+  }
+
+  confirmedEvent() {
+    if (this.state !== "accepted") return;
+    const event = this.#pending;
+    this.#pending = undefined;
+    return event;
   }
 
   async wait() {

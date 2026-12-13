@@ -27,6 +27,7 @@ class WatchService : Service() {
             if (!owner.running) stopSelf(startId)
             return START_STICKY
         }
+        val action = intent?.takeIf { it.action != null }
         owner.promote(
             intent == null,
             { notification ->
@@ -40,8 +41,9 @@ class WatchService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             },
+            action,
         )
-        return START_STICKY
+        return if (action != null && !owner.running) START_NOT_STICKY else START_STICKY
     }
 }
 
@@ -189,6 +191,13 @@ internal class WatchOwner(
             feed.follow(connected, grant)
             val fresh = state !== previous
             previous = state
+            fun followRequests() {
+                notices.follow(id, checkNotNull(machine.sessions)) {
+                    machines.value.orEmpty().any {
+                        it.sessions === machine.sessions && it.connection === connection
+                    }
+                }
+            }
             if (connected != null) {
                 connectedOnce = true
                 if (fresh) notices.connected(id)
@@ -201,8 +210,10 @@ internal class WatchOwner(
                         watch.update(snapshot, wall(), now, running && allowed && !paused)
                     for (event in feed.drain(snapshot)) watch.delivered(event, snapshot)
                 }
+                followRequests()
                 return
             }
+            followRequests()
             if (!watch.held) return
             when (state) {
                 is MachineState.NeedsPerson,
@@ -340,7 +351,26 @@ internal class WatchOwner(
             }
     }
 
-    fun promote(restart: Boolean, promote: (android.app.Notification) -> Unit, stop: () -> Unit) {
+    fun promote(
+        restart: Boolean,
+        promote: (android.app.Notification) -> Unit,
+        stop: () -> Unit,
+        action: Intent? = null,
+    ) {
+        if (action != null) {
+            if (!running) {
+                try {
+                    promote(notices.ongoing(info, runId))
+                } catch (_: ForegroundServiceStartNotAllowedException) {
+                    refused()
+                    return
+                } finally {
+                    stop()
+                }
+            }
+            notices.answer(action)
+            return
+        }
         starting = false
         if (running) return
         runId = UUID.randomUUID().toString()
