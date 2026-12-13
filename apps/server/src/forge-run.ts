@@ -216,6 +216,11 @@ export class GhRunner {
     this.#options = options;
   }
 
+  restoreRateLimit(until: number) {
+    const now = this.#options.clock.now();
+    if (until > now && (!this.#limit || until > this.#limit.until))
+      this.#limit = new RateLimit(now, until);
+  }
   checkLimit() {
     if (this.#limit && this.#options.clock.now() < this.#limit.until) throw this.#limit;
   }

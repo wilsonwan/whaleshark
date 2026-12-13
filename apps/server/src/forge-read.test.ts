@@ -67,6 +67,7 @@ function fixture() {
     cancelRun: async () => run,
     addLineComment: async () => issue.commentPage.items[0]!,
     reply: async () => issue.commentPage.items[0]!,
+    restoreRateLimit: () => {},
     watchState: async () => {
       throw new Error("unexpected watch");
     },

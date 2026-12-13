@@ -62,6 +62,9 @@ export abstract class GitHubReads {
     this.runner = runner;
   }
 
+  restoreRateLimit(until: number) {
+    this.runner.restoreRateLimit(until);
+  }
   watchState(...args: Parameters<import("./forge.ts").Forge["watchState"]>) {
     return readWatch(this.runner, ...args);
   }

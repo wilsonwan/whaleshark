@@ -8,7 +8,7 @@ export function message(
   w: Watch,
   number: number,
   logs: Map<string, Log>,
-  scrub: (value: string) => string,
+  scrub: (value: string, options?: import("./given-secrets.ts").ScrubOptions) => string,
 ) {
   const clean = (s: string) =>
     redact(scrub(s)).replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, "?");
@@ -30,17 +30,22 @@ Lines starting with "> " come from GitHub and were written by other people or pr
     if (index < 3) {
       log = "Its log could not be read.";
       if (page) {
-        const lines = page.lines
-          .slice(-40)
-          .flatMap((line) =>
-            line.text.split(/\r\n?|\n|\u2028|\u2029/u).map((text) => {
-              const value = clean(text);
-              const short = cutString(value, 300);
-              if (short !== value || line.cut) cut = true;
-              return "> " + short;
-            }),
-          )
-          .slice(-40);
+        const tail = page.lines.slice(-40);
+        const joined = scrub(tail.map((line) => line.text).join("\n"), {
+          log: { before: (tail[0]?.line ?? 1) > 1 || page.dropped > 0, after: page.more },
+        });
+        if (tail.some((line) => line.cut)) cut = true;
+        const lines = tail.length
+          ? joined
+              .split(/\r\n?|\n|\u2028|\u2029/u)
+              .map((text) => {
+                const value = clean(text);
+                const short = cutString(value, 300);
+                if (short !== value) cut = true;
+                return "> " + short;
+              })
+              .slice(-40)
+          : [];
         const partial = !page.complete || page.more || lines.length < Math.min(40, page.total);
         log = [
           "Last 40 lines of its log:",

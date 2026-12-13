@@ -1018,7 +1018,7 @@ describe("the directory's snapshot", () => {
             ...(kind === "scheduled" && { schedule: "s".repeat(22) }),
             agent: "a".repeat(64),
             title: titleCharacter.repeat(maxTitleLength),
-            ...needsUser,
+            ...(archived ? { state: "stopped", request: null } : needsUser),
             created: max,
             lastActivity: max,
             mode: kind === "future mode" ? "m".repeat(maxModeIdLength) : longestMode,
@@ -1030,8 +1030,8 @@ describe("the directory's snapshot", () => {
               ? null
               : { reason: holdCharacter.repeat(maxHoldReasonLength), until: max },
             unread: true,
-            pinnedAt: max,
-            snoozedUntil: max,
+            pinnedAt: archived ? null : max,
+            snoozedUntil: archived ? null : max,
             ...(archived && { archivedAt: max }),
             pullRequest: {
               ...pullRequest,

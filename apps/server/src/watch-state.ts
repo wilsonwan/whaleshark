@@ -31,6 +31,7 @@ export interface Reading {
   comments: Comment[];
   more: boolean;
   missing: boolean;
+  incompleteChecks?: boolean;
 }
 export interface Watch {
   since: number;
@@ -124,6 +125,14 @@ export function stop(w: Watch, reason: string) {
   w.failed = [];
   w.cursor = null;
 }
+export function updateHead(w: Watch, head: string) {
+  if (w.head === head) return;
+  w.head = head;
+  w.failed = [];
+  w.overflow = false;
+  w.missing = false;
+  w.events = w.events.filter((e) => e.kind !== "failure");
+}
 export function observe(w: Watch, read: Reading, ended: boolean) {
   const { pull, checks, comments } = read;
   const head = pull.headCommit;
@@ -134,20 +143,21 @@ export function observe(w: Watch, read: Reading, ended: boolean) {
   const counts = pull.checks.counts;
   if (ended && w.last && !outstanding(w)) {
     const changed = w.last.failure && head !== w.last.head;
-    if (changed && counts.passed > 0 && !counts.pending && !counts.failed && !read.missing)
+    if (
+      changed &&
+      counts.passed > 0 &&
+      !counts.pending &&
+      !counts.failed &&
+      !read.missing &&
+      !read.incompleteChecks
+    )
       w.wakes = 0;
     else if (w.wakes === 5 && !(changed && counts.pending)) {
       stop(w, "five-wakes");
       return;
     }
   }
-  if (w.head !== head) {
-    w.head = head;
-    w.failed = [];
-    w.overflow = false;
-    w.missing = false;
-    w.events = w.events.filter((e) => e.kind !== "failure");
-  }
+  updateHead(w, head);
   const failures = checks.filter((c) => c.state === "failed" && !w.failed.includes(c.id));
   if (w.overflow || w.failed.length + failures.length > 1000) return "overflow";
   for (const { id, at, name, run, job } of failures) {

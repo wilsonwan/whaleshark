@@ -350,3 +350,90 @@ test("fifty candidates cost five body reads and a wrong kind or oversized body r
     await expect(run()).rejects.toMatchObject({ code: change.body ? "too_large" : "forge_failed" });
   }
 });
+
+test("a rate pause leaves the first ordinary retry at one minute", () => {
+  const w = empty();
+  pause(w, new RateLimit(0, 90000), 0);
+  pause(w, new MethodError("forge_failed", ""), 103000);
+  expect(w.pause?.until).toBe(163000);
+});
+test("the fifth wake blocks delivery, missing checks cannot reset it and dropped counts saturate", () => {
+  const w = empty();
+  w.wakes = 5;
+  w.events = [comment("waiting")];
+  expect(eligible(w, 0)).toBe(false);
+  w.last = { at: 0, head: sha, failure: true };
+  const capped = { ...w, events: [...w.events] };
+  observe(capped, { ...read("b"), incompleteChecks: true }, true);
+  expect(capped.stopped).toBe("five-wakes");
+  observe(w, { ...read("b"), missing: true }, true);
+  expect(w.stopped).toBe("five-wakes");
+  const active = empty();
+  active.dropped = 99998;
+  active.events = Array.from({ length: 50 }, (_, i) => comment(String(i)));
+  observe(active, read(sha, [failed, { ...failed, id: "b" }]), true);
+  expect(active.dropped).toBe(99999);
+});
+test.each([
+  ["number", state([], { number: 43 })],
+  ["head", state([], { headRefOid: "b".repeat(40) })],
+  [
+    "repository",
+    repo({
+      nameWithOwner: "other/widget",
+      pullRequest: {
+        ...(state().json.data as { repository: { pullRequest: object } }).repository.pullRequest,
+      },
+    }),
+  ],
+  [
+    "absent success",
+    state([], {}, { totalCount: 1, checkRunCountsByState: [{ state: "SUCCESS", count: 1 }] }),
+  ],
+  [
+    "contradictory success",
+    state([failedStatus], {}, { checkRunCountsByState: [{ state: "SUCCESS", count: 1 }] }),
+  ],
+] as const)("rejects a mismatched watch result for %s", async (_, response) => {
+  const gh = standIn(root);
+  gh.answer(response);
+  await expect(gh.forge.watchState(repository, 42, null, gh.request())).rejects.toMatchObject({
+    code: "forge_failed",
+  });
+});
+test("a queued check without timestamps is still pending", async () => {
+  const gh = standIn(root);
+  gh.answer(
+    state(
+      [{ ...failedRun, status: "QUEUED", conclusion: null, startedAt: null, completedAt: null }],
+      {},
+      { checkRunCountsByState: [{ state: "QUEUED", count: 1 }] },
+    ),
+  );
+  expect((await gh.forge.watchState(repository, 42, null, gh.request())).checks[0]?.state).toBe(
+    "pending",
+  );
+});
+test("job tails limit both the records scrubbed and the physical lines quoted", () => {
+  const w = empty();
+  w.events = [{ kind: "failure", id: "a", at: 1, name: "task" }];
+  const logs = new Map();
+  logs.set("a", {
+    total: 41,
+    complete: true,
+    lines: Array.from({ length: 41 }, (_, i) => ({
+      line: i + 1,
+      text: i === 0 ? "outside" : i === 1 ? "discard\nsecond" : "next",
+      cut: false,
+    })),
+  });
+  const seen: string[] = [];
+  const text = message(w, 42, logs, (s) => {
+    seen.push(s);
+    return s;
+  });
+  expect(seen.join(" ")).not.toContain("outside");
+  expect(text).not.toContain("discard");
+  expect(text).toContain("> second");
+  expect(text.match(/^> next$/gm)).toHaveLength(39);
+});

@@ -122,6 +122,7 @@ type WriteInput<
 export type LogSink = (chunk: Buffer) => Promise<void>;
 
 export interface Forge {
+  restoreRateLimit(until: number): void;
   watchState(
     repository: ForgeRepository,
     number: number,

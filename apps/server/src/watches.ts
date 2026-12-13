@@ -19,6 +19,7 @@ import {
   outstanding,
   eligible,
   observe,
+  updateHead,
   stop,
   type Watch,
 } from "./watch-state.ts";
@@ -55,15 +56,16 @@ export function nextCheck(now: number, second: number) {
   return now + 60000 - ((now - second * 1000 + 60000) % 60000);
 }
 export function pause(w: Watch, error: MethodError, now: number) {
+  if (error instanceof RateLimit) {
+    w.pause = { reason: "rate-limited", until: error.until + w.offset * 1000 };
+    return;
+  }
   const signed = error.code === errorCode.forgeSignedOut;
   const delay =
     signed || error.code === errorCode.forgeUnavailable
       ? 10
       : Math.min(15, 2 ** Math.min(4, w.retries++));
-  w.pause =
-    error instanceof RateLimit
-      ? { reason: "rate-limited", until: error.until + w.offset * 1000 }
-      : { reason: signed ? "signed-out" : "unavailable", until: now + delay * 60000 };
+  w.pause = { reason: signed ? "signed-out" : "unavailable", until: now + delay * 60000 };
 }
 function repository(link: StoredPullRequest) {
   const { owner, name } = link.repository;
@@ -74,6 +76,7 @@ export class Watches {
   #timer?: unknown;
   #due = new Map<string, number>();
   #busy = new Map<string, AbortController>();
+  #waiting = new Set<AbortController>();
   #version = new Map<string, number>();
   #closed = false;
   constructor(options: Options) {
@@ -86,7 +89,7 @@ export class Watches {
         watch: link ? full(getWatch(db, id)) : null,
       };
     };
-    pullRequests.onRefresh = (id) => this.#cancel(id);
+    pullRequests.onRefresh = (id) => this.#cancelRead(id);
     sessions.onWatchLink = (id, link) => {
       const old = sessions.pullRequest(id);
       const w = getWatch(db, id);
@@ -110,6 +113,7 @@ export class Watches {
       const state = link.pullRequest.state;
       return () => {
         if (!w) return;
+        if (!w.stopped) updateHead(w, link.pullRequest.headCommit);
         if (!w.stopped && (state === "closed" || state === "merged")) {
           stop(w, state);
           this.#notices.set(id, this.#notice(link, w));
@@ -118,8 +122,9 @@ export class Watches {
         saveWatch(db, id, w);
       };
     };
-    sessions.onWatchChange = (id) => {
-      this.#cancel(id);
+    sessions.onWatchChange = (id, archived) => {
+      if (archived) this.#log(id, "archived");
+      this.#cancelRead(id);
       const notice = this.#notices.get(id);
       if (notice) {
         this.#notices.delete(id);
@@ -128,6 +133,7 @@ export class Watches {
       }
       const w = getWatch(db, id);
       if (!w || w.stopped) {
+        this.#cancel(id);
         this.#bump(id);
         this.#due.delete(id);
         this.#arm();
@@ -151,12 +157,23 @@ export class Watches {
   #bump(id: string) {
     this.#version.set(id, (this.#version.get(id) ?? 0) + 1);
   }
+  #cancelRead(id: string) {
+    const busy = this.#busy.get(id);
+    if (busy && !this.#waiting.has(busy)) this.#cancel(id);
+  }
   #cancel(id: string) {
     this.#busy.get(id)?.abort(conflict());
   }
   load() {
-    const { db, clock } = this.#o;
+    const { db, clock, sessions } = this.#o;
     for (const { session, watch } of activeWatches(db)) {
+      if (watch.pause?.reason === "rate-limited") {
+        const link = sessions.pullRequest(session);
+        if (link)
+          this.#o.forges
+            .provider(link.forge)
+            .restoreRateLimit(watch.pause.until - watch.offset * 1000);
+      }
       if (watch.last?.turn !== undefined) {
         watch.last.turn = undefined;
         saveWatch(db, session, watch);
@@ -311,8 +328,20 @@ export class Watches {
       this.#arm();
     };
     try {
-      await pullRequests.beforeWatch(id, signal);
+      this.#waiting.add(controller);
+      try {
+        await pullRequests.beforeWatch(id, signal);
+      } finally {
+        this.#waiting.delete(controller);
+      }
       if (signal.aborted) return;
+      const current = sessions.pullRequest(id);
+      if (!current || !sameLink(link, current)) return;
+      const baseline = getWatch(db, id)!;
+      if (baseline.pause?.reason === "rate-limited" && baseline.pause.until > clock.now()) {
+        forge.cache.checkLimit();
+        return;
+      }
       const account = await forge.account(
         request,
         old.pause?.reason === "signed-out" || old.pause?.reason === "unavailable",
@@ -331,12 +360,14 @@ export class Watches {
       const read = await forge.watchState(
         link.repository,
         link.pullRequest.number,
-        old.account && old.account !== login ? null : old.cursor,
+        baseline.account && baseline.account !== login ? null : baseline.cursor,
         request,
       );
       if (signal.aborted || forge.cache.login !== login) return;
       const w = getWatch(db, id)!;
       if (w.account && w.account !== login) {
+        const pending = new Set(w.events.filter((e) => e.kind === "failure").map((e) => e.id));
+        w.failed = w.failed.filter((id) => !pending.has(id));
         w.events = [];
         w.cursor = null;
       }
@@ -352,10 +383,10 @@ export class Watches {
       sessions.link(
         id,
         {
-          ...link,
+          ...current,
           pullRequest: {
             ...read.pull,
-            linkedBy: link.pullRequest.linkedBy,
+            linkedBy: current.pullRequest.linkedBy,
             checkedAt: clock.now(),
           },
         },
@@ -440,7 +471,9 @@ export class Watches {
         }
       }
       check();
-      const text = message(w, number, pages, (value) => sessions.scrubCheck(id, value));
+      const text = message(w, number, pages, (value, options) =>
+        sessions.scrubCheck(id, value, false, options),
+      );
       await sessions.reportWatch(id, text, {
         number: String(number),
         check,

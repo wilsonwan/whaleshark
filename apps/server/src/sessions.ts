@@ -618,10 +618,10 @@ export class Sessions implements ToolSessions {
     schedules.load(() => this.#continues.schedule());
   }
 
-  scrubCheck(id: string, text: string, cut = false) {
+  scrubCheck(id: string, text: string, cut = false, options?: ScrubOptions) {
     const secrets = this.#find(id)?.secrets;
     if (!secrets) return text;
-    const clean = secrets.scrub(text);
+    const clean = secrets.scrub(text, options);
     return cut ? clean.slice(0, clean.length - secrets.heldTail(clean)) : clean;
   }
 
@@ -1516,6 +1516,7 @@ export class Sessions implements ToolSessions {
     });
     publish?.();
     for (const live of affected) {
+      const watch = live.record.pullRequest?.watch;
       live.record = { ...live.record, ...change };
       this.#put(live);
       if (!archived) {
@@ -1523,7 +1524,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
-      this.onWatchChange?.(id);
+      this.onWatchChange?.(id, !!watch && watch.state !== "stopped");
       this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
@@ -3862,7 +3863,7 @@ export class Sessions implements ToolSessions {
   #text(live: Live, entry: QueuedEntry): string {
     const text = this.#store.entryText(live.record.id, entry.id);
     if (text === undefined) throw new Error(`The text of queue entry ${entry.id} is missing`);
-    return entry.job ? live.secrets.scrub(text) : text;
+    return entry.job || entry.watch ? live.secrets.scrub(text) : text;
   }
 
   #checkRoom(live: Live): void {
@@ -3993,7 +3994,7 @@ export class Sessions implements ToolSessions {
     return this.#store.pullRequest(session);
   }
 
-  onWatchChange?: (id: string) => void;
+  onWatchChange?: (id: string, archived?: boolean) => void;
   onWatchLink?: (id: string, link: StoredPullRequest) => () => void;
   #resetWatch(live: Live) {
     if (!live.record.pullRequest?.watch) return;

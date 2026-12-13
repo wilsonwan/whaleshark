@@ -112,6 +112,7 @@ export async function readWatch(
   const checks: Reading["checks"] = [];
   let commit = record(nodes(data.commits, 1)[0]?.commit);
   const total = counts.failed + counts.pending + counts.passed + counts.skipped;
+  const seen = { failed: 0, pending: 0, passed: 0, skipped: 0 };
   for (let page = 0; page < 10; page++) {
     if (commit.oid !== fields.headCommit) invalid();
     if (commit.statusCheckRollup === null) {
@@ -138,6 +139,9 @@ export async function readWatch(
           )
         : undefined;
       const url = address(run ? node.url : node.targetUrl);
+      const bucket = checkBucket(status);
+      if (++seen[bucket] > counts[bucket]) invalid();
+      const timestamp = run ? (node.completedAt ?? node.startedAt) : node.createdAt;
       checks.push({
         id: safeId(node.id),
         name: cutString(
@@ -147,19 +151,19 @@ export async function readWatch(
           ),
           200,
         ),
-        state: checkBucket(status),
+        state: bucket,
         url: url && clean(url) === url ? url : null,
-        at: run ? time(node.completedAt ?? node.startedAt) : time(node.createdAt),
+        at: bucket === "pending" && timestamp == null ? 0 : time(timestamp),
         ...(pair && clean(pair.job) === pair.job && clean(pair.run) === pair.run && pair),
       });
     }
     const after = next(connection);
-    if (!after || page === 9 || checks.length >= total) break;
-    const failed = checks.filter((c) => c.state === "failed").length;
+    if (after ? checks.length >= total : checks.length !== total) invalid();
+    if (!after || page === 9) break;
     if (
-      failed >= Math.min(100, counts.failed) &&
-      failed + checks.filter((c) => c.state === "pending").length >=
-        Math.min(100, counts.failed + counts.pending)
+      counts.failed + counts.pending > 0 &&
+      seen.failed >= Math.min(100, counts.failed) &&
+      seen.failed + seen.pending >= Math.min(100, counts.failed + counts.pending)
     )
       break;
     commit = record(
@@ -253,6 +257,7 @@ export async function readWatch(
     checks: kept,
     comments,
     more,
+    incompleteChecks: checks.length < total,
     missing: counts.failed > kept.filter((c) => c.state === "failed").length,
   };
   if (Buffer.byteLength(JSON.stringify(result)) > 4 * 1024 * 1024)
