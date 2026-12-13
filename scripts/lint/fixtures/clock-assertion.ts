@@ -10,6 +10,7 @@ export default {
     "let t=Date.now();t=2;expect(t)",
   ],
   invalid: [
+    "expect(Date.now() satisfies number)",
     "let d=Date.now();d=d+1;expect(d)",
     "let d=Date.now();d-=1;expect(d)",
     "expect(process.hrtime()[0])",

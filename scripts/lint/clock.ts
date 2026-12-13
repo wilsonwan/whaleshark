@@ -50,6 +50,7 @@ export function readsClock(
     case "UnaryExpression":
       return reads(node.argument);
     case "TSAsExpression":
+    case "TSSatisfiesExpression":
     case "TSNonNullExpression":
       return reads(node.expression);
     case "LogicalExpression":
