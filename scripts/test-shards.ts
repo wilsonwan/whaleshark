@@ -11,8 +11,8 @@ export const testFilePatterns = [
 
 export const defaultDurationsPath = "scripts/test-durations.json";
 
-// GitHub-hosted Ubuntu runners have 4 CPUs; Vitest defaults to 3 workers there.
-export const ciMaxWorkers = 4;
+// GitHub-hosted Ubuntu runners have 4 CPUs; trial 5 workers in CI.
+export const ciMaxWorkers = 5;
 
 export function resolveCiMaxWorkers(env: NodeJS.ProcessEnv): number | undefined {
   if (!env.CI || env.CI === "false" || env.VITEST_MAX_WORKERS) return undefined;
