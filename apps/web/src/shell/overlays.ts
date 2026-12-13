@@ -17,6 +17,7 @@ export type SettingsPage =
   | "agent-tools"
   | "projects"
   | "dictation"
+  | "usage"
   | "word-list"
   | "agents";
 

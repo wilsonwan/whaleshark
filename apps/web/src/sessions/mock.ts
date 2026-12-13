@@ -1,4 +1,5 @@
 import { families, runningBelow } from "./subagents";
+import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
@@ -231,6 +232,8 @@ export const sampleSettings: MachineSettings = {
   branchPrefix: "ws/",
   worktreeIdleDays: 14,
   worktreeSweep: false,
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -255,6 +258,9 @@ export const sampleAgents: readonly Agent[] = [
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
       subagents: true,
       stopSubagent: true,
     },
@@ -270,7 +276,7 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "accept-edits", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "app" },
     ],
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-missing",
@@ -280,7 +286,7 @@ export const sampleAgents: readonly Agent[] = [
     version: null,
     message: "The sample agent is not installed. Install it, then try again.",
     modes: null,
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-outdated",
@@ -300,7 +306,7 @@ export const sampleAgents: readonly Agent[] = [
     version: "1.0.0",
     message: "No one is signed in to the sample agent. Sign in, then try again.",
     modes: null,
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-unknown",
@@ -801,7 +807,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
-    publish({ sessions: [{ ...entry, state: "working", ...fields } as Session] });
+    publish({
+      sessions: [{ ...entry, limitWait: undefined, state: "working", ...fields } as Session],
+    });
     play({ session: entry.id, steps: agent.reply(text, context) });
   }
 
@@ -1197,7 +1205,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const before = entry.context?.used ?? null;
     const after = before === null ? null : Math.round(before * compactedShare);
     compacting.set(session, after);
-    publish({ sessions: [{ ...entry, state: "working", lastActivity: Date.now() } as Session] });
+    publish({
+      sessions: [
+        { ...entry, limitWait: undefined, state: "working", lastActivity: Date.now() } as Session,
+      ],
+    });
     play({ session, steps: compactionTurn(replyContext(session), before, after) });
     return done;
   }
@@ -1572,6 +1584,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setProjectTrust,
     ...trees.actions,
     updateSettings,
+    ...mockUsage(agents),
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,

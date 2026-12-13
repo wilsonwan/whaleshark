@@ -374,6 +374,15 @@ class RequestPanelTest : ConversationFixture() {
             else tag("show-diff").performScrollTo().performClick()
         }
         tag("full-diff").performScrollToNode(hasContentDescription("added 201$spoken"))
+        machine.publish("s", row(202))
+        machine.call("sessions.markUnread", markUnread("s").params)
+        settle()
+        await(hasText("message 202"))
+        settle()
+        assertTrue(machine.params("sessions.markRead").isEmpty())
+        compose.onNode(hasTestTag("back") and hasAnyAncestor(isDialog())).performClick()
+        settle()
+        assertEquals(listOf(markRead("s", 202).params), machine.params("sessions.markRead"))
     }
 
     @Test

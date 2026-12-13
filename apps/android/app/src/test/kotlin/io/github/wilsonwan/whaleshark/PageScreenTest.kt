@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -439,6 +440,11 @@ class PageScreenTest : ConversationFixture() {
         assertEquals(1, fake.params("pages.read").size)
         assertEquals(1, fake.params("timeline.subscribe").size)
         tag("session-s").assertIsSelected()
+        fake.play("s", Turn.REPLY)
+        settle()
+        tap("session-s")
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+        assertSame(after, view())
         tap("session-other")
         assertTrue(shadowOf(after).wasDestroyCalled())
         assertNull(sessions.page)

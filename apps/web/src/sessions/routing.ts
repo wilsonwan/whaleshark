@@ -5,6 +5,8 @@ import type { SessionSource } from "./data";
 import { appFailures, failed, ok, type Outcome } from "./project-actions";
 import { missingMachine, splitId } from "./whole-id";
 
+export const staleReset = failed<never>(appFailures.not_connected);
+
 type Explicit = SessionSource<[machine: string]>;
 type Directory = Pick<
   Explicit,
@@ -212,6 +214,14 @@ export function routed(
             })
           : reply;
       }),
+    usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
+    spendReset: (machine, params) => {
+      const target = part(machine);
+      const shown = directory.getState()?.machines.find((row) => row.id === machine);
+      if (!target?.ready() || shown?.connection !== target.source.getConnection())
+        return Promise.resolve(staleReset);
+      return call(machine, (source) => source.spendReset(params));
+    },
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
@@ -270,6 +280,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    usageLimits: (params) => source.usageLimits(machine, params),
+    spendReset: (params) => source.spendReset(machine, params),
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (agent) => source.listModels(machine, agent),
     upload: (...args) => source.upload(machine, ...args),

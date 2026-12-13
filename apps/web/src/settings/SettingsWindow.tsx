@@ -10,6 +10,7 @@ import {
   type SettingsPage,
 } from "../shell/overlays";
 import { AgentTools } from "./AgentTools";
+import { UsagePage } from "../usage/UsagePage";
 import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
@@ -58,7 +59,7 @@ export const settingsCategories: readonly Category[] = [
       { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
     ],
   },
-  { title: "Activity", pages: [] },
+  { title: "Activity", pages: [{ id: "usage", title: "Usage", render: () => <UsagePage /> }] },
 ];
 
 const pages = settingsCategories.flatMap((category) => category.pages);
