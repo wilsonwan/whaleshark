@@ -733,6 +733,7 @@ const scheduleDirectory = [
   },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
 const childDirectory = [
   {
     epoch,
@@ -759,6 +760,13 @@ const childDirectory = [
     ],
   },
 ];
+const accessSettings = settings(37, "ask", "trusted");
+const accessChange = {
+  epoch,
+  previous: 36,
+  seq: 37,
+  entities: [{ ...accessSettings, data: { ...accessSettings.data, ...agentAccess } }],
+};
 
 /** Example params and results of `folders.list`. */
 const foldersList = {
@@ -1629,6 +1637,22 @@ const pageItem = {
   title: page.title,
   size: page.size,
   removed: page.removed,
+};
+
+const moveToWorktree = {
+  params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
+  result: [
+    {
+      session: {
+        id: sessionId,
+        data: { ...sessionData("done"), worktree: { branch: "ws/fix-login", state: "ready" } },
+      },
+      moved: { paths: 3, untrackedBytes: 280 },
+      copied: { files: 1, bytes: 32, skipped: [], skippedCount: 0, limit: null },
+      left: { count: 1, paths: ["login.ts"] },
+      submodules: { count: 1, paths: ["vendor"] },
+    },
+  ],
 };
 
 const sessionsSwitchAgent = {
@@ -4021,6 +4045,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 7200 + index * 10, examples.params),
     ),
+    ...requests("sessions.moveToWorktree", 2050, moveToWorktree.params),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
@@ -4029,6 +4054,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -4194,6 +4220,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(oauthExamples).flatMap((examples, index) =>
       replies(7200 + index * 10, examples.result),
     ),
+    ...replies(2050, moveToWorktree.result),
+    refusal(2051, "changed", "Files changed during the move. Nothing was moved. Try again."),
     ...replies(3030, sessionsSwitchAgent.result),
     refusal(3031, "not_found", 'No session has the id "gone"'),
     refusal(3032, "session_busy", "Another change to this session is in progress."),
@@ -4237,6 +4265,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(3200 + index * 10, examples.result),
     ),
     refusal(3260, "busy", "A run is starting"),
+    ...replies(3280, settingsUpdate.result),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -4258,6 +4287,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
     ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
     {
@@ -4990,7 +5020,7 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, forwardSetting],
+    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
   "mcp.add": {
@@ -5073,6 +5103,7 @@ export const methodExamples: Record<
   "usage.report": usageReport,
   ...forgeWriteExamples,
   ...oauthExamples,
+  "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
   ...scheduleExamples,
@@ -5085,6 +5116,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    accessChange,
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,

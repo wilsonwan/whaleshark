@@ -95,6 +95,10 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val folders = SessionMethod("folders.list", ::readFolders)
+    val addProject = SessionMethod("projects.add", ::readProjectResult)
+    val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val setTrust = SessionMethod("projects.setTrust") { Unit }
     val pages =
         SessionMethod("pages.list") {
             it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
@@ -117,6 +121,7 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
@@ -141,6 +146,10 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                folders,
+                addProject,
+                renameProject,
+                setTrust,
                 pages,
                 page,
                 agents,
@@ -150,6 +159,7 @@ object SessionMethods {
                 setModel,
                 compact,
                 start,
+                upload,
                 send,
                 queue,
                 unqueue,
@@ -169,6 +179,19 @@ internal fun entityId(id: String): String {
     require(id.codePointCount(0, id.length) in 1..Limits.MAX_ENTITY_ID_LENGTH)
     return id
 }
+
+fun uploadAttachment(name: String, size: Long, transfer: Int) =
+    SessionCall(
+        SessionMethods.upload,
+        buildJsonObject {
+            require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
+            require(size in 0L..Limits.MAX_FILE_BYTES.toLong())
+            require(transfer in 1..Limits.MAX_UPLOAD_TRANSFER)
+            put("name", name)
+            put("size", size)
+            put("transfer", transfer)
+        },
+    )
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 

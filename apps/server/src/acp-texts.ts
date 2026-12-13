@@ -17,6 +17,7 @@ export const acpTexts = {
   signedOutTurn: (name: string) =>
     `You are not signed in to ${name}. Sign in to ${name} in a terminal, then send the message again.`,
   unreadableAnswer: (name: string) => `${name} gave an answer that Whaleshark cannot read.`,
+  unconfirmed: (name: string) => `${name} did not confirm it will ask before acting.`,
   modeUnavailable: (name: string) => `${name} does not offer this mode now.`,
   modeChanged: (name: string) =>
     `${name} changed its permission mode. Whaleshark is restoring the session’s mode.`,
@@ -26,7 +27,8 @@ export const acpTexts = {
   didNotAnswer: (name: string) => `${name} did not answer in time.`,
   modelRefused: (name: string) => `${name} could not confirm this model and thinking level.`,
   noCompact: (name: string) => `${name} has not offered its compaction command in this session.`,
-  hidden: (name: string) => `Whaleshark cannot send this command to ${name}.`,
+  hidden: (name: string) =>
+    `Whaleshark sets this for ${name} itself. Use the session's controls instead.`,
   noImage: (name: string) => `${name} cannot take images in this session.`,
   attachment: (name: string) => `Whaleshark could not prepare an attachment for ${name}.`,
   tooLarge: "The message is too large to send. Try fewer or smaller images.",

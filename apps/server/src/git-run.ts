@@ -144,6 +144,7 @@ export interface GitCommand {
    */
   overflow: "cut" | "fail" | "drop";
   localOnly?: boolean;
+  indexFile?: string;
   /** Standard input. Without it, standard input is empty and closed at once. */
   input?: Uint8Array;
   /**
@@ -233,7 +234,12 @@ class GitRunner {
         }
         if (clock.now() >= command.startedAt + command.timeLimitMs) throw timedOut();
         command.check?.();
-        return await runGit(command, env, signal, ended);
+        return await runGit(
+          command,
+          command.indexFile ? { ...env, GIT_INDEX_FILE: command.indexFile } : env,
+          signal,
+          ended,
+        );
       } finally {
         this.#release();
       }

@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
@@ -17,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -69,14 +72,19 @@ class FakeMachine(
     var agents: JsonObject = defaultAgents(),
 ) : MachineLink {
     companion object {
-        fun project() = buildJsonObject {
-            put("id", "p")
+        fun project(
+            id: String = "p",
+            name: String = "Demo",
+            path: String = "/demo",
+            trust: String? = "ask",
+        ) = buildJsonObject {
+            put("id", id)
             put("seq", 1)
             put("kind", "project")
             putJsonObject("data") {
-                put("name", "Demo")
-                put("path", "/demo")
-                put("trust", "ask")
+                put("name", name)
+                put("path", path)
+                if (trust != null) put("trust", trust)
             }
         }
 
@@ -157,6 +165,11 @@ class FakeMachine(
     }
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
+    val folders = mutableMapOf<String?, JsonObject>()
+    var publishProjects = true
+    var cancelledListings = 0
+        private set
+
     private val pendingFiles = mutableMapOf<String, JsonObject>()
 
     suspend fun setQueue(id: String, rows: List<JsonObject>) {
@@ -260,8 +273,28 @@ class FakeMachine(
         connect()
     }
 
+    private val uploads = UploadQueue(state)
+    private var transfer = 0
+    var uploadMediaType: String? = null
+    var uploadName: String? = null
+    var uploadSize: Long? = null
+
+    override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
+        uploads.run(connection) {
+            upload.progress(0)
+            val number = ++transfer
+            val request = uploadAttachment(upload.name, upload.size, number)
+            upload.withSource { source -> upload.stream(source, number) { _, _ -> } }
+            callOn(connection, request.method.name, request.params)
+        }
+
     override suspend fun call(method: String, params: JsonObject) =
-        (peer ?: throw NotConnectedException()).call(method, params)
+        try {
+            (peer ?: throw NotConnectedException()).call(method, params)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (method == "folders.list") cancelledListings++
+            throw e
+        }
 
     suspend fun emit(event: Event) {
         val client = peer ?: return
@@ -382,6 +415,60 @@ class FakeMachine(
                         put("entities", JsonArray(entries.values.toList()))
                     }
                 )
+            "attachments.upload" -> {
+                val key = "upload-${params.number("transfer")}"
+                val file = buildJsonObject {
+                    put("id", key)
+                    put("kind", if (uploadMediaType == null) "file" else "image")
+                    put("name", uploadName ?: params.string("name"))
+                    put("size", uploadSize ?: params.number("size"))
+                    put("mediaType", uploadMediaType)
+                }
+                pendingFiles[key] = file
+                return ok(buildJsonObject { put("attachment", file) })
+            }
+            "folders.list" ->
+                return folders[params["path"]?.jsonPrimitive?.content]?.let { ok(it) }
+                    ?: refused("not_found")
+            "projects.add",
+            "projects.rename",
+            "projects.setTrust" -> {
+                val entity =
+                    if (call.method == "projects.add") {
+                        val path = params.string("path")
+                        project(
+                            "added-${directorySeq+1}",
+                            path.substringAfterLast('/').ifEmpty { "/" },
+                            path,
+                        )
+                    } else {
+                        val trust = call.method == "projects.setTrust"
+                        val key =
+                            EntityKey("project", params.string(if (trust) "project" else "id"))
+                        val old = entries[key] ?: return refused("not_found")
+                        val field = if (trust) "trust" else "name"
+                        old.updated {
+                            put(
+                                "data",
+                                old.getValue("data").jsonObject.updated {
+                                    put(field, params.string(field))
+                                },
+                            )
+                        }
+                    }
+                if (publishProjects) change(entity)
+                if (call.method == "projects.setTrust") return ok()
+                return ok(
+                    buildJsonObject {
+                        put(
+                            "project",
+                            entity.getValue("data").jsonObject.updated {
+                                put("id", entity.string("id"))
+                            },
+                        )
+                    }
+                )
+            }
             "agents.list" -> return ok(agents)
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()

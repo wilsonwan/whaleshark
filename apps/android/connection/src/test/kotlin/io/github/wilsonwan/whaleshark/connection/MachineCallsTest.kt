@@ -54,12 +54,12 @@ class MachineCallsTest {
         val machine = phone.machine()
         phone.connected(machine)
         phone.server.answer = { Reply.Success(it.id, params) }
-        assertEquals(params, machine.call("folders.list", params))
+        assertEquals(params, machine.call("test.echo", params))
         val sent = phone.server.requests.last()
-        assertEquals("folders.list" to params, sent.method to sent.params)
+        assertEquals("test.echo" to params, sent.method to sent.params)
         val error = ReplyError(ErrorCodes.NOT_FOUND, "No such folder")
         phone.server.answer = { Reply.Failure(it.id, error) }
-        val failure = thrown<CallException> { machine.call("folders.list", params) }
+        val failure = thrown<CallException> { machine.call("test.echo", params) }
         assertEquals(CallFailure.Server(error), failure.failure)
     }
 
@@ -71,10 +71,55 @@ class MachineCallsTest {
         machine.reaches<MachineState.Reconnecting>()
         val current = phone.connected(machine)
         val before = phone.server.requests.size
-        thrown<NotConnectedException> { machine.call("folders.list", params, first) }
+        thrown<NotConnectedException> { machine.call("test.echo", params, first) }
         assertEquals(before, phone.server.requests.size)
         phone.server.answer = { Reply.Success(it.id, params) }
-        assertEquals(params, machine.call("folders.list", params, current))
+        assertEquals(params, machine.call("test.echo", params, current))
+    }
+
+    @Test
+    fun uploadsKeepTheirConnectionWhileWaitingForAFreeSlot() = phoneTest { phone ->
+        val machine = phone.machine()
+        val first = phone.connected(machine)
+        val started = mutableListOf<String>()
+        phone.server.answer = { null }
+        fun sent() = phone.server.requests.count { it.method == "attachments.upload" }
+        fun submit(name: String) =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching {
+                    machine.upload(
+                        first,
+                        Upload(name, 0, { byteArrayOf().inputStream() }) {
+                            started.add(name)
+                        },
+                    )
+                }
+            }
+        val a = submit("a")
+        val b = submit("b")
+        val c = submit("c")
+        val d = submit("d")
+        phone.settle()
+        assertEquals(2, sent())
+        assertEquals(listOf("a", "b"), started)
+        c.cancelAndJoin()
+        a.cancelAndJoin()
+        phone.settle()
+        assertEquals(3, sent())
+        assertEquals(listOf("a", "b", "d"), started)
+        val waiting = submit("waiting")
+        phone.links.last().stdout.close()
+        machine.reaches<MachineState.Reconnecting>()
+        phone.settle()
+        assertTrue(b.isCompleted && d.isCompleted && waiting.isCompleted)
+        assertTrue(b.await().isFailure)
+        assertTrue(d.await().isFailure)
+        assertTrue(waiting.await().isFailure)
+        phone.server.answer = phone.server::answerFromExamples
+        phone.connected(machine)
+        val stale = submit("stale")
+        assertTrue(stale.await().exceptionOrNull() is NotConnectedException)
+        assertEquals(listOf("a", "b", "d"), started)
     }
 
     @Test
@@ -82,7 +127,7 @@ class MachineCallsTest {
         val machine = phone.machine()
         suspend fun notConnected() {
             val before = phone.server.received.size
-            thrown<NotConnectedException> { machine.call("folders.list", params) }
+            thrown<NotConnectedException> { machine.call("test.echo", params) }
             assertEquals(before, phone.server.received.size)
         }
         notConnected()
@@ -101,7 +146,7 @@ class MachineCallsTest {
 
     private fun FakePhone.waitingCall(machine: MachineConnection): Deferred<Result<JsonObject>> =
         scope.async(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { machine.call("folders.list", params) }
+            runCatching { machine.call("test.echo", params) }
         }
 
     @Test
@@ -154,7 +199,7 @@ class MachineCallsTest {
         phone.server.answer = { null }
         val calls = List(MAX_CALLS) { phone.waitingCall(machine) }
         suspend fun refused() {
-            val failure = thrown<CallException> { machine.call("folders.list", params) }
+            val failure = thrown<CallException> { machine.call("test.echo", params) }
             assertEquals(CallFailure.TooManyWaiting, failure.failure)
         }
         refused()
@@ -165,7 +210,7 @@ class MachineCallsTest {
         phone.link.send(Reply.Success(phone.server.requests.last().id, params))
         assertEquals(params, replaced.await().getOrThrow())
         phone.server.answer = { Reply.Success(it.id, params) }
-        repeat(2) { assertEquals(params, machine.call("folders.list", params)) }
+        repeat(2) { assertEquals(params, machine.call("test.echo", params)) }
     }
 
     private fun FakePhone.collect(

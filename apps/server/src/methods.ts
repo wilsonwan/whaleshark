@@ -33,6 +33,7 @@ import { forgeWrites } from "./forge-write.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
+import { SessionMoves } from "./git-move.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -121,7 +122,7 @@ export interface ServerParts {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   /** Must already be listening. */
-  tools: Pick<ToolsEndpoint, "serve">;
+  tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
   machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
@@ -230,7 +231,17 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
-  const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
+  const settings = new Settings({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
+    changed(params) {
+      if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
+      if (params.continueAfterLimit === false) sessions.cancelContinues();
+    },
+  });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
@@ -294,14 +305,21 @@ function serverHandlers(
       unqueue: conversation()["sessions.unqueue"],
       stop: conversation()["sessions.stop"],
       answer: conversation()["sessions.answer"],
+      readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
+      updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
     }),
     terminals: () => terminals,
     sessions: () => sessions,
     clock: sessionClock,
   });
-  const sessions = new Sessions({
+  const sessions: Sessions = new Sessions({
+    moves: {
+      preflight: (project, signal, started) => moves.preflight(project, signal, started),
+      run: (params) => sessionWorktrees.move(params),
+    },
     limits,
     limitSettings: () => settings.values,
+    answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
@@ -412,8 +430,23 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const moves = new SessionMoves({
+    db: parts.db,
+    sessions,
+    worktrees,
+    targets: gitTargets,
+    runGit,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+    dataDir: parts.dataDir,
+  });
   const sessionWorktrees = new SessionWorktrees({
-    recovered: () => cleanup.start(),
+    moves,
+    recovered: () => {
+      schedules.resumeMoves(true);
+      cleanup.start();
+    },
     db: parts.db,
     sessions,
     worktrees,
@@ -584,10 +617,7 @@ function serverHandlers(
     "usage.spendReset": (params) => limits.spend(params.agent),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
-      settings.update(params);
-      if (params.allowPortForwardStreams === false) forwards.cancel();
-      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
-      if (params.continueAfterLimit === false) sessions.cancelContinues();
+      settings.update("person", params);
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),
@@ -640,6 +670,7 @@ function serverHandlers(
     "files.read": (params) => files.read(params),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
+    "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
     "worktrees.remove": (params) => sessionWorktrees.remove(params),

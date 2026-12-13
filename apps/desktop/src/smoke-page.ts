@@ -496,6 +496,36 @@ export async function checkDictation() {
   );
 }
 
+async function checkWordList() {
+  settingsPageButton(document, "Word list")!.click();
+  const page = () => dialogTitled(document, "Word list");
+  const term = "WhalesharkSmoke";
+  const remove = () =>
+    page()?.querySelector<HTMLButtonElement>('[aria-label="Delete ' + term + '"]');
+  await until(() => !!page() && !!buttonWithText(page()!, "Add term"), "the personal word list");
+  buttonWithText(page()!, "Add term")!.click();
+  const input = () =>
+    document.querySelector<HTMLInputElement>('input[aria-label="Term"]') ??
+    fieldLabelled(document, "Term");
+  await until(() => !!input(), "the term field");
+  typeInto(input()!, term);
+  await until(
+    () =>
+      !!dialogTitled(document, "Add term") &&
+      buttonWithText(dialogTitled(document, "Add term")!, "Save")?.disabled === false,
+    "an enabled Save button",
+  );
+  buttonWithText(dialogTitled(document, "Add term")!, "Save")!.click();
+  await until(() => !!remove(), "the saved personal term");
+  remove()!.click();
+  await until(() => !!buttonWithText(document, "Delete"), "the deletion confirmation");
+  buttonWithText(document, "Delete")!.click();
+  await until(
+    () => !!page() && !remove() && !!page()?.textContent?.includes("No terms yet"),
+    "the empty personal word list",
+  );
+}
+
 export function chosenMachine(root: ParentNode): string | null {
   const label = root
     .querySelector('aside[aria-label="Sidebar"] button[aria-label^="Machine: "]')
@@ -1453,6 +1483,10 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   await checkAddProject(channel);
   channel.step("Dictation");
   await checkDictation();
+  if (!packaged) {
+    channel.step("Word list");
+    await checkWordList();
+  }
   await checkNotifications(channel.step);
   if (!packaged) {
     channel.step("Worktree cleanup");

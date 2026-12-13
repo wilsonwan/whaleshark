@@ -9,6 +9,7 @@ import { acpAdapter, type AcpProgram } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 import { antigravity } from "./antigravity.ts";
+import { grok } from "./grok.ts";
 import { copilot } from "./copilot.ts";
 import {
   acpTest,
@@ -105,6 +106,7 @@ export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodePro
 export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
 
 export const acpStandInVersion = formatVersion(minimumVersions.antigravity);
+export const grokStandInVersion = `grok ${formatVersion(minimumVersions.grok)} (abc123, public 1.0.104)`;
 export const copilotStandInVersion = formatVersion(minimumVersions.copilot);
 
 export const acpOldStandInVersion = "0.9.0";
@@ -295,6 +297,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.markRead": noSessions,
     "sessions.markUnread": noSessions,
     "sessions.archived": noSessions,
+    "sessions.moveToWorktree": noSessions,
     "sessions.worktree": noSessions,
     "worktrees.check": noSessions,
     "worktrees.remove": noSessions,
@@ -1046,6 +1049,28 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
+  grok: withAdapters([
+    acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
+  ]),
+  "copilot-conversation": onlyAcp({
+    capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
+  }),
+  "copilot-tools": withAdapters(
+    [
+      acpAdapter(
+        { ...simulatedCopilot, tools: true, relayedServers: true, mcpTool: toolsHooks.mcpTool },
+        {
+          locate: () =>
+            acpStandIn({
+              version: copilotStandInVersion,
+              capabilities: ["resume", "close", "http"],
+            }),
+        },
+      ),
+    ],
+    fakeDictation,
+    testTools,
+  ),
   "copilot-modes": withAdapters([
     acpAdapter(simulatedCopilot, {
       locate: () =>

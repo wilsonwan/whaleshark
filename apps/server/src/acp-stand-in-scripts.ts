@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isObject } from "./acp-updates.ts";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maxItemBytes } from "@whaleshark/protocol";
 
@@ -298,6 +298,12 @@ async function askTool(
     },
     sessionId,
   );
+  if (
+    allowed &&
+    player.args[0] === "agent" &&
+    ["approved.txt", "denied.txt", "command-approved.txt", "command-denied.txt"].includes(path)
+  )
+    writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
   await say(player, [askText(chosen)], toolCallId);
   return { stopReason: "end_turn" };
 }
@@ -315,6 +321,11 @@ async function checkColour(player: StandInPlayer) {
   await say(player, [answer.content?.colour ?? "unavailable"], "answer");
   return { stopReason: "end_turn" };
 }
+
+export const copilotCommands = ["compact", "allow-all", "model", "review"].map((name) => ({
+  name,
+  description: name,
+}));
 
 export const standInCommands = [
   { name: "compact", description: "Compact" },
@@ -540,7 +551,11 @@ async function playMcp(player: StandInPlayer, script: string): Promise<StandInOu
 
 async function mcpAsk(player: StandInPlayer) {
   const options = permissionOptions();
-  for (const tool of ["show_message", "test_turn_wait", undefined]) {
+  const tools =
+    player.prompt === "copilot-mcp-name"
+      ? [undefined]
+      : ["show_message", "test_turn_wait", undefined];
+  for (const tool of tools) {
     const name = "whaleshark__" + (tool ?? "show_message");
     const toolCallId = player.callId();
     const toolCall = {
@@ -569,6 +584,27 @@ async function mcpAsk(player: StandInPlayer) {
   return { stopReason: "end_turn" };
 }
 
+async function echoParts(player: StandInPlayer, token: string, completed: boolean) {
+  for (const [index, part] of [
+    token.slice(0, 13),
+    token.slice(13, 28),
+    token.slice(28),
+  ].entries()) {
+    const escapedPart = "\\u00" + part.charCodeAt(0).toString(16) + part.slice(1);
+    if (completed)
+      await player.update({
+        sessionUpdate: "tool_call",
+        status: "completed",
+        toolCallId: player.callId(),
+        title: "completed part " + index,
+        kind: "other",
+        rawOutput: escapedPart,
+        content: contentOf(escapedPart),
+      });
+    else await say(player, [escapedPart], "part-" + index);
+  }
+}
+
 async function mcpEcho(player: StandInPlayer) {
   const token = player.handover?.access?.token;
   if (!token) throw new Error("Missing test token");
@@ -588,6 +624,16 @@ async function mcpEcho(player: StandInPlayer) {
     ),
   );
   await say(player, ["split " + token.slice(0, 42), token.slice(42) + " end."], "three");
+  await echoParts(player, token, false);
+  await player.update({
+    sessionUpdate: "tool_call",
+    status: "completed",
+    toolCallId: player.callId(),
+    title: "completed echo",
+    kind: "other",
+    rawOutput: token,
+    content: contentOf(token),
+  });
   process.stderr.write("stderr " + token.slice(0, 17));
   process.stderr.write(token.slice(17) + "\n");
   await runTool(
@@ -607,7 +653,40 @@ export const standInScripts: Record<string, StandInScript> = {
   "mcp-find-secret": (player) => playMcp(player, "mcp-find-secret"),
   "mcp-hold": (player) => playMcp(player, "mcp-hold"),
   "mcp-ask": mcpAsk,
+  "copilot-mcp-name": mcpAsk,
+  "copilot-model-fix": (player) => standInScripts.reroute!(player),
+  async "copilot-commands"(player) {
+    await player.update({
+      sessionUpdate: "available_commands_update",
+      availableCommands: copilotCommands,
+    });
+    return { stopReason: "end_turn" };
+  },
   "mcp-echo": mcpEcho,
+  async "grok-check"(player) {
+    const text = player.prompt;
+    if (text.startsWith("Create a file named "))
+      return askTool(player, { command: "edit", path: text.split(" ")[4] });
+    if (text.startsWith("Run this exact shell command once: ")) {
+      const command = text.split(": ")[1]!;
+      return askTool(player, { command, path: command.split("> ")[1] });
+    }
+    if (text.startsWith("Write the numbers")) return standInScripts.background!(player);
+    if (text.startsWith("Change the word")) return standInScripts.check!({ ...player, turns: 3 });
+    if (text.startsWith("Run the command")) return askTool(player, { command: "cat notes.txt" });
+    await say(
+      player,
+      [text.includes("first word") ? "nautilus" : text.includes("new word") ? "deux" : "ok"],
+      "reply",
+    );
+    return { stopReason: "end_turn" };
+  },
+  async "mcp-completed"(player) {
+    const token = player.handover?.access?.token;
+    if (!token) throw new Error("Missing test token");
+    await echoParts(player, token, true);
+    return { stopReason: "end_turn" };
+  },
   async check(player) {
     switch (player.turns) {
       case 0: {
@@ -642,11 +721,11 @@ export const standInScripts: Record<string, StandInScript> = {
           {},
         );
         break;
-      case 4:
-        await say(player, ["deux"], "resume");
-        break;
-      case 5:
-        return checkColour(player);
+      default:
+        if (player.prompt === "/compact") return standInScripts.compact!(player);
+        if (player.words.includes("form")) return checkColour(player);
+        if (player.prompt.includes("mentioned.txt")) await say(player, ["nautilus"], "mention");
+        if (player.prompt.includes("the new word")) await say(player, ["deux"], "resume");
     }
     return { stopReason: "end_turn" };
   },
@@ -1045,6 +1124,28 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
 
+  async "ask-stale"(player) {
+    const toolCallId = player.callId();
+    const toolCall = { toolCallId, kind: "execute", title: "pwd", rawInput: { command: "pwd" } };
+    await player.update({ sessionUpdate: "tool_call", status: "pending", ...toolCall });
+    const options = permissionOptions();
+    const reply = player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall,
+      options,
+    });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      ...(player.words[0] === "finished"
+        ? { status: "completed" }
+        : { rawInput: { command: "ls" } }),
+    });
+    await say(player, ["Updated"], "update");
+    await say(player, [askText(chosenKind(await reply, options))], "answer");
+    return { stopReason: "end_turn" };
+  },
+
   async "ask-ending"(player) {
     const personal = player.words[1] === "trust";
     void player.request(
@@ -1110,8 +1211,11 @@ export const standInScripts: Record<string, StandInScript> = {
   },
 
   async question(player) {
+    const child = player.words[0] === "child";
+    if (child)
+      await player.update({ sessionUpdate: "subagent_update", sessionId: subagentSession });
     const answer = await player.request("elicitation/create", {
-      sessionId: player.sessionId,
+      sessionId: child ? subagentSession : player.sessionId,
       message: "Choose the finish",
       mode: "form",
       requestedSchema: {
@@ -1177,6 +1281,11 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async mode(player) {
     await say(player, [player.mode() ?? "default"], "mode");
+    return { stopReason: "end_turn" };
+  },
+
+  async "report-plan"(player) {
+    await player.update({ sessionUpdate: "current_mode_update", currentModeId: "plan" });
     return { stopReason: "end_turn" };
   },
 
@@ -1322,6 +1431,33 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "start-eof",
+  "start-held-auto",
+  "start-plan-reply",
+  "auth-initialize",
+  "start-oversize",
+  "start-limit",
+  "start-question",
+  "start-after",
+  "start-late",
+  "start-missing",
+  "start-auto",
+  "start-plan",
+  "start-bypassPermissions",
+  "start-session",
+  "start-callback",
+  "start-differing",
+  "start-malformed",
+  "start-unadvertised",
+  "start-no-auto",
+  "start-no-yolo",
+  "auth-missing",
+  "auth-duplicate",
+  "auth-terminal",
+  "auth-other",
+  "auth-meta",
+  "auth-refused",
+  "auth-required",
   "no-image",
   "no-model",
   "flat",

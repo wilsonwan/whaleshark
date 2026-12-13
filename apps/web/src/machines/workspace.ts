@@ -1,3 +1,4 @@
+import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
 import { unavailableServer, type MachineState } from "../desktop/server";
 import { retireCloudRequests } from "../dictation/cloud-actions";
@@ -253,6 +254,7 @@ export function createWorkspace(desktop: Desktop) {
     };
     return source;
   });
+  if (sample) store.sampleBrowser = sampleBrowser(merged.root);
   const offline = unavailableServer(null);
   const fallback = {
     git: createGitServerSource(offline),

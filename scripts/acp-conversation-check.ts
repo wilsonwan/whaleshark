@@ -18,7 +18,7 @@ import {
 import { mentionOf, redPng } from "./claude-code-conversation-check.ts";
 
 type Client = Pick<ClientConnection, "call" | "upload">;
-type Verdict = CheckResult & { status?: "unsupported" | "unverified" };
+export type Verdict = CheckResult & { status?: "unsupported" | "unverified" };
 
 export function judgement(name: string, outcome: boolean | "unsupported" | "unverified"): Verdict {
   if (typeof outcome === "string")
@@ -45,6 +45,7 @@ export function conversationEvidence(
   let concurrent: Fields | undefined;
   let accepted = false;
   let prompt: unknown;
+  let promptText: string | undefined;
   let updates: Fields[] = [];
   let commands: unknown;
   let completed = false;
@@ -61,6 +62,7 @@ export function conversationEvidence(
         concurrent = undefined;
         accepted = false;
         prompt = undefined;
+        promptText = undefined;
         updates = [];
         completed = false;
       }
@@ -89,6 +91,12 @@ export function conversationEvidence(
         concurrent = undefined;
         accepted = false;
         prompt = message.id;
+        const block: unknown =
+          Array.isArray(params.prompt) && params.prompt.length === 1 ? params.prompt[0] : undefined;
+        promptText =
+          isFields(block) && block.type === "text" && typeof block.text === "string"
+            ? block.text
+            : undefined;
         completed = false;
         updates = [];
       }
@@ -122,7 +130,7 @@ export function conversationEvidence(
       if (token && isDeepStrictEqual(steer.hook.metadata(token), concurrent)) accepted = true;
     }
   }
-  return { commands, updates, completed, accepted, handed: !!concurrent };
+  return { commands, updates, promptText, completed, accepted, handed: !!concurrent };
 }
 
 export function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {
@@ -172,17 +180,42 @@ export async function conversationChecks(
     results.push(judgement("model switch", view.state === "done" && reportedModel(items, second)));
   } else results.push(judgement("model switch", hooks.models ? "unverified" : "unsupported"));
   const offered = await evidence();
+  const advertised = acpCommands(hooks, offered.commands, () => {});
   if (hooks.commands) {
-    const observed = acpCommands(hooks, offered.commands, () => {});
     const listed = await client.call("sessions.commands", { session });
     results.push(
       judgement(
         "commands",
-        observed ? listed.known && isDeepStrictEqual(listed.commands, observed) : "unverified",
+        advertised?.length
+          ? listed.known && isDeepStrictEqual(listed.commands, advertised)
+          : "unverified",
       ),
     );
+    const hidden = hooks.hiddenCommands;
+    if (hidden?.length) {
+      const containsHidden = (rows: unknown) =>
+        Array.isArray(rows) &&
+        rows.some(
+          (row: unknown) =>
+            isFields(row) &&
+            typeof row.name === "string" &&
+            hidden.includes(row.name.toLowerCase()),
+        );
+      results.push(
+        judgement(
+          "hidden commands",
+          containsHidden(listed.commands)
+            ? false
+            : listed.known && containsHidden(offered.commands)
+              ? true
+              : "unverified",
+        ),
+      );
+    }
   } else results.push(judgement("commands", "unsupported"));
-  if (hooks.compactCommand) {
+  if (hooks.compactCommand && !advertised?.some((row) => row.name === hooks.compactCommand))
+    results.push(judgement("compaction", "unverified"));
+  else if (hooks.compactCommand) {
     const { since, seq } = await tools.begun("compaction", () =>
       client.call("sessions.compact", { session }),
     );
@@ -194,7 +227,8 @@ export async function conversationChecks(
         "compaction",
         !compact
           ? "unverified"
-          : observed.completed &&
+          : observed.promptText === "/" + hooks.compactCommand &&
+              observed.completed &&
               compact.trigger === "manual" &&
               compact.status === "done" &&
               observed.updates.some(
@@ -204,9 +238,9 @@ export async function conversationChecks(
     );
   } else results.push(judgement("compaction", "unsupported"));
   if (hooks.contextUsage) {
-    const usage = (await evidence()).updates.findLast(
-      (row) => row.sessionUpdate === "usage_update",
-    );
+    const latest = await evidence();
+    const usage =
+      latest.completed && latest.updates.findLast((row) => row.sessionUpdate === "usage_update");
     const context = view.session?.data.context;
     results.push(
       judgement(
