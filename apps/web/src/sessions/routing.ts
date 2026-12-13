@@ -1,3 +1,4 @@
+import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
 import { cloneStore, type CloneSnapshot } from "./clones";
 import type { SessionSource } from "./data";
@@ -72,6 +73,26 @@ export function routed(
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
+    moveToWorktree: async (whole, branch) => {
+      const parsed = splitId(whole);
+      const target = parsed && part(parsed.machine);
+      if (!parsed || !target?.ready()) return failed(appFailures.not_connected, "not_connected");
+      const connection = target.source.getConnection();
+      if (
+        directory.getState()?.machines.find((m) => m.id === parsed.machine)?.connection !==
+        connection
+      )
+        return failed(appFailures.not_connected, "not_connected");
+      const row = target.source.getState()?.sessions.find((s) => s.id === parsed.id);
+      if (!row) return failed("Session not found.", "not_found");
+      const reason = moveReason(target.source, row);
+      if (reason) return failed(reason);
+      const outcome = await target.source.moveToWorktree(parsed.id, branch);
+      if (target.retired.aborted) return failed(appFailures.connection_lost, "connection_lost");
+      return outcome.ok
+        ? ok({ ...outcome.value, session: target.translate.session(outcome.value.session) })
+        : outcome;
+    },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
@@ -93,6 +114,18 @@ export function routed(
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
     stop: (id) => entity(id, (s, key) => s.stop(key)),
+    stopSubagent: (id, item) =>
+      entity(id, async (source, key) => {
+        const connection = source.getConnection();
+        const shown = directory.getState();
+        const current = source.getState()?.sessions.find((row) => row.id === key);
+        if (
+          !shown?.machines.some((row) => row.connection === connection) ||
+          current?.agent !== shown.sessions.find((row) => row.id === id)?.agent
+        )
+          return failed(appFailures.connection_lost);
+        return source.stopSubagent(key, item);
+      }),
     answer: (id, ...args) => entity(id, (s, key) => s.answer(key, ...args)),
     requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
     setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),

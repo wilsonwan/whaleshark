@@ -1,3 +1,4 @@
+import { placeNative } from "../shell/place-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type Prompt } from "../desktop/desktop";
@@ -346,6 +347,22 @@ describe("SSH questions", () => {
     await flush();
     return { ...app, ...prompts, off, show: (prompt: Prompt | null) => act(() => show(prompt)) };
   }
+
+  test("the SSH prompt hides native contents until withdrawal", async () => {
+    const app = await setup();
+    const place = vi.fn();
+    const off = placeNative(document.body, place);
+    try {
+      expect(place.mock.calls.at(-1)?.[0]).toBeTruthy();
+      app.show({ ...base, kind: "password" });
+      await screen.findByLabelText("Answer for Forge");
+      await waitFor(() => expect(place).toHaveBeenLastCalledWith(null));
+      app.show(null);
+      await waitFor(() => expect(place.mock.calls.at(-1)?.[0]).toBeTruthy());
+    } finally {
+      off();
+    }
+  });
 
   test.each(["password", "question", "passphrase"] as const)(
     "Enter answers a %s and clears the field",

@@ -79,7 +79,7 @@ export function restrictPageSession(partition: Session) {
   partition.on("will-download", (event) => event.preventDefault());
 }
 
-export function pageView(partition: Session) {
+export function isolatedView(partition: Session) {
   const view = new WebContentsView({
     webPreferences: {
       session: partition,
@@ -109,10 +109,16 @@ export function pageView(partition: Session) {
     event.preventDefault();
     callback("");
   });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  return view;
+}
+
+export function pageView(partition: Session) {
+  const view = isolatedView(partition);
+  const contents = view.webContents;
   contents.on("will-frame-navigate", (event) => event.preventDefault());
   contents.on("will-navigate", (event) => event.preventDefault());
   contents.on("will-redirect", (event) => event.preventDefault());
-  contents.setWindowOpenHandler(() => ({ action: "deny" }));
   return view;
 }
 

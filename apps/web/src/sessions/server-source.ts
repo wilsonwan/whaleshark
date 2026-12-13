@@ -18,6 +18,7 @@ import {
   maxArchivedPageSessions,
   maxArchivedQueryLength,
   maxGetSessions,
+  sessionsStopSubagentParamsSchema,
   settingsEntityId,
 } from "@whaleshark/protocol";
 import type {
@@ -126,7 +127,11 @@ const agentStates: Readonly<Record<string, AgentState>> = {
   unknown: "unknown",
 };
 
-function sessionOf({ id, data }: SessionEntity, agentName: string, machine: string): Session {
+function sessionOf(
+  { id, data }: Pick<SessionEntity, "id" | "data">,
+  agentName: string,
+  machine: string,
+): Session {
   const fields = {
     id,
     machine,
@@ -192,6 +197,8 @@ function agentOf({
           commands: capabilities.commands,
           images: capabilities.images,
           files: capabilities.files,
+          subagents: capabilities.subagents ?? false,
+          stopSubagent: capabilities.stopSubagent ?? false,
         }
       : noCapabilities,
   };
@@ -226,7 +233,7 @@ interface Follow {
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
   generation: number;
-  subscribing: boolean;
+  state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
   retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** The newest cursor the user has seen the timeline at. */
@@ -534,7 +541,7 @@ export function createServerSource(
     if (connection === undefined || closed) return;
     const generation = ++follow.generation;
     const on = connection;
-    follow.subscribing = true;
+    follow.state = "subscribing";
     follow.held = [];
     const { cursor } = follow;
     follow.release?.();
@@ -543,11 +550,12 @@ export function createServerSource(
     follow.release = reply?.cancel;
     void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
       if (follows.get(session) !== follow || generation !== follow.generation) return;
-      follow.subscribing = false;
+      follow.state = "idle";
       const pending = follow.held;
       follow.held = [];
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
+        follow.state = "current";
         follow.cursor = { epoch: result.epoch, seq: result.seq };
         const items = result.items.map(timelineItem);
         if (result.reset) {
@@ -559,7 +567,7 @@ export function createServerSource(
         }
         for (const change of pending) {
           judgeTimeline(session, follow, change);
-          if (follow.subscribing) break;
+          if (generation !== follow.generation) break;
         }
         void sendSeen(session, follow);
       } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
@@ -569,7 +577,7 @@ export function createServerSource(
   }
 
   function judgeTimeline(session: string, follow: Follow, change: TimelineChanged) {
-    if (follow.subscribing) {
+    if (follow.state === "subscribing") {
       follow.held.push(change);
       return;
     }
@@ -590,7 +598,7 @@ export function createServerSource(
   function stopFollowing(follow: Follow) {
     follow.generation++;
     follow.release?.();
-    follow.subscribing = false;
+    follow.state = "idle";
     follow.held = [];
     clearTimeout(follow.retryTimer);
   }
@@ -1048,8 +1056,13 @@ export function createServerSource(
     return status === target ? ok({ ...plan.value, names }) : failed(appFailures.connection_lost);
   };
 
-  async function setupCall<
-    M extends "agents.setupStart" | "agents.setupInput" | "agents.setupStop" | "agents.setupRuns",
+  async function connectionCall<
+    M extends
+      | "sessions.stopSubagent"
+      | "agents.setupStart"
+      | "agents.setupInput"
+      | "agents.setupStop"
+      | "agents.setupRuns",
     T,
   >(
     method: M,
@@ -1344,6 +1357,15 @@ export function createServerSource(
       ),
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
+    async stopSubagent(session, item) {
+      const params = sessionsStopSubagentParamsSchema.safeParse({ session, item });
+      if (!params.success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const follow = follows.get(session);
+      if (follow && follow.state !== "current")
+        return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
+      return connectionCall("sessions.stopSubagent", params.data, done);
+    },
     answer: (session, request, answer) => {
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
@@ -1361,6 +1383,22 @@ export function createServerSource(
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
+    moveToWorktree: async (session, branch) => {
+      const machine = state.machine ?? "local";
+      const reply = await ask(
+        "sessions.moveToWorktree",
+        branch ? { session, branch } : { session },
+        { timeoutMs: 600_000 },
+      );
+      if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      const { result } = reply;
+      if (result.session.id !== session) return failed(appFailures.invalid, "invalid");
+      return ok({
+        ...result,
+        session: sessionOf(result.session, nameOf(result.session.data.agent), machine),
+      });
+    },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
     cleanupPlan,
     cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),
@@ -1406,7 +1444,7 @@ export function createServerSource(
           listeners: new Set([entry]),
           cursor: undefined,
           generation: 0,
-          subscribing: false,
+          state: "idle",
           held: [],
           retryTimer: undefined,
           seen: undefined,
@@ -1443,10 +1481,10 @@ export function createServerSource(
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
     listAgents,
-    setupStart: (params) => setupCall("agents.setupStart", params, ({ run }) => run),
-    setupInput: (params) => setupCall("agents.setupInput", params, done),
-    setupStop: (params) => setupCall("agents.setupStop", params, done),
-    setupRuns: (receive) => setupCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
+    setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
+    setupInput: (params) => connectionCall("agents.setupInput", params, done),
+    setupStop: (params) => connectionCall("agents.setupStop", params, done),
+    setupRuns: (receive) => connectionCall("agents.setupRuns", {}, ({ runs }) => runs, receive),
     subscribeSetup(listener) {
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);

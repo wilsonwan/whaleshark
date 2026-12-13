@@ -1182,6 +1182,24 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(listener.mock.calls[0]![0].sessions[0].queue).toEqual({ count: 1, version: 2 });
   });
 
+  test("subagents and stopSubagent are independent capabilities", async () => {
+    const { fake, result } = await call((source) => source.listAgents());
+    const agents = ["subagents", "stopSubagent"].map((id) => ({
+      id: id.toLowerCase(),
+      name: id,
+      state: "ready",
+      version: null,
+      message: null,
+      capabilities: { steer: false, [id]: true },
+    }));
+    reply(fake, agentsListResultSchema.parse({ agents }));
+    const listed = await result;
+    expect(listed.ok && listed.value.map((agent) => agent.capabilities)).toEqual([
+      { ...noCapabilities, subagents: true },
+      { ...noCapabilities, stopSubagent: true },
+    ]);
+  });
+
   test("listing agents maps the capabilities, and an agent with none or a missing key has them false", async () => {
     const { fake, result } = await call((source) => source.listAgents());
     const base = { state: "ready", version: null, message: null };
@@ -1201,6 +1219,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
               commands: true,
               images: true,
               files: true,
+              subagents: true,
+              stopSubagent: true,
             },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
@@ -1218,6 +1238,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
         commands: true,
         images: true,
         files: true,
+        subagents: true,
+        stopSubagent: true,
       },
       {
         steer: true,
@@ -1227,6 +1249,8 @@ describe("the queue, models, compaction and the session's new fields", () => {
         commands: false,
         images: false,
         files: false,
+        subagents: false,
+        stopSubagent: false,
       },
       noCapabilities,
     ]);
