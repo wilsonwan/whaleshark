@@ -26,6 +26,7 @@ import {
   claudeProjectsFolder,
   conversationProjectFiles,
   countSessionFiles,
+  observeModels,
   runConversationChecks,
 } from "./claude-code-conversation-check.ts";
 import { listenTimeoutMs, type SignalSource } from "./smoke-server.ts";
@@ -1615,7 +1616,16 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     const results: CheckResult[] = [];
     let session: string;
     try {
-      await requireModel(connection.client, claudeCodeAgent, model);
+      const sessionFiles = () => countSessionFiles(claudeProjectsFolder(env));
+      const listing =
+        model && !options.usageOnly && !options.subagentsOnly
+          ? await observeModels(connection.client, sessionFiles)
+          : undefined;
+      if (listing) {
+        if (!listing.models.some((m) => m.id === model))
+          throw new UnknownModel("Unknown CHECK_MODEL for " + claudeCodeAgent + ": " + model);
+        if (!listing.check.passed) throw new Error(listing.check.reason);
+      } else await requireModel(connection.client, claudeCodeAgent, model);
       const run = await runChecks(connection.client, view, project, {
         usageOnly: options.usageOnly,
         subagentsOnly: options.subagentsOnly,
@@ -1651,7 +1661,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
           connection.client,
           view,
           { project: conversationProject },
-          { sessionFiles: () => countSessionFiles(claudeProjectsFolder(env)) },
+          { sessionFiles, listing },
           { timing: options.timing, announce },
         );
         results.push(...conversationRun.results);

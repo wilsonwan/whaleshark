@@ -267,7 +267,10 @@ export function pluginStatus(log: string, session: string) {
     const start = line.indexOf(prefix);
     if (start < 0) continue;
     const text = line.slice(start + prefix.length);
-    if (/loading plugin .*[/\\]marker\.ts/i.test(text)) attempted = true;
+    if (/loading plugin /i.test(text)) {
+      if (attempted) break;
+      attempted = /loading plugin .*[/\\]marker\.ts(?:\s|$)/i.test(text);
+    }
     if (!attempted) continue;
     if (/failed to load plugin|PluginModule\.LoadError/i.test(text)) refused = true;
     if (refused && /PluginModule\.LoadError|SchemaError/i.test(text))
@@ -947,7 +950,8 @@ export async function runOpenCodeCheck(
         connection = await connectProtocolClient(socketPathFor(dataDir));
         const { client } = connection;
         await client.call("directory.subscribe", {});
-        if (!session) await requireModel(client, "opencode", model);
+        if (!session && selection !== "--conversation")
+          await requireModel(client, "opencode", model);
         if (selection === "--conversation") {
           session = await conversationCheck(connection, project, step, () => live, model, session);
           continue;

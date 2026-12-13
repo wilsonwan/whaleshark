@@ -2181,3 +2181,16 @@ test.each(["session.step.failed", "session.execution.failed"])(
     await f.session.close();
   },
 );
+
+test("an overflowing numeric status stays out of OpenCode diagnostics", async () => {
+  const f = transport();
+  vi.spyOn(f.http, "parse").mockReturnValueOnce(
+    JSON.parse(
+      '{"type":"session.step.failed","data":{"error":{"status":1e999,"type":"provider"}}}',
+    ),
+  );
+  f.send("session.step.failed");
+  await vi.waitFor(() => expect(f.raw).toContain("OpenCode session.step.failed type=provider"));
+  expect(f.raw.join(" ")).not.toContain("Infinity");
+  await f.session.close();
+});

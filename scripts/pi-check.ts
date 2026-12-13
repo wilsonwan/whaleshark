@@ -279,15 +279,22 @@ export function steerResult(items: TimelineItem[], text: string) {
   const boundary = items.findIndex((i) => i.kind === "turn-end");
   const end = boundary < 0 ? items.length : boundary;
   const after = items.slice(delivery + 1, end);
+  const users = items.filter((i) => i.kind === "user");
   const tool = items[first];
   return {
     answered:
       tool?.kind === "tool" &&
       tool.status === "done" &&
+      users.length === 2 &&
+      users[1] === items[delivery] &&
+      tool.rev < items[delivery].seq &&
       delivery > first &&
       end > delivery &&
       after.some((i) => i.kind === "agent" && /\bblue\b/iu.test(i.text)),
-    remaining: after.filter((i) => i.kind === "tool" && i.status === "done").length,
+    remaining:
+      delivery < 0 || delivery >= end
+        ? undefined
+        : after.filter((i) => i.kind === "tool" && i.status === "done").length,
   };
 }
 
@@ -308,6 +315,7 @@ export async function exercisePiConversation(
   const settings = await fingerprint(settingsFile);
   const { models } = await client.call("agents.models", { agent: "pi" });
   const [first, second] = view.model ? models.filter((m) => m.id === view.model) : models;
+  if (view.model && !first) throw new UnknownModel("Unknown CHECK_MODEL for pi: " + view.model);
   requireResult(!!first, "Pi listed no models.");
   const images = await piImageModels(
     program,
@@ -327,11 +335,13 @@ export async function exercisePiConversation(
   await mkdir(path);
   const { project } = await client.call("projects.add", { path });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const session = await openSession(client, view, project.id, "full-access", defaultTiming, "pi", {
-    model: first.id,
-    thinkingLevel: first.thinkingLevels[0]?.id,
-  });
-  const tools = turnTools(client, view, session, defaultTiming, undefined);
+  const open = (model: string, thinkingLevel?: string) =>
+    openSession(client, view, project.id, "full-access", defaultTiming, "pi", {
+      model,
+      thinkingLevel,
+    });
+  let session = await open(first.id, first.thinkingLevels[0]?.id);
+  let tools = turnTools(client, view, session, defaultTiming, undefined);
   async function answer(text: string) {
     const result = await tools.observed("model", text);
     requireResult(
@@ -365,7 +375,8 @@ export async function exercisePiConversation(
     const users = items.filter((i) => i.kind === "user");
     if (!stop) {
       const verdict = steerResult(items, text);
-      out("Note: " + verdict.remaining + " further tools completed after the steer.");
+      if (verdict.remaining !== undefined)
+        out("Note: " + verdict.remaining + " further tools completed after the steer.");
       requireResult(
         view.state === "done" && verdict.answered,
         "Pi did not answer the steer after the first tool.",
@@ -386,16 +397,39 @@ export async function exercisePiConversation(
     await client.call("sessions.unqueue", { session, entry: entry.id });
     out("Passed stop with an untaken steer");
   }
+  const blue = "Also reply with the word blue.";
   let steerFailed = false;
   try {
     await steer(
       "Perform three separate shell commands, one at a time. Run sleep 3, then pwd, then ls. Reply briefly.",
-      "Also reply with the word blue.",
+      blue,
       false,
     );
   } catch (error) {
     steerFailed = true;
     out("FAIL steer: " + (error instanceof Error ? oneLine(error.message) : "unknown"));
+    if (view.aborted) throw error;
+    try {
+      if (view.state === "working" || view.state === "needs-you") {
+        const seq = view.session?.seq ?? 0;
+        await client.call("sessions.stop", { session });
+        await view.waitFor(
+          "the steering turn to stop",
+          defaultTiming.stopMs,
+          tools.settledAfter(seq),
+        );
+      }
+      const { entries } = await client.call("sessions.queue", { session });
+      for (const entry of entries)
+        if (entry.text === blue)
+          await client.call("sessions.unqueue", { session, entry: entry.id });
+      requireResult(view.state === "done" || view.state === "stopped", "Pi did not recover.");
+    } catch {
+      if (view.aborted) throw error;
+      out("Continuing in a new Pi session after the failed steer.");
+      session = await open(second?.id ?? first.id);
+      tools = turnTools(client, view, session, defaultTiming, undefined);
+    }
   }
   await steer(
     "Wait for the shell command sleep 8 to finish and then reply ok.",
@@ -536,7 +570,7 @@ export async function runPiCheck(mode?: string) {
     const view = new CheckView(model);
     connection = await connectToServer(socketPathFor(data), view, "whaleshark-pi-check");
     view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
-    await requireModel(connection.client, "pi", model);
+    if (mode !== "--conversation") await requireModel(connection.client, "pi", model);
     return { client: connection.client, view };
   };
   try {

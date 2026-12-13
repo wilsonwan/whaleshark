@@ -31,6 +31,7 @@ import {
   checkLateSteer,
   checkImageSize,
   checkModels,
+  observeModels,
   checkModelSwitch,
   checkSteer,
   checkStopWithSteer,
@@ -1205,4 +1206,23 @@ test("choosing one model covers every Claude Code conversation without attemptin
   expect(
     fake.calls.filter((c) => c.method === "sessions.start").map((c) => c.params.model),
   ).toEqual(["sonnet", "sonnet", "sonnet"]);
+});
+
+test("Claude Code reuses the first model listing and its file counts", async () => {
+  const fake = conversationServer({}, "sonnet");
+  const listing = await observeModels(fake.client, probes().sessionFiles);
+  const run = await runConversationChecks(
+    fake.client,
+    fake.view,
+    fixture,
+    {
+      listing,
+      sessionFiles: async () => {
+        throw new Error("Counted twice");
+      },
+    },
+    { timing: fast },
+  );
+  expect(run.results[0]).toEqual(listing.check);
+  expect(fake.calls.filter((c) => c.method === "agents.models")).toHaveLength(1);
 });

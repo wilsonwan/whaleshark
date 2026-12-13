@@ -6,9 +6,11 @@ import {
   dataDir,
   home,
   startSession,
+  timeline,
   turn,
   useSessionServers,
 } from "../apps/server/src/test-session-server.ts";
+import { usageReference } from "./opencode-check.ts";
 import { memoryDatabase } from "../apps/server/src/test-connection.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { toolPrompts, toolTurns } from "./claude-code-tools-check.ts";
@@ -1628,15 +1630,18 @@ describe("check server observations", () => {
         );
         const client = await connect();
         const session = await startSession(client, agent, undefined, "full-access");
-        expect(await turn(client, session, agent === "pi" ? "default" : "usage")).toBe("done");
-        if (agent === "pi") expect(seen).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
-        else
-          expect(seen.at(-1)).toEqual({
-            id: expect.stringMatching(/^ses_/),
-            seq: expect.any(Number),
-            measured: 321,
-            limit: 4096,
-          });
+        expect(await turn(client, session, agent === "pi" ? "mcp-info" : "compact")).toBe("done");
+        if (agent === "pi") {
+          const item = (await timeline(client, session)).find((i) => i.kind === "agent");
+          if (item?.kind !== "agent") throw new Error("Missing Pi grant report");
+          const report = JSON.parse(item.text);
+          expect(typeof report.digest).toBe("string");
+          expect(seen.length === 1 && seen[0] === report.digest).toBe(true);
+        } else {
+          expect(await turn(client, session, "compact")).toBe("done");
+          const id = usageReference(dataDir, session);
+          expect(seen).toEqual([1, 2].map((seq) => ({ id, seq, measured: 321, limit: 4096 })));
+        }
       } finally {
         child.kill("SIGTERM");
         await withTimeout(exit, 10000, "check server exit");

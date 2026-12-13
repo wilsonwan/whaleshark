@@ -357,6 +357,22 @@ test("the usage check compares both reports with the whole turn in its own sessi
       { ...sessions, rows: [{ ...sessionRow, reportedCostMicros: 0 }] },
     ),
   ).toBe(true);
+  for (const input of [0, 6842]) {
+    const counts = { input, output: 0, cacheRead: 0, cacheWrite: 0, reportedCostMicros: 0 };
+    expect(
+      await check(
+        [
+          {
+            ...assistant,
+            cost: 0,
+            tokens: { input, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+        ],
+        { ...report, rows: [{ ...row, ...counts }] },
+        { ...sessions, rows: [{ ...sessionRow, ...counts }] },
+      ),
+    ).toBe(input > 0);
+  }
   const second = { ...assistant, id: "msg_2", sessionID: undefined };
   const doubled = { input: 20, output: 12, cacheRead: 2, cacheWrite: 4, reportedCostMicros: 6 };
   const models = { ...report, rows: [{ ...row, ...doubled }] };
@@ -518,4 +534,28 @@ test("a failed turn leaves later steps unverified and checks only the listener s
   expect(privateListeners(1, 1)).toBe(true);
   expect(privateListeners(2, 1)).toBe(false);
   expect(privateListeners(0, 0)).toBeUndefined();
+});
+
+test("a later plugin refusal does not belong to the marker", () => {
+  const lines = [
+    "INFO loading plugin /project/.opencode/plugins/marker.ts",
+    "INFO loading plugin /project/.opencode/plugins/other.ts",
+    "WARN failed to load plugin",
+    "PluginModule.LoadError: other",
+  ].map((line) => "time a stderr: " + line);
+  expect(pluginStatus(lines.join("\n"), "a")).toBe("Plugin loaded");
+});
+test("history usage must agree independently and only completed manual compactions qualify", () => {
+  const live = { id: "ses_a", seq: 25, measured: 7619, limit: 200000 };
+  expect(
+    contextMatches({ ...live, window: { measured: 0, limit: 0 } }, live, {
+      used: 7619,
+      limit: 200000,
+    }),
+  ).toBe(false);
+  for (const [status, trigger] of [
+    ["failed", "manual"],
+    ["done", "automatic"],
+  ])
+    expect(compacted([{ kind: "compaction", status, trigger }] as TimelineItem[])).toBe(false);
 });

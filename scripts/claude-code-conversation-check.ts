@@ -483,7 +483,18 @@ export interface ConversationFixture {
   project: string;
 }
 
+export async function observeModels(
+  client: Pick<ClientConnection, "call">,
+  sessionFiles: () => Promise<SessionFileCount>,
+) {
+  const before = await sessionFiles();
+  const { models } = await client.call("agents.models", { agent: claudeCodeAgent });
+  const after = await sessionFiles();
+  return { models, check: checkModels({ models, before, after }) };
+}
+
 export interface ConversationProbes {
+  listing?: Awaited<ReturnType<typeof observeModels>>;
   sessionFiles: () => Promise<SessionFileCount>;
 }
 
@@ -568,10 +579,9 @@ export async function runConversationChecks(
   let models: readonly AgentModel[] = [];
   await step(names.models, async () => {
     options.announce?.(names.models);
-    const before = await probes.sessionFiles();
-    models = (await client.call("agents.models", { agent: claudeCodeAgent })).models;
-    const after = await probes.sessionFiles();
-    results.push(checkModels({ models, before, after }));
+    const listing = probes.listing ?? (await observeModels(client, probes.sessionFiles));
+    models = listing.models;
+    results.push(listing.check);
     notes.push(...modelLines(models));
   });
 
