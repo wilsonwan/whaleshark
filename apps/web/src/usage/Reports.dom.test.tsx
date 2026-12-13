@@ -1,11 +1,15 @@
+import { mergedSource } from "../sessions/merged-source";
+import { createMachinesStore } from "../machines/store";
+import { fakeMachines, localSummary } from "../test/machines";
+import type { SessionSource } from "../sessions/data";
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi, onTestFinished } from "vite-plus/test";
 import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
-import { createMockSource } from "../sessions/mock";
+import { createMockSource, sampleSettings } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
-import { deferred } from "../test/agents";
+import { createAgentSource, deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { archivedEntity, flush, liveSource, restart, result } from "../test/server";
 import { project, session, T0 } from "../test/sessions";
@@ -129,6 +133,7 @@ test("independent pages retain whole totals, picker order and the frozen range o
   clock.mockReturnValue(T0 + 100000);
   await user.click(button("Show more"));
   expect(screen.getByText("Page failed")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   expect(rows()).toHaveLength(2);
   await user.click(button("Retry"));
   expect(a.mock.calls.slice(1)).toEqual(
@@ -412,4 +417,240 @@ test("a stale Save cannot cross a filter change before React updates", async () 
     fireEvent.click(submit);
   });
   expect(save).not.toHaveBeenCalled();
+});
+
+const override = { agent: null, model: "Reef", input: 1, output: 2, cacheRead: 3, cacheWrite: 4 };
+async function mergedApp(part: SessionSource) {
+  const machines = fakeMachines([{ ...localSummary(), selection: 1 }]);
+  const store = createMachinesStore(machines.part);
+  const merged = mergedSource(store, () => part);
+  const stop = store.start();
+  await Promise.resolve();
+  const app = renderApp({ source: merged.root });
+  onTestFinished(() => {
+    app.unmount();
+    stop();
+    merged.close();
+  });
+  return merged.forMachine("local");
+}
+
+async function addPrice() {
+  await act(async () => {
+    fireEvent.click(button("Add override"));
+  });
+  for (const [name, value] of Object.entries({
+    Model: "Reef",
+    Input: "0",
+    Output: "1",
+    "Cache read": "2",
+    "Cache write": "3",
+  }))
+    fireEvent.change(field(name), { target: { value } });
+  return button("Save");
+}
+
+test("the first click opens an archived session through the merged directory", async () => {
+  const { source, fake } = await liveSource();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok(page))
+    .mockResolvedValueOnce(
+      ok({ ...page, rows: [{ ...figures, session: "old", title: "Old session", agent: "fake" }] }),
+    );
+  await mergedApp(source);
+  await open();
+  await act(async () => {
+    fireEvent.click(tab("By session"));
+  });
+  await act(async () => {
+    fireEvent.click(button("Old session"));
+  });
+  expect(fake.waiting()).toContain("sessions.get");
+  await act(async () => {
+    fake.replyTo(
+      "sessions.get",
+      result({ epoch: "e1", sessions: [archivedEntity("old", 2, 1)], missing: [] }),
+    );
+    await flush();
+  });
+  expect(currentView(getHistory())).toEqual({ kind: "session", id: "local/old" });
+  expect(screen.queryByRole("dialog", { name: "Usage" })).toBeNull();
+});
+
+test.each(["prices", "connection"] as const)(
+  "Save checks the underlying %s before merged publication",
+  async (kind) => {
+    vi.useFakeTimers({ now: T0 });
+    const part = createAgentSource({ sessions: [] });
+    const view = await mergedApp(part);
+    await open();
+    const save = await addPrice();
+    expect(save.disabled).toBe(false);
+    if (kind === "connection") part.reconnect();
+    else await part.updateSettings({ priceOverrides: [override] });
+    const write = vi.spyOn(part, "updateSettings");
+    expect(view.getState()?.settings?.priceOverrides).toBeUndefined();
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    expect(write).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["prices", "connection"] as const)(
+  "a stale button checks the latest standalone %s before sending",
+  async (kind) => {
+    const part = createAgentSource({ sessions: [] });
+    renderApp({ source: part });
+    await open();
+    const submit = await addPrice();
+    const write = vi.spyOn(part, "updateSettings");
+    await act(async () => {
+      if (kind === "connection") part.reconnect();
+      else void part.updateSettings({ priceOverrides: [override] });
+      write.mockClear();
+      fireEvent.click(submit);
+    });
+    expect(write).not.toHaveBeenCalled();
+  },
+);
+
+test("a pending price save blocks a second submission after switching away and back", async () => {
+  const { local, choose } = await workspaceApp();
+  const pending = deferred<Outcome<void>>();
+  const write = vi.spyOn(local, "updateSettings").mockReturnValue(pending.promise);
+  await choose("local");
+  await open();
+  const save = await addPrice();
+  await act(async () => {
+    fireEvent.click(save);
+  });
+  await choose(remoteId);
+  expect(button("Add override").disabled).toBe(false);
+  await choose("local");
+  if (!button("Add override").disabled) {
+    const second = await addPrice();
+    await act(async () => {
+      fireEvent.click(second);
+    });
+  }
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(button("Saving…").disabled).toBe(true);
+  await act(async () => pending.resolve(ok(undefined)));
+  expect(button("Add override").disabled).toBe(false);
+});
+
+test.each(["prices", "connection"] as const)(
+  "old report rows stay hidden while merged %s publication is pending",
+  async (kind) => {
+    vi.useFakeTimers({ now: T0 });
+    const part = createAgentSource({ sessions: [] });
+    const pending = deferred<Outcome<Report>>();
+    const read = vi
+      .spyOn(part, "usageReport")
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(
+        ok({ ...page, rows: [{ ...figures, model: "Fresh", agent: "former" }] }),
+      );
+    await mergedApp(part);
+    await open();
+    if (kind === "connection") part.reconnect();
+    else await part.updateSettings({ priceOverrides: [override] });
+    await act(async () => pending.resolve(ok(page)));
+    expect(screen.queryByText(/former · Unknown model/)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/former · Fresh/)).toBeTruthy();
+  },
+);
+
+test("a blank report failure offers a readable retry", async () => {
+  const source = sample();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(failed("", "timed_out"))
+    .mockResolvedValueOnce(ok(page));
+  renderApp({ source });
+  await open();
+  expect(screen.getByText("Could not read the usage report.")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(button("Retry"));
+  });
+  expect(screen.getByText("Total tokens 20")).toBeTruthy();
+});
+
+test("a report refreshes on reconnect even with unchanged prices and filter", async () => {
+  const source = createAgentSource({ sessions: [] });
+  const read = vi.spyOn(source, "usageReport");
+  renderApp({ source });
+  await open();
+  await act(async () => source.reconnect());
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("rows differing by one token above the safe integer limit sort exactly", async () => {
+  const source = sample();
+  vi.spyOn(source, "usageReport").mockResolvedValue(
+    ok({
+      ...page,
+      rows: ["9007199254740994", "9007199254740995"].map((input, i) => ({
+        ...figures,
+        input,
+        agent: "former",
+        model: String(i),
+      })),
+    }),
+  );
+  renderApp({ source });
+  await open();
+  expect(screen.getAllByRole("row")[1]?.textContent).toContain("former · 1");
+});
+
+test("reports work when the server has no plan limits method", async () => {
+  const source = sample();
+  vi.spyOn(source, "usageLimits").mockResolvedValue(failed("old", "unknown_method"));
+  renderApp({ source });
+  await open();
+  expect(screen.getByText(/too old for plan limits/)).toBeTruthy();
+  expect(screen.getByText("Total tokens 134,000")).toBeTruthy();
+  expect(button("Add override")).toBeTruthy();
+});
+
+test("an empty agent list still shows reported agent ids and allows general prices", async () => {
+  const source = createAgentSource({ sessions: [], agents: [] });
+  vi.spyOn(source, "usageReport").mockResolvedValue(ok(page));
+  renderApp({ source });
+  await open();
+  expect(screen.getByText("No agents are listed.")).toBeTruthy();
+  expect(screen.getByText("former · Unknown model")).toBeTruthy();
+  expect((await addPrice()).disabled).toBe(false);
+});
+
+test("the editor cannot add a 201st price", async () => {
+  const priceOverrides = Array.from({ length: 200 }, (_, i) => ({ ...override, model: "m" + i }));
+  const source = createMockSource({
+    projects: [],
+    sessions: [],
+    settings: { ...sampleSettings, priceOverrides },
+  });
+  renderApp({ source });
+  await open();
+  expect(screen.getByLabelText("Row 200 Model")).toBeTruthy();
+  expect(screen.getByText("Add override").closest("button")?.disabled).toBe(true);
+});
+
+test("a report waits for current prices before scanning a merged machine", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const part = createAgentSource({ sessions: [] });
+  const read = vi.spyOn(part, "usageReport");
+  await mergedApp(part);
+  await part.updateSettings({ priceOverrides: [override] });
+  await open();
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(field("Model").value).toBe("Reef");
 });

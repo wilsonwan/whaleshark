@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { readOutcome } from "../desktop/server";
 import { createMockSource } from "../sessions/mock";
 import { ok, failed } from "../sessions/project-actions";
@@ -17,7 +17,7 @@ import {
   type Report,
   type Query,
 } from "./report";
-import { append } from "./report-requests";
+import { append, request } from "./report-requests";
 
 const figures: Figures = {
   input: 1,
@@ -115,6 +115,7 @@ test("bridge checks the last page, row identities and bounded errors", async () 
     expect(read([bad])).toBe("failure");
   const last = { ...query, offset: 100000 };
   expect(append({}, last, ok({ ...report, rows: full })).truncated).toBe(true);
+  expect(append({}, query, ok({ ...report, rows: full, next: 200 })).truncated).toBe(false);
   expect(append({}, last, ok(report)).truncated).toBe(false);
   expect(append({}, last, ok({ ...report, next: 100000 })).error).toMatch(/unreadable/);
   expect(append({}, { ...query, by: "session" }, ok(report)).error).toMatch(/unreadable/);
@@ -221,4 +222,69 @@ test("settings writes send just the override list and only directory changes rep
     expect(source.getState()?.settings).toEqual({ ...defaults, priceOverrides });
   }
   source.close();
+});
+
+test("combined turns add up and a two-thirds cache rate rounds up", () => {
+  const row = { ...figures, input: 1, cacheRead: 2 };
+  expect(combine([row, { ...row, turns: 4 }])).toMatchObject({ turns: 5, cacheHitRate: 0.6667 });
+});
+
+test("a retired report receiver never sees the outstanding reply", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const receive = vi.fn();
+  const stop = request(source, query, receive);
+  stop();
+  await Promise.resolve();
+  expect(receive).not.toHaveBeenCalled();
+});
+
+test("duplicate models and invalid decimal prices identify the affected fields", () => {
+  const row = draft(price);
+  const duplicates = validate([row, { ...row, model: "REEF" }]);
+  expect(duplicates.errors.map((e) => e.model)).toEqual([
+    expect.stringContaining("already"),
+    expect.stringContaining("already"),
+  ]);
+  for (const field of counts)
+    for (const text of ["10001", "0.0000001"]) {
+      expect(validate([{ ...row, [field]: text }]).errors[0]?.[field]).toMatch(
+        /10,000.*six decimal places/,
+      );
+    }
+});
+
+test("sample estimates round once per agent and model in both totals and groups", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ now: new Date(2026, 5, 8, 12) });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: Array.from({ length: 21 }, (_, i) => session(String(i))),
+  });
+  for (const [input, micros, shown] of [
+    [0.026784, 14999, "Est. $0.01"],
+    [0.000001, 1, "Est. < $0.01"],
+  ] as const) {
+    await source.updateSettings({ priceOverrides: [{ ...price, input }] });
+    for (const by of ["model", "project"] as const) {
+      const reply = await source.usageReport({ ...interval(7), by, agent: "sample-careful" });
+      if (!reply.ok) throw Error(reply.failure.message);
+      expect(reply.value.totals.estimatedCostMicros).toBe(micros);
+      expect(reply.value.rows[0]?.estimatedCostMicros).toBe(micros);
+      expect(cost(reply.value.totals)).toBe(shown);
+    }
+  }
+  await source.updateSettings({
+    priceOverrides: [
+      { ...price, input: 0.000001 },
+      { ...price, input: 0.000001, model: "Deep" },
+    ],
+  });
+  const all = await source.usageReport({ ...interval(7), by: "project" });
+  expect(all).toMatchObject({
+    value: { totals: { estimatedCostMicros: 2 }, rows: [{ estimatedCostMicros: 2 }] },
+  });
 });

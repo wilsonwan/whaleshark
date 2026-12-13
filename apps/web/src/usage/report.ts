@@ -47,7 +47,7 @@ export function cost(row: Figures) {
 export function combine(rows: Figures[]) {
   const first = rows[0]!;
   if (rows.length === 1) return first;
-  const total = { ...first };
+  const total = { ...first, turns: rows.reduce((sum, row) => sum + row.turns, 0) };
   for (const key of amounts)
     total[key] = rows.reduce((sum, row) => sum + BigInt(row[key]), 0n).toString();
   total.priced = rows.every((row) => row.priced === first.priced) ? first.priced : "mixed";

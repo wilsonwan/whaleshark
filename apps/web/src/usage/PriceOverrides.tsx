@@ -7,7 +7,7 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { Input } from "../ui/Input";
 import { blank, draft, validate, type Draft } from "./prices";
-import { connectionId } from "./usage";
+import { connectionId, usageOf, useUsage } from "./usage";
 import { counts } from "./report";
 
 const labels = {
@@ -34,7 +34,9 @@ export function PriceOverrides({
 }) {
   const { list } = useAgentList(source);
   const [rows, setRows] = useState(() => prices.map(draft));
-  const [pending, setPending] = useState(false);
+  const usage = usageOf(source);
+  useUsage(usage);
+  const pending = usage.savingPrices;
   const [message, setMessage] = useState("");
   const prefix = useId();
   const checked = validate(rows);
@@ -58,11 +60,9 @@ export function PriceOverrides({
       JSON.stringify(current.settings.priceOverrides ?? []) !== JSON.stringify(prices)
     )
       return;
-    setPending(true);
     setMessage("");
-    const reply = await source.updateSettings({ priceOverrides: checked.rows });
-    setPending(false);
-    setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
+    const reply = await usage.savePrices(checked.rows);
+    if (reply) setMessage(reply.ok ? "Saved." : plainText(reply.failure.message));
   }
   return (
     <div className="flex flex-col gap-3 p-3.5">

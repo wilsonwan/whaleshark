@@ -39,6 +39,7 @@ export function sampleReport(
     const overrides = prices();
     const totals = empty();
     const groups = new Map<string, Row>();
+    const estimates = new Map<Figures, Map<string, bigint>>();
     for (const turn of turns) {
       const { session, at, agent, model, kind } = turn;
       if (
@@ -68,16 +69,26 @@ export function sampleReport(
         for (const field of counts) target[field] = Number(target[field]) + usage[field];
         target.cacheHitRate = 1 / 3;
         if (kind === 0) target.reportedCostMicros = Number(target.reportedCostMicros) + 570000;
-        else if (price)
-          target.estimatedCostMicros =
-            Number(target.estimatedCostMicros) +
-            Math.round(counts.reduce((sum, k) => sum + usage[k] * price[k], 0));
-        else
+        else if (price) {
+          const products = estimates.get(target) ?? new Map<string, bigint>();
+          const pair = JSON.stringify([agent, model]);
+          const product = counts.reduce(
+            (sum, k) => sum + BigInt(usage[k]) * BigInt(price[k].toFixed(6).replace(".", "")),
+            0n,
+          );
+          products.set(pair, (products.get(pair) ?? 0n) + product);
+          estimates.set(target, products);
+        } else
           target.unpricedTokens =
             Number(target.unpricedTokens) + Number(tokens({ ...empty(), ...usage }));
         target.priced = target.turns && target.priced !== priced ? "mixed" : priced;
         target.turns++;
       }
+    }
+    for (const [target, products] of estimates) {
+      let micros = 0n;
+      for (const product of products.values()) micros += (product + 500000n) / 1000000n;
+      target.estimatedCostMicros = Number(micros);
     }
     const rows = [...groups.values()].sort((a, b) => Number(tokens(b) - tokens(a)));
     return ok({

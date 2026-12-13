@@ -47,7 +47,7 @@ export function append(page: Page, query: Query, result: Outcome<Report>): Page 
       unsupported,
       error: unsupported
         ? "This machine's server is too old for usage reports"
-        : result.failure.message,
+        : result.failure.message.trim() || "Could not read the usage report.",
     };
   }
   const reply = result.value;
