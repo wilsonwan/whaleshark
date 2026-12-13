@@ -1,6 +1,5 @@
 import { useId, type ReactNode } from "react";
 
-/** A group of settings: a title and a card of rows. Every settings page is made of these. */
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
@@ -15,7 +14,6 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
   );
 }
 
-/** One setting: its name, an optional description, and its control at the right end. */
 export function SettingsRow({
   name,
   description,
@@ -51,7 +49,6 @@ export function SettingsRow({
   );
 }
 
-/** The groups of a page, 20px apart. */
 export function SettingsPageBody({ children }: { children: ReactNode }) {
   return <div className="flex flex-col gap-5">{children}</div>;
 }

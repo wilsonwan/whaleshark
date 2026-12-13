@@ -10,7 +10,6 @@ import {
 } from "./layout";
 
 const wide = { width: 1440, height: 900 };
-/** Too narrow for the sidebar, the centre area at 400px and the tools pane at 320px: 1016px. */
 const narrow = { width: 1000, height: 900 };
 
 function layout(change: Partial<LayoutState>): LayoutState {

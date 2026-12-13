@@ -9,10 +9,8 @@ import { EndedWord, StatusIcon } from "./ToolLine";
 import { changeSubject, changeVerb, statusWords, toolVerb } from "./tools";
 import { count } from "../ui/count";
 
-/** A tool call that edits files, drawn as one card per file change. */
 export type EditCall = ToolCall & { tool: EditTool };
 
-/** The accessible name of an edit card's header. */
 export function editHeaderName(change: FileChange, status: ToolStatus): string {
   const subject = change.change === "renamed" ? `${change.oldPath} to ${change.path}` : change.path;
   const parts = [`${changeVerb(change.change, status)} ${subject}`];
@@ -40,7 +38,6 @@ function EditCard({ change, status }: { change: FileChange; status: ToolStatus }
     <>
       <StatusIcon status={status} />
       <span className="shrink-0">{changeVerb(change.change, status)}</span>
-      {/* Cut from the start, so the file name stays. */}
       <span data-path dir="rtl" className="min-w-0 flex-1 truncate text-left font-code text-code">
         <bdi dir="ltr">
           <Revealed text={changeSubject(change)} />

@@ -21,13 +21,8 @@ import { ConversationProject, OriginLine, useOrigin } from "../sessions/Origin";
 import type { Session } from "../sessions/model";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 
-/** How many announcements the live region keeps, so the same words can be said again. */
 const announcementsKept = 3;
 
-/**
-  Says when a request arrives for the open session. Opening a session that already has one
-  says nothing.
-*/
 function useRequestArrivals(session: Session) {
   const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
   const request = session.state === "needs-you" ? session.request : null;
@@ -63,10 +58,6 @@ function useMarkSeen(source: SessionSource, session: Session) {
   }, [source, id, unread]);
 }
 
-/**
-  The open session: its timeline, the approvals panel while it needs the user, and the
-  composer, in one column.
-*/
 export function SessionView({ session }: { session: Session }) {
   const source = useSource();
   return (
@@ -139,8 +130,6 @@ function Conversation({ session }: { session: Session }) {
       {session.schedule && <StartedBySchedule id={session.schedule} />}
       <Subagents key={`family-${session.id}`} session={session} />
       <Timeline key={session.id} session={session} handle={timeline} />
-      {/* The timeline keeps room for its scrollbar on both sides; this keeps the same room, so
-          the panel and the composer line up with the timeline's column. */}
       <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
         {session.state === "needs-you" ? (
           <div data-column className={`${composerColumn} flex max-h-[50cqh] min-h-0 flex-col pb-2`}>

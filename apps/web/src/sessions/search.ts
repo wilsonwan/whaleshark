@@ -14,7 +14,6 @@ export function sessionMatches(session: Session, project: string, query: string)
 export interface SessionMatch {
   session: Session;
   project: string;
-  /** "Snoozed" or "Archived" when it applies. */
   badge: "Snoozed" | "Archived" | null;
 }
 

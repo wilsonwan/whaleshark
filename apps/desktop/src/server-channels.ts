@@ -1,4 +1,3 @@
-/** The IPC channels of the desktop interface's server part. The preload and the main process share them. */
 export const serverChannels = {
   install: "server:install",
   /** Invoke: the page reads the current connection state. */

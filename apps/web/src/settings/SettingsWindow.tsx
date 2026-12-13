@@ -34,7 +34,7 @@ interface Category {
   pages: readonly PageEntry[];
 }
 
-/** The categories in order. A category with no pages is not shown. Later pages are added here. */
+/** The categories in order. A category with no pages is not shown. */
 export const settingsCategories: readonly Category[] = [
   {
     title: "App",
@@ -69,12 +69,10 @@ const pages = settingsCategories.flatMap((category) => category.pages);
 export function SettingsWindow() {
   const { settings } = useOverlays();
   const source = useSource();
-  // The page stays on screen while the window closes.
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
   if (settings !== null && settings !== lastPage) setLastPage(settings);
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
-  // Back from the Add project dialog it opened, focus returns to the button that opened it.
   const initialFocus = () => {
     const { focusAddProject, addMachine } = getOverlays();
     if (!focusAddProject) return true;

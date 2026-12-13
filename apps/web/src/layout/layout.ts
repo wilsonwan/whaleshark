@@ -1,17 +1,9 @@
 import { useSyncExternalStore } from "react";
 
-/*
-  The one owner of the window layout: which regions are shown, the tools pane's width and
-  the bottom pane's height. The state is kept per client in local storage. The sizes kept
-  are the sizes the user chose. The sizes on screen are those clamped for the window,
-  which the pure functions below work out.
-*/
-
 export const sidebarWidth = 296;
 export const centreMinWidth = 400;
 export const toolsWidths = { default: 680, min: 320 } as const;
 export const bottomHeights = { default: 240, min: 120 } as const;
-/** The bottom pane always leaves this much height above it. */
 export const aboveBottomMinHeight = 200;
 /** How far a resize handle moves for one arrow key. */
 export const handleStep = 16;
@@ -27,7 +19,6 @@ export interface LayoutState {
   toolsWidth: number;
   /** The height the user left the bottom pane at. */
   bottomHeight: number;
-  /** The sidebar drawer that is open. At most one is. */
   drawer: Drawer | null;
 }
 
@@ -157,9 +148,7 @@ function load(): LayoutState {
 function save(state: LayoutState) {
   try {
     storage()?.setItem(layoutStorageKey, JSON.stringify(state));
-  } catch {
-    // Storage is full or blocked. The layout still applies for this run.
-  }
+  } catch {}
 }
 
 function currentWindowSize(): WindowSize {

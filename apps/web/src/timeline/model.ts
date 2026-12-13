@@ -3,9 +3,9 @@ import type { FileChange } from "../diff/model";
 import type { RequestRecord } from "../requests/model";
 
 /*
-  A session's timeline as the UI sees it. Every change to a timeline is a row, appended with
-  the session's next sequence number. A row adds an item or holds a new version of one.
-  Rows are never changed or removed, and neither are items.
+  Every change to a timeline is a row, appended with the session's next sequence number. A row
+  adds an item or holds a new version of one. Rows are never changed or removed, and neither are
+  items.
 */
 
 interface ItemFields {
@@ -51,7 +51,7 @@ export interface UnknownItem extends ItemFields {
 export const turnOutcomes = ["stopped", "interrupted", "failed"] as const;
 export type TurnOutcome = (typeof turnOutcomes)[number];
 
-/** Added only when a turn ends early. Only a failed turn has an error text. */
+/** Added only when a turn ends early. */
 export type TurnEnd = ItemFields & { kind: "turn-end" } & (
     | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
     | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
@@ -90,7 +90,6 @@ export interface ReadTool {
 export interface SearchTool extends Output {
   kind: "search";
   query: string;
-  /** Where it searched, or null. */
   path: string | null;
   results: number | null;
 }
@@ -100,7 +99,6 @@ export interface FetchTool extends Output {
   url: string;
 }
 
-/** A tool with no kind of its own. The UI shows its name and never branches on it. */
 export interface OtherTool extends Output {
   kind: "other";
   /** The tool's name as the agent gave it. */
@@ -174,13 +172,11 @@ export type TimelineItem =
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {
   items: readonly TimelineItem[];
-  /** Whether items older than the page exist. */
   hasOlder: boolean;
 }
 
 export const pageSize = 50;
 
-/** The words for each outcome, as shown and as announced. */
 export const outcomeLabels: Record<TurnOutcome, string> = {
   stopped: "Stopped",
   interrupted: "Interrupted",

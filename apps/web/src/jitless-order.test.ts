@@ -6,7 +6,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("the setting holds when zod's core loads before it", async () => {
   const generated = refuseCodeGeneration();
-  // The same file the protocol package's zod resolves to, so it is the same module.
   await import("../../../packages/protocol/node_modules/zod/v4/core/index.js");
   const holder = globalThis as { __zod_globalConfig?: object };
   const config = holder.__zod_globalConfig;

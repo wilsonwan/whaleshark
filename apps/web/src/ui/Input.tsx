@@ -2,7 +2,6 @@ import { Input as BaseInput } from "@base-ui/react/input";
 import { cx, disabledLook } from "./classes";
 
 export interface InputProps extends Omit<BaseInput.Props, "className"> {
-  /** Monospaced, for paths and commands. */
   mono?: boolean;
   className?: string;
 }

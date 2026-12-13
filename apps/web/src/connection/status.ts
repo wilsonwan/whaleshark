@@ -124,7 +124,6 @@ function needsPersonNotice(reason: NeedsPersonReason, name: string): NoticeText 
   }
 }
 
-/** The dot's class for each tone, from the design tokens. */
 export const toneDot: Record<ConnectionTone, string> = {
   sample: "bg-subtle",
   off: "bg-subtle",

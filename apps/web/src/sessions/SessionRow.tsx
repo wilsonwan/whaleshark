@@ -67,7 +67,6 @@ export function rowName(session: Session, project: string): string {
     .join(", ");
 }
 
-/** The time a row shows, which depends on where the row is. */
 export function rowTime(session: Session, section: Section, now: number): string {
   if (section === "snoozed" && session.snoozedUntil !== null) {
     return untilText(session.snoozedUntil, now);
@@ -212,7 +211,6 @@ export interface SessionRowProps {
   project: string;
   section: Section;
   now: number;
-  /** The session open in the centre. */
   current: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
@@ -221,7 +219,6 @@ export interface SessionRowProps {
   keys: RowKeys;
 }
 
-/** A session row. Two lines: title and time, then project and state. */
 export function SessionRow({
   subagents,
   machine,
@@ -354,7 +351,7 @@ export function SessionRow({
   );
 }
 
-/** The row while its title is edited. Enter or leaving the field saves, Escape cancels. */
+/** Enter or leaving the field saves, Escape cancels. */
 export function RenamingRow({
   machine,
   session,

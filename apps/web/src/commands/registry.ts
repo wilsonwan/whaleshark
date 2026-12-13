@@ -65,12 +65,6 @@ import {
 } from "../shell/overlays";
 import { matchesShortcut } from "./shortcuts";
 
-/*
-  The one registry of commands. The command palette, the keyboard shortcuts and the
-  shortcuts settings page all read it. A new command is added here, never with its own
-  key listener.
-*/
-
 export interface Command {
   id: string;
   title: string;
@@ -78,7 +72,6 @@ export interface Command {
   words?: readonly string[];
   /** Written as shown, such as "Ctrl+Alt+B". */
   shortcut?: string;
-  /** Whether the command can run now. */
   available: () => boolean;
   run: () => void;
   press?: () => void;
@@ -554,7 +547,6 @@ export function runCommand(command: Command): boolean {
   return true;
 }
 
-/** The command a key press is the shortcut of, if any. */
 export function commandForKey(event: Parameters<typeof matchesShortcut>[0]): Command | undefined {
   const command = commands.find(
     (command) => command.shortcut !== undefined && matchesShortcut(event, command.shortcut),

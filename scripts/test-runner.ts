@@ -45,7 +45,6 @@ export async function withCompileCache<T>(
   }
 }
 
-/** Runs Vite+ tests with one shared compile cache folder for child Node processes. */
 export async function runTests(args: readonly string[]): Promise<number> {
   return withCompileCache(
     (cacheDir) =>

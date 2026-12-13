@@ -179,7 +179,6 @@ test("permission selection respects a lower parent mode before the merged frame"
   const set = vi.spyOn(source, "setMode");
   await openSession("local/b");
   await act(async () => {
-    // Startup and the new-session view can each request a listing.
     for (const method of fake.waiting())
       if (method === "agents.list")
         fake.replyTo(

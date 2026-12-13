@@ -43,8 +43,6 @@ describe("command palette", () => {
   test("lists every available command in registry order, with its shortcut", async () => {
     const { user } = renderApp();
     await openPalette(user);
-    // The mode is System, so "Use the system colour scheme" is not available.
-    // The palette is open, so "Command palette" is not available.
     expect(titles()).toEqual([
       "Open settings",
       "Open keyboard shortcuts",

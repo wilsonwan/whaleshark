@@ -16,7 +16,6 @@ function draw(element: React.ReactElement) {
 
 const coloured = (root: ParentNode) => root.querySelector("pre[data-highlighted]");
 
-/** Waits for highlighting, which loads the highlighter the first time. */
 const highlighted = (root: ParentNode) =>
   vi.waitFor(
     () => {

@@ -5,16 +5,10 @@ import type { ContextFigure, Project, Session, SessionState } from "./model";
 import { sampleFolderTree } from "./sample-folders";
 import { sampleRequests, sampleScripts, sampleTimelines } from "./sample-timelines";
 
-/*
-  The mock source's sample set. Times are relative to the moment the app starts, so relative
-  times read correctly.
-*/
-
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 
-/** The sample projects. Their folders are in the sample folder tree. */
 export const sampleProjects: readonly Project[] = [
   {
     machine: "local",
@@ -46,15 +40,11 @@ interface Draft {
   project: string;
   title: string;
   state: SessionState;
-  /** Ago. */
   activity: number;
   worktree?: Session["worktree"];
   unread?: boolean;
-  /** Ago. */
   pinned?: number;
-  /** From now. */
   snoozed?: number;
-  /** Ago. */
   archived?: number;
 }
 

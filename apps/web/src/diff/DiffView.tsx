@@ -24,19 +24,10 @@ import { languageForPath } from "./language";
 import { diffLength, hunkHeader, type DiffLineKind, type Hunk } from "./model";
 import { count } from "../ui/count";
 
-/*
-  A diff, as hunks of numbered lines. Edit cards in the timeline use it, and so will the
-  approvals panel. It shows its first lines, and the rest up to a limit on request. Lines are
-  highlighted for the file's language only once they are on screen or about to be.
-*/
-
 /** The lines an open diff shows at first. */
 export const initialLines = 20;
-/** The most lines a diff shows. */
 export const diffLineLimit = 2000;
-/** Lines per part that is highlighted on its own. */
 const blockSize = 20;
-/** How far outside the view a part starts to be highlighted. */
 const ahead = "400px";
 
 export interface LineSelection {
@@ -123,7 +114,6 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
   return { blocks, widest };
 }
 
-/** Whether an element is on screen or about to be. Once it has been, it stays so. */
 function useSeen<T extends Element>() {
   const root = useScrollRoot();
   const element = useRef<T>(null);
@@ -152,11 +142,6 @@ interface Highlighted {
   old: HighlightedCode | null;
 }
 
-/**
-  The tokens of each row, or null until highlighted or for a language the highlighter does not
-  know. The new side, context and added lines, is highlighted as one text, and the old side,
-  context and removed lines, as another. So each side reads as code would.
-*/
 function useRowTokens(lang: string | null, rows: Row[], seen: boolean) {
   const sides = useMemo(() => {
     const next: string[] = [];
@@ -216,14 +201,9 @@ const signs: Record<DiffLineKind, { sign: string; className: string }> = {
   removed: { sign: "−", className: "text-diff-del-fg" },
 };
 
-/** Gutter widths by the digits of the widest line number. */
 const gutterWidths = ["w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[3ch]", "w-[4ch]", "w-[5ch]", "w-[6ch]"];
 const gutterWidth = (widest: number) => gutterWidths[String(widest).length] ?? "w-[7ch]";
 
-/**
-  A row's tokens, only when they join back to exactly the row's text. Otherwise, such as when
-  a row's text held a line break, the row is drawn plain, so no row shows another's text.
-*/
 function drawnTokens(tokens: CodeToken[] | undefined, text: string): CodeToken[] | undefined {
   if (!tokens) return undefined;
   let joined = "";
@@ -306,7 +286,6 @@ const DiffBlock = memo(function DiffBlock({
 
 const lines = (value: number) => (value === 1 ? "line" : "lines");
 
-/** A file's diff. */
 export const DiffView = memo(function DiffView({
   path,
   hunks,
@@ -349,7 +328,6 @@ export const DiffView = memo(function DiffView({
   const scroller = useRef<HTMLDivElement>(null);
   const showMore = () => {
     keepInPlace(() => setExpanded(true));
-    // The button goes, so focus stays in the diff, without scrolling it into view.
     scroller.current?.focus({ preventScroll: true });
   };
   const total = useMemo(() => diffLength(hunks), [hunks]);

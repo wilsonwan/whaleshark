@@ -6,9 +6,8 @@ import type { Carrier, CarrierEvents, OpenCarrier } from "./server-connection";
 export const maxSocketPathBytes = 107;
 
 /**
-  Opens a Unix socket with Node's `net` module. A refused connection on a file that is not a
-  socket is reported as `ENOTSOCK`, since Linux refuses both alike. The socket file is never
-  created or removed here.
+  A refused connection on a file that is not a socket is reported as `ENOTSOCK`, since Linux
+  refuses both alike. The socket file is never created or removed here.
 */
 export function socketCarrier(path: string, displayPath = path): OpenCarrier {
   return (events: CarrierEvents): Carrier => {

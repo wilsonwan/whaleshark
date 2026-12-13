@@ -3,14 +3,8 @@ import { connected, type CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 
-/*
-  The source the app reads, for commands, which run outside React. The open session is read
-  from the source each time, so a command never acts on a stale copy.
-*/
-
 let source: SessionSource | null = null;
 
-/** Called by the app as it starts and stops. */
 export function setCommandSource(next: SessionSource | null) {
   source = next;
 }
@@ -26,7 +20,6 @@ export function cleanupTarget(): CleanupTarget | null {
   return connected(connection) ? { source: target, connection } : null;
 }
 
-/** The session the centre area shows, as the source has it now, with the source. */
 export function openedSession(): { source: SessionSource; session: Session } | null {
   const view = currentView(getHistory());
   if (!source || view.kind !== "session") return null;

@@ -2,12 +2,6 @@ import type { ChangeKind, FileChange } from "../diff/model";
 import type { Tool, ToolCall, ToolStatus } from "./model";
 import { count } from "../ui/count";
 
-/*
-  What a tool call says on its line, worked out from its tool kind and fields. Nothing here
-  reads an agent's name, and nothing branches on the name of a tool under Other.
-*/
-
-/** The status in words, as a screen reader hears it. */
 export const statusWords: Record<ToolStatus, string> = {
   running: "running",
   done: "done",
@@ -16,7 +10,6 @@ export const statusWords: Record<ToolStatus, string> = {
   cancelled: "cancelled",
 };
 
-/** The word shown before the duration of a call a person refused or a turn end cut short. */
 export const endedWords: Partial<Record<ToolStatus, string>> = {
   declined: "Declined",
   cancelled: "Cancelled",
@@ -43,12 +36,10 @@ export function toolVerb(tool: Tool, status: ToolStatus): string {
   return verbs[tool.kind][status === "running" ? 0 : 1];
 }
 
-/** The verb on an edit card's header. */
 export function changeVerb(change: ChangeKind, status: ToolStatus): string {
   return changeVerbs[change][status === "running" ? 0 : 1];
 }
 
-/** A piece of a subject. Code pieces are drawn in the code font. */
 export interface SubjectPart {
   text: string;
   code: boolean;
@@ -96,7 +87,6 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-/** What a tool line's details show: its input and its output, either of which may be missing. */
 export interface ToolDetails {
   input: string | null;
   output: string | null;
@@ -106,7 +96,6 @@ export interface ToolDetails {
 
 const present = (text: string | null) => (text && text.length > 0 ? text : null);
 
-/** Output as it is shown, or null when there is none. */
 const cleaned = (output: string | null) => present(output === null ? null : cleanOutput(output));
 
 /** The details of a tool line, or null when it has nothing to show and is not a button. */
@@ -116,11 +105,9 @@ export function toolDetails(tool: Exclude<Tool, { kind: "edit" }>): ToolDetails 
   const outputCut = output !== null && tool.outputTruncated === true;
   switch (tool.kind) {
     case "command":
-      // A one-line command with no output would only repeat the line.
       if (!output && !/\r?\n/.test(tool.command.trim())) return null;
       return { input: tool.command, output, outputCut };
     case "search": {
-      // The search and its place are shown in full above the output, since the line cuts them.
       const input = tool.path ? `${tool.query}\nin ${tool.path}` : tool.query;
       return output ? { input, output, outputCut } : null;
     }
@@ -133,7 +120,6 @@ export function toolDetails(tool: Exclude<Tool, { kind: "edit" }>): ToolDetails 
   }
 }
 
-/** A piece of what a tool line shows at its right end. */
 export interface EndPart {
   kind: "exit" | "results" | "ended" | "duration";
   text: string;
@@ -175,10 +161,8 @@ export function toolLineName(call: ToolCall & { tool: Exclude<Tool, { kind: "edi
   return [subject ? `${verb} ${subject}` : verb, statusWords[call.status], ...end].join(", ");
 }
 
-/** The most lines of output a tool line shows. */
 export const outputLineLimit = 2000;
 
-/** The last lines of a text, and how many came before them. */
 export function lastLines(text: string, limit = outputLineLimit): { text: string; hidden: number } {
   const lines = text.split("\n");
   if (lines.length <= limit) return { text, hidden: 0 };
@@ -193,7 +177,6 @@ const ST = 0x9c;
 /** 8-bit codes that start a string: DCS, SOS, OSC, PM and APC. */
 const stringStarts = new Set([0x90, 0x98, 0x9d, 0x9e, 0x9f]);
 
-/** Whether a character code starts an escape sequence to skip. */
 const startsEscape = (code: number) => code === ESC || code === CSI || stringStarts.has(code);
 
 /** The index after a string that starts at `index`, ended by BEL, ST or ESC \. */
@@ -208,7 +191,6 @@ function skipString(text: string, start: number): number {
   return index;
 }
 
-/** The index after the escape sequence that starts at `start`. */
 function skipEscape(text: string, start: number): number {
   let index = start;
   const at = (offset: number) => text.charCodeAt(offset);
@@ -237,17 +219,11 @@ function skipEscape(text: string, start: number): number {
   return index < text.length ? index + 1 : index;
 }
 
-/** Whether a character code is drawn: printable, or a tab. */
 const drawn = (code: number) =>
   code === 0x09 || (code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code < 0xa0));
 
-/**
-  The text of one line as it is written. Text is kept in pieces and joined only when the line
-  ends, so a backspace costs no more than the character it removes, however long the line.
-*/
 let graphemes: Intl.Segmenter | undefined;
 
-/** The longest piece a backspace cuts without splitting it into characters. */
 const shortPiece = 64;
 
 class LineBuffer {
@@ -261,14 +237,9 @@ class LineBuffer {
     this.pieces.push(text);
   }
 
-  /**
-    Removes the last character as it is drawn. A piece is split into characters once, the
-    first time a backspace reaches it.
-  */
   backspace() {
     const last = this.pieces.pop();
     if (last === undefined || last.length <= 1) return;
-    // An ASCII character is a character of its own. A short piece is cut where it stands.
     if (last.length <= shortPiece && last.charCodeAt(last.length - 1) < 0x80) {
       this.pieces.push(last.slice(0, -1));
       return;

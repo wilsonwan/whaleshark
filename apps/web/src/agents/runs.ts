@@ -173,7 +173,6 @@ export class Setups {
         ? event.data.run.action
         : this.#runs.get(event.data.run)?.summary.action;
     if (this.#read && action !== "signIn") {
-      // Desktop events arrive synchronously, replies as promises. Only install history overlaps live output.
       const on = this.#connection;
       queueMicrotask(() => {
         if (on === this.#connection && this.#listeners.size) this.#apply(event);

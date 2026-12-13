@@ -2,8 +2,6 @@ import { expect, test } from "vite-plus/test";
 import { T0 } from "../test/sessions";
 import { fullTime, messageTime } from "./time";
 
-// T0 is Wednesday 18 March 2026, 12:00, local time.
-
 test("a time today reads as the clock", () => {
   expect(messageTime(new Date(2026, 2, 18, 11, 39).getTime(), T0)).toBe("11:39");
   expect(messageTime(new Date(2026, 2, 18, 0, 5).getTime(), T0)).toBe("00:05");

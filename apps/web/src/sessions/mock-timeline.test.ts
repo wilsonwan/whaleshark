@@ -93,7 +93,6 @@ describe("the mock source's timelines", () => {
       ["a1", 3, 4],
       ["u3", 5, 5],
     ]);
-    // A new version keeps the item's place and the time it was added.
     expect(streamed[1]).toMatchObject({ text: "Hello", time: T0 + 1000 });
     const page = await source.fetchTimeline("a");
     expect(page.items.map((item) => [item.id, item.rev])).toEqual([
@@ -152,7 +151,6 @@ describe("the mock source's timelines", () => {
     expect(source.getState()!.sessions[0]!.state).toBe("working");
     await vi.advanceTimersByTimeAsync(50);
     expect(streamed.at(-1)).toMatchObject({ text: "Hello there", streaming: false, rev: 4 });
-    // A step with no delay runs on the next turn of the timers.
     await vi.advanceTimersByTimeAsync(1);
     expect(source.getState()!.sessions[0]!.state).toBe("done");
   });
@@ -175,7 +173,6 @@ describe("the mock source's timelines", () => {
 
 const toolKinds: ToolKind[] = ["command", "edit", "read", "search", "fetch", "other"];
 
-/** Every block in a tree, depth first. */
 function allBlocks(blocks: readonly Block[]): Block[] {
   return blocks.flatMap((block) => [
     block,
@@ -326,7 +323,6 @@ describe("the default sample set", () => {
       const versions = streamed.get(id)!;
       expect(mock.getState()!.sessions.find((entry) => entry.id === id)!.state).toBe("done");
 
-      // The command runs for about three seconds while its output grows line by line.
       const command = versions.filter(
         (item): item is ToolCall => item.kind === "tool" && item.tool.kind === "command",
       );
@@ -342,7 +338,6 @@ describe("the default sample set", () => {
       expect(ran.duration).toBeGreaterThanOrEqual(2_800);
       expect(ran.duration).toBeLessThanOrEqual(3_200);
 
-      // The edit appears as running and then becomes done.
       const edit = versions.filter(
         (item): item is ToolCall => item.kind === "tool" && item.tool.kind === "edit",
       );
@@ -354,7 +349,6 @@ describe("the default sample set", () => {
       const last = versions.at(-1)!;
       expect(last).toMatchObject({ kind: "agent", streaming: false });
       expect(last.kind === "agent" && last.text).toContain("```");
-      // Each version adds a few words.
       for (let index = 2; index < replies.length - 1; index++) {
         const grown =
           (replies[index] as { text: string }).text.length -
@@ -362,7 +356,6 @@ describe("the default sample set", () => {
         expect(grown).toBeLessThan(40);
       }
     }
-    // The read the second session started with, running, is done.
     expect(streamed.get("s08")!.find((item) => item.id === "r1")).toMatchObject({
       status: "done",
       duration: 1800,

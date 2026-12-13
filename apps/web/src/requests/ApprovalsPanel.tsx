@@ -45,18 +45,9 @@ import {
 } from "./model";
 import { count } from "../ui/count";
 
-/*
-  The approvals panel: what the open session's agent asks, and the buttons that answer it. It
-  shows the session's request, and goes only when the source reports the request gone. Nothing
-  here answers a request on its own: every answer comes from a person's click or key press.
-*/
-
-/** Sends answers, and knows which button's answer is on its way. */
 interface Answering {
-  /** Sends an answer for the button with this key. */
   send: (button: string, answer: Answer) => void;
   busy: boolean;
-  /** The key of the button whose answer is on its way. */
   sending: string | null;
 }
 
@@ -108,7 +99,6 @@ function trackSecret(
   return release;
 }
 
-/** A button of the panel. While an answer is on its way, it stays in the tab order, busy. */
 function PanelButton({
   answering,
   name,
@@ -139,7 +129,6 @@ function PanelButton({
   );
 }
 
-/** The body, which scrolls, and the row of buttons below it, which stays in view. */
 function Parts({ body, buttons }: { body: ReactNode; buttons: ReactNode }) {
   return (
     <>
@@ -244,7 +233,6 @@ function ApprovalBody({ details, answering }: { details: ApprovalDetails; answer
 }
 
 interface QuestionState {
-  /** The indexes of the options chosen. */
   chosen: readonly number[];
   written: string;
 }
@@ -299,7 +287,6 @@ function QuestionView({
           aria-labelledby={textId}
           options={options}
           value={state.chosen.length > 0 ? String(state.chosen[0]) : null}
-          // A chosen option clears the written answer.
           onValueChange={(value) => onChange({ chosen: [Number(value)], written: "" })}
         />
       )}
@@ -310,7 +297,6 @@ function QuestionView({
           value={state.written}
           onChange={(event) => {
             const written = event.target.value;
-            // For a question of one choice, writing clears the chosen option.
             onChange({ chosen: question.multiple ? state.chosen : [], written });
           }}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
@@ -553,7 +539,6 @@ function TrustBody({ details, answering }: { details: TrustDetails; answering: A
   );
 }
 
-/** "1 other session waiting", which opens the other session whose request is oldest. */
 function OthersWaiting({ session, busy }: { session: Session; busy: boolean }) {
   const source = useSource();
   const state = useSourceState();
@@ -645,8 +630,8 @@ function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () =
 }
 
 /**
-  The open session's request, between the timeline and the composer. It takes at most half the
-  height of the session view, and its body scrolls with the buttons in view below.
+  It takes at most half the height of the session view, and its body scrolls with the buttons
+  in view below.
 */
 export function ApprovalsPanel({
   session,
@@ -679,8 +664,6 @@ export function ApprovalsPanel({
     },
   };
 
-  // Focus that was in the panel moves to the composer when the panel goes, or when what had
-  // it, such as the "other sessions" button, goes.
   const hadFocus = useRef(false);
   const sessionId = useRef(session.id);
   sessionId.current = session.id;

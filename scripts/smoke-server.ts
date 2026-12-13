@@ -15,28 +15,21 @@ import { ClientConnection } from "../packages/protocol/src/index.ts";
 
 const testEntryPath = fileURLToPath(new URL("../apps/server/src/test-entry.ts", import.meta.url));
 
-/** How long the server has to start listening. */
 export const listenTimeoutMs = 30_000;
 
-/** The name of the folder the smoke check adds as a project. */
 export const smokeProjectName = "smoke-project";
 
 export const smokeSessionName = "smoke-session";
 
-/** The temporary folders of one smoke run. */
 export interface SmokeFolders {
-  /** The server's data folder. */
   dataDir: string;
-  /** The desktop app's user data folder. */
   userData: string;
-  /** The server's home folder, so that what the folder browser lists depends on nothing else. */
   home: string;
   /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
   session: string;
 }
 
-/** Where the stop signals come from: the process, or a stand-in in tests. */
 export interface SignalSource {
   on(signal: "SIGINT" | "SIGTERM", listener: (signal: NodeJS.Signals) => void): unknown;
   off(signal: "SIGINT" | "SIGTERM", listener: (signal: NodeJS.Signals) => void): unknown;
@@ -99,8 +92,7 @@ export async function addSmokeProject(
   passed or failed. A SIGINT or SIGTERM at any point stops the server, lets the check end, and
   removes the folders too; the run then resolves with 128 plus the signal's number. Otherwise it
   resolves with the check's exit code, or 1 when the server did not start or exited with a code
-  other than 0, in which case it reports the server's log. This is the only place outside the
-  server's own tests that starts a server: no client does.
+  other than 0, in which case it reports the server's log.
 */
 export async function runSmoke(
   check: (folders: SmokeFolders) => Promise<number>,

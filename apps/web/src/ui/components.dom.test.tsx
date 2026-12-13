@@ -276,7 +276,6 @@ describe("Select", () => {
 // Read from disk: the test runner does not load CSS imports.
 const stylesheet = readFileSync(join(import.meta.dirname, "..", "style.css"), "utf8");
 
-/** Tailwind's colour names, each with the design token it draws, from the theme in style.css. */
 const themeColours = new Map(
   [...stylesheet.matchAll(/--color-([\w-]+):\s*var\((--[\w-]+)\)/g)].map(([, name, token]) => [
     name!,
@@ -284,7 +283,6 @@ const themeColours = new Map(
   ]),
 );
 
-/** The token an element is filled with in its current state, read from its background classes. */
 function fillToken(element: Element) {
   const state = element.hasAttribute("data-checked") ? "data-checked:" : "";
   const classes = [...element.classList].filter((name) => name.startsWith(`${state}bg-`));

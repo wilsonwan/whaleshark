@@ -18,7 +18,6 @@ export function refuseCodeGeneration(): unknown[] {
   return generated;
 }
 
-/** Builds the protocol's schemas, by loading the package, and parses a result with one. */
 export async function buildAndParse() {
   const { methods } = await import("@whaleshark/protocol");
   const result = { epoch: "e", seq: 1, reset: true, entities: [] };

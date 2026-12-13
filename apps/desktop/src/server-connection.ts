@@ -29,12 +29,6 @@ import {
   type StateBody,
 } from "./server-state";
 
-/*
-  The main process's one connection to the server on this computer. It owns the socket, the
-  hello, the version check, the time limits and the reconnects. The page reaches it only through
-  the bridge in server-bridge.ts.
-*/
-
 /** The server's preamble and hello must arrive within this long of the socket connecting. */
 export const helloTimeoutMs = 10_000;
 /** A request with no reply within this long fails with `timeout`, unless the page asks for longer. */
@@ -77,7 +71,6 @@ export const notConnectedMessage = "Not connected.";
 export const maxUnackedEvents = 1000;
 export const maxUnackedBytes = 8 * 1024 * 1024;
 
-/** The bytes a page writes and reads on a carrier: the socket in the app, a fake in tests. */
 export interface Carrier {
   readonly live?: boolean;
   write(bytes: Uint8Array): void;
@@ -86,7 +79,7 @@ export interface Carrier {
   close(): void;
 }
 
-/** What a carrier reports. `failed` comes only before `connected`, `closed` only after it. */
+/** `failed` comes only before `connected`, `closed` only after it. */
 export interface CarrierEvents {
   connected(): void;
   failed(failure: ConnectFailure): void;
@@ -109,7 +102,6 @@ export interface Backoff {
 export const localBackoff: Backoff = { firstWaitMs, longestWaitMs, stableMs };
 export const sshBackoff: Backoff = { firstWaitMs: 1_000, longestWaitMs: 30_000, stableMs: 60_000 };
 
-/** An event from the server, as the page receives it. */
 export type ServerEvent =
   | {
       kind: "data";
@@ -121,13 +113,11 @@ export type ServerEvent =
   | {
       kind?: "event";
       machine: string;
-      /** The connection it arrived on. */
       connection: number;
       name: string;
       data: Record<string, unknown>;
     };
 
-/** The outcome of a request from the page. */
 export type RequestOutcome =
   | { outcome: "result"; connection: number; machine: string; result: Record<string, unknown> }
   | { outcome: "error"; machine: string; code: string; message: string }
@@ -137,20 +127,16 @@ export type RequestOutcome =
       reason: "not_connected" | "connection_lost" | "timeout";
     };
 
-/** Where states and events go: the window's page, once there is one. */
 export interface PageSink {
   state(state: ConnectionState): void;
   event(event: ServerEvent): void;
 }
 
 export interface ServerConnectionOptions {
-  /** Opens a carrier to the socket. */
   openCarrier: OpenCarrier;
   /** The socket's path for people, with the home folder as `~`. */
   socket: string;
-  /** The app and its version, for the hello. */
   app: { name: string; version: string };
-  /** Writes one line to the log. */
   log?: (line: string) => void;
   /** A number in [0, 1), for the spread of waits. */
   random?: () => number;
@@ -169,12 +155,10 @@ interface Attempt {
   browser: BrowserShares;
   client: ClientConnection;
   carrier?: Carrier;
-  /** Set once hellos are exchanged. */
   connection?: number;
   helloTimer?: Timer;
   stableTimer?: Timer;
   timedOut: boolean;
-  /** Requests that timed out and are still waiting in the client connection. */
   timedOutRequests: number;
   transfers: Map<number, { detaching: boolean }>;
   dictation?: string;
@@ -238,7 +222,6 @@ export class ServerConnection {
   #connectedBefore = false;
   #started = false;
   #closed = false;
-  /** The size of each event the page has not acknowledged, oldest first. */
   #unacked: number[] = [];
   #unackedBytes = 0;
   #uploads = new Map<number, AbortController>();
@@ -310,7 +293,6 @@ export class ServerConnection {
     return this.#state;
   }
 
-  /** The bytes of events the page holds unacknowledged, and how many there are. */
   get unacknowledged(): { events: number; bytes: number } {
     return { events: this.#unacked.length, bytes: this.#unackedBytes };
   }
@@ -356,7 +338,7 @@ export class ServerConnection {
     };
   }
 
-  /** Sets where states and events go, or none. A new page starts with nothing unacknowledged. */
+  /** A new page starts with nothing unacknowledged. */
   attachPage(page: PageSink | undefined): void {
     this.#page = page;
     this.pageReset();
@@ -406,9 +388,8 @@ export class ServerConnection {
   }
 
   /**
-    Sends a request on the current connection. A method not in the table and params that fail
-    its schema are answered here, and nothing is sent. `options` may hold `timeoutMs`, read by
-    `requestTimeout`.
+    A method not in the table and params that fail its schema are answered here, and nothing is
+    sent. `options` may hold `timeoutMs`, read by `requestTimeout`.
   */
   async request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
     if (method === "directory.subscribe") {
@@ -704,7 +685,6 @@ export class ServerConnection {
   }
 
   #onReady(attempt: Attempt, hello: Hello): void {
-    // A `bye` read in the same chunk as the hello has already ended the attempt.
     if (this.#attempt !== attempt || attempt.client.end || attempt.carrier?.live === false) return;
     clearTimeout(attempt.helloTimer);
     const connection = this.#nextConnection();
@@ -742,7 +722,6 @@ export class ServerConnection {
       return;
     }
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
-      // The server said it stops: no server runs, and the first retry is the shortest.
       this.#failures = 0;
       this.#setState({ state: "not-running", connectedBefore: true });
     } else this.#publish(this.pageState);
@@ -803,7 +782,6 @@ export class ServerConnection {
   }
 
   #forward(attempt: Attempt, page: PageSink, forwarded: ServerEvent, size: number) {
-    // One event always fits when the page holds none, so a large one cannot block forever.
     if (
       this.#unacked.length > 0 &&
       (this.#unacked.length >= maxUnackedEvents || this.#unackedBytes + size > maxUnackedBytes)

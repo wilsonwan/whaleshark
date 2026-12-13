@@ -117,8 +117,6 @@ describe("subscribing", () => {
 
   test("an unknown kind is ignored", async () => {
     const { fake, source } = await connected();
-    // The protocol's schemas leave out an unknown kind before the source sees it; the source
-    // keeps only machines and projects in any case.
     fake.subscribed(1, {
       epoch: "e1",
       seq: 2,
@@ -139,7 +137,6 @@ describe("subscribing", () => {
     fake.changed(1, "e1", 0, 1);
     await flush();
     expect(fake.requests).toHaveLength(0);
-    // A new connection asks again.
     fake.setState(connectedState(2));
     expect(directoryRequests(fake)).toHaveLength(1);
     expect(source.getConnection()).toMatchObject({ tooOld: false });
@@ -236,7 +233,6 @@ describe("events", () => {
     fake.changed(1, "e1", 3, 4, [machine("d", 4)]);
     fake.subscribed(1, { epoch: "e1", seq: 2, reset: true, entities: [machine("b", 2)] });
     await flush();
-    // The first is already in the reply, the others follow on.
     expect(machineName(source)).toBe("d");
     expect(source.cursor).toEqual({ epoch: "e1", seq: 4 });
     expect(fake.requests).toHaveLength(0);
@@ -341,7 +337,6 @@ describe("projects", () => {
       removedProjects: [],
       removedSessions: [],
     });
-    // A machine's change alone changes no project, and reports nothing.
     listener.mockClear();
     fake.changed(2, "e1", 4, 5, [machine("other", 5)]);
     expect(listener).not.toHaveBeenCalled();
@@ -428,7 +423,6 @@ describe("project actions", () => {
       ok: true,
       value: { machine: "local", id: "p1", name: "a", path: "/home/u/code/a", trust: null },
     });
-    // The source's projects change only through the directory.
     expect(source.getState()).toBeUndefined();
   });
 

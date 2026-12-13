@@ -9,7 +9,6 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { appFailures, failed, ok } from "../sessions/project-actions";
 import { getDraft } from "./drafts";
 
-/** An agent that answers nothing, so a session stays working until a test changes it. */
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
 function start(sessions: Session[] = [session("a", { title: "Alpha" })], options = quietAgent) {
@@ -51,7 +50,6 @@ describe("the composer", () => {
     expect(send).toHaveBeenCalledWith("a", "Hello\nthere", "start");
     expect(field().value).toBe("");
     expect(document.activeElement).toBe(field());
-    // The message appears when the source reports it, with its line break drawn as one.
     await waitFor(() => expect(userMessages()).toHaveLength(1));
     const message = screen.getByRole("article", { name: "You" });
     expect(message.textContent).toBe("Hellothere");

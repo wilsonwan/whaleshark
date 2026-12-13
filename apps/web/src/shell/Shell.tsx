@@ -67,10 +67,8 @@ const toggleCommands: Record<Toggle, string> = {
   bottom: "layout.bottom",
 };
 
-/** The region whose toggle had focus when it was pressed. */
 let pendingFocus: Toggle | null = null;
 
-/** A pressable icon button that shows or hides a region through its command. */
 function RegionToggle({
   region,
   label,
@@ -90,7 +88,6 @@ function RegionToggle({
       shortcut={command.shortcut}
       pressed={shown}
       onPressedChange={() => {
-        // The pressed toggle can move to another top bar. Focus follows it there.
         const active = document.activeElement;
         if (active instanceof HTMLElement && active.dataset.toggle === region) {
           pendingFocus = region;
@@ -102,7 +99,6 @@ function RegionToggle({
   );
 }
 
-/** A top bar. In the desktop app its empty parts move the window. */
 function TopBar({
   desktop,
   className,
@@ -190,9 +186,7 @@ function ControlCluster({
   );
 }
 
-/** Go back and Go forward, each disabled when there is nowhere to go. */
 function HistoryButtons() {
-  // Subscribing re-renders the buttons when the history changes.
   useHistory();
   const back = commandById("history.back");
   const forward = commandById("history.forward");
@@ -304,7 +298,6 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   );
 }
 
-/** The view the centre area shows: a session that exists, or else the New session view. */
 function useShownSession() {
   const history = useHistory();
   const state = useSourceState();
@@ -328,10 +321,6 @@ function SessionTitle({ project, title }: { project: string; title: string }) {
   );
 }
 
-/**
-  Keeps focus on screen when the layout changes: on a toggle that moved to another top bar,
-  and out of a region that was just hidden, onto the visible toggle for that region.
-*/
 function useFocusRescue(
   root: React.RefObject<HTMLDivElement | null>,
   state: Record<Toggle, boolean>,

@@ -38,7 +38,6 @@ import { RenamingRow, SessionRow } from "./SessionRow";
 
 const minute = 60_000;
 
-/** The time, updated every minute. Relative times and snoozes that end follow it. */
 export function useMinuteClock() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -55,13 +54,10 @@ interface MenuState {
   connection: ReturnType<SessionSource["getConnection"]>;
   id: string;
   section: Section;
-  /** The session when the menu opened, so the menu keeps its items while it closes. */
   session: Session;
   anchor: Anchor;
-  /** The row's place among the visible rows when the menu opened. */
   index: number;
   open: boolean;
-  /** Set when Rename was chosen: the field takes focus, not the row. */
   renaming: boolean;
 }
 
@@ -85,7 +81,6 @@ function DrawerPart({
   children,
 }: {
   drawer: Drawer;
-  /** Null shows no number. */
   count: number | null;
   open: boolean;
   onOpen?: () => void;
@@ -196,9 +191,7 @@ function useArchivedPages(
 }
 
 /**
-  The sidebar's lists: Needs you and Sessions in the list area, which scrolls, and the
-  Snoozed and Archived drawers below it. All rows are one tab stop, and the arrow keys move
-  between them in the order they are shown.
+  All rows are one tab stop, and the arrow keys move between them in the order they are shown.
 */
 export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
   const source = useSource();
@@ -275,8 +268,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     for (const parent of path.parents) references.set(parent.id, target);
     if (path.missing) references.set(path.missing, target);
   }
-  // While focus is on a row, that row is the tab stop. Otherwise it is the open session's
-  // row when it is visible, or else the first row.
   const [activeRow, setActiveRow] = useState<string | null>(null);
   const tabbable =
     activeRow !== null && visible.includes(activeRow)
@@ -313,7 +304,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [],
   );
 
-  /** The row to focus for a row that may have moved or left: itself, its place, or Search. */
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {
       const ids = latest.current.visible;
@@ -324,7 +314,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [rowElement, fallbackFocus],
   );
 
-  // Focus follows a row that moves, and goes to its place when it leaves the visible rows.
   const focused = useRef<{ id: string; element: HTMLElement; index: number } | null>(null);
   const pendingFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -347,7 +336,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const renameRef = useRef(rename);
   renameRef.current = rename;
 
-  // A row's menu closes, and its rename is cancelled, when the row moves or is removed.
   const currentRoute = (target: MenuState) =>
     (source.forMachine?.(target.session.machine) ?? source) === target.source &&
     target.source.getConnection() === target.connection;
@@ -477,9 +465,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               next.closest("li[data-row-item]") !== null &&
               root.current?.contains(next) === true;
             if (!toRow) setActiveRow(null);
-            // Focus that left a row still on the page went elsewhere on purpose: the row no
-            // longer has focus to hand on. A row that was removed keeps its record, so focus
-            // can follow it.
             const element = event.target;
             queueMicrotask(() => {
               if (element.isConnected && focused.current?.element === element) {

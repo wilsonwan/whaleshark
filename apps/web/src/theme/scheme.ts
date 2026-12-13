@@ -17,7 +17,6 @@ function subscribeSystem(listener: () => void) {
   return () => query?.removeEventListener("change", listener);
 }
 
-/** Whether the app shows dark now: from Dark mode, or from System mode on a dark system. */
 export function showsDark(mode: Mode, systemIsDark: boolean) {
   return mode === "dark" || (mode === "system" && systemIsDark);
 }

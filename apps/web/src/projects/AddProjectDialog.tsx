@@ -33,12 +33,6 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 
-/*
-  The Add project dialog. Its folder browser lists the folders of the machine the server runs on,
-  only through the data interface, so it works the same for any machine the source reaches.
-*/
-
-/** How long a listing is on its way before the list says it is loading. */
 export const loadingDelayMs = 250;
 
 /**
@@ -69,13 +63,11 @@ export function rowName(entry: FolderEntry): string {
     .join(", ");
 }
 
-/** What the user had in the field and the list when a listing was asked for. */
 interface Snapshot {
   field: string;
   selected: string | null;
 }
 
-/** A listing on its way. */
 interface Pending {
   path: string | undefined;
   fill: boolean;
@@ -83,15 +75,12 @@ interface Pending {
 }
 
 interface Shown {
-  /** The folder the bar shows: the folder listed, or the path whose listing failed. */
   location: string;
-  /** The listing whose rows show. It stays while the next one is on its way. */
   listing: FolderListing | null;
-  /** The message of the listing that failed. */
   failure: string | null;
 }
 
-/** The dialog, opened by the overlays. Each opening starts afresh. */
+/** Each opening starts afresh. */
 export function AddProjectDialog() {
   const { addOpening } = useOverlays();
   const [last, setLast] = useState(addOpening);
@@ -185,17 +174,13 @@ export function FolderDialog({
   const [hidden, setHidden] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showLoading, setShowLoading] = useState(false);
-  /** The path of the row selected. */
   const [selected, setSelectedState] = useState<string | null>(null);
   const [field, setFieldState] = useState("");
-  // The field and the selection as of the last change, for a reply that arrives later.
   const fieldNow = useRef("");
   const selectedNow = useRef<string | null>(null);
-  /** The listing on its way, if any. */
   const pending = useRef<Pending | null>(null);
   const [adding, setAdding] = useState(false);
   const [addFailure, setAddFailure] = useState<string | null>(null);
-  /** Counts listings asked for, so that a reply for a folder already left is ignored. */
   const generation = useRef(0);
   const mounted = useRef(true);
 
@@ -249,12 +234,6 @@ export function FolderDialog({
     setSelectedState(path);
   };
 
-  /**
-    Lists a folder, or the home folder when no path is given. With `fill`, the folder field
-    takes the folder's real path once it lists. The reply fills the field and clears the
-    selection only while both are still what they were when the listing was asked for, so it
-    never undoes what the user did meanwhile.
-  */
   async function browse(
     path: string | undefined,
     fill = false,
@@ -347,7 +326,6 @@ export function FolderDialog({
   };
   const goHome = () => void browse(undefined);
 
-  /** Lists again with hidden folders, or without: the folder on its way, or else the one shown. */
   function switchHidden(next: boolean) {
     setHidden(next);
     const going = pending.current;
@@ -390,7 +368,6 @@ export function FolderDialog({
     if (next) select(next);
   }
 
-  /** Whether the field holds the path of a folder the browser shows as already a project. */
   const fieldIsProject =
     listing !== null &&
     failure === null &&

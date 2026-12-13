@@ -17,7 +17,6 @@ test("the check refuses to run when the unit is already installed, before touchi
   writeFileSync(join(unitDir, "whaleshark-server.service"), "[Unit]\n");
   const context: ServiceContext = {
     ...defaultServiceContext(),
-    // No systemctl can be found, so any call would fail differently.
     env: { PATH: join(root, "empty"), XDG_CONFIG_HOME: join(root, "config") },
     home: join(root, "home"),
   };

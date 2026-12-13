@@ -38,11 +38,10 @@ export const messageText = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]
 const sendLabels: Record<Delivery, SendLabel> = { start: "Send", steer: "Steer", queue: "Queue" };
 
 /**
-  Where the user writes to the agent, at the bottom of the session view, with the queued
-  messages above it. Enter sends and Shift+Enter starts a new line. While the agent runs, Enter
-  steers the turn when the agent can be steered and queues the message otherwise, Alt+Enter
-  always queues, and the button at the right end stops the agent. What the user typed and has
-  not sent is kept per session for the life of the page.
+  Enter sends and Shift+Enter starts a new line. While the agent runs, Enter steers the turn
+  when the agent can be steered and queues the message otherwise, Alt+Enter always queues, and
+  the button at the right end stops the agent. What the user typed and has not sent is kept per
+  session for the life of the page.
 */
 export function Composer({ session, onSent }: { session: Session; onSent: () => void }) {
   const source = useSource();

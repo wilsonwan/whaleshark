@@ -17,7 +17,7 @@ import {
 } from "./sample-tools";
 
 /*
-  The sample set's timelines and scripts. Times are relative to the moment the app starts.
+  Times are relative to the moment the app starts.
 */
 
 const minute = 60_000;
@@ -27,13 +27,10 @@ const day = 24 * hour;
 const claude = { author: "Claude Code", model: "Opus (High)" } as const;
 const codex = { author: "Codex", model: null } as const;
 
-/** The session whose messages show every Markdown element. */
 export const markdownSession = "s09";
 /** The session with 2,000 items. */
 export const longSession = "s14";
-/** The session with edits and tool lines of every kind, which the smoke check opens. */
 export const toolSession = "s01";
-/** The sessions that play a script after start. */
 export const scriptedSessions = ["s07", "s08"] as const;
 
 const fence = "```";
@@ -101,7 +98,6 @@ export const sampleRequests: Readonly<Record<string, readonly [request: Request,
   ],
 };
 
-/** The open request item at the end of a sample session's timeline. */
 function openRequestItem(session: string, start: number): ItemDraft {
   const [{ id, ...details }, ago] = sampleRequests[session]!;
   return {
@@ -237,7 +233,6 @@ gh release create v0.0.1 dist/whaleshark-0.0.1-x86_64.AppImage dist/Whaleshark-0
 ${fence}`,
 };
 
-/** A short exchange for a session with nothing else to show. */
 function exchange(title: string, at: number, agent: { author: string; model: string | null }) {
   return [
     { id: "u1", kind: "user", text: title, time: at },
@@ -255,7 +250,6 @@ function exchange(title: string, at: number, agent: { author: string; model: str
 function longTimeline(start: number): ItemDraft[] {
   const items: ItemDraft[] = [];
   const count = 2000;
-  // An item every four hours, ending a day before start: over 300 days.
   const time = () => start - day - (count - items.length) * 4 * hour;
   const id = () => `m${items.length}`;
   for (let round = 1; items.length < count; round++) {
@@ -265,7 +259,6 @@ function longTimeline(start: number): ItemDraft[] {
       text: `Check the memory limit of container ${round}.\nIt was restarted overnight.`,
       time: time(),
     });
-    // Every fifth round, the agent looks before it answers.
     if (round % 5 === 0) {
       items.push(
         toolCall(id(), time(), {
@@ -1019,10 +1012,6 @@ The token index is 18 MB on disk. It is rebuilt when the tokenizer version chang
 Two things are worth a look before this ships. First, files larger than 2 MB are skipped, which leaves out three generated fixtures that people do search for. Second, the index is written to the project folder, so it shows up in the status of every worktree until the ignore file lists it. I added it to the ignore file, and I left the size limit as it is for now.`,
 };
 
-/**
-  A reply that streams in a few words about every 50ms, for about ten seconds. It is added with
-  its first words, so a reply stopped before it starts leaves no empty message.
-*/
 function replySteps(
   id: string,
   author: { author: string; model: string | null },
@@ -1042,7 +1031,6 @@ function replySteps(
   ];
 }
 
-/** A command whose output grows a line every 100ms for about three seconds, then succeeds. */
 function commandSteps(id: string): ScriptStep[] {
   const steps: ScriptStep[] = [
     {
@@ -1068,15 +1056,10 @@ function commandSteps(id: string): ScriptStep[] {
   return steps;
 }
 
-/**
-  One script for each working session: a command runs with growing output, an edit runs and is
-  done, a reply streams in, then the session is done.
-*/
 export function sampleScripts(): Script[] {
   return scriptedSessions.map((session) => ({
     session,
     steps: [
-      // The read the session started with finishes.
       ...(session === "s08"
         ? ([
             { delay: 200, finish: "th1" },

@@ -123,7 +123,7 @@ function Spelling({
           if (!/[\r\n]/u.test(pasted)) return;
           event.preventDefault();
           const { selectionStart, selectionEnd } = event.currentTarget;
-          // Single-line inputs strip CR and LF before validation. Keep a line separator the user can edit.
+          // Single-line inputs strip CR and LF before validation.
           change(
             value.slice(0, selectionStart ?? 0) +
               pasted.replace(/\r\n?|\n/gu, "\u2028") +

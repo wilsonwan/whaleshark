@@ -64,9 +64,8 @@ export const attachOkLine = "WHALESHARK-ATTACH 1 ok";
 export const maxStatusLineBytes = 256;
 
 /**
- * The path the built server starts the speech engine's program from, worked out as the one built
- * module in `lib` that locates it does. Throws unless exactly one module locates it and the path
- * is the built entry `lib/engine-program.js`.
+ * Throws unless exactly one module locates it and the path is the built entry
+ * `lib/engine-program.js`.
  */
 export function builtEngineProgram(bundle: string): string {
   const lib = join(bundle, "lib");
@@ -132,9 +131,7 @@ export function splitStatusLine(bytes: Buffer): { line: string; rest: Buffer } |
 }
 
 /**
- * Speaks to the server through a running `attach` with piped standard streams: reads its status
- * line, which must be the ok line, exchanges hellos, ends its input and waits for it to end with
- * 0. Returns the server's hello. Throws at the first problem, within `ms` for each step, with the
+ * Returns the server's hello. Throws at the first problem, within `ms` for each step, with the
  * end of what it wrote to standard error; the caller ends the process then.
  */
 export async function helloThroughAttach(attach: ChildProcess, ms: number): Promise<Hello> {

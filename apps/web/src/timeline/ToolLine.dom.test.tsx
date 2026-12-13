@@ -148,7 +148,6 @@ describe("accessible names", () => {
     expect(line().hasAttribute("aria-label")).toBe(false);
     expect(line().querySelector(".sr-only")).toBeNull();
     unmount();
-    // A line that is not a button is named by words only a screen reader reads.
     draw(toolItem(1, tools.read, "declined", { duration: null }));
     expect(line().hasAttribute("aria-label")).toBe(false);
     expect(line().querySelector(".sr-only")!.textContent).toBe(
@@ -265,14 +264,12 @@ describe("details", () => {
     height = 1200;
     update(6, 2);
     expect(top).toBe(880);
-    // The user scrolls the box up.
     fireEvent.wheel(box, { deltaY: -100 });
     top = 500;
     fireEvent.scroll(box);
     height = 1400;
     update(7, 3);
     expect(top).toBe(500);
-    // Back at the end, it follows again.
     fireEvent.wheel(box, { deltaY: 100 });
     top = 1080;
     fireEvent.scroll(box);

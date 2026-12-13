@@ -1,18 +1,11 @@
 import { byeReason, describeEnd, protocolMajor, type ConnectionEnd } from "@whaleshark/protocol";
 import { oneLine } from "./ssh/text";
 
-/*
-  What the main process reports about its connection to the server, and how it turns each
-  outcome of an attempt into a state. The page receives these states as plain data.
-*/
-
-/** The server's program, from its hello. */
 export interface ServerApp {
   name: string;
   version: string;
 }
 
-/** A state without the socket path, which every state carries. */
 export type StateBody =
   /** The first attempt, before any outcome. */
   | { state: "connecting" }
@@ -24,7 +17,6 @@ export type StateBody =
       server: ServerApp;
       /** The server's protocol major. */
       protocol: number;
-      /** The feature flags in use. */
       features: string[];
     }
   /** No file at the socket's path, or the connection was refused. */
@@ -69,7 +61,6 @@ export interface ConnectFailure {
   outcome?: FailureOutcome;
 }
 
-/** The state after an attempt that failed to connect. */
 export function connectFailureState(
   failure: ConnectFailure,
   socket: string,
@@ -109,7 +100,6 @@ export function connectFailureState(
   }
 }
 
-/** The state after a connection that ended before its hellos were exchanged. */
 export function endBeforeHelloState(
   end: ConnectionEnd,
   timedOut: boolean,
@@ -164,7 +154,6 @@ function describe(state: ConnectionState): string {
     case "incompatible":
       return `incompatible (${state.server.name} ${state.server.version} speaks protocol ${state.serverProtocol}, this app speaks protocol ${state.appProtocol})`;
     case "unavailable":
-      // An SSH machine's message can hold what `ssh` printed, which is never logged.
       return state.machine === localMachine ? `unavailable: ${state.message}` : "unavailable";
     case "needs-person":
       return `needs the person (${state.reason})`;

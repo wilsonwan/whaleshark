@@ -1,7 +1,6 @@
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { windowChannels } from "./window-channels";
 
-/** The parts of a BrowserWindow the window controls use. */
 export interface ControlledWindow {
   webContents: {
     mainFrame: unknown;
@@ -17,7 +16,6 @@ export interface ControlledWindow {
   on(event: "maximize" | "unmaximize", listener: () => void): unknown;
 }
 
-/** The parts of ipcMain the window controls use. */
 export interface WindowIpc {
   on(channel: string, listener: (event: IpcMainEvent) => void): unknown;
   handle(channel: string, listener: (event: IpcMainInvokeEvent) => unknown): unknown;
@@ -35,8 +33,7 @@ export function fromOwnPage(window: { webContents: { mainFrame: unknown } }, eve
 }
 
 /**
-  Lets the page drive its own window: minimise, maximise or restore, close, and read and
-  follow whether it is maximised. Messages from any other page are ignored.
+  Messages from any other page are ignored.
 */
 export function installWindowControls(ipc: WindowIpc, window: ControlledWindow) {
   const act = (action: () => void) => (event: SenderEvent) => {

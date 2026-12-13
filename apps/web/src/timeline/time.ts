@@ -1,5 +1,5 @@
 /*
-  The time on a message header. Times are local, on the 24-hour clock.
+  Times are local, on the 24-hour clock.
 */
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

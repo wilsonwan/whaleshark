@@ -163,7 +163,6 @@ function exists(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-/** Whether a server exchanges hellos and answers `ping` on the socket. */
 async function socketAnswers(path: string): Promise<boolean> {
   return (await checkServer(path)).kind === "answers";
 }

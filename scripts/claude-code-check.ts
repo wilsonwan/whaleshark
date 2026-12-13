@@ -333,7 +333,6 @@ export function probesListed(
   };
 }
 
-/** The version in the line the server logs when it starts Claude Code. */
 export function claudeCodeVersionFromLog(line: string): string | undefined {
   return /^Starting Claude Code (\S+) at /.exec(line)?.[1];
 }
@@ -346,7 +345,6 @@ export function settingSourcesFromLog(line: string): string | undefined {
   return sources === undefined ? undefined : cut(sources, maxSettingSourcesLength);
 }
 
-/** What the server printed: only what the check reads, and the last lines for a failure. */
 export class ServerLog {
   listening = false;
   claudeCodeVersion: string | undefined;
@@ -832,7 +830,6 @@ export async function requireModel(
 }
 export class UnknownModel extends Error {}
 
-/** What the client knows of the directory and of one session's timeline, from replies and events. */
 export class CheckView {
   readonly model?: string;
   constructor(model?: string) {
@@ -860,7 +857,6 @@ export class CheckView {
     return this.session?.data.state;
   }
 
-  /** The highest `seq` of any item held. */
   get highestSeq(): number {
     return Math.max(0, ...[...this.items.values()].map((item) => item.seq));
   }
@@ -1117,9 +1113,7 @@ export interface ChecksRun {
 }
 
 /**
- * Runs the four turns in a session started in full access, in a trusted project, through the
- * client, and returns each check's result, the session's id and the project's id. A
- * turn that fails or times out fails its check, and the next turn still runs. An error before
+ * A turn that fails or times out fails its check, and the next turn still runs. An error before
  * the first turn, or an abort of the view, rejects.
  */
 export async function runChecks(
@@ -1217,8 +1211,7 @@ export async function runChecks(
 }
 
 /**
- * Asks a session that an earlier server run held, through a new connection, what it replied with
- * first. Rejects on an error before the turn or on an abort of the view.
+ * Rejects on an error before the turn or on an abort of the view.
  */
 export async function runResumeCheck(
   client: Pick<ClientConnection, "call">,
@@ -1242,10 +1235,8 @@ export async function runResumeCheck(
 }
 
 /**
- * Runs the approval, denial, question and switch steps in a new session started in `ask`, in the
- * project, answering each request through `sessions.answer`. A step that fails or times out fails
- * its check, and the next step still runs. An error before the first step, or an abort of the
- * view, rejects.
+ * A step that fails or times out fails its check, and the next step still runs. An error before
+ * the first step, or an abort of the view, rejects.
  */
 export async function runModeChecks(
   client: Pick<ClientConnection, "call">,
@@ -1298,9 +1289,7 @@ export interface TrustRun {
 }
 
 /**
- * Runs a session in the project once while it is untrusted and once after it is trusted, in the
- * same session, and judges what ran and what Claude Code listed. An error before the first turn,
- * or an abort of the view, rejects.
+ * An error before the first turn, or an abort of the view, rejects.
  */
 export async function runTrustCheck(
   client: Pick<ClientConnection, "call">,
@@ -1391,7 +1380,6 @@ export function formatReport(report: Report): string[] {
   ].map((line) => line.replace(/\p{Cc}/gu, " "));
 }
 
-/** The version in an SDK package's `package.json` text. */
 export function sdkVersionFrom(packageJson: string): string | undefined {
   try {
     const parsed: unknown = JSON.parse(packageJson);
