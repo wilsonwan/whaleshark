@@ -413,6 +413,28 @@ test("deltas buffered during the rebuild cannot double text OpenCode overlaid on
   expect(drops).toEqual([]);
 });
 
+test.each(["text", "reasoning"])(
+  "a %s replay crosses the page boundary and a second loss without repeating the prefix",
+  (group) => {
+    const { send, turn, events } = run();
+    turn.rebuild([snapshot([{ type: group, text: "La" }], { created: 1 })]);
+    turn.event("session." + group + ".delta", { ...part, delta: "L" }, true);
+    send(group + ".delta", { ...part, delta: "as" });
+    turn.rebuild([snapshot([{ type: group, text: "Last" }], { created: 1 })]);
+    send(group + ".started", part);
+    send(group + ".delta", { ...part, delta: "Last" });
+    send(group + ".ended", { ...part, text: "Last" });
+    send("idle");
+    expect(events).toMatchObject([
+      { type: "item-added", content: { text: "La" } },
+      { type: "text-appended", text: "s" },
+      { type: "item-changed", content: { text: "Last", streaming: true } },
+      { type: "item-changed", content: { text: "Last", streaming: false } },
+      done,
+    ]);
+  },
+);
+
 test("running tools recover before and after the call's arguments arrive", () => {
   const { turn, send, events, drops } = run();
   const pending = { type: "tool", id: "call", name: "shell" };

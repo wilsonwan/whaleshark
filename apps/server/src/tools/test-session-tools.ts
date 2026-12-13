@@ -15,6 +15,7 @@ export function setup(
     dataDir?: string;
     maxQueued?: number;
     isFolder?: () => Promise<boolean>;
+    worktreeMark?: () => string;
     limit?: number;
     projects?: number;
     extraAgents?: number;
@@ -74,7 +75,7 @@ export function setup(
             ? "gitdir: /repo/worktrees/tree"
             : path.endsWith("/gitdir")
               ? "/tree/.git"
-              : "tree",
+              : (options.worktreeMark?.() ?? "tree"),
         ),
     },
     maxSessions: options.limit ?? 2000,

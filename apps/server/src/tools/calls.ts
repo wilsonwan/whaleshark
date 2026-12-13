@@ -107,7 +107,10 @@ export class ToolCalls {
     }
     const parsed = entry.input.safeParse(request.args ?? {});
     if (!parsed.success) {
-      if ((entry.area === "sessions" || entry.area === "subagents") && !entry.core) {
+      if (
+        (entry.area === "sessions" || entry.area === "schedules" || entry.area === "subagents") &&
+        !entry.core
+      ) {
         const bound = parsed.error.issues.find(
           (issue) => issue.code === "too_big" || issue.code === "too_small",
         );
