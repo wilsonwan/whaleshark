@@ -2,6 +2,7 @@ import { scheduleTools } from "./schedule-tools.ts";
 import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
+import { browserAct } from "./browser-act.ts";
 import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
@@ -93,6 +94,7 @@ export function firstTools(): ToolEntry[] {
     askForSecret,
     showPage(),
     browserRead,
+    browserAct,
     ...terminalTools,
     ...sessionTools,
     ...scheduleTools,

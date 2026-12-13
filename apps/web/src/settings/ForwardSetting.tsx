@@ -1,36 +1,14 @@
+import { machineSave } from "./machine-save";
 import { useSyncExternalStore } from "react";
 import { windowsNotice } from "../browser/desktop";
-import { useConnection, useSource, useSourceState, type SessionSource } from "../sessions/data";
+import { useConnection, useSource, useSourceState } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
 import { useCleanupMachine } from "../worktrees/cleanup";
 import { SettingsRow } from "./SettingsGroup";
 
-function saveState() {
-  let state: "idle" | "saving" | "failed" = "idle";
-  const listeners = new Set<() => void>();
-  return {
-    read: () => state,
-    subscribe(this: void, listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    set(next: typeof state) {
-      state = next;
-      for (const listener of listeners) listener();
-    },
-  };
-}
-const saves = new WeakMap<SessionSource, ReturnType<typeof saveState>>();
-function edits(source: SessionSource) {
-  let save = saves.get(source);
-  if (!save) {
-    save = saveState();
-    saves.set(source, save);
-  }
-  return save;
-}
+const edits = machineSave();
 
 export function ForwardSetting() {
   const source = useSource();

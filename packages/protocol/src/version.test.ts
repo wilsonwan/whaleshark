@@ -34,6 +34,7 @@ describe("compatibility", () => {
       "portForwardStreams",
       "schedule-checks",
       "clientRequests",
+      "browserActions",
     ]);
   });
 

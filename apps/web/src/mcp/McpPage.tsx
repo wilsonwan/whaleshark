@@ -1,15 +1,11 @@
+import { useChanges, markLost } from "./changes";
+import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMachinesStore } from "../machines/context";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import {
-  SourceProvider,
-  useSource,
-  useSourceState,
-  useConnection,
-  type SessionSource,
-} from "../sessions/data";
+import { SourceProvider, useSource, useSourceState, useConnection } from "../sessions/data";
 import { SettingsPageBody, SettingsGroup } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -19,7 +15,7 @@ import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
 import { Review, Text, headerRules } from "./Review";
-import { stale, uncertain, unsupported, type Action, type Directory, type Target } from "./source";
+import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 
 export function McpPage() {
   const root = useSource();
@@ -110,31 +106,6 @@ function Machine({ name, id }: { name: string; id: string }) {
   );
 }
 
-function changes() {
-  const pending = new Set<string>();
-  const listeners = new Set<() => void>();
-  let version = 0;
-  function set(key: string, busy: boolean) {
-    if (busy) pending.add(key);
-    else pending.delete(key);
-    version++;
-    for (const listener of listeners) listener();
-  }
-  return {
-    pending,
-    lost: new WeakSet<Directory>(),
-    unsupported: new Map<Action["method"], number | "sample">(),
-    set,
-    read: () => version,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-const stores = new WeakMap<SessionSource, ReturnType<typeof changes>>();
 const statuses = {
   ok: "OK",
   "needs-secret": "Needs a credential",
@@ -144,9 +115,7 @@ const statuses = {
 function Servers({ name, id, target }: { name: string; id: string; target: Target }) {
   const source = useSource();
   const state = useSourceState()!;
-  const store = stores.get(source) ?? changes();
-  stores.set(source, store);
-  useSyncExternalStore(store.subscribe, store.read, store.read);
+  const store = useChanges();
   useListAgentsWhenShown(source, "mcp");
   const { list, reload } = useAgentList(source);
   const projects = state.projects.filter((p) => !source.forMachine || p.machine === id);
@@ -217,10 +186,6 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       JSON.stringify(rules(target)) !== JSON.stringify(rules(current.target))
     );
   }
-  function markUncertain() {
-    const directory = source.getState()?.mcp;
-    if (directory && source.getConnection() === target.connection) store.lost.add(directory);
-  }
   async function run(action: Action, signal: AbortSignal) {
     const key = current?.selection.row?.id ?? "";
     if (
@@ -236,7 +201,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     store.set(key, true);
     try {
       const result = await source.changeMcp(target, action);
-      if (!result.ok && result.failure.code === "uncertain") markUncertain();
+      if (!result.ok && result.failure.code === "uncertain") markLost(source, target, store);
       if (!alive.current || source.getConnection() !== target.connection || signal.aborted)
         return stale;
       if (result.ok) {
@@ -256,7 +221,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       }
       return message;
     } catch {
-      markUncertain();
+      markLost(source, target, store);
       return;
     } finally {
       store.set(key, false);
@@ -367,6 +332,12 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
           or an agent’s grant. Additions, renames and newly enabled offers wait for the next agent
           open. Removal, transport changes and lost eligibility can withdraw access immediately.
         </div>
+        <Transfers
+          name={name}
+          id={id}
+          target={target}
+          disabled={disabled("", "mcp.add") || servers.length >= maxMcpServers}
+        />
         <Button
           variant="primary"
           disabled={disabled("", "mcp.add") || servers.length >= maxMcpServers}
@@ -385,6 +356,12 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         </p>
       )}
       {store.pending.has("") && <p role="status">Adding server…</p>}
+      {store.unconfirmed && !waiting && (
+        <p role="status">
+          A previous change has an uncertain outcome. Check the refreshed list before trying again.{" "}
+          <Button onClick={() => store.dismiss()}>Dismiss</Button>
+        </p>
+      )}
       {(notice || waiting) && (
         <p role="status">
           <Text value={waiting ? uncertain : notice} />

@@ -158,3 +158,38 @@ test("committed archive and agent replacement revoke before any later turn", asy
     code: "browser_not_shared",
   });
 });
+
+test("a mode change preserves an older text-only share", async () => {
+  const { sessions, browser, caller } = setup();
+  browser.announce({ ...on, session: caller }, desktop());
+  await sessions.setMode({ session: caller, mode: "ask" });
+  expect(await browser.read(caller, input, signal)).toEqual(page);
+});
+
+test("the router rechecks the caller after the desktop replies before accepting a result", async () => {
+  const { browser } = setupShares();
+  const document = "d".repeat(32);
+  let allowed = true;
+  const peer = {
+    features: ["clientRequests", "browserActions"],
+    read: async () => ({ ...page, document }),
+    act: async () => {
+      allowed = false;
+      return { url: page.url, title: page.title, changed: false };
+    },
+  };
+  browser.announce({ ...on, actions: true }, peer);
+  await browser.read(on.session, input, signal);
+  await expect(
+    browser.act(
+      on.session,
+      { document, action: "reload" },
+      signal,
+      async () => {},
+      () => {
+        if (!allowed) throw new Error("permission changed");
+      },
+      () => {},
+    ),
+  ).rejects.toThrow("permission changed");
+});

@@ -2,9 +2,11 @@ import {
   agentIdSchema,
   BrowserReadError,
   browserDeadlineMs,
+  type BrowserActInput,
+  type BrowserActResult,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
-import { readPage } from "./reader";
+import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
   session,
   type BrowserWindow,
@@ -53,6 +55,13 @@ interface View {
   wc?: WebContents;
   placement?: ReturnType<typeof placeView>;
   sharing?: "starting" | "shared" | "stopped" | "failed";
+  actions?: true;
+  document?: string;
+  action?: {
+    cancel: (code?: BrowserReadError["code"]) => void;
+    placed: () => void;
+    navigation: (url: string) => void;
+  };
   withdraw?: () => void;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
@@ -97,11 +106,11 @@ export function browsers(
   function allowed(row: View, url: string) {
     return current(row) && destination(url, row.choice.url.origin);
   }
-  function history(row: View, offset: number) {
+  function historyAddress(row: View, offset: number) {
     const h = row.wc?.navigationHistory;
-    if (!h || !h.canGoToOffset(offset)) return false;
+    if (!h || !h.canGoToOffset(offset)) return;
     const entry = h.getEntryAtIndex(h.getActiveIndex() + offset);
-    return !!entry && allowed(row, entry.url);
+    if (entry && allowed(row, entry.url)) return entry.url;
   }
   function snapshot(row: View) {
     const active = !!row.wc && !row.wc.isDestroyed() && current(row);
@@ -111,10 +120,11 @@ export function browsers(
       load: row.load,
       state: row.state,
       sharing: row.sharing,
+      actions: row.actions,
       address: row.address,
       title: row.title,
-      back: active && history(row, -1),
-      forward: active && history(row, 1),
+      back: active && !!historyAddress(row, -1),
+      forward: active && !!historyAddress(row, 1),
     };
   }
   function send(row: View, shortcut?: number | "escape") {
@@ -131,11 +141,13 @@ export function browsers(
       allowed(row, row.address)
     );
   }
-  function read(row: View, from: number, signal: AbortSignal) {
+  function read(row: View, from: number, part: "outline" | "text", signal: AbortSignal) {
     return new Promise<BrowserReadResult>((resolve, reject) => {
       if (row.sharing !== "shared") throw new BrowserReadError("browser_not_shared");
       if (signal.aborted || !row.wc || !readable(row)) throw new BrowserReadError();
-      if (row.reading) throw new BrowserReadError("limit_reached");
+      if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+      if (part === "outline" && !row.actions) throw new BrowserReadError("not_allowed");
+      if (row.actions) row.document ??= randomBytes(16).toString("hex");
       const document = new AbortController();
       const cancel = () => {
         document.abort();
@@ -157,7 +169,7 @@ export function browsers(
         clearTimeout(timer);
         row.reading = undefined;
       };
-      void readPage(row.wc, from, document.signal).then(
+      void readPage(row.wc, from, document.signal, part, row.document).then(
         (page) => {
           finish();
           if (!signal.aborted && row.sharing === "shared" && readable(row)) resolve(page);
@@ -170,23 +182,134 @@ export function browsers(
       );
     });
   }
-  function share(row: View, agent: string) {
+  function act(row: View, input: BrowserActInput, signal: AbortSignal) {
+    return new Promise<BrowserActResult>((resolve, reject) => {
+      if (!row.actions || row.sharing !== "shared")
+        throw new BrowserReadError("browser_not_shared");
+      if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+      if (input.document !== row.document) throw new BrowserReadError("not_found");
+      const wc = row.wc;
+      if (!wc || signal.aborted || !current(row)) throw new BrowserReadError();
+      const before = row.address;
+      let phase: "waiting" | "checking" | "performing" | "expecting" | "loading" | "quiet" =
+        "waiting";
+      let observed: string | undefined;
+      let expected: string | undefined;
+      let timer: ReturnType<typeof setTimeout>;
+      const abort = () => cancel();
+      function finish() {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        row.action = undefined;
+      }
+      function cancel(code: BrowserReadError["code"] = "browser_unavailable") {
+        if (row.action !== pending) return;
+        finish();
+        reject(new BrowserReadError(code));
+      }
+      function complete() {
+        if (row.action !== pending) return;
+        if (signal.aborted || !readable(row) || !row.wc || !row.actions) return cancel();
+        finish();
+        resolve({ ...metadata(row.wc), changed: before !== row.address });
+      }
+      function navigation(url: string) {
+        if (phase === "performing" && !observed) {
+          observed = url;
+          return;
+        }
+        if (phase !== "expecting" || expected !== url) return cancel("not_found");
+        phase = "loading";
+      }
+      function expectLoad(url: string) {
+        expected = url;
+        phase = "expecting";
+        if (observed) {
+          navigation(observed);
+          placed();
+        }
+      }
+      function placed() {
+        if (row.action !== pending || !readable(row)) return;
+        if (phase === "loading") return complete();
+        if (phase !== "waiting") return;
+        if (signal.aborted || input.document !== row.document || !wc) return cancel("not_found");
+        phase = "checking";
+        clearTimeout(timer);
+        timer = setTimeout(() => cancel("timed_out"), 5000);
+        const deadline = Date.now() + 5000;
+        void documentCurrent(wc, input.document)
+          .then((valid) => {
+            if (row.action !== pending) return;
+            if (!valid || row.document !== input.document) return cancel("not_found");
+            if (signal.aborted || !readable(row)) return cancel();
+            if (Date.now() >= deadline) return cancel("timed_out");
+            dispatch(wc, deadline);
+          })
+          .catch(() => cancel());
+      }
+      function dispatch(wc: WebContents, deadline: number) {
+        switch (input.action) {
+          case "navigate":
+            if (!allowed(row, input.url)) return cancel("not_allowed");
+            const address = new URL(input.url).href;
+            expectLoad(address);
+            navigate(row, address);
+            break;
+          case "back":
+          case "forward":
+          case "reload":
+            if (!move(row, wc, input.action, expectLoad)) cancel("not_allowed");
+            break;
+          default:
+            phase = "performing";
+            void perform(wc, input, deadline)
+              .then(async (url) => {
+                if (row.action !== pending) return;
+                if (url) return expectLoad(url);
+                if (observed) return cancel("not_found");
+                phase = "quiet";
+                if (await settled(wc)) complete();
+              })
+              .catch((error: unknown) => {
+                cancel(error instanceof BrowserReadError ? error.code : undefined);
+              });
+        }
+      }
+      const pending = { cancel, placed, navigation };
+      row.action = pending;
+      signal.addEventListener("abort", abort, { once: true });
+      timer = setTimeout(abort, 500);
+      placed();
+    });
+  }
+  function share(row: View, agent: string, actions?: true) {
     if (row.withdraw || !readable(row)) return;
     row.sharing = "starting";
+    row.actions = actions;
     row.withdraw = row.choice.browser?.(
       row.target.session,
       agent,
-      ({ from }, signal) => read(row, from, signal),
+      ({ from, part }, signal) => read(row, from, part, signal),
       (state) => {
         row.sharing = state;
         if (state !== "shared") {
           row.withdraw = undefined;
+          if (row.document && row.wc && !row.wc.isDestroyed() && current(row))
+            discard(row.wc, row.document);
+          row.document = undefined;
+          row.actions = undefined;
+          row.action?.cancel("browser_not_shared");
           row.reading?.cancel();
         }
         if (current(row)) send(row);
       },
+      actions ? ({ input }, signal) => act(row, input, signal) : undefined,
     );
-    if (!row.withdraw) row.sharing = "failed";
+    if (!row.withdraw) {
+      row.actions = undefined;
+      row.sharing = "failed";
+    }
     send(row);
   }
   function end(row: View, state: State) {
@@ -231,8 +354,10 @@ export function browsers(
   }
   function start(row: View, url: string) {
     row.reading?.cancel();
-    row.placement?.place(null);
+    row.document = undefined;
+    row.action?.navigation(url);
     row.pending = url;
+    row.placement?.place(null);
     clearTimeout(row.timer);
     row.state = "loading";
     const load = (row.load = ++serial);
@@ -244,6 +369,7 @@ export function browsers(
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
     row.reading?.cancel();
+    row.action?.cancel("not_allowed");
     if (state === "blocked") {
       clearTimeout(row.timer);
       row.pending = undefined;
@@ -288,7 +414,10 @@ export function browsers(
       (shortcut) => {
         if (current(row)) send(row, shortcut);
       },
-      () => row.reading?.cancel(),
+      () => {
+        row.reading?.cancel();
+        if (!row.pending) row.action?.cancel();
+      },
     );
     wc.on("render-process-gone", () => end(row, "failed"));
     wc.on("destroyed", () => end(row, "failed"));
@@ -322,12 +451,15 @@ export function browsers(
     wc.on("did-navigate-in-page", (_e, url, main) => {
       if (!main || !current(row) || wc.getURL() !== url) return;
       row.reading?.cancel();
+      row.document = undefined;
+      if (row.pending !== url) row.action?.navigation(url);
       if (row.pending === url) {
         row.pending = undefined;
         clearTimeout(row.timer);
         row.state = "loaded";
       }
       commit(url);
+      row.action?.placed();
     });
     wc.on("page-title-updated", () => {
       if (row.address) commit(row.address);
@@ -392,6 +524,7 @@ export function browsers(
     const old = live.get(id);
     if (old) {
       if (current(old) && old.wc && old.choice.url.origin === choice.url.origin) {
+        old.action?.cancel();
         navigate(old, choice.url.href);
         return true;
       }
@@ -472,7 +605,10 @@ export function browsers(
         return;
       }
       const agent = agentIdSchema.safeParse(data.agent);
-      if (row.load === load && count === 7 && agent.success) share(row, agent.data);
+      if (row.load === load && agent.success) {
+        if (count === 7) share(row, agent.data);
+        if (count === 8 && data.actions === true) share(row, agent.data, true);
+      }
       return;
     }
     if (typeof action !== "string") return;
@@ -488,21 +624,35 @@ export function browsers(
         live.set(id, row);
       }
       row.placement?.place(rect);
+      if (rect) row.action?.placed();
       return;
     }
     if (action === "focus") return row.placement?.focus();
     if (!row.wc || row.state === "loading" || !allowed(row, row.address)) return;
     if (!allowed(row, row.wc.getURL())) return end(row, "failed");
+    if (action === "back" || action === "forward" || action === "reload") {
+      row.action?.cancel();
+      move(row, row.wc, action);
+    }
+  }
+  function move(
+    row: View,
+    wc: WebContents,
+    action: "back" | "forward" | "reload",
+    expectLoad?: (url: string) => void,
+  ) {
     if (action === "reload") {
+      expectLoad?.(row.address);
       start(row, row.address);
-      row.wc.reload();
-    }
-    if (action === "back" || action === "forward") {
+      wc.reload();
+    } else {
       const offset = action === "back" ? -1 : 1;
-      if (history(row, offset)) {
-        row.wc.navigationHistory.goToOffset(offset);
-      }
+      const url = historyAddress(row, offset);
+      if (!url) return false;
+      expectLoad?.(url);
+      wc.navigationHistory.goToOffset(offset);
     }
+    return true;
   }
   function clear() {
     for (const row of live.values()) end(row, "empty");
@@ -523,7 +673,10 @@ export function browsers(
   win.webContents.on("render-process-gone", clear);
   win.webContents.on("destroyed", clear);
   function hide() {
-    for (const row of live.values()) row.reading?.cancel();
+    for (const row of live.values()) {
+      row.reading?.cancel();
+      row.action?.cancel();
+    }
   }
   win.on("hide", hide);
   win.on("minimize", hide);

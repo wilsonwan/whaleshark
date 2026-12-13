@@ -220,3 +220,33 @@ test("capacity errors distinguish servers from switch overrides", () => {
     failure: { message: expect.stringMatching(/1,000.*default/i) },
   });
 });
+
+test("sample import expires after ten minutes, starts off without overrides and refuses conflicts", async () => {
+  const { createMockSource } = await import("../sessions/mock");
+  const source = createMockSource({ projects: [], sessions: [] });
+  const target = () => ({ connection: source.getConnection(), directory: source.getState()!.mcp! });
+  async function scan() {
+    const result = await source.scanMcp!(target());
+    const row = result.ok && result.value.found[0];
+    if (!row || !("id" in row)) throw Error();
+    return [row.id];
+  }
+  vi.useFakeTimers();
+  try {
+    const expired = await scan();
+    vi.advanceTimersByTime(600000);
+    expect(await source.importMcp!(target(), expired)).toEqual(
+      ok({ servers: [{ id: expired[0], error: "not_found" }] }),
+    );
+    const found = await scan();
+    expect(await source.importMcp!(target(), found)).toMatchObject({
+      value: { servers: [{ server: { enabled: false, status: "needs-secret" } }] },
+    });
+    expect(target().directory.switches).toEqual([]);
+    expect(await source.importMcp!(target(), found)).toEqual(
+      ok({ servers: [{ id: found[0], error: "conflict" }] }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
