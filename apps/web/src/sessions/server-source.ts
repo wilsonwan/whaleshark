@@ -131,6 +131,8 @@ function sessionOf({ id, data }: SessionEntity, agentName: string, machine: stri
     id,
     machine,
     project: data.project,
+    ...(data.parent !== undefined && { parent: data.parent }),
+    ...(data.limitWait !== undefined && { limitWait: data.limitWait }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -1020,7 +1022,9 @@ export function createServerSource(
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : { ok: false, failure: failureOf(outcome) };
+      : method === "sessions.switchAgent" && outcome.outcome === "error"
+        ? failed(outcome.message, outcome.code)
+        : { ok: false, failure: failureOf(outcome) };
   }
 
   const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
@@ -1287,6 +1291,8 @@ export function createServerSource(
     searchArchived,
     retain,
     showReference,
+    switchAgent: (session, agent) =>
+      call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {

@@ -435,3 +435,98 @@ test("the open session's list includes all 50 pages, newest first, including rem
   expect(await outcome).toEqual({ ok: true, value: pages });
   source.close();
 });
+
+test.each([true, false])(
+  "a switch follows directory and timeline events independently of the reply (events first %s)",
+  async (eventsFirst) => {
+    const { fake, source } = await live([
+      sessionEntity("s1", 1, { parent: "parent", startedBy: "launcher" }),
+    ]);
+    const listener = { item: vi.fn(), reload: vi.fn() };
+    source.subscribeTimeline("s1", listener);
+    subscribed(fake, { seq: 1, reset: true, items: [] });
+    await flush();
+    const item = {
+      kind: "agent-switch",
+      id: "switch",
+      seq: 2,
+      rev: 2,
+      time: 1,
+      from: { id: "fake", name: "First" },
+      to: { id: "next", name: "Second" },
+      leftOut: 7,
+      handover: "**literal**",
+    } as const;
+    const switching = source.switchAgent("s1", "next");
+    const events = () => {
+      fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, { agent: "next", mode: "ask" })]);
+      changed(fake, { previous: 1, seq: 2, items: [item] });
+    };
+    expect(source.getState()?.sessions[0]).toMatchObject({
+      agent: "fake",
+      parent: "parent",
+      startedBy: "launcher",
+    });
+    if (eventsFirst) events();
+    fake.replyTo("sessions.switchAgent", { outcome: "result", connection: 1, result: {} });
+    expect(await switching).toEqual({ ok: true, value: undefined });
+    if (!eventsFirst) {
+      expect(source.getState()?.sessions[0]?.agent).toBe("fake");
+      expect(listener.item).not.toHaveBeenCalled();
+      events();
+    }
+    expect(source.getState()?.sessions[0]).toMatchObject({ agent: "next", mode: "ask" });
+    expect(listener.item).toHaveBeenCalledExactlyOnceWith(item);
+    const page = source.fetchTimeline("s1", 3);
+    fake.replyTo("timeline.fetch", {
+      outcome: "result",
+      connection: 1,
+      result: { items: [item], older: true },
+    });
+    expect(await page).toMatchObject({ items: [item] });
+    fake.setState(connectedState(2));
+    const replay = {
+      ...item,
+      id: "back",
+      seq: 3,
+      rev: 3,
+      from: item.to,
+      to: item.from,
+      handover: "Second record",
+    };
+    subscribed(fake, { seq: 3, reset: false, items: [replay] }, 2);
+    await flush();
+    expect(listener.item).toHaveBeenLastCalledWith(replay);
+    source.close();
+  },
+);
+
+test("switching uses the slow timeout and preserves refusals and lost replies without retry", async () => {
+  const { fake, source } = await live();
+  const session = "🐋".repeat(200);
+  const agent = "a".repeat(64);
+  for (const code of [
+    "unknown_method",
+    "agent_unavailable",
+    "mode_unavailable",
+    "session_busy",
+    "unsupported",
+  ]) {
+    const request = source.switchAgent(session, agent);
+    expect(fake.requests.at(-1)).toMatchObject({
+      method: "sessions.switchAgent",
+      params: { session, agent },
+      options: { timeoutMs: 60000 },
+    });
+    const message = "Refused " + code;
+    fake.replyTo("sessions.switchAgent", { outcome: "error", code, message });
+    expect(await request).toEqual({ ok: false, failure: { code, message } });
+  }
+  const request = source.switchAgent(session, agent);
+  fake.replyTo("sessions.switchAgent", { outcome: "failure", reason: "connection_lost" });
+  expect(await request).toEqual({ ok: false, failure: { message: appFailures.connection_lost } });
+  fake.setState(connectedState(2));
+  await flush();
+  expect(fake.requests.filter((r) => r.method === "sessions.switchAgent")).toHaveLength(0);
+  source.close();
+});
