@@ -1,3 +1,4 @@
+import { placeNative } from "../shell/place-native";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { FileChange } from "../diff/model";
@@ -1071,3 +1072,26 @@ describe("accessibility", () => {
     expect(screen.getByText("Down.").closest("[role=status]")).not.toBeNull();
   });
 });
+
+test.each([approvalRequest(), secretRequest()])(
+  "the $kind prompt covers native contents until dismissed",
+  async (request) => {
+    const { source } = start([session("a", { state: "working" })]);
+    await open();
+    const body = document.createElement("div");
+    body.getBoundingClientRect = () => new DOMRect(0, 0, 350, 450);
+    const place = vi.fn();
+    const off = placeNative(body, place);
+    try {
+      expect(place).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 350, height: 450 });
+      ask(source, asking(request));
+      await waitFor(() => expect(place).toHaveBeenLastCalledWith(null));
+      act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+      await waitFor(() =>
+        expect(place).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 350, height: 450 }),
+      );
+    } finally {
+      off();
+    }
+  },
+);

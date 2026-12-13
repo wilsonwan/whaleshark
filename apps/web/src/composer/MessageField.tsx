@@ -69,6 +69,7 @@ export function SendButton({
 }
 
 export function MessageField({
+  agent,
   focusKey,
   draft,
   capabilities,
@@ -82,6 +83,7 @@ export function MessageField({
   readOnly,
   fieldRef,
 }: {
+  agent?: string;
   focusKey: string;
   draft: Draft;
   capabilities: AgentCapabilities;
@@ -109,7 +111,7 @@ export function MessageField({
     value,
     onChange,
     readOnly ? null : target,
-    !!target?.session && capabilities.commands,
+    target?.session && capabilities.commands ? agent : undefined,
   );
   const canAttach = capabilities.images || capabilities.files;
   const add = (files: FileList | null) => {
@@ -154,7 +156,7 @@ export function MessageField({
     ) {
       event.preventDefault();
       restore.current = insertion;
-      onChange(insertion.original);
+      draft.update({ text: insertion.original, spans: insertion.originalSpans, failure: null });
       return;
     }
     if (suggestions.keyDown(event)) return;

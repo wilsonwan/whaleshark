@@ -764,3 +764,21 @@ test("a machine change while Send now takes an entry returns it to the original 
   await chip(/notes.txt.*ready/);
   await chip(/dot.png.*ready/);
 });
+
+test("a switch in another client keeps text and attachments and blocks unsupported kinds", async () => {
+  const { source, user } = startApp({
+    sessions: [session("a", { agent: "one" })],
+    agents: [agentWith("one", { files: true }), agentWith("two", { images: true })],
+  });
+  vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+  await openSession();
+  await user.type(field(), "review");
+  drop(note());
+  await chip(/notes.txt, 3 bytes, file, ready/);
+  act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
+  expect(field().value).toBe("review");
+  expect(button("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
+  enter();
+  expect(source.send).not.toHaveBeenCalled();
+  expect(button("Remove notes.txt")).toBeTruthy();
+});

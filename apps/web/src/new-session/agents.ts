@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { newSessionKey } from "./memory";
 import {
   noCapabilities,
   useConnection,
@@ -15,7 +16,7 @@ export type AgentList =
 interface AgentStore {
   machine: string | null;
   list: AgentList;
-  known: readonly Agent[] | null;
+  known: { agents: readonly Agent[]; connection: number | null } | null;
   latest: number;
   listeners: Set<() => void>;
 }
@@ -38,18 +39,33 @@ function publish(store: AgentStore, next: Partial<Pick<AgentStore, "list" | "kno
   for (const listener of store.listeners) listener();
 }
 
+function connectionOf(source: SessionSource) {
+  const status = source.getConnection();
+  return status.source === "server" && status.state.state === "connected"
+    ? status.state.connection
+    : null;
+}
+
 export function listAgents(source: SessionSource, fresh = false) {
   const store = storeOf(source);
   const listing = ++store.latest;
+  const connection = connectionOf(source);
   publish(store, { list: { status: "loading" } });
   void source.listAgents(fresh).then((outcome) => {
     if (listing !== store.latest) return;
     if (outcome.ok) {
-      publish(store, { list: { status: "listed", agents: outcome.value }, known: outcome.value });
+      publish(store, {
+        list: { status: "listed", agents: outcome.value },
+        known: { agents: outcome.value, connection },
+      });
     } else {
       publish(store, { list: { status: "failed", message: outcome.failure.message } });
     }
   });
+}
+
+export function currentAgentList(source: SessionSource): AgentList {
+  return storeOf(source).list;
 }
 
 export function useAgentList(source: SessionSource): { list: AgentList; reload: () => void } {
@@ -82,18 +98,21 @@ export function useListAgentsWhenShown(source: SessionSource, shown: string) {
       : null;
   const machine = connection.source === "server" ? connection.state.machine : "";
   useEffect(() => {
-    listAgents(source);
+    listAgents(source, !!source.forMachine && shown === newSessionKey);
   }, [source, shown, connected, machine]);
 }
 
 /** An agent of the last listing that succeeded, or null when none has or the agent is not in it. */
 export function knownAgent(source: SessionSource, id: string): Agent | null {
-  return storeOf(source).known?.find((agent) => agent.id === id) ?? null;
+  return storeOf(source).known?.agents.find((agent) => agent.id === id) ?? null;
 }
 
 /** What the agent offers. Nothing, until a listing has said so. */
 export function capabilitiesOf(source: SessionSource, id: string): AgentCapabilities {
-  return knownAgent(source, id)?.capabilities ?? noCapabilities;
+  const capabilities = knownAgent(source, id)?.capabilities ?? noCapabilities;
+  if (capabilities.stopSubagent && storeOf(source).known?.connection !== connectionOf(source))
+    return { ...capabilities, stopSubagent: false };
+  return capabilities;
 }
 
 export function useKnownAgent(source: SessionSource, id: string): Agent | null {
@@ -102,5 +121,6 @@ export function useKnownAgent(source: SessionSource, id: string): Agent | null {
 }
 
 export function useCapabilities(source: SessionSource, id: string): AgentCapabilities {
-  return useKnownAgent(source, id)?.capabilities ?? noCapabilities;
+  useAgentList(source);
+  return capabilitiesOf(source, id);
 }

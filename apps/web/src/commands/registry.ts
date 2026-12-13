@@ -1,7 +1,12 @@
+import { moveAvailable, moveOpened } from "../worktrees/move-command";
+import { canCheck, check, downloadAction } from "../update/current";
+import { showToolsTab } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
+import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
+import { families, runningBelow } from "../sessions/subagents";
 import { stopAgent } from "../composer/StopDialog";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -103,6 +108,18 @@ export const commands: readonly Command[] = [
     words: ["settings", "folders", "workspace"],
     available: always,
     run: () => openSettings("projects"),
+  },
+  {
+    id: "update.check",
+    title: "Check for updates",
+    available: () => canCheck(),
+    run: check,
+  },
+  {
+    id: "update.download",
+    title: "Download and restart",
+    available: () => !!downloadAction(),
+    run: () => downloadAction()?.(),
   },
   {
     id: "project.add",
@@ -219,14 +236,37 @@ export const commands: readonly Command[] = [
     run: () => setAppearance({ mode: "system" }),
   },
   {
+    id: "session.moveToWorktree",
+    title: "Move to worktree…",
+    available: moveAvailable,
+    run: moveOpened,
+    focusAfter: () => null,
+  },
+  {
     id: "session.stop",
-    title: "Stop the agent",
+    get title() {
+      const opened = openedSession();
+      return opened &&
+        runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length
+        ? "Stop the agent and running subagents"
+        : "Stop the agent";
+    },
     words: ["session", "interrupt", "cancel", "halt", "reply"],
     available: () => {
       const opened = openedSession();
-      return opened !== null && agentRunning(opened.session);
+      return (
+        opened !== null &&
+        (agentRunning(opened.session) ||
+          runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length > 0)
+      );
     },
     run: stopAgent,
+  },
+  {
+    id: "session.switchAgent",
+    title: "Switch agent…",
+    available: agentPickerAvailable,
+    run: openAgentPicker,
   },
   {
     id: "session.compact",
@@ -266,11 +306,32 @@ export const commands: readonly Command[] = [
     run: () => openSettings("dictation"),
   },
   {
+    id: "settings.word-list",
+    title: "Open word list",
+    words: ["settings", "voice", "dictation", "spellings"],
+    available: always,
+    run: () => openSettings("word-list"),
+  },
+  {
     id: "settings.agents",
     title: "Open agent settings",
     words: ["install", "update", "sign in", "workspace"],
     available: always,
     run: () => openSettings("agents"),
+  },
+  {
+    id: "settings.agent-tools",
+    title: "Open Agent Tools",
+    words: ["settings", "subagent", "limits"],
+    available: always,
+    run: () => openSettings("agent-tools"),
+  },
+  {
+    id: "browser.show",
+    title: "Show browser",
+    words: ["port", "forward"],
+    available: () => openedSession() !== null,
+    run: () => showToolsTab("browser"),
   },
   {
     id: "files.show",

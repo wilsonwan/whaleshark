@@ -14,8 +14,11 @@ export type SettingsPage =
   | "shortcuts"
   | "notifications"
   | "connections"
+  | "agent-tools"
   | "projects"
   | "dictation"
+  | "usage"
+  | "word-list"
   | "agents";
 
 /** Where the Add project dialog was opened from: the Projects page, or anywhere else. */
@@ -23,11 +26,15 @@ export type AddProjectFrom = "projects" | "elsewhere";
 
 export interface Overlays {
   cleanup: CleanupTarget | null;
+  addMachine?: string;
+  addOpening?: number;
+  revealSource?: SessionSource;
   cloneReview?: { source: SessionSource; input: CloneInput };
   palette: boolean;
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
   /** A project the Projects page brings into view once it lists it. */
@@ -48,6 +55,7 @@ const closed: Overlays = {
   reveal: null,
   focusAddProject: false,
 };
+let opening = 0;
 let current: Overlays = closed;
 let returnFocus: HTMLElement | null = null;
 /**
@@ -108,6 +116,10 @@ export function focusWhenUncovered(element: HTMLElement) {
   else if (!document.querySelector('[role="dialog"]')) element.focus();
 }
 
+export function paletteInvoker() {
+  return current.palette ? returnFocus : focused();
+}
+
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();
@@ -136,26 +148,30 @@ export function openSettings(page: SettingsPage) {
   publish({ ...closed, settings: page });
 }
 
+export function openWordList(machine: string, project: string | null, route: string | undefined) {
+  publish({ ...closed, settings: "word-list", wordList: { machine, project, route } });
+}
+
 export function showSettingsPage(page: SettingsPage) {
   if (current.settings !== null && current.settings !== page)
-    publish({ ...current, settings: page });
+    publish({ ...closed, settings: page });
 }
 
 export function closeSettings() {
-  if (current.settings !== null) publish({ ...current, settings: null, reveal: null });
+  if (current.settings !== null) publish(closed);
 }
 
 /**
   Opens the Add project dialog in place of any other layer. Opened from the Projects page, it
   shows that page again when it closes.
 */
-export function openAddProject(from: AddProjectFrom = "elsewhere") {
+export function openAddProject(from: AddProjectFrom = "elsewhere", machine?: string) {
   if (current.addProject !== null) return;
   if (!overlayOpen()) {
     returnFocus = focused();
     focusNext = null;
   }
-  publish({ ...closed, addProject: from });
+  publish({ ...closed, addProject: from, addMachine: machine, addOpening: ++opening });
 }
 
 /** Closes the Add project dialog with nothing added. */
@@ -163,20 +179,20 @@ export function closeAddProject() {
   if (current.addProject === null) return;
   publish(
     current.addProject === "projects"
-      ? { ...closed, settings: "projects", focusAddProject: true }
+      ? { ...closed, settings: "projects", focusAddProject: true, addMachine: current.addMachine }
       : closed,
   );
 }
 
 /** Closes the Add project dialog after it added a project, and shows the project's row. */
-export function showAddedProject(id: string) {
+export function showAddedProject(id: string, source: SessionSource) {
   if (current.addProject === null) return;
-  publish({ ...closed, settings: "projects", reveal: id });
+  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
 /** Called once the Projects page has brought the project into view. */
 export function revealed() {
-  if (current.reveal !== null) publish({ ...current, reveal: null });
+  if (current.reveal !== null) publish({ ...current, reveal: null, revealSource: undefined });
 }
 
 /**
@@ -200,8 +216,14 @@ export function reviewClone({ url, parent, name }: CloneInput, source: SessionSo
   publish({
     ...closed,
     addProject: "projects",
+    addOpening: ++opening,
+    addMachine: source.machineId,
     cloneReview: { source, input: { url, parent, name } },
   });
+}
+
+export function clearCloneReview() {
+  if (current.cloneReview) publish({ ...current, cloneReview: undefined });
 }
 
 export function closeForNewSession(focus: () => HTMLElement | null) {

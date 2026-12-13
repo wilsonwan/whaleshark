@@ -1,14 +1,15 @@
+import { createWorkspace } from "../machines/workspace";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { unavailableLines } from "../dictation/display";
 import { createMockDictationSource } from "../dictation/mock-source";
 import { microphoneKey, type Microphone } from "../dictation/microphone";
 import { saveShortcutMode } from "../dictation/shortcut-mode";
-import { createAgentSource, openSession, deferred, done } from "../test/agents";
+import { createAgentSource, openSession, deferred, done, queueEntry } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
-import { getDraft, setDraft } from "./drafts";
+import { draftFor, getDraft, setDraft } from "./drafts";
 
 const field = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
@@ -847,9 +848,9 @@ test("cloud skips the local download, uses the actual provider, inserts at the c
   const audio = vi.spyOn(dictation, "audio");
   const begin = dictation.begin;
   const wait = deferred<void>();
-  dictation.begin = async (listener) => {
+  dictation.begin = async (listener, params) => {
     await wait.promise;
-    const result = await begin(listener);
+    const result = await begin(listener, params);
     if (result.ok) result.value.model = "cloud.xai";
     return result;
   };
@@ -1078,3 +1079,579 @@ test.each([true, false, "failed"] as const)(
     );
   },
 );
+
+const suggestion = () => screen.queryByRole("region", { name: "Word list suggestion" });
+const revised = (piece: number, text: string, dictation = "sample-1") => ({
+  name: "dictation.revised" as const,
+  data: { dictation, piece, text },
+});
+const cleanUp = { revised: 1, unchanged: 0, discarded: 1, skipped: 1, failure: null };
+
+test("the current agent and project start recording, and changing agent before Send leaves a draft", async () => {
+  const { source, dictation, tick, send } = await setup();
+  const begin = vi.spyOn(dictation, "begin");
+  act(() => source.put({ sessions: [session("a", { agent: "newagent" })] }));
+  await click("Dictate");
+  expect(begin).toHaveBeenCalledWith(expect.any(Function), { project: "p1", agent: "newagent" });
+  await tick();
+  act(() => source.put({ sessions: [session("a", { agent: "changed" })] }));
+  await enter();
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("revise a piece once, keep the preview, caret, scroll and surrounding punctuation", async () => {
+  const { dictation, tick } = await setup(["first", "second"]);
+  act(() => dictation.update({ model: "parakeet-unified-en" }));
+  change("beforeafter");
+  field().setSelectionRange(6, 6);
+  field().scrollTop = 17;
+  await click("Dictate");
+  await tick(4);
+  act(() => {
+    dictation.emit({
+      name: "dictation.preview",
+      data: { dictation: "sample-1", piece: 2, committed: "still", tentative: " speaking" },
+    });
+    dictation.emit(revised(0, ","));
+    dictation.emit(revised(0, "duplicate"));
+    dictation.emit(revised(3, "unknown"));
+    dictation.emit(revised(1, "stale", "other"));
+  });
+  expect(live()?.textContent).toContain("speaking");
+  expect(field().value).toBe("before, second after");
+  expect(field().selectionStart).toBe(14);
+  expect(field().scrollTop).toBe(17);
+  expect(draftFor("a", "local").read().spans).toEqual([
+    { start: 6, end: 7, original: "," },
+    { start: 8, end: 14, original: "second" },
+  ]);
+  act(() => setDraft("a", "unrelated"));
+  act(() => dictation.emit(revised(1, "changed")));
+  expect(field().value).toBe("unrelated");
+  await click("Cancel");
+  act(() => dictation.emit(revised(1, "late")));
+  expect(field().value).toBe("unrelated");
+});
+
+test.each(["local", "cloud", "fallback"])(
+  "an earlier %s piece can change after Send and a view change",
+  async (mode) => {
+    const { dictation, tick, send } = mode === "local" ? await setup() : await cloudSetup();
+    await click("Dictate");
+    if (mode === "fallback")
+      act(() =>
+        dictation.emit({
+          name: "dictation.notice",
+          data: { dictation: "sample-1", text: "Local" },
+        }),
+      );
+    await tick(2);
+    await enter();
+    await enter();
+    expect(field().readOnly).toBe(true);
+    await openSession("b");
+    await act(async () => {
+      dictation.emit(revised(0, "Welcome"));
+      dictation.emit({
+        name: "dictation.ended",
+        data: {
+          dictation: "sample-1",
+          reason: "finished",
+          message: null,
+          cleanUp: { ...cleanUp, failure: "Title model unavailable" },
+        },
+      });
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Welcome world", "start");
+    expect(field().value).toBe("");
+    idle();
+    await openSession();
+    expect(bar().textContent).toContain("Title model unavailable");
+    await click("Dismiss");
+    idle();
+  },
+);
+
+test("a transcription error and clean-up failure are both visible and earlier revisions remain", async () => {
+  const { dictation, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => {
+    dictation.emit(revised(0, "Revised"));
+    dictation.emit({
+      name: "dictation.ended",
+      data: {
+        dictation: "sample-1",
+        reason: "failed",
+        message: "No transcription",
+        cleanUp: { ...cleanUp, failure: "Model failed" },
+      },
+    });
+  });
+  expect(bar().textContent).toContain("Model failed");
+  expect(bar().textContent).toContain("No transcription");
+  expect(field().value).toBe("Revised");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("keep only the last 200 spans without limiting revision of earlier pieces", async () => {
+  const { dictation, tick } = await setup(Array.from({ length: 201 }, (_, i) => "Word" + i));
+  await click("Dictate");
+  await tick(201);
+  act(() => {
+    dictation.emit(revised(0, "Earlier"));
+    dictation.emit({
+      name: "dictation.ended",
+      data: { dictation: "sample-1", reason: "finished", message: null, cleanUp },
+    });
+  });
+  idle();
+  expect(field().value.startsWith("Earlier Word1 ")).toBe(true);
+  const { spans } = draftFor("a", "local").read();
+  expect(spans).toHaveLength(200);
+  expect(spans[0]).toEqual({ start: 8, end: 13, original: "Word1" });
+});
+
+async function correct(tick: () => Promise<void>, fixed: string) {
+  await click("Dictate");
+  await act(async () => {
+    fireEvent.click(within(bar()).getByRole("button", { name: "Stop" }));
+  });
+  await tick();
+  change(fixed);
+}
+
+test("a successful retry and a second session earn one project suggestion without taking focus", async () => {
+  const { dictation, tick, send } = await setup(["pie test"]);
+  const add = vi.spyOn(dictation, "addHeardAs");
+  await dictation.addTerm({ project: "p1", term: "pytest", heardAs: [] });
+  await correct(tick, "pytest");
+  send.mockResolvedValueOnce(failed("Try again"));
+  await enter();
+  expect(field().value).toBe("pytest");
+  await enter();
+  expect(suggestion()).toBeNull();
+  await openSession("b");
+  await correct(tick, "pytest");
+  expect(suggestion()).toBeNull();
+  await enter();
+  expect(document.activeElement).toBe(field());
+  expect(announced()).toContain(
+    "You fixed ‘pie test’ to ‘pytest’ twice. Add ‘pie test’ as a ‘heard as’ spelling of ‘pytest’?",
+  );
+  expect(screen.getByRole("combobox", { name: "List" }).textContent).toContain("p1");
+  await openSession();
+  expect(suggestion()).toBeNull();
+  await openSession("b");
+  add.mockResolvedValueOnce(failed("Cannot save"));
+  await click("Add to word list");
+  expect(suggestion()?.textContent).toContain("Cannot save");
+  vi.useFakeTimers();
+  await click("Try again");
+  expect(add).toHaveBeenLastCalledWith({ project: "p1", term: "pytest", heardAs: "pie test" });
+  expect(suggestion()).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(3999);
+  });
+  expect(screen.getByText("Added to p1")).toBeDefined();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(screen.queryByText("Added to p1")).toBeNull();
+});
+
+test("queue and steer count once each, dismissal resets the pair and case fixes add only the term", async () => {
+  const { dictation, source, tick, send } = await setup(["Github"]);
+  const add = vi.spyOn(dictation, "addTerm");
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  for (const action of ["Dismiss suggestion", "Escape", "Add to word list"]) {
+    await correct(tick, "GitHub");
+    await enter();
+    expect(send).toHaveBeenLastCalledWith("a", "GitHub", "steer");
+    expect(suggestion()).toBeNull();
+    await correct(tick, "GitHub");
+    await act(async () => {
+      fireEvent.keyDown(field(), { key: "Enter", altKey: true });
+    });
+    expect(send).toHaveBeenLastCalledWith("a", "GitHub", "queue");
+    expect(suggestion()?.textContent).toContain("Add GitHub to the word list?");
+    if (action === "Escape") fireEvent.keyDown(button("Dismiss suggestion"), { key: "Escape" });
+    else await click(action);
+    expect(suggestion()).toBeNull();
+  }
+  expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: "GitHub", heardAs: [] });
+});
+
+test("two separated fixes earn one offer each in order, and typed text earns none", async () => {
+  const { tick, dictation } = await setup(["pie test and pie test then Github and Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  const fixed = "pytest and pytest then GitHub and GitHub";
+  change(fixed);
+  await enter();
+  expect(read).not.toHaveBeenCalled();
+  await correct(tick, fixed);
+  await enter();
+  expect(suggestion()?.textContent).toContain("pie test");
+  expect(suggestion()?.textContent).not.toContain("GitHub");
+  await click("Dismiss suggestion");
+  expect(suggestion()?.textContent).toContain("GitHub");
+});
+
+test("a failed send never attaches old spans to newer text", async () => {
+  const { tick, send, dictation } = await setup(["Github and Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  await correct(tick, "GitHub and GitHub");
+  await enter();
+  change("newer");
+  await act(async () => reply.resolve(failed("Oops")));
+  expect(field().value).toBe("newer");
+  await enter();
+  expect(read).not.toHaveBeenCalled();
+});
+
+test.each(["Send now", "Remove"])("%s does not recount queued text", async (action) => {
+  const { tick, source, dictation } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  await correct(tick, "GitHub");
+  await act(async () => {
+    fireEvent.keyDown(field(), { key: "Enter", altKey: true });
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  act(() => source.setQueue("a", [queueEntry("one", "follow-up", "GitHub")]));
+  await screen.findByRole("list", { name: "Queued messages" });
+  await click(action);
+  expect(source.unqueue).toHaveBeenCalledWith("a", "one");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(suggestion()).toBeNull();
+});
+
+test.each([null, "p1"])("skip learning on failure to read %s", async (project) => {
+  const { dictation, tick } = await setup(["Github and Github"]);
+  const wordList = dictation.wordList;
+  vi.spyOn(dictation, "wordList").mockImplementation((id) =>
+    id === project
+      ? { subscribe: () => () => {}, snapshot: () => failed("unavailable"), refresh: () => {} }
+      : wordList(id),
+  );
+  await correct(tick, "GitHub and GitHub");
+  await enter();
+  expect(suggestion()).toBeNull();
+});
+
+test("removing a project leaves Personal as the only destination", async () => {
+  const { dictation, source, tick } = await setup(["pie test and pie test"]);
+  await dictation.addTerm({ project: "p1", term: "pytest", heardAs: [] });
+  await correct(tick, "pytest and pytest");
+  await enter();
+  expect(screen.getByRole("combobox", { name: "List" }).textContent).toBe("p1");
+  act(() => source.remove({ projects: ["p1"] }));
+  expect(screen.getByRole("combobox", { name: "List" }).textContent).toBe("Personal");
+  const add = vi.spyOn(dictation, "addHeardAs");
+  await click("Add to word list");
+  expect(add).toHaveBeenCalledExactlyOnceWith({
+    project: null,
+    term: "pytest",
+    heardAs: "pie test",
+  });
+});
+
+test("only ordinary sends and an accepted write carry a private correction", async () => {
+  const marker = "PrivateMarker346";
+  const original = "PrivateMaker346";
+  const { dictation, tick, send } = await setup([original + " and " + original]);
+  const logs = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+    vi.spyOn(console, name),
+  );
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const calls = (
+    [
+      "wordList",
+      "addTerm",
+      "updateTerm",
+      "removeTerm",
+      "audio",
+      "begin",
+      "finish",
+      "cancel",
+      "configure",
+    ] as const
+  ).map((name) => vi.spyOn(dictation, name));
+  const add = vi.spyOn(dictation, "addHeardAs");
+  try {
+    vi.useFakeTimers();
+    for (const action of ["dismiss", "expire", "accept"]) {
+      await correct(tick, marker + " and " + marker);
+      await enter();
+      expect(suggestion()?.textContent).toContain(marker);
+      expect(add).not.toHaveBeenCalled();
+      if (action === "dismiss") await click("Dismiss suggestion");
+      if (action === "expire")
+        act(() => {
+          vi.advanceTimersByTime(86400000);
+        });
+      if (action === "accept") await click("Add to word list");
+      expect(suggestion()).toBeNull();
+    }
+    expect(add).toHaveBeenCalledExactlyOnceWith({ project: null, term: marker, heardAs: original });
+    expect(send).toHaveBeenCalledTimes(3);
+    const other = JSON.stringify([
+      localStorage,
+      sessionStorage,
+      writes.mock.calls,
+      ...[...logs, ...calls].map((spy) => spy.mock.calls),
+    ]);
+    for (const text of [marker, original]) expect(other).not.toContain(text);
+  } finally {
+    for (const spy of [...logs, writes]) spy.mockRestore();
+  }
+});
+
+test("pending saves survive a change of session and cannot run twice", async () => {
+  const { tick, dictation } = await setup(["Github and Github"]);
+  const reply = deferred<Awaited<ReturnType<typeof dictation.addTerm>>>();
+  const add = vi.spyOn(dictation, "addTerm").mockReturnValueOnce(reply.promise);
+  await correct(tick, "GitHub and GitHub");
+  await enter();
+  await click("Add to word list");
+  await openSession("b");
+  await openSession("a");
+  expect(button("Add to word list").disabled).toBe(true);
+  await click("Add to word list");
+  expect(add).toHaveBeenCalledOnce();
+  await act(async () => reply.resolve(failed("Failed")));
+  expect(button("Try again").disabled).toBe(false);
+});
+
+test("a filtered-out remote conversation uses its own machine and only server project ids", async () => {
+  const workspace = createWorkspace({});
+  renderApp({ workspace });
+  await screen.findByRole("button", { name: "Machines: all, 2 connected of 3" });
+  const machine = "000000000001";
+  const id = machine + "/s05";
+  const current = workspace.source.getState()!.sessions.find((item) => item.id === id)!;
+  const voice = createMockDictationSource({
+    ticker: () => () => {},
+    microphone: {
+      start: async () => async () => {},
+      inputs: async () => [],
+      watchInputs: () => () => {},
+    },
+  });
+  workspace.tools.get(machine)!.dictation = voice;
+  const begin = vi.spyOn(voice, "begin");
+  const read = vi.spyOn(voice, "wordList");
+  const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
+  const add = vi.spyOn(voice, "addHeardAs");
+  await voice.addTerm({ project: "whaleshark", term: "pytest", heardAs: [] });
+  const source = workspace.source.forMachine!(machine);
+  const send = vi.spyOn(source, "send").mockResolvedValue(done());
+  await openSession(id);
+  await click("Dictate");
+  expect(begin).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
+    agent: current.agent,
+    project: "whaleshark",
+  });
+  act(() => workspace.store.desktop.choose("local"));
+  await waitFor(() => expect(workspace.source.getState()?.filter).toBe("local"));
+  act(() => {
+    voice.emit({
+      name: "dictation.text",
+      data: { dictation: "sample-1", piece: 0, text: "pie test and pie test" },
+    });
+    voice.emit({
+      name: "dictation.ended",
+      data: { dictation: "sample-1", reason: "finished", message: null },
+    });
+  });
+  change("pytest and pytest");
+  await enter();
+  expect(send).toHaveBeenCalledExactlyOnceWith(id, "pytest and pytest", "start");
+  expect(read.mock.calls).toEqual([[null], ["whaleshark"]]);
+  expect(local).not.toHaveBeenCalled();
+  await click("Add to word list");
+  expect(add).toHaveBeenCalledExactlyOnceWith({
+    project: "whaleshark",
+    term: "pytest",
+    heardAs: "pie test",
+  });
+});
+
+test("an agent change while Send finishes dictation leaves the draft for review", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "next" })] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("Send keeps the transcript for review after switching away and back", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "other" })] }));
+  act(() => source.put({ sessions: [session("a")] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
+
+test("a model change while Send finishes dictation still sends the transcript", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { model: "small" })] }));
+  await tick();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
+});
+
+test("undo restores typed text without teaching it", async () => {
+  const { tick, dictation } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  for (let i = 0; i < 2; i++) {
+    change("GitHub");
+    field().select();
+    await click("Dictate");
+    await click("Stop");
+    await tick();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("GitHub");
+    await enter();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(suggestion()).toBeNull();
+});
+
+test("undo restores the preceding dictated original after a revision", async () => {
+  const { tick, dictation } = await setup(["pie test"]);
+  await click("Dictate");
+  await click("Stop");
+  await tick();
+  change("pytest");
+  field().select();
+  await click("Dictate");
+  await tick();
+  act(() => dictation.emit(revised(0, "different", "sample-2")));
+  await click("Stop");
+  await tick();
+  fireEvent.keyDown(field(), { key: "z", metaKey: true });
+  expect(field().value).toBe("pytest");
+  expect(draftFor("a", "local").read().spans).toEqual([{ start: 0, end: 6, original: "pie test" }]);
+});
+
+test("deleting the dictated copy leaves its typed twin outside learning", async () => {
+  const { tick, dictation } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  for (let i = 0; i < 2; i++) {
+    await click("Dictate");
+    await click("Stop");
+    await tick();
+    change("Github Github");
+    field().setSelectionRange(0, 7);
+    fireEvent.change(field(), { target: { value: "Github", selectionStart: 0, selectionEnd: 0 } });
+    change("GitHub");
+    await enter();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(suggestion()).toBeNull();
+});
+
+test.each([true, false])(
+  "a failed earlier send preserves piece identities when revised before the next piece=%s",
+  async (early) => {
+    const { dictation, send, tick } = await setup();
+    const reply = deferred<Outcome<void>>();
+    send.mockReturnValueOnce(reply.promise);
+    change("Original");
+    await enter();
+    await click("Dictate");
+    await tick();
+    await act(async () => reply.resolve(failed("Try again")));
+    expect(field().value).toBe("Original\nHello");
+    if (early) act(() => dictation.emit(revised(0, "Welcome")));
+    await tick();
+    if (!early) act(() => dictation.emit(revised(0, "Welcome")));
+    expect(field().value).toBe("Original\nWelcome world");
+    act(() =>
+      dictation.emit({
+        name: "dictation.text",
+        data: { dictation: "sample-1", piece: 0, text: "Hello" },
+      }),
+    );
+    expect(field().value).toBe("Original\nWelcome world");
+    expect(draftFor("a", "local").read().spans).toEqual([
+      { start: 9, end: 16, original: "Welcome" },
+      { start: 17, end: 22, original: "world" },
+    ]);
+    expect(field().selectionStart).toBe(22);
+    await click("Stop");
+    await tick();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("Original");
+  },
+);
+
+test("replaying an old piece cannot duplicate it after a separate draft edit", async () => {
+  const { tick, dictation } = await setup();
+  await click("Dictate");
+  await tick();
+  act(() => setDraft("a", "keep this"));
+  await tick();
+  act(() => {
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: "sample-1", piece: 0, text: "Hello" },
+    });
+    dictation.emit(revised(0, "late"));
+  });
+  expect(field().value).toBe("keep this world");
+  await click("Cancel");
+});
+
+test("a failed send restores its dictated spans ahead of the next recording and undo", async () => {
+  const { send, tick, dictation } = await setup(["Github"]);
+  await correct(tick, "GitHub");
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  await enter();
+  change("new text");
+  field().setSelectionRange(4, 8);
+  await click("Dictate");
+  await tick();
+  await act(async () => reply.resolve(failed("Try again")));
+  act(() => dictation.emit(revised(0, "words", "sample-2")));
+  expect(field().value).toBe("GitHub\nnew words");
+  await click("Stop");
+  await tick();
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("GitHub\nnew text");
+  expect(draftFor("a", "local").read().spans).toEqual([{ start: 0, end: 6, original: "Github" }]);
+  expect([field().selectionStart, field().selectionEnd]).toEqual([11, 15]);
+});
+
+test("a slow Send response does not extend a suggestion's lifetime", async () => {
+  const { send, tick } = await setup(["Github and Github"]);
+  await correct(tick, "GitHub and GitHub");
+  vi.useFakeTimers();
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  await enter();
+  act(() => {
+    vi.advanceTimersByTime(5000);
+  });
+  await act(async () => reply.resolve(done()));
+  expect(suggestion()).toBeTruthy();
+  act(() => {
+    vi.advanceTimersByTime(86400000 - 5000);
+  });
+  expect(suggestion()).toBeNull();
+});

@@ -34,13 +34,16 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { z } from "zod";
+import { SettingsError, type Settings, type SettingsResult } from "../settings.ts";
 import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
+import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
 import {
   ActionError,
+  SessionLimitError,
   activeSender,
   maxForwardedMessageLength,
   sender,
@@ -53,6 +56,7 @@ import {
   maxResultBytes,
   textInput,
   type ToolEntry,
+  type ToolSessions,
 } from "./catalogue.ts";
 import {
   encode,
@@ -66,6 +70,7 @@ import {
 } from "./session-results.ts";
 
 export interface ConversationMethods {
+  schedules: Pick<NonNullable<Sessions["schedules"]>, "create" | "visible" | "delete" | "runNow">;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
@@ -85,12 +90,36 @@ export interface ConversationMethods {
     params: ParsedParams<"sessions.send"> & SentBy,
   ): Result<"sessions.send"> | Promise<Result<"sessions.send">>;
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename">;
+  readSettings(from: SentBy, names?: string[]): ReturnType<Settings["read"]>;
+  updateSettings(
+    from: SentBy,
+    values: ParsedParams<"settings.update">,
+  ): SettingsResult | Promise<SettingsResult>;
 }
 
 export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
 
 function toolMessage(name: string, error: MethodError): string {
+  if (name.startsWith("schedule_")) {
+    if (error.code === errorCode.limitReached)
+      return (
+        error.message +
+        (!(error instanceof ActionError)
+          ? ". Delete one you made with schedule_delete or ask the user to remove one."
+          : ". Start from a session closer to the top.")
+      );
+    if (error.code === errorCode.notFound) return "No such schedule";
+    if (error.code === errorCode.busy)
+      return "Wait for the run to start and allow 60 seconds between manual runs";
+    if (
+      error.code === errorCode.notAllowed ||
+      (error instanceof ScheduleLimitError && error.code === "invalid_input")
+    )
+      return error.message;
+  }
+  if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
   if (
+    error instanceof SettingsError ||
     error instanceof ActionError ||
     error instanceof CopyError ||
     (error.code === "invalid_input" &&
@@ -142,13 +171,14 @@ function toolMessage(name: string, error: MethodError): string {
   }
 }
 
-function tool<Input, Output>(entry: {
+export function tool<Input, Output>(entry: {
   name: string;
   title: string;
   description: string;
   input: z.ZodType<Input>;
-  area?: "subagents";
+  area?: "subagents" | "settings" | "schedules";
   askFirst?: boolean;
+  needsTurn?: boolean;
   run: (
     server: Conversation,
     caller: string,
@@ -156,6 +186,7 @@ function tool<Input, Output>(entry: {
     signal: AbortSignal,
     logDetail: (detail: string) => void,
     started: number,
+    sessions: ToolSessions,
   ) => Output | Promise<Output>;
 }): ToolEntry {
   return defineTool({
@@ -166,8 +197,11 @@ function tool<Input, Output>(entry: {
     }),
     core: false,
     askFirst: entry.askFirst ?? false,
-    needsTurn: false,
-    async run({ conversation: server, session, input, signal, logDetail, started }) {
+    needsTurn: entry.needsTurn ?? false,
+    ...(entry.area === "settings" && {
+      invalidInput: "invalid_input: The input does not fit this settings tool",
+    }),
+    async run({ conversation: server, sessions, session, input, signal, logDetail, started }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       let target: string | undefined;
       const resolved = (id: string) => {
@@ -202,6 +236,7 @@ function tool<Input, Output>(entry: {
           signal,
           resolved,
           started ?? server.clock.now(),
+          sessions,
         );
         const text = JSON.stringify(result);
         return { text };
@@ -211,8 +246,12 @@ function tool<Input, Output>(entry: {
           throw error;
         }
         const { code, message } = failure(server, session, target, entry.name, error);
-        if (
+        if (error instanceof ScheduleLimitError) logDetail?.(server.scrub(session, error.limit));
+        else if (
           target ||
+          (entry.area === "schedules" && code === errorCode.busy) ||
+          entry.name === "session_move_to_worktree" ||
+          entry.name === "worktree_list" ||
           entry.area === "subagents" ||
           error instanceof CopyError ||
           code === errorCode.limitReached ||
@@ -243,7 +282,11 @@ function scrub(server: Conversation, caller: string, target: string | undefined,
   return server.scrub(caller, target ? server.scrub(target, value) : value);
 }
 
-function checkValues(server: Conversation, caller: string, values: (string | null | undefined)[]) {
+export function checkValues(
+  server: Pick<Conversation, "scrub">,
+  caller: string,
+  values: (string | null | undefined)[],
+) {
   if (values.some((value) => value != null && server.scrub(caller, value) !== value))
     throw new ActionError("invalid_input", "Give a different identifier or choice");
 }
@@ -266,7 +309,7 @@ function failure(
 const id = textInput(maxEntityIdLength);
 const paths = z.array(z.string().min(1).max(4096)).min(1).max(maxMessageAttachments).optional();
 const titleInput = sessionTitleSchema.meta({ maxLength: maxTitleInputLength }).optional();
-const branchName = (bytes: number) =>
+export const branchName = (bytes: number) =>
   z
     .string()
     .min(1)
@@ -329,9 +372,19 @@ export function startMode(
   return mode;
 }
 
-function countStart(server: Conversation, caller: string) {
+export function checkDepth(server: Pick<Conversation, "depth">, caller: string) {
   if (server.depth(caller) >= 4)
-    throw new ActionError(errorCode.limitReached, "A session can be started at most 4 levels deep");
+    throw new SessionLimitError(
+      errorCode.limitReached,
+      "A session can be started at most 4 levels deep",
+    );
+}
+
+export function countStart(
+  server: Pick<Conversation, "depth" | "starts" | "clock">,
+  caller: string,
+) {
+  checkDepth(server, caller);
   const now = server.clock.now();
   const since = now - 3_600_000;
   for (const [id, times] of server.starts) {
@@ -339,7 +392,7 @@ function countStart(server: Conversation, caller: string) {
   }
   const recent = (server.starts.get(caller) ?? []).filter((at) => at > since);
   if (recent.length >= 10)
-    throw new ActionError(
+    throw new SessionLimitError(
       errorCode.limitReached,
       "A session can start at most 10 sessions in an hour",
     );
@@ -413,6 +466,27 @@ function refusedStart(code: string) {
   );
 }
 
+export function resolveWorktree(
+  server: Conversation,
+  project: string,
+  input: { worktree?: boolean; baseBranch?: string; branch?: string },
+  child = false,
+) {
+  const { baseBranch, branch } = input;
+  const settings = server.projects.get(project) && server.projects.worktreeSettings(project);
+  const worktree = input.worktree ?? (!child && settings?.worktreeByDefault);
+  if (!worktree && (branch !== undefined || baseBranch !== undefined)) {
+    throw new ActionError("invalid_input", "A branch or base branch needs a new worktree");
+  }
+  const base =
+    baseBranch === undefined
+      ? (settings?.defaultBase ?? { kind: "current" as const })
+      : { kind: "local" as const, branch: baseBranch };
+  if (!worktreeBaseSchema.safeParse(base).success)
+    throw new ActionError("invalid_input", "Give a valid local base branch");
+  return { settings, worktree, base };
+}
+
 async function startSession(
   server: Conversation,
   caller: string,
@@ -429,17 +503,7 @@ async function startSession(
   const agent = input.agent ?? data.agent;
   const { model, thinkingLevel, baseBranch, branch } = input;
   checkValues(server, caller, [input.project, input.agent, model, thinkingLevel, input.mode]);
-  const settings = server.projects.get(project) && server.projects.worktreeSettings(project);
-  const worktree = input.worktree ?? (!child && settings?.worktreeByDefault);
-  if (!worktree && (branch !== undefined || baseBranch !== undefined)) {
-    throw new ActionError("invalid_input", "A branch or base branch needs a new worktree");
-  }
-  const base =
-    baseBranch === undefined
-      ? (settings?.defaultBase ?? { kind: "current" as const })
-      : { kind: "local" as const, branch: baseBranch };
-  if (!worktreeBaseSchema.safeParse(base).success)
-    throw new ActionError("invalid_input", "Give a valid local base branch");
+  const { settings, worktree, base } = resolveWorktree(server, project, input, child);
   const text = server.forwarded(caller, input.text);
   if (
     (branch !== undefined && server.scrub(caller, branch) !== branch) ||
@@ -748,7 +812,8 @@ export const sessionTools = [
       "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. Returns the session and whether the message was sent. Read or wait for progress.",
     input: startInput,
     askFirst: true,
-    run: startSession,
+    run: (server, caller, input, signal, log, started) =>
+      startSession(server, caller, input, signal, log, started),
   }),
   tool({
     name: "session_list",
@@ -925,9 +990,9 @@ export const sessionTools = [
   }),
   tool({
     name: "session_answer",
-    title: "Answer a question from a session you started",
+    title: "Answer a session question",
     description:
-      "Answer ordinary questions in order with chosen option labels and optional written text, or dismiss with null. Only a person can answer approvals, secrets, trust and person-only questions.",
+      "By default you can answer only sessions you started directly. Answer ordinary questions in order with chosen option labels and optional written text, or dismiss with null. Only a person can answer approvals, secrets, trust and person-only questions.",
     askFirst: true,
     input: z.strictObject({
       session: id,
@@ -960,6 +1025,70 @@ export const sessionTools = [
         ...action(server, caller, session, signal),
       });
       return { outcome: answers === null ? "dismissed" : "answered" };
+    },
+  }),
+  tool({
+    name: "session_move_to_worktree",
+    title: "Move work into a worktree",
+    description:
+      "Request a new branch and worktree for this session’s uncommitted work. Finish this turn normally and check the notice before relying on the move. A new request replaces the previous one.",
+    askFirst: true,
+    needsTurn: true,
+    input: z.strictObject({
+      branch: branchName(maxBranchNameBytes).optional(),
+      hint: textInput(500, 0).optional(),
+    }),
+    run(server, caller, { branch, hint }, signal, _log, started) {
+      checkValues(server, caller, [branch]);
+      return server.requestMove(
+        {
+          session: caller,
+          branch,
+          hint: hint === undefined ? undefined : server.scrub(caller, hint),
+        },
+        signal,
+        started,
+      );
+    },
+  }),
+  tool({
+    name: "worktree_list",
+    title: "List a project’s worktrees",
+    description:
+      "List worktrees made by Whaleshark, including archived sessions and missing or removed worktrees. Defaults to your project. Pass next as cursor to continue.",
+    askFirst: false,
+    needsTurn: false,
+    input: z.strictObject({ project: id.optional(), cursor: textInput(200).optional() }),
+    run(server, caller, { project = server.session(caller).data.project, cursor }) {
+      if (!server.projects.get(project))
+        throw new ActionError(errorCode.notFound, "No project has that id");
+      const before = cursor === undefined ? undefined : decode(cursor);
+      if (typeof before === "number" || (before && !z.uuid().safeParse(before.id).success))
+        throw new ActionError("invalid_input", "The worktree cursor is invalid");
+      const rows = server.listWorktrees(project, before);
+      const worktrees = [];
+      let next: string | null = null;
+      for (const { id, session, title, branch, state, folder, created } of rows) {
+        if (worktrees.length === 20) break;
+        const clean = (text: string) =>
+          scrub(server, caller, session, text).replace(/\p{Cc}/gu, " ");
+        const path = clean(folder);
+        const short = cutString(path, 200);
+        const entry = {
+          session,
+          title: cutString(clean(title), 100),
+          branch: cutString(clean(branch), 255),
+          state,
+          folder: short,
+          ...(short !== path && { folderCut: true }),
+          created,
+        };
+        const after = encode({ at: created, id });
+        if (encodedBytes({ worktrees: [...worktrees, entry], next: after }) > maxResultBytes) break;
+        next = after;
+        worktrees.push(entry);
+      }
+      return { worktrees, next: worktrees.length === rows.length ? null : next };
     },
   }),
 ];

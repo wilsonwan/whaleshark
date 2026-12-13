@@ -95,6 +95,10 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val folders = SessionMethod("folders.list", ::readFolders)
+    val addProject = SessionMethod("projects.add", ::readProjectResult)
+    val renameProject = SessionMethod("projects.rename", ::readProjectResult)
+    val setTrust = SessionMethod("projects.setTrust") { Unit }
     val pages =
         SessionMethod("pages.list") {
             it.list("pages", max = Limits.MAX_PAGES_PER_SESSION, read = ::readPageRecord)
@@ -105,6 +109,9 @@ object SessionMethods {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
         }
     val commands = SessionMethod("sessions.commands", ::readCommands)
+    val listFiles = SessionMethod("files.list", ::readFileListing)
+    val readFile = SessionMethod("files.read", ::readFilePage)
+    val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
@@ -117,9 +124,15 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
+    val rename = SessionMethod("sessions.rename") { Unit }
+    val pin = SessionMethod("sessions.pin") { Unit }
+    val snooze = SessionMethod("sessions.snooze") { Unit }
+    val markRead = SessionMethod("sessions.markRead") { Unit }
+    val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
@@ -141,18 +154,31 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                folders,
+                addProject,
+                renameProject,
+                setTrust,
                 pages,
                 page,
                 agents,
                 models,
                 commands,
+                listFiles,
+                readFile,
+                searchFiles,
                 findFiles,
                 setModel,
                 compact,
                 start,
+                upload,
                 send,
                 queue,
                 unqueue,
+                rename,
+                pin,
+                snooze,
+                markRead,
+                markUnread,
                 stop,
                 setMode,
                 answer,
@@ -169,6 +195,19 @@ internal fun entityId(id: String): String {
     require(id.codePointCount(0, id.length) in 1..Limits.MAX_ENTITY_ID_LENGTH)
     return id
 }
+
+fun uploadAttachment(name: String, size: Long, transfer: Int) =
+    SessionCall(
+        SessionMethods.upload,
+        buildJsonObject {
+            require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
+            require(size in 0L..Limits.MAX_FILE_BYTES.toLong())
+            require(transfer in 1..Limits.MAX_UPLOAD_TRANSFER)
+            put("name", name)
+            put("size", size)
+            put("transfer", transfer)
+        },
+    )
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 

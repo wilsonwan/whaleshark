@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { writeInventory } from "../apps/desktop/src/update/inventory.ts";
+import { stageInclude } from "./windows-package-stage.ts";
+import { keyLimit, parseReleaseKey } from "../apps/desktop/src/update/signature.ts";
+import { smallFile } from "./release-files.ts";
 import { readBoundedBytes } from "../apps/desktop/src/bounded-file.ts";
 import {
   checkBundleVersion,
@@ -68,13 +72,27 @@ export function windowsBuild(
   };
 }
 
-export function writeDesktopRelease(resources: string, release?: Buffer) {
+export const keyName = "release-key.pub";
+
+export function trustedKey(folder = appDir) {
+  const path = join(folder, keyName);
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  const bytes = smallFile(path, keyLimit);
+  parseReleaseKey(bytes.toString());
+  return bytes;
+}
+
+export function writeDesktopRelease(resources: string, release?: Buffer, source = appDir) {
+  const key = release && trustedKey(source);
+  const path = join(resources, keyName);
+  rmSync(path, { force: true });
+  if (key) writeFileSync(path, key, { flag: "wx" });
   const target = join(resources, releaseListFileName);
   rmSync(target, { force: true });
   if (release) writeFileSync(target, release);
 }
 
-export function windowsOptions(version: string) {
+export function windowsOptions(version: string, projectDir: string) {
   return {
     extraMetadata: { description: desktop.productName, version },
     // electron-builder's 0.0.0 toolset invokes makensis.exe directly, preserving quoted arguments.
@@ -84,7 +102,10 @@ export function windowsOptions(version: string) {
       signExecutable: false,
       requestedExecutionLevel: "asInvoker",
     },
+    // The unsigned Windows exe still gets its icon and version between afterPack and afterSign.
+    afterSign: ({ appOutDir }: { appOutDir: string }) => writeInventory(appOutDir, version),
     nsis: {
+      include: stageInclude(projectDir),
       oneClick: true,
       perMachine: false,
       allowElevation: false,
@@ -172,7 +193,7 @@ export async function buildImage(version: string, list?: string) {
           cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
         },
         ...(windows
-          ? windowsOptions(version)
+          ? windowsOptions(version, projectDir)
           : {
               toolsets: { appimage: "1.0.3" },
               linux: {

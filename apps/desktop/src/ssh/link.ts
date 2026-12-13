@@ -95,6 +95,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
       });
       const connection = new ServerConnection({
         openCarrier,
+        portForwardStreams: !platform.sshMultiplexing,
         socket,
         machine: id,
         backoff: sshBackoff,

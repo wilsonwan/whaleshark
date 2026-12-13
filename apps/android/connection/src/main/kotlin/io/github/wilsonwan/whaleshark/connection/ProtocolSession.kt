@@ -9,13 +9,24 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -42,6 +53,7 @@ internal class ProtocolSession(
     private val carrier: AttachCarrier,
     private val name: String,
     appVersion: String,
+    lastTransfer: Long = 0,
 ) {
     private val client = ClientConnection(carrier::write, appVersion)
     private val closedBecause = CompletableDeferred<SessionEnd>()
@@ -49,6 +61,7 @@ internal class ProtocolSession(
     private val undelivered = ArrayDeque<Event>()
     private val delivery = Mutex()
     private val freeCalls = Semaphore(MAX_CALLS)
+    private val transfers = AtomicLong(lastTransfer)
 
     init {
         client.addEventMessageListener { undelivered.add(it) }
@@ -114,10 +127,47 @@ internal class ProtocolSession(
         }
     }
 
-    suspend fun call(method: String, params: JsonObject): JsonObject {
+    suspend fun call(method: String, params: JsonObject) = withCall { client.call(method, params) }
+
+    suspend fun upload(upload: Upload) = withCall {
+        val transfer = transfers.incrementAndGet()
+        if (transfer > ProtocolLimits.MAX_UPLOAD_TRANSFER)
+            throw CallException(CallFailure.TooManyWaiting)
+        val call = uploadAttachment(upload.name, upload.size, transfer.toInt())
+        coroutineScope {
+            val ended =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    client.state.filterIsInstance<ConnectionState.Ended>().first()
+                    throw ConnectionEndedException(awaitEnd().message)
+                }
+            try {
+                val reply = upload.withSource { source ->
+                    val lastStarted = AtomicBoolean(upload.size == 0L)
+                    val result =
+                        async(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                            val received =
+                                client.call(call.method.name, call.params) {
+                                    carrier.writeRequest(it, coroutineContext.job)
+                                }
+                            if (!lastStarted.get()) throw IOException()
+                            received
+                        }
+                    upload.stream(source, transfer.toInt()) { frame, last ->
+                        carrier.writeFrame(frame, if (last) ({ lastStarted.set(true) }) else null)
+                    }
+                    result
+                }
+                reply.await()
+            } finally {
+                ended.cancel()
+            }
+        }
+    }
+
+    private suspend fun withCall(block: suspend () -> JsonObject): JsonObject {
         if (!freeCalls.tryAcquire()) throw CallException(CallFailure.TooManyWaiting)
         try {
-            return client.call(method, params)
+            return block()
         } catch (e: CallException) {
             throw if (e.failure is CallFailure.Ended) ConnectionEndedException(awaitEnd().message)
             else e

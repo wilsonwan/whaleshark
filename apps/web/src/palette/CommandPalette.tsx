@@ -1,3 +1,5 @@
+import { downloadAction } from "../update/current";
+import { useAgentPickerAvailable } from "../agent-line/picker";
 import { machineDescription } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
@@ -6,6 +8,7 @@ import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { captureStopTarget } from "../composer/StopDialog";
 import { commandMatches, commands, runCommand, type Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
 import { useSource, useSourceState, type SessionSource } from "../sessions/data";
@@ -152,11 +155,16 @@ export function CommandPalette() {
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
-  const [available, setAvailable] = useState<Command[]>([]);
+  const [sameStopTarget, setStopTarget] = useState<() => boolean>();
+  const [download, setDownload] = useState<() => void>();
+  const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
-      setAvailable(commands.filter((command) => command.available()));
+      setStopTarget(() => captureStopTarget());
+      const action = downloadAction();
+      setDownload(() => action);
+      setAvailable(new Set(commands.filter((command) => command.available())));
       setQuery("");
     }
   }
@@ -169,7 +177,14 @@ export function CommandPalette() {
       items: sessions.map((match) => ({ kind: "session", ...match })),
     });
   }
-  const matched = available.filter((command) => commandMatches(command, query));
+  const canSwitch = useAgentPickerAvailable();
+  const matched = commands.filter((command) => {
+    if (palette && command.id === "session.moveToWorktree")
+      return command.available() && commandMatches(command, query);
+    const shown =
+      palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
+    return shown && commandMatches(command, query);
+  });
   if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",
@@ -188,7 +203,14 @@ export function CommandPalette() {
       return;
     }
     if (item.kind === "command") {
-      runFromPalette(item.command);
+      const { command } = item;
+      if (command.id === "session.stop" && !sameStopTarget?.()) {
+        closePalette();
+        return;
+      }
+      runFromPalette(
+        command.id === "update.download" && download ? { ...command, run: download } : command,
+      );
     } else {
       const id = item.session.id;
       openSession(source, item.session);

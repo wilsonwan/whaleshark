@@ -41,6 +41,7 @@ function setup() {
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,
     showPage: () => Promise.reject(new Error("These tests show no page")),
+    askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
   };
   const calls = new ToolCalls({
@@ -74,6 +75,17 @@ describe("the session token", () => {
     expect(one).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(two).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(one).not.toBe(two);
+  });
+
+  test("finds only live grants at every position in a longer value", () => {
+    const store = new TokenStore();
+    const { token, grant } = store.issue("a", 0);
+    for (const text of [token, token + "x", "x" + token, "a/" + token + "/b", "x" + token + "x"])
+      expect(store.contains(text)).toBe(true);
+    expect(store.contains(token.slice(1))).toBe(false);
+    expect(store.contains("a".repeat(100))).toBe(false);
+    store.remove(grant);
+    expect(store.contains(token)).toBe(false);
   });
 
   test("the store holds only the SHA-256 hashes of its tokens", () => {
@@ -288,7 +300,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, messages, terminals, sessions, subagents, tests.",
+      "The catalogue has tools for: secrets, messages, terminals, sessions, schedules, subagents, settings, forge, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

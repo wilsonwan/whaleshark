@@ -1,8 +1,11 @@
+import { mockWordLists } from "./mock-word-lists";
 import { providerNames } from "./display";
 import type { Microphone } from "./microphone";
 import {
   cloudProviders,
+  dictationBeginParamsSchema,
   errorCode,
+  maxAgentIdLength,
   type CloudProvider,
   type DictationModel,
   type ModelDownload,
@@ -121,6 +124,7 @@ export function sampleDictation(): MachineDictation {
     using: null,
     gpu: { state: "available" },
     dictating: false,
+    cleanUp: false,
     cloud: {
       provider: "local",
       cloudFallback: false,
@@ -279,8 +283,16 @@ export function createMockDictationSource({
 
   return {
     emit,
-    begin: (listener) =>
+    ...mockWordLists(act),
+    begin: (listener, params) =>
       act(() => {
+        const sampleAgent =
+          params.agent &&
+          params.agent.length <= maxAgentIdLength &&
+          /^sample-[a-z]+(?:-[a-z]+)*$/.test(params.agent);
+        const agent = sampleAgent ? undefined : params.agent;
+        if (!dictationBeginParamsSchema.safeParse({ ...params, agent }).success)
+          return failed("Invalid project or agent", errorCode.invalidParams);
         if (machine.dictating) return failed("Already in use", errorCode.dictationBusy);
         const provider = machine.cloud?.provider ?? "local";
         const model = find(machine.model);
@@ -371,6 +383,7 @@ export function createMockDictationSource({
         if (change.model !== undefined && !find(change.model)) return noModel(change.model);
         machine = {
           ...machine,
+          ...(change.cleanUp === undefined ? {} : { cleanUp: change.cleanUp }),
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.device === undefined ? {} : { device: change.device }),
         };

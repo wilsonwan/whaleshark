@@ -1,25 +1,39 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Project
+import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listCommands
+import io.github.wilsonwan.whaleshark.protocol.listFiles
+import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
+import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
+import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.renameSession
+import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -27,12 +41,16 @@ import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
+
+class UploadRefused(val failure: Failure) : Exception()
 
 sealed interface StartResult {
     data class Started(val id: String, val sendFailure: Failure?) : StartResult
@@ -58,6 +76,26 @@ class SessionActions(
     private val starting = AtomicBoolean()
     private val invalidText = Failure("Enter a message of 1 to 100,000 characters.")
 
+    suspend fun upload(
+        connection: Connected,
+        name: String,
+        size: Long,
+        open: () -> InputStream,
+        progress: (Long) -> Unit,
+    ): SessionResult<Attachment> =
+        withContext(dispatcher) {
+            if (client.online !== connection) return@withContext client.disconnected()
+            try {
+                client.upload(connection, Upload(name, size, open, progress))
+            } catch (e: UploadRefused) {
+                e.failure
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Failure("Could not read the attachment. Attach the file again.")
+            }
+        }
+
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
 
     suspend fun pages(connection: Connected, session: String) =
@@ -75,6 +113,48 @@ class SessionActions(
     suspend fun commands(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
 
+    suspend fun listing(
+        connection: Connected,
+        session: String,
+        path: String,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (!beforeCall()) return@withContext null
+            client.call(listFiles(FileTarget.Session(session), path), writeOn = connection)
+        }
+
+    suspend fun read(
+        connection: Connected,
+        session: String,
+        path: String,
+        offset: Long?,
+        known: String?,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (!beforeCall()) return@withContext null
+            client.call(
+                readFile(FileTarget.Session(session), path, offset, known),
+                writeOn = connection,
+            )
+        }
+
+    suspend fun search(
+        connection: Connected,
+        session: String,
+        path: String,
+        query: String,
+        regex: Boolean,
+        caseSensitive: Boolean,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                searchFiles(FileTarget.Session(session), query, path, regex, caseSensitive),
+                writeOn = connection,
+            )
+        }
+
     suspend fun files(
         connection: Connected,
         target: FileTarget,
@@ -88,6 +168,19 @@ class SessionActions(
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
 
+    suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
+        withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
+
+    suspend fun changeProject(
+        connection: Connected,
+        call: SessionCall<Project>,
+        eligible: () -> Boolean,
+    ) =
+        withContext(dispatcher) {
+            if (connection === client.online && eligible()) client.call(call, writeOn = connection)
+            else null
+        }
+
     suspend fun start(
         project: String,
         agent: String,
@@ -96,11 +189,15 @@ class SessionActions(
         connection: Connected? = client.online,
         model: String? = null,
         thinkingLevel: String? = null,
+        attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         eligible: () -> Boolean = { true },
     ): StartResult =
         withContext(dispatcher) {
-            if (!validMessage(text)) return@withContext StartResult.Refused(invalidText)
+            if (!validMessage(text, attachments.isNotEmpty()))
+                return@withContext StartResult.Refused(invalidText)
+            if (!validAttachments(attachments))
+                return@withContext StartResult.Refused(Failure("Check the message attachments."))
             if (!starting.compareAndSet(false, true))
                 return@withContext StartResult.Refused(Failure("A session is already starting."))
             try {
@@ -124,8 +221,14 @@ class SessionActions(
                         val id = result.value.id
                         onCreated(id)
                         val sent =
-                            if (connection === client.online) Writes(connection).send(id, text)
-                            else client.disconnected()
+                            when {
+                                connection !== client.online -> client.disconnected()
+                                attachments.isNotEmpty() && !eligible() ->
+                                    Failure(
+                                        "Check the session choices before sending the first message."
+                                    )
+                                else -> Writes(connection).send(id, text, attachments = attachments)
+                            }
                         StartResult.Started(id, sent as? Failure)
                     }
                 }
@@ -179,6 +282,21 @@ class SessionActions(
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
 
+        suspend fun rename(session: String, title: String) =
+            client.call(renameSession(session, title), writeOn = connection)
+
+        suspend fun pin(session: String, pinned: Boolean) =
+            client.call(pinSession(session, pinned), writeOn = connection)
+
+        suspend fun snooze(session: String, until: Long?) =
+            client.call(snoozeSession(session, until), writeOn = connection)
+
+        suspend fun markRead(session: String, seq: Long? = null) =
+            client.call(readMark(session, seq), writeOn = connection)
+
+        suspend fun markUnread(session: String) =
+            client.call(unreadMark(session), writeOn = connection)
+
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
 
         suspend fun setModel(session: String, model: String?, thinkingLevel: String?) =
@@ -189,6 +307,9 @@ class SessionActions(
 
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
+
+        suspend fun setTrust(id: String, trust: ProjectTrust) =
+            client.call(setProjectTrust(id, trust), writeOn = connection)
 
         suspend fun answer(
             session: String,

@@ -355,6 +355,7 @@ export class ServerConnection {
       for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
     };
     const call: Call = {
+      features: this.#features,
       sendEvent: (name, data) => this.#sendEvent(name, data),
       subscribe: (stream, unsubscribe) => {
         const entry = { unsubscribe };

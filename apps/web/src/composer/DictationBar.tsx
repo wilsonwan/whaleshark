@@ -83,6 +83,11 @@ export function DictationBar({ bar, dismiss }: { bar?: Bar; dismiss: () => void 
           <div aria-live="polite" className="wrap-anywhere empty:hidden">
             {active?.notice}
           </div>
+          {bar.kind === "error" && bar.cleanUp && (
+            <div role="status" className="wrap-anywhere text-error">
+              <Revealed text={bar.cleanUp} />
+            </div>
+          )}
           {failure && (
             <div className="wrap-anywhere text-error">
               <Revealed text={failure} />

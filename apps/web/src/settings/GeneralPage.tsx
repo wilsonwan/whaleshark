@@ -1,3 +1,5 @@
+import { UpdateSettings } from "../update/Updates";
+import { ForwardSetting } from "./ForwardSetting";
 import { appVersionLabel } from "./app-version";
 import { useDesktop } from "../connection/ServerSetup";
 import { MachineWorktrees } from "./MachineWorktrees";
@@ -116,6 +118,7 @@ function SecurityDefaults() {
         value={settings?.defaultProjectTrust ?? null}
         change={(defaultProjectTrust) => ({ defaultProjectTrust })}
       />
+      <ForwardSetting />
       {settings === null ? (
         <p className="px-3.5 py-2.5 text-small text-muted">
           Connect to the machine to change these.
@@ -172,6 +175,7 @@ export function GeneralPage() {
       </SettingsGroup>
       <SecurityDefaults />
       <MachineWorktrees />
+      <UpdateSettings />
       {app && (
         <SettingsGroup title="About">
           <SettingsRow

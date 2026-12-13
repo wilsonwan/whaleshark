@@ -9,6 +9,7 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
+import type { SessionClock } from "./timeline.ts";
 
 export const maxLine = 8 * 1024 * 1024;
 
@@ -86,7 +87,12 @@ export class SdkProcess implements SpawnedProcess {
 
 export function isolatedClaudeProcess(
   program: ClaudeCodeProgram,
-  { env, folder, processes }: Pick<TitleOptions, "env" | "folder" | "processes">,
+  {
+    env,
+    folder,
+    processes,
+    clock,
+  }: Pick<TitleOptions, "env" | "folder" | "processes"> & { clock?: SessionClock },
 ) {
   let agent: AgentProcess | undefined;
   return {
@@ -110,6 +116,7 @@ export function isolatedClaudeProcess(
         log: () => {},
         rawLog: () => {},
         processes,
+        clock,
         onOutput: (text) => lines.push(text),
         onExit: (exit) => {
           lines.end();

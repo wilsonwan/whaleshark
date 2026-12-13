@@ -1,3 +1,4 @@
+import { timelineItemSchema } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { deferred } from "../test/agents";
 import { createMachinesStore } from "../machines/store";
@@ -114,6 +115,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     markRead: [],
     markUnread: [],
     markSeen: [],
+    switchAgent: ["another"],
     listCommands: [],
     listBases: [],
     setWorktreeSettings: [{}],
@@ -126,6 +128,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     setModel: ["model", null],
     compact: [],
     stop: [],
+    stopSubagent: ["local/run"],
     answer: ["request", { kind: "secret", value: "test-only" }],
     requestDetails: ["request"],
     setMode: ["default"],
@@ -473,6 +476,42 @@ test("search waits for loads, limits by code point, returns the ten newest and i
   expect(b.waiting()).toEqual([]);
 });
 
+test("a bound source stops only its own copy of the same session and item", async () => {
+  const { source, a, b } = await live();
+  const item = "local/run";
+  const localSource = source.forMachine("local");
+  const remoteSource = source.forMachine(forgeId);
+  expect(await localSource.stopSubagent(key, item)).toEqual(failed(missingMachine));
+  const remoteStop = remoteSource.stopSubagent(key, item);
+  const method = "sessions.stopSubagent";
+  expect(a.requests).toHaveLength(0);
+  expect(b.requests).toMatchObject([{ method, params: { session: raw, item } }]);
+  const localStop = localSource.stopSubagent("local/" + raw, item);
+  expect(a.requests).toMatchObject([{ method, params: { session: raw, item } }]);
+  a.replyTo(method, result({}));
+  b.replyTo(method, { outcome: "error", code: "session_busy", message: "Busy" });
+  expect(await localStop).toEqual(ok(undefined));
+  expect(await remoteStop).toEqual(failed("Busy", "session_busy"));
+});
+
+test("a press before the merged list publishes a reconnect cannot reach the new connection", async () => {
+  const { source, b } = await live();
+  const paint = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint.mockReturnValue(1));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const target = source.forMachine(forgeId);
+  b.setState(connected(forgeId, 2));
+  directory(b, "restart", 2);
+  await tick();
+  const stale = target.stopSubagent(key, "run");
+  expect(b.waiting()).not.toContain("sessions.stopSubagent");
+  expect(await stale).toEqual(failed(appFailures.connection_lost));
+  paint.mock.calls[0]![0]();
+  const fresh = target.stopSubagent(key, "run");
+  b.replyTo("sessions.stopSubagent", result({}, 2));
+  expect(await fresh).toEqual(ok(undefined));
+});
+
 test("translate timeline references but keep the server's item ids and unknown items", async () => {
   const { source, b, a } = await live();
   const listener = { item: vi.fn(), reload: vi.fn() };
@@ -487,7 +526,10 @@ test("translate timeline references but keep the server's item ids and unknown i
     time: 1,
     from: { session: "source/1" },
   };
-  const items = [user, { id: "j", kind: "subagent", seq: 2, rev: 2, time: 2 }];
+  const items = [
+    user,
+    timelineItemSchema.parse({ id: "j", kind: "subagent", seq: 2, rev: 2, time: 2 }),
+  ];
   expect(b.requests.find((r) => r.method === "timeline.fetch")?.params).toEqual({
     session: raw,
     before: 4,
@@ -854,4 +896,128 @@ test("displayed references reject foreign ids and stop once when their source re
   remote.showReference(key)();
   expect(stop).toHaveBeenCalledOnce();
   expect(show).toHaveBeenCalledOnce();
+});
+
+test("a scoped switch uses the selected session's machine for its parent, agent list and action", async () => {
+  const { source, parts } = await mock();
+  const remote = parts[1]!;
+  remote.put({
+    sessions: [
+      session(raw, { parent: "parent", mode: "auto" }),
+      session("parent", { mode: "ask" }),
+    ],
+  });
+  await tick();
+  const localList = vi.spyOn(parts[0]!, "listAgents");
+  const remoteList = vi.spyOn(remote, "listAgents");
+  const scope = source.forMachine(forgeId);
+  await scope.listAgents();
+  expect(remoteList).toHaveBeenCalledOnce();
+  expect(localList).not.toHaveBeenCalled();
+  expect(await scope.switchAgent(key, "sample-careful")).toEqual(ok(undefined));
+  await tick();
+  const rows = scope.getState()!.sessions;
+  expect(rows.find((s) => s.id === key)).toMatchObject({
+    parent: forgeId + "/parent",
+    mode: "ask",
+    agent: "sample-careful",
+  });
+  expect(rows.find((s) => s.id === "local/" + raw)?.agent).toBe("sample-ready");
+  expect((await scope.fetchTimeline(key)).items[0]).toMatchObject({
+    kind: "agent-switch",
+    to: { id: "sample-careful" },
+  });
+  expect(await source.forMachine("local").switchAgent(key, "sample-ready")).toEqual(
+    failed(missingMachine),
+  );
+});
+
+test("matching child ids route Stop, archive and limits only to the captured machine, even when filtered or replaced", async () => {
+  const { source, parts, machines, rows } = await mock();
+  for (const part of parts)
+    part.put({
+      sessions: [session(raw, { parent: "parent", state: "working" }), session("parent")],
+    });
+  machines.set([{ ...rows[0]!, selection: 1 }, rows[1]!]);
+  await tick();
+  const target = source.forMachine(forgeId);
+  const parent = forgeId + "/parent";
+  const localStop = vi.spyOn(parts[0]!, "stop");
+  const remoteStop = vi.spyOn(parts[1]!, "stop");
+  const remoteArchive = vi.spyOn(parts[1]!, "archive");
+  const update = vi.spyOn(parts[1]!, "updateSettings");
+  expect(target.getState()?.sessions.find((s) => s.id === key)?.parent).toBe(parent);
+  expect(target.getState()?.sessions.find((s) => s.id === "local/" + raw)?.parent).toBe(
+    "local/parent",
+  );
+  await target.stop(parent);
+  expect(remoteStop).toHaveBeenCalledExactlyOnceWith("parent");
+  expect(localStop).not.toHaveBeenCalled();
+  await target.archive(key);
+  expect(remoteArchive).toHaveBeenCalledExactlyOnceWith(raw);
+  await target.updateSettings({ subagentDepth: 7 });
+  expect(update).toHaveBeenCalledExactlyOnceWith({ subagentDepth: 7 });
+  expect(parts[0]!.getState()?.settings?.subagentDepth).toBe(4);
+  machines.set([rows[0]!]);
+  machines.set(rows);
+  await tick();
+  expect((await target.stop(key)).ok).toBe(false);
+  expect((await target.archive(key)).ok).toBe(false);
+  expect((await target.updateSettings({ subagentDepth: 3 })).ok).toBe(false);
+  expect(remoteStop).toHaveBeenCalledOnce();
+  expect(remoteArchive).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledOnce();
+});
+
+test("move binds the whole id to one machine across a filter change and rejects a retired route", async () => {
+  const { source, parts, machines } = await mock();
+  const id = "/" + "🐋".repeat(199);
+  const whole = forgeId + "/" + id;
+  const home = parts[0]!,
+    away = parts[1]!;
+  for (const part of parts) part.put({ sessions: [session(id, { parent: raw, startedBy: raw })] });
+  await tick();
+  const localMove = vi.spyOn(home, "moveToWorktree");
+  const move = vi.spyOn(away, "moveToWorktree");
+  const scoped = source.forMachine(forgeId);
+  expect(await scoped.moveToWorktree("local/" + id)).toMatchObject({ ok: false });
+  expect(await scoped.moveToWorktree(whole + "x")).toMatchObject({ ok: false });
+  const pending = scoped.moveToWorktree(whole, "topic");
+  machines.set([{ ...local, selection: 1 }, remote]);
+  expect(await pending).toMatchObject({
+    ok: true,
+    value: {
+      session: {
+        id: whole,
+        project: forgeId + "/p1",
+        machine: forgeId,
+        parent: key,
+        startedBy: key,
+      },
+    },
+  });
+  expect(move).toHaveBeenCalledExactlyOnceWith(id, "topic");
+  expect(localMove).not.toHaveBeenCalled();
+  const late = scoped.moveToWorktree(key);
+  machines.set([local]);
+  expect(await late).toMatchObject({ ok: false, failure: { code: "connection_lost" } });
+  expect(await scoped.moveToWorktree(key)).toMatchObject({
+    ok: false,
+    failure: { code: "not_connected" },
+  });
+  expect(move).toHaveBeenCalledTimes(2);
+});
+
+test("a worktree or reconnect already received before the next merged frame prevents dispatch", async () => {
+  const { source, parts } = await mock();
+  const remoteSource = parts[1]!;
+  const move = vi.spyOn(remoteSource, "moveToWorktree");
+  remoteSource.put({
+    sessions: [session(raw, { worktree: { branch: "elsewhere", state: "ready" } })],
+  });
+  expect((await source.moveToWorktree(key)).ok).toBe(false);
+  remoteSource.put({ sessions: [session(raw)] });
+  vi.spyOn(remoteSource, "getConnection").mockReturnValue({ source: "sample" });
+  expect((await source.moveToWorktree(key)).ok).toBe(false);
+  expect(move).not.toHaveBeenCalled();
 });

@@ -1,5 +1,6 @@
 import { setupAdapter } from "./agent-setup/test-adapter.ts";
-import { TestClock } from "./test-sessions.ts";
+import { scaledClock, TestClock } from "./test-sessions.ts";
+import type { SessionClock } from "./timeline.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,10 +10,12 @@ import { acpAdapter, type AcpProgram } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 import { antigravity } from "./antigravity.ts";
+import { grok } from "./grok.ts";
 import { copilot } from "./copilot.ts";
 import {
   acpTest,
   acpTestMinimumVersion,
+  usageHooks,
   conversationHooks,
   simulatedCopilot,
 } from "./test-acp-hooks.ts";
@@ -105,6 +108,7 @@ export function standIn(version: string, ...flags: StandInFlag[]): ClaudeCodePro
 export const acpStandInPath = fileURLToPath(new URL("./acp-stand-in.ts", import.meta.url));
 
 export const acpStandInVersion = formatVersion(minimumVersions.antigravity);
+export const grokStandInVersion = `grok ${formatVersion(minimumVersions.grok)} (abc123, public 1.0.104)`;
 export const copilotStandInVersion = formatVersion(minimumVersions.copilot);
 
 export const acpOldStandInVersion = "0.9.0";
@@ -295,6 +299,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "sessions.markRead": noSessions,
     "sessions.markUnread": noSessions,
     "sessions.archived": noSessions,
+    "sessions.moveToWorktree": noSessions,
     "sessions.worktree": noSessions,
     "worktrees.check": noSessions,
     "worktrees.remove": noSessions,
@@ -490,19 +495,22 @@ export function programChangedFile(dataDir: string): string {
 function onlyClaudeCode(
   locateIn: (dataDir: string) => () => ClaudeCodeProgram | undefined,
   cacheMs = checkCacheMs,
+  clock?: SessionClock,
 ): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
         maxSessions,
         idleCloseMs,
         checkCacheMs: cacheMs,
-        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir) })],
+        adapters: [claudeCodeAdapter({ locate: locateIn(parts.dataDir), clock })],
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
         tools: firstTools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -523,9 +531,11 @@ function withAdapters(
   adapters: readonly AgentAdapter[],
   dictation = fakeDictation,
   tools = firstTools,
+  clock?: SessionClock,
 ): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
@@ -536,6 +546,7 @@ function withAdapters(
         environment: serverEnvironmentReader,
         dictation,
         tools: tools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -553,17 +564,32 @@ export function openCodeStandIn(scenario = "normal", version = "2.5.1") {
   };
 }
 
+function withScaledClock(
+  build: (clock: SessionClock) => readonly AgentAdapter[],
+  factor = 10,
+): ServerSetup {
+  const clock = scaledClock(factor);
+  return withAdapters(build(clock), fakeDictation, firstTools, clock);
+}
+
 function onlyOpenCode(
   scenario = "normal",
   version = "2.5.1",
   omit?: (keyof AgentAdapter["capabilities"])[],
+  clock?: SessionClock,
 ): ServerSetup {
-  return withAdapters([
-    openCodeAdapter({
-      omit,
-      locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
-    }),
-  ]);
+  return withAdapters(
+    [
+      openCodeAdapter({
+        omit,
+        clock,
+        locate: () => (scenario === "missing" ? undefined : openCodeStandIn(scenario, version)),
+      }),
+    ],
+    fakeDictation,
+    firstTools,
+    clock,
+  );
 }
 
 function diskFull(): number {
@@ -591,9 +617,10 @@ export function modelsReleaseFile(dataDir: string): string {
   return join(dirname(dataDir), "release-models");
 }
 
-function withFake(fake: (dataDir: string) => AgentAdapter): ServerSetup {
+function withFake(fake: (dataDir: string) => AgentAdapter, clock?: SessionClock): ServerSetup {
   return {
     migrations,
+    clock,
     handlers: (parts) =>
       createHandlers(parts, {
         maxProjects,
@@ -604,6 +631,7 @@ function withFake(fake: (dataDir: string) => AgentAdapter): ServerSetup {
         environment: serverEnvironmentReader,
         dictation: fakeDictation,
         tools: firstTools(),
+        sessionClock: clock,
       }),
     hostName: systemHostName,
   };
@@ -717,14 +745,27 @@ export const titleHooks = {
   titleDelete: true,
 } satisfies AcpHooks;
 
-function withAcpTitle(answer: (typeof acpTitleAnswers)[number], hooks: AcpHooks = titleHooks) {
-  return withAdapters([
-    acpAdapter(hooks, {
-      versions: acpVersions,
-      locate: () =>
-        acpStandIn({ title: answer, capabilities: ["resume", "close", "conversation", "delete"] }),
-    }),
-  ]);
+function withAcpTitle(
+  answer: (typeof acpTitleAnswers)[number],
+  hooks: AcpHooks = titleHooks,
+  clock?: SessionClock,
+) {
+  return withAdapters(
+    [
+      acpAdapter(hooks, {
+        versions: acpVersions,
+        clock,
+        locate: () =>
+          acpStandIn({
+            title: answer,
+            capabilities: ["resume", "close", "conversation", "delete"],
+          }),
+      }),
+    ],
+    fakeDictation,
+    firstTools,
+    clock,
+  );
 }
 
 export const toolsHooks: AcpHooks = {
@@ -790,17 +831,28 @@ export const testSetups: Record<string, ServerSetup> = {
     },
   },
   ...Object.fromEntries(
-    titleAnswers.map((answer) => [
-      "titles-" + answer,
-      withAdapters(
-        [
-          fakeAdapterWith({ titleAnswer: answer }),
-          piAdapter(() => piStandIn(undefined, 0, answer)),
-          claudeCodeAdapter({ locate: () => standIn(standInVersion, `title-${answer}`) }),
-        ],
-        testDictation({ name: "dictated" }),
-      ),
-    ]),
+    titleAnswers.map((answer) => {
+      const clock = answer === "hang" ? scaledClock(10) : undefined;
+      return [
+        "titles-" + answer,
+        {
+          ...withAdapters(
+            [
+              fakeAdapterWith({ titleAnswer: answer, clock }),
+              piAdapter(() => piStandIn(undefined, 0, answer), clock),
+              claudeCodeAdapter({
+                locate: () => standIn(standInVersion, `title-${answer}`),
+                clock,
+              }),
+            ],
+            testDictation({ name: "dictated" }),
+            firstTools,
+            clock,
+          ),
+          clock: undefined,
+        },
+      ];
+    }),
   ),
   pi: withAdapters([piAdapter(() => piStandIn())]),
   "titles-dialog": withAdapters([piAdapter(() => piStandIn(undefined, 0, "dialog"))]),
@@ -1046,8 +1098,31 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
-  "copilot-modes": withAdapters([
+  grok: withAdapters([
+    acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
+  ]),
+  "copilot-conversation": onlyAcp({
+    capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
+  }),
+  "copilot-tools": withAdapters(
+    [
+      acpAdapter(
+        { ...simulatedCopilot, tools: true, relayedServers: true, mcpTool: toolsHooks.mcpTool },
+        {
+          locate: () =>
+            acpStandIn({
+              version: copilotStandInVersion,
+              capabilities: ["resume", "close", "http"],
+            }),
+        },
+      ),
+    ],
+    fakeDictation,
+    testTools,
+  ),
+  "copilot-modes": withScaledClock((clock) => [
     acpAdapter(simulatedCopilot, {
+      clock,
       locate: () =>
         acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),
     }),
@@ -1070,19 +1145,25 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-hanging-version-later": onlyAcpChanging(() => acpStandIn({ version: "hang" })),
   opencode: onlyOpenCode(),
   "opencode-no-steer": onlyOpenCode("normal", "2.5.1", ["steer"]),
-  "opencode-models-hang": onlyOpenCode("models-hang"),
+  "opencode-models-hang": onlyOpenCode("models-hang", "2.5.1", undefined, scaledClock(10)),
   "opencode-old": onlyOpenCode("normal", "1.9.0"),
   "opencode-unknown": onlyOpenCode("normal", "unreadable"),
   "opencode-missing": onlyOpenCode("missing"),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
   "opencode-never": onlyOpenCode("never"),
-  "opencode-foreground": onlyOpenCode("foreground"),
-  "opencode-starting": onlyOpenCode("starting"),
+  "opencode-foreground": onlyOpenCode("foreground", "2.5.1", undefined, scaledClock(10)),
+  "opencode-starting": onlyOpenCode("starting", "2.5.1", undefined, scaledClock(10)),
   "opencode-taken": onlyOpenCode("taken"),
-  "claude-code-hold-usage": onlyClaudeCode(() => () => standIn(standInVersion, "hold-usage")),
+  "claude-code-hold-usage": onlyClaudeCode(
+    () => () => standIn(standInVersion, "hold-usage"),
+    checkCacheMs,
+    scaledClock(10),
+  ),
   "claude-code-ignore-usage-term": onlyClaudeCode(
     () => () => standIn(standInVersion, "ignore-usage-term"),
+    checkCacheMs,
+    scaledClock(10),
   ),
   "claude-code-missing": onlyClaudeCode(() => () => undefined),
   "claude-code-old": onlyClaudeCode(() => () => standIn(oldStandInVersion)),
@@ -1100,6 +1181,8 @@ export const testSetups: Record<string, ServerSetup> = {
   "claude-code-no-context": onlyClaudeCode(() => () => standIn(standInVersion, "no-context")),
   "claude-code-silent-context": onlyClaudeCode(
     () => () => standIn(standInVersion, "silent-context"),
+    checkCacheMs,
+    scaledClock(10),
   ),
   "claude-code-missing-later": onlyClaudeCodeChanging(() => undefined),
   "claude-code-missing-later-short-cache": onlyClaudeCodeChanging(
@@ -1137,25 +1220,40 @@ export const testSetups: Record<string, ServerSetup> = {
     () => codexStandIn(codexStandInVersion),
     shortCheckCacheMs,
   ),
-  "acp-conversation": withAdapters([
+  "acp-usage": withAdapters([
+    acpAdapter(usageHooks, {
+      versions: acpVersions,
+      locate: () => acpStandIn({ capabilities: ["resume", "close", "conversation"] }),
+    }),
+  ]),
+  "acp-usage-load": withAdapters([
+    acpAdapter(usageHooks, {
+      versions: acpVersions,
+      locate: () => acpStandIn({ capabilities: ["load", "close", "conversation"] }),
+    }),
+  ]),
+  "acp-conversation": withScaledClock((clock) => [
     acpAdapter(conversationHooks, {
       versions: acpVersions,
+      clock,
       locate: () =>
         acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-conversation-load": withAdapters([
+  "acp-conversation-load": withScaledClock((clock) => [
     acpAdapter(conversationHooks, {
       versions: acpVersions,
+      clock,
       locate: () =>
         acpStandIn({ capabilities: ["load", "close", "conversation", "delete", "image"] }),
     }),
   ]),
-  "acp-steer-keep": withAdapters([
+  "acp-steer-keep": withScaledClock((clock) => [
     acpAdapter(
       { ...conversationHooks, steer: undefined },
       {
         versions: acpVersions,
+        clock,
         locate: () =>
           acpStandIn({ capabilities: ["resume", "close", "conversation", "delete", "image"] }),
       },

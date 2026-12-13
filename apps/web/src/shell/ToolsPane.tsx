@@ -1,3 +1,4 @@
+import { Browser } from "../browser/Browser";
 import { FilesView } from "../files/FilesView";
 import { X } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -10,23 +11,24 @@ import { useSyncExternalStore, useEffect, useLayoutEffect, type ReactNode } from
 import { GitView } from "../git/GitView";
 import { retireGitStore, setGitCommandSource, useGitDirectory } from "../git/holder";
 import { useGitSource } from "../git/source";
-import type { Session } from "../sessions/model";
+import { useSourceState } from "../sessions/data";
+import { folderOwner, type Session } from "../sessions/model";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { showToolsTab, useToolsTab, type ToolsTab } from "./tools-tab";
 
 interface ToolsTabEntry {
   value: ToolsTab;
   label: string;
-  panel: (session: Session | null) => ReactNode;
+  panel: (session: Session | null, branch?: string) => ReactNode;
 }
 
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
     label: "Git",
-    panel: (session) =>
+    panel: (session, branch) =>
       session ? (
-        <GitView key={session.id} session={session} />
+        <GitView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
           Open a session to see its Git status
@@ -36,12 +38,17 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "files",
     label: "Files",
-    panel: (session) =>
+    panel: (session, branch) =>
       session ? (
-        <FilesView key={session.id} session={session} />
+        <FilesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
       ),
+  },
+  {
+    value: "browser",
+    label: "Browser",
+    panel: (session) => <Browser key={session?.id} session={session} />,
   },
 ];
 
@@ -54,7 +61,9 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const tab = useToolsTab();
   const book = usePageTabs();
   const pages = useSyncExternalStore(book?.subscribe ?? skip, book?.snapshot ?? empty, empty);
-  useGitDirectory(source, session);
+  const directory = useSourceState();
+  const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
+  useGitDirectory(source, session, branch);
   const open = session !== null;
   useLayoutEffect(() => {
     setGitCommandSource(source);
@@ -66,7 +75,7 @@ export function ToolsPane({ session, shown }: { session: Session | null; shown: 
   const items: TabItem<ToolsTab>[] = toolsTabs.map((entry) => ({
     value: entry.value,
     label: entry.label,
-    panel: shown && tab === entry.value ? entry.panel(session) : null,
+    panel: shown && tab === entry.value ? entry.panel(session, branch) : null,
   }));
   if (book)
     for (const page of pages) {

@@ -57,7 +57,9 @@ describe("command palette", () => {
       "Use light mode",
       "Use dark mode",
       "Open dictation settings",
+      "Open word list",
       "Open agent settings",
+      "Open Agent Tools",
       "Go to file",
       "Clean up worktrees…",
     ]);

@@ -124,6 +124,7 @@ export interface ArchivedRow {
 export type QueueKind = "follow-up" | "steer" | "pending" | "held";
 
 export interface QueuedEntry {
+  job?: string;
   id: string;
   kind: QueueKind;
   at: number;
@@ -294,6 +295,7 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
     kind: String(row.kind) as QueueKind,
     at: Number(row.at),
   };
+  if (typeof row.job_id === "string") entry.job = row.job_id;
   if (typeof row.schedule_id === "string") entry.schedule = row.schedule_id;
   if (typeof row.sender === "string") {
     entry.origin = {
@@ -392,14 +394,14 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#queue = db.prepare(
-      "SELECT id, kind, at, sender, ceiling, hops, schedule_id FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, at, sender, ceiling, hops, schedule_id, job_id FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#queueTexts = db.prepare(
-      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id FROM queue_entries WHERE session_id = ? ORDER BY position",
+      "SELECT id, kind, text, at, sender, ceiling, hops, schedule_id, job_id FROM queue_entries WHERE session_id = ? ORDER BY position",
     );
     this.#entryText = db.prepare("SELECT text FROM queue_entries WHERE session_id = ? AND id = ?");
     this.#insertEntry = db.prepare(
-      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO queue_entries (session_id, id, position, kind, text, at, sender, ceiling, hops, schedule_id, job_id) VALUES (?, ?, (SELECT coalesce(max(position), 0) + 1 FROM queue_entries WHERE session_id = ?), ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     this.#placeEntry = db.prepare(
       "UPDATE queue_entries SET position = ?, kind = ? WHERE session_id = ? AND id = ?",
@@ -677,6 +679,23 @@ export class SessionStore {
     return row === undefined ? undefined : storedWorktree(row);
   }
 
+  listWorktrees(project: string, before?: { at: number; id: string }) {
+    return this.db
+      .prepare(`SELECT w.id, w.session_id AS session, s.title, w.branch, w.state, w.folder, w.created
+      FROM worktrees w JOIN sessions s ON s.id=w.session_id
+      WHERE w.project_id=? AND w.session_id IS NOT NULL
+      AND (w.created,w.id)<(?,?) ORDER BY w.created DESC,w.id DESC LIMIT 21`)
+      .all(project, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? "~") as {
+      id: string;
+      session: string;
+      title: string;
+      branch: string;
+      state: string;
+      folder: string;
+      created: number;
+    }[];
+  }
+
   /** The worktree records in any of the states, oldest first. */
   worktreesIn(states: readonly StoredWorktree["state"][]): StoredWorktree[] {
     return this.db
@@ -748,6 +767,7 @@ export class SessionStore {
       entry.origin?.ceiling ?? null,
       entry.origin?.hops ?? null,
       entry.schedule ?? null,
+      entry.job ?? null,
     );
     this.#bumpQueue.run(sessionId);
   }

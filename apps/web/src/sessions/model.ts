@@ -1,4 +1,9 @@
-import type { PullRequestSummary, SessionHold, WorktreeState } from "@whaleshark/protocol";
+import type {
+  SessionEntity,
+  PullRequestSummary,
+  SessionHold,
+  WorktreeState,
+} from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions/modes";
 import type { RequestSummary } from "../requests/model";
 
@@ -36,6 +41,8 @@ export type SessionState = (typeof sessionStates)[number];
 interface SessionFields {
   machine: string;
   id: string;
+  parent?: string | null;
+  limitWait?: SessionEntity["data"]["limitWait"];
   startedBy?: string | null;
   /** The id of its project. */
   project: string;
@@ -72,6 +79,19 @@ export type Session = SessionFields &
     | { state: "needs-you"; request: RequestSummary }
     | { state: Exclude<SessionState, "needs-you">; request?: never }
   );
+
+export function folderOwner(session: Session, sessions: readonly Session[] = []) {
+  let owner = session;
+  // The server follows up to eight parent links, stopping at the first worktree.
+  for (let depth = 0; depth < 8 && !owner.worktree && owner.parent; depth++) {
+    const parent = sessions.find(
+      (row) => row.id === owner.parent && row.machine === session.machine,
+    );
+    if (!parent) break;
+    owner = parent;
+  }
+  return owner;
+}
 
 export type Placement = "needs-you" | "archived" | "snoozed" | "pinned" | "sessions";
 

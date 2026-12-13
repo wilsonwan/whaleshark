@@ -132,6 +132,9 @@ class QueueControlsTest : ConversationFixture() {
                 play("s", Turn.FAILURE)
             }
         text("unavailable").assert(polite)
+        await(hasTestTag("timeline"))
+        settle()
+        assertEquals(listOf(markRead("s", 1).params), fake.params("sessions.markRead"))
         val calls = fake.calls.size
         tag("retry-queue").performClick()
         settle()
@@ -172,7 +175,7 @@ class QueueControlsTest : ConversationFixture() {
         tag("edit-one").performClick()
         settle()
         send.assertIsNotEnabled()
-        text("The agent does not offer images. Remove images to send.").assert(polite)
+        text("Choose an agent that takes these attachments or remove them.").assert(polite)
         text("Image · ahidden character U+202E.png · 1234 bytes").assertExists()
         compose.onNodeWithContentDescription("Remove ahidden character U+202E.png").performClick()
         val held = fake.hold("sessions.send")

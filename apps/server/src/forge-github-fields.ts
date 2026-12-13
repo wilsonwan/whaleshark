@@ -28,11 +28,17 @@ export function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function text(value: unknown, limit: number, bytes = false) {
+export function text(
+  value: unknown,
+  limit: number,
+  bytes = false,
+  scrub?: (value: string) => string,
+) {
   if (typeof value !== "string") throw unreadable();
+  const clean = scrub ? scrub(value) : value;
   let result = "";
   let size = 0;
-  for (const point of redact(value.replace(/\p{Cc}/gu, ""))) {
+  for (const point of redact(clean.replace(/\p{Cc}/gu, ""))) {
     size += bytes ? Buffer.byteLength(point) : 1;
     if (size > limit) break;
     result += point;
@@ -54,7 +60,10 @@ export function address(value: unknown) {
   return url && !url.username && !url.password ? value : null;
 }
 
-export function pullRequest(value: unknown): Omit<PullRequest, "checks"> {
+export function pullRequest(
+  value: unknown,
+  scrub?: (value: string) => string,
+): Omit<PullRequest, "checks"> {
   const { number, state, draft, merged_at, head, base, title, html_url } = record(value);
   const { sha, ref } = record(head);
   if (
@@ -68,13 +77,18 @@ export function pullRequest(value: unknown): Omit<PullRequest, "checks"> {
     !/^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(sha)
   )
     throw unreadable();
+  function branch(value: unknown) {
+    const name = text(value, 255, true);
+    if (scrub && (value !== name || scrub(name) !== name)) throw unreadable();
+    return name;
+  }
   return {
     number,
     state: state === "open" ? (draft ? "draft" : "open") : merged_at ? "merged" : "closed",
     url: address(html_url),
-    title: text(title, 300),
-    head: text(ref, 255, true),
-    base: text(record(base).ref, 255, true),
+    title: text(title, 300, false, scrub),
+    head: branch(ref),
+    base: branch(record(base).ref),
     headCommit: sha,
   };
 }

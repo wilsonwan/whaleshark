@@ -1,23 +1,53 @@
 import { errorCode, type ParsedParams } from "@whaleshark/protocol";
-import type { Forge, Forges, ForgeWriteRequest } from "./forge.ts";
-import { resolveForge } from "./forge-read.ts";
+import type { Forge, Forges, ForgeWriteRequest, ForgeRequest } from "./forge.ts";
+import {
+  resolveForge,
+  checkDestination,
+  checkoutOf,
+  changedDestination,
+  type ForgeDestination,
+} from "./forge-read.ts";
 import { MethodError } from "./method-error.ts";
 
-export function changedDestination(): never {
-  throw new MethodError(
-    errorCode.forgeConflict,
-    "The repository or sign-in changed. Load it again, then make your change.",
-  );
-}
+export { changedDestination };
 
-export async function checkLogin(forge: Pick<Forge, "account">, request: ForgeWriteRequest) {
+async function signedIn(forge: Pick<Forge, "account">, request: ForgeRequest) {
+  request.signal.throwIfAborted();
   const account = await forge.account(request, true);
   if (account.state !== "signed-in")
     throw new MethodError(
       account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
       account.message,
     );
-  if (account.login !== request.login) changedDestination();
+  request.signal.throwIfAborted();
+  return account.login;
+}
+
+export async function checkLogin(forge: Pick<Forge, "account">, request: ForgeWriteRequest) {
+  if ((await signedIn(forge, request)) !== request.login) changedDestination();
+}
+
+export interface ToolWrite {
+  signal: AbortSignal;
+  checkout: ForgeDestination["checkout"];
+  expectedBase?: string;
+  scrub: (text: string) => string;
+  checkSecrets: (...values: unknown[]) => void;
+  outcome: { status?: "sent" | "accepted" };
+}
+
+export async function toolDestination(forges: Forges, session: string, signal: AbortSignal) {
+  const request = forges.request();
+  request.signal = AbortSignal.any([request.signal, signal]);
+  const resolved = await resolveForge(forges, { session }, request);
+  const { forge, repo } = resolved;
+  const checkout = await checkoutOf(resolved);
+  const login = await signedIn(forge, request);
+  return {
+    repository: { forge: forge.id, owner: repo.owner, name: repo.name },
+    login,
+    checkout,
+  };
 }
 
 export function writeResolver(forges: Forges) {
@@ -25,24 +55,48 @@ export function writeResolver(forges: Forges) {
     target,
     repository,
     login,
-  }: Pick<ParsedParams<"forge.createIssue">, "target" | "repository" | "login">) {
-    const { forge, repo, request } = await resolveForge(forges, target);
-    if (
-      forge.id !== repository.forge ||
-      repo.owner.toLowerCase() !== repository.owner.toLowerCase() ||
-      repo.name.toLowerCase() !== repository.name.toLowerCase()
-    )
-      changedDestination();
+    tool,
+  }: { tool?: ToolWrite } & Pick<
+    ParsedParams<"forge.createIssue">,
+    "target" | "repository" | "login"
+  >) {
+    const request = forges.request();
+    if (tool) request.signal = AbortSignal.any([request.signal, tool.signal]);
+    const verifyCheckout = async () => {
+      const resolved = await resolveForge(forges, target, request);
+      await checkDestination(resolved, repository, tool?.checkout);
+      request.signal.throwIfAborted();
+      tool?.checkSecrets(repository, login, tool.expectedBase);
+      return resolved;
+    };
+    const resolved = await verifyCheckout();
     const write = Object.assign(request, { login });
-    await checkLogin(forge, write);
-    return { forge, repo, request: write };
+    const verify = () => checkLogin(resolved.forge, write);
+    await verify();
+    if (tool) {
+      request.scrub = tool.scrub;
+      request.writeGuard = {
+        login,
+        expectedBase: tool.expectedBase,
+        outcome: tool.outcome,
+        verify,
+        verifyCheckout: async () => {
+          await verifyCheckout();
+        },
+      };
+      await verifyCheckout();
+    }
+    request.signal.throwIfAborted();
+    return { ...resolved, request: write };
   };
 }
 
 export function forgeWrites(forges: Forges) {
   const resolve = writeResolver(forges);
   return {
-    "forge.createIssue": async (params: ParsedParams<"forge.createIssue">) => {
+    "forge.createIssue": async (
+      params: ParsedParams<"forge.createIssue"> & { tool?: ToolWrite },
+    ) => {
       const { forge, repo, request } = await resolve(params);
       const { title, body, labels, assignees, milestone, parent } = params;
       return forge.createIssue(
@@ -56,9 +110,10 @@ export function forgeWrites(forges: Forges) {
       target,
       repository,
       login,
+      tool,
       ...fields
-    }: ParsedParams<"forge.editIssue">) => {
-      const { forge, repo, request } = await resolve({ target, repository, login });
+    }: ParsedParams<"forge.editIssue"> & { tool?: ToolWrite }) => {
+      const { forge, repo, request } = await resolve({ target, repository, login, tool });
       return { issue: await forge.editIssue(repo, number, fields, request) };
     },
     "forge.setIssueState": async ({
@@ -66,26 +121,31 @@ export function forgeWrites(forges: Forges) {
       target,
       repository,
       login,
+      tool,
       ...fields
-    }: ParsedParams<"forge.setIssueState">) => {
-      const { forge, repo, request } = await resolve({ target, repository, login });
+    }: ParsedParams<"forge.setIssueState"> & { tool?: ToolWrite }) => {
+      const { forge, repo, request } = await resolve({ target, repository, login, tool });
       return { issue: await forge.setIssueState(repo, number, fields, request) };
     },
-    "forge.addComment": async (params: ParsedParams<"forge.addComment">) => {
+    "forge.addComment": async (params: ParsedParams<"forge.addComment"> & { tool?: ToolWrite }) => {
       const { forge, repo, request } = await resolve(params);
       return { comment: await forge.addComment(repo, params.number, params.body, request) };
     },
-    "forge.setLabels": async (params: ParsedParams<"forge.setLabels">) => {
+    "forge.setLabels": async (params: ParsedParams<"forge.setLabels"> & { tool?: ToolWrite }) => {
       const { forge, repo, request } = await resolve(params);
       return { labels: await forge.setLabels(repo, params.number, params.labels, request) };
     },
-    "forge.setAssignees": async (params: ParsedParams<"forge.setAssignees">) => {
+    "forge.setAssignees": async (
+      params: ParsedParams<"forge.setAssignees"> & { tool?: ToolWrite },
+    ) => {
       const { forge, repo, request } = await resolve(params);
       return {
         assignees: await forge.setAssignees(repo, params.number, params.assignees, request),
       };
     },
-    "forge.setMilestone": async (params: ParsedParams<"forge.setMilestone">) => {
+    "forge.setMilestone": async (
+      params: ParsedParams<"forge.setMilestone"> & { tool?: ToolWrite },
+    ) => {
       const { forge, repo, request } = await resolve(params);
       return {
         milestone: await forge.setMilestone(repo, params.number, params.milestone, request),
@@ -99,7 +159,7 @@ export function forgeWrites(forges: Forges) {
       const { forge, repo, request } = await resolve(params);
       return { subIssues: await forge.removeSubIssue(repo, params.number, params.child, request) };
     },
-    "forge.rerunRun": async (params: ParsedParams<"forge.rerunRun">) => {
+    "forge.rerunRun": async (params: ParsedParams<"forge.rerunRun"> & { tool?: ToolWrite }) => {
       const { forge, repo, request } = await resolve(params);
       return {
         run: await forge.rerunRun(repo, params.run, { failedOnly: params.failedOnly }, request),

@@ -650,7 +650,7 @@ describe("the sample set", () => {
   const sample = sampleSet(T0);
   const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
 
-  test("the ready agent has all seven capabilities, and every other sample agent has none", () => {
+  test("the ready agent offers all capabilities and the other samples offer at most limits", () => {
     expect(ready.capabilities).toEqual({
       steer: true,
       models: true,
@@ -659,9 +659,17 @@ describe("the sample set", () => {
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
+      subagents: true,
+      stopSubagent: true,
     });
     for (const agent of sampleAgents.filter((candidate) => candidate.id !== ready.id)) {
-      expect(agent.capabilities).toEqual(noCapabilities);
+      expect(agent.capabilities).toEqual({
+        ...noCapabilities,
+        limits: ["sample-careful", "sample-missing", "sample-signed-out"].includes(agent.id),
+      });
     }
   });
 
@@ -787,4 +795,149 @@ describe("the sample set", () => {
       "Then run the whole ssh package suite again.",
     ]);
   });
+});
+
+describe("switching the sample agent", () => {
+  test("publishes one stored record before each change, preserves history and archive and starts fresh on the next turn", async () => {
+    const { source, entry, timeline } = setUp(
+      [
+        session("a", {
+          agent: "sample-careful",
+          mode: "auto",
+          state: "done",
+          model: "previous",
+          thinkingLevel: "high",
+          context: { used: 1, limit: 10 },
+          archivedAt: T0,
+          limitWait: { action: "continue", resetsAt: T0 },
+        }),
+      ],
+      twoSteps,
+    );
+    source.loadArchived();
+    await vi.runAllTimersAsync();
+    source.write("a", {
+      kind: "agent",
+      id: "old",
+      text: "Finished",
+      author: "Former",
+      model: "previous",
+      time: T0,
+      streaming: false,
+    });
+    const history = await timeline();
+    const order: string[] = [];
+    source.subscribeTimeline("a", { item: (item) => order.push(item.kind), reload: vi.fn() });
+    source.subscribe(() => order.push(entry().agent));
+    await source.switchAgent("a", "sample-ready");
+    expect(order).toEqual(["agent-switch", "sample-ready"]);
+    expect(entry()).toMatchObject({
+      agent: "sample-ready",
+      agentName: "Sample agent",
+      archivedAt: T0,
+      mode: "auto",
+      state: "done",
+      model: null,
+      thinkingLevel: null,
+      context: null,
+      limitWait: null,
+    });
+    expect(await source.listCommands("a")).toEqual({
+      ok: true,
+      value: { known: false, commands: [] },
+    });
+    await source.switchAgent("a", "sample-careful");
+    expect(entry().mode).toBe("accept-edits");
+    await source.switchAgent("a", "sample-ready");
+    const items = await timeline();
+    expect(items.slice(0, history.length)).toEqual(history);
+    expect(items.slice(history.length).map((item) => item.kind)).toEqual([
+      "agent-switch",
+      "agent-switch",
+      "agent-switch",
+    ]);
+    expect(items.at(-1)).toMatchObject({
+      from: { id: "sample-careful", name: "Sample agent, no auto mode" },
+      to: { id: "sample-ready", name: "Sample agent" },
+      handover: "Former: Finished",
+      leftOut: 0,
+    });
+    await source.send("a", "Next", "start");
+    await vi.runAllTimersAsync();
+    expect((await timeline()).at(-1)).toMatchObject({
+      kind: "agent",
+      author: "Sample agent",
+      model: null,
+    });
+    expect(await source.listCommands("a")).toMatchObject({ ok: true, value: { known: true } });
+  });
+
+  test("refuses busy, unavailable and unsafe switches without changing history", async () => {
+    const high = {
+      ...sampleAgents[0]!,
+      id: "high",
+      modes: [{ mode: "auto", enforcedBy: "agent" }] as const,
+    };
+    const { source, timeline, entry } = setUp([session("a")], { agents: [...sampleAgents, high] });
+    for (const [row, agent, code] of [
+      [session("a", { state: "working" }), "high", "session_busy"],
+      [needing("a"), "high", "session_busy"],
+      [session("a", { hold: { reason: "running", until: T0 + 10 } }), "high", "session_busy"],
+      [session("a", { queue: { count: 1, version: 1 } }), "high", "session_busy"],
+      [
+        session("a", { worktree: { branch: "topic", state: "missing" } }),
+        "high",
+        "worktree_missing",
+      ],
+      [
+        session("a", { worktree: { branch: "topic", state: "removed" } }),
+        "high",
+        "worktree_removed",
+      ],
+      [session("a"), "sample-missing", "agent_unavailable"],
+      [session("a"), "absent", "agent_unavailable"],
+      [session("a", { mode: "ask" }), "high", "mode_unavailable"],
+    ] as const) {
+      source.put({ sessions: [row] });
+      const before = entry();
+      expect(await source.switchAgent("a", agent)).toMatchObject({ ok: false, failure: { code } });
+      expect(entry()).toBe(before);
+    }
+    await source.switchAgent("a", entry().agent);
+    expect(await source.switchAgent("absent", "high")).toMatchObject({
+      failure: { code: "not_found" },
+    });
+    expect(await timeline()).toEqual([]);
+  });
+
+  test("stores the newest messages up to the handover limit in code points", async () => {
+    const { source, timeline } = setUp();
+    const text = "🐋".repeat(59995);
+    source.write("a", { kind: "user", id: "one", time: T0, text: "Earlier" });
+    source.write("a", { kind: "user", id: "two", time: T0, text });
+    await source.switchAgent("a", "sample-careful");
+    expect((await timeline()).at(-1)).toMatchObject({ handover: "You: " + text, leftOut: 1 });
+  });
+});
+
+test("a sample switch respects the lowest mode across all eight ancestors", async () => {
+  const high = {
+    ...sampleAgents[0]!,
+    id: "high",
+    modes: [{ mode: "accept-edits", enforcedBy: "agent" }] as const,
+  };
+  const parents = Array.from({ length: 8 }, (_, i) =>
+    session("p" + i, {
+      mode: i === 7 ? "ask" : "auto",
+      parent: "p" + (i + 1),
+    }),
+  );
+  const { source, entry } = setUp([session("a", { mode: "auto", parent: "p0" }), ...parents], {
+    agents: [...sampleAgents, high],
+  });
+  expect(await source.switchAgent("a", "high")).toMatchObject({
+    failure: { code: "mode_unavailable" },
+  });
+  expect(await source.switchAgent("a", "sample-careful")).toMatchObject({ ok: true });
+  expect(entry().mode).toBe("ask");
 });

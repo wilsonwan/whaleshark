@@ -122,7 +122,11 @@ export class AcpModes {
     }
   }
 
-  open(answer: unknown): ModeSwitch | undefined {
+  open(answer: unknown, confirmed = false): ModeSwitch | undefined {
+    if (this.#hooks.opening) {
+      this.#verified = confirmed && this.#hooks.modeAllowed?.(this.#mode, [], confirmed) === true;
+      return this.#verified ? { outcome: "switched" } : this.#refused();
+    }
     const id = currentMode(answer);
     if (id === null || !offeredModes(this.#hooks).some((offer) => offer.mode === this.#mode))
       return this.#refused();
@@ -141,6 +145,7 @@ export class AcpModes {
 
   /** True when the session must restore its mode. */
   update(update: Fields): boolean {
+    if (this.#hooks.opening) return false;
     let id: string | null | undefined;
     if (update.sessionUpdate === "current_mode_update") id = readId(update.currentModeId) ?? null;
     else if (update.sessionUpdate === "config_option_update") {

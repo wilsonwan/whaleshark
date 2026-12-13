@@ -2,23 +2,30 @@ package io.github.wilsonwan.whaleshark
 
 import android.animation.ValueAnimator
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -160,6 +167,8 @@ internal fun MachinePane(
     newSession: (() -> Unit)?,
     dialogs: ServerDialogs,
     server: () -> Unit,
+    projects: () -> Unit,
+    showAgents: () -> Unit,
     open: (String) -> Unit,
 ) {
     val project by machine.project.collectAsState()
@@ -179,6 +188,9 @@ internal fun MachinePane(
         { machine.project.value = it },
         machine.sessions?.agents,
         newSession,
+        machine = machine.sessions,
+        projects = projects,
+        showAgents = showAgents,
         server = server.takeIf { panel != null && !state.needsServerCard() },
         card = {
             if (panel != null && state.needsServerCard()) ServerCard(machine, panel, dialogs)
@@ -202,21 +214,60 @@ internal fun SessionPane(
     agents: AgentList? = null,
     newSession: (() -> Unit)? = null,
     server: (() -> Unit)? = null,
+    projects: (() -> Unit)? = null,
+    showAgents: (() -> Unit)? = null,
     card: @Composable () -> Unit = {},
+    machine: MachineSessions? = null,
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val connected = state is MachineState.Connected
     val name =
         remember(directory, connected, savedName) { directory.machineName(savedName, connected) }
-    val list = remember(directory, project) { directory.sessionList(project) }
+    val phase by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val now by
+        produceState(currentTime(), directory, phase) {
+            while (true) {
+                val time = currentTime()
+                value = time
+                if (phase != Lifecycle.State.RESUMED) break
+                val next =
+                    directory.entities.values
+                        .asSequence()
+                        .mapNotNull { (it.data as? EntityData.Session)?.snoozedUntil }
+                        .filter { it > time }
+                        .minOrNull()
+                delay(if (next == null) 60000L else minOf(60000L, next - time))
+            }
+        }
+    val list = remember(directory, project, now) { directory.sessionList(project, now) }
+    val actions = machine?.rowActions
     val menu = buildMap {
         if (!connected) put("Connect", connect)
         if (server != null) put("Server", server)
         put("Machine settings", settings)
+        if (projects != null) put("Projects", projects)
+        if (showAgents != null) put("Agents", showAgents)
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
         Header(name, back, menu)
-        val now = clock(60000, currentTime)
+        actions?.failure?.let { message ->
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    message,
+                    Modifier.weight(1f)
+                        .heightIn(max = 88.dp)
+                        .verticalScroll(rememberScrollState())
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Action("Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
+            }
+        }
         ProjectFilter(list) {
             filter(it)
             listState.requestScrollToItem(0)
@@ -241,21 +292,35 @@ internal fun SessionPane(
                         card()
                         if (directory.cursor != null) {
                             if (!hasProjects) Text("Add a project on $name to start a session.")
-                            else if (list.needsYou.isEmpty() && list.others.isEmpty())
+                            else if (
+                                list.needsYou.isEmpty() &&
+                                    list.others.isEmpty() &&
+                                    list.snoozed.isEmpty()
+                            )
                                 Text(list.emptyText(name))
                         }
                     }
                 }
-                if (list.needsYou.isNotEmpty()) {
-                    item { SectionHeading("Needs you (${list.needsYou.size})") }
-                    items(list.needsYou, key = { it.id }) { row ->
-                        SessionItem(row, row.agentName(agents), now, selected == row.id, open)
-                    }
-                }
-                if (list.others.isNotEmpty()) {
-                    item { SectionHeading("Sessions") }
-                    items(list.others, key = { it.id }) { row ->
-                        SessionItem(row, row.agentName(agents), now, selected == row.id, open)
+                for ((heading, rows) in
+                    listOf(
+                        "Needs you (${list.needsYou.size})" to list.needsYou,
+                        "Sessions" to list.others,
+                        "Snoozed" to list.snoozed,
+                    )) {
+                    if (rows.isEmpty()) continue
+                    item { SectionHeading(heading) }
+                    items(rows, key = { it.id }) { row ->
+                        SessionItem(
+                            row,
+                            row.agentName(agents),
+                            now,
+                            selected == row.id,
+                            machine,
+                            name,
+                            directory.cursor?.epoch,
+                            state as? MachineState.Connected,
+                            open,
+                        )
                     }
                 }
             }
@@ -293,6 +358,7 @@ private fun ProjectFilter(list: SessionList, choose: (String?) -> Unit) {
             Text("Project: ${list.chosen.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            CoverConversation()
             for (project in list.projects) {
                 DropdownMenuItem(
                     text = { Text(project.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -328,7 +394,8 @@ private fun BoxScope.SessionAnnouncements(
                         if (
                             row.id != conversation &&
                                 row.id in visible &&
-                                previous.others.any { it.id == row.id }
+                                (previous.others.any { it.id == row.id } ||
+                                    previous.snoozed.any { it.id == row.id })
                         ) {
                             launch { host.showSnackbar(row.announcement) }
                         }
@@ -368,6 +435,10 @@ private fun SessionItem(
     agent: String,
     now: Long,
     selected: Boolean,
+    machine: MachineSessions?,
+    name: String,
+    epoch: String?,
+    connection: MachineState.Connected?,
     open: (String) -> Unit,
 ) {
     HorizontalDivider()
@@ -376,57 +447,84 @@ private fun SessionItem(
             if (selected) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.surface
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("session-${row.id}")
-                .selectable(selected) { open(row.id) }
-                .clearAndSetSemantics { contentDescription = row.label(agent) }
-                .padding(16.dp)
-        ) {
-            val typography = MaterialTheme.typography
-            if (row.background == null) {
-                Text(
-                    row.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = typography.titleMedium,
-                )
-                AgentLine(row.project, agent, typography.bodyMedium)
-            } else {
-                AgentLine(row.title, agent, typography.titleMedium)
-                Text(
-                    remember(row.background) { revealHidden(row.background) },
-                    inlineContent = marks,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = typography.bodyMedium,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val color = LocalWhalesharkColors.current[row.status.color]
-                if (
-                    row.session.state == SessionState.WORKING ||
-                        row.session.state == SessionState.NEEDS_YOU
-                ) {
-                    if (!ValueAnimator.areAnimatorsEnabled())
-                        CircularProgressIndicator(
-                            progress = { 0.75f },
-                            modifier = Modifier.size(16.dp),
-                            color = color,
-                            strokeWidth = 2.dp,
-                        )
-                    else
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            color = color,
-                            strokeWidth = 2.dp,
-                        )
-                    Spacer(Modifier.width(8.dp))
+        val section = row.session.section(now) ?: return@Surface
+        var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
+        val busy = machine?.rowActions?.busy(row.id) == true
+        val more = { if (!busy) expanded = true }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("session-${row.id}")
+                    .combinedClickable(onLongClick = more, onClick = { open(row.id) })
+                    .semantics { this.selected = selected }
+                    .clearAndSetSemantics { contentDescription = row.label(agent) }
+                    .padding(16.dp)
+            ) {
+                val typography = MaterialTheme.typography
+                if (row.background == null) {
+                    Text(
+                        row.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = typography.titleMedium,
+                    )
+                    AgentLine(row.project, agent, typography.bodyMedium)
+                } else {
+                    AgentLine(row.title, agent, typography.titleMedium)
+                    Text(
+                        remember(row.background) { revealHidden(row.background) },
+                        inlineContent = marks,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = typography.bodyMedium,
+                    )
                 }
-                Text(row.status.words, Modifier.weight(1f), color = color)
-                Text(ago(row.at, now), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val color = LocalWhalesharkColors.current[row.status.color]
+                    if (
+                        row.session.state == SessionState.WORKING ||
+                            row.session.state == SessionState.NEEDS_YOU
+                    ) {
+                        if (!ValueAnimator.areAnimatorsEnabled())
+                            CircularProgressIndicator(
+                                progress = { 0.75f },
+                                modifier = Modifier.size(16.dp),
+                                color = color,
+                                strokeWidth = 2.dp,
+                            )
+                        else
+                            CircularProgressIndicator(
+                                Modifier.size(16.dp),
+                                color = color,
+                                strokeWidth = 2.dp,
+                            )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    if (row.session.unread) Text("● ", color = MaterialTheme.colorScheme.primary)
+                    if (row.session.pinnedAt != null) Text("Pinned · ")
+                    Text(row.status.words, Modifier.weight(1f), color = color)
+                    Text(ago(row.at, now), style = MaterialTheme.typography.labelMedium)
+                }
             }
+            IconButton(
+                onClick = more,
+                enabled = !busy,
+                modifier =
+                    Modifier.size(48.dp).testTag("more-${row.id}").semantics {
+                        contentDescription = "More actions for ${row.isolatedTitle}"
+                    },
+            ) {
+                Text("⋮")
+            }
+        }
+        if (expanded) {
+            val target = remember {
+                if (machine != null && connection != null && epoch != null)
+                    RowTarget(machine, connection, epoch, row, section)
+                else null
+            }
+            RowMenu(row, section, name, target) { expanded = false }
         }
     }
 }

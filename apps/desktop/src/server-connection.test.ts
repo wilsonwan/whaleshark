@@ -88,7 +88,7 @@ describe("hello and states", () => {
     expect(hello).toEqual({
       type: "hello",
       protocol: protocolMajor,
-      features: ["dictation"],
+      features: ["dictation", "schedule-checks"],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });
   });
@@ -749,8 +749,10 @@ describe("a page's dictation", () => {
     const { connection, last } = setup();
     last().hello();
     await settle();
-    const reply = connection.request("dictation.begin", {});
+    const params = { project: "p".repeat(200), agent: "a".repeat(64) };
+    const reply = connection.request("dictation.begin", { ...params, extra: true });
     const socket = last();
+    expect(socket.requests()[0]?.params).toEqual(params);
     const answer = () => socket.send({ type: "reply", id: socket.requests()[0]!.id, result });
     const cancellations = () =>
       socket

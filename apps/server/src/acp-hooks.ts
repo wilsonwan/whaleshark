@@ -1,4 +1,5 @@
-import type { FileChange, PermissionMode, Tool } from "@whaleshark/protocol";
+import type { FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
+import type { OpeningHooks } from "./acp-opening.ts";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
 
 /**
@@ -63,6 +64,8 @@ export interface AcpHooks {
    * stored sign-in, opens no browser and asks nothing. Absent: `authenticate` is never called.
    */
   readonly authMethod?: string;
+  readonly authMeta?: Readonly<Record<string, unknown>>;
+  readonly opening?: OpeningHooks;
   readonly clientMeta?: Readonly<Record<string, unknown>>;
   readonly clientAccepted?: (meta: unknown) => boolean;
   /** Only for agents that add HTTP servers without replacing or merging user settings, even on name collisions. */
@@ -83,6 +86,15 @@ export interface AcpHooks {
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
   readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
   readonly compactCommand?: string;
+  readonly reportsCost?: boolean;
+  readonly readLimits?: (
+    run: (args: readonly string[]) => Promise<string>,
+    signal: AbortSignal,
+  ) => Promise<Limits>;
+  readonly limitStop?: (error: {
+    code: number;
+    data: unknown;
+  }) => { resetsAt: number | null } | null;
   readonly contextUsage?: boolean;
   readonly commands?: boolean;
   readonly hiddenCommands?: readonly string[];
@@ -100,7 +112,11 @@ export interface AcpHooks {
   readonly fullAccessBase?: string;
   readonly modes?: Partial<Record<PermissionMode, string>>;
   /** Returning false for an empty list means the session must supply its own policy evidence. */
-  readonly modeAllowed?: (mode: PermissionMode, configOptions: readonly unknown[]) => boolean;
+  readonly modeAllowed?: (
+    mode: PermissionMode,
+    configOptions: readonly unknown[],
+    confirmed?: boolean,
+  ) => boolean;
   readonly untrusted?:
     | "refuse"
     | {

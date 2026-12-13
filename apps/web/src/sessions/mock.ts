@@ -1,3 +1,7 @@
+import { families, runningBelow } from "./subagents";
+import { mockUsage } from "../usage/mock-usage";
+import { canRun } from "../new-session/choose";
+import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
@@ -7,10 +11,12 @@ import {
   errorCode,
   filesFindParamsSchema,
   maxFindPaths,
+  maxHandoverLength,
   maxMessageAttachments,
   maxPagesPerSession,
   maxSnoozeMs,
   sessionsSendParamsSchema,
+  sessionsStopSubagentParamsSchema,
   type Attachment,
 } from "@whaleshark/protocol";
 import {
@@ -146,7 +152,11 @@ export interface SampleSet {
 
 export interface MockSource extends SessionSource {
   /** Adds or replaces whole entities, as a server would report them. */
-  put(entities: { projects?: readonly Project[]; sessions?: readonly Session[] }): void;
+  put(entities: {
+    settings?: MachineSettings;
+    projects?: readonly Project[];
+    sessions?: readonly Session[];
+  }): void;
   setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
   /** Removes entities by id. */
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
@@ -212,12 +222,18 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
 };
 
 export const sampleSettings: MachineSettings = {
+  subagentFailures: 3,
+  subagentsRunning: 4,
+  subagentDepth: 4,
+  allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
   worktreeFolder: null,
   branchPrefix: "ws/",
   worktreeIdleDays: 14,
   worktreeSweep: false,
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
 };
 
 export const sampleAgents: readonly Agent[] = [
@@ -242,6 +258,11 @@ export const sampleAgents: readonly Agent[] = [
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
+      subagents: true,
+      stopSubagent: true,
     },
   },
   {
@@ -255,7 +276,7 @@ export const sampleAgents: readonly Agent[] = [
       { mode: "accept-edits", enforcedBy: "agent" },
       { mode: "full-access", enforcedBy: "app" },
     ],
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-missing",
@@ -265,7 +286,7 @@ export const sampleAgents: readonly Agent[] = [
     version: null,
     message: "The sample agent is not installed. Install it, then try again.",
     modes: null,
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-outdated",
@@ -285,7 +306,7 @@ export const sampleAgents: readonly Agent[] = [
     version: "1.0.0",
     message: "No one is signed in to the sample agent. Sign in, then try again.",
     modes: null,
-    capabilities: noCapabilities,
+    capabilities: { ...noCapabilities, limits: true },
   },
   {
     id: "sample-unknown",
@@ -738,12 +759,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   /** Who writes a reply in a session, a fresh prefix for its ids, and its project's folder. */
   function replyContext(session: string): ReplyContext {
     const items = timelines.get(session)?.items ?? [];
-    const last = items.findLast((item) => item.kind === "agent");
+    const last = items.findLast((item) => item.kind === "agent" || item.kind === "agent-switch");
     const entry = find(session);
     const folder = state.projects.find((project) => project.id === entry?.project)?.path ?? "/";
     return {
       prefix: freshPrefix(session),
-      author: last?.kind === "agent" ? { author: last.author, model: last.model } : defaultAuthor,
+      author:
+        last?.kind === "agent-switch"
+          ? { author: last.to.name, model: entry?.model ?? null }
+          : last?.kind === "agent"
+            ? { author: last.author, model: last.model }
+            : defaultAuthor,
       folder,
     };
   }
@@ -781,7 +807,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
-    publish({ sessions: [{ ...entry, state: "working", ...fields } as Session] });
+    publish({
+      sessions: [{ ...entry, limitWait: undefined, state: "working", ...fields } as Session],
+    });
     play({ session: entry.id, steps: agent.reply(text, context) });
   }
 
@@ -789,7 +817,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const entry = findAny(session);
     if (!entry) return noSuchSession(session);
     if (!capabilitiesOf(entry).commands) return failed(unsupportedText, errorCode.unsupported);
-    const known = entry.state !== "idle";
+    const last = timelines
+      .get(session)
+      ?.items.findLast((item) => item.kind === "user" || item.kind === "agent-switch");
+    const known = entry.state !== "idle" && last?.kind !== "agent-switch";
     return ok({ known, commands: known ? sampleCommands : [] });
   };
 
@@ -922,21 +953,38 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  const groups = new Map<string, symbol>();
   function archive(id: string, archived: boolean) {
     return gated(archived ? "archive" : "unarchive", id, (entry) => {
-      if (!archived) {
-        if (entry.archivedAt === null) return done;
-        if (atCap()) return capRefusal();
-        return change(entry, { archivedAt: null });
-      }
-      if (entry.archivedAt !== null) return done;
-      if (entry.state === "working" || entry.state === "needs-you") {
+      if (!archived && entry.archivedAt === null) return done;
+      const all = [...state.sessions, ...hidden.values()];
+      const descendants = families(all).descendants.get(id) ?? [];
+      const group = archived ? Symbol() : groups.get(id);
+      const affected = [entry, ...descendants].filter((row) =>
+        archived
+          ? row.archivedAt === null
+          : row.id === id || (row.archivedAt !== null && group && groups.get(row.id) === group),
+      );
+      if (affected.some((row) => row.state === "working" || row.state === "needs-you" || row.hold))
         return refusal(
           "The session is working on a turn, so it cannot be archived until the turn ends",
           errorCode.sessionBusy,
         );
+      if (
+        !archived &&
+        state.sessions.filter((row) => row.archivedAt === null).length + affected.length >
+          maxSessions
+      )
+        return capRefusal();
+      const fields = archived
+        ? { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null }
+        : { archivedAt: null };
+      for (const row of affected) {
+        if (archived && group) groups.set(row.id, group);
+        else groups.delete(row.id);
       }
-      return change(entry, { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null });
+      if (affected.length) publish({ sessions: affected.map((row) => ({ ...row, ...fields })) });
+      return done;
     });
   }
 
@@ -1076,6 +1124,55 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(ok(models[agentId] ?? []));
   }
 
+  function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    if (entry.agent === agent) return done;
+    const block = switchBlock(entry);
+    if (block) return refusal(block.message, block.code);
+    const chosen = agents.find((candidate) => candidate.id === agent);
+    if (!chosen || !canRun(chosen))
+      return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
+    const mode = switchMode(entry, chosen, findAny);
+    if (mode === null) return refusal(chosen.name + noSwitchMode, errorCode.modeUnavailable);
+
+    const messages = timeline(session).items.filter(
+      (item) => item.kind === "user" || item.kind === "agent",
+    );
+    const lines: string[] = [];
+    let remaining = maxHandoverLength;
+    for (const message of messages.reverse()) {
+      const line = (message.kind === "user" ? "You" : message.author) + ": " + message.text;
+      remaining -= Array.from(line).length + (lines.length ? 1 : 0);
+      if (remaining < 0) break;
+      lines.push(line);
+    }
+    write(session, {
+      id: freshPrefix(session) + "switch",
+      time: Date.now(),
+      kind: "agent-switch",
+      from: { id: entry.agent, name: entry.agentName },
+      to: { id: agent, name: chosen.name },
+      handover: lines.reverse().join("\n") || "No messages in this sample record.",
+      leftOut: messages.length - lines.length,
+    });
+    publish({
+      sessions: [
+        {
+          ...entry,
+          agent,
+          agentName: chosen.name,
+          mode: mode ?? entry.mode,
+          model: null,
+          thinkingLevel: null,
+          context: null,
+          limitWait: null,
+        },
+      ],
+    });
+    return done;
+  }
+
   function setModel(
     session: string,
     model: string | null,
@@ -1108,7 +1205,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const before = entry.context?.used ?? null;
     const after = before === null ? null : Math.round(before * compactedShare);
     compacting.set(session, after);
-    publish({ sessions: [{ ...entry, state: "working", lastActivity: Date.now() } as Session] });
+    publish({
+      sessions: [
+        { ...entry, limitWait: undefined, state: "working", lastActivity: Date.now() } as Session,
+      ],
+    });
     play({ session, steps: compactionTurn(replyContext(session), before, after) });
     return done;
   }
@@ -1188,6 +1289,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function stop(session: string): Promise<Outcome<void>> {
+    for (const child of runningBelow(families(state.sessions), session)) void stopOne(child.id);
+    return stopOne(session);
+  }
+
+  function stopOne(session: string): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
     if (betweenTurns(entry)) {
@@ -1297,7 +1403,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function updateSettings(change: SettingsChange): Promise<Outcome<void>> {
-    if (!state.settings) {
+    if (
+      !state.settings ||
+      ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
+    ) {
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     }
     const error = machineSettingsError(change);
@@ -1376,9 +1485,23 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     queue: readQueue,
     unqueue,
     listModels,
+    switchAgent,
     setModel,
     compact,
     stop,
+    async stopSubagent(session, item) {
+      if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
+        return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const entry = find(session);
+      if (!entry) return noSuchSession(session);
+      if (!capabilitiesOf(entry).stopSubagent)
+        return failed(unsupportedText, errorCode.unsupported);
+      const run = latest(session, item);
+      if (run?.kind !== "subagent" || run.status !== "running")
+        return failed("This subagent is not running.", errorCode.notFound);
+      write(session, { ...run, status: "stopped" });
+      return done;
+    },
     answer,
     requestDetails,
     setMode,
@@ -1461,6 +1584,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setProjectTrust,
     ...trees.actions,
     updateSettings,
+    ...mockUsage(agents),
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
@@ -1468,9 +1592,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const session = findAny(id);
       if (session) publish({ sessions: [{ ...session, pullRequest }] });
     },
-    put: ({ projects = [], sessions = [] }) =>
+    put: ({ settings, projects = [], sessions = [] }) =>
       publish(
-        { projects, sessions },
+        { projects, sessions, ...(settings && { settings }) },
         sessions.map((session) => session.id),
       ),
     remove: ({ projects = [], sessions = [] }) => {

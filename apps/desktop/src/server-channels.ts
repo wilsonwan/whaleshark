@@ -34,6 +34,7 @@ export const machinesChannels = {
 export const microphoneDeniedChannel = "microphone:denied";
 
 export interface Startup {
+  update?: boolean;
   platform?: "linux" | "windows";
   localServer?: boolean;
   instance: { kind: "default" } | { kind: "other"; label: string };
@@ -65,4 +66,10 @@ export const mcpSignInChannels = {
   start: "mcp-sign-in:start",
   cancel: "mcp-sign-in:cancel",
   progress: "mcp-sign-in:progress",
+} as const;
+
+export const browserChannels = {
+  request: "browser:request",
+  changed: "browser:changed",
+  view: "browser:view",
 } as const;

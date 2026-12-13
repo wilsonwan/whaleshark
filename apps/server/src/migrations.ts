@@ -19,6 +19,8 @@ export interface Migration {
   run(db: DatabaseSync): undefined;
 }
 
+export const scheduleCheckMigration = 27;
+
 /** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
   {
@@ -446,6 +448,70 @@ export const migrations: readonly Migration[] = [
         CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
         CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
         CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
+      `);
+    },
+  },
+  {
+    number: 25,
+    name: "save unfinished moves into worktrees",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktree_move_deliveries (
+          run TEXT PRIMARY KEY,
+          definition TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE worktree_moves (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          phase TEXT NOT NULL CHECK (phase IN ('saving','saved','applied','done','failed')),
+          saved TEXT NOT NULL,
+          displacement TEXT,
+          applied_files INTEGER NOT NULL DEFAULT 0,
+          applied_index INTEGER NOT NULL DEFAULT 0,
+          rolled_back INTEGER NOT NULL DEFAULT 0,
+          index_cleared INTEGER NOT NULL DEFAULT 0,
+          cleared INTEGER NOT NULL DEFAULT 0,
+          leftovers TEXT NOT NULL DEFAULT '[]'
+        ) STRICT;
+        CREATE INDEX project_worktrees ON worktrees (project_id, created DESC, id DESC)
+          WHERE session_id IS NOT NULL;
+      `);
+    },
+  },
+  {
+    number: 26,
+    name: "retain terminal jobs and queued job reports",
+    run(db) {
+      db.exec(`
+        ALTER TABLE queue_entries ADD COLUMN job_id TEXT;
+        CREATE TABLE terminal_jobs (
+          id TEXT PRIMARY KEY,
+          session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'running',
+          ended INTEGER,
+          code INTEGER,
+          signal TEXT,
+          output TEXT,
+          had_secret INTEGER NOT NULL DEFAULT 0,
+          removed INTEGER NOT NULL DEFAULT 0,
+          closed INTEGER NOT NULL DEFAULT 0,
+          suppressed INTEGER NOT NULL DEFAULT 0,
+          told INTEGER NOT NULL DEFAULT 0
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX session_jobs ON terminal_jobs(session, closed, ended, id);
+      `);
+    },
+  },
+  {
+    number: scheduleCheckMigration,
+    name: "store schedule check scripts, approval and results",
+    run(db) {
+      db.exec(`
+        ALTER TABLE schedules ADD COLUMN script TEXT;
+        ALTER TABLE schedules ADD COLUMN script_approved INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE schedule_runs ADD COLUMN check_result TEXT;
       `);
     },
   },

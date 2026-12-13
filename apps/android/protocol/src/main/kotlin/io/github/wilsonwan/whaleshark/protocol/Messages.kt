@@ -94,6 +94,8 @@ object ErrorCodes {
     const val TOO_MANY_TERMINALS = "too_many_terminals"
     const val TOO_MANY_ATTACHMENTS = "too_many_attachments"
     const val TERMINAL_BUSY = "terminal_busy"
+    const val TOO_MANY_UPLOADS = "too_many_uploads"
+    const val STORAGE_FULL = "storage_full"
     const val TERMINAL_EXITED = "terminal_exited"
 }
 

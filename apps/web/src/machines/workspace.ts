@@ -1,3 +1,4 @@
+import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
 import { unavailableServer, type MachineState } from "../desktop/server";
 import { retireCloudRequests } from "../dictation/cloud-actions";
@@ -31,6 +32,18 @@ export interface Tools {
   dictation: DictationSource;
 }
 
+function sampleConnection(id: string, name: string): MachineState {
+  return {
+    state: "connected",
+    machine: id,
+    socket: "",
+    connection: 1,
+    server: { name, version: "" },
+    features: [],
+    protocol: 1,
+  };
+}
+
 function sampleMachines(desktopServer?: Desktop["server"], client = false) {
   let rows: MachineSummary[] = ["This computer", "build-linux", "vps-eu"].map((name, i) => {
     const id = ["local", "000000000001", "000000000002"][i]!;
@@ -43,15 +56,7 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
             message: "Reconnecting",
             connectedBefore: true,
           }
-        : {
-            state: "connected",
-            machine: id,
-            socket: "",
-            connection: 1,
-            server: { name, version: "" },
-            features: [],
-            protocol: 1,
-          };
+        : sampleConnection(id, name);
     return { id, kind: i ? "ssh" : "local", name, active: true, state };
   });
   if (client) rows = [];
@@ -74,16 +79,22 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
     remove: unavailable,
     connect() {},
     disconnect() {},
-    retry() {},
+    retry(id) {
+      rows = rows.map((row) =>
+        row.id === id ? { ...row, state: sampleConnection(id, row.name) } : row,
+      );
+      for (const listener of listeners) listener(rows);
+    },
     describe: async () => ({ error: "Sample data" }),
     storeProblem: async () => null,
   };
   return desktop;
 }
 
-function samplePart(row: MachineSummary, index: number) {
-  const sample = sampleSet(Date.now());
-  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s20"]);
+function samplePart(row: MachineSummary, store: ReturnType<typeof createMachinesStore>) {
+  const index = store.get().machines.indexOf(row);
+  const sample = sampleSet(Date.now(), row.name);
+  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s11", "s20"]);
   const sessions = sample.sessions.filter(
     ({ id }, i) => (linkedSessions.has(id) ? 1 : i % 3) === index,
   );
@@ -101,7 +112,7 @@ function samplePart(row: MachineSummary, index: number) {
     { ...sample, sessions, projects, scripts, timelines, queues },
     { filePaths: sampleFilePaths(folder) },
   );
-  const status: ConnectionStatus = {
+  let status: Extract<ConnectionStatus, { source: "server" }> = {
     source: "server",
     state: row.state,
     machine: row.name,
@@ -109,10 +120,32 @@ function samplePart(row: MachineSummary, index: number) {
     tooOld: false,
   };
   source.getConnection = () => status;
+  source.subscribeConnection = (listener) =>
+    store.subscribe(() => {
+      const state = store.get().machines.find((machine) => machine.id === row.id)?.state;
+      if (!state || state === status.state) return;
+      status = { ...status, state, live: state.state === "connected" };
+      listener();
+    });
   const git = createMockGitSource({
     onPullRequest: (id, summary) => source.setPullRequest(id, summary),
     repositories: sampleGitRepositories(sessions.map((s) => s.id)),
   });
+  const move = source.moveToWorktree;
+  source.moveToWorktree = async (id, branch) => {
+    const outcome = await move(id, branch);
+    if (outcome.ok && ids.has(id)) {
+      const details = await source.worktreeDetails(id);
+      if (details.ok)
+        git.edit(id, (repo) => {
+          repo.folder = repo.root = details.value.sessionFolder;
+          repo.branch = details.value.branch;
+          repo.upstream = null;
+          repo.pullRequest = null;
+        });
+    }
+    return outcome;
+  };
   const terminals = createMockTerminalSource(
     source,
     !ids.has("s01")
@@ -203,7 +236,7 @@ export function createWorkspace(desktop: Desktop) {
   const merged = mergedSource(store, (row, slots) => {
     const { id } = row;
     if (sample) {
-      const part = samplePart(row, store.get().machines.indexOf(row));
+      const part = samplePart(row, store);
       tools.set(id, bindTools(id, part, part.source));
       return part.source;
     }
@@ -236,6 +269,7 @@ export function createWorkspace(desktop: Desktop) {
     };
     return source;
   });
+  if (sample) store.sampleBrowser = sampleBrowser(merged.root);
   const offline = unavailableServer(null);
   const fallback = {
     git: createGitServerSource(offline),

@@ -324,10 +324,16 @@ describe("requests, modes, trust and settings", () => {
   test("the sample set has settings, varied trust, and modes that each session's agent offers", () => {
     const set = sampleSet(T0);
     expect(set.settings).toEqual({
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       worktreeFolder: null,
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
+      allowPortForwardStreams: true,
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
     });
@@ -490,6 +496,12 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
+      allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -499,9 +511,18 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
+      allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });
+    const before = source.getState()!.settings;
+    await source.updateSettings({ allowPortForwardStreams: false });
+    expect(changes.at(-1)!.settings).toEqual({ ...before, allowPortForwardStreams: false });
     const none = needingSource("approval", null).source;
     expect(none.getState()!.settings).toBeNull();
     expect(await none.updateSettings({ defaultPermissionMode: "ask" })).toMatchObject({

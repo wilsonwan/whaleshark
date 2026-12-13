@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   statSync,
@@ -15,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { verifyInventory } from "../apps/desktop/src/update/inventory.ts";
 import { bundleDir } from "./server-bundle.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
@@ -24,6 +26,8 @@ import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 import { readManifest, verifyBundle } from "../apps/server/src/bundle/manifest.ts";
 import {
   builtHelper,
+  keyName,
+  trustedKey,
   helperName,
   installerName,
   checkInstaller,
@@ -102,7 +106,22 @@ function linuxLayout(app: string) {
   return server;
 }
 
-export function checkRelease(resources: string, version: string, folder: string, list?: string) {
+export function checkKey(resources: string, release: boolean, source?: string) {
+  const expected = release ? trustedKey(source) : undefined;
+  const actual = trustedKey(resources);
+  if (expected ? !actual?.equals(expected) : actual !== undefined)
+    throw Error("Unexpected packaged release key");
+  return !!expected;
+}
+
+export function checkRelease(
+  resources: string,
+  version: string,
+  folder: string,
+  list?: string,
+  source?: string,
+) {
+  checkKey(resources, list !== undefined, source);
   const path = join(resources, releaseListFileName);
   if (list === undefined) {
     if (readdirSync(resources).includes(releaseListFileName))
@@ -214,9 +233,11 @@ export async function checkWindowsResources(
   version: string,
   list?: string,
   limit = 256 * 1024 * 1024,
+  source?: string,
 ) {
   const expected = ["app.asar", helperName];
   if (list !== undefined) {
+    if (checkKey(resources, true, source)) expected.push(keyName);
     expected.push(releaseListFileName);
     const actual = desktopRelease(join(resources, releaseListFileName), version);
     if (!actual.equals(desktopRelease(list, version)))
@@ -287,9 +308,13 @@ export function windowsInstaller(folder: string, version: string, file?: string)
   return { path, size };
 }
 
+export function windowsCheckRoot(temp = tmpdir()) {
+  return mkdtempSync(windowsPath(join(realpathSync.native(temp), "ws-package-")));
+}
+
 async function checkWindowsPackage(file?: string) {
   const folder = file === undefined ? packageDir : dirname(resolve(windowsPath(file)));
-  const root = mkdtempSync(windowsPath(join(tmpdir(), "ws-package-")));
+  const root = windowsCheckRoot();
   try {
     const app = join(root, "app");
     cpSync(join(folder, "win-unpacked"), app, { recursive: true });
@@ -309,6 +334,7 @@ async function checkWindowsPackage(file?: string) {
       version,
       process.env.WHALESHARK_RELEASE_LIST,
     );
+    await verifyInventory(app, version);
     windowsSmoke(root, process.env.SystemRoot ?? "");
     console.log(`${installer.path} (${installer.size} bytes)`);
   } finally {

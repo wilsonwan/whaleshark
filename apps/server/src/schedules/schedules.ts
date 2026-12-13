@@ -9,17 +9,43 @@ import {
   type Schedule,
   type ScheduleRun,
 } from "@whaleshark/protocol";
+import type { EnvironmentReader } from "../agent-environment.ts";
+import type { GitTargets } from "../git-target.ts";
 import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
-import { sender, type Sessions } from "../sessions.ts";
+import {
+  SessionLimitError,
+  activeSender,
+  sender,
+  type SentBy,
+  type Sessions,
+} from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import { noScheduleMode, startMode } from "../tools/session-tools.ts";
-import { scheduleDelivery, type Scheduled } from "./delivery.ts";
-import { newId, ScheduleStore } from "./store.ts";
+import {
+  checkDepth,
+  checkValues,
+  countStart,
+  noScheduleMode,
+  startMode,
+} from "../tools/session-tools.ts";
+import { prefix, report, runCheck, stdoutLimit } from "./check.ts";
+import {
+  DeliveryBlockedByMove,
+  scheduleChoices,
+  scheduleDelivery,
+  type Scheduled,
+} from "./delivery.ts";
+import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
+import { runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
 
+const unapproved = "its check script is not approved";
+
 interface Options {
+  shell: () => string;
+  environment: EnvironmentReader;
+  folder: GitTargets["workingFolder"];
   db: DatabaseSync;
   directory: Directory;
   sessions: Sessions;
@@ -42,10 +68,18 @@ function failureReason(error: MethodError) {
 
 function checkFuture(time: Schedule["trigger"]["time"], now: number) {
   if (time.kind === "once" && time.at <= now)
-    throw new MethodError(errorCode.invalidParams, "its time has passed");
+    throw new ScheduleLimitError(errorCode.invalidParams, "its time has passed", onceRange);
+}
+
+function checkSession({ target, createdBy }: Schedule) {
+  if (target.kind === "self") return target.session;
+  return createdBy.kind === "agent" ? createdBy.session : undefined;
 }
 
 interface Job {
+  held?: boolean;
+  counted?: boolean;
+  report?: HeldReport;
   schedule: Schedule;
   run: ScheduleRun;
 }
@@ -55,6 +89,7 @@ export class Schedules {
   #store: ScheduleStore;
   #clock: SessionClock;
   #waiting: Job[] = [];
+  #recovering = true;
   #active = new Map<Job, Promise<void>>();
   #stop = new AbortController();
   #rearm!: () => void;
@@ -73,6 +108,7 @@ export class Schedules {
       for (const id of ids) this.#store.prune(id);
       return runs;
     });
+    for (const job of this.#store.heldForMoves()) this.#waiting.push({ ...job, held: true });
     for (const run of interrupted) this.#log(run);
     for (const id of ids) this.#publish(id);
     this.#rearm();
@@ -95,8 +131,8 @@ export class Schedules {
     });
   }
 
-  #log(run: ScheduleRun) {
-    this.#options.log(`Schedule ${run.schedule} ${run.outcome} due at ${run.dueAt}`);
+  #log(run: ScheduleRun, detail = "") {
+    this.#options.log(`Schedule ${run.schedule} ${run.outcome} due at ${run.dueAt}${detail}`);
   }
 
   archive(sessions: string[]) {
@@ -114,6 +150,9 @@ export class Schedules {
       throw new MethodError(errorCode.invalidParams, "A schedule cannot send to a subagent");
     if (creator.kind === "agent") {
       const record = sessions.scheduleTarget(creator.session);
+      if (record.parent)
+        throw new MethodError(errorCode.notAllowed, "A subagent cannot make a schedule");
+      if (target.kind === "new") checkDepth(sessions.conversation(), creator.session);
       if (
         target.kind === "self"
           ? target.session !== creator.session
@@ -129,12 +168,14 @@ export class Schedules {
   async create(
     params: ParsedParams<"schedules.create">,
     createdBy: Schedule["createdBy"] = { kind: "person" },
+    from?: SentBy,
   ) {
     this.#store.checkRoom(createdBy);
     checkTime(params.trigger.time, this.#clock.now());
     this.#target(params.target, createdBy);
     if (params.target.kind === "new") {
-      await this.#options.check(params.target);
+      await this.#options.check({ ...params.target, ...from });
+      if (from) activeSender(from);
       this.#store.checkRoom(createdBy);
       this.#target(params.target, createdBy);
     }
@@ -146,8 +187,10 @@ export class Schedules {
     }
     const now = this.#clock.now();
     if (params.enabled) checkFuture(params.trigger.time, now);
-    return this.#save({
-      ...params,
+    const { script, ...definition } = params;
+    const saved = this.#save({
+      ...definition,
+      check: scriptCheck(script, createdBy.kind === "person"),
       id: newId(),
       createdBy,
       modeCap,
@@ -156,9 +199,35 @@ export class Schedules {
       disabledReason: null,
       nextDueAt: params.enabled ? nextTime(params.trigger.time, now) : null,
     });
+    if (script && createdBy.kind === "agent")
+      this.#options.sessions.addNotice(
+        createdBy.session,
+        this.#options.sessions.scrubCheck(
+          createdBy.session,
+          `The check script of the schedule "${params.name}" waits for your approval in Schedules.`,
+        ),
+      );
+    return saved;
   }
 
-  async update({ id, ...changes }: ParsedParams<"schedules.update">) {
+  async update(params: ParsedParams<"schedules.update">) {
+    if (params.approveScript) {
+      const { id, scriptSha256 } = params;
+      const schedule = inTransaction(this.#options.db, () => {
+        const current = this.#store.get(id);
+        if (current.check?.sha256 !== scriptSha256)
+          throw new MethodError(errorCode.conflict, "The check script has changed");
+        if (!current.check.approved) {
+          current.check.approved = true;
+          current.updatedAt = this.#clock.now();
+          this.#store.save(current);
+        }
+        return current;
+      });
+      this.#publish(id);
+      return { schedule };
+    }
+    const { id, script, ...changes } = params;
     let old = this.#store.get(id);
     if (changes.trigger) checkTime(changes.trigger.time, this.#clock.now());
     else if (changes.enabled) checkFuture(old.trigger.time, this.#clock.now());
@@ -176,6 +245,8 @@ export class Schedules {
     }
     const now = this.#clock.now();
     const schedule = { ...old, ...changes, updatedAt: now };
+    if (script !== undefined && script !== old.check?.script)
+      schedule.check = scriptCheck(script, true);
     const { time } = schedule.trigger;
     if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);
     if (!schedule.enabled) schedule.nextDueAt = null;
@@ -197,8 +268,20 @@ export class Schedules {
     return { schedule: this.#store.get(id) };
   }
 
+  visible(project: string, only?: string) {
+    const ids = only === undefined ? this.#store.ids().sort() : [only];
+    return ids.flatMap((id) => {
+      const schedule = this.#store.find(id);
+      if (!schedule) return [];
+      const { target } = schedule;
+      const owner =
+        target.kind === "new" ? target.project : this.#store.sessionProject(target.session);
+      return owner === project ? [{ schedule, lastRun: this.#store.latest(id) }] : [];
+    });
+  }
+
   delete(id: string) {
-    this.#store.remove(id);
+    inTransaction(this.#options.db, () => this.#store.remove(id));
     this.#waiting = this.#waiting.filter((job) => job.schedule.id !== id);
     this.#options.directory.put({ kind: "schedule", id, data: { removed: true } });
     this.#rearm();
@@ -209,11 +292,24 @@ export class Schedules {
     return this.#store.runs(params);
   }
 
-  runNow(id: string) {
+  runNow(id: string, source: "manual" | "tool" = "manual") {
     const schedule = this.#store.get(id);
-    if (this.#store.busy(id)) throw new MethodError(errorCode.busy, "A run is starting");
+    if (this.#store.busy(id)) {
+      if (
+        this.#active.size === runPlaces &&
+        this.#waiting.some((job) => !job.held && job.schedule.id === id)
+      )
+        throw new ScheduleLimitError(
+          errorCode.busy,
+          "A run is starting",
+          `all ${runPlaces} run places occupied`,
+        );
+      throw new MethodError(errorCode.busy, "A run is starting");
+    }
     const now = this.#clock.now();
-    const run = this.#claim(schedule, now, now, true);
+    if (schedule.check && !schedule.check.approved)
+      throw new MethodError(errorCode.notAllowed, unapproved);
+    const run = this.#claim(schedule, now, now, source);
     this.#pump();
     return { run: { ...run } };
   }
@@ -221,7 +317,20 @@ export class Schedules {
   hasDelivery(session: string) {
     const targets = ({ schedule: { target }, run }: Job) =>
       target.kind === "self" ? target.session === session : run.session === session;
-    return this.#waiting.some(targets) || Array.from(this.#active.keys()).some(targets);
+    return (
+      this.#waiting.some((job) => !job.held && targets(job)) ||
+      Array.from(this.#active.keys()).some(targets)
+    );
+  }
+
+  resumeMoves(recovered = false) {
+    if (recovered) this.#recovering = false;
+    if (this.#recovering || this.#stop.signal.aborted) return;
+    for (const job of this.#waiting) {
+      if (job.held && !this.#options.sessions.moveBlocksDelivery(job.schedule.target))
+        job.held = false;
+    }
+    this.#pump();
   }
 
   earliest() {
@@ -235,31 +344,38 @@ export class Schedules {
       const now = this.#clock.now();
       const due = Number(row.next_due_at);
       if (schedule?.enabled && schedule.nextDueAt === due && due <= now)
-        this.#claim(schedule, due, now, false);
+        this.#claim(schedule, due, now, "timed");
     }
     this.#pump();
   }
 
-  #claim(schedule: Schedule, dueAt: number, now: number, manual: boolean) {
+  #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
+    const manual = source !== "timed";
     const missed = now - dueAt > 12 * 3600_000;
+    const skipped = schedule.check && !schedule.check.approved;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
       dueAt,
       startedAt: now,
-      endedAt: missed ? now : null,
-      outcome: missed ? "missed" : "starting",
+      endedAt: missed || skipped ? now : null,
+      outcome: missed ? "missed" : skipped ? "skipped" : "starting",
       session: null,
-      reason: missed ? "more than 12 hours late" : null,
+      reason: missed ? "more than 12 hours late" : skipped ? unapproved : null,
       manual,
     };
+    const held = !missed && !skipped && this.#options.sessions.moveBlocksDelivery(schedule.target);
     const inserted = inTransaction(this.#options.db, () => {
+      if (source === "tool" && this.#store.recentManual(schedule.id, now))
+        throw new MethodError(errorCode.busy, "Wait 60 seconds between manual runs");
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
-      return this.#store.insert(run);
+      if (!this.#store.insert(run)) return false;
+      if (held) this.#store.holdForMove(run.id, schedule);
+      return true;
     });
     if (inserted) {
-      if (missed) this.#log(run);
-      else this.#waiting.push({ schedule, run });
+      if (missed || skipped) this.#log(run);
+      else this.#waiting.push({ schedule, run, held });
     }
     this.#publish(schedule.id);
     return run;
@@ -268,11 +384,18 @@ export class Schedules {
   #pump() {
     if (this.#stop.signal.aborted) return;
     this.#waiting.sort((a, b) => a.run.dueAt - b.run.dueAt);
-    while (this.#active.size < 4 && this.#waiting.length) {
-      const job = this.#waiting.shift()!;
+    while (this.#active.size < runPlaces && this.#waiting.length) {
+      const next = this.#waiting.findIndex((job) => !job.held);
+      if (next < 0) break;
+      const job = this.#waiting.splice(next, 1)[0]!;
       const work = this.#run(job)
-        .then(() => {
+        .then((blocked) => {
           this.#active.delete(job);
+          if (blocked && !this.#stop.signal.aborted && this.#store.find(job.schedule.id)) {
+            this.#store.holdForMove(job.run.id, job.schedule, job.report);
+            job.held = this.#options.sessions.moveBlocksDelivery(job.schedule.target);
+            this.#waiting.push(job);
+          }
           this.#rearm();
           this.#pump();
         })
@@ -288,7 +411,80 @@ export class Schedules {
     return startMode(sessions.conversation(), agent, ceiling, requested, "schedule");
   }
 
-  async #run({ schedule, run }: Job) {
+  #guard(schedule: Schedule) {
+    if (this.#stop.signal.aborted || (schedule.check && !this.#store.has(schedule.id)))
+      throw new MethodError("cancelled", "The schedule has stopped");
+    const { target, createdBy, check } = schedule;
+    this.#target(target, createdBy);
+    if (createdBy.kind === "agent") {
+      checkValues(this.#options.sessions.conversation(), createdBy.session, [
+        check?.script,
+        ...scheduleChoices(target),
+        target.kind === "new" && target.worktree && !target.worktree.hint
+          ? schedule.name
+          : undefined,
+      ]);
+    }
+    const owner = checkSession(schedule);
+    const record = owner ? this.#options.sessions.scheduleTarget(owner) : undefined;
+    if (record && record.archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "the session is archived");
+    return record;
+  }
+
+  async #folder(schedule: Schedule, beforeCheck = false) {
+    const { sessions, folder } = this.#options;
+    const { target } = schedule;
+    const record = this.#guard(schedule);
+    const resolve = () =>
+      folder(target.kind === "self" ? { session: target.session } : { project: target.project });
+    const { path } =
+      beforeCheck && target.kind === "self" && record?.worktree
+        ? await sessions.inWorktree(target.session, resolve)
+        : await resolve();
+    this.#guard(schedule);
+    return path;
+  }
+
+  async #check(schedule: Schedule, run: ScheduleRun, script: string) {
+    const { sessions, environment, shell, log } = this.#options;
+    const owner = checkSession(schedule);
+    const started = this.#clock.now();
+    try {
+      const result = await runCheck({
+        script,
+        clock: this.#clock,
+        signal: this.#stop.signal,
+        prepare: async () => {
+          const env = await environment();
+          const cwd = await this.#folder(schedule, true);
+          if (sessions.moveBlocksDelivery(schedule.target)) throw new DeliveryBlockedByMove();
+          this.#store.releaseMove(run.id);
+          return {
+            shell: shell(),
+            cwd,
+            env: { ...env, WHALESHARK_SCHEDULE: schedule.id, WHALESHARK_DUE_AT: String(run.dueAt) },
+          };
+        },
+        scrub: (text, cut) => (owner ? sessions.scrubCheck(owner, text, cut) : text),
+      });
+      run.checkMs = result.checkMs;
+      run.checkExit = result.checkExit;
+      return result;
+    } catch (error) {
+      if (!(error instanceof DeliveryBlockedByMove))
+        run.checkMs = Math.max(0, this.#clock.now() - started);
+      throw error;
+    } finally {
+      if (run.checkMs !== undefined)
+        log(
+          `Schedule ${schedule.id} check exit ${run.checkExit ?? "unavailable"} in ${run.checkMs} ms`,
+        );
+    }
+  }
+
+  async #run(job: Job) {
+    const { schedule, run } = job;
     const { target, createdBy, modeCap } = schedule;
     const signal = this.#stop.signal;
     const from =
@@ -298,6 +494,7 @@ export class Schedules {
     const delivery: Scheduled = {
       id: schedule.id,
       signal,
+      guard: () => this.#guard(schedule),
       created: (id) => {
         this.#store.created(run.id, id);
         run.session = id;
@@ -309,10 +506,51 @@ export class Schedules {
       },
     };
     const source = { ...from, [scheduleDelivery]: delivery };
+    let detail = "";
+    let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
+      if (schedule.check) {
+        if (this.#options.sessions.moveBlocksDelivery(target)) return true;
+        const result = job.report ?? (await this.#check(schedule, run, schedule.check.script));
+        if (signal.aborted) return;
+        if (result.kind !== "work") {
+          run.endedAt = this.#clock.now();
+          run.outcome = result.kind;
+          if (result.kind === "failed") {
+            run.stage = "check";
+            run.reason = result.reason;
+          }
+          this.#store.finish(run);
+          this.#log(run);
+          this.#publish(schedule.id);
+          return;
+        }
+        run.checkMs = result.checkMs;
+        run.checkExit = 0;
+        retainOutput = (scrub) => {
+          const clean = scrub(result.output);
+          const output = prefix(clean, stdoutLimit);
+          run.output = prefix(output, 2048);
+          run.outputCut = result.outputCut || output !== clean;
+          return output;
+        };
+        delivery.report = (scrub) => report(schedule.prompt, retainOutput!(scrub), scrub);
+        delivery.validateFolder = () => this.#folder(schedule);
+      }
       if (target.kind === "new") {
-        if (createdBy.kind === "agent")
+        if (createdBy.kind === "agent") {
+          const server = this.#options.sessions.conversation();
+          if (!job.counted) {
+            countStart(server, createdBy.session);
+            job.counted = true;
+          }
           delivery.mode = () => this.#mode(target.agent, createdBy.session, modeCap!, target.mode);
+          delivery.guard = () => {
+            this.#guard(schedule);
+            if (!run.session)
+              server.checkMessage(createdBy.session, { mode: delivery.mode!() }, modeCap!);
+          };
+        }
         const { worktree } = target;
         const result = await this.#options.start({
           ...target,
@@ -336,6 +574,21 @@ export class Schedules {
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof MethodError)) throw error;
+      const owner = checkSession(schedule);
+      if (error instanceof SessionLimitError) {
+        const message = owner
+          ? this.#options.sessions.scrubCheck(owner, error.message)
+          : error.message;
+        detail = `: ${error.code} (${message})`;
+      }
+      const output = retainOutput?.((value) =>
+        owner ? this.#options.sessions.scrubCheck(owner, value) : value,
+      );
+      if (error instanceof DeliveryBlockedByMove) {
+        if (output !== undefined)
+          job.report = { kind: "work", checkMs: run.checkMs!, output, outputCut: run.outputCut! };
+        return true;
+      }
       const archived = error.code === errorCode.sessionArchived;
       const gone =
         target.kind === "self" &&
@@ -344,6 +597,13 @@ export class Schedules {
       run.endedAt = this.#clock.now();
       run.outcome = archived ? "skipped" : "failed";
       run.reason = gone ? "its session no longer exists" : failureReason(error);
+      if (schedule.check && run.output === undefined && !archived) run.stage = "check";
+      if (
+        schedule.check &&
+        error.code === errorCode.notFound &&
+        error.message === "The working folder no longer exists."
+      )
+        run.reason = "its folder does not exist";
       inTransaction(this.#options.db, () => {
         this.#store.finish(run);
         if (!gone) return;
@@ -358,7 +618,7 @@ export class Schedules {
           });
       });
     }
-    this.#log(run);
+    this.#log(run, detail);
     this.#publish(schedule.id);
   }
 }

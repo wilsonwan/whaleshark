@@ -304,6 +304,16 @@ function longTimeline(start: number): ItemDraft[] {
 /** Every session's timeline. Sessions not listed here have none. */
 export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
   const ago = (time: number) => start - time;
+  const review = {
+    kind: "subagent",
+    name: "API reviewer",
+    time: ago(3 * hour),
+    depth: 1,
+    progress: null,
+    result: null,
+    resultCut: false,
+    duration: null,
+  } as const;
   return {
     s01: [
       {
@@ -439,6 +449,13 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(60 * minute),
       },
+      {
+        id: "report",
+        kind: "user",
+        time: ago(14 * minute),
+        from: { session: "s09" },
+        text: "Subagent report: Audit WebSocket reconnects. The reconnect tests passed.",
+      },
     ],
     s06: [
       ...exchange("Update the OpenAPI spec", ago(3 * hour + 5 * minute), codex),
@@ -491,6 +508,35 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         tokensBefore: 168_000,
         tokensAfter: 24_000,
         time: ago(3 * hour),
+      },
+      {
+        ...review,
+        id: "validate-examples",
+        description: "Validate the response examples",
+        status: "done",
+        result: "All **12 examples** match the response schema.",
+        duration: 4200,
+      },
+      {
+        ...review,
+        id: "preview",
+        description: "Check the hosted preview",
+        status: "failed",
+        error: "The preview timed out.",
+      },
+      {
+        ...review,
+        id: "links",
+        name: null,
+        description: "Check external links",
+        status: "stopped",
+      },
+      {
+        ...review,
+        id: "endpoints",
+        description: "Compare the documented endpoints with the router",
+        status: "running",
+        progress: { toolUses: 3, tokens: 740, lastTool: "Read", summary: "Checking route names" },
       },
     ],
     s11: [],
@@ -611,7 +657,8 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         id: "t1",
         kind: "turn-end",
         outcome: "failed",
-        error: "The agent process exited with code 137: it ran out of memory.",
+        error: "The plan limit was reached.",
+        limit: { resetsAt: null },
         time: ago(22 * minute),
       },
     ],
@@ -841,7 +888,28 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
       },
     ],
     s17: [
-      ...exchange("Profile the sidebar render", ago(2 * day + 4 * minute), claude),
+      ...exchange("Profile the sidebar render", ago(2 * day + 8 * minute), claude),
+      {
+        id: "t0",
+        kind: "turn-end",
+        outcome: "failed",
+        error: "The session window is full.",
+        limit: { resetsAt: ago(2 * day + 3 * minute) },
+        time: ago(2 * day + 5 * minute),
+      },
+      {
+        id: "n1",
+        kind: "notice",
+        text: "Whaleshark continued this session because the usage limit reset.",
+        time: ago(2 * day + 2 * minute),
+      },
+      {
+        id: "u2",
+        kind: "user",
+        automatic: "limit-reset",
+        text: "Continue where you stopped. The usage limit that stopped your last turn has reset.",
+        time: ago(2 * day + 2 * minute),
+      },
       toolCall(
         "e1",
         ago(2 * day + 1 * minute),
@@ -849,6 +917,14 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         "done",
         900,
       ),
+      {
+        id: "t1",
+        kind: "turn-end",
+        outcome: "failed",
+        error: "No requests left in this window.",
+        limit: { resetsAt: start + 4 * minute },
+        time: ago(2 * day),
+      },
     ],
     s18: [
       ...exchange("Follow up on the TLS renewal", ago(4 * day + 4 * minute), codex),

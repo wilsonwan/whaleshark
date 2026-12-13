@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
@@ -17,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -69,14 +72,19 @@ class FakeMachine(
     var agents: JsonObject = defaultAgents(),
 ) : MachineLink {
     companion object {
-        fun project() = buildJsonObject {
-            put("id", "p")
+        fun project(
+            id: String = "p",
+            name: String = "Demo",
+            path: String = "/demo",
+            trust: String? = "ask",
+        ) = buildJsonObject {
+            put("id", id)
             put("seq", 1)
             put("kind", "project")
             putJsonObject("data") {
-                put("name", "Demo")
-                put("path", "/demo")
-                put("trust", "ask")
+                put("name", name)
+                put("path", path)
+                if (trust != null) put("trust", trust)
             }
         }
 
@@ -127,6 +135,8 @@ class FakeMachine(
     override val directory = DirectoryStore(scope)
     private val entries =
         entities.associateByTo(linkedMapOf()) { EntityKey(it.string("kind"), it.string("id")) }
+    private val manualUnread = mutableSetOf<String>()
+    private val unreadAt = mutableMapOf<String, Long>()
     private val running =
         entries.keys
             .filter { it.kind == "session" && active(data(it.id)) }
@@ -151,12 +161,18 @@ class FakeMachine(
         put("commands", JsonArray(emptyList()))
         put("known", false)
     }
+    val files = ScriptedFiles()
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
     }
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
+    val folders = mutableMapOf<String?, JsonObject>()
+    var publishProjects = true
+    var cancelledListings = 0
+        private set
+
     private val pendingFiles = mutableMapOf<String, JsonObject>()
 
     suspend fun setQueue(id: String, rows: List<JsonObject>) {
@@ -260,8 +276,28 @@ class FakeMachine(
         connect()
     }
 
+    private val uploads = UploadQueue(state)
+    private var transfer = 0
+    var uploadMediaType: String? = null
+    var uploadName: String? = null
+    var uploadSize: Long? = null
+
+    override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
+        uploads.run(connection) {
+            upload.progress(0)
+            val number = ++transfer
+            val request = uploadAttachment(upload.name, upload.size, number)
+            upload.withSource { source -> upload.stream(source, number) { _, _ -> } }
+            callOn(connection, request.method.name, request.params)
+        }
+
     override suspend fun call(method: String, params: JsonObject) =
-        (peer ?: throw NotConnectedException()).call(method, params)
+        try {
+            (peer ?: throw NotConnectedException()).call(method, params)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (method == "folders.list") cancelledListings++
+            throw e
+        }
 
     suspend fun emit(event: Event) {
         val client = peer ?: return
@@ -379,10 +415,85 @@ class FakeMachine(
                         put("epoch", epoch)
                         put("seq", directorySeq)
                         put("reset", true)
-                        put("entities", JsonArray(entries.values.toList()))
+                        put(
+                            "entities",
+                            JsonArray(
+                                entries.values.filter {
+                                    it.string("kind") != "session" ||
+                                        data(it.string("id"))["archivedAt"].let { at ->
+                                            at == null || at == JsonNull
+                                        }
+                                }
+                            ),
+                        )
                     }
                 )
+            "attachments.upload" -> {
+                val key = "upload-${params.number("transfer")}"
+                val file = buildJsonObject {
+                    put("id", key)
+                    put("kind", if (uploadMediaType == null) "file" else "image")
+                    put("name", uploadName ?: params.string("name"))
+                    put("size", uploadSize ?: params.number("size"))
+                    put("mediaType", uploadMediaType)
+                }
+                pendingFiles[key] = file
+                return ok(buildJsonObject { put("attachment", file) })
+            }
+            "folders.list" ->
+                return folders[params["path"]?.jsonPrimitive?.content]?.let { ok(it) }
+                    ?: refused("not_found")
+            "projects.add",
+            "projects.rename",
+            "projects.setTrust" -> {
+                val entity =
+                    if (call.method == "projects.add") {
+                        val path = params.string("path")
+                        project(
+                            "added-${directorySeq+1}",
+                            path.substringAfterLast('/').ifEmpty { "/" },
+                            path,
+                        )
+                    } else {
+                        val trust = call.method == "projects.setTrust"
+                        val key =
+                            EntityKey("project", params.string(if (trust) "project" else "id"))
+                        val old = entries[key] ?: return refused("not_found")
+                        val field = if (trust) "trust" else "name"
+                        old.updated {
+                            put(
+                                "data",
+                                old.getValue("data").jsonObject.updated {
+                                    put(field, params.string(field))
+                                },
+                            )
+                        }
+                    }
+                if (publishProjects) change(entity)
+                if (call.method == "projects.setTrust") return ok()
+                return ok(
+                    buildJsonObject {
+                        put(
+                            "project",
+                            entity.getValue("data").jsonObject.updated {
+                                put("id", entity.string("id"))
+                            },
+                        )
+                    }
+                )
+            }
             "agents.list" -> return ok(agents)
+            "files.list",
+            "files.read",
+            "files.search" -> {
+                val target = params.getValue("target").jsonObject.string("session")
+                if (EntityKey("session", target) !in entries) return refused("not_found")
+                return when (call.method) {
+                    "files.list" -> ok(files.list(params))
+                    "files.read" -> ok(files.read(params))
+                    else -> ok(files.search(params))
+                }
+            }
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
@@ -425,6 +536,40 @@ class FakeMachine(
         }
         if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
         when (call.method) {
+            "sessions.rename" -> {
+                if (params["title"] != data(id)["title"])
+                    update(id) { put("title", params.getValue("title")) }
+            }
+            "sessions.pin",
+            "sessions.snooze" -> {
+                if (data(id)["archivedAt"]?.let { it != JsonNull } == true)
+                    return refused("session_archived")
+                if (call.method == "sessions.snooze")
+                    update(id) { put("snoozedUntil", params.getValue("until")) }
+                else
+                    update(id) {
+                        put(
+                            "pinnedAt",
+                            if (params.getValue("pinned").jsonPrimitive.boolean) directorySeq + 1
+                            else null,
+                        )
+                    }
+            }
+            "sessions.markUnread" -> {
+                manualUnread.add(id)
+                update(id) { put("unread", true) }
+            }
+            "sessions.markRead" -> {
+                val through = params["seq"]?.jsonPrimitive?.long
+                if (
+                    through == null || (id !in manualUnread && through >= (unreadAt[id] ?: seq(id)))
+                ) {
+                    manualUnread.remove(id)
+                    unreadAt.remove(id)
+                    if (data(id)["unread"] == JsonPrimitive(true))
+                        update(id) { put("unread", false) }
+                }
+            }
             "sessions.commands" -> return ok(commands)
             "pages.list" -> return ok(buildJsonObject { put("pages", JsonArray(records(id))) })
             "pages.read" -> {
@@ -505,12 +650,18 @@ class FakeMachine(
                         message()
                     }
                     ids.forEach { pendingFiles.remove(it) }
+                    if (
+                        data(id)["unread"] == JsonPrimitive(true) ||
+                            data(id)["snoozedUntil"]?.let { it != JsonNull } == true
+                    )
+                        update(id) { sent(id) }
                     setQueue(id, queues[id].orEmpty() + row)
                     return ok()
                 }
                 ids.forEach { pendingFiles.remove(it) }
                 append(id, "user") { message() }
                 update(id) {
+                    sent(id)
                     put("state", "working")
                     put("request", JsonNull)
                     put(
@@ -560,9 +711,27 @@ class FakeMachine(
         )
     }
 
+    private fun JsonObjectBuilder.sent(id: String) {
+        manualUnread.remove(id)
+        unreadAt.remove(id)
+        put("unread", false)
+        put("snoozedUntil", JsonNull)
+    }
+
+    suspend fun archive(id: String) =
+        update(id) {
+            put("archivedAt", directorySeq + 1)
+            put("pinnedAt", JsonNull)
+            put("snoozedUntil", JsonNull)
+        }
+
     private suspend fun state(id: String, state: String, request: JsonElement = JsonNull) =
         update(id) {
             val finished = state != "working" && state != "needs-you"
+            if (finished || state == "needs-you" && data(id).string("state") != state) {
+                unreadAt[id] = seq(id)
+                put("unread", true)
+            }
             if (finished) running.remove(id)
             put("state", if (finished && held(data(id))) "working" else state)
             put("request", request)

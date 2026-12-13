@@ -1,46 +1,132 @@
-import { once } from "node:events";
-import {
-  appendFileSync,
-  watch,
-  unlinkSync,
-  statSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { LineSplitter } from "./agent-process.ts";
-import { setTimeout as sleep } from "node:timers/promises";
-import {
-  askRequestId,
-  inspectServers,
-  playTitle,
-  authErrorText,
-  deafScripts,
-  modeRefusedText,
-  standInScriptName,
-  standInCommands,
-  standInScripts,
-  standInSessionId,
-  startScripts,
-  startupErrorText,
-  trustPermission,
-  writeRequestId,
-  type StandInOutcome,
-  type StandInPlayer,
-} from "./acp-stand-in-scripts.ts";
+import type { inspectServers, StandInOutcome, StandInPlayer } from "./acp-stand-in-scripts.ts";
 
 const [version = "0.0.0", signIn = "0", capabilityList = "none", ...hookArgs] =
   process.argv.slice(2);
+
+if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
+  if (hookArgs.length === 1 && hookArgs[0] === "--version") {
+    process.stdout.write(`${version}\n`);
+    if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+    process.exit(0);
+  }
+
+  if (hookArgs.length === 2 && hookArgs[0] === "login" && hookArgs[1] === "--status") {
+    if (signIn === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
+    process.stdout.write("Signed in as stand-in-secret@example.com\n", () =>
+      process.exit(Number(signIn)),
+    );
+    await new Promise(() => {});
+  }
+}
+
+const [
+  { once },
+  {
+    appendFileSync,
+    watch,
+    unlinkSync,
+    statSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+  },
+  { homedir },
+  { join },
+] = await Promise.all([
+  import("node:events"),
+  import("node:fs"),
+  import("node:os"),
+  import("node:path"),
+]);
+
+const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
+const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
+
+function turnsOf(sessionId: string): number | undefined {
+  try {
+    return Number(readFileSync(join(sessionsFolder, sessionId), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+if (
+  process.env.WHALESHARK_NO_FAST_PATH !== "1" &&
+  hookArgs.length === 2 &&
+  (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") &&
+  safeId(hookArgs[1] ?? "")
+) {
+  const id = hookArgs[1] as string;
+  if (hookArgs[0] === "forget" && turnsOf(id) !== 0) process.exit(1);
+  unlinkSync(join(sessionsFolder, id));
+  process.exit(0);
+}
+
+if (hookArgs[0] === "usage") {
+  const folder = process.cwd();
+  if (
+    hookArgs.length !== 2 ||
+    hookArgs[1] !== "--json" ||
+    readdirSync(folder).length ||
+    statSync(folder).mode & 0o077
+  )
+    process.exit(2);
+  const reply = readFileSync(join(homedir(), "quota"));
+  appendFileSync(
+    join(homedir(), "quota-reads"),
+    JSON.stringify({ pid: process.pid, folder }) + "\n",
+  );
+  if (reply.toString() === "hold")
+    await signalFile("release", new AbortController().signal, homedir());
+  if (reply.toString() === "fail") process.exit(1);
+  if (reply.toString().startsWith("fail:")) {
+    process.stdout.write(reply.subarray(5), () => process.exit(1));
+    await new Promise(() => {});
+  }
+  if (reply.toString().startsWith("stderr:")) {
+    process.stderr.write(reply.subarray(7));
+    process.stdout.write('{"plan":null,"windows":[{"id":"a","label":"A","percentUsed":0}]}');
+  } else process.stdout.write(reply);
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+  await new Promise<void>((resolve) => process.stderr.write("", () => resolve()));
+  process.exit(0);
+}
+
+const [
+  { LineSplitter },
+  { setTimeout: sleep },
+  {
+    askRequestId,
+    inspectServers: inspectAcpServers,
+    playTitle,
+    authErrorText,
+    deafScripts,
+    modeRefusedText,
+    standInScriptName,
+    standInCommands,
+    copilotCommands,
+    standInScripts,
+    standInSessionId,
+    startScripts,
+    startupErrorText,
+    trustPermission,
+    writeRequestId,
+  },
+] = await Promise.all([
+  import("./line-splitter.ts"),
+  import("node:timers/promises"),
+  import("./acp-stand-in-scripts.ts"),
+]);
+
 const capabilities = new Set(capabilityList.split(","));
+const grok = hookArgs.join(" ") === "agent --no-leader stdio";
 const copilot = hookArgs[0] === "--acp";
-const check = copilot && capabilities.has("check");
+const check = (copilot || grok) && capabilities.has("check");
 
 if (hookArgs.includes("--version")) {
-  if (hookArgs.includes("--acp")) process.exit(1);
+  if (hookArgs.includes("--acp") || hookArgs.includes("agent")) process.exit(1);
   process.stdout.write(`${version}\n`);
   if (version === "hang") await new Promise(() => setTimeout(() => process.exit(0), 60_000));
   process.exit(0);
@@ -54,10 +140,8 @@ if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
   await new Promise(() => {});
 }
 
-const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
-const conversation = capabilities.has("conversation");
+const conversation = check || capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
-const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
 if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
   const id = hookArgs[1] ?? "";
   if (!safeId(id) || (hookArgs[0] === "forget" && turnsOf(id) !== 0)) process.exit(1);
@@ -75,7 +159,7 @@ const startScript =
 let selected = "one";
 let level = "low";
 let authenticated = false;
-const ids = ["one", "two", "three", "four"];
+const ids = ["one", "two", "three", "four", ...(copilot ? ["auto"] : [])];
 function modelState() {
   const choices = ids.map((value) => ({
     value,
@@ -90,7 +174,7 @@ function modelState() {
       name: "Model",
       currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
-        startScript === "flat"
+        copilot || startScript === "flat"
           ? choices
           : [0, 2].map((index) => ({
               group: String(index),
@@ -178,7 +262,26 @@ function modeState(): Record<string, unknown> {
     };
     return {
       modes,
-      configOptions: capabilities.has("modes-only") ? policy : [selector, ...policy],
+      configOptions: [
+        ...(capabilities.has("modes-only") ? [] : [selector]),
+        ...policy,
+        ...(conversation
+          ? [
+              ...modelState(),
+              {
+                id: "contextTier",
+                category: "other",
+                type: "select",
+                name: "Context",
+                currentValue: "standard",
+                options: [
+                  { value: "standard", name: "Standard" },
+                  { value: "large", name: "Large" },
+                ],
+              },
+            ]
+          : []),
+      ],
     };
   }
   const state: Record<string, unknown> = {
@@ -198,14 +301,6 @@ function modeState(): Record<string, unknown> {
     ];
   }
   return state;
-}
-
-function turnsOf(sessionId: string): number | undefined {
-  try {
-    return Number(readFileSync(join(sessionsFolder, sessionId), "utf8"));
-  } catch {
-    return undefined;
-  }
 }
 
 function createSession(): string {
@@ -308,9 +403,13 @@ async function play(
     (check || message === "ask" || message === "question" || message.startsWith("copilot-"))
       ? "unavailable"
       : check
-        ? "check"
+        ? grok
+          ? "grok-check"
+          : "check"
         : conversation && message === "/compact" && startScript !== "no-compact"
-          ? "compact"
+          ? startScript === "limit-compact"
+            ? "limit-stop"
+            : "compact"
           : conversation && message.startsWith("/")
             ? "commands"
             : conversation && !message
@@ -400,7 +499,7 @@ async function play(
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
   await ("error" in outcome
-    ? fail(id, outcome.error.code, outcome.error.message)
+    ? write({ jsonrpc: "2.0", id, error: outcome.error })
     : respond(id, outcome));
   for (const run of after) await run();
 }
@@ -409,7 +508,12 @@ async function replay(sessionId: string): Promise<void> {
   const turns = turnsOf(sessionId) ?? 0;
   if (conversation)
     for (const update of [
-      { sessionUpdate: "usage_update", used: 87, size: 100 },
+      {
+        sessionUpdate: "usage_update",
+        used: 87,
+        size: 100,
+        cost: { currency: "USD", amount: 999 },
+      },
       { sessionUpdate: "compaction_update", compactionId: "old", status: "completed" },
       {
         sessionUpdate: "available_commands_update",
@@ -430,6 +534,73 @@ async function replay(sessionId: string): Promise<void> {
 }
 
 type Params = Record<string, unknown> | undefined;
+
+async function opened(id: unknown, sessionId: string, params: Params, fresh: boolean) {
+  const meta = params?._meta as Params;
+  const groups = (meta?.["x.ai/hooks"] as Params)?.SessionStart;
+  const ids =
+    Array.isArray(groups) && groups.length === 1
+      ? (groups[0] as Params)?.hookCallbackIds
+      : undefined;
+  const callback = Array.isArray(ids) && ids.length === 1 ? ids[0] : undefined;
+  if (typeof callback !== "string" || !/^[0-9a-f]{48}$/u.test(callback))
+    return fail(id, -32602, "Invalid registration");
+  const after =
+    startScript === "start-after" ||
+    startScript === "start-late" ||
+    startScript === "start-missing";
+  const reply = () =>
+    respond(id, {
+      ...(fresh && { sessionId }),
+      ...(startScript === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
+    });
+  if (startScript === "start-held-auto") {
+    process.on("SIGTERM", () => setTimeout(() => process.exit(0), 500));
+  }
+  if (after) await reply();
+  if (startScript === "start-missing") return;
+  if (startScript === "start-late") await untilReleased();
+  const policy =
+    meta?.autoMode === false &&
+    meta.yoloMode === false &&
+    startScript !== "start-no-auto" &&
+    startScript !== "start-no-yolo";
+  const mode = startScript?.slice(6) ?? "";
+  const event = (permissionMode: string) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "_x.ai/hooks/event",
+      params: {
+        hookCallbackId: startScript === "start-callback" ? "other" : callback,
+        hookEventName: "session_start",
+        sessionId: startScript === "start-session" ? "other" : sessionId,
+        permissionMode: startScript === "start-malformed" ? null : permissionMode,
+      },
+    });
+  if (startScript === "start-oversize" || startScript === "start-limit") {
+    const line = event("default");
+    const bytes = 16 * 1024 * 1024 + Number(startScript === "start-oversize");
+    const prefix = line.slice(0, -1) + ',"padding":"é';
+    await writeLine(prefix.padEnd(bytes - 3, "a") + '"}');
+    return reply();
+  }
+  await writeLine(
+    startScript === "start-differing"
+      ? event("default") + "\n" + event("auto")
+      : event(
+          !policy || startScript === "start-held-auto"
+            ? "auto"
+            : ["auto", "plan", "bypassPermissions"].includes(mode)
+              ? mode
+              : "default",
+        ),
+  );
+  if (startScript === "start-eof") {
+    process.stdout.end();
+    return;
+  }
+  if (!after) await reply();
+}
 
 function knownSession(params: Params): string | undefined {
   const id = params?.sessionId;
@@ -483,7 +654,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   if (startScript === "mute-later" && prompted && method !== "session/prompt") return;
   if (method === "session/new" || method === "session/resume" || method === "session/load") {
     projectConfig = (params?._meta as Params)?.projectConfig;
-    handover = inspectServers(method, params?.mcpServers, process.argv, process.env);
+    handover = inspectAcpServers(method, params?.mcpServers, process.argv, process.env);
     if (!handover) return fail(id, -32602, "Invalid servers");
     if (title) {
       const { cwd, mcpServers: _, ...rest } = params ?? {};
@@ -493,6 +664,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
   }
   if (method === "initialize") {
+    if (startScript === "auth-initialize") return fail(id, -32000, "agent message");
     initializeParams = params;
     reportTitle("initialize");
     if (title === "early-question")
@@ -505,8 +677,15 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       process.exit(1);
     }
     await respond(id, {
+      ...(grok && {
+        _meta: { defaultAuthMethodId: startScript === "auth-other" ? "other" : "cached_token" },
+      }),
       protocolVersion: startScript === "version2" ? 2 : 1,
       agentCapabilities: {
+        ...(grok &&
+          startScript !== "start-unadvertised" && {
+            _meta: { "x.ai/hooks": { blockingEvents: [] } },
+          }),
         loadSession: capabilities.has("load"),
         promptCapabilities: {
           image: capabilities.has("image") && startScript !== "no-image",
@@ -523,7 +702,20 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           ...(capabilities.has("close") || capabilities.has("deaf-close") ? { close: {} } : {}),
         },
       },
-      authMethods: [],
+      authMethods:
+        grok || startScript?.startsWith("auth-") || listing === "auth-meta"
+          ? Array.from(
+              {
+                length:
+                  startScript === "auth-missing" ? 0 : startScript === "auth-duplicate" ? 2 : 1,
+              },
+              () => ({
+                id: grok ? "cached_token" : "silent",
+                name: "Stored",
+                ...(startScript === "auth-terminal" && { type: "terminal" }),
+              }),
+            )
+          : [],
       agentInfo: { name: "stand-in", version },
     });
   } else if (method === "session/list") {
@@ -552,13 +744,22 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     await respond(id, listing === "bad-delete" ? [] : {});
   } else if (method === "authenticate") {
+    if (startScript === "auth-required") return fail(id, -32000, authErrorText);
+    if (startScript === "auth-refused") return fail(id, -32602, "Refused");
     authenticated = params?.methodId === "silent";
+    if (
+      (startScript === "auth-meta" || listing === "auth-meta") &&
+      (!authenticated || JSON.stringify(params?._meta) !== '{"headless":true}')
+    )
+      return fail(id, -32602, "Wrong metadata");
     await respond(id, {});
   } else if (method === "session/new") {
     if (startScript === "end-handover") {
       process.stdout.end();
       return;
     }
+    if ((startScript === "auth-meta" || listing === "auth-meta") && !authenticated)
+      return fail(id, -32000, authErrorText);
     if (startScript === "silent") return;
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (startScript === "held-open") await untilReleased();
@@ -573,6 +774,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       return fail(id, -32000, authErrorText);
     if (listing === "unsafe") return respond(id, { sessionId: "--all", ...modeState() });
     const sessionId = createSession();
+    if (startScript === "start-question")
+      await ask("elicitation/create", {
+        requestId: id,
+        message: "Choose",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { note: { type: "string" } } },
+      });
     if (startScript === "trust-ask" || check || title === "early-permission") {
       const answer = await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
@@ -603,11 +811,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           }),
       );
     }
+    if (grok) return opened(id, sessionId, params, true);
     await respond(id, { sessionId, ...modeState() });
     if (conversation && startScript !== "no-commands")
       await notify(sessionId, {
         sessionUpdate: "available_commands_update",
-        availableCommands: startScript === "bad-commands" ? {} : standInCommands,
+        availableCommands:
+          startScript === "bad-commands" ? {} : copilot ? copilotCommands : standInCommands,
       });
   } else if (method === "session/resume" || method === "session/load") {
     const sessionId = knownSession(params);
@@ -619,6 +829,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         _meta: { requestId: id },
       });
     if (method === "session/load") await replay(sessionId);
+    if (grok) return opened(id, sessionId, params, false);
     await respond(id, modeState());
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
     const sessionId = knownSession(params);
@@ -729,4 +940,4 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-process.stdin.on("end", () => process.exit(0));
+if (startScript !== "start-held-auto") process.stdin.on("end", () => process.exit(0));

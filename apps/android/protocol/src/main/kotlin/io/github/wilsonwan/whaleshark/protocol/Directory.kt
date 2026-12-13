@@ -46,6 +46,10 @@ sealed interface EntityData {
         val model: String? = null,
         val thinkingLevel: String? = null,
         val context: SessionContext? = null,
+        val unread: Boolean = false,
+        val pinnedAt: Long? = null,
+        val snoozedUntil: Long? = null,
+        val archivedAt: Long? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -110,14 +114,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
             { data ->
                 EntityData.Machine(data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH))
             },
-        "project" to
-            { data ->
-                EntityData.Project(
-                    name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
-                    path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
-                    trust = data.optional("trust", ::readProjectTrust),
-                )
-            },
+        "project" to ::readProject,
         "session" to ::readSession,
         "settings" to
             { data ->
@@ -133,6 +130,13 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
             },
     )
 
+internal fun readProject(data: Fields) =
+    EntityData.Project(
+        name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
+        path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
+        trust = data.optional("trust", ::readProjectTrust),
+    )
+
 internal fun readSession(data: Fields): EntityData.Session {
     val agent = data.string("agent")
     if (!agentId.matches(agent) || agent.length > ProtocolLimits.MAX_AGENT_ID_LENGTH) {
@@ -142,7 +146,12 @@ internal fun readSession(data: Fields): EntityData.Session {
         )
     }
     val state = data.string("state")
+    val archived = data.nullable("archivedAt", ::readCount)
     return EntityData.Session(
+        unread = "unread" in data.json && data.boolean("unread"),
+        archivedAt = archived,
+        pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
+        snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
         project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
         agent = agent,
         title = data.string("title"),

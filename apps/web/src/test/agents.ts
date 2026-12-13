@@ -24,6 +24,11 @@ export const allCapabilities: AgentCapabilities = {
   commands: true,
   images: true,
   files: true,
+  limits: true,
+  limitStop: true,
+  spendReset: true,
+  subagents: true,
+  stopSubagent: true,
 };
 
 const ready = sampleAgents.find((agent) => agent.id === "sample-ready")!;
@@ -77,6 +82,7 @@ export interface AgentSource extends MockSource {
   unqueue: ReturnType<typeof vi.fn<MockSource["unqueue"]>>;
   listModels: ReturnType<typeof vi.fn<MockSource["listModels"]>>;
   listAgents: ReturnType<typeof vi.fn<MockSource["listAgents"]>>;
+  switchAgent: ReturnType<typeof vi.fn<MockSource["switchAgent"]>>;
   setModel: ReturnType<typeof vi.fn<MockSource["setModel"]>>;
   compact: ReturnType<typeof vi.fn<MockSource["compact"]>>;
   setQueue: (session: string, entries: readonly QueueEntry[]) => void;
@@ -132,6 +138,7 @@ export function createAgentSource({
     unqueue: vi.fn(async () => done()),
     listModels: vi.fn(async (agent) => ok(models[agent] ?? [])),
     listAgents: vi.fn(base.listAgents),
+    switchAgent: vi.fn(base.switchAgent),
     setModel: vi.fn(async () => done()),
     compact: vi.fn(async () => done()),
     setQueue(session, entries) {

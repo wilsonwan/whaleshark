@@ -9,11 +9,14 @@ import {
   useOverlays,
   type SettingsPage,
 } from "../shell/overlays";
+import { AgentTools } from "./AgentTools";
+import { UsagePage } from "../usage/UsagePage";
 import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ConnectionsPage } from "./ConnectionsPage";
 import { DictationPage } from "./DictationPage";
+import { WordListPage } from "./WordListPage";
 import { GeneralPage } from "./GeneralPage";
 import { NotificationsPage } from "./NotificationsPage";
 import { addProjectButtonMark, ProjectsPage } from "./ProjectsPage";
@@ -42,7 +45,10 @@ export const settingsCategories: readonly Category[] = [
   },
   {
     title: "Voice",
-    pages: [{ id: "dictation", title: "Dictation", render: () => <DictationPage /> }],
+    pages: [
+      { id: "dictation", title: "Dictation", render: () => <DictationPage /> },
+      { id: "word-list", title: "Word list", render: () => <WordListPage /> },
+    ],
   },
   {
     title: "Workspace",
@@ -50,9 +56,10 @@ export const settingsCategories: readonly Category[] = [
       { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
+      { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
     ],
   },
-  { title: "Activity", pages: [] },
+  { title: "Activity", pages: [{ id: "usage", title: "Usage", render: () => <UsagePage /> }] },
 ];
 
 const pages = settingsCategories.flatMap((category) => category.pages);
@@ -66,10 +73,15 @@ export function SettingsWindow() {
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
   // Back from the Add project dialog it opened, focus returns to the button that opened it.
-  const initialFocus = () =>
-    (getOverlays().focusAddProject &&
-      popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`)) ||
-    true;
+  const initialFocus = () => {
+    const { focusAddProject, addMachine } = getOverlays();
+    if (!focusAddProject) return true;
+    const buttons = popup.current?.querySelectorAll<HTMLElement>(`[${addProjectButtonMark}]`);
+    if (!buttons) return true;
+    return (
+      [...buttons].find((button) => button.dataset.addProject === addMachine) ?? buttons[0] ?? true
+    );
+  };
   return (
     <DialogFrame
       ref={popup}

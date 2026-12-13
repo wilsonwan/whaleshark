@@ -1,9 +1,13 @@
+import { scheduleTools } from "./schedule-tools.ts";
 import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
+import { forgeWriteTools } from "./forge-write-tools.ts";
+import { forgeTools } from "./forge-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
+import { settingsTools } from "./settings-tools.ts";
 import { showPage } from "./show-page.ts";
 import { terminalTools } from "./terminal-tools.ts";
 
@@ -67,6 +71,11 @@ const keepWorking = defineTool({
     try {
       sessions.setHold(session, { reason: input.reason.replace(/\p{Cc}/gu, " "), until });
     } catch (error) {
+      if (error instanceof MethodError && error.code === errorCode.sessionBusy)
+        return {
+          error: "session_busy: Work is moving into a worktree",
+          code: errorCode.sessionBusy,
+        };
       if (!(error instanceof MethodError) || error.code !== errorCode.limitReached) throw error;
       return { error: `${error.code}: ${error.message}`, code: errorCode.limitReached };
     }
@@ -83,6 +92,10 @@ export function firstTools(): ToolEntry[] {
     showPage(),
     ...terminalTools,
     ...sessionTools,
+    ...scheduleTools,
     ...subagentTools,
+    ...settingsTools,
+    ...forgeTools,
+    ...forgeWriteTools,
   ];
 }

@@ -7,6 +7,7 @@ import {
   type ToolOutcome,
   type ToolSessions,
 } from "./catalogue.ts";
+import type { ForgeTools } from "./forge-tools.ts";
 import type { Conversation } from "./session-tools.ts";
 import { callsPerMinute, maxRunningCalls, type Grant, type RunningCall } from "./tokens.ts";
 
@@ -58,6 +59,7 @@ export interface CallRequest {
   signal: AbortSignal;
   /** Resolves once the answer was written or the connection closed. */
   answered?: Promise<void>;
+  scrubGrant?: (text: string) => string;
   load: (names: readonly string[]) => void;
 }
 
@@ -66,6 +68,7 @@ export interface ToolCallsOptions {
   sessions: () => ToolSessions;
   terminals?: () => Terminals;
   conversation?: () => Conversation;
+  forge?: () => ForgeTools;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -104,7 +107,10 @@ export class ToolCalls {
     }
     const parsed = entry.input.safeParse(request.args ?? {});
     if (!parsed.success) {
-      if ((entry.area === "sessions" || entry.area === "subagents") && !entry.core) {
+      if (
+        (entry.area === "sessions" || entry.area === "schedules" || entry.area === "subagents") &&
+        !entry.core
+      ) {
         const bound = parsed.error.issues.find(
           (issue) => issue.code === "too_big" || issue.code === "too_small",
         );
@@ -145,6 +151,8 @@ export class ToolCalls {
             sessions: sessions(),
             terminals: this.#options.terminals?.(),
             conversation: this.#options.conversation?.(),
+            forge: this.#options.forge?.(),
+            scrubGrant: request.scrubGrant,
             logDetail: (detail) => {
               logDetail = detail;
             },

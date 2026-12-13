@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { CheckOptions, TitleOptions } from "./adapter.ts";
 import type { AcpProgram } from "./acp.ts";
 import { readSessionId, type AgentFacts } from "./acp-answers.ts";
+import { authentication } from "./acp-opening.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { modelOptions } from "./acp-models.ts";
 import { AcpLink } from "./acp-stream.ts";
@@ -148,6 +149,7 @@ export async function isolatedAcp<T>(
       sessionId: title ? "the ACP title" : "the ACP model listing",
       log: () => {},
       rawLog: () => {},
+      clock,
       processes: title?.processes ?? {
         add: (id) => {
           pid = id;
@@ -167,7 +169,7 @@ export async function isolatedAcp<T>(
     if (!deletion && !forget) throw new Error(failed);
     if (
       hooks.authMethod !== undefined &&
-      !isObject(await ask("authenticate", { methodId: hooks.authMethod }))
+      !isObject(await ask("authenticate", authentication(hooks)))
     )
       throw new Error(failed);
     const answer = await ask("session/new", {

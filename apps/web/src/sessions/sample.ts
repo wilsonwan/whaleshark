@@ -40,6 +40,7 @@ export const sampleProjects: readonly Project[] = [
 ];
 
 interface Draft {
+  parent?: string;
   startedBy?: string;
   id: string;
   project: string;
@@ -69,6 +70,8 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s02",
+    parent: "s11",
+    startedBy: "s11",
     project: "api-gateway",
     title: "Fix rate-limit retry headers",
     state: "needs-you",
@@ -84,6 +87,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s04",
+    worktree: { branch: "ws/migration", state: "ready" },
     project: "api-gateway",
     title: "Run the vendored migration scripts",
     state: "needs-you",
@@ -126,6 +130,8 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s09",
+    parent: "s05",
+    startedBy: "s05",
     worktree: { branch: "ws/audit", state: "ready" },
     project: "whaleshark",
     title: "Audit WebSocket reconnects",
@@ -141,7 +147,15 @@ const drafts: readonly Draft[] = [
     activity: 22 * minute,
     unread: true,
   },
-  { id: "s11", project: "whaleshark", title: "", state: "idle", activity: 35 * minute },
+  {
+    id: "s11",
+    parent: "s05",
+    startedBy: "s05",
+    project: "whaleshark",
+    title: "",
+    state: "working",
+    activity: 35 * minute,
+  },
   {
     id: "s12",
     project: "whaleshark",
@@ -184,7 +198,7 @@ const drafts: readonly Draft[] = [
     id: "s17",
     project: "whaleshark",
     title: "Profile the sidebar render",
-    state: "idle",
+    state: "error",
     activity: 2 * day,
     snoozed: 4 * minute,
   },
@@ -369,11 +383,16 @@ function build(
   const fields = {
     machine: "local",
     id: draft.id,
+    ...(draft.parent && { parent: draft.parent }),
+    ...(draft.id === "s17" && {
+      limitWait: { resetsAt: start + 4 * minute, action: "snooze" as const },
+    }),
+    ...(draft.id === "s10" && { limitWait: { resetsAt: null, action: "none" as const } }),
     ...(draft.startedBy && { startedBy: draft.startedBy }),
     project: draft.project,
     agent,
     agentName: sampleAgents.find((listed) => listed.id === agent)?.name ?? agent,
-    mode,
+    mode: draft.parent ? ("ask" as const) : mode,
     title: draft.title,
     unread: draft.unread ?? false,
     pinnedAt: draft.pinned === undefined ? null : start - draft.pinned,
@@ -384,7 +403,7 @@ function build(
     model: figure?.model ?? null,
     thinkingLevel: figure?.thinkingLevel ?? null,
     context: contextOf(figure),
-    hold: null,
+    hold: draft.id === "s11" ? { reason: "Waiting for the builds", until: start + hour } : null,
     worktree: draft.worktree ?? null,
     pullRequest: null,
   };
@@ -405,7 +424,7 @@ function build(
   The sample set, with its times relative to `start`. Each working session plays a script once,
   from when the source is made.
 */
-export function sampleSet(start: number): SampleSet {
+export function sampleSet(start: number, machine?: string): SampleSet {
   const timelines = {
     ...Object.fromEntries(drafts.map((draft) => [draft.id, []])),
     ...sampleTimelines(start),
@@ -419,6 +438,6 @@ export function sampleSet(start: number): SampleSet {
     queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),
     settings: sampleSettings,
     scripts: sampleScripts(),
-    folders: sampleFolderTree(),
+    folders: sampleFolderTree(machine),
   };
 }

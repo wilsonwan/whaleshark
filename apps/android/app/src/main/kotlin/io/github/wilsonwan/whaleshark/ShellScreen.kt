@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
@@ -15,9 +16,12 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -56,6 +60,7 @@ internal fun Header(
             Box {
                 Action("Menu", "menu-$title") { open = true }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    CoverConversation()
                     for ((label, action) in menu) DropdownMenuItem(
                         text = { Text(label) },
                         onClick = {
@@ -72,6 +77,7 @@ internal fun Header(
 
 @Composable
 internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
@@ -82,11 +88,15 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 @Composable
 internal fun ShellScreen(shell: Shell) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    val activity = LocalActivity.current as? MainActivity
+    val window = LocalWindowInfo.current
     val machines by shell.machines.collectAsState()
     val message by shell.message.collectAsState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
+    var management by rememberSaveable { mutableStateOf<String?>(null) }
     val permission =
         rememberLauncherForActivityResult(RequestPermission()) { granted ->
             if (!granted) shell.message.value = LAN_REFUSED
@@ -100,6 +110,7 @@ internal fun ShellScreen(shell: Shell) {
         } else shell.connect(entry.id)
     }
     val open: (MachineEntry) -> Unit = {
+        management = null
         selected = it.id
         session = null
         over = null
@@ -114,6 +125,10 @@ internal fun ShellScreen(shell: Shell) {
     }
     val back: () -> Unit = {
         when {
+            management != null -> {
+                val projects = machines?.find { it.entry.id == selected }?.sessions?.projects
+                if (management != "projects" || projects?.back() != true) management = null
+            }
             over != null -> over = null
             session != null -> session = null
             else -> selected = null
@@ -145,6 +160,7 @@ internal fun ShellScreen(shell: Shell) {
                 val panel = machine?.server
                 val inline =
                     key(panel) { machine?.state() }.needsServerCard() &&
+                        management == null &&
                         (opened == null || wide) &&
                         (over == null || (over == "new" && wide))
                 if (panel != null && (over == "server" || inline)) {
@@ -163,6 +179,7 @@ internal fun ShellScreen(shell: Shell) {
                         machine?.entry?.id?.let { "machine/$it" },
                         opened?.let { "session/$it" },
                         over,
+                        management,
                     )
                 val list: @Composable () -> Unit = {
                     MachinesList(
@@ -191,6 +208,8 @@ internal fun ShellScreen(shell: Shell) {
                             val current = machine
                             when (route) {
                                 "machines" -> list()
+                                "projects" -> current?.let { ProjectsScreen(it, back) }
+                                "agents" -> current?.let { AgentsScreen(it, back) }
                                 "server" -> current?.let { ServerScreen(it, dialogs, back) }
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
@@ -216,7 +235,8 @@ internal fun ShellScreen(shell: Shell) {
                                     if (current != null)
                                         key(current.sessions) {
                                             val id =
-                                                if (route.startsWith("session/"))
+                                                if (route == "files") opened
+                                                else if (route.startsWith("session/"))
                                                     route.removePrefix("session/")
                                                 else null
                                             val creating = route == "new"
@@ -237,9 +257,25 @@ internal fun ShellScreen(shell: Shell) {
                                                     if (creating) null else create,
                                                     dialogs,
                                                     { over = "server" },
+                                                    { management = "projects" },
+                                                    { management = "agents" },
                                                 ) {
                                                     over = null
                                                     session = it
+                                                    current.sessions?.let { source ->
+                                                        source.selected.value = it
+                                                        source.reads.open(it) {
+                                                            source.page?.store?.session != it &&
+                                                                window.isWindowFocused &&
+                                                                lifecycle.value ==
+                                                                    Lifecycle.State.RESUMED &&
+                                                                activity?.covers == 0 &&
+                                                                machine?.sessions === source &&
+                                                                session == it &&
+                                                                over == null &&
+                                                                management == null
+                                                        }
+                                                    }
                                                 }
                                             }
                                             if (creating && current.sessions != null)
@@ -249,7 +285,20 @@ internal fun ShellScreen(shell: Shell) {
                                             else if (id == null) Panes(wide, list, sessionsList)
                                             else
                                                 Panes(wide, sessionsList) {
-                                                    ConversationPane(current, id, back)
+                                                    if (
+                                                        route == "files" && current.sessions != null
+                                                    )
+                                                        FilesRoute(
+                                                            current,
+                                                            current.sessions,
+                                                            id,
+                                                            over == route && management == null,
+                                                            back,
+                                                        )
+                                                    else
+                                                        ConversationPane(current, id, back) {
+                                                            over = "files"
+                                                        }
                                                 }
                                         }
                             }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -86,7 +87,9 @@ class FakePhone(private val test: TestScope, fixture: AttachFixture) {
 
     fun machine(entry: MachineEntry, scope: CoroutineScope): MachineConnection {
         var runsHere = false
-        return MachineConnection(entry, parts, scope) { address, person ->
+        return MachineConnection(entry, parts, scope, StandardTestDispatcher(test.testScheduler)) {
+            address,
+            person ->
             assertTrue("Two attempts at once", !runsHere)
             val attempt = FakeAttempt(address, person)
             runsHere = true

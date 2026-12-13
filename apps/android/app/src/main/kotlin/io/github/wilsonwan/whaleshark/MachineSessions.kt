@@ -39,7 +39,11 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    val fileRequests = FileRequests(clock)
+    val rowActions = RowActions(this)
+    val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
+    val projects = MachineProjects(this)
     val models = ModelLists(this)
     val queue = OpenQueue(this)
     val newSession = NewSessionState(this)
@@ -83,6 +87,7 @@ internal class MachineSessions(
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
                 agents.observe(id, snapshot, state as? Connected)
+                projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 fun session(key: String) =
                     snapshot.entities[EntityKey("session", key)]?.data as? EntityData.Session
@@ -97,6 +102,7 @@ internal class MachineSessions(
                     removed
                 }
                 val row = id?.let(::session)
+                if (id != null && row?.unread != true) reads.read(id)
                 if (row != null) newSession.lastProject = row.project
                 newSession.updateDirectory(snapshot)
                 page?.let {

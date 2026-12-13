@@ -37,6 +37,14 @@ export interface ForgeRequest {
   startedAt: number;
   signal: AbortSignal;
   folders?: readonly string[];
+  scrub?: (text: string) => string;
+  writeGuard?: {
+    verifyCheckout: () => Promise<void>;
+    verify: () => Promise<void>;
+    expectedBase?: string;
+    login: string;
+    outcome: { status?: "sent" | "accepted" };
+  };
 }
 
 export interface ForgeRepository {
@@ -386,13 +394,15 @@ export class Forges {
 
   async locate(target: GitTarget, request: ForgeRequest) {
     const { targets, runGit } = this.#options;
-    const run: Run = (command) =>
-      runGit({
+    const run: Run = (command) => {
+      request.signal.throwIfAborted();
+      return runGit({
         ...command,
         startedAt: request.startedAt,
         signal: request.signal,
         timeLimitMs: 30_000,
       });
+    };
     const folder = await targets.folder(target);
     const repository = await targets.repository(run, folder);
     if (!repository)

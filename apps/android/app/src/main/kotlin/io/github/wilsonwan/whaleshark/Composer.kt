@@ -121,6 +121,7 @@ internal fun PermissionControl(
             if (busy) CircularProgressIndicator(Modifier.size(18.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CoverConversation()
             for (offer in offers) {
                 DropdownMenuItem(
                     text = {
@@ -205,7 +206,7 @@ internal fun Composer(
         warning?.let { MessageLine(it) }
         offline?.let { MessageLine(it) }
         controls.failure?.let { MessageLine(it) }
-        DraftAttachments(controls, draft, sending)
+        DraftAttachments(controls.input, draft, sending || reserved)
         problem?.let { MessageLine(it) }
         if (connection != null) {
             QueuedMessages(controls, session, connection, agent)
@@ -307,6 +308,7 @@ private fun SendButton(
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CoverConversation()
             DropdownMenuItem(
                 text = { Text(alternative.label) },
                 onClick = {

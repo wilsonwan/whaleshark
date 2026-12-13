@@ -661,8 +661,17 @@ const scheduleRun = {
   manual: false,
 };
 const scheduleKey = { id: scheduleId };
+const scheduleCheck = {
+  script: "printf work",
+  sha256: "9c41b63eaed0ac3d7b75545cbf06782f6c568531003e495481e680913dbba23e",
+  approved: true,
+};
+const checkedSchedule = { ...schedule, check: scheduleCheck };
 const scheduleExamples = {
-  "schedules.create": { params: [scheduleChange], result: [{ schedule }] },
+  "schedules.create": {
+    params: [scheduleChange, { ...scheduleChange, script: scheduleCheck.script }],
+    result: [{ schedule }, { schedule: checkedSchedule }],
+  },
   "schedules.update": {
     params: [
       {
@@ -671,15 +680,26 @@ const scheduleExamples = {
         target: { kind: "self", session: sessionId },
       },
       { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
+      { ...scheduleKey, script: null },
+      { ...scheduleKey, approveScript: true, scriptSha256: scheduleCheck.sha256 },
     ],
-    result: [{ schedule }],
+    result: [
+      { schedule },
+      { schedule: { ...schedule, check: null } },
+      { schedule: checkedSchedule },
+    ],
   },
   "schedules.get": {
     params: [scheduleKey],
     result: [
       { schedule },
       {
-        schedule: { ...schedule, createdBy: { kind: "agent", session: sessionId }, modeCap: "ask" },
+        schedule: {
+          ...schedule,
+          check: { ...scheduleCheck, approved: false },
+          createdBy: { kind: "agent", session: sessionId },
+          modeCap: "ask",
+        },
       },
     ],
   },
@@ -690,7 +710,32 @@ const scheduleExamples = {
   },
   "schedules.runs": {
     params: [{ ...scheduleKey, before: scheduleRun.id, limit: 10 }],
-    result: [{ runs: [scheduleRun], more: false }],
+    result: [
+      {
+        runs: [
+          { ...scheduleRun, checkMs: 1, checkExit: 0, output: "work", outputCut: false },
+          {
+            ...scheduleRun,
+            id: "aaaaaaaaaaaaaaaaaaaaaa",
+            session: null,
+            outcome: "no-work",
+            checkMs: 1,
+            checkExit: 1,
+          },
+          {
+            ...scheduleRun,
+            id: "bbbbbbbbbbbbbbbbbbbbbb",
+            session: null,
+            outcome: "failed",
+            stage: "check",
+            reason: "signal SIGTERM",
+            checkMs: 1,
+            checkExit: "SIGTERM",
+          },
+        ],
+        more: false,
+      },
+    ],
   },
 };
 const scheduleDirectory = [
@@ -733,6 +778,7 @@ const scheduleDirectory = [
   },
 ];
 const childLimits = { subagentDepth: 5, subagentsRunning: 6, subagentFailures: 2 };
+const agentAccess = { agentSettingsAccess: "widened", agentAnswerScope: "any" };
 const childDirectory = [
   {
     epoch,
@@ -759,6 +805,13 @@ const childDirectory = [
     ],
   },
 ];
+const accessSettings = settings(37, "ask", "trusted");
+const accessChange = {
+  epoch,
+  previous: 36,
+  seq: 37,
+  entities: [{ ...accessSettings, data: { ...accessSettings.data, ...agentAccess } }],
+};
 
 /** Example params and results of `folders.list`. */
 const foldersList = {
@@ -1631,6 +1684,22 @@ const pageItem = {
   removed: page.removed,
 };
 
+const moveToWorktree = {
+  params: [{ session: sessionId, branch: "ws/fix-login", hint: "Fix login" }],
+  result: [
+    {
+      session: {
+        id: sessionId,
+        data: { ...sessionData("done"), worktree: { branch: "ws/fix-login", state: "ready" } },
+      },
+      moved: { paths: 3, untrackedBytes: 280 },
+      copied: { files: 1, bytes: 32, skipped: [], skippedCount: 0, limit: null },
+      left: { count: 1, paths: ["login.ts"] },
+      submodules: { count: 1, paths: ["vendor"] },
+    },
+  ],
+};
+
 const sessionsSwitchAgent = {
   params: [{ session: sessionId, agent: "codex" }],
   result: [{}],
@@ -2271,6 +2340,21 @@ const timelineChanged = [
         from: { session: sessionId },
         automatic: "schedule",
         automaticId: scheduleId,
+      },
+    ],
+  },
+  {
+    session: sessionId,
+    epoch,
+    previous: 77,
+    seq: 78,
+    items: [
+      {
+        ...envelope(78),
+        kind: "user",
+        text: 'The job "Build" in terminal t-job ended with exit code 0 after 1s. Output unavailable.',
+        automatic: "job-ended",
+        automaticId: "t-job",
       },
     ],
   },
@@ -3179,8 +3263,10 @@ const killedTerminal = terminal({
   exit: { code: null, signal: "SIGKILL" },
 });
 const lostTerminal = terminal({ id: "t-6e3f1b94", name: "Terminal 5", state: "lost", offset: 0 });
+const jobTerminal = terminal({ id: "t-job", job: "Build" });
 const allTerminals = [
   runningTerminal,
+  jobTerminal,
   titledTerminal,
   agentTerminal,
   exitedTerminal,
@@ -3197,11 +3283,13 @@ const terminalsCreate = {
     { target: { session: sessionId }, cols: 120, rows: 32 },
     { target: { project: apiId }, cols: 20, rows: 5 },
     { target: { project: apiId }, cols: 400, rows: 200 },
+    { target: { session: sessionId }, cols: 120, rows: 32, job: "Build" },
   ],
   result: [
     { terminal: runningTerminal },
     { terminal: agentTerminal },
     { terminal: titledTerminal },
+    { terminal: jobTerminal },
   ],
 };
 const terminalsAttach = {
@@ -3231,6 +3319,7 @@ const terminalsClose = { params: [{ terminal: "t-4f2a9c1e" }], result: [{}] };
 
 const terminalsChanged = [
   { terminal: runningTerminal },
+  { terminal: jobTerminal },
   { terminal: titledTerminal },
   { terminal: agentTerminal },
   { terminal: exitedTerminal },
@@ -4021,6 +4110,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(oauthExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 7200 + index * 10, examples.params),
     ),
+    ...requests("sessions.moveToWorktree", 2050, moveToWorktree.params),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
@@ -4029,6 +4119,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
+    ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
     ...Object.values(mcpExamples).flatMap((examples, index) =>
@@ -4194,6 +4285,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...Object.values(oauthExamples).flatMap((examples, index) =>
       replies(7200 + index * 10, examples.result),
     ),
+    ...replies(2050, moveToWorktree.result),
+    refusal(2051, "changed", "Files changed during the move. Nothing was moved. Try again."),
     ...replies(3030, sessionsSwitchAgent.result),
     refusal(3031, "not_found", 'No session has the id "gone"'),
     refusal(3032, "session_busy", "Another change to this session is in progress."),
@@ -4237,6 +4330,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       replies(3200 + index * 10, examples.result),
     ),
     refusal(3260, "busy", "A run is starting"),
+    ...replies(3280, settingsUpdate.result),
   ],
   event: [
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -4258,6 +4352,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
     ...scheduleDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
+    { type: "event", name: "directory.changed", data: accessChange },
   ],
   bye: [
     {
@@ -4990,7 +5085,7 @@ export const methodExamples: Record<
   "projects.setTrust": projectsSetTrust,
   "settings.update": {
     ...settingsUpdate,
-    params: [...settingsUpdate.params, childLimits, forwardSetting],
+    params: [...settingsUpdate.params, childLimits, forwardSetting, agentAccess],
   },
   ...mcpExamples,
   "mcp.add": {
@@ -5073,6 +5168,7 @@ export const methodExamples: Record<
   "usage.report": usageReport,
   ...forgeWriteExamples,
   ...oauthExamples,
+  "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
   ...scheduleExamples,
@@ -5085,6 +5181,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    accessChange,
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,

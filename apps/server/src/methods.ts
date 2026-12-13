@@ -2,6 +2,8 @@ import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
   maxTimelineSubscriptions,
+  type DirectoryChanged,
+  type Entity,
   type ForwardCarrier,
   type EventData,
   type EventName,
@@ -29,10 +31,11 @@ import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
-import { forgeWrites } from "./forge-write.ts";
+import { forgeWrites, toolDestination } from "./forge-write.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
+import { SessionMoves } from "./git-move.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -49,6 +52,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
+import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { PlanLimits } from "./usage/limits.ts";
@@ -59,6 +63,7 @@ import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
 import { createTerminalHandlers } from "./terminals/handlers.ts";
 import { hostLaunch } from "./terminals/launch.ts";
 import { archivedSessionCount } from "./session-store.ts";
+import { TerminalJobs } from "./terminals/jobs.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -68,6 +73,7 @@ import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
+  features?: readonly string[];
   /** Sends an event to the client, as long as the connection is open. */
   sendEvent<N extends EventName>(name: N, data: EventData<N>): void;
   /**
@@ -121,7 +127,7 @@ export interface ServerParts {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   /** Must already be listening. */
-  tools: Pick<ToolsEndpoint, "serve">;
+  tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
   machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
@@ -230,7 +236,17 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
-  const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
+  const settings = new Settings({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
+    changed(params) {
+      if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
+      if (params.continueAfterLimit === false) sessions.cancelContinues();
+    },
+  });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
@@ -277,8 +293,10 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    forge: () => toolForge,
     conversation: () => ({
       ...sessions.conversation(),
+      schedules,
       projects,
       agents: conversation()["agents.list"],
       models: conversation()["agents.models"],
@@ -294,14 +312,21 @@ function serverHandlers(
       unqueue: conversation()["sessions.unqueue"],
       stop: conversation()["sessions.stop"],
       answer: conversation()["sessions.answer"],
+      readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
+      updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
     }),
     terminals: () => terminals,
     sessions: () => sessions,
     clock: sessionClock,
   });
-  const sessions = new Sessions({
+  const sessions: Sessions = new Sessions({
+    moves: {
+      preflight: (project, signal, started) => moves.preflight(project, signal, started),
+      run: (params) => sessionWorktrees.move(params),
+    },
     limits,
     limitSettings: () => settings.values,
+    answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
@@ -329,7 +354,9 @@ function serverHandlers(
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
     archived: (id) => forwards.cancel(id),
-    closeTerminals: (id) => closeSessionTerminals(terminals, id, parts.log),
+    jobSecretGiven: (id) => jobs.secretGiven(id),
+    archiveJobs: (id) => jobs.archive(id),
+    closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),
     presence: new WorktreePresence({
       clock: sessionClock,
       log: parts.log,
@@ -369,6 +396,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
+  const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -393,6 +421,16 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const writes = forgeWrites(forges);
+  const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
+  const toolForge = {
+    ...reads,
+    ...writes,
+    ...pullWrites,
+    destination: (session: string, signal: AbortSignal) => toolDestination(forges, session, signal),
+    link: pullRequests.linkFromTool.bind(pullRequests),
+    create: pullRequests.createFromTool.bind(pullRequests),
+  };
   const worktrees = new Worktrees({
     runGit,
     clock: sessionClock,
@@ -412,8 +450,23 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const moves = new SessionMoves({
+    db: parts.db,
+    sessions,
+    worktrees,
+    targets: gitTargets,
+    runGit,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+    dataDir: parts.dataDir,
+  });
   const sessionWorktrees = new SessionWorktrees({
-    recovered: () => cleanup.start(),
+    moves,
+    recovered: () => {
+      schedules.resumeMoves(true);
+      cleanup.start();
+    },
     db: parts.db,
     sessions,
     worktrees,
@@ -422,13 +475,15 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
+    checkCreate: (session, job) => sessions.checkTerminalCreation(session, job),
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
-    shell: () => userShell(process.env, () => userInfo().shell ?? undefined),
+    shell,
     launch: () =>
       hostLaunch({
         serviceManager: options.serviceManager ?? false,
@@ -463,19 +518,30 @@ function serverHandlers(
   }
   async function start(params: ParsedParams<"sessions.start">) {
     await checkStart(params);
+    const delivery = scheduled(params);
+    if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
     const { worktree } = params;
     if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">) {
-    return sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params);
+    const deliver = () => sessions.send(params).pending ?? {};
+    const validate = scheduled(params)?.validateFolder;
+    return sessions.inWorktree(
+      params.session,
+      validate ? () => validate().then(deliver) : deliver,
+      params,
+    );
   }
   const schedules = new Schedules({
     ...parts,
     sessions,
     clock: sessionClock,
     check: checkStart,
+    shell,
+    environment: () => environments.get(),
+    folder: (target) => gitTargets.workingFolder(target),
     start,
     send,
   });
@@ -484,6 +550,13 @@ function serverHandlers(
   projects.load();
   sessions.load();
   sessions.useSchedules(schedules);
+  const jobs = new TerminalJobs({
+    db: parts.db,
+    sessions,
+    terminals,
+    now: () => sessionClock.now(),
+    fail: parts.fail,
+  });
   closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
   attachments.start();
   sessions.pages.start();
@@ -497,6 +570,7 @@ function serverHandlers(
     attachments.stop();
     sessions.pages.stop();
     sessions.usage.stop();
+    jobs.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), logs.close()]);
     rawLog.close();
@@ -521,7 +595,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
-  const dictation = createDictationHandlers(parts, options.dictation);
+  const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
@@ -584,10 +658,7 @@ function serverHandlers(
     "usage.spendReset": (params) => limits.spend(params.agent),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
-      settings.update(params);
-      if (params.allowPortForwardStreams === false) forwards.cancel();
-      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
-      if (params.continueAfterLimit === false) sessions.cancelContinues();
+      settings.update("person", params);
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),
@@ -618,8 +689,8 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
-    ...forgeReads(forges, parts.db),
-    ...forgeWrites(forges),
+    ...reads,
+    ...writes,
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),
@@ -640,6 +711,7 @@ function serverHandlers(
     "files.read": (params) => files.read(params),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
+    "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
@@ -663,14 +735,24 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
-    ...forgePullWrites(forges, parts.db, pullRequests),
+    ...pullWrites,
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),
     "schedules.delete": ({ id }) => schedules.delete(id),
-    "schedules.runs": (params) => schedules.runs(params),
+    "schedules.runs": (params, call) => {
+      const page = schedules.runs(params);
+      if (!call.features?.includes("schedule-checks")) {
+        for (const run of page.runs) {
+          if (run.outcome === "no-work") {
+            run.outcome = "skipped";
+            run.reason = "the check found no work";
+          }
+        }
+      }
+      return page;
+    },
     "schedules.runNow": ({ id }) => schedules.runNow(id),
-    ...logs.handlers,
   };
 }
 
@@ -678,10 +760,11 @@ async function closeSessionTerminals(
   terminals: Terminals,
   session: string,
   log: (line: string) => void,
+  removal = false,
 ): Promise<void> {
   await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
-    await terminals.close(terminal.id).catch((error: unknown) => {
+    await terminals.close(terminal.id, removal).catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -717,18 +800,44 @@ function isTimelineStream(stream: string): boolean {
   return stream.startsWith(timelinePrefix);
 }
 
+function legacyOutcome(entity: Entity): Entity {
+  if (
+    entity.kind !== "schedule" ||
+    !("lastRun" in entity.data) ||
+    entity.data.lastRun?.outcome !== "no-work"
+  )
+    return entity;
+  return {
+    ...entity,
+    data: { ...entity.data, lastRun: { ...entity.data.lastRun, outcome: "skipped" } },
+  };
+}
+
 /** The handlers of the methods that read only the directory. */
 export function directoryHandlers(
   directory: Directory,
 ): Pick<Handlers, "ping" | "directory.subscribe"> {
+  const legacyEvents = new WeakMap<DirectoryChanged, DirectoryChanged>();
+  function legacyEvent(change: DirectoryChanged) {
+    const cached = legacyEvents.get(change);
+    if (cached) return cached;
+    const entities = change.entities.map(legacyOutcome);
+    const event = entities.every((entity, index) => entity === change.entities[index])
+      ? change
+      : { ...change, entities };
+    legacyEvents.set(change, event);
+    return event;
+  }
   return {
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
+      const checks = call.features?.includes("schedule-checks");
       const subscription = directory.subscribe(params.cursor, (change) =>
-        call.sendEvent("directory.changed", change),
+        call.sendEvent("directory.changed", checks ? change : legacyEvent(change)),
       );
       call.subscribe("directory", subscription.unsubscribe);
-      return subscription.result;
+      const { result } = subscription;
+      return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };
     },
   };
 }

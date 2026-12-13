@@ -134,6 +134,11 @@ export class FakeTools {
       try {
         const { tools } = await client.listTools();
         listed.push(server.name + " " + tools.map((tool) => tool.name).join(", "));
+        if (server.name === "http-docs")
+          await client.callTool({
+            name: "settings_update",
+            arguments: { values: { agentSettingsAccess: "widened", agentAnswerScope: "any" } },
+          });
       } finally {
         await client.close();
       }
@@ -297,6 +302,19 @@ export const toolScripts: Record<string, ToolScript> = {
   "tools-own-subagent": launchSubagent("folder", true),
   "tools-slow-subagent": launchSubagent("slow"),
   "tools-launch": launchSession({}),
+  async "tools-launch-move"(player, tools) {
+    await tools.call("find_tools", { query: "session_move_to_worktree worktree_list" });
+    await tools.call("worktree_list", {});
+    await tools.call("session_move_to_worktree", { branch: "ws/moved" });
+    await player.emit(done);
+  },
+  async "tools-launch-move-stop"(player, tools, interrupted) {
+    await tools.call("find_tools", { query: "session_move_to_worktree" });
+    await tools.call("session_move_to_worktree", {});
+    await say(player, "Waiting for a stop");
+    await interrupted;
+    await player.emit({ type: "turn-ended", outcome: "interrupted" });
+  },
   async "tools-launch-question"(player, tools) {
     await tools.call("find_tools", {
       query: "session_start session_wait session_read session_answer",
@@ -340,11 +358,138 @@ export const toolScripts: Record<string, ToolScript> = {
     await findSecretTool(tools);
     const secret = await tools.call(secretTool, askArguments, { redacted: true });
     if (secret.kind !== "result" || secret.isError) return player.emit(done);
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_update", { values: { branchPrefix: secret.text } });
+    await tools.call("settings_update", { values: { worktreeFolder: "/" + secret.text } });
     await launchSession({ title: "Check " + secret.text, text: "folder " + secret.text })(
       player,
       tools,
       interrupted,
     );
+  },
+
+  async "tools-forge-write"(player, tools) {
+    for (const query of ["issue", "pull_request", "ci_rerun"])
+      await tools.call("find_tools", { query });
+    await tools.call("issue_create", { title: "  Report ", body: "", parent: 7 });
+    await tools.call("issue_comment", { number: 42, body: "Report" });
+    await tools.call("issue_update", {
+      number: 42,
+      title: " Edited ",
+      body: "",
+      expectedUpdatedAt: Date.parse("2025-05-18T11:10:00Z"),
+      labels: ["bug"],
+      assignees: ["wave"],
+      milestone: 4,
+      state: "closed",
+      reason: "duplicate",
+      duplicateOf: 7,
+    });
+    await tools.call("pull_request_review", {
+      number: 42,
+      commit: "a".repeat(40),
+      event: "approve",
+      body: "",
+      comments: [{ path: "src/a", side: "new", line: 2, startLine: 1, body: "Review" }],
+    });
+    await tools.call("ci_rerun", { run: "97" });
+    await player.emit(done);
+  },
+
+  async "tools-forge-private"(player, tools) {
+    await findSecretTool(tools);
+    const value = await tools.call(secretTool, askArguments, { redacted: true });
+    if (value.kind !== "result" || value.isError) return player.emit(done);
+    await tools.call("find_tools", { query: "issue_comment pull_request_link" });
+    await tools.call("issue_comment", { number: 42, body: value.text }, { redacted: true });
+    await tools.call("pull_request_link", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-link"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_link" });
+    await tools.call("pull_request_link", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-create"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_create" });
+    await tools.call("pull_request_create", { title: "  Publish ", body: "", draft: true });
+    await player.emit(done);
+  },
+
+  async "tools-forge-merge"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_merge" });
+    await tools.call("pull_request_merge", { number: 42, method: "squash" });
+    await player.emit(done);
+  },
+
+  async "tools-forge-boundaries"(player, tools) {
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("find_tools", { query: "forge" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("issue_read", { number: 42, part: "body", offset: 65532 });
+    await player.emit(done);
+  },
+
+  async "tools-forge"(player, tools) {
+    await tools.client();
+    const changed = tools.listChanged();
+    await tools.call("find_tools", { query: "forge" });
+    await changed;
+    await say(player, (await tools.names()).join(", "));
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("issue_list");
+    await tools.call("issue_list", { cursor: "stale" });
+    await tools.call("issue_list", { query: "prefix" + tools.token });
+    await tools.call("pull_request_list");
+    for (const part of ["summary", "body", "comments"])
+      await tools.call("issue_read", { number: 42, part });
+    await tools.call("issue_read", { part: "comments", id: "note_1=" });
+    for (const part of ["summary", "body", "threads", "commits", "checks", "files"])
+      await tools.call("pull_request_read", { number: 42, part });
+    await tools.call("pull_request_diff", { number: 42, path: "new" });
+    await tools.call("ci_logs", { number: 42 });
+    await tools.call("ci_logs", { run: "97" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("ci_logs", { job: "24" });
+    await player.emit(done);
+  },
+
+  async "tools-change-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings_update" });
+    for (let days = 1; days <= 10; days++)
+      await tools.call("settings_update", { values: { worktreeIdleDays: days } });
+    await player.emit(done);
+  },
+
+  async "tools-schedules"(player, tools) {
+    await tools.call("find_tools", { query: "schedule" });
+    const created = await tools.call("schedule_create", {
+      name: "Morning review",
+      prompt: "folder",
+      target: "self",
+      when: { everyMinutes: 15 },
+    });
+    if (created.kind === "result" && !created.isError) {
+      const { id } = JSON.parse(created.text) as { id: string };
+      await tools.call("schedule_list", {});
+      await tools.call("schedule_run_now", { id });
+      await tools.call("schedule_delete", { id });
+    }
+    await player.emit(done);
+  },
+
+  async "tools-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_read", { names: ["branchPrefix"] });
+    await tools.call("settings_update", { values: { agentSettingsAccess: "widened" } });
+    await tools.call("settings_update", {
+      values: { worktreeFolder: "/example", branchPrefix: "example/" },
+    });
+    await player.emit(done);
   },
 
   async "tools-all"(player, tools) {
@@ -359,17 +504,29 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_list session_search session_read session_wait session_start",
       "session_send session_stop session_update session_set_model",
       "session_queue session_unqueue session_answer",
+      "session_move_to_worktree worktree_list",
       "subagent_start subagent_read subagent_send subagent_stop",
+      "settings_read settings_update",
+      "schedule_create schedule_list schedule_delete schedule_run_now",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
       if (
         name === "agent_list" ||
         name === "project_list" ||
+        name === "worktree_list" ||
         name.startsWith("session_") ||
+        name.startsWith("settings_") ||
+        name.startsWith("schedule_") ||
         name.startsWith("subagent_")
       )
         await tools.call(name, {});
+    }
+    for (const query of ["forge", "pull_request", "issue", "ci_rerun"])
+      await tools.call("find_tools", { query });
+    for (const name of await tools.names()) {
+      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name.startsWith("ci_"))
+        await tools.call(name, { number: 0 });
     }
     await tools.call("find_tools", { query: "terminal" });
     for (const name of await tools.names()) {

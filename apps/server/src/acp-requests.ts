@@ -141,6 +141,7 @@ interface Sink {
   report(event: AdapterEvent): void;
   log(line: string): void;
   overflow(): void;
+  onceOnly?: boolean;
   verified(): boolean;
   preAllowed?(call: Fields): boolean;
 }
@@ -180,7 +181,11 @@ export class AcpRequests {
     const merged = this.#mapping.permission(toolCall, child, params.sessionId);
     if (!merged) return cancelled;
     const { call, subject, meta } = merged;
-    const { ordinary, trust } = permissionKind(call, meta, params);
+    const { ordinary, trust } = permissionKind(
+      this.#sink.onceOnly ? { kind: call.kind, name: call.name } : call,
+      meta,
+      params,
+    );
     if (opening && (!trust || (call.kind !== null && call.kind !== "other"))) return cancelled;
     if (
       markedSecret(params) ||
@@ -193,7 +198,7 @@ export class AcpRequests {
       this.#unshown();
       return cancelled;
     }
-    const eligible = usable(options);
+    const eligible = usable(options).filter((option) => !this.#sink.onceOnly || !option.always);
     if (
       !advance &&
       !child &&

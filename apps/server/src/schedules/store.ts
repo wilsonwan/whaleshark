@@ -1,5 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import { z } from "zod";
 import {
   errorCode,
   scheduleSchema,
@@ -9,6 +10,7 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { stdoutLimit } from "./check.ts";
 
 export function newId() {
   return randomBytes(16).toString("base64url");
@@ -16,10 +18,26 @@ export function newId() {
 
 type Row = Record<string, SQLOutputValue>;
 
+const heldReport = z.object({
+  kind: z.literal("work"),
+  checkMs: scheduleRunSchema.shape.checkMs.unwrap(),
+  output: z.string().refine((text) => Buffer.byteLength(text) <= stdoutLimit),
+  outputCut: z.boolean(),
+});
+export type HeldReport = z.output<typeof heldReport>;
+const heldSchedule = scheduleSchema.extend({ report: heldReport.optional() });
+
+export function scriptCheck(script: string | null | undefined, approved: boolean) {
+  return script == null
+    ? null
+    : { script, approved, sha256: createHash("sha256").update(script).digest("hex") };
+}
+
 function readSchedule(row: Row) {
   return scheduleSchema.parse({
     ...JSON.parse(String(row.definition)),
     id: row.id,
+    check: scriptCheck(row.script as string | null, !!row.script_approved),
     enabled: !!row.enabled,
     nextDueAt: row.next_due_at,
     updatedAt: row.updated_at,
@@ -30,6 +48,7 @@ function readSchedule(row: Row) {
 function readRun(row: Row) {
   return scheduleRunSchema.parse({
     ...row,
+    ...JSON.parse(String(row.check_result ?? "{}")),
     manual: !!row.manual,
     dueAt: row.due_at,
     startedAt: row.started_at,
@@ -45,6 +64,14 @@ export class ScheduleStore {
   #db: DatabaseSync;
   constructor(db: DatabaseSync) {
     this.#db = db;
+  }
+
+  has(id: string) {
+    return !!this.#db.prepare("SELECT 1 FROM schedules WHERE id=?").get(id);
+  }
+
+  sessionProject(id: string) {
+    return this.#db.prepare("SELECT project_id FROM sessions WHERE id=?").get(id)?.project_id;
   }
 
   hasSession(id: string) {
@@ -84,13 +111,13 @@ export class ScheduleStore {
       throw new MethodError(errorCode.limitReached, "This session already has 5 schedules");
   }
 
-  save({ id, enabled, nextDueAt, updatedAt, disabledReason, ...definition }: Schedule) {
+  save({ id, enabled, nextDueAt, updatedAt, disabledReason, check, ...definition }: Schedule) {
     const { createdBy } = definition;
     this.#db
-      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason)
-      VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
+      .prepare(`INSERT INTO schedules(id,definition,creator,enabled,next_due_at,updated_at,disabled_reason,script,script_approved)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,
       enabled=excluded.enabled,next_due_at=excluded.next_due_at,updated_at=excluded.updated_at,
-      disabled_reason=excluded.disabled_reason`)
+      disabled_reason=excluded.disabled_reason,script=excluded.script,script_approved=excluded.script_approved`)
       .run(
         id,
         JSON.stringify(definition),
@@ -99,10 +126,17 @@ export class ScheduleStore {
         nextDueAt,
         updatedAt,
         disabledReason,
+        check?.script ?? null,
+        Number(check?.approved ?? false),
       );
   }
 
   remove(id: string) {
+    this.#db
+      .prepare(
+        "DELETE FROM worktree_move_deliveries WHERE run IN (SELECT id FROM schedule_runs WHERE schedule=?)",
+      )
+      .run(id);
     if (!this.#db.prepare("DELETE FROM schedules WHERE id=?").run(id).changes)
       throw new MethodError(errorCode.notFound, "No such schedule");
   }
@@ -140,6 +174,12 @@ export class ScheduleStore {
       .get(id);
   }
 
+  recentManual(id: string, now: number) {
+    return !!this.#db
+      .prepare("SELECT 1 FROM schedule_runs WHERE schedule=? AND manual=1 AND started_at>?")
+      .get(id, now - 60_000);
+  }
+
   insert(run: ScheduleRun) {
     if (!run.manual) {
       const claim = this.#db
@@ -164,14 +204,46 @@ export class ScheduleStore {
     return true;
   }
 
+  holdForMove(id: string, schedule: Schedule, report?: HeldReport) {
+    this.#db
+      .prepare(
+        "INSERT INTO worktree_move_deliveries(run,definition) VALUES(?,?) ON CONFLICT(run) DO UPDATE SET definition=excluded.definition",
+      )
+      .run(id, JSON.stringify({ ...schedule, report }));
+  }
+
+  heldForMoves() {
+    return this.#db
+      .prepare(`SELECT schedule_runs.*,definition FROM worktree_move_deliveries
+      JOIN schedule_runs ON schedule_runs.id=worktree_move_deliveries.run ORDER BY sequence`)
+      .all()
+      .map((row) => {
+        const { report, ...schedule } = heldSchedule.parse(JSON.parse(String(row.definition)));
+        return { run: readRun(row), schedule, report };
+      });
+  }
+
+  releaseMove(id: string) {
+    this.#db.prepare("DELETE FROM worktree_move_deliveries WHERE run=?").run(id);
+  }
+
   created(id: string, session: string) {
+    this.releaseMove(id);
     this.#db.prepare("UPDATE schedule_runs SET session=? WHERE id=?").run(session, id);
   }
 
   finish(run: ScheduleRun) {
+    this.releaseMove(run.id);
+    const { stage, checkMs, checkExit, output, outputCut } = run;
+    const result =
+      checkMs === undefined
+        ? null
+        : JSON.stringify({ stage, checkMs, checkExit, output, outputCut });
     this.#db
-      .prepare("UPDATE schedule_runs SET ended_at=?,outcome=?,session=?,reason=? WHERE id=?")
-      .run(run.endedAt, run.outcome, run.session, run.reason, run.id);
+      .prepare(
+        "UPDATE schedule_runs SET ended_at=?,outcome=?,session=?,reason=?,check_result=? WHERE id=?",
+      )
+      .run(run.endedAt, run.outcome, run.session, run.reason, result, run.id);
     this.prune(run.schedule);
   }
 
@@ -186,7 +258,7 @@ export class ScheduleStore {
   interrupt(now: number) {
     return this.#db
       .prepare(`UPDATE schedule_runs SET ended_at=?,outcome='interrupted',reason='the server stopped during the run'
-      WHERE ended_at IS NULL RETURNING *`)
+      WHERE ended_at IS NULL AND id NOT IN (SELECT run FROM worktree_move_deliveries) RETURNING *`)
       .all(now)
       .map(readRun);
   }

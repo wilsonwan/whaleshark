@@ -52,6 +52,8 @@ type Reply<T> = T | Promise<T>;
 
 export interface AcpLinkOptions {
   token?: string;
+  onNotification?: (method: string, params: unknown, early: boolean) => boolean;
+  onInvalidLine?: () => void;
   write: (text: string, written: () => void) => void;
   pauseOutput: () => void;
   resumeOutput: () => void;
@@ -149,7 +151,8 @@ export class AcpLink {
   #replayed = 0;
   #closed = false;
   #ended = false;
-  #waiting: string[] = [];
+  #waiting: (string | { early: string })[] = [];
+  #openingWritten = false;
   #holding = false;
   #delivered = false;
   #paused = false;
@@ -179,8 +182,16 @@ export class AcpLink {
         const sent: unknown = JSON.parse(text);
         const replyId =
           isRecord(sent) && isId(sent.id) && !("method" in sent) ? sent.id : undefined;
-        if (replyId === undefined) options.write(text, () => {});
-        else {
+        if (replyId === undefined) {
+          const opening =
+            isRecord(sent) &&
+            (sent.method === "session/new" ||
+              sent.method === "session/load" ||
+              sent.method === "session/resume");
+          options.write(text, () => {
+            if (opening) this.#openingWritten = true;
+          });
+        } else {
           this.#writing.add(replyId);
           options.write(text, () => this.#writing.delete(replyId));
           this.#received.get(replyId)?.queued?.();
@@ -414,12 +425,15 @@ export class AcpLink {
   }
 
   #tooLong(): void {
+    this.#options.onInvalidLine?.();
     this.writeRaw(`(a line over ${maxLineBytes / 1024 / 1024} MiB was left out)`);
     this.#options.drop(`a line from the agent over ${maxLineBytes / 1024 / 1024} MiB`);
   }
 
   #line(line: string): void {
-    this.#waiting.push(line);
+    this.#waiting.push(
+      this.#options.onNotification && !this.#openingWritten ? { early: line } : line,
+    );
     this.#drain();
   }
 
@@ -466,7 +480,8 @@ export class AcpLink {
     this.#onFinished();
   }
 
-  #passToLibrary(line: string): boolean {
+  #passToLibrary(entry: string | { early: string }): boolean {
+    let line = typeof entry === "string" ? entry : entry.early;
     if (line.trim() === "") return false;
     if (Buffer.byteLength(line) > maxLineBytes) {
       this.#tooLong();
@@ -484,12 +499,39 @@ export class AcpLink {
         line = JSON.stringify(parsed);
       }
     } catch {
-      this.writeRaw(this.#output ? "(an unreadable line was left out)" : line);
+      this.#options.onInvalidLine?.();
+      this.writeRaw(
+        this.#output || this.#options.onInvalidLine ? "(an unreadable line was left out)" : line,
+      );
       this.#options.drop("a line from the agent that is not JSON");
       return false;
     }
     const message = classify(parsed);
+    if (
+      isRecord(parsed) &&
+      typeof parsed.method === "string" &&
+      this.#options.onNotification?.(
+        parsed.method,
+        message?.kind === "notification" || message?.kind === "update" ? parsed.params : undefined,
+        typeof entry !== "string",
+      )
+    )
+      return false;
     let logged = line;
+    if (
+      isRecord(parsed) &&
+      "error" in parsed &&
+      ((isRecord(parsed.error) && "data" in parsed.error) ||
+        (isId(parsed.id) && this.#sent.get(parsed.id) === "session/prompt"))
+    ) {
+      logged = JSON.stringify({
+        id: isId(parsed.id) ? parsed.id : undefined,
+        error:
+          message?.kind === "response" && isRecord(parsed.error)
+            ? { code: parsed.error.code, message: parsed.error.message }
+            : true,
+      });
+    }
     let params: unknown;
     if (
       isRecord(parsed) &&
@@ -525,7 +567,7 @@ export class AcpLink {
         "a line from the agent that is not a request, a response or a notification",
       );
     } else if (message.kind === "update") {
-      this.#update(line, message.params);
+      this.#update(logged, message.params);
     } else if (message.kind === "notification") {
       this.writeRaw(logged);
       this.#options.drop("a notification from the agent that Whaleshark does not use");
@@ -552,6 +594,31 @@ export class AcpLink {
     if (this.#replaying) {
       this.#replayed++;
       return;
+    }
+    if (
+      isRecord(params) &&
+      isRecord(params.update) &&
+      params.update.sessionUpdate === "usage_update" &&
+      "cost" in params.update
+    ) {
+      const { cost, used, size } = params.update;
+      const usd =
+        isRecord(cost) && cost.currency === "USD" && typeof cost.amount === "number"
+          ? cost.amount
+          : undefined;
+      line = JSON.stringify({
+        jsonrpc: "2.0",
+        method: updateMethod,
+        params: {
+          sessionId: typeof params.sessionId === "string" ? params.sessionId : undefined,
+          update: {
+            sessionUpdate: "usage_update",
+            used: typeof used === "number" ? used : undefined,
+            size: typeof size === "number" ? size : undefined,
+            cost: usd === undefined ? undefined : { usd },
+          },
+        },
+      });
     }
     if (!this.#output?.omitText && !this.#batch.add(line)) this.writeRaw(line);
     try {

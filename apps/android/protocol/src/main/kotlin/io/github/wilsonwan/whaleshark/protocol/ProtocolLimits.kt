@@ -27,6 +27,9 @@ object ProtocolLimits {
     const val MAX_FORGE_LOG_BYTES = 1024 * 1024
     const val MAX_ITEM_ID_LENGTH = 100
     const val MAX_NOTICE_LENGTH = 4000
+    const val MAX_TITLE_LENGTH = 100
+    const val MAX_TITLE_INPUT_LENGTH = 1000
+    const val MAX_SNOOZE_MS = 366L * 24 * 60 * 60 * 1000
     const val MAX_HOLD_REASON_LENGTH = 80
     const val MAX_REQUEST_TITLE_LENGTH = 200
     const val MAX_REQUEST_REASON_LENGTH = 4000
@@ -55,6 +58,8 @@ object ProtocolLimits {
     const val MAX_COMPACTION_ERROR_LENGTH = 4000
     const val MAX_QUEUE_ENTRY_ID_LENGTH = 64
     const val MAX_QUEUE_ENTRY_KIND_LENGTH = 64
+    const val MAX_DATA_BYTES = 1024 * 1024
+    const val MAX_UPLOAD_TRANSFER = 2_147_483_647
     const val MAX_ATTACHMENT_ID_LENGTH = 64
     const val MAX_ATTACHMENT_NAME_LENGTH = 255
     const val MAX_MESSAGE_ATTACHMENTS = 10
@@ -65,6 +70,18 @@ object ProtocolLimits {
     const val MAX_COMMAND_NAME_LENGTH = 100
     const val MAX_COMMAND_HINT_LENGTH = 200
     const val MAX_COMMAND_DESCRIPTION_LENGTH = 1000
+    const val MAX_FILES_ENTRIES_READ = 20_000
+    const val MAX_FILES_LISTED = 5000
+    const val MAX_FILES_LISTED_BYTES = 8 * 1024 * 1024
+    const val MAX_FILE_PAGE_BYTES = 1024 * 1024
+    const val MAX_FILE_VERSION_LENGTH = 200
+    const val MAX_SEARCH_QUERY_LENGTH = 1000
+    const val MAX_SEARCH_LINES = 2000
+    const val MAX_SEARCH_LINES_PER_FILE = 100
+    const val MAX_SEARCH_FILES = 500
+    const val MAX_SEARCH_BYTES = 8 * 1024 * 1024
+    const val MAX_SEARCH_LINE_LENGTH = 400
+    const val SEARCH_CONTEXT_BEFORE = 100
     const val MAX_FIND_QUERY_LENGTH = 200
     const val MAX_FIND_PATHS = 50
     const val MAX_MESSAGE_LENGTH = 100_000

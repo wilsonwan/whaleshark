@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark.protocol
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 
 data class AgentCommand(val name: String, val hint: String?, val description: String?)
 
@@ -44,13 +43,7 @@ internal fun readFoundFiles(f: Fields): FoundFiles {
     val files = paths.mapIndexed { index, value ->
         val at = "${f.at("paths")}[$index]"
         val path = readText(value, at, Limits.MAX_PATH_LENGTH)
-        if (
-            '\u0000' in path ||
-                path.split('/').any {
-                    it.isEmpty() || it == "." || it == ".." || it.lowercase() == ".git"
-                }
-        )
-            invalid(at, "expected a relative path inside the repository")
+        if (!validFilePath(path)) invalid(at, "expected a relative path inside the repository")
         path
     }
     return FoundFiles(files, f.boolean("complete"))
@@ -64,12 +57,7 @@ fun findFiles(target: FileTarget, query: String) =
         SessionMethods.findFiles,
         buildJsonObject {
             require(query.codePointCount(0, query.length) <= Limits.MAX_FIND_QUERY_LENGTH)
-            putJsonObject("target") {
-                when (target) {
-                    is FileTarget.Session -> put("session", entityId(target.id))
-                    is FileTarget.Project -> put("project", entityId(target.id))
-                }
-            }
+            fileTarget(target)
             put("query", query)
         },
     )

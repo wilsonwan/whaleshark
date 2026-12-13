@@ -23,7 +23,7 @@ type TextPart = {
   bytes: number;
   length: number;
   rebuilt: boolean;
-  replay: string;
+  replay?: { remaining: string; bufferedOnly: boolean };
 };
 type OpenPart = TextPart | ToolCall;
 
@@ -243,21 +243,29 @@ export class OpenCodeTurn {
   #fragment(group: Group, type: string, data: Fields, buffered: boolean): void {
     const message = messageID(data.assistantMessageID);
     const key = textKey(message, group, data.ordinal);
-    if (this.#finished.has(key) || type.endsWith(".started")) return;
+    if (this.#finished.has(key)) return;
+    if (type.endsWith(".started")) {
+      const current = this.#open.get(key);
+      if (current && "length" in current && current.rebuilt)
+        current.replay = { remaining: current.text, bufferedOnly: false };
+      return;
+    }
     const model = this.#step?.id === message ? this.#step.model : null;
     if (type.endsWith(".ended")) return this.#text(key, group, model, text(data.text));
     let delta = text(data.delta);
     if (!this.#open.has(key)) this.#text(key, group, model, "", "streaming");
     const current = this.#open.get(key);
     if (!current || "tool" in current) return;
-    if (buffered && current.replay) {
-      if (current.replay.startsWith(delta)) {
-        current.replay = current.replay.slice(delta.length);
+    const replay = current.replay;
+    if (replay && (buffered || !replay.bufferedOnly)) {
+      if (replay.remaining.startsWith(delta)) {
+        replay.remaining = replay.remaining.slice(delta.length);
+        replay.bufferedOnly = false;
         return;
       }
-      if (delta.startsWith(current.replay)) delta = delta.slice(current.replay.length);
-      current.replay = "";
+      if (delta.startsWith(replay.remaining)) delta = delta.slice(replay.remaining.length);
     }
+    current.replay = undefined;
     append(current, delta);
     this.#sink.report({ type: "text-appended", key, text: delta });
   }
@@ -274,16 +282,17 @@ export class OpenCodeTurn {
     const streaming = source === "streaming" || source === "rebuilt";
     if (previous && (previous.rebuilt || source) && previous.length > value.length) {
       previous.rebuilt = true;
-      previous.replay = "";
+      previous.replay = undefined;
       if (streaming || previous.text.length !== previous.length) return;
       value = previous.text;
     }
     let part: TextPart | undefined;
     if (streaming) {
-      part = { text: "", bytes: 0, length: 0, rebuilt: source === "rebuilt", replay: "" };
+      part = { text: "", bytes: 0, length: 0, rebuilt: source === "rebuilt" };
       append(part, value);
       // OpenCode overlays live text in a snapshot, including deltas already queued on the new stream.
-      if (part.rebuilt && group === "text") part.replay = part.text.slice(previous?.length ?? 0);
+      if (part.rebuilt)
+        part.replay = { remaining: part.text.slice(previous?.length ?? 0), bufferedOnly: true };
     }
     this.#publish(
       key,
