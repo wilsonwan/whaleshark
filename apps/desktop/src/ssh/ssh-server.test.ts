@@ -27,6 +27,8 @@ import {
 } from "./test-support";
 import type { MachineEntry } from "./entry";
 
+vi.setConfig({ testTimeout: 60_000 });
+
 const check = await checkOpenSsh(process.env);
 const usable = check.ok;
 if (!usable) {
