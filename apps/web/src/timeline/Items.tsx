@@ -16,6 +16,7 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { AgentSwitchLine } from "./AgentSwitchLine";
 import { CompactionLine } from "./CompactionLine";
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
@@ -181,6 +182,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "compaction":
       content = <CompactionLine item={item} />;
+      break;
+    case "agent-switch":
+      content = <AgentSwitchLine item={item} />;
       break;
     case "notice":
       content = (

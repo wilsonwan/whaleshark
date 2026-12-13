@@ -41,7 +41,7 @@ export function checkJob(path: string, app: unknown, html: unknown, details: unk
   return link;
 }
 
-function status(value: unknown): ForgeRunSummary["status"] {
+export function runStatus(value: unknown): ForgeRunSummary["status"] {
   switch (value) {
     case "requested":
     case "pending":
@@ -79,7 +79,7 @@ function result(value: unknown): ForgeRunSummary["result"] {
 }
 
 function progress(data: Node, start: unknown) {
-  const state = status(data.status);
+  const state = runStatus(data.status);
   return {
     status: state,
     result: state === "completed" ? result(data.conclusion) : null,

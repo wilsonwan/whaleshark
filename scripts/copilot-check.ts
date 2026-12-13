@@ -14,6 +14,7 @@ import { permissionKind } from "../apps/server/src/acp-requests.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
 import type { SessionState, TimelineItem } from "../packages/protocol/src/index.ts";
+import { judgement } from "./acp-conversation-check.ts";
 import { approvalNotes } from "./acp-approvals-check.ts";
 import {
   maxListed,
@@ -242,12 +243,31 @@ function copilotSession(entries: readonly AcpLogged[]) {
   let prompted = false;
   let resumedPrompt = false;
   let background = false;
+  let tier: string | undefined;
+  let tierChanged = false;
+  let tierMissing = false;
+  function observeTier(body: Fields) {
+    const choices = Array.isArray(body.configOptions)
+      ? body.configOptions.filter(
+          (option: unknown) => isFields(option) && option.id === "contextTier",
+        )
+      : [];
+    if (!choices.length) {
+      tierMissing = true;
+      return;
+    }
+    const current = readId(fields(choices[0]).currentValue);
+    tierChanged ||= choices.length !== 1 || !current || (tier !== undefined && tier !== current);
+    tier ??= current;
+  }
   let classification = "not reported";
   let capabilities = "not seen";
   for (const { direction, message } of entries) {
     const { method, id } = message;
     const params = fields(message.params);
     if (direction === "to") {
+      if (method === "session/set_config_option" && params.configId === "contextTier")
+        tierChanged = true;
       if (modeSelection(method)) {
         verified = false;
         safe &&=
@@ -277,6 +297,7 @@ function copilotSession(entries: readonly AcpLogged[]) {
     if (method === "session/update" && params.sessionId === sessionId) {
       const update = fields(params.update);
       if (update.sessionUpdate === "config_option_update") {
+        observeTier(update);
         safe &&= policyChoice(update)?.current === true;
       }
       if (update.sessionUpdate === "current_mode_update" && update.currentModeId !== "interactive")
@@ -306,6 +327,7 @@ function copilotSession(entries: readonly AcpLogged[]) {
         : !!sessionId &&
           fields(request.params).sessionId === sessionId &&
           (body.sessionId === undefined || body.sessionId === sessionId);
+      if (initialized && matching && succeeded) observeTier(body);
       target = initialized && matching && succeeded ? choice?.target : undefined;
       safe &&= !!target;
       initialized = false;
@@ -315,6 +337,7 @@ function copilotSession(entries: readonly AcpLogged[]) {
     } else if (modeSelection(request.method)) {
       const params = fields(request.params);
       const reply = policyChoice(body);
+      if (succeeded && params.sessionId === sessionId) observeTier(body);
       verified =
         succeeded &&
         params.sessionId === sessionId &&
@@ -331,6 +354,16 @@ function copilotSession(entries: readonly AcpLogged[]) {
   }
   return {
     sessionId,
+    tierCheck: judgement(
+      "unchanged context tier",
+      tierChanged
+        ? false
+        : !tier
+          ? "unsupported"
+          : tierMissing || !resumedPrompt || !prompted || !safe || !verified
+            ? "unverified"
+            : true,
+    ),
     verified: safe && verified,
     prompted,
     resumedPrompt,
@@ -379,8 +412,16 @@ export function copilotApprovalTurn(
 
 export function copilotReport(log: readonly AcpLogged[], session: string) {
   const entries = log.filter((e) => e.session === session);
-  const { sessionId, verified, prompted, resumedPrompt, capabilities, classification, background } =
-    copilotSession(entries);
+  const {
+    sessionId,
+    verified,
+    prompted,
+    resumedPrompt,
+    capabilities,
+    classification,
+    background,
+    tierCheck,
+  } = copilotSession(entries);
   const handshake = readHandshake(entries);
   const checks: CheckResult[] = [
     result(
@@ -395,6 +436,7 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
         : ["no matching one-off grant and completion, pre-authorisation is inconclusive"],
       "matched allow_once to the completed command",
     ),
+    tierCheck,
   ];
   const notes = [
     `Protocol version: ${handshake.protocolVersion ?? "not seen"}`,

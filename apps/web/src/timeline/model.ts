@@ -1,4 +1,4 @@
-import type { Attachment, Subagent } from "@whaleshark/protocol";
+import type { Attachment, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
 import type { FileChange } from "../diff/model";
 import type { RequestRecord } from "../requests/model";
 
@@ -153,9 +153,11 @@ export interface PageItem extends ItemFields {
   removed: boolean;
 }
 
-export type SubagentItem = ItemFields & Subagent;
+export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
+export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
 export type TimelineItem =
+  | AgentSwitch
   | SubagentItem
   | (ItemFields & { kind: "notice"; text: string })
   | PageItem

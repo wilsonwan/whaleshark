@@ -21,6 +21,7 @@ import { acpStandIn, acpVersions, toolsHooks } from "./test-setups.ts";
 import {
   addProject,
   connect,
+  dataDir,
   entityData,
   folder,
   home,
@@ -49,6 +50,7 @@ function checkFiles(check: (data: string) => void) {
 }
 
 async function open(setup = "acp-tools", mode: PermissionMode = "ask") {
+  const agent = setup === "copilot-tools" ? "copilot" : "acptest";
   const server = await begin(setup);
   const client = await connect();
   const project = await addProject(client);
@@ -209,6 +211,7 @@ test("the endpoint holds a completed turn for a minute and stop releases it", as
 });
 
 test.each([
+  ["ask", "copilot-tools", 1],
   ["ask", "acp-tools", 1],
   ["accept-edits", "acp-tools", 1],
   ["auto", "acp-tools", 1],
@@ -236,6 +239,22 @@ test.each([
   expect(rows.filter((row) => row.kind === "agent").map((row) => row.text)).toEqual(
     calls.map((_, i) => askText(i < automatic ? "allow_once" : "reject_once")),
   );
+});
+
+test("a plausible Copilot tool name without origin evidence goes to the person", async () => {
+  const { client, session, items } = await open("copilot-tools");
+  expect(await turn(client, session, "mcp-message")).toBe("done");
+  expect(await items()).toContainEqual(
+    expect.objectContaining({ kind: "notice", text: "ACP message" }),
+  );
+  await client.client.call("sessions.send", { session, text: "copilot-mcp-name" });
+  const [request] = await waitForOpenRequests(client, session);
+  expect(request.details).toMatchObject({ kind: "approval", title: "whaleshark__show_message" });
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect((await items()).filter((row) => row.kind === "request")).toMatchObject([
+    { outcome: "cancelled" },
+  ]);
 });
 
 async function direct(tools: AdapterTools, reference?: string) {
@@ -282,7 +301,15 @@ test("the adapter redacts a synthetic token before any output or recording", asy
     await session.close();
   }
   const check = (data: string) =>
-    expect(data.includes(token.slice(0, 17)) || data.includes(token.slice(17))).toBe(false);
+    expect(
+      [
+        token.slice(0, 17),
+        token.slice(17),
+        token.slice(1, 13),
+        token.slice(14, 28),
+        token.slice(29),
+      ].some((part) => data.includes(part)),
+    ).toBe(false);
   check(JSON.stringify([raw, logs, events]));
   checkFiles(check);
   expect(raw.some((line) => line.includes("stderr: stderr [secret]"))).toBe(true);
@@ -295,7 +322,7 @@ test("the adapter redacts a synthetic token before any output or recording", asy
           : [],
     )
     .join("");
-  expect(text).toBe("single [secret]escaped [secret]split [secret] end.");
+  expect(text).toBe("single [secret]escaped [secret]split [secret] end.[secret]");
   expect(events).toContainEqual(
     expect.objectContaining({ type: "turn-ended", outcome: "failed", error: "error [secret]" }),
   );
@@ -373,13 +400,36 @@ test("the endpoint refuses an old grant both before and after resume", async () 
   }
 });
 
+test("Copilot withholds escaped fragments across completed tool calls in the timeline, events, log and database", async () => {
+  const { server, client, session, items } = await open("copilot-tools");
+  expect(await turn(client, session, "mcp-completed")).toBe("done");
+  const rows = await items();
+  await stop(server);
+  const parts = /u00[0-9a-f]{2}[a-zA-Z0-9_-]{12}/u;
+  for (const [source, data] of Object.entries({
+    timeline: JSON.stringify(rows),
+    events: JSON.stringify(client.events),
+    log: rawEntries(session).join(""),
+    database: readFileSync(join(dataDir, "server.db"), "latin1"),
+  })) {
+    expect.soft(data.includes("completed part 2"), source).toBe(true);
+    expect.soft(parts.test(data), source).toBe(false);
+  }
+  checkFiles((data) => expect(parts.test(data)).toBe(false));
+  expect(
+    rows
+      .filter((row) => row.kind === "tool")
+      .map((row) => "output" in row.tool && row.tool.output === "[secret]"),
+  ).toEqual([true, true, true]);
+});
+
 test("no echoed token reaches the timeline, events, database or logs", async () => {
   const { server, client, session, items } = await open();
   expect(await turn(client, session, "mcp-echo")).toBe("error");
   const rows = await items();
   const check = (value: string) =>
     expect(
-      /(?:single |escaped |split |stderr |error )[A-Za-z0-9_-]{17}|[A-Za-z0-9_-]{26} end\.|Bearer [A-Za-z0-9_-]{43}/u.test(
+      /u00[0-9a-f]{2}[a-zA-Z0-9_-]{12}|(?:single |escaped |split |stderr |error )[A-Za-z0-9_-]{17}|[A-Za-z0-9_-]{26} end\.|Bearer [A-Za-z0-9_-]{43}/u.test(
         value,
       ),
     ).toBe(false);
@@ -391,10 +441,12 @@ test("no echoed token reaches the timeline, events, database or logs", async () 
     "single [secret]",
     "escaped [secret]",
     "split [secret] end.",
+    "[secret]",
   ]);
-  expect(rows.find((row) => row.kind === "tool")).toMatchObject({
-    tool: { input: expect.stringContaining("[secret]"), output: "[secret]" },
-  });
+  expect(rows.filter((row) => row.kind === "tool")).toMatchObject([
+    { status: "done", tool: { output: "[secret]" } },
+    { tool: { input: expect.stringContaining("[secret]"), output: "[secret]" } },
+  ]);
 });
 
 test("the stand-in rejects a malformed or misdirected handover in memory", () => {

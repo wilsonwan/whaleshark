@@ -34,12 +34,7 @@ describe("the UI's items for the server's", () => {
   test.each(examples.map((item) => [`${item.kind} ${item.id}`, item] as const))(
     "%s keeps its envelope and any content the app can show",
     (_, item) => {
-      const { id, seq, rev, time } = item;
-      expect(timelineItem(item)).toStrictEqual(
-        item.kind === "agent-switch"
-          ? { id, seq, rev, time, kind: "unknown" }
-          : JSON.parse(JSON.stringify(item)),
-      );
+      expect(timelineItem(item)).toStrictEqual(JSON.parse(JSON.stringify(item)));
     },
   );
 

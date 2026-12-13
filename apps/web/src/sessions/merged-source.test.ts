@@ -115,6 +115,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     markRead: [],
     markUnread: [],
     markSeen: [],
+    switchAgent: ["another"],
     listCommands: [],
     listBases: [],
     setWorktreeSettings: [{}],
@@ -895,4 +896,38 @@ test("displayed references reject foreign ids and stop once when their source re
   remote.showReference(key)();
   expect(stop).toHaveBeenCalledOnce();
   expect(show).toHaveBeenCalledOnce();
+});
+
+test("a scoped switch uses the selected session's machine for its parent, agent list and action", async () => {
+  const { source, parts } = await mock();
+  const remote = parts[1]!;
+  remote.put({
+    sessions: [
+      session(raw, { parent: "parent", mode: "auto" }),
+      session("parent", { mode: "ask" }),
+    ],
+  });
+  await tick();
+  const localList = vi.spyOn(parts[0]!, "listAgents");
+  const remoteList = vi.spyOn(remote, "listAgents");
+  const scope = source.forMachine(forgeId);
+  await scope.listAgents();
+  expect(remoteList).toHaveBeenCalledOnce();
+  expect(localList).not.toHaveBeenCalled();
+  expect(await scope.switchAgent(key, "sample-careful")).toEqual(ok(undefined));
+  await tick();
+  const rows = scope.getState()!.sessions;
+  expect(rows.find((s) => s.id === key)).toMatchObject({
+    parent: forgeId + "/parent",
+    mode: "ask",
+    agent: "sample-careful",
+  });
+  expect(rows.find((s) => s.id === "local/" + raw)?.agent).toBe("sample-ready");
+  expect((await scope.fetchTimeline(key)).items[0]).toMatchObject({
+    kind: "agent-switch",
+    to: { id: "sample-careful" },
+  });
+  expect(await source.forMachine("local").switchAgent(key, "sample-ready")).toEqual(
+    failed(missingMachine),
+  );
 });
