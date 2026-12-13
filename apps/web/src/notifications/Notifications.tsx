@@ -18,6 +18,7 @@ export function Notifications({
   useEffect(() => {
     function openKey() {
       const view = currentView(getHistory());
+      if (source.forMachine && view.kind === "session") return view.id;
       const status = source.getConnection();
       if (view.kind === "session" && status.source === "server")
         return status.state.machine + "/" + view.id;

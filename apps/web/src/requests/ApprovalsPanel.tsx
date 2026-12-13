@@ -574,7 +574,7 @@ function OthersWaiting({ session, busy }: { session: Session; busy: boolean }) {
     <BaseButton
       disabled={busy}
       focusableWhenDisabled
-      onClick={() => openSession(source, oldest)}
+      onClick={() => openSession(source.forMachine?.(oldest.machine) ?? source, oldest)}
       className={cx(
         "shrink-0 rounded-sm text-small text-muted",
         "not-data-disabled:hover:text-primary not-data-disabled:hover:underline",
