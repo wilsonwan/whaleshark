@@ -315,9 +315,28 @@ export function mergedSource(
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
+    let lastSessions: SourceState["sessions"] | undefined;
+    let translatedSessions: SourceState["sessions"] = [];
+    function readOwner(expected: ConnectionStatus) {
+      if (!part?.ready() || connection(id) !== expected || part.source.getConnection() !== expected)
+        return;
+      const data = part.source.getState();
+      if (!data) return;
+      return {
+        settings: data.settings,
+        get sessions() {
+          if (lastSessions !== data.sessions) {
+            lastSessions = data.sessions;
+            translatedSessions = data.sessions.map(part.translate.session);
+          }
+          return translatedSessions;
+        },
+      };
+    }
     return {
       ...bind(scoped, id),
       forMachine,
+      readOwner,
       machineId: id,
       routeKey,
     };

@@ -324,6 +324,9 @@ describe("requests, modes, trust and settings", () => {
   test("the sample set has settings, varied trust, and modes that each session's agent offers", () => {
     const set = sampleSet(T0);
     expect(set.settings).toEqual({
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       worktreeFolder: null,
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
@@ -496,6 +499,9 @@ describe("requests, modes, trust and settings", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -508,6 +514,9 @@ describe("requests, modes, trust and settings", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       allowPortForwardStreams: true,
+      subagentDepth: 4,
+      subagentsRunning: 4,
+      subagentFailures: 3,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

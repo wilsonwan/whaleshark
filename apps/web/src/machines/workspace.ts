@@ -94,7 +94,7 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
 function samplePart(row: MachineSummary, store: ReturnType<typeof createMachinesStore>) {
   const index = store.get().machines.indexOf(row);
   const sample = sampleSet(Date.now(), row.name);
-  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s20"]);
+  const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s11", "s20"]);
   const sessions = sample.sessions.filter(
     ({ id }, i) => (linkedSessions.has(id) ? 1 : i % 3) === index,
   );
