@@ -3,10 +3,16 @@ import type { Session } from "../sessions/model";
 
 type Command = (session: Session, run: boolean) => boolean;
 let command: Command | undefined;
-export function registerMove(next: Command) {
+let dialogOpen = false;
+export const moveDialogOpen = () => dialogOpen;
+export function registerMove(open: boolean, next: Command) {
+  dialogOpen = open;
   command = next;
   return () => {
-    if (command === next) command = undefined;
+    if (command === next) {
+      command = undefined;
+      dialogOpen = false;
+    }
   };
 }
 export function moveAvailable() {

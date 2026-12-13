@@ -11,7 +11,7 @@ import {
   type MoveResult,
   type SessionSource,
 } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions/model";
 import type { Failure } from "../sessions/project-actions";
 import { displayTitle } from "../sessions/title";
 import { paletteInvoker } from "../shell/overlays";
@@ -250,7 +250,12 @@ function MoveDialog({
         aria-describedby="move-help"
         onChange={(event) => setBranch(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing) {
+          if (
+            event.key === "Enter" &&
+            !event.repeat &&
+            !event.nativeEvent.isComposing &&
+            event.keyCode !== 229
+          ) {
             event.preventDefault();
             void move();
           }
@@ -277,10 +282,14 @@ export function useMove(
   const [waiting, setWaiting] = useState<Target[]>([]);
   const owner = (s: Session) => source.forMachine?.(s.machine) ?? source;
   const matches = (t: Target, s: Session) => t.session.id === s.id && t.source === owner(s);
+  function directoryFolder(t: Target) {
+    const row = state?.sessions.find(
+      (s) => s.id === t.session.id && s.machine === t.session.machine,
+    );
+    return row && folderOwner(row, state?.sessions);
+  }
   const stillWaiting = waiting.filter(
-    (t) =>
-      owner(t.session) === t.source &&
-      !state?.sessions.find((s) => s.id === t.session.id)?.worktree,
+    (t) => owner(t.session) === t.source && !directoryFolder(t)?.worktree,
   );
   if (stillWaiting.length !== waiting.length) setWaiting(stillWaiting);
   function reason(s: Session) {
@@ -311,7 +320,7 @@ export function useMove(
     });
   }
   useLayoutEffect(() =>
-    registerMove((session, run) => {
+    registerMove(!!target, (session, run) => {
       if (target || reason(session)) return false;
       if (run) {
         const element = paletteInvoker();
@@ -332,11 +341,7 @@ export function useMove(
     return moveReason(t.source, t.session, busy);
   }
   const current =
-    target &&
-    owner(target.session) === target.source &&
-    target.source
-      .getState()
-      ?.sessions.find((s) => s.id === target.session.id && s.machine === target.session.machine);
+    target && owner(target.session) === target.source ? directoryFolder(target) : undefined;
   const dialogs = (
     <>
       {target && (
@@ -344,7 +349,7 @@ export function useMove(
           target={target}
           blocked={blocked(target)}
           check={() => !blocked(target)}
-          current={current || undefined}
+          current={current}
           focus={() => target.invoker() ?? composerOf(view ?? "") ?? true}
           close={() => setTarget(undefined)}
           done={(result) => {

@@ -15,7 +15,7 @@ import {
   type ConnectionStatus,
   type SessionSource,
 } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions/model";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useGitSource, type GitSource } from "../git/source";
@@ -130,23 +130,24 @@ export function WorktreeDialogs({
 function useActions(session: Session) {
   const { rows, open } = useSessionActions();
   const fallback = useConnection();
-  const connection =
-    useSourceState()?.machines.find((m) => m.id === session.machine)?.connection ?? fallback;
+  const state = useSourceState();
+  const connection = state?.machines.find((m) => m.id === session.machine)?.connection ?? fallback;
   const busy = rows.busy.has(session.id) || (connection.source === "server" && !connection.live);
   const working = agentRunning(session);
   return {
     open,
     busy,
+    worktree: folderOwner(session, state?.sessions).worktree,
     disabled: busy || working,
     reason: working ? "The session is working" : undefined,
   };
 }
 
 export function WorktreeItems({ session, invoker }: { session: Session; invoker: Invoker }) {
-  const { busy, disabled, reason, open } = useActions(session);
+  const { busy, disabled, reason, open, worktree } = useActions(session);
   const { move } = useSessionActions();
   if (!session.worktree) {
-    if (session.archivedAt !== null) return null;
+    if (session.archivedAt !== null || worktree) return null;
     const why = move.reason(session);
     return (
       <>

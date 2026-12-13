@@ -6,8 +6,8 @@ import { Search } from "./Search";
 import { Tree } from "./Tree";
 import { Viewer } from "./Viewer";
 
-export function FilesView({ session }: { session: Session }) {
-  const { store, connection } = useFiles(session.id, session.worktree?.branch);
+export function FilesView({ session, branch }: { session: Session; branch?: string }) {
+  const { store, connection } = useFiles(session.id, branch);
   useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const running = agentRunning(session);
   const previous = useRef({ store, running });

@@ -9,6 +9,7 @@ import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";
 import { repositoryOf } from "../test/git";
 import { needing, project, session } from "../test/sessions";
+import { folderOwner } from "../sessions/model";
 import { moveReason } from "../sessions/worktree-actions";
 
 const command = commandById("session.moveToWorktree");
@@ -63,7 +64,18 @@ test("preview follows the other row, ignores a cancelled read and accepts a deta
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(row()));
   await start();
-  await act(async () => late.resolve(ok({ folder: "old", repository: null })));
+  const read = vi.fn(() => null);
+  await act(async () =>
+    late.resolve(
+      ok({
+        folder: "old",
+        get repository() {
+          return read();
+        },
+      }),
+    ),
+  );
+  expect(read).not.toHaveBeenCalled();
   expect(dialog().textContent).toContain(head);
   expect(button().disabled).toBe(false);
   await user.click(button("Cancel"));
@@ -86,6 +98,7 @@ test("keyboard confirmation enforces trimmed bytes and a directory change cannot
   await user.dblClick(button());
   await user.keyboard("{Escape}");
   expect(move).toHaveBeenCalledExactlyOnceWith("a", branch);
+  expect(button().disabled).toBe(true);
   expect(button("Cancel").disabled).toBe(true);
   expect(dialog().textContent).toContain("Closing the app does not cancel");
   act(() => source.put({ sessions: [{ ...moved, title: "Newer" }] }));
@@ -144,6 +157,7 @@ test("the same folder blocks the row and command, including holds and other proj
   expect(command.available()).toBe(false);
   fireEvent.contextMenu(row());
   expect((await item()).getAttribute("aria-description")).toBe(reason);
+  expect((await item()).getAttribute("aria-disabled")).toBe("true");
   expect(screen.getByText(reason)).toBeTruthy();
   await user.keyboard("{Escape}");
   act(() => source.put({ sessions: [needing("b", "approval", 1, { worktree: tree })] }));
@@ -236,6 +250,9 @@ test("a changed checkout requires a fresh preview and confirmation, branch error
     fireEvent.click(button());
     await screen.findByText(reason);
   }
+  move.mockResolvedValueOnce(failed("a".repeat(2000) + "!", "git_failed"));
+  await user.click(button());
+  expect(within(dialog()).getByText("a".repeat(2000))).toBeTruthy();
   move.mockResolvedValueOnce(failed("🐋".repeat(2000) + "overflow", "git_failed"));
   await user.click(button());
   expect(dialog().textContent).toContain("🐋".repeat(2000));
@@ -248,15 +265,19 @@ test.each(["timeout", "invalid", "invalid_result", "connection_lost", "not_conne
   "%s never automatically repeats a move after reconnect",
   async (code) => {
     const { start, user, move, source } = await setup();
+    if (code === "timeout") act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
     await start();
     move.mockResolvedValueOnce(failed("failure", code));
     await user.click(button());
+    if (code !== "not_connected") expect(button().disabled).toBe(true);
     act(() => source.reconnect());
     expect(button().disabled).toBe(true);
     if (code === "not_connected") expect(dialog().textContent).toContain("not sent");
     else {
       expect(dialog().textContent).toContain("outcome of the move is unknown");
-      act(() => source.put({ sessions: [moved] }));
+      act(() =>
+        source.put({ sessions: [code === "timeout" ? session("b", { worktree: tree }) : moved] }),
+      );
       expect(dialog().textContent).toContain("Directory branch topic");
     }
     await user.keyboard("{Escape}");
@@ -308,4 +329,176 @@ test("Branch reveals hidden characters, focus cycles inside the dialog and a cha
   expect(button().disabled).toBe(true);
   await user.click(button());
   expect(move).not.toHaveBeenCalled();
+});
+
+test("a working child in a linked checkout leaves the project free but startedBy does not inherit", async () => {
+  const { source } = await setup("a");
+  act(() =>
+    source.put({
+      sessions: [
+        session("parent", { worktree: tree }),
+        session("b", { parent: "parent", state: "working" }),
+      ],
+    }),
+  );
+  expect(command.available()).toBe(true);
+  act(() => source.put({ sessions: [session("b", { startedBy: "parent", state: "working" })] }));
+  expect(command.available()).toBe(false);
+});
+
+test("an inherited worktree removes Move from the row and the palette", async () => {
+  const { source } = await setup("a");
+  act(() =>
+    source.put({ sessions: [session("a", { parent: "b" }), session("b", { worktree: tree })] }),
+  );
+  fireEvent.contextMenu(row());
+  await screen.findByRole("menu");
+  expect(screen.queryByRole("menuitem", { name: "Move to worktree…" })).toBeNull();
+  expect(command.available()).toBe(false);
+});
+
+test("a parent moving during the preview prevents confirmation", async () => {
+  const { source, start, user, move } = await setup("a");
+  act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
+  await start();
+  act(() => source.put({ sessions: [session("b", { worktree: tree })] }));
+  await user.click(button());
+  expect(move).not.toHaveBeenCalled();
+  expect(button().disabled).toBe(true);
+});
+
+test("Ctrl+K cannot leave Branch for the command palette", async () => {
+  const { start, user } = await setup();
+  await start();
+  await user.keyboard("{Control>}k{/Control}");
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  expect(document.activeElement).toBe(field());
+});
+
+test("the open palette follows changes in neighbours", async () => {
+  const { source, user } = await setup("a");
+  await user.keyboard("{Control>}k{/Control}");
+  const option = () => screen.queryByRole("option", { name: /Move to worktree/ });
+  await waitFor(() => expect(option()).toBeTruthy());
+  act(() => source.put({ sessions: [needing("b")] }));
+  expect(option()).toBeNull();
+  act(() => source.put({ sessions: [session("b")] }));
+  expect(option()).toBeTruthy();
+});
+
+test("repeated Enter, composition, key code 229 and the second click cannot confirm", async () => {
+  const { start, move } = await setup();
+  await start();
+  move.mockResolvedValue(failed("refused"));
+  fireEvent.click(button(), { detail: 2 });
+  for (const init of [
+    { repeat: true },
+    { isComposing: true },
+    { keyCode: 229, isComposing: false },
+  ]) {
+    fireEvent.keyDown(field(), { key: "Enter", ...init });
+  }
+  expect(move).not.toHaveBeenCalled();
+});
+
+test("folder ownership stops at the nearest known worktree or eight parents on this machine", () => {
+  const chain = Array.from({ length: 10 }, (_, i) => session(String(i), { parent: String(i + 1) }));
+  const first = chain[0]!;
+  chain[9] = session("9", { worktree: tree });
+  expect(folderOwner(first, chain)).toBe(chain[8]);
+  chain[8] = session("8", { worktree: { ...tree, state: "removed" } });
+  expect(folderOwner(first, chain)).toBe(chain[8]);
+  chain[2] = session("2", { worktree: { ...tree, state: "missing" } });
+  expect(folderOwner(first, chain)).toBe(chain[2]);
+  chain[2] = session("2", { machine: "elsewhere", worktree: tree });
+  expect(folderOwner(first, chain)).toBe(chain[1]);
+  expect(folderOwner(first, [])).toBe(first);
+  expect(folderOwner(moved, chain)).toBe(moved);
+});
+
+test("a synchronous second activation cannot send twice before React disables Move", async () => {
+  const { start, move } = await setup();
+  await start();
+  const confirm = button();
+  move.mockImplementationOnce(async () => {
+    confirm.click();
+    return failed("first refusal");
+  });
+  fireEvent.click(confirm);
+  await screen.findByText("first refusal");
+  expect(move).toHaveBeenCalledOnce();
+});
+
+test("dispatch rechecks the original project even before the next render", async () => {
+  const { source, start, move } = await setup();
+  await start();
+  const state = source.getState()!;
+  const changed = {
+    ...state,
+    projects: [...state.projects, project("another")],
+    sessions: [session("a", { project: "another" }), session("b")],
+  };
+  const read = vi.spyOn(source, "getState").mockReturnValue(changed);
+  expect(button().disabled).toBe(false);
+  fireEvent.click(button());
+  read.mockRestore();
+  expect(move).not.toHaveBeenCalled();
+});
+
+test.each([{ id: "b" }, { machine: "elsewhere" }])(
+  "a successful reply for another target %j leaves the outcome unknown",
+  async (change) => {
+    const { start, move, user } = await setup();
+    await start();
+    move.mockResolvedValueOnce(ok({ ...result, session: { ...moved, ...change } }));
+    await user.click(button());
+    expect(dialog().textContent).toContain("outcome of the move is unknown");
+    expect(button().disabled).toBe(true);
+  },
+);
+
+test("a new Git connection invalidates an outstanding read and prevents dispatch", async () => {
+  const { start, move, git, user } = await setup();
+  const late = deferred<Outcome<GitStatus>>();
+  vi.spyOn(git, "status").mockReturnValueOnce(late.promise);
+  await start();
+  vi.spyOn(git, "connection").mockReturnValue(2);
+  await act(async () => late.resolve(failed("old")));
+  expect(button().disabled).toBe(true);
+  await user.click(button("Cancel"));
+  await start();
+  expect(button().disabled).toBe(false);
+  vi.spyOn(git, "connection").mockReturnValue(3);
+  await user.click(button());
+  expect(move).not.toHaveBeenCalled();
+});
+
+test("the original machine must be connected and current, and equal paths on other machines do not block", async () => {
+  const { source } = await setup("a");
+  const state = source.getState()!;
+  const remote = { ...project("p2", "remote", "/code/p1"), machine: "elsewhere" };
+  act(() =>
+    source.put({
+      projects: [remote],
+      sessions: [session("b", { project: remote.id, state: "working" })],
+    }),
+  );
+  expect(command.available()).toBe(true);
+  act(() =>
+    source.put({
+      projects: state.projects,
+      sessions: [session("b", { machine: "elsewhere", state: "working" })],
+    }),
+  );
+  expect(command.available()).toBe(true);
+  const connection = source.getConnection();
+  if (connection.source !== "server") throw Error();
+  const status = vi.spyOn(source, "getConnection");
+  status.mockReturnValue({ ...connection, tooOld: true });
+  expect(command.available()).toBe(false);
+  status.mockReturnValue({
+    ...connection,
+    state: { state: "connecting", machine: "local", socket: "" },
+  });
+  expect(command.available()).toBe(false);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
-import type { Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions/model";
 import { createGitStore, type GitStore } from "./store";
 import type { GitSource } from "./source";
 
@@ -43,15 +43,18 @@ export function openedGit(): { store: GitStore; session: Session } | null {
   const opened = openedSession();
   if (!opened || !commandSource) return null;
   return {
-    store: gitStoreFor(commandSource, opened.session.id, opened.session.worktree?.branch),
+    store: gitStoreFor(
+      commandSource,
+      opened.session.id,
+      folderOwner(opened.session, opened.source.getState()?.sessions).worktree?.branch,
+    ),
     session: opened.session,
   };
 }
 
-export function useGitDirectory(source: GitSource, session: Session | null) {
+export function useGitDirectory(source: GitSource, session: Session | null, branch?: string) {
   const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
   const id = session?.id;
-  const branch = session?.worktree?.branch;
   const summary = JSON.stringify(session?.pullRequest);
   const linked = !!session?.pullRequest;
   const previous = useRef<{

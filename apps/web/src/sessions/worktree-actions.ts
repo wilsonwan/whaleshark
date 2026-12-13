@@ -1,5 +1,5 @@
 import { agentRunning } from "./current";
-import type { Session } from "./model";
+import { folderOwner, type Session } from "./model";
 import {
   branchPrefixSchema,
   copyIgnoredSchema,
@@ -53,7 +53,12 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
     return "Not connected to this machine";
   const state = source.getState();
   const row = state?.sessions.find((s) => s.id === session.id && s.machine === session.machine);
-  if (!row || row.project !== session.project || row.archivedAt !== null || row.worktree)
+  if (
+    !row ||
+    row.project !== session.project ||
+    row.archivedAt !== null ||
+    folderOwner(row, state?.sessions).worktree
+  )
     return "This session can no longer move";
   const folder = state?.projects.find((p) => p.id === row.project);
   if (!folder) return "Project folder unavailable";
@@ -66,9 +71,9 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
     state?.sessions.some(
       (s) =>
         s.machine === row.machine &&
-        !s.worktree &&
         projects.has(s.project) &&
-        (agentRunning(s) || s.hold),
+        (agentRunning(s) || s.hold) &&
+        !folderOwner(s, state.sessions).worktree,
     )
   )
     return "A session is working in this folder";

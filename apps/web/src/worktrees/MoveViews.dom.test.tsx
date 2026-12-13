@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { getDraft, setDraft } from "../composer/drafts";
 import type { FilesReadResult } from "../files/source";
+import { focusTarget } from "../git/focus";
 import { openedGit } from "../git/holder";
 import { fileLists } from "../git/model";
 import { ok, type Outcome } from "../sessions/project-actions";
@@ -87,5 +88,83 @@ test.each([true, false])(
       suggestion: null,
     });
     expect(getDraft("s1")).toBe("composer text");
+  },
+);
+
+test("Files remounts without the old viewer when the parent moves", async () => {
+  const { source, files } = await start({ "old.txt": { text: "old" } });
+  act(() => source.put({ sessions: [session("s1", { parent: "s2" })] }));
+  await click(item(/^old.txt/));
+  expect(screen.getByRole("region", { name: "old.txt" })).toBeTruthy();
+  const search = field();
+  files.list.mockClear();
+  await act(async () => source.put({ sessions: [session("s2", { worktree: moved.worktree })] }));
+  expect(files.list).toHaveBeenCalledExactlyOnceWith("s1", "");
+  expect(field()).not.toBe(search);
+  expect(screen.queryByRole("region", { name: "old.txt" })).toBeNull();
+});
+
+test.each([true, false])(
+  "a parent move retires the child's pending Git suggestion, hidden %s",
+  async (hidden) => {
+    const { sessions, git } = await startOpen({
+      sessions: [session("s1", { parent: "s2" }), session("s2")],
+      options: { hold: ["generate"] },
+    });
+    const old = openedGit()!.store;
+    await waitFor(() => expect(old.canPublish()).toBe(true));
+    act(() => old.openPublish());
+    expect(old.getSnapshot().suggestion?.kind).toBe("waiting");
+    if (hidden) await click(screen.getByRole("tab", { name: "Files" }));
+    git.edit("s1", (repo) => {
+      repo.folder = "/parent-tree";
+    });
+    await act(async () =>
+      sessions.put({ sessions: [session("s2", { worktree: moved.worktree })] }),
+    );
+    await act(async () => git.pending()[0]!.release());
+    expect(old.getSnapshot().suggestion).toBeNull();
+    if (hidden) await showGitTab();
+    const next = openedGit()!.store;
+    expect(next).not.toBe(old);
+    expect(next.getSnapshot()).toMatchObject({
+      suggestion: null,
+      status: { status: { folder: "/parent-tree" } },
+    });
+  },
+);
+
+test.each(["row", "composer"])(
+  "restoring a publish draft after a move leaves focus on the %s",
+  async (target) => {
+    const { sessions, git, user } = await startOpen();
+    await user.click(await screen.findByRole("button", { name: "Publish" }));
+    const row = document.querySelector<HTMLButtonElement>('[data-row-id="s1"]')!;
+    const invoker = target === "row" ? row : screen.getByPlaceholderText("Send a message");
+    if (target === "row") {
+      vi.spyOn(sessions, "moveToWorktree").mockResolvedValueOnce(
+        ok({
+          session: moved,
+          moved: { paths: 1, untrackedBytes: 0 },
+          left: { paths: [], count: 0 },
+          submodules: { paths: [], count: 0 },
+          copied: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null },
+        }),
+      );
+      fireEvent.contextMenu(row);
+      await user.click(await screen.findByRole("menuitem", { name: "Move to worktree…" }));
+      await user.click(await screen.findByRole("button", { name: "Move" }));
+      await waitFor(() => expect(document.activeElement).toBe(row));
+    } else invoker.focus();
+    const root = focusTarget("files");
+    expect(root?.isConnected).toBe(true);
+    git.setHold(["status"]);
+    await act(async () => sessions.put({ sessions: [moved] }));
+    await act(async () => git.pending()[0]!.release());
+    expect(screen.getByRole("form", { name: "Publish pull request" })).toBeTruthy();
+    expect(document.activeElement).toBe(
+      target === "row" ? document.querySelector('[data-row-id="s1"]') : invoker,
+    );
+    expect(root?.isConnected).toBe(false);
   },
 );

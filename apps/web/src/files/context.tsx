@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { createMockFilesSource } from "./mock-source";
 import { machineOf } from "../composer/drafts";
+import { folderOwner } from "../sessions/model";
 import { openedSession } from "../sessions/current";
 import { useConnection, useSource, type ConnectionStatus } from "../sessions/data";
 import { overlayOpen } from "../shell/overlays";
@@ -55,7 +56,7 @@ function opened() {
     current?.(
       machineOf(session.source.getConnection()),
       session.session.id,
-      session.session.worktree?.branch,
+      folderOwner(session.session, session.source.getState()?.sessions).worktree?.branch,
     )
   );
 }
