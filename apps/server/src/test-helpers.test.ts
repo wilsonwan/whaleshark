@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -15,16 +15,18 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { maxItemBytes } from "@whaleshark/protocol";
 import { maxItemBytes as limitMaxItemBytes } from "@whaleshark/protocol/timeline-limits";
-import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts";
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { finishWork } from "./server.ts";
-import { waitUntilGone } from "./test-session-server.ts";
+import { isAlive } from "./terminals/test-terminals.ts";
+import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
 import {
   isolatedEnvironment,
+  isStopping,
   killStartedServers,
   removeIsolatedEnvironment,
   startProcess,
@@ -32,6 +34,11 @@ import {
 } from "./test-support.ts";
 
 const folders: string[] = [];
+
+async function waitForProcessEnd(pid: number) {
+  const running = process.platform === "linux" ? isAlive : isRunning;
+  await vi.waitUntil(() => !running(pid), { timeout: 2000, interval: 20 });
+}
 
 function tempFolder(prefix: string): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -78,7 +85,7 @@ test("folder removal waits for the last server write and closes inherited pipes"
     expect(server.child.listenerCount("close")).toBeGreaterThan(listeners);
     const removal = folder.remove();
     await server.exited;
-    await waitUntilGone(pid, 2000);
+    await waitForProcessEnd(pid);
     await removal;
     expect(closed).toBe(true);
     expect(server.child.stdout?.closed).toBe(true);
@@ -96,24 +103,57 @@ test("folder removal waits for the last server write and closes inherited pipes"
   }
 });
 
+test("a server that closes in time leaves no timer or pending shutdown", async () => {
+  const server = startProcess(["-e", "console.error('ready'); setInterval(() => {}, 60000)"]);
+  await server.waitForLog(/ready/);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const closed = once(server.child, "close");
+    killStartedServers();
+    expect(isStopping(server.child)).toBe(true);
+    expect(vi.getTimerCount()).toBe(1);
+    await closed;
+    expect(server.child.signalCode).toBe("SIGTERM");
+    expect(isStopping(server.child)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a server ignoring SIGTERM cannot block folder removal", async () => {
   const folder = await temporaryFolder();
   const server = startProcess([
     "-e",
     "process.on('SIGTERM', () => {}); console.error('ready'); setInterval(() => {}, 60000)",
   ]);
+  const { child } = server;
+  onTestFinished(async () => {
+    vi.useRealTimers();
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    }
+  });
   await server.waitForLog(/ready/);
+  const pid = child.pid!;
+  const kill = vi.spyOn(process, "kill");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     killStartedServers();
     const removal = folder.remove();
-    vi.runAllTimers();
+    vi.advanceTimersByTime(3999);
+    expect(kill).not.toHaveBeenCalledWith(-pid, "SIGKILL");
+    expect(isRunning(pid)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(kill).toHaveBeenCalledWith(-pid, "SIGKILL");
     await removal;
-    expect(server.child.signalCode).toBe("SIGKILL");
+    expect(child.signalCode).toBe("SIGKILL");
     expect(existsSync(folder.path)).toBe(false);
   } finally {
     vi.useRealTimers();
-    server.child.kill("SIGKILL");
+    kill.mockRestore();
   }
 });
 
@@ -145,7 +185,7 @@ test("interrupting the runner ends both active and stopping servers", async () =
   await Promise.all(
     pids.map(async (pid) => {
       try {
-        await waitUntilGone(pid, 2000);
+        await waitForProcessEnd(pid);
       } catch (error) {
         process.kill(pid, "SIGKILL");
         throw error;

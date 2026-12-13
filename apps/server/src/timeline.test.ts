@@ -131,7 +131,7 @@ test("the timeline keeps at most 64 subagents and makes room with a finished one
 test.each(["added", "changed"])(
   "a completed command %s with pending output gets one output revision",
   (phase) => {
-    const { timeline, published, stored } = setup();
+    const { db, timeline, published, stored } = setup();
     const a = timeline("a");
     const tool = {
       kind: "command",
@@ -160,6 +160,12 @@ test.each(["added", "changed"])(
     const versions = published.flatMap(({ batch }) => batch.versions);
     expect(versions).toHaveLength(2);
     expect(stored()).toHaveLength(1);
+    expect(db.prepare("SELECT id, rev, open, body FROM timeline_items").get()).toEqual({
+      id: versions[0]!.id,
+      rev: versions[1]!.rev,
+      open: 0,
+      body: versions[1]!.body,
+    });
     expect(JSON.parse(versions[0]!.body)).toMatchObject(done);
     expect(JSON.parse(versions[1]!.body)).toMatchObject({
       ...done,

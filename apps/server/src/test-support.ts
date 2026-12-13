@@ -134,6 +134,10 @@ const started = new Set<ChildProcess>();
 const stopping = new Map<ChildProcess, Promise<void>>();
 const shutdownGraceMs = 4000;
 
+export function isStopping(child: ChildProcess): boolean {
+  return stopping.has(child);
+}
+
 function forceStop(child: ChildProcess): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === "win32") child.kill("SIGKILL");
