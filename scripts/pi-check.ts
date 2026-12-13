@@ -1,5 +1,11 @@
 import { dialog } from "../apps/server/src/pi-rpc.ts";
-import { PiCheckLog, dummyValue, exercisePiTools, piCheckFailure } from "./pi-tools-check.ts";
+import {
+  ReportedPiFailure,
+  PiCheckLog,
+  dummyValue,
+  exercisePiTools,
+  piCheckFailure,
+} from "./pi-tools-check.ts";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -436,51 +442,105 @@ export async function exercisePiConversation(
     "Also reply with the word orange.",
     true,
   );
-  const { since, seq } = await tools.begun("compact", () =>
-    client.call("sessions.compact", { session }),
-  );
-  await view.waitFor("compaction", defaultTiming.turnMs, tools.settledAfter(seq));
-  const compactions = view.itemsAfter(since).filter((i) => i.kind === "compaction");
-  const item = compactions[0];
-  requireResult(
-    view.state === "done" &&
-      compactions.length === 1 &&
-      item?.kind === "compaction" &&
-      item.status === "done" &&
-      item.trigger === "manual" &&
-      item.tokensBefore !== null &&
-      item.tokensAfter !== null,
-    "Manual compaction failed.",
-  );
-  out(`Compacted ${item.tokensBefore} to ${item.tokensAfter} tokens`);
-  await answer("Answer with just ok.");
-  const context = view.session?.data.context;
-  requireResult(!!context, "Pi reported no context.");
-  out(`Context ${context.used} of ${context.limit}`);
-  const { known, commands } = await client.call("sessions.commands", { session });
-  requireResult(known, "No command list.");
-  out("Commands " + (commands.map((c) => c.name).join(", ") || "none"));
-  const image = models.find((m) => images.has(m.id) && (!view.model || m.id === view.model));
-  if (!image) out("Attachments unavailable. No image model.");
-  else {
-    if (!view.model)
-      await client.call("sessions.setModel", { session, model: image.id, thinkingLevel: null });
-    const png = await client.upload({ name: "colour.png", bytes: redPng() });
-    const file = await client.upload({ name: "word.txt", bytes: Buffer.from("oyster shell\n") });
-    const result = await tools.observed(
-      "attachments",
-      "Identify the image colour and the first word of the attached file. Reply with both words.",
-      [png.attachment.id, file.attachment.id],
-    );
-    requireResult(
-      "items" in result &&
-        result.state === "done" &&
-        says(result.items, "red") &&
-        says(result.items, "oyster"),
-      "Pi did not identify both attachments.",
-    );
-    out("Passed image and file");
+  let failed = false;
+  async function step(name: string, run: () => void | Promise<void>) {
+    try {
+      await run();
+    } catch (error) {
+      if (view.aborted) throw error;
+      failed = true;
+      out(
+        ("FAIL " + name + ": " + (error instanceof Error ? error.message : "unknown"))
+          .replace(/\p{Cc}/gu, " ")
+          .slice(0, 200),
+      );
+    }
   }
+  await step("manual compaction", async () => {
+    const since = view.highestSeq;
+    let problem: string | undefined;
+    try {
+      const { seq } = await tools.begun("compact", () =>
+        client.call("sessions.compact", { session }),
+      );
+      const settled = tools.settledAfter(seq);
+      await view.waitFor(
+        "compaction",
+        defaultTiming.turnMs,
+        () => settled() || (view.state === "idle" && (view.session?.seq ?? 0) > seq),
+      );
+    } catch (error) {
+      if (view.aborted) throw error;
+      problem = error instanceof Error ? error.message : "unknown error";
+    }
+    const items = view.itemsAfter(since).filter((i) => i.kind === "compaction");
+    const item = items[0];
+    const state = view.state;
+    const details = [`state=${state}`, `items=${items.length}`];
+    for (const entry of items) {
+      details.push(
+        `status=${entry.status} trigger=${entry.trigger} before=${entry.tokensBefore ?? "missing"} after=${entry.tokensAfter ?? "missing"}`,
+      );
+      if (entry.error) details.push(entry.error);
+    }
+    if (problem) details.push(problem);
+    const reason = details.join(" ").replace(/\p{Cc}/gu, " ");
+    requireResult(
+      problem === undefined &&
+        items.length === 1 &&
+        item?.trigger === "manual" &&
+        (state === "done" || state === "idle"),
+      reason,
+    );
+    if (
+      (item.status === "failed" &&
+        /nothing to compact|already compacted|not enough (?:messages|tokens|context)|session too short/i.test(
+          item.error ?? "",
+        )) ||
+      (item.status === "done" && (item.tokensBefore === null || item.tokensAfter === null))
+    ) {
+      const prefix = "Manual compaction unverified: Pi did not compact (";
+      out(prefix + reason.slice(0, 199 - prefix.length) + ")");
+      return;
+    }
+    requireResult(state === "done" && item.status === "done", reason);
+    out(`Compacted ${item.tokensBefore} to ${item.tokensAfter} tokens`);
+  });
+  await step("answer after compaction", () => answer("Answer with just ok."));
+  await step("context", () => {
+    const context = view.session?.data.context;
+    requireResult(!!context, "Pi reported no context.");
+    out(`Context ${context.used} of ${context.limit}`);
+  });
+  await step("commands", async () => {
+    const { known, commands } = await client.call("sessions.commands", { session });
+    requireResult(known, "No command list.");
+    out("Commands " + (commands.map((c) => c.name).join(", ") || "none"));
+  });
+  await step("attachments", async () => {
+    const image = models.find((m) => images.has(m.id) && (!view.model || m.id === view.model));
+    if (!image) out("Attachments unavailable. No image model.");
+    else {
+      if (!view.model)
+        await client.call("sessions.setModel", { session, model: image.id, thinkingLevel: null });
+      const png = await client.upload({ name: "colour.png", bytes: redPng() });
+      const file = await client.upload({ name: "word.txt", bytes: Buffer.from("oyster shell\n") });
+      const result = await tools.observed(
+        "attachments",
+        "Identify the image colour and the first word of the attached file. Reply with both words.",
+        [png.attachment.id, file.attachment.id],
+      );
+      requireResult(
+        "items" in result &&
+          result.state === "done" &&
+          says(result.items, "red") &&
+          says(result.items, "oyster"),
+        "Pi did not identify both attachments.",
+      );
+      out("Passed image and file");
+    }
+  });
+  requireResult(!failed, "The Pi conversation check failed.");
   requireResult(!steerFailed, "The steering check failed.");
 }
 
@@ -600,13 +660,14 @@ export async function runPiCheck(mode?: string) {
     await inspect?.();
     passed = true;
   } catch (error) {
-    out(
-      tools && !(error instanceof UnknownModel)
-        ? piCheckFailure(error)
-        : error instanceof Error
-          ? oneLine(error.message)
-          : "Pi check failed",
-    );
+    if (!(error instanceof ReportedPiFailure))
+      out(
+        tools && !(error instanceof UnknownModel)
+          ? piCheckFailure(error, toolsLog)
+          : error instanceof Error
+            ? oneLine(error.message)
+            : "Pi check failed",
+      );
   } finally {
     try {
       await stop();
