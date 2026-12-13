@@ -55,7 +55,7 @@ export abstract class GitHubWrites extends GitHubReads {
 
   protected mutation(
     repo: ForgeRepository,
-    request: ForgeWriteRequest,
+    request: Pick<ForgeWriteRequest, "login">,
     method: Mutation["method"],
     status: Mutation["status"],
     empty = false,
@@ -136,12 +136,17 @@ export abstract class GitHubWrites extends GitHubReads {
         if (parent === n)
           throw new MethodError(errorCode.forgeFailed, "An issue cannot be its own parent.");
         const id = issueId(data);
-        await checkLogin(this, request);
+        if (!request.writeGuard) await checkLogin(this, request);
+        else request.writeGuard.outcome.status = undefined;
         await this.#item(repo, parent, request);
         await this.#link(repo, parent, id, request, false);
       } catch (error) {
         if (!(error instanceof MethodError)) throw error;
-        result.parentFailed = "The issue was created. Check the parent link. " + error.message;
+        result.parentFailed = request.writeGuard
+          ? (request.writeGuard.outcome.status === "sent"
+              ? "The issue was created. The parent link may have been made. Read it again. "
+              : "The issue was created. Read the parent link again. ") + error.code
+          : "The issue was created. Check the parent link. " + error.message;
       }
     }
     return result;
@@ -206,7 +211,7 @@ export abstract class GitHubWrites extends GitHubReads {
   }
 
   async addComment(repo: ForgeRepository, n: number, body: string, request: ForgeWriteRequest) {
-    const item = await this.#item(repo, n, request, true);
+    const item = await this.#item(repo, n, request, !request.writeGuard);
     const input = { subjectId: commentSubject(item), body: withFooter(body) };
     return this.runner.api(
       request,
