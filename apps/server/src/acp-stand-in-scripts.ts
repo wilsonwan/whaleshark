@@ -743,7 +743,11 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async "copilot-usage"(player) {
-    const second = player.prompt.endsWith("second");
+    const second = player.prompt.endsWith("second") || player.prompt === "/compact";
+    if (player.prompt.endsWith("wait")) {
+      await say(player, ["Waiting for cancellation"], "wait");
+      await interrupted(player.signal);
+    }
     await player.update({
       sessionUpdate: "usage_update",
       used: second ? 16861 : 17983,
@@ -841,6 +845,8 @@ export const standInScripts: Record<string, StandInScript> = {
       size: 100,
       cost: { amount: player.turns + 1, currency: "USD" },
     });
+    if (player.environmentNames.includes("STAND_IN_USAGE"))
+      return standInScripts["copilot-usage"]!(player);
     return { stopReason: "end_turn" };
   },
   async "usage-cost"(player) {

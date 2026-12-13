@@ -507,7 +507,8 @@ async function play(
     if (!(error instanceof Cancelled)) throw error;
     outcome = { stopReason: "cancelled" };
   }
-  if (cancel.signal.aborted) outcome = { stopReason: "cancelled" };
+  if (cancel.signal.aborted)
+    outcome = { stopReason: "cancelled", ...("usage" in outcome && { usage: outcome.usage }) };
   if (name === "steer-keep" && cancel.signal.aborted && kept) await sayKept(sessionId);
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
@@ -795,8 +796,16 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         requestedSchema: { type: "object", properties: { note: { type: "string" } } },
       });
     if (startScript === "trust-ask" || check || title === "early-permission") {
+      const trust = trustPermission(sessionId, process.cwd());
+      if (process.env.STAND_IN_USAGE) {
+        Object.assign(trust.toolCall.rawInput, {
+          login: "made-up-login",
+          padding: "x".repeat(700),
+        });
+        for (const option of trust.options) option.name = "private-option";
+      }
       const answer = await ask("session/request_permission", {
-        ...trustPermission(sessionId, process.cwd()),
+        ...trust,
         _meta: { requestId: id },
       });
       reportTitle("permission", { answer });

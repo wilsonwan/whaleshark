@@ -39,6 +39,8 @@ export function conversationEvidence(
   session: string,
   steer?: { word: string; hook: NonNullable<AcpHooks["steer"]> },
 ) {
+  let selection: unknown;
+  let promptSelection: unknown;
   let opening: unknown;
   let loading: unknown;
   let reference: unknown;
@@ -58,6 +60,7 @@ export function conversationEvidence(
         reference = undefined;
         commands = undefined;
         opening = undefined;
+        selection = promptSelection = undefined;
         loading = undefined;
         concurrent = undefined;
         accepted = false;
@@ -90,6 +93,7 @@ export function conversationEvidence(
         }
         concurrent = undefined;
         accepted = false;
+        promptSelection = selection;
         prompt = message.id;
         const block: unknown =
           Array.isArray(params.prompt) && params.prompt.length === 1 ? params.prompt[0] : undefined;
@@ -105,6 +109,7 @@ export function conversationEvidence(
     if (message.method === undefined && message.id !== undefined) {
       if (message.id === loading) loading = undefined;
       if (message.id === opening && isFields(message.result)) {
+        selection = message.result;
         reference = message.result.sessionId;
         opening = undefined;
       }
@@ -124,13 +129,22 @@ export function conversationEvidence(
       continue;
     if (params.update.sessionUpdate === "available_commands_update")
       commands = params.update.availableCommands;
+    if (params.update.sessionUpdate === "config_option_update") selection = params.update;
     if (prompt !== undefined) updates.push(params.update);
     if (steer && concurrent) {
       const token = steer.hook.receipt(params.update);
       if (token && isDeepStrictEqual(steer.hook.metadata(token), concurrent)) accepted = true;
     }
   }
-  return { commands, updates, promptText, completed, accepted, handed: !!concurrent };
+  return {
+    commands,
+    updates,
+    promptSelection,
+    promptText,
+    completed,
+    accepted,
+    handed: !!concurrent,
+  };
 }
 
 export function attachmentAnswer(items: readonly TimelineItem[], images: boolean, files: boolean) {

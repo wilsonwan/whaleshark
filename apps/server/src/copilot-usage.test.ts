@@ -18,6 +18,8 @@ import {
   stop,
   turn,
   useSessionServers,
+  waitForAgentItem,
+  waitForState,
 } from "./test-session-server.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -56,16 +58,21 @@ function tracker(reference?: string, usageSoFar?: UsageSoFar) {
     },
     copilotUsage,
   );
-  return (snapshot: unknown, model = "one") => {
+  return (snapshot: unknown, model = "one", nextModel?: string) => {
     usage.start(model);
     usage.read({ currency: "credits", amount: 2 });
     usage.read({ currency: "premium_requests", amount: 3 });
     usage.read({ currency: "USD", amount: 123 });
+    if (nextModel) usage.change(nextModel);
     usage.prompt({ usage: snapshot });
     usage.flush();
     return events.at(-1)!;
   };
 }
+
+test("a cost update cannot attribute token counts across a model change", () => {
+  expect(tracker()(first, "one", "two")).toMatchObject({ input: 3, model: null, cost: null });
+});
 
 test("only complete, consistent, safe token snapshots count", () => {
   for (const key of Object.keys(first))
@@ -200,6 +207,44 @@ test("matching turns survive load and replay with estimates only for a stable pr
   );
 });
 
+test("a cancelled Copilot turn and manual compaction each count only their own tokens", async () => {
+  await begin("copilot-usage", { STAND_IN_USAGE: "1" });
+  const peer = await connect();
+  const session = await startSession(peer, agent);
+  const report = async () =>
+    (
+      await peer.client.call("usage.report", {
+        by: "session",
+        agent,
+        since: Date.now() - 86400000,
+        until: Date.now() + 86400000,
+      })
+    ).totals;
+  const from = peer.events.length;
+  await peer.client.call("sessions.send", { session, text: "copilot-usage wait" });
+  await waitForAgentItem(peer, session);
+  await peer.client.call("sessions.stop", { session });
+  await waitForState(peer, session, "stopped", from);
+  expect(await report()).toMatchObject({
+    turns: 1,
+    input: 3,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 16816,
+  });
+  const next = peer.events.length;
+  await peer.client.call("sessions.compact", { session });
+  await waitForState(peer, session, "done", next);
+  expect(await report()).toMatchObject({
+    turns: 2,
+    input: 6,
+    output: 10,
+    cacheRead: 16816,
+    cacheWrite: 16860,
+    reportedCostMicros: 0,
+  });
+});
+
 const resetDate = "2027-02-01T00:00:00.000Z";
 const finite = {
   isUnlimitedEntitlement: false,
@@ -241,6 +286,18 @@ const adapter = (version = copilotStandInVersion) =>
   acpAdapter(copilot, { locate: () => acpStandIn({ version }) });
 const read = (signal = new AbortController().signal) =>
   adapter().readLimits!({ env: { HOME: home }, signal });
+
+test.each([
+  ["a non-finite entitlement", '"entitlementRequests":1e400,"remainingPercentage":40'],
+  ["an overflowing usage ratio", '"entitlementRequests":1,"usedRequests":1e308'],
+])("%s leaves the percentage unknown", async (_, fields) => {
+  const limits = await copilotLimits(
+    async () =>
+      `{"result":{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":false,"hasQuota":true,${fields}}}}}`,
+    new AbortController().signal,
+  );
+  expect(limits.windows).toMatchObject([{ id: "chat", percentUsed: null }]);
+});
 
 test("only verified quota kinds and units give windows", async () => {
   const mixed = await copilotLimits(

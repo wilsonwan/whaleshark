@@ -10,7 +10,8 @@ import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { PlanLimits } from "../apps/server/src/usage/limits.ts";
 import type { AgentLimits, ClientConnection, Result } from "../packages/protocol/src/index.ts";
-import { checkedTurns, prompts, type CheckOptions, type AcpLogged } from "./acp-check.ts";
+import { checkedTurns, prompts, type AcpLogged } from "./acp-check.ts";
+import { answerUsageTrust } from "./acp-approvals-check.ts";
 import { conversationEvidence } from "./acp-conversation-check.ts";
 import {
   checkReply,
@@ -32,7 +33,7 @@ export function judgeAcpUsage(
   const promptsSent = log.filter(
     (entry) => entry.direction === "to" && entry.message.method === "session/prompt",
   );
-  const { updates, completed, promptText } = conversationEvidence(log, session);
+  const { updates, completed, promptText, promptSelection } = conversationEvidence(log, session);
   if (
     promptsSent.length !== 1 ||
     !completed ||
@@ -41,13 +42,7 @@ export function judgeAcpUsage(
     models.next !== null
   )
     return false;
-  const opening = log.find(
-    (entry) => entry.direction === "to" && entry.message.method === "session/new",
-  );
-  const answer = log.find(
-    (entry) => entry.direction === "from" && entry.message.id === opening?.message.id,
-  );
-  let model = modelOptions(answer?.message.result)?.current?.id ?? null;
+  let model = modelOptions(promptSelection)?.current?.id ?? null;
   if (hooks.promptUsage) {
     const replies = log.filter(
       (entry) =>
@@ -200,7 +195,6 @@ async function checkPlan(
   signal: AbortSignal,
   out: (line: string) => void,
   env?: NodeJS.ProcessEnv,
-  confirmIsolation?: () => Promise<boolean>,
 ) {
   const environment = env
     ? () =>
@@ -232,8 +226,6 @@ async function checkPlan(
       reading = (await limits.list()).agents[0];
     signal.throwIfAborted();
     if (reading.state !== "ok") return false;
-    if (confirmIsolation)
-      return freshAcpLimits(reading, started, Date.now(), await confirmIsolation());
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
       const answer = await terminal.question(
@@ -259,9 +251,9 @@ export async function checkAcpUsage(
   timing: Timing,
   signal: AbortSignal,
   out: (line: string) => void,
-  options: CheckOptions,
+  env?: NodeJS.ProcessEnv,
 ) {
-  if (!(await checkPlan(hooks, signal, out, options.env, options.confirmIsolation))) {
+  if (!(await checkPlan(hooks, signal, out, env))) {
     out("FAIL  Plan limits or read isolation");
     return false;
   }
@@ -281,7 +273,9 @@ export async function checkAcpUsage(
   const since = Date.now();
   const result = await checkedTurns(client, view, session, {
     timing,
-    person: hooks.promptUsage ? { timing, signal, answer: options.answer } : undefined,
+    person: hooks.promptUsage
+      ? { timing, signal, answer: (request, deadline) => answerUsageTrust(request, path, deadline) }
+      : undefined,
   }).plain("usage", prompts.reply, checkReply);
   if (!result.passed) {
     out("FAIL  Short turn");

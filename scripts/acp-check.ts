@@ -550,7 +550,6 @@ export interface CheckOptions {
   agent?: string;
   approvals?: boolean;
   usage?: boolean;
-  confirmIsolation?: () => Promise<boolean>;
   answer?: AnswerOptions["answer"];
   /** The environment the server runs in. The current one when missing. */
   env?: NodeJS.ProcessEnv;
@@ -972,7 +971,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         options.timing ?? defaultTiming,
         controller.signal,
         out,
-        options,
+        options.env,
       );
       connection.close();
       connection = undefined;

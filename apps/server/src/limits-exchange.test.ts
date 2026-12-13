@@ -42,6 +42,21 @@ test("waits for each reply and discards a fragmented private notification", asyn
   expect(() => send(quota)).toThrow();
 });
 
+test("rejects invalid UTF-8 inside an otherwise valid JSON string", async () => {
+  const { conversation } = await setup();
+  conversation.receive(connect);
+  const reply = frame({ id: 2, result: { text: "!" } });
+  reply[reply.indexOf("!")] = 255;
+  expect(() => conversation.receive(reply)).toThrow();
+});
+
+test("rejects account notifications before the connect reply", async () => {
+  const { conversation, input } = await setup();
+  input.read();
+  expect(() => conversation.receive(notice)).toThrow();
+  expect(input.read()).toBeNull();
+});
+
 test("rejects invalid startup replies without writing the query", async () => {
   for (const result of [
     null,

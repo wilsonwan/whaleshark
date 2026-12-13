@@ -2,7 +2,8 @@ import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vite-plus/test";
+import { Interface } from "node:readline/promises";
+import { expect, test, vi } from "vite-plus/test";
 import type { AgentLimits, Result } from "../packages/protocol/src/index.ts";
 import { copilot as copilotHooks } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
@@ -105,7 +106,7 @@ test("judges a whole matching turn without trusting unrelated, late or unsupport
   expect(judgeAcpUsage(entries, hooks, session, sessions, models)).toBe(false);
 });
 
-test("the token check requires one matching result and reconciles both reports", () => {
+function tokenCheck() {
   const sessions = report("session", 0);
   const models = report("model", 0);
   const log = [
@@ -138,6 +139,52 @@ test("the token check requires one matching result and reconciles both reports",
   }
   const matches = (entries: typeof log) =>
     judgeAcpUsage(entries, copilotHooks, session, sessions, models);
+  return { log, matches, sessions, models };
+}
+
+test("the token check uses the last matching selection before the prompt and leaves a mid-turn change unattributed", () => {
+  const { log, matches, models } = tokenCheck();
+  const select = (model: string, sessionId = "ref") =>
+    entry({
+      method: "session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "config_option_update",
+          configOptions: [
+            {
+              id: "engine",
+              type: "select",
+              category: "model",
+              currentValue: model,
+              options: [{ value: model, name: model }],
+            },
+          ],
+        },
+      },
+    });
+  log.splice(3, 0, select("three"), select("two"), select("child", "another"));
+  expect(matches(log)).toBe(false);
+  Object.assign(models.rows[0]!, { model: "two" });
+  expect(matches(log)).toBe(true);
+  log.splice(-1, 0, select("one"));
+  expect(matches(log)).toBe(false);
+  Object.assign(models.rows[0]!, { model: null });
+  expect(matches(log)).toBe(true);
+});
+
+test("a permission request sharing the opening id cannot replace the opening reply", () => {
+  const { log, matches } = tokenCheck();
+  log.splice(
+    1,
+    0,
+    entry({ id: 1, method: "session/request_permission", params: { sessionId: "ref" } }),
+  );
+  expect(matches(log)).toBe(true);
+});
+
+test("the token check requires one matching result and reconciles both reports", () => {
+  const { log, matches, sessions, models } = tokenCheck();
   expect(matches(log)).toBe(true);
   expect(matches(entries)).toBe(false);
   expect(matches([...log, log.at(-1)!])).toBe(false);
@@ -207,9 +254,14 @@ test("the usage selection is separate from approvals and other agents", async ()
 });
 
 test.each([agent, "copilot"])(
-  "the separate %s usage check makes one stand-in conversation without exposing account details",
+  "the %s usage check keeps terminal prompts and summaries bounded and private",
   async (chosen) => {
     const copilot = chosen === "copilot";
+    const shown: string[] = [];
+    const question = vi.spyOn(Interface.prototype, "question").mockImplementation(async (text) => {
+      shown.push(text);
+      return text.includes("Enter a choice number") ? "1" : "yes";
+    });
     const home = await mkdtemp(join(tmpdir(), "quota-"));
     try {
       const shell = join(home, "shell");
@@ -240,17 +292,8 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
           }),
         );
       const lines: string[] = [];
-      let confirmations = 0;
       const code = await runAcpCheck({
         agent: chosen,
-        answer: async ({ details }) => {
-          if (details.kind !== "approval") throw new Error("Unexpected question");
-          return { kind: "approval", choice: details.choices.find((choice) => choice.allows)!.id };
-        },
-        confirmIsolation: async () => {
-          confirmations++;
-          return true;
-        },
         usage: true,
         root: home,
         env: { HOME: home, PATH: home, SHELL: shell, TMPDIR: home, STAND_IN_USAGE: "1" },
@@ -258,14 +301,22 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0
       });
       expect(code, lines.join("\n")).toBe(0);
       expect(lines.join("\n")).toContain("pass  Session and model reports");
-      expect(confirmations).toBe(copilot ? 1 : 0);
-      expect(lines.join("\n")).not.toMatch(
-        /stand-in|@|jsonrpc|private-account|private-selection|account.authChanged/u,
-      );
-      expect(lines.every((line) => line.length <= 600)).toBe(true);
+      expect(shown).toHaveLength(copilot ? 2 : 0);
+      const texts = [...shown, ...lines];
+      expect(texts.every((text) => text.length <= 600)).toBe(true);
+      expect(
+        texts.some(
+          (text) =>
+            /stand-in|@|jsonrpc|private-account|private-selection|account.authChanged|made-up-login|private-option/u.test(
+              text,
+            ) || text.includes(home),
+        ),
+      ).toBe(false);
+      if (copilot) expect(shown[1]).toMatch(/trust/iu);
       expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
       expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
     } finally {
+      question.mockRestore();
       await rm(home, { recursive: true, force: true });
     }
   },
