@@ -131,6 +131,11 @@ object SessionMethods {
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
+    val rename = SessionMethod("sessions.rename") { Unit }
+    val pin = SessionMethod("sessions.pin") { Unit }
+    val snooze = SessionMethod("sessions.snooze") { Unit }
+    val markRead = SessionMethod("sessions.markRead") { Unit }
+    val markUnread = SessionMethod("sessions.markUnread") { Unit }
     val stop = SessionMethod("sessions.stop") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
@@ -173,6 +178,11 @@ object SessionMethods {
                 send,
                 queue,
                 unqueue,
+                rename,
+                pin,
+                snooze,
+                markRead,
+                markUnread,
                 stop,
                 setMode,
                 answer,

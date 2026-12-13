@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.connection.findTailscaleLink
 internal fun PromptDialogs(queue: PromptQueue) {
     val pending by queue.pending.collectAsState()
     val prompt = pending.firstOrNull() ?: return
+    CoverConversation()
     key(prompt) {
         when (prompt) {
             is Prompt.Trust -> {
