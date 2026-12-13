@@ -71,6 +71,8 @@ export function routed(
   return {
     forge: (project) => routeForge(project, part),
     ...directory,
+    watch: (params) =>
+      entity(params.session, (source, session) => source.watch({ ...params, session })),
     pin: (id) => entity(id, (s, key) => s.pin(key)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
     rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),

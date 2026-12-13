@@ -168,7 +168,24 @@ export function Item() {
             );
           }}
         >
-          {row && <Summary row={row} />}
+          {row && (
+            <Summary
+              row={row}
+              target={
+                "threads" in row
+                  ? {
+                      forge: true,
+                      identity: detail.source,
+                      repository: detail.source.repository,
+                      number: row.number,
+                      state: row.state,
+                      refresh,
+                      current: () => access.current() && !load.pending(),
+                    }
+                  : undefined
+              }
+            />
+          )}
 
           <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
             {"jobs" in detail.row ? (

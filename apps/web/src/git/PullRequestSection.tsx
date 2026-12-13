@@ -1,3 +1,4 @@
+import { Watch } from "./Watch";
 import { showView } from "../history/history";
 import type { Session } from "../sessions/model";
 import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
@@ -10,7 +11,7 @@ import { ActionButton } from "./ActionButton";
 import { pushAvailability, refreshAvailability, type Moment } from "./model";
 import { plainText } from "./paths";
 import { diagnostic, githubAddress, offerPublish, publishAvailability } from "./publish";
-import type { GitRepository, LinkedPullRequest } from "./source";
+import { useGitSource, type GitRepository, type LinkedPullRequest } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
 
 export interface PullRequestProps {
@@ -98,6 +99,8 @@ export function PullRequestSection({
   repository,
   moment,
 }: PullRequestProps & { session: Session }) {
+  const git = useGitSource();
+  const connection = git.connection();
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const { reading, account, readError, form } = snapshot;
@@ -139,6 +142,22 @@ export function PullRequestSection({
             {plainText(link.head)} → {plainText(link.base)}
           </p>
           <Checks checks={link.checks} />
+          <Watch
+            session={session}
+            target={{
+              repository: reading.linkedRepository,
+              number: link.number,
+              state: link.state,
+              identity: store,
+              offline: !moment.connected,
+              stale: !!readError || snapshot.readingConnection !== connection,
+              current: () =>
+                store.isAttached() &&
+                store.getSnapshot().reading === reading &&
+                git.connection() === connection,
+              refresh: () => store.readPullRequest("force"),
+            }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               onClick={() =>

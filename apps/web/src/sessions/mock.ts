@@ -1626,6 +1626,28 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
+    watch({ session, number, on }) {
+      const row = find(session);
+      if (!row) return refusal("Session not found.", "not_found");
+      if (row.archivedAt !== null) return refusal("Session archived.", "session_archived");
+      const link = row.pullRequest;
+      if (link?.number !== number) return refusal("The link changed.", "forge_conflict");
+      if (link.state === "merged" || link.state === "closed")
+        return refusal("The pull request is closed.", "pull_request_closed");
+      const watch = on
+        ? {
+            state: "on",
+            on,
+            by: "person" as const,
+            since: Date.now(),
+            wakes: 0,
+            pending: 0,
+            lastWakeAt: null,
+          }
+        : null;
+      publish({ sessions: [{ ...row, pullRequest: { ...link, watch } }] });
+      return Promise.resolve(ok({ watch }));
+    },
     setPullRequest(id, pullRequest) {
       const session = findAny(id);
       if (session) publish({ sessions: [{ ...session, pullRequest }] });

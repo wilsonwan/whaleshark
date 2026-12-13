@@ -429,3 +429,29 @@ describe("accessibility", () => {
     expect(list("Archived")).toBeTruthy();
   });
 });
+
+test("a watch mark changes the pull request description alone", () => {
+  const { source } = start([session("a", { title: "Fix" })]);
+  for (const [state, suffix] of [
+    ["on", ", watched"],
+    ["paused", ", watch paused"],
+    ["stopped", ""],
+    [null, ""],
+  ] as const) {
+    act(() =>
+      source.setPullRequest("a", {
+        number: 12,
+        state: "open",
+        checks: "none",
+        pending: 0,
+        failed: 0,
+        watch: state ? { state, wakes: 0 } : null,
+      }),
+    );
+    const button = screen.getByRole("button", {
+      name: "Fix, whaleshark, Sample agent, Idle",
+      description: "pull request 12, open, no checks" + suffix,
+    });
+    expect(!!button.querySelector('[data-icon="watched"]')).toBe(!!suffix);
+  }
+});
