@@ -2,11 +2,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
 import type { Duplex, Writable } from "node:stream";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
 import { isSystemError, osReason } from "./exit.ts";
+import { LineSplitter } from "./line-splitter.ts";
+import { systemSessionClock, type SessionClock } from "./timeline.ts";
+
+export { LineSplitter };
 
 /** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
 export const killGraceMs = 2000;
@@ -46,6 +49,8 @@ export interface AgentProcessOptions {
   log: (line: string) => void;
   rawLog: (text: string) => void;
   processes: AgentProcessRecorder;
+  /** Clock for kill grace waits. Defaults to real time. */
+  clock?: SessionClock;
   extraPipe?: boolean;
   onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
@@ -101,12 +106,14 @@ export class AgentProcess {
   readonly started: Promise<void>;
   #child: ChildProcess;
   #options: AgentProcessOptions;
+  #clock: SessionClock;
   #ended: Promise<void>;
   #hasEnded = false;
   #closing: Promise<void> | undefined;
 
   constructor(child: ChildProcess, options: AgentProcessOptions) {
     this.#child = child;
+    this.#clock = options.clock ?? systemSessionClock;
     if (options.extraPipe) {
       this.extraPipe = child.stdio[3] as Duplex;
       this.extraPipe.on("error", () => {});
@@ -161,18 +168,23 @@ export class AgentProcess {
       () => options.rawLog("stderr: (a line over 64 KiB was left out)"),
     );
     child.stderr?.setEncoding("utf8").on("data", (text: string) => stderr.push(text));
+    let destroyTimer: unknown;
     child.once("exit", () => {
       // When the process exits on its own, what is left of its group ends the way a close ends
       // it, so that nothing the agent started keeps running.
       void this.close();
       // A process the agent started and that kept the pipes open must not hold back the report.
-      setTimeout(() => {
+      destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
-      }, killGraceMs).unref();
+      }, killGraceMs);
+      if (typeof (destroyTimer as NodeJS.Timeout | undefined)?.unref === "function") {
+        (destroyTimer as NodeJS.Timeout).unref();
+      }
     });
     this.#ended = new Promise((resolve) => {
       child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
+        this.#clock.clearTimeout(destroyTimer);
         stderr.end();
         this.#hasEnded = true;
         if (spawned) {
@@ -226,9 +238,11 @@ export class AgentProcess {
     this.extraPipe?.destroy();
     this.#signalGroup("SIGTERM");
     this.#child.stdin?.end();
-    const deadline = Date.now() + killGraceMs;
-    await Promise.race([this.#ended, sleep(killGraceMs)]);
-    while (this.#groupAlive() && Date.now() < deadline) await sleep(50);
+    const deadline = this.#clock.now() + killGraceMs;
+    await this.#waitForClose(killGraceMs);
+    while (this.#groupAlive() && this.#clock.now() < deadline) {
+      await this.#waitForClose(Math.min(50, Math.max(1, deadline - this.#clock.now())));
+    }
     if (this.#groupAlive()) {
       this.#options.log(
         `The agent process group ${this.pid} of session ${this.#options.sessionId} did not end within ${killGraceMs / 1000} seconds of SIGTERM, so it gets SIGKILL`,
@@ -236,6 +250,20 @@ export class AgentProcess {
       this.#signalGroup("SIGKILL");
     }
     await this.#ended;
+  }
+
+  async #waitForClose(ms: number): Promise<void> {
+    let timer: unknown;
+    try {
+      await Promise.race([
+        this.#ended,
+        new Promise<void>((resolve) => {
+          timer = this.#clock.setTimeout(resolve, ms);
+        }),
+      ]);
+    } finally {
+      this.#clock.clearTimeout(timer);
+    }
   }
 
   #signalGroup(signal: NodeJS.Signals): void {
@@ -258,73 +286,5 @@ export class AgentProcess {
     } catch (error) {
       return !(isSystemError(error) && error.code === "ESRCH");
     }
-  }
-}
-
-/**
- * Splits text into lines at line feeds. A line longer than `max`, in code units unless `measure`
- * says otherwise, is left out whole, and `onOverflow` is called once for it, so that what it holds
- * stays bounded.
- */
-export class LineSplitter {
-  #max: number;
-  #onLine: (line: string) => void;
-  #onOverflow: () => void;
-  #measure: (piece: string) => number;
-  #pieces: string[] = [];
-  #length = 0;
-  #skipping = false;
-
-  constructor(
-    max: number,
-    onLine: (line: string) => void,
-    onOverflow: () => void,
-    measure = (piece: string) => piece.length,
-  ) {
-    this.#measure = measure;
-    this.#max = max;
-    this.#onLine = onLine;
-    this.#onOverflow = onOverflow;
-  }
-
-  push(text: string): void {
-    let start = 0;
-    for (;;) {
-      const end = text.indexOf("\n", start);
-      if (end === -1) {
-        this.#append(text.slice(start));
-        return;
-      }
-      this.#append(text.slice(start, end));
-      if (this.#skipping) this.#skipping = false;
-      else this.#onLine(this.#take());
-      start = end + 1;
-    }
-  }
-
-  /** Gives the last line, if the text did not end with a line feed. */
-  end(): void {
-    if (!this.#skipping && this.#length > 0) this.#onLine(this.#take());
-    this.#skipping = false;
-  }
-
-  #append(piece: string): void {
-    if (this.#skipping || piece === "") return;
-    const length = this.#measure(piece);
-    if (this.#length + length > this.#max) {
-      this.#take();
-      this.#skipping = true;
-      this.#onOverflow();
-      return;
-    }
-    this.#pieces.push(piece);
-    this.#length += length;
-  }
-
-  #take(): string {
-    const line = this.#pieces.join("");
-    this.#pieces = [];
-    this.#length = 0;
-    return line;
   }
 }

@@ -3,6 +3,7 @@ import type { TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { shortTextPrompt } from "./session-title.ts";
+import type { SessionClock } from "./timeline.ts";
 
 export const titleModel = "haiku";
 
@@ -48,22 +49,36 @@ export function readClaudeTitle(answer: string): string {
 export async function claudeCodeTitle(
   program: ClaudeCodeProgram,
   request: TitleOptions,
+  clock?: SessionClock,
 ): Promise<string> {
-  return readClaudeTitle(await shortText(program, request, instructions));
+  return readClaudeTitle(await shortText(program, request, instructions, clock));
 }
 
-export function claudeCodeCleanUp(program: ClaudeCodeProgram, request: TitleOptions) {
-  return shortText(program, request, cleanUpInstructions);
+export function claudeCodeCleanUp(
+  program: ClaudeCodeProgram,
+  request: TitleOptions,
+  clock?: SessionClock,
+) {
+  return shortText(program, request, cleanUpInstructions, clock);
 }
 
-export function claudeCodePullRequest(program: ClaudeCodeProgram, request: TitleOptions) {
-  return shortText(program, request, pullInstructions);
+export function claudeCodePullRequest(
+  program: ClaudeCodeProgram,
+  request: TitleOptions,
+  clock?: SessionClock,
+) {
+  return shortText(program, request, pullInstructions, clock);
 }
 
-async function shortText(program: ClaudeCodeProgram, request: TitleOptions, systemPrompt: string) {
+async function shortText(
+  program: ClaudeCodeProgram,
+  request: TitleOptions,
+  systemPrompt: string,
+  clock?: SessionClock,
+) {
   const { signal, folder, env, text } = request;
   signal.throwIfAborted();
-  const child = isolatedClaudeProcess(program, request);
+  const child = isolatedClaudeProcess(program, { ...request, clock });
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
