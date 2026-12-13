@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  modelIdSchema,
   secretValueSchema,
   type ClientConnection,
   type TimelineItem,
@@ -20,8 +21,10 @@ import {
 } from "./claude-code-check.ts";
 import type { CodexLogEntry } from "./codex-check.ts";
 
-function check(ok: unknown): asserts ok {
-  if (!ok) throw new Error("Codex tools check failed");
+class AssertionFailure extends Error {}
+
+function check(ok: unknown, reason = "dummy value was found or could not be checked"): asserts ok {
+  if (!ok) throw new AssertionFailure(reason);
 }
 
 export class CodexToolsLog extends ServerLog {
@@ -91,12 +94,10 @@ function called(items: TimelineItem[], name: string) {
 
 export function checkSecretReply(items: TimelineItem[], value: string) {
   const reply = items.filter((i) => i.kind === "agent").at(-1);
+  check(called(items, "ask_for_secret"), "ask_for_secret did not complete");
   check(
-    called(items, "find_tools") &&
-      called(items, "ask_for_secret") &&
-      reply &&
-      !reply.streaming &&
-      reply.text.trim() === String(Array.from(value).length),
+    reply && !reply.streaming && reply.text.trim() === String(Array.from(value).length),
+    "the reply was not the exact code point count",
   );
 }
 
@@ -148,6 +149,28 @@ interface Run extends Connection {
 export async function checkTools(run: Run) {
   const { out, project, signal, log } = run;
   const timing = run.timing ?? defaultTiming;
+  const model = process.env.CHECK_MODEL?.trim();
+  if (model && !modelIdSchema.safeParse(model).success) {
+    out("FAIL model selection, CHECK_MODEL is not a valid model id.");
+    out("Unverified tools and resume. No thread could be opened with that model.");
+    throw new Error("Invalid model");
+  }
+  if (model) out(`Model: ${model}`);
+  let failed = false;
+  async function step<T>(name: string, action: () => Promise<T>) {
+    signal.throwIfAborted();
+    try {
+      const value = await action();
+      out(`Pass ${name}.`);
+      return { value };
+    } catch (error) {
+      signal.throwIfAborted();
+      failed = true;
+      const reason = error instanceof AssertionFailure ? error.message : "the step did not finish";
+      out(`FAIL ${name}, ${reason}.`);
+      return undefined;
+    }
+  }
   out(
     "This check spends Codex usage in full access. Codex may keep tool results in its history. Never enter a real secret.",
   );
@@ -164,88 +187,147 @@ export async function checkTools(run: Run) {
     );
     throw new Error("Unavailable");
   }
-  run.view.applyEntities((await run.client.call("directory.subscribe", {})).entities);
-  const { project: added } = await run.client.call("projects.add", { path: project });
-  await run.client.call("projects.setTrust", { project: added.id, trust: "trusted" });
-  const session = await openSession(run.client, run.view, added.id, "full-access", timing, "codex");
+  const opened = await step("open session", async () => {
+    run.view.applyEntities((await run.client.call("directory.subscribe", {})).entities);
+    const { project: added } = await run.client.call("projects.add", { path: project });
+    await run.client.call("projects.setTrust", { project: added.id, trust: "trusted" });
+    return openSession(
+      run.client,
+      run.view,
+      added.id,
+      "full-access",
+      timing,
+      "codex",
+      model ? { model } : {},
+    );
+  });
+  if (!opened) {
+    out("Unverified tools and resume. The session did not open.");
+    throw new Error("Session failed");
+  }
+  const session = opened.value;
   const first = turnTools(run.client, run.view, session, timing, out);
-  const message = await first.observed(
-    "Checking show_message",
-    "Call Whaleshark show_message once with text 'tools check'. Reply only with OK.",
-  );
-  check(
-    "items" in message &&
-      message.state === "done" &&
-      called(message.items, "show_message") &&
+  await step("show_message notice", async () => {
+    const message = await first.observed(
+      "Checking show_message",
+      "Call Whaleshark show_message once with text 'tools check'. Reply only with OK.",
+    );
+    check("items" in message && message.state === "done", "the message turn did not finish");
+    check(called(message.items, "show_message"), "show_message did not complete");
+    check(
       message.items.some((i) => i.kind === "notice" && i.text === "tools check"),
-  );
-  out("Pass show_message notice.");
-  const { client, view } = await run.restart();
-  view.applyEntities((await client.call("directory.subscribe", {})).entities);
-  view.watch(session);
-  view.applyItems((await client.call("timeline.subscribe", { session })).items);
+      "the expected notice was missing",
+    );
+  });
+  const connection = await step("server restart", async () => {
+    const next = await run.restart();
+    next.view.applyEntities((await next.client.call("directory.subscribe", {})).entities);
+    next.view.watch(session);
+    next.view.applyItems((await next.client.call("timeline.subscribe", { session })).items);
+    return next;
+  });
+  if (!connection) {
+    out("Unverified resume, discovery, secret and hold. The server did not reconnect.");
+    throw new Error("Restart failed");
+  }
+  const { client, view } = connection.value;
   const turns = turnTools(client, view, session, timing, out);
-  const secret = await turns.begin(
-    "Checking resume and tool discovery",
-    "Call Whaleshark find_tools for ask_for_secret, then ask_for_secret with label check. Reply only with the number of Unicode code points in the result as digits. Never repeat the result or use other tools.",
-  );
-  const items = () => view.itemsAfter(secret.since);
-  const prompt = () => items().find((i) => i.kind === "request" && i.outcome === "open");
-  const settled = turns.settledAfter(secret.seq);
-  await view.waitFor("secret request", timing.turnMs, () => !!prompt() || settled());
-  const request = prompt();
-  check(
-    request?.kind === "request" &&
-      request.details.kind === "secret" &&
-      request.details.label === "check",
-  );
-  checkResume(await run.read(), session);
-  log.resumed = true;
-  out("Pass resume after restart.");
-  out(
-    "Enter a disposable dummy value for check, at least 4 characters and at most 8,192 UTF-8 bytes. Never enter a real secret.",
-  );
-  const value = await (run.ask ?? askDummy)(
-    AbortSignal.any([signal, AbortSignal.timeout(timing.turnMs)]),
-  );
-  check(secretValueSchema.safeParse(value).success);
-  log.dummy = value;
-  await client.call("sessions.answer", {
-    session,
-    request: request.request,
-    answer: { kind: "secret", value },
+  const discovery = await turns
+    .observed(
+      "Checking tool discovery",
+      "Call Whaleshark session_list with startedByMe true. Reply only with OK.",
+    )
+    .catch(() => undefined);
+  await step("resume after restart", async () => {
+    try {
+      checkResume(await run.read(), session);
+    } catch {
+      throw new AssertionFailure("no matching thread/resume request and reply");
+    }
+    log.resumed = true;
   });
-  await view.waitFor("the length", timing.turnMs, settled);
-  check(view.state === "done");
-  checkSecretReply(items(), value);
-  out("Pass discovery, secret request and reply length.");
-  const before = Date.now();
-  const held = await turns.begin(
-    "Checking keep_working",
-    "Call Whaleshark keep_working with minutes 1 and reason check. Reply only with OK.",
-  );
-  const ended = turns.settledAfter(held.seq);
-  await view.waitFor("hold", timing.turnMs, () => !!view.session?.data.hold || ended());
-  const hold = view.session?.data.hold;
-  check(
-    hold?.reason === "check" && hold.until >= before + 60000 && hold.until <= Date.now() + 60000,
-  );
-  await client.call("sessions.send", {
-    session,
-    text: "Call Whaleshark keep_working with minutes 0 and reason check. Reply only with OK.",
-    delivery: "queue",
+  await step("discovery", async () => {
+    check(discovery && "items" in discovery, "the discovery turn did not finish");
+    check(called(discovery.items, "session_list"), "session_list did not complete");
   });
-  await view.waitFor("hold release", timing.turnMs, () => !view.session?.data.hold && ended());
-  const both = view.itemsAfter(held.since);
-  const clear = both.filter((i) => i.kind === "user").at(1);
-  check(
-    clear &&
-      view.state === "done" &&
-      called(
-        both.filter((i) => i.seq < clear.seq),
-        "keep_working",
-      ) &&
-      called(view.itemsAfter(clear.seq), "keep_working"),
-  );
-  out("Pass one-minute hold and release.");
+  const beforeSecret = view.session?.seq ?? 0;
+  const answered = await step("secret request and reply length", async () => {
+    const secret = await turns.begin(
+      "Checking ask_for_secret",
+      "Call Whaleshark ask_for_secret with label check. Reply only with the number of Unicode code points in the result as digits. Never repeat the result or use other tools.",
+    );
+    const items = () => view.itemsAfter(secret.since);
+    const prompt = () => items().find((i) => i.kind === "request" && i.outcome === "open");
+    const settled = turns.settledAfter(secret.seq);
+    await view
+      .waitFor("secret request", timing.turnMs, () => !!prompt() || settled())
+      .catch(() => {});
+    const request = prompt();
+    check(
+      request?.kind === "request" && request.details.kind === "secret",
+      "no secret request was received",
+    );
+    check(request.details.label === "check", "the secret label was not check");
+    out(
+      "Enter a disposable dummy value for check, at least 4 characters and at most 8,192 UTF-8 bytes. Never enter a real secret.",
+    );
+    const value = await (run.ask ?? askDummy)(
+      AbortSignal.any([signal, AbortSignal.timeout(timing.turnMs)]),
+    );
+    check(secretValueSchema.safeParse(value).success, "the dummy value was invalid");
+    log.dummy = value;
+    await client.call("sessions.answer", {
+      session,
+      request: request.request,
+      answer: { kind: "secret", value },
+    });
+    await view.waitFor("the length", timing.turnMs, settled).catch(() => {
+      throw new AssertionFailure("the secret reply timed out");
+    });
+    check(view.state === "done", "the secret turn did not finish");
+    checkSecretReply(items(), value);
+  });
+  if (!answered) {
+    if (!log.hasDummy) out("Unverified reply length and storage. No dummy value was supplied.");
+    if (!turns.settledAfter(beforeSecret)()) await turns.recover(beforeSecret);
+  }
+  await step("one-minute hold and release", async () => {
+    const before = Date.now();
+    const held = await turns.begin(
+      "Checking keep_working",
+      "Call Whaleshark keep_working with minutes 1 and reason check. Reply only with OK.",
+    );
+    const ended = turns.settledAfter(held.seq);
+    await view
+      .waitFor("hold", timing.turnMs, () => !!view.session?.data.hold || ended())
+      .catch(() => {});
+    const hold = view.session?.data.hold;
+    check(
+      hold?.reason === "check" && hold.until >= before + 60000 && hold.until <= Date.now() + 60000,
+      "the expected one-minute hold was missing",
+    );
+    await client.call("sessions.send", {
+      session,
+      text: "Call Whaleshark keep_working with minutes 0 and reason check. Reply only with OK.",
+      delivery: "queue",
+    });
+    await view
+      .waitFor("hold release", timing.turnMs, () => !view.session?.data.hold && ended())
+      .catch(() => {
+        throw new AssertionFailure("the hold was not released in time");
+      });
+    const both = view.itemsAfter(held.since);
+    const clear = both.filter((i) => i.kind === "user").at(1);
+    check(
+      clear &&
+        view.state === "done" &&
+        called(
+          both.filter((i) => i.seq < clear.seq),
+          "keep_working",
+        ) &&
+        called(view.itemsAfter(clear.seq), "keep_working"),
+      "keep_working did not complete on both turns",
+    );
+  });
+  if (failed) throw new Error("Codex tools check failed");
 }

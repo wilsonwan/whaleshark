@@ -1,3 +1,13 @@
+import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { watchTool } from "./watch-tool.ts";
+import type { Conversation } from "./session-tools.ts";
+import type { ForgeTools } from "./forge-tools.ts";
+import { FakeTools } from "../fake-tool-scripts.ts";
+import { Catalogue, encodedBytes, listed } from "./catalogue.ts";
+import { catalogueOf } from "./find-tools.ts";
+import { firstTools } from "./first-tools.ts";
+import { testOnlyTools, lookupResult } from "./test-catalogue.ts";
+import { needsTurnText, tooLargeText } from "./calls.ts";
 import { Server } from "node:http";
 import { Readable } from "node:stream";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -101,4 +111,133 @@ describe("the listener", () => {
       ),
     });
   });
+});
+
+test("a client that lists once sees exactly the offered tools on every connection with the same call guards", async () => {
+  const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+  const setHold = vi.fn();
+  const offered = [...firstTools().filter((entry) => entry.core), ...testOnlyTools, watchTool];
+  const catalogue = catalogueOf(offered);
+  const sessions = {
+    turnRunning: vi.fn(() => false),
+    setHold,
+    addNotice: vi.fn(),
+    askForApproval: vi.fn(async () => ({ request: "request", allows: false })),
+    askForSecret: vi.fn(),
+    showPage: vi.fn(),
+  };
+  const change = vi.fn();
+  const server = endpoint.serve({
+    catalogue,
+    clock: new TestClock(),
+    sessions: () => sessions,
+    conversation: () => ({ scrub: (_, text) => text }) as Conversation,
+    forge: () =>
+      ({
+        watches: {
+          target: () => ({ repository: "owner/project", number: 1, title: "Title", version: 1 }),
+          change,
+        },
+      }) as unknown as ForgeTools,
+  });
+  const { tools, revoke } = server.grant("once");
+  tools.listToolsOnce!();
+  const once = new FakeTools(tools);
+  const dynamic = new FakeTools(server.grant("dynamic").tools);
+  const second = new FakeTools(tools);
+  const client = await once.client();
+  try {
+    const first = await client.listTools();
+    expect(first.tools.map((t) => t.name)).toEqual([
+      "find_tools",
+      "show_message",
+      "keep_working",
+      "test_lookup",
+      "test_wait",
+      "test_turn_wait",
+      "test_large",
+      "pull_request_watch",
+    ]);
+    expect(first.tools[0]?.description).toContain("already listed");
+    expect(tools.preAllowed).not.toContain("test_turn_wait");
+    expect(tools.preAllowed).toContain("test_lookup");
+    const search = { name: "find_tools", arguments: { query: "test_lookup" } };
+    expect(await dynamic.names()).toEqual(["find_tools", "show_message", "keep_working"]);
+    const notification = vi.fn();
+    client.setNotificationHandler(ToolListChangedNotificationSchema, notification);
+    const changed = dynamic.listChanged();
+    expect(await client.callTool(search)).toEqual(await (await dynamic.client()).callTool(search));
+    await changed;
+    expect(notification).not.toHaveBeenCalled();
+    expect(await dynamic.names()).toContain("test_lookup");
+    expect(await client.listTools()).toEqual(first);
+    expect(await (await second.client()).listTools()).toEqual(first);
+    await expect(client.callTool({ name: "ask_for_secret" })).rejects.toThrow("Unknown tool");
+    expect(await once.call("test_lookup", {})).toMatchObject({ text: lookupResult });
+    expect(await once.call("test_lookup", { key: 42 })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("key"),
+    });
+    expect(await once.call("test_turn_wait", {})).toMatchObject({
+      isError: true,
+      text: needsTurnText,
+    });
+    sessions.turnRunning.mockReturnValue(true);
+    expect(await once.call("pull_request_watch", { on: true })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining("denied"),
+    });
+    expect(sessions.askForApproval).toHaveBeenCalledWith(
+      "once",
+      expect.objectContaining({ kind: "approval" }),
+      expect.any(AbortSignal),
+    );
+    expect(change).not.toHaveBeenCalled();
+    expect(await once.call("test_large", {})).toMatchObject({ isError: true, text: tooLargeText });
+    await once.call("keep_working", { minutes: 1, reason: "check" });
+    expect(setHold).toHaveBeenCalledWith("once", expect.objectContaining({ reason: "check" }));
+    await once.call("keep_working", { minutes: 0, reason: "check" });
+    expect(setHold).toHaveBeenLastCalledWith("once", undefined);
+    revoke();
+    await expect(client.callTool({ name: "test_lookup" })).rejects.toThrow();
+    expect(await dynamic.call("test_lookup", {})).toMatchObject({ text: lookupResult });
+  } finally {
+    await Promise.all([once, second, dynamic].map(async (tools) => (await tools.client()).close()));
+    await endpoint.stop();
+  }
+});
+
+test("a full listing fits at the byte limit and one more tool refuses only a list-once grant", async () => {
+  const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+  const entry = testOnlyTools[0]!;
+  const entries = Array.from({ length: 256 }, (_, i) => ({
+    ...entry,
+    name: "tool_" + i,
+    description: "🐋".repeat(100),
+  }));
+  const room = maxBodyBytes - encodedBytes({ tools: entries.map(listed) });
+  for (const tool of entries) tool.description += "x".repeat(Math.floor(room / entries.length));
+  entries[0]!.description += "x".repeat(room % entries.length);
+  expect(encodedBytes({ tools: entries.map(listed) })).toBe(maxBodyBytes);
+  const serve = () =>
+    endpoint.serve({
+      catalogue: new Catalogue(entries),
+      clock: new TestClock(),
+      sessions: () => {
+        throw new Error("No call expected");
+      },
+    });
+  try {
+    const exact = serve().grant("exact");
+    expect(() => exact.tools.listToolsOnce!()).not.toThrow();
+    exact.revoke();
+    entries.push(entry);
+    const server = serve();
+    const over = server.grant("over");
+    expect(() => over.tools.listToolsOnce!()).toThrow(/full tool list.*262144/);
+    expect(endpoint.containsToken(over.tools.token)).toBe(false);
+    expect(() => server.grant("dynamic")).not.toThrow();
+  } finally {
+    await endpoint.stop();
+  }
 });

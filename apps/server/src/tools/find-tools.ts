@@ -73,6 +73,8 @@ export function findMatches(
   return { names, text };
 }
 
+export const searchOnlyDescription = `All Whaleshark tools are already listed. Use this only to find a non-core tool by what it does. Returns up to ${maxMatches} matches, best first, with each tool's name, title and description.`;
+
 function description(areas: readonly string[]): string {
   const known = areas.length === 0 ? "" : ` The catalogue has tools for: ${areas.join(", ")}.`;
   return `Finds Whaleshark tools that are not listed yet, by words of what you want to do, and loads them: each one returned joins your tool list and can be called at once.${known} Returns up to ${maxMatches} matches, best first, one per line: the tool's name, its title and what it does.`;

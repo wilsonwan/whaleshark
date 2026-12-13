@@ -175,6 +175,7 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       open.log(
         `Starting Codex ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
+      open.tools?.listToolsOnce?.();
       return CodexSession.start(open, program, clock);
     },
     async check({ env, signal }) {

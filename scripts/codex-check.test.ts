@@ -1532,39 +1532,65 @@ describe("the owner approvals selection", () => {
 });
 
 describe("the tools check", () => {
-  test("uses four stand-in turns in one conversation and prints only the checks", async () => {
-    const run = setup();
-    const script = fileURLToPath(new URL("../apps/server/src/codex-stand-in.ts", import.meta.url));
-    writeFileSync(
-      join(run.programs, "codex"),
-      `#!/bin/sh\nexec "${process.execPath}" "${script}" 0.177.1 0 -- "$@"\n`,
-    );
-    const lines: string[] = [];
-    const value = randomBytes(12).toString("hex") + "🐋";
-    const code = await runCodexCheck({
-      tools: true,
-      env: run.env,
-      root: run.base,
-      timing,
-      out: (line) => lines.push(line),
-      ask: async () => value,
-    });
-    const report = lines.join("\n");
-    expect(report.includes(value)).toBe(false);
-    expect(report).not.toMatch(/probe|Call Whaleshark|Bearer|stand-in-secret|approval policy/u);
-    expect(report).toContain("Pass show_message");
-    expect(report).toContain("Pass resume after restart");
-    expect(report).toContain("Pass one-minute hold and release");
-    expect(report).toContain("Unverified title isolation");
-    expect(report).toContain("Unverified coexistence");
-    expect(report).toContain("Pass dummy value in storage and logs");
-    expect(lines.every((line) => line.length <= 2000)).toBe(true);
-    expect(code).toBe(0);
-    const dir = join(run.home, ".codex-stand-in", "threads");
-    expect(readdirSync(dir)).toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"))).toEqual({ turns: 4 });
-    expect(readdirSync(run.base)).toEqual([]);
-  }, 30000);
+  test.each(["search", "direct", "no-secret", "miss"])(
+    "checks discovery, resume and secret independently with the %s stand-in",
+    async (mode) => {
+      vi.stubEnv("CHECK_MODEL", mode === "direct" ? "small" : undefined);
+      try {
+        const run = setup();
+        const script = fileURLToPath(
+          new URL("../apps/server/src/codex-stand-in.ts", import.meta.url),
+        );
+        writeFileSync(
+          join(run.programs, "codex"),
+          `#!/bin/sh\nexport STAND_IN_TOOLS=${mode}\nexec "${process.execPath}" "${script}" 0.177.1 0 -- "$@"\n`,
+        );
+        const lines: string[] = [];
+        const value = randomBytes(12).toString("hex") + "🐋";
+        const code = await runCodexCheck({
+          tools: true,
+          env: run.env,
+          root: run.base,
+          timing,
+          out: (line) => lines.push(line),
+          ask: async () => value,
+        });
+        const report = lines.join("\n");
+        expect(report.includes(value)).toBe(false);
+        expect(report).not.toMatch(/probe|Call Whaleshark|Bearer|stand-in-secret|approval policy/u);
+        expect(report).toContain("Pass show_message");
+        expect(report).toContain("Pass resume after restart");
+        expect(report).toContain("Pass one-minute hold and release");
+        expect(report).toContain("Unverified title isolation");
+        expect(report).toContain("Unverified coexistence");
+        if (mode === "direct") expect(lines[0]).toBe("Model: small");
+        expect(report).toContain(
+          mode === "miss" ? "FAIL discovery, session_list did not complete" : "Pass discovery",
+        );
+        if (mode === "no-secret") {
+          expect(report).toContain(
+            "FAIL secret request and reply length, no secret request was received",
+          );
+          expect(report).toContain("Unverified reply length and storage");
+          expect(report).not.toContain("Unverified resume");
+        } else {
+          expect(report).toContain("Pass secret request and reply length");
+          expect(report).toContain("Pass dummy value in storage and logs");
+        }
+        expect(lines.every((line) => line.length <= 2000)).toBe(true);
+        expect(code).toBe(mode === "miss" || mode === "no-secret" ? 1 : 0);
+        const dir = join(run.home, ".codex-stand-in", "threads");
+        expect(readdirSync(dir)).toHaveLength(1);
+        expect(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"))).toEqual({
+          turns: 5,
+        });
+        expect(readdirSync(run.base)).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+    30000,
+  );
 
   test("server output and storage are checked across chunk boundaries", async () => {
     const value = randomBytes(9).toString("hex") + "🐋";
@@ -1629,7 +1655,7 @@ describe("the tools check", () => {
       ),
     ).toThrow();
   });
-  test("only the exact length after both calls counts", () => {
+  test("only the exact length after asking for the secret counts", () => {
     const tool = (name: string) =>
       item({
         kind: "tool",
@@ -1646,6 +1672,7 @@ describe("the tools check", () => {
       });
     const calls = [tool("find_tools"), tool("ask_for_secret")];
     checkSecretReply([...calls, agent("4")], "abc🐋");
+    checkSecretReply([tool("ask_for_secret"), agent("4")], "abc🐋");
     for (const items of [[agent("4")], [...calls, agent("5")], [...calls, agent("4 letters")]])
       expect(() => checkSecretReply(items, "abc🐋")).toThrow();
   });
