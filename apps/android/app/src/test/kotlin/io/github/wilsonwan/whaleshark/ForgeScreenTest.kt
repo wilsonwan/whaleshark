@@ -353,4 +353,199 @@ class ForgeScreenTest : ShellFixture() {
         tap("menu-office")
         tag("menu-Forge").assertDoesNotExist()
     }
+
+    private fun detailTag(name: String) {
+        tag("forge-detail").performScrollToNode(hasTestTag(name))
+        tap(name)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullTabsLogSearchCopyAndBack() = runTest {
+        val fake = browser()
+        fake.forge.logSize = 50000
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        awaitTag("forge-start")
+        detailTag("thread-thread-2")
+        tag("comment-review_1").assertDoesNotExist()
+        detailTag("thread-thread-2")
+        tag("forge-detail").performScrollToNode(hasTestTag("comment-review_1"))
+        detailTag("pull-Commits")
+        tag("forge-detail").performScrollToNode(hasText("aaaaaaaa · Fix login", substring = true))
+        detailTag("pull-Checks")
+        detailTag("check-0")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.log").isEmpty())
+        detailTag("log-2001")
+        testScheduler.runCurrent()
+        awaitTag("log-lines")
+        tag("log-query").performTextReplacement("failed")
+        tag("log-search").assertIsEnabled()
+        tap("log-search")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("forge.logSearch").size)
+        awaitTag("log-next")
+        tap("log-next")
+        testScheduler.runCurrent()
+        awaitTag("line-1")
+        tag("line-1").assertIsFocused()
+        tap("log-copy")
+        val clipboard = compose.activityRule.scenario
+        clipboard.onActivity { activity ->
+            val text =
+                activity
+                    .getSystemService(android.content.ClipboardManager::class.java)
+                    .primaryClip!!
+                    .getItemAt(0)
+                    .text
+                    .toString()
+            assertTrue(text.startsWith("Output 1"))
+            assertFalse(text.contains("Output 200"))
+        }
+        RuntimeEnvironment.setQualifiers("w800dp-h1000dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("log-lines")
+        assertEquals(2, fake.params("forge.log").size)
+        tap("back")
+        awaitTag("log-2001")
+        tap("back")
+        awaitTag("check-0")
+        tap("back")
+        awaitTag("forge-row-42")
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h1000dp")
+    fun lazyDiffAndUnsentPullProposal() = runTest {
+        val fake = browser()
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        form.edit("mine")
+        val result = fake.forge.example("fileDiff")
+        val diff = result.getValue("diff").jsonObject
+        val hunk = diff.getValue("hunks").jsonArray.first().jsonObject
+        val line = hunk.getValue("lines").jsonArray.first().jsonObject
+        val large = hunk.changed { put("lines", JsonArray(List(19999) { line })) }
+        fake.forge.enqueue(
+            "fileDiff",
+            result.changed { put("diff", diff.changed { put("hunks", JsonArray(listOf(large))) }) },
+        )
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        detailTag("pull-Files")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.fileDiff").isEmpty())
+        detailTag("file-0")
+        testScheduler.runCurrent()
+        awaitTag("forge-diff")
+        tag("forge-diff").performScrollToIndex(19999)
+        compose.onNodeWithContentDescription("19999", substring = true).assertExists()
+        compose
+            .onAllNodesWithContentDescription("added", substring = true)
+            .fetchSemanticsNodes()
+            .size
+            .let { assertTrue(it in 1..100) }
+        tap("back")
+        awaitTag("file-0")
+        detailTag("forge-start")
+        testScheduler.runCurrent()
+        compose.activityRule.scenario.recreate()
+        awaitTag("confirm")
+        tap("confirm")
+        testScheduler.runCurrent()
+        awaitTag("new-session-pane")
+        assertTrue(form.input.draft.text.contains("~~~forge-quote"))
+        assertEquals(JsonPrimitive("pullRequest"), fake.params("forge.startText").single()["kind"])
+        assertTrue(fake.params("sessions.start").isEmpty())
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h1100dp")
+    fun unknownBinaryStatusDoesNotPromiseText() = runTest {
+        browser()
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        detailTag("pull-Files")
+        testScheduler.runCurrent()
+        tag("forge-detail").performScrollToNode(hasTestTag("file-0"))
+        tag("file-0").assertTextContains("lib/a", substring = true)
+        tag("file-0").assert(!hasText(" · Text", substring = true))
+        tag("forge-detail").performScrollToNode(hasTestTag("file-1"))
+        tag("file-1").assertTextContains("Binary", substring = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h1200dp")
+    fun marksPullFieldsJobNamesPathsAndLogOutput() = runTest {
+        val fake = browser()
+        val forge = fake.forge
+        val control = "\u0001\u202E"
+        val title = "pull$control"
+        val branch = "branch$control"
+        val jobName = "job$control"
+        val path = "path\u2028\u202E"
+        val output = "output\t\u202E"
+        val pull = forge.example("pullRequest")
+        val pr = pull.getValue("pullRequest").jsonObject
+        forge.enqueue(
+            "pullRequest",
+            pull.changed {
+                put(
+                    "pullRequest",
+                    pr.changed {
+                        put("title", title)
+                        put("head", branch)
+                    },
+                )
+            },
+        )
+        val files = forge.example("changedFiles")
+        val file = files.getValue("items").jsonArray.first().jsonObject
+        forge.enqueue(
+            "changedFiles",
+            files.changed { put("items", JsonArray(listOf(file.changed { put("path", path) }))) },
+        )
+        val response = forge.example("run")
+        val run = response.getValue("run").jsonObject
+        val job = run.getValue("jobs").jsonArray.first().jsonObject
+        val named = job.changed { put("name", jobName) }
+        forge.enqueue(
+            "run",
+            response.changed { put("run", run.changed { put("jobs", JsonArray(listOf(named))) }) },
+        )
+        val page = forge.example("log")
+        val line = page.getValue("lines").jsonArray.first().jsonObject
+        forge.enqueue(
+            "log",
+            page.changed {
+                put("lines", JsonArray(listOf(line.changed { put("text", output) })))
+                put("total", 1)
+            },
+        )
+        fun marked(tagName: String, original: String, expected: String) {
+            val node = tag(tagName)
+            node.assertTextContains(expected + "hidden character U+202E", substring = true)
+            node.assert(!hasText(original, substring = true))
+        }
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        awaitTag("forge-start")
+        marked("forge-title", title, "pull⟨U+0001⟩")
+        marked("forge-title", branch, "branch⟨U+0001⟩")
+        detailTag("pull-Files")
+        testScheduler.runCurrent()
+        tag("forge-detail").performScrollToNode(hasTestTag("file-0"))
+        marked("file-0", path, "path⟨U+2028⟩")
+        detailTag("pull-Checks")
+        detailTag("check-0")
+        testScheduler.runCurrent()
+        tag("forge-detail").performScrollToNode(hasTestTag("log-2001"))
+        marked("log-2001", jobName, "job⟨U+0001⟩")
+        compose.onAllNodesWithText(jobName, substring = true).assertCountEquals(0)
+        tap("log-2001")
+        testScheduler.runCurrent()
+        awaitTag("line-1")
+        marked("line-1", output, "output⟨U+0009⟩")
+    }
 }
