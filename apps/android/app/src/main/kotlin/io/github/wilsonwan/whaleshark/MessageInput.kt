@@ -181,6 +181,11 @@ internal class MessageInput(
         machine.drafts[key] = shown.withChips(shown.chips - chip)
     }
 
+    fun moveCaret(index: Int) {
+        selection = TextRange(index)
+        composition = null
+    }
+
     private var selection by mutableStateOf<TextRange?>(null)
     private var composition by mutableStateOf<TextRange?>(null)
     val value

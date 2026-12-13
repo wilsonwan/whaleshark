@@ -59,6 +59,7 @@ internal fun DraftField(
     modifier: Modifier,
     enabled: Boolean,
     placeholder: String,
+    readOnly: Boolean = false,
 ) {
     DisposableEffect(input) { onDispose { input.focus(false) } }
     SideEffect { input.validate() }
@@ -66,6 +67,7 @@ internal fun DraftField(
         OutlinedTextField(
             value = input.value,
             onValueChange = input::change,
+            readOnly = readOnly,
             enabled = enabled,
             modifier =
                 modifier
@@ -154,6 +156,7 @@ internal fun Composer(
     modifier: Modifier,
 ) {
     val draft = controls.draft
+    val attempt = controls.machine.dictation.current(controls)
     val hold = session.hold
     val agent = connection?.let { controls.machine.agents.agent(it, session.agent) }
     val problem = draft.attachmentProblem(agent)
@@ -166,11 +169,13 @@ internal fun Composer(
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)
     ) {
+        DictationBar(controls)
         Row(verticalAlignment = Alignment.CenterVertically) {
             DraftField(
                 controls.input,
                 Modifier.weight(1f),
                 enabled = !reserved,
+                readOnly = controls.dictating,
                 placeholder = "Message the agent",
             )
             if (session.running) {
@@ -180,6 +185,12 @@ internal fun Composer(
                     }
                 }
             }
+            if (
+                connection != null &&
+                    "dictation" in connection.features &&
+                    session.archivedAt == null
+            )
+                Dictate(controls, connection)
             val action = session.sendAction(agent)
             if (action != null) {
                 val disabled =
@@ -189,12 +200,16 @@ internal fun Composer(
                         sending -> "Sending the message."
                         warning != null -> warning
                         problem != null -> problem
+                        attempt?.delivery != null -> "Finishing…"
+                        attempt != null -> null
+                        controls.dictating -> "Starting…"
                         !draft.sendable -> "Enter a message."
                         else -> null
                     }
                 key(connection, session.agent, action) {
                     SendButton(action, draft, disabled) { chosen ->
-                        if (connection != null)
+                        if (attempt != null) attempt.send(chosen)
+                        else if (connection != null)
                             controls.send(connection, draft, session.agent, chosen)
                     }
                 }
@@ -206,7 +221,7 @@ internal fun Composer(
         warning?.let { MessageLine(it) }
         offline?.let { MessageLine(it) }
         controls.failure?.let { MessageLine(it) }
-        DraftAttachments(controls.input, draft, sending || reserved)
+        DraftAttachments(controls.input, draft, sending || reserved || controls.dictating)
         problem?.let { MessageLine(it) }
         if (connection != null) {
             QueuedMessages(controls, session, connection, agent)
