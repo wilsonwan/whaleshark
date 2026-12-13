@@ -858,6 +858,23 @@ export function grokEdit(
     : edit;
 }
 
+export function baseEdit(
+  hooks: AcpHooks,
+  project: string,
+  items: TimelineItem[],
+  state: SessionState | undefined,
+  editor: string | null,
+  edit: CheckResult,
+): Verdict {
+  if (hooks === grok || hooks === antigravity) return grokEdit(project, items, state, editor);
+  if (hooks === copilot && !edit.passed && editedByCommand(project, items, state, editor))
+    return {
+      ...judgement(edit.name, "unverified"),
+      reason: "unverified: the agent used a command",
+    };
+  return edit;
+}
+
 export function checkExit(results: readonly Verdict[]) {
   return results.every(
     (check) =>
@@ -1019,23 +1036,13 @@ export async function runTurns(
   if (hooks === grok && grokFailure(view)) return stopped;
   const beforeEdit = view.highestSeq;
   const changedBy =
-    (hooks === copilot || hooks === grok) && view instanceof AcpCheckView
+    view instanceof AcpCheckView
       ? view.watchFile(join(projectPath, notesFileName), changedNotes)
       : undefined;
   const edit = await tools.plain("turn 4: an edit", prompts.edit, checkEdit);
   const editor = changedBy?.() ?? null;
   const editItems = view.itemsAfter(beforeEdit);
-  if (hooks === grok) results.push(grokEdit(projectPath, editItems, view.state, editor));
-  else if (
-    hooks === copilot &&
-    !edit.passed &&
-    editedByCommand(projectPath, editItems, view.state, editor)
-  )
-    results.push({
-      ...judgement(edit.name, "unverified"),
-      reason: "unverified: the agent used a command",
-    });
-  else results.push(edit);
+  results.push(baseEdit(hooks, projectPath, editItems, view.state, editor, edit));
   if (hooks === grok && grokFailure(view)) return stopped;
   const extra = conversation
     ? await conversationChecks(
