@@ -151,7 +151,7 @@ export class OpenCodeSteering {
           this.#submitting = undefined;
         }
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         this.#closed = true;
         void this.stop().then(() => this.#failed(error), this.#failed);
       });

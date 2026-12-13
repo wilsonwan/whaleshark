@@ -35,7 +35,8 @@ function readGrant() {
     if (!Array.isArray(grant.servers) || grant.servers.length > 50) return;
     for (const pair of grant.servers) {
       if (!Array.isArray(pair) || pair.length !== 2) return;
-      const [name, id] = pair;
+      const name: unknown = pair[0];
+      const id: unknown = pair[1];
       if (
         typeof name !== "string" ||
         typeof id !== "string" ||

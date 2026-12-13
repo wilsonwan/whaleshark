@@ -1,3 +1,5 @@
+import { callFailure } from "./test-support.ts";
+import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
 import { closeSync, constants, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -131,9 +133,9 @@ describe("files.list and files.read on the server", () => {
           entries: [{ name: "events.fifo", kind: "other" }],
         });
       } finally {
-        try {
+        bestEffort(() => {
           closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK));
-        } catch {}
+        });
       }
     },
   );
@@ -148,7 +150,7 @@ describe("files.list and files.read on the server", () => {
     const reads = Array.from({ length: 100 }, (_, index) =>
       read(caller, { project }, "small.txt", index % 8).then(
         (result) => ({ result }),
-        (error: { failure?: { code: string } }) => ({ code: error.failure?.code }),
+        (error: unknown) => ({ code: callFailure(error).code }),
       ),
     );
     const startedAt = Date.now();

@@ -1,7 +1,7 @@
 import { overlayOpen } from "../shell/overlays";
 import { moveDialogOpen } from "../worktrees/move-command";
 import { failed } from "../sessions/project-actions";
-import { useReducer, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useReducer, useLayoutEffect, useRef, useState } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -43,13 +43,14 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     move({ top: next, hit });
     setSelected(hit);
   }
+  const isCurrent = useEffectEvent(current);
   useLayoutEffect(() => {
     if (!viewport.current || !position) return;
     const element = viewport.current;
     element.scrollTop = position.top * height;
     if (
       position.hit !== undefined &&
-      current() &&
+      isCurrent() &&
       document.activeElement?.closest("[data-forge-log]")
     )
       element
@@ -67,8 +68,9 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
       },
     );
   }
+  const loadTail = useEffectEvent(tail);
   useLayoutEffect(() => {
-    tail(revision > 1);
+    loadTail(revision > 1);
   }, [revision]);
   function extend(earlier: boolean) {
     if (!page || read.pending() || search.pending()) return;
@@ -124,6 +126,14 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
     );
   }
   const start = Math.max(0, top - visible);
+  async function copyLines() {
+    try {
+      await navigator.clipboard.writeText(lines.map((l) => l.text).join("\n"));
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  }
   return (
     <section
       data-forge-log=""
@@ -176,18 +186,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
                   Load later
                 </Button>
               )}
-              <Button
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(lines.map((l) => l.text).join("\n"));
-                    setCopyError(false);
-                  } catch {
-                    setCopyError(true);
-                  }
-                }}
-              >
-                Copy lines
-              </Button>
+              <Button onClick={() => void copyLines()}>Copy lines</Button>
               {copyError && <p role="alert">Could not copy the lines.</p>}
             </>
           )}

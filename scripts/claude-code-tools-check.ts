@@ -142,11 +142,11 @@ export async function collision(
       },
     }),
   );
-  const requireServer = createRequire(new URL("../apps/server/package.json", import.meta.url));
-  const {
-    query,
-  }: typeof import("../apps/server/node_modules/@anthropic-ai/claude-agent-sdk/sdk.js") =
-    requireServer("@anthropic-ai/claude-agent-sdk");
+  const requireServer: (
+    name: "@anthropic-ai/claude-agent-sdk",
+  ) => typeof import("../apps/server/node_modules/@anthropic-ai/claude-agent-sdk/sdk.js") =
+    createRequire(new URL("../apps/server/package.json", import.meta.url));
+  const { query } = requireServer("@anthropic-ai/claude-agent-sdk");
   const input = new UserMessages();
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), 30_000);

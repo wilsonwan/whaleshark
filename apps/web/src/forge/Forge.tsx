@@ -80,7 +80,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
   );
   const offlineLinks = last?.source === source && last.visit === visit ? last.links : undefined;
   const online = ready(connection) && (!source.forMachine || source.machineId === view.machine);
-  const key = useMemo(() => ++nextRoute, [connection, source]);
+  const { key } = useMemo(() => ({ connection, source, key: ++nextRoute }), [connection, source]);
   return (
     <section
       data-forge=""

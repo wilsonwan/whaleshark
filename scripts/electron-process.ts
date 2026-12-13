@@ -13,8 +13,9 @@ export async function runElectron(
   } = {},
 ): Promise<number> {
   const desktop = new URL("../apps/desktop/", import.meta.url);
-  const electron: string =
+  const electron: unknown =
     options.executable ?? createRequire(new URL("package.json", desktop))("electron");
+  if (typeof electron !== "string") throw new Error("Missing Electron executable");
   const electronArgs = options.executable
     ? args
     : [options.entry ?? fileURLToPath(desktop), ...args];

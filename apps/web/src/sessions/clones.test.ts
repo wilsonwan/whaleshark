@@ -376,7 +376,7 @@ test("a stop while publishing the sample project leaves exactly one completed jo
   const source = createMockSource({ projects: [], sessions: [] });
   const start = await source.startClone({ ...input, parent: "/" });
   if (!start.ok) throw new Error("not started");
-  const stop = vi.fn(() => source.cancelClone(start.value));
+  const stop = vi.fn(() => void source.cancelClone(start.value));
   source.subscribe(stop);
   await vi.runAllTimersAsync();
   expect(stop).toHaveBeenCalledOnce();

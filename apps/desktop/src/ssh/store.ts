@@ -138,6 +138,8 @@ export class MachineStore {
           rmSync(join(this.#folder, name), { force: true });
         }
       }
-    } catch {}
+    } catch {
+      return;
+    }
   }
 }

@@ -160,6 +160,8 @@ export function followUp(record: ClosedRecord, context: ReplyContext): ScriptSte
   const id = (name: string) => `${context.prefix}${name}`;
   const { details } = record;
   switch (record.outcome) {
+    case "open":
+    case "cancelled":
     case "answered":
       break;
     case "declined":

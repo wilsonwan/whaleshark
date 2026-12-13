@@ -176,7 +176,10 @@ test("bounds error replies, ignores the wrong success status and refuses a non-e
       .mockResolvedValueOnce(Response.json({ data: 1 }, { status: 201 }))
       .mockResolvedValueOnce(Response.json({})),
   );
-  const message = await http.get("/session").catch((error: Error) => error.message);
+  const message = await http.get("/session").catch((error: unknown) => {
+    if (!(error instanceof Error)) throw error;
+    return error.message;
+  });
   expect(
     typeof message === "string" &&
       message.startsWith("[hidden][hidden]") &&

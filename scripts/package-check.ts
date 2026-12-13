@@ -223,7 +223,8 @@ async function helperDigest(path: string, limit: number) {
   if (!file.isFile() || !file.size || file.size > limit)
     throw Error("Invalid askpass helper size or type");
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path, { end: limit - 1 })) hash.update(chunk);
+  const streamBytes: AsyncIterable<Buffer> = createReadStream(path, { end: limit - 1 });
+  for await (const chunk of streamBytes) hash.update(chunk);
   return hash.digest("hex");
 }
 

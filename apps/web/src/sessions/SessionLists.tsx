@@ -348,9 +348,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   useEffect(() => {
     if (menu?.open && !menuOpen) setMenu({ ...menu, open: false });
   }, [menu, menuOpen]);
+  const renameSection = rename && sectionNow(rename.id);
   useEffect(() => {
-    if (rename && sectionNow(rename.id) !== rename.section) setRename(null);
-  });
+    if (rename && renameSection !== rename.section) setRename(null);
+  }, [rename, renameSection]);
 
   const openMenu = (session: Session, section: Section, anchor: Anchor) => {
     setRename(null);

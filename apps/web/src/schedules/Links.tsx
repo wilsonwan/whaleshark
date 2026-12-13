@@ -74,8 +74,9 @@ export function useDetail(store?: Schedules, row?: Row) {
       (schedule) => {
         if (!controller.signal.aborted) set({ row, value: schedule, attempt });
       },
-      (error: Error) => {
-        if (!controller.signal.aborted) set({ row, error, attempt });
+      (error: unknown) => {
+        const failure = error instanceof Error ? error : new Error(String(error));
+        if (!controller.signal.aborted) set({ row, error: failure, attempt });
       },
     );
     return () => controller.abort();

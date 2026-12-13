@@ -40,11 +40,11 @@ export function fixedJson<T>(value: T): T {
   return copy;
 }
 
+function isArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
 export function checkedArguments(args: readonly string[]): string[] {
-  if (
-    !Array.isArray(args) ||
-    args.some((arg: unknown) => typeof arg !== "string" || arg.includes("\0"))
-  )
+  if (!isArray(args) || args.some((arg: unknown) => typeof arg !== "string" || arg.includes("\0")))
     throw new Error("Invalid ACP arguments");
   return [...fixedJson(args)];
 }
@@ -87,7 +87,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
   if (
     (commandField !== undefined && !field(commandField)) ||
     (omitInputFields !== undefined &&
-      (!Array.isArray(omitInputFields) ||
+      (!isArray(omitInputFields) ||
         omitInputFields.length > 64 ||
         [...omitInputFields].some((name) => !field(name))))
   )
@@ -95,7 +95,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
   if (compactCommand !== undefined && !commandNameSchema.safeParse(compactCommand).success)
     throw new Error("Invalid ACP compaction command");
   if (
-    !Array.isArray(hiddenCommands) ||
+    !isArray(hiddenCommands) ||
     hiddenCommands.length > 64 ||
     [...hiddenCommands].some(
       (name) =>

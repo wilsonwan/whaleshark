@@ -16,7 +16,8 @@ const [
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 if (sessionId === "--title" || sessionId === "--pull-request" || sessionId === "--clean-up") {
   const { testTitle } = await import("./test-title.ts");
-  const [line] = await once(input, "line");
+  const line: unknown = (await once(input, "line"))[0];
+  if (typeof line !== "string") process.exit(1);
   const text: unknown = JSON.parse(line);
   if (typeof text !== "string") process.exit(1);
   const title = await testTitle(process.argv[3], text, { model: process.argv[4] }, sessionId);

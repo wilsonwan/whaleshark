@@ -79,7 +79,7 @@ export function updateBridge(ipc: IpcMain, controller: Updates) {
   ipc.on(updates.attach, (event, ...args) => {
     event.returnValue = (!args.length && owner(event)?.attach()) || false;
   });
-  ipc.on(updates.busy, (event, token, ...args) => {
+  ipc.on(updates.busy, (event, token: unknown, ...args: unknown[]) => {
     const page = owner(event);
     event.returnValue = !!page?.matches(token) && page.busy(...args);
   });

@@ -1,5 +1,12 @@
 import { methods, type ForgePullRequest, type ForgeThread } from "@whaleshark/protocol";
-import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffectEvent,
+  createContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { LineSelection } from "../diff/DiffView";
 import { splitId } from "../sessions/whole-id";
 import { Button } from "../ui/Button";
@@ -98,6 +105,7 @@ export function PullActions({
     select(undefined);
     viewed(false);
   }, [workKey, p.headCommit]);
+  const refreshDrafts = useEffectEvent(update);
   useLayoutEffect(() => {
     const used = work!.methods;
     const method = used.get(repo);
@@ -113,7 +121,7 @@ export function PullActions({
         !p.mergeMethods.includes(saved.draft.method)
       ) {
         entry.drafts.set(kind, { ...saved, draft: { ...saved.draft, method: undefined } });
-        update();
+        refreshDrafts();
       }
     }
   }, [work, repo, p, entry]);

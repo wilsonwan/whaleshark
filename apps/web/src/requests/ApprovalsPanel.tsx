@@ -683,6 +683,8 @@ export function ApprovalsPanel({
 
   let body: ReactNode = <LoadingLine loaded={loaded} onRetry={retry} />;
   switch (request?.kind) {
+    case undefined:
+      break;
     case "approval":
       body = <ApprovalBody key={key} details={request} answering={answering} />;
       break;

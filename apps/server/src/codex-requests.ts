@@ -6,7 +6,7 @@ import {
   type Answer,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "./adapter.ts";
-import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping.ts";
+import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
 import { codexPrompt, codexResult, validId, type Edit } from "./codex-prompts.ts";
 import {
   editApproval,

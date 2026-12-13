@@ -552,7 +552,9 @@ function removeIfThere(path: string): void {
 function removeQuietly(path: string): void {
   try {
     unlinkSync(path);
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 function syncFolder(path: string): void {

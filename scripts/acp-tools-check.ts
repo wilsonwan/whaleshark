@@ -3,7 +3,7 @@ import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { firstTitle } from "../apps/server/src/session-title.ts";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
 import { answerUntil, type AnswerOptions } from "./acp-approvals-check.ts";
-import type { AcpLogged } from "./acp-check.ts";
+import type { AcpLogged } from "./acp-check-support.ts";
 import { judgement } from "./acp-conversation-check.ts";
 import { isFields, turnTools, type CheckView, type Fields } from "./claude-code-check.ts";
 

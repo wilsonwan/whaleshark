@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { subagentLimits as limits, type Subagent } from "@whaleshark/protocol";
-import { maxEarlyNotifications, maxOpenItems, type MappingSink } from "./codex-mapping.ts";
+import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
+import type { MappingSink } from "./codex-mapping.ts";
 import { validId } from "./codex-prompts.ts";
 import { validThread } from "./codex-requests.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";

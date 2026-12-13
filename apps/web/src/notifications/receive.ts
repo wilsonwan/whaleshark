@@ -69,7 +69,7 @@ export function receiveNotifications(
         reply.outcome !== "failure" ||
         (reply.reason !== "connection_lost" && reply.reason !== "not_connected")
       ) {
-        retry = setTimeout(subscribe, retryMs);
+        retry = setTimeout(() => void subscribe(), retryMs);
       }
       return;
     }

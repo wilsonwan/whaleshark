@@ -578,10 +578,15 @@ export class ClientConnection {
   }
 
   #protocolError(problem: string): void {
+    this.#tryProtocolBye(problem);
+    this.#finish({ kind: "protocol_error", problem });
+  }
+  #tryProtocolBye(problem: string) {
     try {
       this.#sendBye(byeReason.protocolError, `The client could not read the server: ${problem}`);
-    } catch {}
-    this.#finish({ kind: "protocol_error", problem });
+    } catch {
+      return;
+    }
   }
 
   #send(message: Message): void {

@@ -29,12 +29,15 @@ export function useRead(item?: Verify) {
     showBusy(next);
   }
   const [error, setError] = useState<{ message: string; retry: () => void }>();
+  function invalidate() {
+    pending.current = false;
+    serial.current++;
+  }
   useLayoutEffect(() => {
     reads?.add(cancel);
     return () => {
       reads?.delete(cancel);
-      pending.current = false;
-      serial.current++;
+      invalidate();
     };
   }, [reads]);
   function cancel() {

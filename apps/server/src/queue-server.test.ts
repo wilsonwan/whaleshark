@@ -1,3 +1,4 @@
+import { callFailure } from "./test-support.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -374,7 +375,7 @@ describe("the queue's limits and removal", () => {
       .call("sessions.unqueue", { session, entry: entry?.id as string })
       .then(
         () => "removed",
-        (error: { failure?: { code: string } }) => error.failure?.code,
+        (error: unknown) => callFailure(error).code,
       );
     await settledAndEmpty(client, session);
     const ran = userTexts(await items(client, session)).filter((text) => text === "silent once");

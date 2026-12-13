@@ -104,6 +104,8 @@ export function ConnectionNotice({ hasData }: { hasData: boolean }) {
 
 function ConnectionDetails({ state, text }: { state: ServerState; text: NoticeText }) {
   switch (state.state) {
+    case "no-machine":
+      return undefined;
     case "connecting":
       return null;
     case "connected":

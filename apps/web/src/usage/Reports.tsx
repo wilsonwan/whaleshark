@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffectEvent, useEffect, useState } from "react";
 import { plainText } from "../git/paths";
 import { useKnownAgent } from "../new-session/agents";
 import {
@@ -296,9 +296,10 @@ function ReadPage({
   page?: Page;
   receive: (page: Page) => void;
 }) {
+  const onPage = useEffectEvent(receive);
   useEffect(() => {
     const params = { ...query, offset: page?.report?.next ?? 0 };
-    return request(source, params, (outcome) => receive(append(page ?? {}, params, outcome)));
+    return request(source, params, (outcome) => onPage(append(page ?? {}, params, outcome)));
   }, [source, query, page]);
   return null;
 }

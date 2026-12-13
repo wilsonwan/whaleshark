@@ -6,7 +6,7 @@ import { home, useSessionServers } from "../apps/server/src/test-session-server.
 import { isolatedEnvironment } from "../apps/server/src/test-support.ts";
 import { piStandIn } from "../apps/server/src/test-setups.ts";
 import { ClientConnection } from "../packages/protocol/src/index.ts";
-import { runClaudeCodeCheck } from "./claude-code-check.ts";
+import { runClaudeCodeCheck } from "./claude-code-check-runner.ts";
 import { runToolsCheck } from "./claude-code-tools-check.ts";
 import { runOpenCodeCheck, usageReference } from "./opencode-check.ts";
 import { runPiCheck } from "./pi-check.ts";

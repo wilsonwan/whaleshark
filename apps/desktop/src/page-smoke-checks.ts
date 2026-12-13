@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import type { WebContents } from "electron";
 
 export async function checkPageFocus(wc: Pick<WebContents, "executeJavaScript">) {
-  const focused = await wc.executeJavaScript(`new Promise(done => {
+  const focused: unknown = await wc.executeJavaScript(`new Promise(done => {
     if (document.hasFocus()) return done(true);
     function finish(focused) {
       clearTimeout(timer);

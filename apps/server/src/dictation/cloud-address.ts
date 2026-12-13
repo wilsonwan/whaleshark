@@ -95,7 +95,7 @@ export function checkedLookup(resolve: Resolve = resolveAll): LookupFunction {
         if (options.all) callback(null, addresses);
         else callback(null, addresses[0].address, addresses[0].family);
       },
-      (error: Error) => callback(error, ""),
+      (error: unknown) => callback(error instanceof Error ? error : refused(), ""),
     );
   };
 }

@@ -1,5 +1,6 @@
 import { ArrowUp, Folder, House, Link2 } from "lucide-react";
 import {
+  useEffectEvent,
   useEffect,
   useId,
   useRef,
@@ -285,17 +286,21 @@ export function FolderDialog({
     }
   }
 
-  useEffect(() => {
-    if (!open || !live) return;
+  const browseOnOpen = useEffectEvent(() => {
     const going = pending.current;
     if (going) void browse(going.path, going.fill, hidden, going.snapshot);
     else
       void browse(
         shown.listing?.path ?? (shown.location === "~" ? picker?.parent : shown.location),
       );
-    return () => {
-      generation.current++;
-    };
+  });
+  function invalidateListing() {
+    generation.current++;
+  }
+  useEffect(() => {
+    if (!open || !live) return;
+    browseOnOpen();
+    return invalidateListing;
   }, [open, live, link]);
 
   const { listing, failure, location } = shown;

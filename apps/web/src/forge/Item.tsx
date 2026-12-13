@@ -3,7 +3,7 @@ import { Writes } from "./Writes";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
 import type { ForgeIssue, ForgePullRequest, ForgeRun } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { githubAddress } from "../git/publish";
 import { showView } from "../history/history";
 import { Markdown } from "../markdown/Markdown";
@@ -115,8 +115,11 @@ export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   const refresh = () => read(true);
   const url = githubAddress(row?.url);
   const startable = row && !("jobs" in row);
-  useLayoutEffect(() => {
+  const loadItem = useEffectEvent(() => {
     read();
+  });
+  useLayoutEffect(() => {
+    loadItem();
   }, []);
   useLayoutEffect(() =>
     registerActions({

@@ -38,9 +38,10 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
         }));
         wait(false);
       },
-      (error: Error) => {
+      (error: unknown) => {
+        const failure = error instanceof Error ? error : new Error(String(error));
         if (!controller.signal.aborted) {
-          fail(error.message);
+          fail(failure.message);
           wait(false);
         }
       },

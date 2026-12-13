@@ -1,7 +1,7 @@
 import { PullTools } from "./PullActions";
 import { failed } from "../sessions/project-actions";
 import type { ForgeThread } from "@whaleshark/protocol";
-import { useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffectEvent, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
@@ -74,12 +74,16 @@ export function Files({
     select(undefined);
     setFile(undefined);
   }
-  useLayoutEffect(() => {
+  const reloadFiles = useEffectEvent(() => {
     diff.cancel();
     read();
-  }, [revision]);
+  });
   useLayoutEffect(() => {
-    if (page && !page.next && path && !page.items.some((f) => f.path === path)) clearSelection();
+    reloadFiles();
+  }, [revision]);
+  const clearMissingFile = useEffectEvent(clearSelection);
+  useLayoutEffect(() => {
+    if (page && !page.next && path && !page.items.some((f) => f.path === path)) clearMissingFile();
   }, [page, path]);
   function open(next: string) {
     if (next === path && diff.pending()) return;
@@ -97,13 +101,16 @@ export function Files({
         : response;
     }, setFile);
   }
+  const markViewed = useEffectEvent(() => tools?.viewed());
+  const markLoading = useEffectEvent((stale: boolean) => tools?.loading(stale));
+  const clearTools = useEffectEvent(() => tools?.clear());
   useLayoutEffect(() => {
-    if (file?.shown === true) tools?.viewed();
+    if (file?.shown === true) markViewed();
   }, [file]);
   useLayoutEffect(() => {
-    tools?.loading(load.stale);
+    markLoading(load.stale);
   }, [load.stale]);
-  useLayoutEffect(() => () => tools?.clear(), []);
+  useLayoutEffect(() => () => clearTools(), []);
   const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
   return (
     <>

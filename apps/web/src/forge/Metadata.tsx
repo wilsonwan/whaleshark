@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { failed, type Outcome } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -99,7 +99,7 @@ export function Metadata(props: FieldProps) {
   const [choices, setChoices] = useState<Choices>();
   const [query, search] = useState("");
   const load = useRead();
-  useLayoutEffect(() => {
+  const loadChoices = useEffectEvent(() => {
     load.read(async (forge, active): Promise<Outcome<Choices>> => {
       async function verify() {
         const reply = issue
@@ -121,6 +121,9 @@ export function Metadata(props: FieldProps) {
       if (!result.ok || !active()) return result;
       return (await verify()) ?? result;
     }, setChoices);
+  });
+  useLayoutEffect(() => {
+    loadChoices();
   }, []);
   return (
     <>

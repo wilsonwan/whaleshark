@@ -137,6 +137,8 @@ export function installation(copy: Copy, isMounted = mounted, installed = instal
       const image = linuxImage(env.APPIMAGE, process.getuid!());
       return { platform: "linux" as const, image, key, version };
     }
-  } catch {}
+  } catch {
+    return;
+  }
   return;
 }

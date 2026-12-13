@@ -76,7 +76,9 @@ export function installNotifications(
     try {
       platform.flash(on);
       flashing = on;
-    } catch {}
+    } catch {
+      return;
+    }
   }
   function close(key: string) {
     const delivery = current.get(key);
@@ -85,7 +87,9 @@ export function installNotifications(
     delivery.finish();
     try {
       delivery.item.close();
-    } catch {}
+    } catch {
+      return;
+    }
   }
   function show(value: unknown) {
     const { key, title, body, silent, urgency } = (value ?? {}) as Record<string, unknown>;

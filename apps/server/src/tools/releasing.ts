@@ -19,10 +19,12 @@ export function releasing(
     }
   };
   return new Proxy(session, {
-    get(target, key) {
+    get(target, key): unknown {
       if (key === "close") return close;
       const value: unknown = Reflect.get(target, key);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (typeof value !== "function") return value;
+      const method: unknown = value.bind(target);
+      return method;
     },
   });
 }

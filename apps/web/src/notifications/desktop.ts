@@ -31,7 +31,9 @@ export function readNotifications(value: unknown): DesktopNotifications | undefi
   function send(call: () => void) {
     try {
       call();
-    } catch {}
+    } catch {
+      return;
+    }
   }
   function subscribe(call: () => () => void) {
     try {
@@ -55,7 +57,9 @@ export function readNotifications(value: unknown): DesktopNotifications | undefi
     async show(item) {
       try {
         await raw.show(item);
-      } catch {}
+      } catch {
+        return;
+      }
     },
     close: (key) => send(() => raw.close(key)),
     onFocusChange: (listener) =>

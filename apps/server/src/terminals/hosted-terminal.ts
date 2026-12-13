@@ -1,5 +1,6 @@
+import { bestEffort } from "../best-effort.ts";
 import { constants } from "node:os";
-import serializeAddon from "@xterm/addon-serialize";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
 import { spawn, type IPty } from "node-pty";
 import { maxTerminalFrameBytes, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
@@ -39,7 +40,7 @@ export class HostedTerminal {
   #options: HostedTerminalOptions;
   #pty: IPty | undefined;
   #screen: headless.Terminal;
-  #serializer: serializeAddon.SerializeAddon;
+  #serializer: SerializeAddon;
   #input: PtyInput;
   #waiting = 0;
   #paused = false;
@@ -59,7 +60,7 @@ export class HostedTerminal {
       scrollback: scrollbackLines,
       allowProposedApi: true,
     });
-    this.#serializer = new serializeAddon.SerializeAddon();
+    this.#serializer = new SerializeAddon();
     this.#screen.loadAddon(this.#serializer);
     this.#screen.onTitleChange((text) => {
       const title = terminalTitle(text);
@@ -231,9 +232,9 @@ export class HostedTerminal {
     this.#outboxBytes = 0;
     if (pty === undefined) return;
     const group = pty.pid;
-    try {
+    bestEffort(() => {
       process.kill(-group, "SIGHUP");
-    } catch {}
+    });
     // node-pty closes the pseudo-terminal only in `destroy`, which its types leave out.
     (pty as unknown as { destroy(): void }).destroy();
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);

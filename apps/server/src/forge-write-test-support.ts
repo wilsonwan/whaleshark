@@ -60,6 +60,9 @@ export const answers = {
   [runPath]: { json: run },
 };
 
+function requestBody(input: string): unknown {
+  return JSON.parse(input);
+}
 export function changes(gh: ReturnType<typeof standIn>) {
   return gh
     .api()
@@ -67,6 +70,6 @@ export function changes(gh: ReturnType<typeof standIn>) {
     .map(({ args, input }) => ({
       method: args[args.indexOf("--method") + 1],
       endpoint: args[1],
-      body: input ? JSON.parse(input) : null,
+      body: input ? requestBody(input) : null,
     }));
 }

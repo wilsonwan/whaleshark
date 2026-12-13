@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import {
   client,
   ndJsonStream,
@@ -485,9 +486,9 @@ export class AcpLink {
     if (this.#endFinished || this.#closed) return;
     this.#endFinished = true;
     this.#batch.flush();
-    try {
+    bestEffort(() => {
       this.#input?.close();
-    } catch {}
+    });
     this.#onFinished();
   }
 

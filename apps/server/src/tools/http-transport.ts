@@ -207,7 +207,8 @@ export class HttpTransport {
           throw new Error();
         if (method === "DELETE" || (method === "POST" && operation.id === undefined)) {
           if (method === "POST" && code !== 202) throw new Error();
-          for await (const chunk of response) if (chunk.length) throw new Error();
+          const streamBytes: AsyncIterable<Buffer> = response;
+          for await (const chunk of streamBytes) if (chunk.length) throw new Error();
           signal.throwIfAborted();
           if (method === "POST" && operation.replyTo) this.#receiver.accepted(operation.replyTo);
           res?.writeHead(method === "POST" ? 202 : 200).end();

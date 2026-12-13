@@ -103,6 +103,34 @@ export function AgentPicker({
   );
 }
 
+function useRetryInputs(
+  draft: string,
+  project: string | null,
+  agent: string | null,
+  mode: StartRequest["mode"],
+  model: string | null,
+  level: string | null,
+  tree: ReturnType<typeof useWorktreeChoice>,
+  chips: ReturnType<typeof useDraft>["chips"],
+) {
+  return useMemo(
+    () =>
+      [
+        draft,
+        project,
+        agent,
+        mode,
+        model,
+        level,
+        tree.choice,
+        tree.connection,
+        tree.bases,
+        chips,
+      ] as const,
+    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
+  );
+}
+
 export function NewSessionView() {
   const source = useSource();
   const state = useSourceState();
@@ -158,12 +186,12 @@ export function NewSessionView() {
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
-  const inputsKey = useMemo(
-    () => ({}),
-    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
-  );
-  const [retry, setRetry] = useState<{ request: StartRequest; inputsKey: object } | null>(null);
-  if (retry && retry.inputsKey !== inputsKey) setRetry(null);
+  const retryInputs = useRetryInputs(draft, project, agent, mode, model, level, tree, chips);
+  const [retry, setRetry] = useState<{
+    request: StartRequest;
+    retryInputs: typeof retryInputs;
+  } | null>(null);
+  if (retry && retryInputs !== retry.retryInputs) setRetry(null);
   const canStart =
     live &&
     !activeRecording(inputs) &&
@@ -204,7 +232,7 @@ export function NewSessionView() {
             ...request,
             worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
           },
-          inputsKey,
+          retryInputs,
         });
       } else if (code === "branch_exists" || code === "invalid_branch") tree.field.current?.focus();
       else reload();

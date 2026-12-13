@@ -27,7 +27,9 @@ export function processesWith(marker: string): number[] {
       const environ = readFileSync(`/proc/${entry}/environ`, "latin1");
       const command = readFileSync(`/proc/${entry}/cmdline`, "latin1");
       if (environ.includes(marker) || command.includes(marker)) pids.push(Number(entry));
-    } catch {}
+    } catch {
+      continue;
+    }
   }
   return pids;
 }
@@ -37,7 +39,9 @@ export function killProcessesWith(marker: string): number {
   for (const pid of pids) {
     try {
       process.kill(pid, "SIGKILL");
-    } catch {}
+    } catch {
+      continue;
+    }
   }
   return pids.length;
 }

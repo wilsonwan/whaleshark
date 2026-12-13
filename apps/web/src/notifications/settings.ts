@@ -53,7 +53,9 @@ function createSettings() {
       update({ preferences });
       try {
         localStorage.setItem(storageKey, JSON.stringify({ version: 1, ...preferences }));
-      } catch {}
+      } catch {
+        return;
+      }
     },
   };
 }
