@@ -30,6 +30,7 @@ internal data class MarkdownSource(
     val revisions: List<Pair<String, Long>>,
     val text: String,
     val streaming: Boolean,
+    val reveal: Boolean = false,
 )
 
 internal class MarkdownCache(

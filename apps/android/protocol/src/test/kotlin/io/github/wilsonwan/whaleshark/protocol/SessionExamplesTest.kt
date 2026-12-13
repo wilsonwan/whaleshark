@@ -164,6 +164,7 @@ class SessionExamplesTest {
     }
 
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
+        if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
@@ -345,6 +346,15 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.account",
+                "forge.issues",
+                "forge.pullRequests",
+                "forge.issue",
+                "forge.runs",
+                "forge.choices",
+                "forge.comments",
+                "forge.comment",
+                "forge.startText",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -394,6 +404,13 @@ class SessionExamplesTest {
             assertTrue(name, calls.isNotEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is ForgeAccount,
+                    is ForgePage,
+                    is ForgeIssueResult,
+                    is ForgeComments,
+                    is ForgeCommentResult,
+                    is ForgeChoices,
+                    is ForgeStartText -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {
                         assertEquals(raw.str("model"), result.model)
@@ -539,6 +556,15 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.account",
+                "forge.issues",
+                "forge.pullRequests",
+                "forge.issue",
+                "forge.runs",
+                "forge.choices",
+                "forge.comments",
+                "forge.comment",
+                "forge.startText",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -576,5 +602,54 @@ class SessionExamplesTest {
             assertEquals("protocol_error", server.lastSent.str("reason"))
         }
         assertTrue(other.connection.state.value is ConnectionState.Open)
+    }
+}
+
+private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
+    val refresh = p["refresh"]?.jsonPrimitive?.boolean
+    if (name == "forge.account") return forgeAccount(refresh)
+    val t = p.obj("target")
+    val target =
+        if ("project" in t) FileTarget.Project(t.str("project"))
+        else FileTarget.Session(t.str("session"))
+    fun number() = p.num("number").toInt()
+    val cursor = p["cursor"]?.jsonPrimitive?.content
+    return when (name) {
+        "forge.choices" -> forgeChoices(target, refresh)
+        "forge.issue" -> forgeIssue(target, number(), refresh)
+        "forge.comments" -> forgeComments(target, number(), cursor)
+        "forge.comment" -> forgeComment(target, p.str("id"))
+        "forge.startText" -> forgeStartText(target, number(), p.str("kind"))
+        else -> {
+            val filter =
+                p["filter"]?.jsonObject?.let { f ->
+                    fun value(key: String) = f[key]?.jsonPrimitive?.content
+                    ForgeFilter(
+                        value("state"),
+                        value("query"),
+                        value("author"),
+                        value("assignee"),
+                        f["labels"]?.jsonArray?.map { it.jsonPrimitive.content },
+                        value("milestone"),
+                        value("sort"),
+                        value("review"),
+                        value("checks"),
+                        f["draft"]?.jsonPrimitive?.boolean,
+                        value("branch"),
+                        value("event"),
+                        value("status"),
+                        value("actor"),
+                        value("pullRequest")?.toInt(),
+                    )
+                }
+            forgeList(
+                target,
+                ForgeTab.entries.single { it.method.name == name },
+                filter,
+                cursor,
+                p["limit"]?.jsonPrimitive?.long?.toInt(),
+                refresh,
+            )
+        }
     }
 }
