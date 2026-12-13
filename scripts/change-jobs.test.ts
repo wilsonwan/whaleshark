@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { jobsForPaths, mergedJobFlags } from "./change-jobs.ts";
+import { load } from "./repository-yaml.ts";
 import { changedPaths } from "./changed-paths.ts";
 
 const all = {
@@ -159,23 +160,41 @@ test.each([
   "scripts/bundle-server.ts",
 ])("%s alone skips Windows", (path) => expect(jobsForPaths([path]).windows).toBe(false));
 
+function gateJobs(source: string) {
+  const { jobs } = load(source) as {
+    jobs: Record<string, { name?: string; needs?: string | string[] }>;
+  };
+  const gate = jobs.gate;
+  expect(gate, ".github/workflows/check.yml must define the gate job.").toBeDefined();
+  expect(gate.name ?? "gate", ".github/workflows/check.yml must keep the job name gate.").toBe(
+    "gate",
+  );
+  const others = Object.keys(jobs)
+    .filter((key) => key !== "gate")
+    .sort();
+  expect(
+    [gate.needs ?? []].flat().sort(),
+    ".github/workflows/check.yml must define gate with needs listing every other job.",
+  ).toEqual(others);
+  return others;
+}
+
+test("gate checks YAML job keys and its displayed name", () => {
+  const source =
+    "jobs:\n  extra: # extra check\n    runs-on: ubuntu-latest\n  gate:\n    needs: [extra]";
+  expect(gateJobs(source)).toEqual(["extra"]);
+  expect(gateJobs(source + "\n    name: gate")).toEqual(["extra"]);
+  expect(() => gateJobs(source.replace("[extra]", "[]"))).toThrow("every other job");
+  expect(() => gateJobs(source + "\n    name: renamed")).toThrow("name gate");
+  expect(() => gateJobs(source.replace("gate:", "other:"))).toThrow("gate job");
+});
+
 test("gate depends on every job, including Windows, without separate lint or bundle jobs", () => {
-  const workflow = readFileSync(".github/workflows/check.yml", "utf8");
-  const jobs = [...workflow.matchAll(/^  ([\w-]+):$/gm)]
-    .map((m) => m[1])
-    .filter((name) => name !== "gate" && name !== "push" && name !== "pull_request");
+  const jobs = gateJobs(readFileSync(".github/workflows/check.yml", "utf8"));
   expect(jobs).toContain("windows");
   expect(jobs).not.toContain("lint");
   expect(jobs).not.toContain("bundle");
   expect(jobs).toContain("bundle-arm64");
-  expect(
-    workflow
-      .match(/  gate:\n    needs:\s+\[([^\]]+)\]/)?.[1]
-      .split(",")
-      .map((name) => name.trim())
-      .filter(Boolean)
-      .sort(),
-  ).toEqual(jobs.sort());
 });
 
 test("merged job flags cover lint alone, build with lint, bundle alone and package with bundle", () => {
