@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
-import type { AdapterOpenOptions, UsageEvent, UsageSoFar } from "./adapter.ts";
+import type { AdapterOpenOptions, Usage, UsageEvent, UsageSoFar } from "./adapter.ts";
+import type { AcpHooks } from "./acp-hooks.ts";
 import { dollarMicros } from "./claude-code-usage.ts";
 import { isObject } from "./acp-updates.ts";
 
@@ -12,6 +13,8 @@ export class AcpUsage {
   readonly #key: string;
   readonly #report: AdapterOpenOptions["report"];
   readonly #drop: AdapterOpenOptions["drop"];
+  readonly #promptUsage: AcpHooks["promptUsage"];
+  #snapshot?: Omit<Usage<number>, "cost">;
   #highestCost?: number;
   #hasBaseline: boolean;
   #currencyDropped = false;
@@ -20,13 +23,16 @@ export class AcpUsage {
     measured: boolean;
     mixed: boolean;
     latest?: number;
+    result?: unknown;
     rows: Map<string | null, number>;
   };
 
   constructor(
     id: string,
     open: Pick<AdapterOpenOptions, "reference" | "usageSoFar" | "report" | "drop">,
+    promptUsage?: AcpHooks["promptUsage"],
   ) {
+    this.#promptUsage = promptUsage;
     this.#key = keyFor(id);
     this.#report = open.report;
     this.#drop = open.drop;
@@ -37,6 +43,19 @@ export class AcpUsage {
     if (!row || !saved) return;
     const high = Number(saved.cost);
     if (!Number.isFinite(high) || high < 0 || String(high) !== saved.cost) return;
+    if (promptUsage) {
+      const { input, output, cacheRead, cacheWrite, reasoning } = row;
+      if (
+        ![input, output, cacheRead, cacheWrite, reasoning].every(
+          (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+        ) ||
+        reasoning === null ||
+        reasoning > output ||
+        !Number.isSafeInteger(input + output + cacheRead + cacheWrite)
+      )
+        return;
+      this.#snapshot = { input, output, cacheRead, cacheWrite, reasoning };
+    }
     this.#highestCost = high;
     this.#hasBaseline = row.cost === saved.cost;
   }
@@ -51,7 +70,10 @@ export class AcpUsage {
 
   #totals(known: boolean): UsageSoFar {
     const cost = String(this.#highestCost ?? 0);
-    return { cost, models: [{ ...zero, key: this.#key, cost: known ? cost : null }] };
+    return {
+      cost,
+      models: [{ ...zero, ...this.#snapshot, key: this.#key, cost: known ? cost : null }],
+    };
   }
 
   #baseline(totals: UsageSoFar) {
@@ -59,7 +81,8 @@ export class AcpUsage {
   }
 
   start(id?: string) {
-    if (this.#hasBaseline && this.#highestCost !== undefined) this.#baseline(this.#totals(false));
+    if (this.#hasBaseline && (this.#snapshot || this.#highestCost !== undefined))
+      this.#baseline(this.#totals(false));
     this.#turn = {
       model: this.#model(id),
       measured: false,
@@ -78,7 +101,12 @@ export class AcpUsage {
     turn.measured = false;
   }
 
+  prompt(result: unknown) {
+    if (this.#turn && this.#promptUsage) this.#turn.result = result;
+  }
+
   read(cost: unknown) {
+    if (this.#promptUsage) return;
     const turn = this.#turn;
     if (!turn) return;
     if (cost == null) {
@@ -121,6 +149,44 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     this.#turn = undefined;
+    if (this.#promptUsage) {
+      const next = this.#promptUsage(turn.result, turn.mixed ? null : turn.model);
+      const prior = this.#snapshot ?? zero;
+      if (next) {
+        const input = next.input - prior.input;
+        const output = next.output - prior.output;
+        const cacheRead = next.cacheRead - prior.cacheRead;
+        const cacheWrite = next.cacheWrite - prior.cacheWrite;
+        const reasoning = next.reasoning === null ? null : next.reasoning - (prior.reasoning ?? 0);
+        if (
+          Math.min(input, output, cacheRead, cacheWrite, reasoning ?? 0) >= 0 &&
+          (reasoning ?? 0) <= output
+        ) {
+          const count =
+            this.#hasBaseline && (!this.#snapshot || input + output + cacheRead + cacheWrite > 0);
+          this.#hasBaseline = true;
+          const { model, ...snapshot } = next;
+          this.#snapshot = snapshot;
+          const totals = this.#totals(true);
+          if (!count) return this.#baseline(totals);
+          this.#report({
+            type: "usage",
+            model,
+            input,
+            output,
+            cacheRead,
+            cacheWrite,
+            reasoning,
+            cost: null,
+            totals,
+          });
+          return;
+        }
+        this.#drop("invalid ACP token delta");
+      }
+      this.#hasBaseline = false;
+      return this.#baseline(this.#totals(false));
+    }
     this.#hasBaseline = turn.measured;
     this.#highestCost = turn.latest ?? this.#highestCost;
     const totals = this.#totals(this.#hasBaseline);

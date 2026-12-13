@@ -606,6 +606,41 @@ export async function askPerson({ details }: RequestItem, ask: Ask): Promise<Ans
   return { kind: "question", answers };
 }
 
+export async function answerUsageTrust(
+  request: RequestItem,
+  project: string,
+  signal: AbortSignal,
+): Promise<Answer> {
+  const { details } = request;
+  if (
+    !folderTrust(request) ||
+    details.kind !== "approval" ||
+    details.subject.kind !== "tool" ||
+    details.reason !== null ||
+    (details.subject.input !== null &&
+      !targets(
+        details.subject,
+        (path) =>
+          path === undefined || (typeof path === "string" && resolve(project, path) === project),
+      ))
+  )
+    throw new Error("Expected a trust request for the temporary project");
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const reply = await terminal.question(
+      "Trust the temporary project for this usage check? The agent may remember your decision. [y/n] ",
+      { signal },
+    );
+    const allows = /^y(es)?$/iu.test(reply.trim());
+    if (!allows && !/^n(o)?$/iu.test(reply.trim())) throw new Error("No choice selected");
+    const choice = details.choices.find((option) => option.allows === allows);
+    if (!choice) throw new Error("Choice unavailable");
+    return { kind: "approval", choice: choice.id };
+  } finally {
+    terminal.close();
+  }
+}
+
 async function answerAtTerminal(request: RequestItem, signal: AbortSignal): Promise<Answer> {
   const hidden = request.details.kind === "secret";
   const rl = createInterface({
