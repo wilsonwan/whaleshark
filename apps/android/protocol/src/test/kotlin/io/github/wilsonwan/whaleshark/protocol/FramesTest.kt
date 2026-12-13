@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FramesTest {
+    // Temporary cache check: OPT_IN_USAGE_ERROR
     private val mib = 1024 * 1024
 
     private fun FrameDecoder.drain(): List<DecodeResult> = generateSequence { next() }.toList()
