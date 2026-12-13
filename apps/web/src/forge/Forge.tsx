@@ -28,7 +28,8 @@ import {
 import { ForgeContext } from "./reads";
 import { List } from "./List";
 import { createdNotices } from "./work";
-import { Item } from "./Item";
+import { Item, type WatchLinks } from "./Item";
+import { Watch } from "../git/Watch";
 import { ReviewBinding, type ReviewWork } from "./review-guard";
 
 let nextRoute = 0;
@@ -72,6 +73,12 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
   const items = (project && !options.includes(project) ? [project, ...options] : options).map(
     (p) => ({ value: p.id, label: p.name + " · " + (machines.get(p.machine) ?? p.machine) }),
   );
+  const [last, setLast] = useState<{ source: typeof source; visit: number; links: WatchLinks }>();
+  const remember = useMemo(
+    () => (links?: WatchLinks) => setLast(links ? { source, visit, links } : undefined),
+    [source, visit],
+  );
+  const offlineLinks = last?.source === source && last.visit === visit ? last.links : undefined;
   const online = ready(connection) && (!source.forMachine || source.machineId === view.machine);
   const key = useMemo(() => ++nextRoute, [connection, source]);
   return (
@@ -123,19 +130,41 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
       {!project ? (
         <p>No projects are available. Add a project or choose another machine.</p>
       ) : !online ? (
-        <p>
-          <Revealed
-            controls
-            text={
-              connection.source === "server" &&
-              connection.state.state === "connected" &&
-              !connection.tooOld &&
-              !connection.live
-                ? "Waiting for the directory"
-                : connectionSummary(connection).text
-            }
-          />
-        </p>
+        <>
+          <p>
+            <Revealed
+              controls
+              text={
+                connection.source === "server" &&
+                connection.state.state === "connected" &&
+                !connection.tooOld &&
+                !connection.live
+                  ? "Waiting for the directory"
+                  : connectionSummary(connection).text
+              }
+            />
+          </p>
+          {offlineLinks?.sessions.map((id) => {
+            const session = state?.sessions.find((s) => s.id === id);
+            return (
+              session && (
+                <Watch
+                  key={id}
+                  session={session}
+                  target={{
+                    ...offlineLinks,
+                    identity: source,
+                    forge: true,
+                    offline: true,
+                    verify: null,
+                    current: () => false,
+                    refresh: () => {},
+                  }}
+                />
+              )
+            );
+          })}
+        </>
       ) : (
         <ReviewBinding.Provider value={bind}>
           <Repository
@@ -144,6 +173,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
             connection={connection}
             redirect={redirect}
             navigation={navigation}
+            remember={remember}
           />
         </ReviewBinding.Provider>
       )}
@@ -152,6 +182,7 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
 }
 
 function Repository({
+  remember,
   view,
   connection,
   navigation,
@@ -159,6 +190,7 @@ function Repository({
 }: {
   redirect: (next: ForgeView) => void;
   view: ForgeView;
+  remember: (links?: WatchLinks) => void;
   connection: ConnectionStatus;
   navigation: ForgeNavigation;
 }) {
@@ -199,7 +231,7 @@ function Repository({
         tabs={Object.entries(tabs).map(([value, label]) => ({ value: value as Tab, label }))}
         onValueChange={(tab) => showView(listFor(view, tab))}
       />
-      {view.item ? <Item /> : <List memory={memory.filters} />}
+      {view.item ? <Item remember={remember} /> : <List memory={memory.filters} />}
     </ForgeContext.Provider>
   );
 }

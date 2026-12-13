@@ -68,6 +68,7 @@ export type SuggestionState =
   | { kind: "unsupported" };
 
 export interface GitSnapshot extends PullRequestState {
+  readingConnection?: number | null;
   form: SavedDraft | null;
   suggestion: SuggestionState | null;
   publishFailure: NoticeLine | null;
@@ -194,7 +195,12 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     running: snapshot.running !== null,
   });
 
-  const reads = pullRequestReads(source, session, () => snapshot, set);
+  const reads = pullRequestReads(
+    source,
+    session,
+    () => snapshot,
+    (patch) => set(patch.reading ? { ...patch, readingConnection: source.connection() } : patch),
+  );
 
   function showPublishResult(onAttach = false) {
     const result = memory.result;
@@ -214,6 +220,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           repository: null,
           suggestedBase: null,
           ...snapshot.reading,
+          linkedRepository: created ? null : snapshot.reading?.linkedRepository,
           upstream: true,
           pullRequest,
         },

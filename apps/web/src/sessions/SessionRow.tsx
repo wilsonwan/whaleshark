@@ -7,6 +7,7 @@ import {
   Clock,
   GitBranch,
   GitMerge,
+  Eye,
   GitPullRequestClosed,
   LoaderCircle,
   Pin,
@@ -151,14 +152,16 @@ const pullRequestIcons = {
   closed: <GitPullRequestClosed className="text-muted" data-icon="closed" />,
 };
 
-function pullRequestDescription({ number, state, checks, failed, pending }: Summary) {
+function pullRequestDescription({ number, state, checks, failed, pending, watch }: Summary) {
   const status = {
     none: "no checks",
     pending: `${pending} ${pending === 1 ? "check" : "checks"} pending`,
     failed: `${failed} ${failed === 1 ? "check" : "checks"} failed`,
     passed: "checks passed",
   };
-  return `pull request ${number}, ${state}, ${status[checks]}`;
+  const suffix =
+    watch?.state === "on" ? ", watched" : watch?.state === "paused" ? ", watch paused" : "";
+  return `pull request ${number}, ${state}, ${status[checks]}${suffix}`;
 }
 
 function PullRequestBadge({ summary }: { summary: Summary }) {
@@ -168,6 +171,9 @@ function PullRequestBadge({ summary }: { summary: Summary }) {
     <Badge className="shrink-0">
       <span aria-hidden className="flex items-center gap-1 [&_svg]:size-3">
         {pullRequestIcons[icon]}#{number}
+        {(summary.watch?.state === "on" || summary.watch?.state === "paused") && (
+          <Eye data-icon="watched" />
+        )}
       </span>
     </Badge>
   );

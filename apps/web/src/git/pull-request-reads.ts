@@ -17,8 +17,9 @@ export function pullRequestReads(
 
   async function read(request: Request) {
     const started = revision;
+    const connection = source.connection();
     const valid = () =>
-      started === revision && source.machine() === machine && source.connection() !== null;
+      started === revision && source.machine() === machine && source.connection() === connection;
     let { reading } = current();
     if (request.local || !reading || (!reading.repository && !reading.pullRequest)) {
       const result = await source.getPullRequest(session);

@@ -79,7 +79,11 @@ export interface MockGitOptions {
   connected?: boolean;
   account?: Account;
   suggestion?: Suggestion;
-  onPullRequest?: (session: string, summary: PullRequestSummary | null) => void;
+  onPullRequest?: (
+    session: string,
+    summary: PullRequestSummary | null,
+    repository: MockRepository["linkedRepository"],
+  ) => void;
 }
 
 export interface MockGitSource extends GitSource {
@@ -127,7 +131,11 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
   let nextNumber = 100;
   function report(session: string, repo: MockRepository) {
     if (repositories.get(session) === repo)
-      options.onPullRequest?.(session, repo.pullRequest ? summaryOf(repo.pullRequest) : null);
+      options.onPullRequest?.(
+        session,
+        repo.pullRequest ? summaryOf(repo.pullRequest) : null,
+        repo.linkedRepository,
+      );
   }
   for (const [session, repo] of repositories) if (repo?.pullRequest) report(session, repo);
 

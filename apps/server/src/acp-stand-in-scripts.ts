@@ -1058,6 +1058,8 @@ export const standInScripts: Record<string, StandInScript> = {
 
           break;
         }
+        if (player.args[0] === "acp")
+          writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
         await runTool(
           player,
           {
@@ -1067,6 +1069,14 @@ export const standInScripts: Record<string, StandInScript> = {
           },
           {},
         );
+        if (player.environmentNames.includes("STAND_IN_READ_AFTER_EDIT")) {
+          const command = "cat notes.txt";
+          await runTool(
+            player,
+            { title: command, kind: "execute", rawInput: { command } },
+            { rawOutput: { exitCode: 0 } },
+          );
+        }
         break;
       default:
         if (player.prompt === "/compact") return standInScripts.compact!(player);

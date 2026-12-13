@@ -13,6 +13,7 @@ export function summaryOf(link: LinkedPullRequest): PullRequestSummary {
     number,
     state,
     checks: summary,
+    watch: null,
     failed: Math.min(counts.failed, 99_999),
     pending: Math.min(counts.pending, 99_999),
   };
@@ -21,6 +22,7 @@ export function summaryOf(link: LinkedPullRequest): PullRequestSummary {
 export function readingOf(repo: MockRepository): PullRequestReading {
   return {
     pullRequest: repo.pullRequest,
+    linkedRepository: repo.pullRequest ? repo.linkedRepository : null,
     branch: repo.branch,
     repository: repo.remote ? repo.destination : null,
     suggestedBase: repo.suggestedBase,
@@ -102,6 +104,7 @@ export function publishSample(
   const existing =
     previous?.head === repo.branch && (previous.state === "open" || previous.state === "draft");
   const headCommit = repo.head;
+  if (!existing) repo.linkedRepository = repo.destination;
   repo.pullRequest = existing
     ? { ...previous, headCommit }
     : {

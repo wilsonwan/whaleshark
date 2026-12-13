@@ -1,3 +1,4 @@
+import { sampleLink } from "./mock-pull-requests";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { appFailures } from "../sessions/project-actions";
@@ -750,5 +751,47 @@ test("opening an already open form after the suggestion settles sends no second 
   store.openPublish();
   expect(callsOf(source, "generate")).toHaveLength(1);
   expect(store.getSnapshot().suggestion?.kind).toBe("ready");
+  store.dispose();
+});
+
+test("a Git link read cannot acquire a replacement connection while it waits", async () => {
+  const { store, source } = setup(
+    { pullRequest: sampleLink(7, head) },
+    { hold: ["getPullRequest"] },
+  );
+  const connection = vi.spyOn(source, "connection").mockReturnValue(10);
+  store.attach();
+  connection.mockReturnValue(11);
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot().reading).toBeNull();
+  store.readPullRequest("directory");
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot().readingConnection).toBe(11);
+  expect(store.getSnapshot().reading?.pullRequest?.number).toBe(7);
+  store.dispose();
+});
+
+test("a new publication discards the former stored repository until the link is read back", async () => {
+  const previous = { forge: "github", owner: "previous", name: "other" } as const;
+  const { store, source } = await started({
+    pullRequest: { ...sampleLink(100, head), state: "closed" },
+    linkedRepository: previous,
+  });
+  await flush();
+  expect(store.getSnapshot().reading?.linkedRepository).toEqual(previous);
+  store.openPublish();
+  await flush();
+  await store.publish();
+  expect(callsOf(source, "publish")).toHaveLength(1);
+  expect(store.getSnapshot().reading?.linkedRepository).toBeNull();
+  store.readPullRequest("directory");
+  await flush();
+  expect(store.getSnapshot().reading?.linkedRepository).toEqual({
+    forge: "github",
+    owner: "sample",
+    name: "whaleshark",
+  });
   store.dispose();
 });

@@ -1,3 +1,4 @@
+import { ok } from "../sessions/project-actions";
 import { Writes } from "./Writes";
 import { createdNotices } from "./work";
 import { verifyItem, type Verify } from "./identity";
@@ -18,7 +19,9 @@ import { Run } from "./Run";
 import type { Reply } from "./source";
 
 type Detail = ForgeIssue | ForgePullRequest | ForgeRun;
-export function Item() {
+export type WatchLinks = Pick<ForgePullRequest, "sessions" | "number" | "state"> &
+  Pick<Reply<"pullRequest">, "repository">;
+export function Item({ remember }: { remember: (links?: WatchLinks) => void }) {
   const access = useForge();
   const { forge, view, redirect } = access;
   const [detail, setDetail] = useState<{
@@ -38,6 +41,16 @@ export function Item() {
   );
   const number = Number(view.item);
   const row = detail?.row;
+  useLayoutEffect(() => {
+    if (!detail || !("threads" in detail.row)) return remember();
+    const { sessions, number, state } = detail.row;
+    remember({
+      sessions: sessions.slice(0, 10),
+      number,
+      state,
+      repository: detail.source.repository,
+    });
+  }, [detail, remember]);
   function read(refresh = false) {
     if (load.pending()) return;
     const options = refresh ? { refresh: true } : {};
@@ -168,7 +181,36 @@ export function Item() {
             );
           }}
         >
-          {row && <Summary row={row} />}
+          {row && (
+            <Summary
+              row={row}
+              target={
+                "threads" in row
+                  ? {
+                      forge: true,
+                      identity: forge,
+                      verify: async (id) => {
+                        const result = await forge.pullRequest({ number, refresh: true });
+                        if (!result.ok) return result;
+                        const { pullRequest: pull, repository } = result.value;
+                        return ok(
+                          repositoryKey(repository) === detail.repository &&
+                            pull.number === row.number &&
+                            (pull.state === "open" || pull.state === "draft") &&
+                            pull.sessions.slice(0, 10).includes(id),
+                        );
+                      },
+                      repository: detail.source.repository,
+                      number: row.number,
+                      state: row.state,
+                      refresh,
+                      current: access.current,
+                      reading: load.pending,
+                    }
+                  : undefined
+              }
+            />
+          )}
 
           <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
             {"jobs" in detail.row ? (
