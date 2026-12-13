@@ -275,4 +275,137 @@ class ArchivedSessionsTest {
         assertEquals(2, fake.params("sessions.send").size)
         assertTrue(fake.params("sessions.archive").isEmpty())
     }
+
+    private suspend fun TestScope.loadWindow(count: Int, pages: Int = 10) {
+        start((1..count).map { archived("id$it", it) })
+        archives.open()
+        testScheduler.runCurrent()
+        repeat(pages - 1) {
+            archives.viewport(rows.takeLast(4).map { it.id })
+            archives.older()
+            testScheduler.runCurrent()
+        }
+        archives.viewport(rows.takeLast(4).map { it.id })
+        assertEquals(500, rows.size)
+    }
+
+    @Test
+    fun loadNewerSkipsAnUnarchiveBeforeCollection() = runTest {
+        loadWindow(600, 12)
+        assertEquals("id500", rows.first().id)
+        fake.holdDirectory = true
+        fake.change(FakeMachine.session("id500"))
+        fake.flushDirectory()
+        assertNull((directory.session("id500")!!.data as EntityData.Session).archivedAt)
+        archives.newer()
+        testScheduler.runCurrent()
+        assertEquals("id550", rows.first().id)
+        assertFalse(rows.any { it.id == "id500" })
+    }
+
+    @Test
+    fun liveInsertionLeavesTheEvictedRowReachableBehindVisibleRows() = runTest {
+        loadWindow(500)
+        val visible = rows.takeLast(4)
+        fake.change(archived("id501", 501))
+        testScheduler.runCurrent()
+        assertEquals("id501", rows.first().id)
+        assertTrue(rows.containsAll(visible))
+        assertEquals(500, rows.size)
+        archives.older()
+        testScheduler.runCurrent()
+        assertTrue(rows.any { it.id == "id5" })
+        assertTrue(rows.containsAll(visible))
+        assertEquals(500, rows.size)
+        assertTrue(archives.newer)
+    }
+
+    @Test
+    fun delayedPageCannotOverwriteARenameAfterEviction() = runTest {
+        loadWindow(501)
+        val page = fake.hold("sessions.archived")
+        archives.older()
+        testScheduler.runCurrent()
+        fake.change(archived("id1", 1, "latest"))
+        testScheduler.runCurrent()
+        assertNull(directory.session("id1"))
+        page.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("latest", rows.single { it.id == "id1" }.title)
+        assertEquals(500, rows.size)
+        assertFalse(archives.more)
+    }
+
+    @Test
+    fun repeatedEvictionStopsAfterOneRefreshAndAllowsRetry() = runTest {
+        loadWindow(501)
+        val page = fake.hold("sessions.archived")
+        val refresh = fake.hold("sessions.archived")
+        archives.older()
+        testScheduler.runCurrent()
+        fake.change(archived("id1", 1, "first rename"))
+        page.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(12, calls.size)
+        assertNull(directory.session("id1"))
+        fake.change(archived("id1", 1, "second rename"))
+        refresh.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(12, calls.size)
+        assertNotNull(archives.failure)
+        assertNull(directory.session("id1"))
+        archives.retry()
+        testScheduler.runCurrent()
+        assertEquals(13, calls.size)
+        assertEquals(1, calls.takeLast(3).distinct().size)
+        assertEquals("second rename", rows.last().title)
+        assertNull(archives.failure)
+    }
+
+    @Test fun sendRefusalSurvivesRecoveryAfterReset() = checkRefusal(recoverFirst = true)
+
+    @Test
+    fun sendRefusalDuringLookupReachesTheRecoveredComposer() = checkRefusal(recoverFirst = false)
+
+    private fun checkRefusal(recoverFirst: Boolean) = runTest {
+        start(listOf(archived("s", 1)))
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        val controls = machine.composer!!
+        controls.draft = Draft("keep this")
+        val send = fake.hold("sessions.send")
+        fake.failNext("sessions.send", "too_many_sessions", "No room")
+        controls.send(machine.connection!!, controls.draft, "fake", SendAction.SEND)
+        testScheduler.runCurrent()
+        val lookup = fake.hold("sessions.get")
+        fake.directory.subscribe(null)
+        testScheduler.runCurrent()
+        assertNull(machine.composer)
+        if (recoverFirst) lookup.complete(Unit) else send.complete(Unit)
+        testScheduler.runCurrent()
+        if (recoverFirst) assertNotNull(machine.composer) else assertNull(machine.composer)
+        if (recoverFirst) send.complete(Unit) else lookup.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("keep this", machine.composer!!.draft.text)
+        assertEquals(1, fake.params("sessions.send").size)
+        assertTrue(machine.composer!!.failure.orEmpty().contains("No room"))
+    }
+
+    @Test
+    fun pageFailureBetweenResetAndObservationIsDiscarded() = runTest {
+        start(listOf(archived("s", 1)))
+        val browser = ArchivedSessions(machine)
+        val page = fake.hold("sessions.archived")
+        fake.failNext("sessions.archived", "unknown_method", "stale failure")
+        browser.open()
+        testScheduler.runCurrent()
+        fake.directory.subscribe(null)
+        page.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(browser.failure)
+        assertEquals(1, calls.size)
+        browser.observe()
+        testScheduler.runCurrent()
+        assertEquals("s", browser.rows(directory).single().id)
+    }
 }

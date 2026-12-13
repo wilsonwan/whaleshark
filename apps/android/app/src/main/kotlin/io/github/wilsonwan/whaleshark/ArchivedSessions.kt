@@ -9,7 +9,7 @@ private val newest =
     compareByDescending<Entity> { (it.data as EntityData.Session).archivedAt }
         .thenByDescending { it.id }
 
-private fun Entity.place() = ArchivePlace(checkNotNull((data as EntityData.Session).archivedAt), id)
+private fun Entity.place() = (data as? EntityData.Session)?.archivedAt?.let { ArchivePlace(it, id) }
 
 internal class ArchivedSessions(private val machine: MachineSessions) {
     val list = androidx.compose.foundation.lazy.LazyListState()
@@ -139,15 +139,21 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
                         }
                         .map { it.id }
                 else emptyList()
-            val released = ids.indexOfFirst { current.session(it) == null }
+            resumeBeforeGap(current, ids)
             update(ids + live)
-            if (released >= 0 && ids.isNotEmpty()) {
-                next = current.session(ids.last())?.place()
-                more = next != null
-            }
         }
         sequence = current.cursor?.seq ?: 0
         lookup()
+    }
+
+    private fun resumeBeforeGap(current: DirectorySnapshot, previous: List<String>) {
+        val released = previous.indexOfFirst { current.session(it) == null }
+        if (released < 0) return
+        next =
+            previous.subList(0, released).asReversed().firstNotNullOfOrNull {
+                current.session(it)?.place()
+            }
+        more = true
     }
 
     private fun update(candidates: List<String>) {
@@ -214,13 +220,18 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
 
     fun newer() {
         if (!newer || loading || failure != null) return
-        val first = ids.firstOrNull { it != selected }?.let(snapshot::session)?.place()
+        val current = snapshot
+        val first = ids.firstNotNullOfOrNull { id ->
+            if (id == selected) null else current.session(id)?.place()
+        }
         val previous =
             starts
                 .filter { (place, _) ->
-                    first == null ||
-                        place.at > first.at ||
-                        place.at == first.at && place.id > first.id
+                    val row = current.session(place.id)
+                    (row == null || row.place() != null) &&
+                        (first == null ||
+                            place.at > first.at ||
+                            place.at == first.at && place.id > first.id)
                 }
                 .minWithOrNull(compareBy<PageStart> { it.first.at }.thenBy { it.first.id })
         if (previous == null) restart() else request(previous.before, true)
@@ -237,7 +248,7 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
         pump()
     }
 
-    private fun pump() {
+    private fun pump(retrying: Boolean = false) {
         val connection = machine.connection ?: return
         if (!requested || loading || !showing || snapshot.cursor == null) return
         requested = false
@@ -259,8 +270,16 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
                     is SessionResult.Failure -> failure = result.message
                     is SessionResult.Success -> {
                         val page = result.value
-                        if (page.epoch == snapshot.cursor?.epoch) install(page)
-                        else failure = "Could not load archived sessions."
+                        if (page.epoch != snapshot.cursor?.epoch)
+                            failure = "Could not load archived sessions."
+                        else if (!install(page) && at == snapshot.reset) {
+                            if (retrying) failure = "Could not refresh archived sessions."
+                            else {
+                                requested = true
+                                pump(retrying = true)
+                                return@launch
+                            }
+                        }
                     }
                 }
             }
@@ -268,32 +287,34 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
         }
     }
 
-    private fun install(page: ArchivedPage) {
+    private fun install(page: ArchivedPage): Boolean {
         val incoming = page.sessions.map { it.id }
         val old = ids
         protect(incoming + if (backwards) old else old.asReversed())
-        if (!directory.mergeSessions(page.epoch, reset, page.sessions)) return
-        update(old + incoming)
+        val merged = directory.mergeSessions(page.epoch, reset, page.sessions)
         protect()
-        val dropped = old.any { snapshot.session(it) == null }
+        if (!merged) return false
+        update(old + incoming)
+        val current = snapshot
         if (backwards) {
-            if (dropped) next = ids.lastOrNull { it != selected }?.let(snapshot::session)?.place()
+            resumeBeforeGap(current, old)
             newer = before != null
         } else {
-            if (dropped) newer = true
+            if (old.any { current.session(it) == null }) newer = true
             next = page.next
+            more = next != null
             page.sessions
-                .firstOrNull { (it.data as EntityData.Session).archivedAt != null }
+                .firstNotNullOfOrNull { it.place() }
                 ?.let {
-                    starts.add(PageStart(it.place(), before))
+                    starts.add(PageStart(it, before))
                     if (starts.size > 20) starts.removeFirst()
                 }
         }
-        more = next != null
         emptyPages = if (ids.none { it !in old } && more && !backwards) emptyPages + 1 else 0
         if (emptyPages >= 5) {
             paused = true
             emptyPages = 0
         } else if (emptyPages > 0) older()
+        return true
     }
 }

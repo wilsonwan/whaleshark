@@ -229,8 +229,11 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
                     operation == Operation.COMPACT && dialog != null && contextFor == dialog
                 if (inDialog && result is SessionResult.Success) showContext(null)
                 if (result is SessionResult.Failure) {
-                    if (!result.replyLost && agent != null && session()?.agent != agent)
-                        return@launch
+                    if (!result.replyLost && agent != null) {
+                        val current = session()
+                        if (current?.agent != agent && (sent == null || current != null))
+                            return@launch
+                    }
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
                         failure =

@@ -95,7 +95,7 @@ internal class MachineSessions(
                 composers.entries.removeAll { (key, controls) ->
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
-                    val removed = controls.epoch != epoch || row == null
+                    val removed = controls.epoch != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.leave()
                         controls.request = null

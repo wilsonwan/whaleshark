@@ -312,6 +312,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
     }
 
     private var priority = emptyMap<String, Int>()
+    private var releasedThrough = 0L
 
     /** Most important first, starting with the selected session. */
     fun retainArchives(ids: List<String>) {
@@ -323,7 +324,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
         }
     }
 
-    /** Merge a read without moving the subscription cursor or declaring a reset. */
+    /**
+     * Merge without moving the cursor. Returns false after a reset or if an evicted row may be
+     * newer.
+     */
     fun mergeSessions(epoch: String, reset: Long, sessions: List<Entity>): Boolean =
         synchronized(lock) {
             val snapshot = snapshot.value
@@ -333,6 +337,8 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 sessions.size <= ProtocolLimits.MAX_GET_SESSIONS &&
                     sessions.all { it.data is EntityData.Session }
             )
+            if (sessions.any { it.seq < releasedThrough && snapshot.session(it.id) == null })
+                return false
             apply(cursor, sessions, reset = false, read = true) == null
         }
 
@@ -346,6 +352,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val next = if (reset) HashMap() else HashMap(old.entities)
         val unreadSince = if (reset) HashMap() else HashMap(old.unreadSince)
         var archiveRevision = old.archiveRevision
+        var released = if (reset) 0L else releasedThrough
         val archived =
             next.values
                 .filter { (it.data as? EntityData.Session)?.archivedAt != null }
@@ -357,6 +364,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                         .thenByDescending { (it.data as EntityData.Session).archivedAt }
                         .thenByDescending { it.id }
                 )
+            released = maxOf(released, victim.seq)
             archived.remove(victim.id)
             next.remove(victim.key)
             unreadSince.remove(victim.id)
@@ -413,6 +421,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
             invalidate()
             return null
         }
+        releasedThrough = released
         busy = next.values.any { it.busy() }
         mutableSnapshot.value =
             DirectorySnapshot(
