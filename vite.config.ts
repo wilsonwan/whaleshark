@@ -31,7 +31,7 @@ const maxWorkers = resolveCiMaxWorkers(process.env);
 export default defineConfig({
   fmt: { ignorePatterns: ["apps/android/**"] },
   lint: {
-    jsPlugins: ["./scripts/app-boundary.ts"],
+    jsPlugins: ["./scripts/lint/index.ts"],
     plugins: ["typescript", "import", "react", "unicorn", "oxc"],
     rules: {
       "workspace/app-boundary": "error",
@@ -102,7 +102,7 @@ export default defineConfig({
       },
       { files: ["apps/web/**"], rules: { "react-hooks/rules-of-hooks": "error" } },
     ],
-    ignorePatterns: ["apps/android/**"],
+    ignorePatterns: ["apps/android/**", "scripts/lint/fixtures/**"],
     options: { typeAware: true, typeCheck: true },
   },
   test: {
