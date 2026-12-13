@@ -164,7 +164,7 @@ internal inline fun <reified E : Enum<E>> Fields.enum(key: String): E {
         ?: invalid(at(key), "unknown value")
 }
 
-private fun readChange(f: Fields): FileChange {
+internal fun readChange(f: Fields): FileChange {
     val kind = f.enum<ChangeKind>("change")
     val binary = f.boolean("binary")
     f.presentIf("oldPath", kind == ChangeKind.RENAMED)

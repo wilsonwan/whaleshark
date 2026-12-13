@@ -1,21 +1,21 @@
 package io.github.wilsonwan.whaleshark.protocol
 
-private fun Fields.bounded(key: String, max: Int) =
+internal fun Fields.bounded(key: String, max: Int) =
     string(key).also {
         if (it.codePointCount(0, it.length) > max) invalid(at(key), "too long")
     }
 
-private fun Fields.one(key: String, vararg allowed: String) =
+internal fun Fields.one(key: String, vararg allowed: String) =
     string(key).also {
         if (it !in allowed) invalid(at(key), "unknown value")
     }
 
-private fun Fields.match(key: String, pattern: Regex) =
+internal fun Fields.match(key: String, pattern: Regex) =
     string(key).also {
         if (!pattern.matches(it)) invalid(at(key), "invalid value")
     }
 
-private fun Fields.positive(key: String) =
+internal fun Fields.positive(key: String) =
     count(key).also {
         if (it == 0L) invalid(at(key), "expected positive number")
     }
@@ -33,12 +33,12 @@ private fun Fields.ref(key: String) =
             invalid(at(key), "reference too long")
     }
 
-private fun Fields.identifier(key: String, max: Int) =
+internal fun Fields.identifier(key: String, max: Int) =
     text(key, max).also {
         if (it.any(Char::isISOControl)) invalid(at(key), "control in identifier")
     }
 
-private fun Fields.nextCursor() =
+internal fun Fields.nextCursor() =
     orNull("next") { v, p ->
         readText(v, p, 512).also {
             if ('\u0000' in it) invalid(p, "invalid cursor")

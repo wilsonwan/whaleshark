@@ -353,4 +353,110 @@ class ForgeScreenTest : ShellFixture() {
         tap("menu-office")
         tag("menu-Forge").assertDoesNotExist()
     }
+
+    private fun detailTag(name: String) {
+        tag("forge-detail").performScrollToNode(hasTestTag(name))
+        tap(name)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullTabsLogSearchCopyAndBack() = runTest {
+        val fake = browser()
+        fake.forge.logSize = 50000
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        awaitTag("forge-start")
+        detailTag("thread-thread-2")
+        tag("comment-review_1").assertDoesNotExist()
+        detailTag("thread-thread-2")
+        tag("forge-detail").performScrollToNode(hasTestTag("comment-review_1"))
+        detailTag("pull-Commits")
+        tag("forge-detail").performScrollToNode(hasText("aaaaaaaa · Fix login", substring = true))
+        detailTag("pull-Checks")
+        detailTag("check-0")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.log").isEmpty())
+        detailTag("log-2001")
+        testScheduler.runCurrent()
+        awaitTag("log-lines")
+        tag("log-query").performTextReplacement("failed")
+        tag("log-search").assertIsEnabled()
+        tap("log-search")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("forge.logSearch").size)
+        awaitTag("log-next")
+        tap("log-next")
+        testScheduler.runCurrent()
+        awaitTag("line-1")
+        tag("line-1").assertIsFocused()
+        tap("log-copy")
+        val clipboard = compose.activityRule.scenario
+        clipboard.onActivity { activity ->
+            val text =
+                activity
+                    .getSystemService(android.content.ClipboardManager::class.java)
+                    .primaryClip!!
+                    .getItemAt(0)
+                    .text
+                    .toString()
+            assertTrue(text.startsWith("Output 1"))
+            assertFalse(text.contains("Output 200"))
+        }
+        RuntimeEnvironment.setQualifiers("w800dp-h1000dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("log-lines")
+        assertEquals(2, fake.params("forge.log").size)
+        tap("back")
+        awaitTag("log-2001")
+        tap("back")
+        awaitTag("check-0")
+        tap("back")
+        awaitTag("forge-row-42")
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h1000dp")
+    fun lazyDiffAndUnsentPullProposal() = runTest {
+        val fake = browser()
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        form.edit("mine")
+        val result = fake.forge.example("fileDiff")
+        val diff = result.getValue("diff").jsonObject
+        val hunk = diff.getValue("hunks").jsonArray.first().jsonObject
+        val line = hunk.getValue("lines").jsonArray.first().jsonObject
+        val large = hunk.changed { put("lines", JsonArray(List(19999) { line })) }
+        fake.forge.enqueue(
+            "fileDiff",
+            result.changed { put("diff", diff.changed { put("hunks", JsonArray(listOf(large))) }) },
+        )
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        detailTag("pull-Files")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.fileDiff").isEmpty())
+        detailTag("file-0")
+        testScheduler.runCurrent()
+        awaitTag("forge-diff")
+        tag("forge-diff").performScrollToIndex(19999)
+        compose.onNodeWithContentDescription("19999", substring = true).assertExists()
+        compose
+            .onAllNodesWithContentDescription("added", substring = true)
+            .fetchSemanticsNodes()
+            .size
+            .let { assertTrue(it in 1..100) }
+        tap("back")
+        awaitTag("file-0")
+        detailTag("forge-start")
+        testScheduler.runCurrent()
+        compose.activityRule.scenario.recreate()
+        awaitTag("confirm")
+        tap("confirm")
+        testScheduler.runCurrent()
+        awaitTag("new-session-pane")
+        assertTrue(form.input.draft.text.contains("~~~forge-quote"))
+        assertEquals(JsonPrimitive("pullRequest"), fake.params("forge.startText").single()["kind"])
+        assertTrue(fake.params("sessions.start").isEmpty())
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
 }

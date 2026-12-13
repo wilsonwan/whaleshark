@@ -112,7 +112,7 @@ internal fun ForgeScreen(
         val list: @Composable () -> Unit = { ForgeList(nav, store, view, enabled) }
         if (view.item == null) list()
         else
-            Panes(wide, list) {
+            Panes(wide && view.selection.path == null && view.selection.log == null, list) {
                 key(store, view.item, view.tab) {
                     val proposal =
                         retain(store, view.version, state) {

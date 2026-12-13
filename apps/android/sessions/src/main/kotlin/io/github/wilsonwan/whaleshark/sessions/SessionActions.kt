@@ -77,7 +77,10 @@ class SessionActions(
             require(call.method.name.startsWith("forge."))
             if (!eligible() || client.online !== connection) client.disconnected()
             else
-                kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                kotlinx.coroutines.withTimeoutOrNull(
+                    if (call.method.name in setOf("forge.log", "forge.logSearch")) 135_000L
+                    else 45_000L
+                ) {
                     client.call(call, writeOn = connection)
                 } ?: Failure("The forge request timed out.")
         }

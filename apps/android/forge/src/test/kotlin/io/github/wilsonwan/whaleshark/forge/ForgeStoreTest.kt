@@ -566,4 +566,410 @@ class ForgeStoreTest {
             assertFalse(view.list.page!!.capped)
         }
     }
+
+    @Test
+    fun pullConversationFilesAndProposal() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val pull = view.selection.pull!!
+            assertTrue(pull.viewer.canMerge)
+            assertFalse(pull.viewer.canReview)
+            assertTrue(pull.threads.first().canReply)
+            assertEquals("s", pull.summary.sessions.single())
+            assertTrue(calls("changedFiles").isEmpty())
+            repeat(4) {
+                store.comments()
+                flush()
+            }
+            assertEquals(200, view.commentPage!!.items.size)
+            assertFalse(view.moreComments)
+            store.expand("note_0")
+            flush()
+            assertFalse(view.expanded!!.cut)
+            var text = ""
+            store.prepare { text = it }
+            flush()
+            assertEquals(JsonPrimitive("pullRequest"), calls("startText").single()["kind"])
+            assertTrue(text.contains("~~~forge-quote"))
+            store.section(PullTab.Files)
+            flush()
+            assertTrue(calls("fileDiff").isEmpty())
+            val page = script.example("changedFiles")
+            script.enqueue("changedFiles", page.patch { put("next", JsonNull) })
+            store.moreFiles()
+            flush()
+            assertEquals(JsonPrimitive("next-files"), calls("changedFiles").last()["cursor"])
+            assertEquals(2L, view.selection.files!!.unreadable)
+            assertNull(view.selection.files!!.next)
+            val gate = fake.hold("forge.fileDiff")
+            store.openFile("lib/a")
+            flush()
+            assertEquals(JsonPrimitive("lib/a"), calls("fileDiff").single()["path"])
+            store.back()
+            gate.complete(Unit)
+            flush()
+            assertNull(view.selection.diff)
+            store.openFile("lib/a")
+            flush()
+            assertEquals("src/a", view.selection.diff!!.diff.oldPath)
+            store.back()
+            assertEquals(PullTab.Files, view.selection.section)
+            store.back()
+            assertNull(view.selection.pull)
+        }
+    }
+
+    @Test
+    fun redirectsOnlyForExactNumberAndOnce() = runTest {
+        for (tab in listOf(ForgeTab.ISSUES, ForgeTab.PULLS)) with(Fixture(this)) {
+            val issue = tab == ForgeTab.ISSUES
+            val method = if (issue) "forge.issue" else "forge.pullRequest"
+            val message = if (issue) "is a pull request." else "is an issue."
+            fake.failNext(method, "not_found", "#43 $message")
+            open(tab, "42")
+            assertNull(view.wrongKind)
+            fake.failNext(method, "not_found", "#42 $message")
+            store.retry(Part.DETAIL)
+            flush()
+            assertNotNull(view.wrongKind)
+            fake.failNext(
+                if (issue) "forge.pullRequest" else "forge.issue",
+                "not_found",
+                if (issue) "#42 is an issue." else "#42 is a pull request.",
+            )
+            store.switchKind()
+            flush()
+            assertNull(view.wrongKind)
+            assertNotEquals(tab, view.tab)
+        }
+    }
+
+    @Test
+    fun fileCursorAndThreeThousandSourceRecords() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.section(PullTab.Files)
+            flush()
+            fake.failNext("forge.changedFiles", "invalid_params", "expired")
+            store.moreFiles()
+            flush()
+            assertEquals(3, calls("changedFiles").size)
+            assertFalse("cursor" in calls("changedFiles").last())
+            assertEquals(JsonPrimitive(true), calls("changedFiles").last()["refresh"])
+            val page = script.example("changedFiles")
+            repeat(30) { i ->
+                script.enqueue(
+                    "changedFiles",
+                    page.patch {
+                        put("next", "$i")
+                        put("unreadable", 98)
+                    },
+                )
+                store.moreFiles()
+                flush()
+            }
+            val files = view.selection.files!!
+            assertEquals(3000L, files.unreadable + files.items.size)
+            assertNull(files.next)
+            assertTrue(files.filesCapped)
+        }
+    }
+
+    @Test
+    fun coordinatesIncludeBothSidesButNeverMoveThreads() {
+        val hunk =
+            Hunk(
+                5,
+                10,
+                listOf(
+                    DiffLine(LineKind.REMOVED, "x"),
+                    DiffLine(LineKind.CONTEXT, "y"),
+                    DiffLine(LineKind.ADDED, "z"),
+                ),
+            )
+        val file = FileChange(ChangeKind.RENAMED, "lib/a", "src/a", false, listOf(hunk), 0)
+        val thread =
+            ForgeThread("id", "lib/a", 10, 8, "new", false, false, emptyList(), false, false, false)
+        val old = thread.copy(line = 6, side = "old")
+        val rows =
+            file.rows(
+                listOf(
+                    thread,
+                    old,
+                    thread.copy(path = "src/a"),
+                    thread.copy(outdated = true),
+                    thread.copy(line = null),
+                    thread.copy(line = 99),
+                )
+            )
+        assertEquals(listOf(5L, 6L, null), rows.map { it.old })
+        assertEquals(listOf(null, 10L, 11L), rows.map { it.new })
+        assertEquals(listOf(old, thread), rows.flatMap { it.threads })
+        assertEquals(8L, rows[1].threads.last().startLine)
+    }
+
+    @Test
+    fun shortPagesEvictBothEndsAndJumpOutsideWindow() = runTest {
+        with(Fixture(this)) {
+            script.logSize = 50000
+            script.rangeLimit = 137
+            open(ForgeTab.RUNS, "1001")
+            assertTrue(calls("log").isEmpty())
+            assertEquals(JsonPrimitive("1001"), calls("run").single()["run"])
+            store.openLog("2001")
+            flush()
+            val first = calls("log").single()
+            assertEquals(JsonPrimitive(-200), first["from"])
+            assertEquals(JsonPrimitive(200), first["count"])
+            fun window() = view.selection.log!!.page!!.lines
+            assertEquals(49864L, window().first().line)
+            repeat(6) {
+                store.earlier()
+                flush()
+            }
+            assertEquals((43864L..48863L).toList(), window().map { it.line })
+            store.later()
+            flush()
+            assertEquals((44001L..49000L).toList(), window().map { it.line })
+            assertTrue(window().last().cut)
+            assertEquals(12L, view.selection.log!!.page!!.dropped)
+            script.rangeLimit = 0
+            store.earlier()
+            flush()
+            assertTrue(Part.LOG in view.errors)
+            assertEquals(44001L, window().first().line)
+            script.rangeLimit = 2000
+            val hits =
+                script.example("logSearch").patch {
+                    put("matches", JsonArray(listOf(JsonPrimitive(45000), JsonPrimitive(1))))
+                    put("more", true)
+                }
+            script.enqueue("logSearch", hits)
+            store.query(" literal.* ")
+            store.find()
+            flush()
+            assertEquals(JsonPrimitive(" literal.* "), calls("logSearch").single()["text"])
+            assertTrue(view.selection.log!!.hits!!.more)
+            val count = calls("log").size
+            store.jump(0)
+            flush()
+            assertEquals(count, calls("log").size)
+            assertEquals(45000L, view.selection.log!!.focus)
+            store.jump(1)
+            flush()
+            assertEquals((1L..200L).toList(), window().map { it.line })
+            assertEquals(1L, view.selection.log!!.focus)
+            store.refresh()
+            flush()
+            assertNull(view.selection.log!!.hits)
+            assertEquals(JsonPrimitive(true), calls("log").last()["refresh"])
+            assertEquals(50000L, window().last().line)
+        }
+    }
+
+    @Test
+    fun checkUsesExactPairAndKeepsMissingJob() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val check = view.selection.pull!!.checks.single()
+            store.check(check.copy(run = null, job = null))
+            flush()
+            assertTrue(calls("run").isEmpty())
+            val result = script.example("run")
+            script.enqueue(
+                "run",
+                result.patch {
+                    put(
+                        "run",
+                        getRun(result).patch {
+                            put("jobs", JsonArray(emptyList()))
+                            put("jobsMore", 2)
+                        },
+                    )
+                },
+            )
+            store.check(check)
+            flush()
+            assertEquals(2L, view.selection.run!!.jobsMore)
+            assertEquals("2001", view.selection.requestedJob)
+            assertTrue(calls("log").isEmpty())
+            store.openLog("2001")
+            flush()
+            assertEquals(JsonPrimitive("2001"), calls("log").single()["job"])
+            store.back()
+            store.back()
+            assertNotNull(view.selection.pull)
+            assertNull(view.selection.run)
+        }
+    }
+
+    @Test
+    fun lateSearchJumpAndLogAfterBackNeverRestoreFocus() = runTest {
+        with(Fixture(this)) {
+            script.logSize = 50000
+            open(ForgeTab.RUNS, "1001")
+            val first = fake.hold("forge.log")
+            store.openLog("2001")
+            flush()
+            store.back()
+            store.openLog("2001")
+            flush()
+            first.complete(Unit)
+            flush()
+            val gate = fake.hold("forge.logSearch")
+            store.query("old")
+            store.find()
+            flush()
+            store.query("new")
+            store.query("old")
+            gate.complete(Unit)
+            flush()
+            assertNull(view.selection.log!!.hits)
+            store.find()
+            flush()
+            val jump = fake.hold("forge.log")
+            store.jump(0)
+            flush()
+            store.query("new")
+            jump.complete(Unit)
+            flush()
+            assertNull(view.selection.log!!.focus)
+            assertEquals(50000L, view.selection.log!!.page!!.lines.last().line)
+            val pending = fake.hold("forge.logSearch")
+            store.find()
+            flush()
+            testScheduler.advanceTimeBy(134999)
+            flush()
+            assertTrue(Part.MATCHES in view.busy)
+            testScheduler.advanceTimeBy(1)
+            flush()
+            assertTrue(Part.MATCHES in view.errors)
+            pending.complete(Unit)
+            store.back()
+            flush()
+            assertNull(view.selection.log)
+        }
+    }
+
+    private fun getRun(result: JsonObject) = result.getValue("run").jsonObject
+
+    @Test
+    fun emptyUnavailableAndChangedAttempt() = runTest {
+        val other = Fixture(this)
+        other.open(ForgeTab.RUNS, "1001")
+        with(Fixture(this)) {
+            open(ForgeTab.RUNS, "1001")
+            fake.failNext(
+                "forge.log",
+                "not_found",
+                "This job has no log yet. It appears once the job finishes.",
+            )
+            store.openLog("2001")
+            flush()
+            assertTrue(view.errors[Part.LOG]!!.message.contains("finishes"))
+            script.logSize = 0
+            store.retry(Part.LOG)
+            flush()
+            assertEquals(0L, view.selection.log!!.page!!.total)
+            assertTrue(view.selection.log!!.page!!.lines.isEmpty())
+            val held = fake.hold("forge.log")
+            store.openLog("2001")
+            flush()
+            val result = script.example("run")
+            script.enqueue(
+                "run",
+                result.patch {
+                    put(
+                        "run",
+                        getRun(result).patch {
+                            put("attempt", 3)
+                            put("jobs", JsonArray(emptyList()))
+                        },
+                    )
+                },
+            )
+            store.refresh()
+            flush()
+            held.complete(Unit)
+            flush()
+            assertNull(view.selection.log)
+            assertEquals(3L, view.selection.run!!.summary.attempt)
+            assertEquals(2L, other.view.selection.run!!.summary.attempt)
+            assertTrue(other.calls("log").isEmpty())
+            assertEquals(3, calls("log").size)
+            testScheduler.advanceTimeBy(300000)
+            flush()
+            assertEquals(2, calls("run").size)
+        }
+    }
+
+    @Test
+    fun replacementHeadAndReconnectInvalidateFilesAndSearch() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.section(PullTab.Files)
+            flush()
+            val pending = fake.hold("forge.fileDiff")
+            store.openFile("lib/a")
+            flush()
+            val pr = script.example("pullRequest")
+            script.enqueue(
+                "pullRequest",
+                pr.patch {
+                    put(
+                        "pullRequest",
+                        pr.getValue("pullRequest").jsonObject.patch {
+                            put("headCommit", "b".repeat(40))
+                        },
+                    )
+                },
+            )
+            store.refresh()
+            flush()
+            pending.complete(Unit)
+            flush()
+            assertNull(view.selection.path)
+            assertNull(view.selection.diff)
+            assertEquals(1, calls("fileDiff").size)
+            store.section(PullTab.Checks)
+            store.check(view.selection.pull!!.checks.single())
+            flush()
+            store.openLog("2001")
+            flush()
+            val query = fake.hold("forge.logSearch")
+            store.query("x".repeat(200))
+            store.query("y".repeat(201))
+            store.find()
+            flush()
+            assertEquals(JsonPrimitive("x".repeat(200)), calls("logSearch").single()["text"])
+            fake.drop()
+            flush()
+            fake.connect()
+            flush()
+            query.complete(Unit)
+            flush()
+            assertNull(view.selection.log!!.hits)
+            store.find()
+            flush()
+            assertEquals(1, calls("logSearch").size)
+        }
+    }
+
+    @Test
+    fun retryAfterSignInCannotReopenJobAfterBack() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.RUNS, "1001")
+            fake.failNext("forge.log", "forge_signed_out", "sign in")
+            store.openLog("2001")
+            flush()
+            val held = fake.hold("forge.account")
+            store.retry(Part.LOG)
+            flush()
+            store.back()
+            held.complete(Unit)
+            flush()
+            assertNull(view.selection.log)
+            assertEquals(1, calls("log").size)
+        }
+    }
 }

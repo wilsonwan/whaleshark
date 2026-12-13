@@ -404,4 +404,236 @@ class ForgeTest {
         val size = encodeMessage(Reply.Success(MAX_SAFE_INTEGER, result)).size
         assertTrue(size in 2 * mib until 4 * mib && size < ProtocolLimits.MAX_FRAME_LENGTH)
     }
+
+    @Test
+    fun detailParameters() {
+        val id = "9".repeat(40)
+        forgeLog(project, id, -MAX_SAFE_INTEGER, 2000, true)
+        forgeLog(project, id, MAX_SAFE_INTEGER, 1)
+        forgeRun(project, id)
+        forgePullRequest(FileTarget.Project(points(200)), Int.MAX_VALUE)
+        forgeChangedFiles(project, 1, points(512))
+        forgeFileDiff(project, 1, points(1024))
+        forgeLogSearch(project, id, points(200))
+        for (bad in listOf("", id + "0", "0", "-1", "01", "a", "1\n")) {
+            rejects { forgeRun(project, bad) }
+            rejects { forgeLog(project, bad, -200, 200) }
+            rejects { forgeLogSearch(project, bad, "a") }
+        }
+        for (bad in listOf("", points(201), "\u0000")) rejects { forgeLogSearch(project, id, bad) }
+        for (n in listOf(0L, MAX_SAFE_INTEGER + 1, -MAX_SAFE_INTEGER - 1)) rejects {
+            forgeLog(project, id, n, 1)
+        }
+        for (n in listOf(0, 2001)) rejects { forgeLog(project, id, 1, n) }
+        for (bad in
+            listOf(
+                "/x",
+                "x/",
+                "x//y",
+                "a/../b",
+                ".",
+                ".gIt/config",
+                "a\n",
+                "ghp_abc",
+                "\ud800",
+                points(1024) + "a",
+            )) rejects { forgeFileDiff(project, 1, bad) }
+        rejects { forgeChangedFiles(project, 1, points(513)) }
+        rejects { forgePullRequest(project, 0) }
+        rejects { forgePullRequest(FileTarget.Project(points(201)), 1) }
+    }
+
+    @Test
+    fun detailResults() {
+        val pr = Forge.pullRequest
+        fun length(m: SessionMethod<*>, path: String, n: Int) =
+            boundary(m, path, JsonPrimitive(points(n)), JsonPrimitive(points(n + 1)), JsonNull)
+        for ((k, n) in
+            mapOf(
+                "body" to 65536,
+                "threads.id" to 200,
+                "threads.path" to 1024,
+                "checks.items.run" to 40,
+                "checks.items.job" to 40,
+                "checks.items.name" to 200,
+                "commits.headline" to 300,
+            )) length(pr, "pullRequest.$k", n)
+        for (k in listOf("threads.line", "threads.startLine")) boundary(
+            pr,
+            "pullRequest.$k",
+            JsonNull,
+            JsonPrimitive(0),
+        )
+        for (k in listOf("commits.author", "reviews.author")) boundary(
+            pr,
+            "pullRequest.$k",
+            JsonNull,
+            JsonPrimitive(1),
+        )
+        val check = sample(pr).obj("pullRequest").obj("checks").objects("items").first()
+        boundary(
+            pr,
+            "pullRequest.checks.items",
+            JsonArray(listOf(JsonObject(check - "run" - "job"))),
+            JsonArray(listOf(JsonObject(check - "run"))),
+            JsonArray(listOf(JsonObject(check - "job"))),
+        )
+        for ((k, n) in mapOf("id" to 40, "steps.name" to 200, "name" to 200)) length(
+            Forge.run,
+            "run.jobs.$k",
+            n,
+        )
+        boundary(
+            Forge.run,
+            "run.jobs.steps.number",
+            JsonPrimitive(MAX_SAFE_INTEGER),
+            JsonPrimitive(0),
+        )
+        boundary(Forge.run, "run.jobs.steps.result", JsonNull, JsonPrimitive("error"))
+        boundary(Forge.run, "run.jobs.status", JsonPrimitive("completed"), JsonPrimitive("done"))
+        boundary(Forge.changedFiles, "unreadable", JsonPrimitive(98), JsonPrimitive(99))
+        length(Forge.changedFiles, "items.path", 1024)
+        length(Forge.fileDiff, "diff.hunks.lines.text", 9999)
+        boundary(
+            Forge.fileDiff,
+            "shown",
+            JsonPrimitive(true),
+            JsonPrimitive(false),
+            JsonPrimitive("binary"),
+        )
+        length(Forge.log, "lines.text", 2000)
+        boundary(
+            Forge.log,
+            "lines.text",
+            JsonPrimitive("\t"),
+            JsonPrimitive("\n"),
+            JsonPrimitive("\u007f"),
+        )
+        boundary(
+            Forge.logSearch,
+            "matches",
+            JsonArray(listOf(JsonPrimitive(1))),
+            JsonArray(listOf(JsonPrimitive(0))),
+        )
+        fun array(m: SessionMethod<*>, path: String, size: Int, entry: JsonElement) {
+            fun items(n: Int) = JsonArray(List(n) { entry })
+            boundary(m, path, items(size), items(size + 1))
+        }
+        val pull = sample(pr).obj("pullRequest")
+        for ((key, n) in
+            mapOf(
+                "reviews" to 50,
+                "requestedReviewers" to 20,
+                "threads" to 100,
+                "commits" to 100,
+                "mergeMethods" to 3,
+            )) array(pr, "pullRequest.$key", n, pull.getValue(key).jsonArray.first())
+        array(
+            pr,
+            "pullRequest.threads.comments",
+            10,
+            pull.objects("threads").first().objects("comments").first(),
+        )
+        array(pr, "pullRequest.checks.items", 100, check)
+        val job = sample(Forge.run).obj("run").objects("jobs").first()
+        array(Forge.run, "run.jobs", 300, job)
+        array(Forge.run, "run.jobs.steps", 100, job.objects("steps").first())
+        array(Forge.log, "lines", 2000, sample(Forge.log).objects("lines").first())
+        array(Forge.logSearch, "matches", 200, JsonPrimitive(MAX_SAFE_INTEGER))
+        val line =
+            sample(Forge.fileDiff).obj("diff").objects("hunks").first().objects("lines").first()
+        array(Forge.fileDiff, "diff.hunks.lines", 19999, line)
+    }
+
+    @Test
+    fun escapedDetailFrames() {
+        val mib = 1024 * 1024
+        fun frame(method: SessionMethod<*>, value: JsonObject, limit: Int) {
+            val raw = value.with("future", "field")
+            method.result(raw)
+            val size = encodeMessage(Reply.Success(MAX_SAFE_INTEGER, raw)).size
+            assertTrue("$size", size < limit && size < ProtocolLimits.MAX_FRAME_LENGTH)
+        }
+        val pull = sample(Forge.pullRequest)
+        val pr = pull.obj("pullRequest")
+        val thread = pr.objects("threads").first()
+        val note = thread.objects("comments").first().with("body", "\u0001".repeat(320))
+        val threads = JsonArray(List(100) { thread.with("comments", JsonArray(List(10) { note })) })
+        frame(
+            Forge.pullRequest,
+            pull.with(
+                "pullRequest",
+                pr.with("threads", threads).with("body", "\u0001".repeat(65536)),
+            ),
+            4 * mib,
+        )
+        val files = sample(Forge.changedFiles)
+        val file =
+            files
+                .objects("items")
+                .first()
+                .with("path", "\"".repeat(4096))
+                .with("oldPath", "\\".repeat(4096))
+        frame(
+            Forge.changedFiles,
+            files.with("items", JsonArray(List(100) { file })).with("unreadable", JsonPrimitive(0)),
+            2 * mib,
+        )
+        val diff = sample(Forge.fileDiff)
+        val hunk = diff.obj("diff").objects("hunks").first()
+        val line = hunk.objects("lines").first().with("text", "\"".repeat(9999))
+        fun patch(n: Int) =
+            diff.with(
+                "diff",
+                diff
+                    .obj("diff")
+                    .with(
+                        "hunks",
+                        JsonArray(listOf(hunk.with("lines", JsonArray(List(n) { line })))),
+                    ),
+            )
+        frame(Forge.fileDiff, patch(104), 4 * mib)
+        assertThrows(JsonReadException::class.java) { Forge.fileDiff.result(patch(105)) }
+        val run = sample(Forge.run)
+        val job = run.obj("run").objects("jobs").first().with("url", "\u0001".repeat(900))
+        frame(
+            Forge.run,
+            run.with("run", run.obj("run").with("jobs", JsonArray(List(300) { job }))),
+            2 * mib,
+        )
+        val log = sample(Forge.log)
+        val record = log.objects("lines").first().with("text", "\t".repeat(2000))
+        fun page(n: Int) = log.with("lines", JsonArray(List(n) { record }))
+        frame(Forge.log, page(255), mib)
+        assertThrows(JsonReadException::class.java) { Forge.log.result(page(260)) }
+        frame(
+            Forge.logSearch,
+            sample(Forge.logSearch)
+                .with("matches", JsonArray(List(200) { JsonPrimitive(MAX_SAFE_INTEGER) })),
+            8192,
+        )
+    }
+
+    @Test
+    fun hiddenDiffReasonsAndCounts() {
+        val original = sample(Forge.fileDiff)
+        val hidden = JsonObject(original.obj("diff") - "hunks").with("binary", JsonPrimitive(true))
+        for (reason in listOf("binary", "not-utf8", "too-large", "unavailable")) {
+            val count = if (reason == "binary") JsonNull else JsonPrimitive(0)
+            val raw =
+                original
+                    .with("diff", hidden)
+                    .with("shown", reason)
+                    .with("added", count)
+                    .with("removed", count)
+            val result = Forge.fileDiff.result(raw)
+            assertEquals(reason, result.hidden)
+            assertEquals(reason == "binary", result.added == null)
+            assertThrows(JsonReadException::class.java) {
+                Forge.fileDiff.result(
+                    raw.with("removed", if (count == JsonNull) JsonPrimitive(1) else JsonNull)
+                )
+            }
+        }
+    }
 }
