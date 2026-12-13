@@ -426,6 +426,7 @@ describe("the production server on a machine without Claude Code", () => {
         message: "OpenCode is not installed on this machine. Install it, then check again.",
       },
       expect.objectContaining({ id: "copilot", state: "missing" }),
+      expect.objectContaining({ id: "grok", state: "missing" }),
     ]);
     const project = await addProject(client);
     expect(
@@ -461,6 +462,7 @@ describe("the production server with Codex installed", () => {
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
     expect(agents[1]).toEqual({
       ...codexRow,

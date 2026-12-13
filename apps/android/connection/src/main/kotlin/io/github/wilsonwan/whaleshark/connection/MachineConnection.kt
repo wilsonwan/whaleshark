@@ -6,7 +6,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -63,13 +65,14 @@ internal constructor(
     val entry: MachineEntry,
     private val parts: ConnectionParts,
     private val scope: CoroutineScope,
+    private val uploadDispatcher: CoroutineDispatcher = Dispatchers.IO,
     attach: (suspend (address: Address, person: Boolean) -> Attachment)?,
 ) {
     constructor(
         entry: MachineEntry,
         parts: ConnectionParts,
         scope: CoroutineScope,
-    ) : this(entry, parts, scope, null)
+    ) : this(entry, parts, scope, attach = null)
 
     private val attacher =
         Attacher(
@@ -239,6 +242,7 @@ internal constructor(
     }
 
     val state: StateFlow<MachineState> = mutableState.asStateFlow()
+    private val uploads = UploadQueue(state)
 
     /**
      * Kept across connections. Check both [MachineState.Connected] and [DirectoryStore.activity]
@@ -311,6 +315,17 @@ internal constructor(
         if (expected != null && state.value !== expected) throw NotConnectedException()
         return current.call(method, params)
     }
+
+    suspend fun upload(expected: MachineState.Connected, upload: Upload): JsonObject =
+        uploads.run(expected) {
+            if (session?.isOpen != true) throw NotConnectedException()
+            upload.progress(0)
+            withContext(uploadDispatcher) {
+                val current = session ?: throw NotConnectedException()
+                if (state.value !== expected) throw NotConnectedException()
+                current.upload(upload)
+            }
+        }
 
     private suspend fun own() {
         try {
