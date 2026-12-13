@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { currentMode } from "./acp-modes.ts";
-import { advertised } from "./acp-opening.ts";
+import { advertised, type OpeningRefusal } from "./acp-opening.ts";
 import { isObject } from "./acp-updates.ts";
 
 export const grok: AcpHooks = {
@@ -21,7 +21,12 @@ export const grok: AcpHooks = {
       autoMode: false,
       "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [id] }] },
     }),
-    evidence(id) {
+    evidence(id, refused) {
+      const reject = (reason: OpeningRefusal) => {
+        refused?.(reason);
+        return "refused" as const;
+      };
+      let policy: string | undefined;
       let started: string | undefined;
       let fingerprint: string | undefined;
       let opened: string | undefined;
@@ -38,16 +43,16 @@ export const grok: AcpHooks = {
           const caps = result.agentCapabilities;
           return isObject(caps) && isObject(caps._meta) && isObject(caps._meta["x.ai/hooks"])
             ? "waiting"
-            : "refused";
+            : reject("missing");
         }
         if (input.type === "reply") {
           const mode = currentMode(input.result);
-          if (mode !== undefined && mode !== "default") return "refused";
+          if (mode !== undefined && mode !== "default") return reject("mode-other");
           if (
             !isObject(input.result) ||
             ("sessionId" in input.result && input.result.sessionId !== input.sessionId)
           )
-            return "refused";
+            return reject("mismatch");
           opened = input.sessionId;
         } else {
           if (
@@ -62,27 +67,31 @@ export const grok: AcpHooks = {
               update.sessionUpdate === "current_mode_update" &&
               update.currentModeId !== "default"
             )
-              return "refused";
+              return reject("mode-other");
           }
           if (input.method !== "_x.ai/hooks/event") return "ignored";
           const event = input.params;
           if (
             !isObject(event) ||
-            event.hookEventName !== "session_start" ||
-            event.hookCallbackId !== id ||
-            readId(event.permissionMode) !== "default" ||
+            !readId(event.hookCallbackId) ||
             !readId(event.sessionId) ||
-            (started && started !== event.sessionId)
+            !readId(event.permissionMode)
           )
-            return "refused";
+            return reject("malformed");
+          if (event.hookEventName !== "session_start" || event.hookCallbackId !== id)
+            return reject("mismatch");
+          if (started && started !== event.sessionId) return reject("differing");
+          policy = readId(event.permissionMode);
           const { sessionId, ...details } = event;
           const digest = createHash("sha256").update(JSON.stringify(details)).digest("hex");
-          if (fingerprint && digest !== fingerprint) return "refused";
+          if (fingerprint && digest !== fingerprint) return reject("differing");
           fingerprint = digest;
           started = readId(sessionId);
         }
         if (!opened || !started) return "waiting";
-        return started === opened ? "accepted" : "refused";
+        if (started !== opened) return reject("mismatch");
+        if (policy !== "default") return reject(policy === "auto" ? "mode-auto" : "mode-other");
+        return "accepted";
       };
     },
   },

@@ -1980,6 +1980,138 @@ describe("Grok Build", () => {
     run.raw
       .filter((line) => line.startsWith("to the agent: "))
       .map((line) => (JSON.parse(line.slice(14)) as { method: string }).method);
+  const refusals = (run: Opened) => run.raw.filter((line) => line.includes('"refusal"'));
+  async function releaseFirst(run: Opened, stop = false) {
+    try {
+      await vi.waitFor(() => expect(existsSync(join(run.folder, "closing"))).toBe(true), wait);
+      expect(sent(run)).toEqual(["initialize", "session/new"]);
+      expect(run.events.some((e) => e.type === "reference")).toBe(false);
+      if (stop) run.session.interrupt();
+    } finally {
+      writeFileSync(join(run.folder, "release"), "");
+    }
+  }
+  test.each(["resume", "load"] as const)(
+    "reopen once by %s after the first process exits",
+    async (path) => {
+      for (const script of [
+        "start-controlled-auto start-after",
+        "start-auto-after start-default",
+      ]) {
+        const run = await open(
+          script,
+          undefined,
+          path === "resume" ? ["resume", "load"] : ["load"],
+        );
+        const opening = run.session.startTurn("mode", []);
+        if (script.startsWith("start-controlled-auto")) await releaseFirst(run);
+        await opening;
+        await turnEnd(run);
+        expect(agentTexts(run)).toEqual(["default"]);
+        expect(sent(run)).toEqual([
+          "initialize",
+          "session/new",
+          "initialize",
+          "session/" + path,
+          "session/prompt",
+        ]);
+        expect(run.events.filter((e) => e.type === "reference")).toHaveLength(1);
+        expect(
+          run.logs
+            .filter((line) => line.includes("agent process "))
+            .map((line) => line.startsWith("Started")),
+        ).toEqual([true, false, true]);
+        expect(refusals(run)).toEqual(['{"refusal":"mode-auto","reopen":true}']);
+        expect(run.raw.join("")).not.toMatch(/[a-f0-9]{48}|Earlier|"permissionMode":"auto"/u);
+        await run.session.close();
+      }
+    },
+    30000,
+  );
+
+  test.each([
+    ["auto", "mode-auto"],
+    ["plan", "mode-other"],
+    ["bypassPermissions", "mode-other"],
+    ["missing", "missing"],
+    ["late", "late"],
+    ["callback", "mismatch"],
+    ["session", "mismatch"],
+    ["wrong-reply", "mismatch"],
+    ["malformed", "malformed"],
+    ["differing", "differing"],
+    ["gone", "missing"],
+  ])("refuse %s on the second opening without publication", async (script, reason) => {
+    const run = await open("start-auto start-" + script);
+    const result = failure(run, "never");
+    if (script === "missing" || script === "late") {
+      await vi.waitFor(() => expect(sent(run)).toContain("session/resume"), wait);
+      if (script === "missing") run.clock.advance(30001);
+      else {
+        run.clock.jump(30001);
+        writeFileSync(join(run.folder, "release"), "");
+      }
+    }
+    expect(await result).toBe(acpTexts.unconfirmed(grok.name));
+    await run.session.close();
+    expect(sent(run)).toEqual(["initialize", "session/new", "initialize", "session/resume"]);
+    expect(run.events.some((e) => e.type === "reference" || e.type === "conversation-gone")).toBe(
+      false,
+    );
+    expect(refusals(run)).toEqual([
+      '{"refusal":"mode-auto","reopen":true}',
+      JSON.stringify({ refusal: reason, reopen: false }),
+    ]);
+  });
+  test.each([
+    [30000, 30000],
+    [30001, 0],
+    [30000, 30001],
+  ])("apply independent deadlines of %i and %i ms", async (first, second) => {
+    const run = await open("start-auto-late start-late");
+    const result = failure(run, "mode");
+    const release = async (method: string, ms: number, file: string) => {
+      await vi.waitFor(() => expect(sent(run)).toContain(method), wait);
+      expect(run.events.some((e) => e.type === "reference")).toBe(false);
+      run.clock.jump(ms);
+      writeFileSync(join(run.folder, file), "");
+    };
+    await release("session/new", first, "release-new");
+    if (second) await release("session/resume", second, "release");
+    if (first === 30000 && second === 30000) {
+      expect(await result).toBeUndefined();
+      await turnEnd(run);
+      expect(run.events.filter((e) => e.type === "reference")).toHaveLength(1);
+    } else {
+      expect(await result).toBe(acpTexts.unconfirmed(grok.name));
+      expect(refusals(run).at(-1)).toBe('{"refusal":"late","reopen":false}');
+      expect(run.events.some((e) => e.type === "reference")).toBe(false);
+    }
+    expect(sent(run).filter((method) => method === "initialize")).toHaveLength(second ? 2 : 1);
+    await run.session.close();
+  });
+  test("an automatic start followed by differing evidence cannot reopen", async () => {
+    const run = await open("start-auto-differing start-default");
+    expect(await failure(run, "never")).toBe(acpTexts.unconfirmed(grok.name));
+    expect(sent(run)).toEqual(["initialize", "session/new"]);
+    expect(refusals(run)).toEqual(['{"refusal":"differing","reopen":false}']);
+  });
+  test("no advertised way to reopen starts only one process", async () => {
+    const run = await open("start-auto start-default", undefined, []);
+    expect(await failure(run, "never")).toBe(acpTexts.noResume(grok.name));
+    expect(sent(run)).toEqual(["initialize"]);
+    expect(run.events.some((e) => e.type === "reference")).toBe(false);
+  });
+  test("stop while the first process exits abandons the private reference", async () => {
+    const run = await open("start-controlled-auto start-default");
+    const result = failure(run, "never");
+    await releaseFirst(run, true);
+    await result;
+    await run.session.close();
+    expect(sent(run)).toEqual(["initialize", "session/new"]);
+    expect(run.events.some((e) => e.type === "reference")).toBe(false);
+    expect(run.logs.some((line) => line.includes("ended with"))).toBe(true);
+  });
   test("version, availability and trust are checked afresh", async () => {
     const clock = new TestClock();
     let current: AcpProgram | undefined;
@@ -2125,7 +2257,15 @@ describe("Grok Build", () => {
           expect(await result, script).toBe(acpTexts.unconfirmed(grok.name));
           await run.session.close();
           expect(sent(run), script).toEqual(
-            script === "unadvertised" ? ["initialize"] : ["initialize", "session/" + path],
+            script === "unadvertised"
+              ? ["initialize"]
+              : [
+                  "initialize",
+                  "session/" + path,
+                  ...(path === "new" && ["auto", "no-auto", "no-yolo"].includes(script)
+                    ? ["initialize", "session/resume"]
+                    : []),
+                ],
           );
           expect(run.events.some((e) => e.type === "conversation-gone")).toBe(false);
         }

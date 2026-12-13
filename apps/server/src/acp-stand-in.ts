@@ -150,7 +150,9 @@ if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
 }
 const startFile = join(process.cwd(), "stand-in-script");
 const releaseFile = join(process.cwd(), "release");
-const named = existsSync(startFile) ? readFileSync(startFile, "utf8").trim().split(/\s+/u)[0] : "";
+const [named, nextStart] = existsSync(startFile)
+  ? readFileSync(startFile, "utf8").trim().split(/\s+/u)
+  : [];
 const title = hookArgs.includes("--isolated-title")
   ? ([...capabilities].find((value) => value.startsWith("title-"))?.slice(6) ?? "normal")
   : undefined;
@@ -536,6 +538,15 @@ async function replay(sessionId: string): Promise<void> {
 type Params = Record<string, unknown> | undefined;
 
 async function opened(id: unknown, sessionId: string, params: Params, fresh: boolean) {
+  const script =
+    !fresh && nextStart && startScripts.has(nextStart)
+      ? nextStart
+      : fresh && capabilities.has("new-auto")
+        ? "start-auto"
+        : capabilities.has(fresh ? "new-plan" : "resume-plan")
+          ? "start-plan"
+          : startScript;
+  if (script === "start-gone") return sessionNotFound(id);
   const meta = params?._meta as Params;
   const groups = (meta?.["x.ai/hooks"] as Params)?.SessionStart;
   const ids =
@@ -546,56 +557,70 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   if (typeof callback !== "string" || !/^[0-9a-f]{48}$/u.test(callback))
     return fail(id, -32602, "Invalid registration");
   const after =
-    startScript === "start-after" ||
-    startScript === "start-late" ||
-    startScript === "start-missing";
+    script === "start-auto-late" ||
+    script === "start-auto-after" ||
+    script === "start-after" ||
+    script === "start-late" ||
+    script === "start-missing";
   const reply = () =>
     respond(id, {
       ...(fresh && { sessionId }),
-      ...(startScript === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
+      ...(script === "start-wrong-reply" && { sessionId: "other" }),
+      ...(script === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
     });
-  if (startScript === "start-held-auto") {
+  if (script === "start-controlled-auto") {
+    process.on("SIGTERM", () => writeFileSync(join(process.cwd(), "closing"), ""));
+    void untilReleased().then(() => process.exit(0));
+  }
+  if (script === "start-held-auto") {
     process.on("SIGTERM", () => setTimeout(() => process.exit(0), 500));
   }
   if (after) await reply();
-  if (startScript === "start-missing") return;
-  if (startScript === "start-late") await untilReleased();
+  if (script === "start-missing") return;
+  if (script === "start-auto-late") await untilReleased(releaseFile + "-new");
+  if (script === "start-late") await untilReleased();
   const policy =
     meta?.autoMode === false &&
     meta.yoloMode === false &&
-    startScript !== "start-no-auto" &&
-    startScript !== "start-no-yolo";
-  const mode = startScript?.slice(6) ?? "";
+    script !== "start-no-auto" &&
+    script !== "start-no-yolo";
+  const mode = script?.slice(6) ?? "";
   const event = (permissionMode: string) =>
     JSON.stringify({
       jsonrpc: "2.0",
       method: "_x.ai/hooks/event",
       params: {
-        hookCallbackId: startScript === "start-callback" ? "other" : callback,
+        hookCallbackId: script === "start-callback" ? "other" : callback,
         hookEventName: "session_start",
-        sessionId: startScript === "start-session" ? "other" : sessionId,
-        permissionMode: startScript === "start-malformed" ? null : permissionMode,
+        sessionId: script === "start-session" ? "other" : sessionId,
+        permissionMode: script === "start-malformed" ? null : permissionMode,
       },
     });
-  if (startScript === "start-oversize" || startScript === "start-limit") {
+  if (script === "start-oversize" || script === "start-limit") {
     const line = event("default");
-    const bytes = 16 * 1024 * 1024 + Number(startScript === "start-oversize");
+    const bytes = 16 * 1024 * 1024 + Number(script === "start-oversize");
     const prefix = line.slice(0, -1) + ',"padding":"é';
     await writeLine(prefix.padEnd(bytes - 3, "a") + '"}');
     return reply();
   }
   await writeLine(
-    startScript === "start-differing"
-      ? event("default") + "\n" + event("auto")
-      : event(
-          !policy || startScript === "start-held-auto"
-            ? "auto"
-            : ["auto", "plan", "bypassPermissions"].includes(mode)
-              ? mode
-              : "default",
-        ),
+    script === "start-auto-differing"
+      ? event("auto") + "\n" + event("default")
+      : script === "start-differing"
+        ? event("default") + "\n" + event("auto")
+        : event(
+            !policy ||
+              script === "start-auto-late" ||
+              script === "start-controlled-auto" ||
+              script === "start-held-auto" ||
+              script === "start-auto-after"
+              ? "auto"
+              : ["auto", "plan", "bypassPermissions"].includes(mode)
+                ? mode
+                : "default",
+          ),
   );
-  if (startScript === "start-eof") {
+  if (script === "start-eof") {
     process.stdout.end();
     return;
   }
@@ -607,8 +632,8 @@ function knownSession(params: Params): string | undefined {
   return typeof id === "string" && turnsOf(id) !== undefined ? id : undefined;
 }
 
-async function untilReleased(): Promise<void> {
-  while (!existsSync(releaseFile)) await sleep(20);
+async function untilReleased(file = releaseFile): Promise<void> {
+  while (!existsSync(file)) await sleep(20);
 }
 
 const notify = (sessionId: string, update: object) =>
@@ -940,4 +965,5 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-if (startScript !== "start-held-auto") process.stdin.on("end", () => process.exit(0));
+if (startScript !== "start-held-auto" && startScript !== "start-controlled-auto")
+  process.stdin.on("end", () => process.exit(0));
