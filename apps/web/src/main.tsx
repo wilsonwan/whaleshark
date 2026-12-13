@@ -3,6 +3,7 @@ import "./jitless";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { startupDesktop } from "./desktop/desktop";
+import { createForgeNavigation } from "./forge/navigation";
 import { initLayout } from "./layout/layout";
 import { createWorkspace } from "./machines/workspace";
 import { initAppearance } from "./theme/appearance";
@@ -17,6 +18,7 @@ if (root) {
     <App
       desktop={startupDesktop}
       source={workspace.source}
+      forge={createForgeNavigation(workspace.source)}
       workspace={workspace}
       git={workspace.fallback.git}
     />,

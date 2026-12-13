@@ -1,3 +1,4 @@
+import { routeForge } from "../forge/source";
 import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
 import { cloneStore, type CloneSnapshot } from "./clones";
@@ -68,6 +69,7 @@ export function routed(
     };
   }
   return {
+    forge: (project) => routeForge(project, part),
     ...directory,
     pin: (id) => entity(id, (s, key) => s.pin(key)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),

@@ -1,3 +1,4 @@
+import { createMockForgeSource } from "../forge/mock-source";
 import { sampleDirectory, mockMcp } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
@@ -1448,6 +1449,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     () => state.projects.length >= maxProjects,
   );
   return {
+    forge: (project) =>
+      createMockForgeSource(project, state.sessions.find((s) => s.project === project)?.id),
     ...clones,
     canSignInMcp: true,
     changeMcp: mockMcp(

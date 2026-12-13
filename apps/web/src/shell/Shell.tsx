@@ -1,3 +1,4 @@
+import { Forge } from "../forge/Forge";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
 import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
@@ -243,6 +244,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </TopBar>
       <div className="flex items-center gap-1.5 px-3 pb-2">
         <Button
+          className="rounded-md px-2 py-1 text-small hover:bg-hover"
+          onClick={() => runCommand(commandById("forge.open"))}
+        >
+          Forge
+        </Button>
+        <Button
           ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
@@ -338,11 +345,13 @@ function useFocusRescue(
 }
 
 export function Shell({
+  forge,
   gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  forge?: import("../forge/navigation").ForgeNavigation;
   gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
   desktopWindow?: DesktopWindow;
@@ -352,6 +361,7 @@ export function Shell({
   const sizes = paneSizes(state, window);
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
+  const view = currentView(useHistory());
   const shown = useShownSession();
   const scope = useSource();
   const { machines, loaded } = useMachines();
@@ -396,7 +406,9 @@ export function Shell({
                   <BranchMenu session={shown.session} />
                 </>
               ) : (
-                <span className="min-w-0 truncate px-1.5 font-semibold">New session</span>
+                <span className="min-w-0 truncate px-1.5 font-semibold">
+                  {view.kind === "forge" ? "Forge" : "New session"}
+                </span>
               )}
               <div className="flex-1" />
               {state.tools ? null : cluster}
@@ -405,6 +417,8 @@ export function Shell({
               loaded ? (
                 <FirstConnection />
               ) : null
+            ) : view.kind === "forge" && forge ? (
+              <Forge view={view} navigation={forge} />
             ) : shown ? (
               <SessionView session={shown.session} />
             ) : (

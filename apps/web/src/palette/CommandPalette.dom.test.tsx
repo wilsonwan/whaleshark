@@ -63,6 +63,10 @@ describe("command palette", () => {
       "Open Agent Tools",
       "Go to file",
       "Clean up worktrees…",
+      "Forge: Open",
+      "Forge: Pull requests",
+      "Forge: Issues",
+      "Forge: Runs",
     ]);
     const option = screen.getByRole("option", { name: /Toggle tools pane/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
