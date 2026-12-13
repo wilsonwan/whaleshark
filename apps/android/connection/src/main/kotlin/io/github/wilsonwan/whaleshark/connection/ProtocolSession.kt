@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,7 +56,7 @@ internal class ProtocolSession(
     appVersion: String,
     lastTransfer: Long = 0,
 ) {
-    private val client = ClientConnection(carrier::write, appVersion)
+    private val client = ClientConnection(carrier::write, appVersion, listOf("dictation"))
     private val closedBecause = CompletableDeferred<SessionEnd>()
     private val checks = Channel<Unit>(Channel.CONFLATED)
     private val undelivered = ArrayDeque<Event>()
@@ -127,7 +128,13 @@ internal class ProtocolSession(
         }
     }
 
-    suspend fun call(method: String, params: JsonObject) = withCall { client.call(method, params) }
+    suspend fun call(method: String, params: JsonObject) = withCall {
+        if (method == SessionMethods.dictationAudio.name)
+            coroutineScope {
+                client.call(method, params) { carrier.writeRequest(it, coroutineContext.job) }
+            }
+        else client.call(method, params)
+    }
 
     suspend fun upload(upload: Upload) = withCall {
         val transfer = transfers.incrementAndGet()

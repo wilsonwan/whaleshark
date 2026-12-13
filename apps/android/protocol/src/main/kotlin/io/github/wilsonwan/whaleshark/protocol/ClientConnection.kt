@@ -64,16 +64,23 @@ sealed interface KnownEvent {
 internal typealias OutsideLock = () -> Unit
 
 private val eventReaders: Map<String, (Fields) -> KnownEvent> =
-    mapOf(
-        "notifications.sent" to
-            { data ->
-                KnownEvent.NotificationSent(readSentNotification(data.json))
-            },
-        "agents.setupChanged" to { KnownEvent.SetupChanged(readSetupChange(it.json)) },
-        "agents.setupOutput" to { KnownEvent.SetupOutput(readSetupOutput(it.json)) },
-        "timeline.changed" to { data -> KnownEvent.TimelineChanged(readTimelineChange(data.json)) },
-        "directory.changed" to { data -> KnownEvent.DirectoryChanged(readDirectoryChange(data)) },
-    )
+    dictationReaders +
+        mapOf<String, (Fields) -> KnownEvent>(
+            "notifications.sent" to
+                { data ->
+                    KnownEvent.NotificationSent(readSentNotification(data.json))
+                },
+            "agents.setupChanged" to { KnownEvent.SetupChanged(readSetupChange(it.json)) },
+            "agents.setupOutput" to { KnownEvent.SetupOutput(readSetupOutput(it.json)) },
+            "timeline.changed" to
+                { data ->
+                    KnownEvent.TimelineChanged(readTimelineChange(data.json))
+                },
+            "directory.changed" to
+                { data ->
+                    KnownEvent.DirectoryChanged(readDirectoryChange(data))
+                },
+        )
 
 /**
  * Writes through [write] and is fed the bytes that arrive through [receive]. It holds no timer: a
@@ -83,10 +90,14 @@ private val eventReaders: Map<String, (Fields) -> KnownEvent> =
  * the peer or call back into the connection. [receive], [streamClosed] and [close] may run on
  * another thread than the calls; [receive] is called by one thread at a time.
  */
-class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: String) {
+class ClientConnection(
+    private val write: (ByteArray) -> Unit,
+    appVersion: String,
+    features: List<String> = emptyList(),
+) {
     private val lock = Any()
     private val hello =
-        Hello(PROTOCOL_MAJOR.toLong(), emptyList(), AppInfo(ANDROID_APP_NAME, appVersion))
+        Hello(PROTOCOL_MAJOR.toLong(), features.toList(), AppInfo(ANDROID_APP_NAME, appVersion))
     private var decoder: FrameDecoder? = FrameDecoder()
 
     private class Pending(val method: String, val continuation: CancellableContinuation<JsonObject>)
