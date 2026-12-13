@@ -952,7 +952,14 @@ test.each([true, false])(
 test("a create reply must name the requested job", async () => {
   const s = await scene();
   const session = s.start();
-  const original = await s.create(session);
+  const created = await s.create(session);
+  const prompt = await s.terminals.waitFor(
+    created.id,
+    { kind: "text", text: "ws$ ", after: 0 },
+    10_000,
+  );
+  expect(prompt.kind).toBe("text");
+  const original = { ...created, offset: prompt.offset };
   vi.spyOn(HostConnection.prototype, "request").mockImplementationOnce(async (_request, reply) => {
     const result = { terminal: { ...original, id: "unexpected", number: 42 } };
     reply?.(result);

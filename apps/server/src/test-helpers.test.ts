@@ -27,6 +27,7 @@ import {
   killStartedServers,
   removeIsolatedEnvironment,
   startProcess,
+  temporaryFolder,
 } from "./test-support.ts";
 
 const folders: string[] = [];
@@ -43,6 +44,32 @@ afterEach(() => {
   for (const folder of folders.splice(0)) {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("folder removal waits for the last server write and closes inherited pipes", async () => {
+  const folder = await temporaryFolder();
+  const server = startProcess(
+    [
+      "-e",
+      `
+      const { spawn } = require("node:child_process");
+      const { writeFileSync } = require("node:fs");
+      process.on("SIGTERM", () => {
+        writeFileSync("last", "finished");
+        process.exit(0);
+      });
+      spawn(process.execPath, ["-e", "console.error('ready'); process.stdin.resume()"], {
+        stdio: ["pipe", "inherit", "inherit"],
+      });
+    `,
+    ],
+    { cwd: folder.path },
+  );
+  await server.waitForLog(/ready/);
+  killStartedServers();
+  await folder.remove();
+  expect(server.child.exitCode).toBe(0);
+  expect(existsSync(folder.path)).toBe(false);
 });
 
 describe("compile cache in isolatedEnvironment", () => {

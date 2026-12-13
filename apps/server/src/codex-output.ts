@@ -145,6 +145,14 @@ export class CodexOutput {
       if (typeof value === "string" && value && !content.streaming && content.status !== "running")
         return this.#complete(event, value, send);
     }
+    if (event.type === "item-added") {
+      for (const pending of this.#waiting) {
+        const item = pending.event;
+        if (item.type !== "item-added" || item.content.kind !== "agent") continue;
+        send({ ...item, content: { ...item.content, streaming: true, text: pending.safe } });
+        pending.event = { type: "item-changed", key: item.key, content: item.content };
+      }
+    }
     if (event.type === "turn-ended" || event.type === "exited") {
       this.#flush(send);
       for (const [key, tail] of this.#tails)

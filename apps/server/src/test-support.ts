@@ -25,6 +25,7 @@ import {
   type KnownEvent,
   type Message,
 } from "@whaleshark/protocol";
+import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs } from "./paths.ts";
 
 const refusingProgram = `#!/bin/sh
@@ -123,6 +124,7 @@ export interface ServerProcess {
 }
 
 const started = new Set<ChildProcess>();
+const stopping = new Set<Promise<void>>();
 
 export interface StartOptions {
   cwd?: string;
@@ -153,6 +155,7 @@ export function startProcess(
 ): ServerProcess {
   const child = spawn(process.execPath, nodeArgs, {
     cwd: options.cwd,
+    detached: process.platform !== "win32",
     env: { ...isolatedEnvironment(), ...options.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -169,6 +172,7 @@ export function startProcess(
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once("exit", (code, signal) => {
+      if (process.platform !== "win32" && child.pid !== undefined) killProcessGroup(child.pid);
       started.delete(child);
       resolve({ code, signal });
       for (const listener of listeners) listener();
@@ -213,7 +217,12 @@ export async function startListening(dataDir: string): Promise<ServerProcess> {
 
 /** Kills every server a test started and did not see exit. */
 export function killStartedServers(): void {
-  for (const child of started) child.kill("SIGKILL");
+  for (const child of started) {
+    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    stopping.add(closed);
+    void closed.then(() => stopping.delete(closed));
+    child.kill("SIGTERM");
+  }
   started.clear();
 }
 
@@ -246,7 +255,13 @@ export function connectClient(path: string): Promise<Socket> {
 /** A temporary folder with a short path, so socket paths stay within Linux's limit. */
 export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
   const path = await mkdtemp(join(tmpdir(), "ws-"));
-  return { path, remove: () => rm(path, { recursive: true, force: true }) };
+  return {
+    path,
+    async remove() {
+      await Promise.all(stopping);
+      await rm(path, { recursive: true, force: true });
+    },
+  };
 }
 
 export function clientHello(protocol = protocolMajor): Hello {

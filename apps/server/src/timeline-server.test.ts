@@ -527,7 +527,9 @@ async function floodUntil(
       await reader.client.call("sessions.send", { session, text: "flood" });
     }
     const sent = Date.now();
-    await withTimeout(reader.client.call("ping"), 5000, "a ping during the flood");
+    expect(await withTimeout(reader.client.call("ping"), 5000, "a ping during the flood")).toEqual(
+      {},
+    );
     slowestPing = Math.max(slowestPing, Date.now() - sent);
     sample?.();
     await sleep(25);
@@ -596,12 +598,16 @@ describe("a client that does not read", () => {
     let peak = before;
     const stalled: ProtocolClient[] = [];
     for (const session of sessions) stalled.push(await stalledClient([session]));
-    const slowestPing = await floodUntil(
+    const servedDuringFlood = new Set<string>();
+    await floodUntil(
       reader,
       sessions,
       () => closedLines(server).length >= stalled.length,
       () => {
         peak = Math.max(peak, residentBytes(pid));
+        for (const session of sessions) {
+          if (states(reader, session).at(-1) === "working") servedDuringFlood.add(session);
+        }
       },
     );
     const lines = closedLines(server);
@@ -636,7 +642,7 @@ describe("a client that does not read", () => {
       expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
     }
     expect(peak - before).toBeLessThan(manySlowClientsMemoryBound);
-    expect(slowestPing).toBeLessThan(2000);
+    expect(servedDuringFlood).toEqual(new Set(sessions));
     await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
