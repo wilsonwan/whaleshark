@@ -16,6 +16,7 @@ export type SettingsPage =
   | "connections"
   | "projects"
   | "dictation"
+  | "usage"
   | "word-list"
   | "agents";
 

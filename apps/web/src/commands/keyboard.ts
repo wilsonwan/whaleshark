@@ -12,6 +12,12 @@ import { commandForKey, runCommand } from "./registry";
 export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event);
   if (!command) return;
+  if (
+    (command.id === "history.back" || command.id === "history.forward") &&
+    event.target instanceof HTMLElement &&
+    event.target.closest("[data-browser-pane]")
+  )
+    return;
   const terminal =
     event.target instanceof HTMLElement && event.target.hasAttribute("data-terminal-input");
   if (!terminal && (command.id === "terminal.next" || command.id === "terminal.previous")) return;
