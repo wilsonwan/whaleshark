@@ -35,6 +35,7 @@ export default defineConfig({
     plugins: ["typescript", "import", "react", "unicorn", "oxc"],
     rules: {
       "workspace/app-boundary": "error",
+      "workspace/suppression-reason": "error",
       "import/no-cycle": "error",
       "typescript/use-unknown-in-catch-callback-variable": "error",
       "no-empty": "error",

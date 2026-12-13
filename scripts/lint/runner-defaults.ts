@@ -1,5 +1,5 @@
 import { defineRule, type ESTree } from "vite-plus/lint/plugins";
-import { property } from "./syntax.ts";
+import { initializer, property } from "./syntax.ts";
 function base(node: ESTree.Node): string {
   if (node.type === "MemberExpression") return base(node.object);
   if (node.type === "CallExpression") return base(node.callee);
@@ -64,7 +64,13 @@ export default defineRule({
             method === "setTimeout" ||
             method === "retryTimes" ||
             (method === "setConfig" &&
-              node.arguments.some((a) => options(a, ["testTimeout", "hookTimeout", "retry"])))
+              node.arguments.some((a) =>
+                options(initializer(context.sourceCode, a), [
+                  "testTimeout",
+                  "hookTimeout",
+                  "retry",
+                ]),
+              ))
           )
             context.report({ node, messageId: "violation" });
           return;
@@ -74,6 +80,7 @@ export default defineRule({
         if (
           node.arguments
             .slice(1)
+            .map((arg) => initializer(context.sourceCode, arg))
             .some(
               (a) =>
                 options(a, ["timeout", "retry"]) ||

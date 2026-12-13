@@ -1,6 +1,8 @@
 export default {
   valid: [
     "sleep()",
+    "const zero=0;sleep(zero)",
+    "new Promise(r=>clock.setTimeout(r,20))",
     "delay(0)",
     "new Promise(r=>setTimeout(r,0))",
     "new Promise(r=>setTimeout(r))",
@@ -12,6 +14,8 @@ export default {
   ],
   invalid: [
     "sleep(1)",
+    "const {setTimeout:wait}=require('node:timers/promises');wait(2)",
+    "async function f(){const timers=await import('node:timers/promises');timers.setTimeout(3)}",
     "delay(ms)",
     "new Promise(r=>setTimeout(r,10))",
     "new Promise(r=>{setTimeout(()=>r(true),5)})",

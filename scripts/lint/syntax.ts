@@ -12,3 +12,13 @@ export function property(node: ESTree.Node) {
   if (node.property.type === "Literal" && typeof node.property.value === "string")
     return node.property.value;
 }
+
+export function initializer(source: SourceCode, node: ESTree.Node) {
+  const def = binding(source, node)?.defs[0]?.node;
+  return def?.type === "VariableDeclarator" &&
+    def.parent.type === "VariableDeclaration" &&
+    def.parent.kind === "const" &&
+    def.id.type === "Identifier"
+    ? (def.init ?? node)
+    : node;
+}

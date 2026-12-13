@@ -11,6 +11,8 @@ export default {
   ],
   invalid: [
     "test('a',fn,2000)",
+    "const limit=20;test('a',fn,limit)",
+    "const options={retry:2};it('a',options,fn)",
     "it('a',{retry:1},fn)",
     "suite('a',fn,{timeout:5})",
     "beforeEach(fn,20)",

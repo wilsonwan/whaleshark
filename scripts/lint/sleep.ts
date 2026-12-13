@@ -1,6 +1,7 @@
 import type { ESTree, SourceCode } from "vite-plus/lint/plugins";
-import { binding, property } from "./syntax.ts";
-function delayed(arg: ESTree.Argument | undefined) {
+import { binding, initializer, property } from "./syntax.ts";
+function delayed(source: SourceCode, input: ESTree.Argument | undefined) {
+  const arg = input && initializer(source, input);
   if (!arg || arg.type === "SpreadElement") return false;
   if (arg.type === "Literal") return typeof arg.value === "number" && arg.value > 0;
   return (
@@ -11,6 +12,32 @@ function delayed(arg: ESTree.Argument | undefined) {
 function timerImport(source: SourceCode, callee: ESTree.Node) {
   const member = callee.type === "MemberExpression";
   const spec = binding(source, member ? callee.object : callee)?.defs[0]?.node;
+  if (spec?.type === "VariableDeclarator") {
+    const init = spec.init?.type === "AwaitExpression" ? spec.init.argument : spec.init;
+    if (!init) return false;
+    const module =
+      init.type === "ImportExpression"
+        ? init.source
+        : init.type === "CallExpression" &&
+            init.callee.type === "Identifier" &&
+            init.callee.name === "require"
+          ? init.arguments[0]
+          : undefined;
+    if (module?.type !== "Literal" || module.value !== "node:timers/promises") return false;
+    if (member) return property(callee) === "setTimeout";
+    return (
+      spec.id.type === "ObjectPattern" &&
+      callee.type === "Identifier" &&
+      spec.id.properties.some(
+        (p) =>
+          p.type === "Property" &&
+          p.key.type === "Identifier" &&
+          p.key.name === "setTimeout" &&
+          p.value.type === "Identifier" &&
+          p.value.name === callee.name,
+      )
+    );
+  }
   if (
     spec?.parent?.type !== "ImportDeclaration" ||
     spec.parent.source.value !== "node:timers/promises"
@@ -53,6 +80,16 @@ export function sleeps(node: ESTree.CallExpression, source: SourceCode) {
   const callee = node.callee;
   const name = callee.type === "Identifier" ? callee.name : property(callee);
   if (timerImport(source, callee) || name === "sleep" || name === "delay")
-    return delayed(node.arguments[0]);
-  return name === "setTimeout" && delayed(node.arguments[1]) && resolvesPromise(node, source);
+    return delayed(source, node.arguments[0]);
+  if (
+    callee.type === "MemberExpression" &&
+    !(
+      callee.object.type === "Identifier" &&
+      ["global", "globalThis", "window"].includes(callee.object.name)
+    )
+  )
+    return false;
+  return (
+    name === "setTimeout" && delayed(source, node.arguments[1]) && resolvesPromise(node, source)
+  );
 }
