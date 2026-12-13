@@ -43,6 +43,7 @@ data class Agent(
     val images: Boolean = false,
     val files: Boolean = false,
     val commands: Boolean = false,
+    val setup: AgentSetup? = null,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -87,6 +88,7 @@ private fun readAgent(f: Fields): Agent {
         offers("images"),
         offers("files"),
         offers("commands"),
+        f.optional("setup", ::readAgentSetup),
     )
 }
 
@@ -95,6 +97,10 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
+    val setupInput = SessionMethod("agents.setupInput") { Unit }
+    val setupStop = SessionMethod("agents.setupStop") { Unit }
+    val setupRuns = SessionMethod("agents.setupRuns", ::readSetupRuns)
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
@@ -153,6 +159,10 @@ object SessionMethods {
                 pages,
                 page,
                 agents,
+                setupStart,
+                setupInput,
+                setupStop,
+                setupRuns,
                 models,
                 commands,
                 findFiles,

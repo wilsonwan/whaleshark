@@ -155,6 +155,8 @@ class FakeMachine(
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
     private val scripts = ArrayDeque<Turn>()
     val calls = mutableListOf<Request>()
+    var setupRuns = emptyList<JsonObject>()
+    var setupStart: JsonObject? = null
     var commands = buildJsonObject {
         put("commands", JsonArray(emptyList()))
         put("known", false)
@@ -470,6 +472,12 @@ class FakeMachine(
                 )
             }
             "agents.list" -> return ok(agents)
+            "agents.setupRuns" -> return ok(buildJsonObject { put("runs", JsonArray(setupRuns)) })
+            "agents.setupStart" ->
+                return setupStart?.let { run -> ok(buildJsonObject { put("run", run) }) }
+                    ?: refused("unsupported")
+            "agents.setupInput",
+            "agents.setupStop" -> return ok()
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

@@ -96,6 +96,32 @@ class SessionActions(
     suspend fun page(connection: Connected, session: String, page: String) =
         withContext(dispatcher) { client.call(readPage(session, page), writeOn = connection) }
 
+    suspend fun <T> setup(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =
+        withContext(dispatcher) {
+            if (connection !== client.online || !eligible()) return@withContext null
+            val result = client.call(call, writeOn = connection)
+            if (result !is Failure || ("text" !in call.params && "provider" !in call.params)) result
+            else {
+                val message =
+                    when (result.code) {
+                        "setup_busy" -> "Another setup is running."
+                        "session_busy" -> "A session is busy. Try again when it finishes."
+                        "invalid_params" -> "Check the setup details."
+                        "unknown_agent",
+                        "unsupported",
+                        "agent_unavailable" -> "This action is unavailable."
+                        "not_allowed",
+                        "not_found" -> "This run is no longer under your control."
+                        else -> null
+                    }
+                Failure(
+                    message ?: "The setup request failed.",
+                    result.code.takeIf { message != null },
+                    result.replyLost,
+                )
+            }
+        }
+
     suspend fun agents(connection: Connected? = null) =
         withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
 

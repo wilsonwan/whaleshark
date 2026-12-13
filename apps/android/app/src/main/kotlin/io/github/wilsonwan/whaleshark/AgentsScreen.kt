@@ -39,9 +39,21 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
     val connection = machine.state() as? Connected
     val agents = machine.sessions?.agents
     val name = machine.directory().machineName(machine.entry.name, connection != null)
+    val sessions = machine.sessions
+    val setups = sessions?.setups
+    RetainedEffect(agents) {
+        if (connection != null) agents?.refresh(connection)
+        setups?.open()
+        onRetire { setups?.leave() }
+    }
+    val setup = setups?.view
+    if (setup != null) {
+        key(setup) { AgentSetupScreen(sessions, setup, connection, name.marked()) }
+        return
+    }
     Column(Modifier.fillMaxSize().testTag("agents")) {
         Header("Agents", back)
-        if (connection == null || agents == null) {
+        if (connection == null || agents == null || setups == null) {
             Text("Connect to $name to see its agents.", Modifier.padding(16.dp))
             return@Column
         }
@@ -55,21 +67,18 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
             }
             is SessionResult.Success -> {
                 Action("Refresh", "agents-refresh") { agents.refresh(connection) }
+                SetupFailure(setups)
                 if (result.value.isEmpty()) Text("No agents on $name.")
                 LazyColumn(Modifier.testTag("agent-list")) {
-                    items(result.value) { agent -> AgentRow(agent) }
+                    items(result.value) { agent -> AgentRow(agent, connection, setups) }
                 }
             }
         }
     }
-    RetainedEffect(agents) {
-        if (connection != null) agents?.refresh(connection)
-        onRetire {}
-    }
 }
 
 @Composable
-private fun AgentRow(agent: Agent) {
+private fun AgentRow(agent: Agent, connection: Connected, setups: AgentSetups) {
     val name = agent.displayName.marked()
     val status = agent.state.status()
     val version = agent.version?.oneLine()
@@ -84,5 +93,6 @@ private fun AgentRow(agent: Agent) {
             if (version != null) Text(version)
         }
         agent.message?.let { Text(it.oneLine()) }
+        SetupActions(agent, connection, setups)
     }
 }
