@@ -3,6 +3,7 @@ import {
   errorCode,
   maxDictationRecordingSamples,
   type Result,
+  type Params,
 } from "@whaleshark/protocol";
 import { appFailures, type Failure } from "../sessions/project-actions";
 import { loadMicrophone } from "./microphone";
@@ -17,13 +18,19 @@ export type SetupCode = typeof errorCode.cloudConsentNeeded | typeof errorCode.c
 
 interface Capture {
   machine: string;
+  params: Params<"dictation.begin">;
   started: (model: string) => void;
-  text: (piece: string) => void;
+  text: (piece: number, text: string, revised: boolean) => void;
   preview: (committed: string, tentative: string) => void;
   transcribing: () => void;
   missing: (message: string) => void;
   notice: (text?: string) => void;
-  ended: (reason: "finished" | "cancelled" | "error", message?: string, code?: SetupCode) => void;
+  ended: (
+    reason: "finished" | "cancelled" | "error",
+    message?: string,
+    code?: SetupCode,
+    cleanUp?: string,
+  ) => void;
 }
 
 const blocked =
@@ -49,6 +56,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
   let stop: (() => Promise<void>) | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleanUp: string | undefined;
   let warning: string | undefined;
   const held: Int16Array[] = [];
   let samples = 0;
@@ -75,8 +83,8 @@ export function record(source: DictationSource, capture: Capture): Recording {
   function end(reason: "finished" | "cancelled" | "error", message?: string) {
     if (phase === "closed") return;
     close();
-    if (warning && reason === "finished") capture.ended("error", warning);
-    else capture.ended(reason, message);
+    if (warning && reason === "finished") capture.ended("error", warning, undefined, cleanUp);
+    else capture.ended(reason, message, undefined, cleanUp);
   }
 
   function cancel(message?: string) {
@@ -92,6 +100,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
 
   function onEvent(event: DictationEvent) {
     if (phase === "closed") return;
+    if (remote?.dictation !== event.data.dictation) return;
     switch (event.name) {
       case "dictation.notice":
         clearTimeout(noticeTimer);
@@ -102,9 +111,11 @@ export function record(source: DictationSource, capture: Capture): Recording {
         if (remote?.liveText) capture.preview(event.data.committed, event.data.tentative);
         break;
       case "dictation.text":
-        capture.text(event.data.text);
+      case "dictation.revised":
+        capture.text(event.data.piece, event.data.text, event.name === "dictation.revised");
         break;
       case "dictation.ended":
+        cleanUp = event.data.cleanUp?.failure ?? undefined;
         if (event.data.message !== null) end("error", event.data.message);
         else if (event.data.reason === "cancelled" && inFlight) {
           cancelledByServer = true;
@@ -208,7 +219,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
     const reply = await source.begin((event) => {
       if (!remote && event.name === "dictation.ended") earlyEnd = event;
       else onEvent(event);
-    });
+    }, capture.params);
     if (phase === "closed") {
       if (reply.ok && !earlyEnd) void source.cancel(reply.value.dictation);
       return;

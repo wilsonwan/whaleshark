@@ -34,6 +34,8 @@ import { cx, disabledLook } from "../ui/classes";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { Switch } from "../ui/Switch";
+import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { Transcription } from "./Transcription";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
@@ -85,14 +87,14 @@ export function DictationPage() {
   );
 }
 
-type ActionPlace = "device" | { model: string };
+type ActionPlace = "device" | "cleanUp" | { model: string };
 
 interface ActionFailure {
   place: ActionPlace;
   message: string;
 }
 
-const isModel = (place: ActionPlace, id: string) => place !== "device" && place.model === id;
+const isModel = (place: ActionPlace, id: string) => typeof place === "object" && place.model === id;
 
 function DictationControls({
   state,
@@ -157,6 +159,34 @@ function DictationControls({
           failure={failure?.place === "device" ? failure.message : null}
           onRetryGpu={() => void run("device", () => source.resetGpu())}
         />
+        <SettingsRow
+          name="Clean-up by model"
+          description={
+            <span className="block whitespace-normal">
+              With a word list, the session agent's title model may receive each piece of text. Only
+              swaps for listed terms are accepted. This counts towards model usage. Changes apply
+              from the next recording.
+              {state.cleanUp === undefined && " Update the server to use clean-up by model."}
+            </span>
+          }
+          control={(id) => (
+            <Switch
+              aria-labelledby={id}
+              checked={state.cleanUp ?? false}
+              disabled={
+                state.cleanUp === undefined || pending.some(({ place }) => place === "cleanUp")
+              }
+              onCheckedChange={(cleanUp) =>
+                void run("cleanUp", () => source.configure({ cleanUp }))
+              }
+            />
+          )}
+        />
+        {failure?.place === "cleanUp" && (
+          <p role="alert" className="px-3.5 py-2 text-small text-error wrap-anywhere">
+            <Revealed text={failure.message} />
+          </p>
+        )}
       </SettingsGroup>
       <ShortcutGroup />
       {state.cloud && <Transcription key={machine} machine={machine} cloud={state.cloud} />}

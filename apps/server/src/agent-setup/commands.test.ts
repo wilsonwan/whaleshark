@@ -59,9 +59,11 @@ test("each production row and hook uses a literal HTTPS installer and reviewed l
       "pi",
       "opencode",
       "copilot",
+      "grok",
     ]);
     expect(agents.find((a) => a.id === "copilot")?.setup).toBeUndefined();
-    const withSetup = agents.filter((a) => a.id !== "copilot");
+    expect(agents.find((a) => a.id === "grok")?.setup).toBeUndefined();
+    const withSetup = agents.filter((a) => a.id !== "copilot" && a.id !== "grok");
     for (const adapter of withSetup) {
       expect(setupOffer(adapter.setup!, env).signIn).toBeNull();
       expect(adapter.setup?.install?.command).toMatch(/^curl /);
@@ -217,5 +219,6 @@ test("each installer and its documentation match the vendor page", () => {
     ["pi", "curl -fsSL https://pi.dev/install.sh | sh", "https://docs.pi.dev/latest/quickstart"],
     ["opencode", "curl -fsSL https://opencode.ai/v2/install | bash", "https://opencode.ai/docs"],
     ["copilot", undefined, undefined],
+    ["grok", undefined, undefined],
   ]);
 });

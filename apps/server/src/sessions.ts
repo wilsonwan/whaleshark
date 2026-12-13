@@ -1,5 +1,7 @@
 import type { Schedules } from "./schedules/schedules.ts";
-import { scheduled, type Scheduled } from "./schedules/delivery.ts";
+import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
+import { realpathSync } from "node:fs";
+import { isInside } from "./folders.ts";
 import { defaultSubagentSettings } from "./settings.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -27,6 +29,7 @@ import {
   type QueueEntry,
   type RequestDetails,
   type Result,
+  type Schedule,
   type Session,
   type SessionContext,
   type SessionHold,
@@ -207,6 +210,12 @@ export interface SessionsProjects {
 }
 
 export interface SessionsOptions {
+  moves?: {
+    preflight(project: string, signal: AbortSignal, started: number): Promise<void>;
+    run(
+      params: ParsedParams<"sessions.moveToWorktree">,
+    ): Promise<Result<"sessions.moveToWorktree">>;
+  };
   limits?: Pick<PlanLimits, "latest" | "merge">;
   limitSettings?: () => LimitSettings;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
@@ -284,6 +293,7 @@ interface Switch {
 
 /** A running turn. */
 interface Turn {
+  move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
@@ -441,7 +451,7 @@ export class Sessions implements ToolSessions {
     const check = () => {
       if (start.stopped || this.#stopping.has(parent))
         throw new ActionError("busy", "The session is being stopped");
-      this.#refuseSwitch(parent);
+      this.#refuseClaim(parent);
       const live = this.#get(parent);
       this.#parentMode(live);
       if (live.record.archivedAt !== null)
@@ -486,7 +496,7 @@ export class Sessions implements ToolSessions {
   }
 
   #ceiling(caller: string, mode: PermissionMode, original?: PermissionMode) {
-    this.#refuseSwitch(caller);
+    this.#refuseClaim(caller);
     const current = this.#mode(this.#get(caller));
     const ceiling = original && higher(current, original) ? original : current;
     if (higher(mode, ceiling))
@@ -525,6 +535,13 @@ export class Sessions implements ToolSessions {
       adapter: (agent: string) => this.adapter(agent),
       starts: this.#starts,
       depth: (id: string) => this.#depth(this.#get(id).record),
+      listWorktrees: (project: string, before?: ArchivedPlace) =>
+        this.#store.listWorktrees(project, before),
+      requestMove: (
+        params: ParsedParams<"sessions.moveToWorktree">,
+        signal: AbortSignal,
+        started: number,
+      ) => this.#requestMove(params, signal, started),
       children: (id: string, before?: ArchivedPlace) => this.#store.children(id, before),
       reserveChild: (id: string, signal: AbortSignal) => this.#reserveChild(id, signal),
       forwarded: (caller: string, text: string, limit = maxForwardedMessageLength) =>
@@ -781,7 +798,8 @@ export class Sessions implements ToolSessions {
     adapter: AgentAdapter;
     mode: PermissionMode;
   } {
-    if (this.#options.projects.get(params.project) === undefined) {
+    const project = this.#options.projects.get(params.project);
+    if (!project) {
       throw new MethodError(
         errorCode.notFound,
         `No project has the id ${quote(params.project, 200)}`,
@@ -792,7 +810,10 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
     }
     if (params.model !== undefined) this.#checkModels(adapter);
-    const mode = scheduled(params)?.mode?.() ?? this.#startMode(params.agent, params.mode);
+    const schedule = scheduled(params);
+    if (schedule && !params.worktree && this.#movingSource(project.path))
+      throw new DeliveryBlockedByMove();
+    const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
     this.#checkCap();
     return { adapter, mode };
   }
@@ -925,7 +946,7 @@ export class Sessions implements ToolSessions {
    * switch of a session runs at a time.
    */
   async setMode(params: ParsedParams<"sessions.setMode">): Promise<Result<"sessions.setMode">> {
-    this.#refuseSwitch(params.session);
+    this.#refuseClaim(params.session);
     const live = this.#get(params.session);
     const { agent } = live.record;
     const ceiling = this.#parentMode(live);
@@ -955,7 +976,7 @@ export class Sessions implements ToolSessions {
     const ceilings = new Map([[live.record.id, target]]);
     const changes = [];
     for (const id of this.#store.descendants(live.record.id)) {
-      if (this.#agentSwitches.has(id)) throw changeInProgress();
+      if (this.#claims.has(id)) throw changeInProgress();
       const child = this.#get(id);
       const current = this.#mode(child);
       const limit = ceilings.get(child.record.parent!)!;
@@ -1039,7 +1060,7 @@ export class Sessions implements ToolSessions {
   }
 
   #deliveryMode(live: Live) {
-    this.#refuseSwitch(live.record.id);
+    this.#refuseClaim(live.record.id);
     const current = this.#mode(live);
     if (live.turn || !live.record.parent) return current;
     const limit = this.#parentMode(live)!;
@@ -1095,7 +1116,7 @@ export class Sessions implements ToolSessions {
    * beside a mode switch.
    */
   async setModel(params: ParsedParams<"sessions.setModel">): Promise<Result<"sessions.setModel">> {
-    this.#refuseSwitch(params.session);
+    this.#refuseClaim(params.session);
     const live = this.#get(params.session);
     const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
@@ -1132,8 +1153,9 @@ export class Sessions implements ToolSessions {
    * before the reply. The turn then runs and ends as any turn does.
    */
   compact(params: ParsedParams<"sessions.compact">): TurnStart {
-    this.#refuseSwitch(params.session);
+    this.#refuseClaim(params.session);
     const live = this.#get(params.session);
+    this.#refuseSource(live);
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     if (live.record.pendingHandover !== undefined)
@@ -1189,11 +1211,12 @@ export class Sessions implements ToolSessions {
    * with `session_busy`, and a `queue` or `steer` adds an entry to the queue.
    */
   send(params: ParsedParams<"sessions.send">): TurnStart {
-    this.#refuseSwitch(params.session);
+    this.#refuseClaim(params.session);
     const schedule = scheduled(params);
     if (schedule && this.scheduleTarget(params.session).archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
+    this.#refuseSource(live);
     const source = activeSender(params);
     const waiting =
       source?.push?.followUp && (live.record.state === "error" || live.record.state === "stopped");
@@ -1402,7 +1425,7 @@ export class Sessions implements ToolSessions {
    * session's then the machine's, before the terminals close.
    */
   async archive(params: ParsedParams<"sessions.archive">): Promise<Result<"sessions.archive">> {
-    this.#refuseSwitch(params.session);
+    this.#refuseClaim(params.session);
     const root = this.#get(params.session);
     const source = activeSender(params);
     const { archived } = params;
@@ -1410,7 +1433,7 @@ export class Sessions implements ToolSessions {
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
     for (const id of this.#tree(params.session)) {
-      this.#refuseSwitch(id);
+      this.#refuseClaim(id);
       const live = this.#get(id);
       if (
         archived
@@ -1537,7 +1560,7 @@ export class Sessions implements ToolSessions {
     const root = this.#get(params.session);
     const source = activeSender(params);
     const tree = [...this.#tree(params.session)];
-    for (const id of tree) this.#refuseSwitch(id);
+    for (const id of tree) this.#refuseClaim(id);
     if (source) {
       if (tree.includes(source.session))
         throw new ActionError("invalid_input", "Finish your own turn to stop it");
@@ -1741,7 +1764,7 @@ export class Sessions implements ToolSessions {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    for (const claim of this.#agentSwitches.values()) claim.cancel();
+    for (const claim of this.#claims.values()) claim.cancel();
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
@@ -1895,14 +1918,14 @@ export class Sessions implements ToolSessions {
 
   async #continue(id: string, at: number) {
     while (!this.#closed) {
-      const claim = this.#agentSwitches.get(id);
+      const claim = this.#claims.get(id);
       if (claim) {
         await claim.done;
         continue;
       }
       const retry = await this.inWorktree(id, () => {
         if (this.#closed) return;
-        if (this.#agentSwitches.has(id)) return true;
+        if (this.#claims.has(id)) return true;
         const live = this.#get(id);
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
@@ -2008,19 +2031,185 @@ export class Sessions implements ToolSessions {
     return mode;
   }
 
-  #agentSwitches = new Map<string, { done: Promise<void>; cancel: () => void }>();
+  #movingSources = new Map<string, Set<string>>();
+
+  #folder(live: Live | string) {
+    const path =
+      typeof live === "string"
+        ? live
+        : (this.#owner(live.record.id).record.worktree?.sessionFolder ??
+          this.#options.projects.get(live.record.project)?.path);
+    if (!path) return;
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  }
+
+  #movingSource(live: Live | string) {
+    if (!this.#movingSources.size) return false;
+    const path = this.#folder(live);
+    for (const [root, independent] of this.#movingSources) {
+      if (path && isInside(path, root) && !independent.has(path)) return true;
+    }
+    return false;
+  }
+
+  #refuseSource(live: Live | string) {
+    if (this.#movingSource(live)) throw changeInProgress();
+  }
+
+  moveBlocksDelivery(target: Schedule["target"]) {
+    if (target.kind === "new") {
+      const project = this.#options.projects.get(target.project);
+      return !target.worktree && !!project && this.#movingSource(project.path);
+    }
+    if (this.#claims.get(target.session)?.move) return true;
+    const live = this.#sessions.get(target.session);
+    return !!live && this.#movingSource(live);
+  }
+
+  async protectSource<T>(
+    root: string,
+    matches: (folder: string) => Promise<boolean>,
+    work: () => Promise<T>,
+  ) {
+    const independent = new Set<string>();
+    this.#movingSources.set(root, independent);
+    try {
+      const paths = new Set<string>();
+      for (const live of this.#sessions.values()) {
+        const path = this.#folder(live);
+        if (path && isInside(path, root) && path !== root) paths.add(path);
+      }
+      for (const path of paths) if (!(await matches(path))) independent.add(path);
+      let count = 0;
+      for (const live of this.#sessions.values()) {
+        if (!live.turn && !live.hold && !this.#schedules?.hasDelivery(live.record.id)) continue;
+        const path = this.#folder(live);
+        if (path && isInside(path, root) && !independent.has(path)) count++;
+      }
+      if (count)
+        throw new MethodError(
+          errorCode.sessionBusy,
+          `Another session is working in this folder (${count})`,
+        );
+      return await work();
+    } finally {
+      this.#movingSources.delete(root);
+      this.#schedules?.resumeMoves();
+    }
+  }
+
+  #moveOwner(id: string) {
+    const live = this.#get(id);
+    if (live.record.archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "The session is archived");
+    if (this.#owner(id).record.worktree)
+      throw new MethodError(errorCode.invalidParams, "This session already has a worktree");
+    return live;
+  }
+
+  #refusePendingChange(id: string) {
+    this.#refuseClaim(id);
+    if (this.#schedules?.hasDelivery(id)) throw changeInProgress();
+  }
+
+  claimMove(id: string) {
+    this.#refusePendingChange(id);
+    const live = this.#moveOwner(id);
+    if (live.turn || live.hold) throw changeInProgress();
+    this.#checkSwitch(id, true);
+    let resolve!: () => void;
+    const done = new Promise<void>((release) => {
+      resolve = release;
+    });
+    this.#claims.set(id, { done, move: true, cancel: resolve });
+    return () => {
+      this.#claims.delete(id);
+      resolve();
+      this.#schedules?.resumeMoves();
+    };
+  }
+
+  moveOwner(id: string) {
+    const live = this.#moveOwner(id);
+    const users = [...this.#tree(id)]
+      .map((key) => this.#find(key))
+      .filter(
+        (member): member is Live => !!member && this.#owner(member.record.id) === this.#owner(id),
+      );
+    return {
+      project: live.record.project,
+      scrub: live.secrets.snapshot(),
+      title: live.record.title,
+      close: async () => {
+        for (const member of users) {
+          await this.#closing.get(member.record.id);
+          await this.#closeAgent(member, "its session is moving to a worktree");
+        }
+      },
+      publish: (worktree: SessionWorktree) => {
+        live.record = { ...live.record, worktree };
+        this.#put(live);
+        return { id, data: this.#data(live) };
+      },
+    };
+  }
+
+  async #requestMove(
+    params: ParsedParams<"sessions.moveToWorktree">,
+    signal: AbortSignal,
+    started: number,
+  ) {
+    const { session } = params;
+    const moves = this.#options.moves;
+    const active = () => activeSender({ [sender]: { session, signal } });
+    active();
+    const live = this.#moveOwner(session);
+    const turn = live.turn;
+    if (!turn || turn.stop || !moves) throw changeInProgress();
+    await moves.preflight(live.record.project, signal, started);
+    active();
+    if (live.turn !== turn || turn.stop || this.#closed) throw changeInProgress();
+    this.#moveOwner(session);
+    active();
+    turn.move = () => moves.run(params);
+    return { pending: true };
+  }
+
+  async #moveAfterTurn(live: Live, move: NonNullable<Turn["move"]>) {
+    const scrub = live.secrets.snapshot();
+    const notice = (text: string) =>
+      this.addNotice(live.record.id, cutString(scrub(text), maxNoticeLength));
+    let result;
+    try {
+      result = await move();
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      notice("Worktree move: " + error.message);
+      return;
+    }
+    notice(
+      `Moved ${result.moved.paths} paths to ${result.session.data.worktree?.branch}, including ${result.moved.untrackedBytes} untracked bytes. Copied ${result.copied.files} ignored files and skipped ${result.copied.skippedCount}. Left ${result.left.count} paths and ${result.submodules.count} submodules in place.`,
+    );
+    if (!this.#closed) this.#drain(live);
+  }
+
+  #claims = new Map<string, { done: Promise<void>; cancel: () => void; move?: boolean }>();
   #closing = new Map<string, Promise<void>>();
 
-  #refuseSwitch(id: string) {
-    if (!this.#agentSwitches.size) return;
+  #refuseClaim(id: string) {
+    if (!this.#claims.size) return;
     let at: string | null | undefined = id;
     for (let depth = 0; at && depth <= 8; depth++) {
-      if (this.#agentSwitches.has(at)) throw changeInProgress();
+      if (this.#claims.has(at)) throw changeInProgress();
       at = this.#get(at).record.parent;
     }
   }
 
-  #checkSwitch(id: string) {
+  #checkSwitch(id: string, moving = false) {
     const live = this.#get(id);
     if (live.turn?.requests.size)
       throw new MethodError(errorCode.sessionBusy, "Answer the open request before switching.");
@@ -2046,12 +2235,12 @@ export class Sessions implements ToolSessions {
             this.#lateSwitches.model.has(member.adapter))) ||
         (member?.opening && !member.turn) ||
         member?.switching.size ||
-        (key !== id && this.#agentSwitches.has(key))
+        (key !== id && this.#claims.has(key))
       )
         throw changeInProgress();
     }
     if (live.record.parent) {
-      this.#refuseSwitch(live.record.parent);
+      this.#refuseClaim(live.record.parent);
       try {
         this.#parentMode(live);
       } catch (error) {
@@ -2059,6 +2248,7 @@ export class Sessions implements ToolSessions {
         throw error;
       }
     }
+    if (moving) return live;
     for (const key of tree) {
       const member = this.#find(key);
       if (
@@ -2104,9 +2294,8 @@ export class Sessions implements ToolSessions {
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
     const old = this.#get(session).record.agent;
-    if (this.#agentSwitches.has(session) || this.#schedules?.hasDelivery(session))
-      throw changeInProgress();
-    if (this.#agentSwitches.size >= 4)
+    this.#refusePendingChange(session);
+    if (Array.from(this.#claims.values()).filter((claim) => !claim.move).length >= 4)
       throw new MethodError(
         errorCode.sessionBusy,
         "Four agent switches are in progress. Try again shortly.",
@@ -2128,10 +2317,10 @@ export class Sessions implements ToolSessions {
       "The agent switch took too long. Try again.",
     );
     const claim = { done, cancel: () => reject(expired) };
-    this.#agentSwitches.set(session, claim);
+    this.#claims.set(session, claim);
     const timer = this.#clock.setTimeout(claim.cancel, Math.max(0, until - this.#clock.now()));
     const active = () => {
-      if (this.#closed || this.#clock.now() >= until || this.#agentSwitches.get(session) !== claim)
+      if (this.#closed || this.#clock.now() >= until || this.#claims.get(session) !== claim)
         throw expired;
     };
     const current = (expected: AdapterSession | undefined) => {
@@ -2233,7 +2422,7 @@ export class Sessions implements ToolSessions {
       return {};
     } finally {
       this.#clock.clearTimeout(timer);
-      this.#agentSwitches.delete(session);
+      this.#claims.delete(session);
       release();
     }
   }
@@ -2256,7 +2445,7 @@ export class Sessions implements ToolSessions {
   }
 
   #claimSwitch(live: Live, kind: SwitchKind): void {
-    this.#refuseSwitch(live.record.id);
+    this.#refuseClaim(live.record.id);
     if (live.switching.has(kind)) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -2400,6 +2589,7 @@ export class Sessions implements ToolSessions {
       await live.opening;
       if (this.#closed || live.turn !== turn) return;
     }
+    if (live.adapter?.closing) void this.#closeWithLastItems(live);
     const closing = this.#closing.get(live.record.id);
     if (closing) {
       await closing.catch(() => {});
@@ -3189,7 +3379,15 @@ export class Sessions implements ToolSessions {
     }
     turn.stop?.resolve();
     if (parent && delivery) this.#push(live, parent, delivery);
-    if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
+    if (turn.move && !this.#closed) {
+      if (outcome.kind === "done" && !this.#stopping.has(next.id))
+        this.#moveAfterTurn(live, turn.move).catch(this.#escalate);
+      else
+        this.addNotice(
+          next.id,
+          live.secrets.scrub("Work was not moved because the turn did not finish normally."),
+        );
+    } else if (outcome.kind === "done" && !this.#stopping.has(next.id)) this.#drain(live);
   }
 
   #cleanPair(live: Live, parent: Live, text: string) {
@@ -3288,7 +3486,8 @@ export class Sessions implements ToolSessions {
     entry?: string,
   ): void {
     const now = this.#clock.now();
-    this.#refuseSwitch(live.record.id);
+    this.#refuseClaim(live.record.id);
+    this.#refuseSource(live);
     let firstSeq = live.timeline.seq + 1;
     if (this.#stopping.has(live.record.id))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
@@ -3413,7 +3612,7 @@ export class Sessions implements ToolSessions {
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
-      this.#refuseSwitch(live.record.id);
+      this.#refuseClaim(live.record.id);
       const pending = this.#prepareChild(live, () => {
         if (!live.turn && live.record.archivedAt === null) this.#drain(live);
       });
@@ -3747,7 +3946,7 @@ export class Sessions implements ToolSessions {
   ): Promise<T> {
     const { project, worktree } = this.worktreeOf(sessionId, "refused");
     const users = [...this.#store.worktreeUsers(sessionId)];
-    for (const id of users) this.#refuseSwitch(id);
+    for (const id of users) this.#refuseClaim(id);
     if (users.some((id) => turnRuns(this.#data(this.#get(id)).state))) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -3800,7 +3999,7 @@ export class Sessions implements ToolSessions {
     params?: object,
     active?: () => void,
   ): T | Promise<T> {
-    if (!active) this.#refuseSwitch(sessionId);
+    if (!active) this.#refuseClaim(sessionId);
     const owner = this.#owner(sessionId);
     if (owner.record.worktree === null) return work();
     return this.#inWorktree(owner.record.id, work, params, active);
@@ -3921,6 +4120,8 @@ export class Sessions implements ToolSessions {
   setHold(sessionId: string, hold: SessionHold | undefined): void {
     const live = this.#get(sessionId);
     if (hold === undefined) return this.#endHold(live);
+    if (this.#claims.get(sessionId)?.move) throw changeInProgress();
+    this.#refuseSource(live);
     if (
       live.record.archivedAt !== null ||
       this.#stopping.has(sessionId) ||

@@ -94,7 +94,7 @@ test("Custom needs both fields, consent for the current address and a key", asyn
   const source = createMockDictationSource({ ticker: clock().ticker });
   const provider = "custom";
   const address = "https://example.test/v1";
-  const begin = () => source.begin(() => {});
+  const begin = () => source.begin(() => {}, {});
   await source.configure({ provider });
   expect(await begin()).toMatchObject({ failure: { code: "invalid_params" } });
   await source.configure({ cloudModels: { custom: "model" }, customAddress: address });
@@ -117,4 +117,105 @@ test("Custom needs both fields, consent for the current address and a key", asyn
       },
     },
   });
+});
+
+test("the mock validates recording targets and clean-up leaves cloud settings intact", async () => {
+  const source = createMockDictationSource({ ticker: clock().ticker });
+  for (const params of [
+    { project: "p".repeat(201) },
+    { agent: "a".repeat(65) },
+    { agent: "sample-" + "a".repeat(58) },
+    { agent: "other-agent" },
+    { agent: "" },
+    { project: "" },
+  ]) {
+    expect(await source.begin(() => {}, params)).toMatchObject({
+      ok: false,
+      failure: { code: "invalid_params" },
+    });
+  }
+  const begun = await source.begin(() => {}, { project: "p", agent: "sample-ready" });
+  if (!begun.ok) throw new Error("Sample agent rejected");
+  await source.cancel(begun.value.dictation);
+  await source.configure({ provider: "groq" });
+  await source.consent({ provider: "groq", given: true });
+  const status = source.state();
+  if (status.status !== "available") throw new Error("Missing state");
+  expect(status.state.cleanUp).toBe(false);
+  for (const cleanUp of [true, false]) {
+    expect((await source.configure({ cleanUp })).ok).toBe(true);
+    expect(source.state()).toEqual({ ...status, state: { ...status.state, cleanUp } });
+  }
+});
+
+test("sample lists are independent, normalize changes and reserve both preferred and heard spellings", async () => {
+  const source = createMockDictationSource({ ticker: clock().ticker });
+  const invalid = source.wordList("");
+  const release = invalid.subscribe(() => {});
+  await Promise.resolve();
+  expect(invalid.snapshot()).toMatchObject({ failure: { code: "invalid_params" } });
+  expect(
+    await source.addTerm({ project: "p".repeat(201), term: "Alpha", heardAs: [] }),
+  ).toMatchObject({ failure: { code: "invalid_params" } });
+  release();
+  const personal = source.wordList(null);
+  const project = "p";
+  const list = source.wordList(project);
+  const stop = personal.subscribe(() => {});
+  let changes = 0;
+  const off = list.subscribe(() => changes++);
+  await Promise.resolve();
+  const initial = personal.snapshot();
+  if (!initial?.ok) throw new Error("Missing personal list");
+  expect(initial.value.terms).toHaveLength(12);
+  expect(list.snapshot()).toEqual({ ok: true, value: { project, limit: 500, terms: [] } });
+  const add = (term: string, ...heardAs: string[]) => source.addTerm({ project, term, heardAs });
+  const added = await add("  Cafe\u0301,  𐐀 ", "coffee");
+  if (!added.ok) throw new Error("Add failed");
+  const { id } = added.value;
+  expect(added.value.term).toBe("Café, 𐐀");
+  expect(await add("CAFÉ, 𐐀")).toMatchObject({ failure: { code: "term_exists" } });
+  for (const refusal of [add("COFFEE"), add("Tea", "coffee"), add("Tea", "CAFÉ, 𐐀")]) {
+    expect(await refusal).toMatchObject({ failure: { code: "heard_as_taken" } });
+  }
+  expect(await source.updateTerm({ id })).toMatchObject({ failure: { code: "invalid_params" } });
+  expect(await source.updateTerm({ id, term: "Coffee" })).toMatchObject({
+    failure: { code: "invalid_params" },
+  });
+  expect(await source.updateTerm({ id, term: "Shop" })).toMatchObject({
+    value: { id, term: "Shop", heardAs: ["coffee"] },
+  });
+  expect(await source.updateTerm({ id, heardAs: ["store"] })).toMatchObject({
+    value: { id, term: "Shop", heardAs: ["store"] },
+  });
+  expect(await source.removeTerm({ id })).toEqual({ ok: true, value: {} });
+  expect(await source.removeTerm({ id })).toMatchObject({ failure: { code: "not_found" } });
+  expect(await source.updateTerm({ id, term: "Gone" })).toMatchObject({
+    failure: { code: "not_found" },
+  });
+  expect(changes).toBe(5);
+  expect(personal.snapshot()).toBe(initial);
+  expect(list.snapshot()).toMatchObject({ value: { terms: [] } });
+  stop();
+  off();
+});
+
+test("a full sample list still accepts aliases, including a repeat at eight", async () => {
+  const source = createMockDictationSource({ ticker: clock().ticker });
+  const project = "p";
+  const add = (term: string) => source.addTerm({ project, term, heardAs: [] });
+  const learn = (heardAs: string) => source.addHeardAs({ project, term: "New", heardAs });
+  expect(await learn("NEW")).toMatchObject({ failure: { code: "invalid_params" } });
+  expect(await learn("knew")).toMatchObject({ value: { term: "New", heardAs: ["knew"] } });
+  for (let i = 1; i < 500; i++) expect((await add("term" + i)).ok).toBe(true);
+  expect(await add("More")).toMatchObject({ failure: { code: "word_list_full" } });
+  expect(await source.addHeardAs({ project, term: "More", heardAs: "Moor" })).toMatchObject({
+    failure: { code: "word_list_full" },
+  });
+  for (let i = 1; i < 8; i++) expect((await learn("alias" + i)).ok).toBe(true);
+  expect(await learn("alias8")).toMatchObject({ failure: { code: "invalid_params" } });
+  const repeated = await source.addHeardAs({ project, term: "new", heardAs: "KNEW" });
+  if (!repeated.ok) throw new Error("Duplicate alias failed");
+  expect(repeated.value.term).toBe("New");
+  expect(repeated.value.heardAs).toHaveLength(8);
 });

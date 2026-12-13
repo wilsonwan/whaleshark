@@ -274,6 +274,13 @@ export const commands: readonly Command[] = [
     run: () => openSettings("dictation"),
   },
   {
+    id: "settings.word-list",
+    title: "Open word list",
+    words: ["settings", "voice", "dictation", "spellings"],
+    available: always,
+    run: () => openSettings("word-list"),
+  },
+  {
     id: "settings.agents",
     title: "Open agent settings",
     words: ["install", "update", "sign in", "workspace"],
