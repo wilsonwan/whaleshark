@@ -72,6 +72,16 @@ class SessionActions(
     worker: CoroutineDispatcher = Dispatchers.Default,
     random: () -> Double = Math::random,
 ) {
+    suspend fun <T> forge(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =
+        withContext(dispatcher) {
+            require(call.method.name.startsWith("forge."))
+            if (!eligible() || client.online !== connection) client.disconnected()
+            else
+                kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                    client.call(call, writeOn = connection)
+                } ?: Failure("The forge request timed out.")
+        }
+
     private val client = SessionClient(link, machine)
     private val dispatcher = worker.limitedParallelism(1)
     private val owner = scope + dispatcher
@@ -229,6 +239,7 @@ class SessionActions(
         thinkingLevel: String? = null,
         attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
+        projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
     ): StartResult =
         withContext(dispatcher) {
@@ -261,6 +272,10 @@ class SessionActions(
                         val sent =
                             when {
                                 connection !== client.online -> client.disconnected()
+                                !projectCurrent(result.value.data.project) ->
+                                    Failure(
+                                        "The session project changed. Check the session before sending."
+                                    )
                                 attachments.isNotEmpty() && !eligible() ->
                                     Failure(
                                         "Check the session choices before sending the first message."

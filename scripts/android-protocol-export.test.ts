@@ -121,6 +121,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxPagesPerSession: 50,
     maxStandingNotifications: 100,
     maxRequestIdLength: 64,
+    maxBaseNameBytes: 255,
     maxForgeCommentLength: 65_503,
     maxStreamControlBody: 2048,
     maxStreamDataBody: 16388,

@@ -1,0 +1,112 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.forge.*
+import io.github.wilsonwan.whaleshark.protocol.*
+
+internal class ForgeNavigation(private val machine: MachineSessions) {
+    var last by mutableStateOf<String?>(null)
+        private set
+
+    var store by mutableStateOf<ForgeStore?>(null)
+        private set
+
+    private val positions = mutableMapOf<ForgeTab, Pair<Long, LazyListState>>()
+    var focus by mutableStateOf<String?>(null)
+
+    fun position(tab: ForgeTab, revision: Long): LazyListState {
+        val old = positions[tab]
+        if (old?.first == revision) return old.second
+        return LazyListState().also { positions[tab] = revision to it }
+    }
+
+    fun open(project: String, tab: ForgeTab = ForgeTab.PULLS, item: String? = null) {
+        close()
+        if (
+            EntityKey("project", project) !in machine.link.directory.snapshot.value.entities ||
+                '\u0000' in project
+        )
+            return
+        last = project
+        store = ForgeStore(machine.link, machine.actions, machine.scope, project, tab, item)
+    }
+
+    fun back(): Boolean {
+        val active = store ?: return false
+        focus = active.state.value.item
+        if (!active.back()) close()
+        return true
+    }
+
+    fun close() {
+        store?.close()
+        store = null
+        positions.clear()
+        focus = null
+    }
+}
+
+internal class IssueProposal(
+    private val machine: MachineSessions,
+    private val store: ForgeStore,
+    private val active: () -> Boolean,
+    private val opened: () -> Unit,
+) {
+    private val form = machine.newSession
+    private val key = DraftKey(machine.machineId, null)
+    private val drafts = machine.drafts
+    private val version = store.state.value.version
+    private val connection = machine.connection
+    var warning by mutableStateOf<String?>(null)
+        private set
+
+    var replace by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    fun cancel() {
+        replace = null
+    }
+
+    fun prepare() {
+        if (replace != null || Part.START in store.state.value.busy) return
+        val original = drafts[key]
+        val edit = drafts.editVersion(key)
+        fun allowed(): Boolean {
+            if (
+                !active() ||
+                    !store.current() ||
+                    version != store.state.value.version ||
+                    connection == null ||
+                    connection !== machine.connection
+            )
+                return false
+            warning =
+                when {
+                    form.pending != null || drafts.protected(key) ->
+                        "Finish starting the pending session first."
+                    drafts[key].chips.isNotEmpty() ->
+                        "Finish or remove attachments in New session first."
+                    original !== drafts[key] || edit != drafts.editVersion(key) ->
+                        "The message in New session changed. Try again."
+                    else -> null
+                }
+            return warning == null
+        }
+        if (!allowed()) return
+        store.prepare { text ->
+            fun insert() {
+                replace = null
+                if (!allowed()) return
+                if (!form.propose(store.project, text)) {
+                    warning = "There is no free draft slot. Finish another message first."
+                    return
+                }
+                opened()
+            }
+            if (allowed()) {
+                if (original.empty) insert() else replace = ::insert
+            }
+        }
+    }
+}

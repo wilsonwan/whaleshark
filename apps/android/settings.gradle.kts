@@ -26,3 +26,5 @@ include(":sessions")
 include(":setup")
 
 include(":watch")
+
+include(":forge")

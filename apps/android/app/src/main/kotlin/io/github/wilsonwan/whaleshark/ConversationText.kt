@@ -118,34 +118,37 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
         MarkdownBlocks(blocks) { address = it }
         if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
     }
-    address?.let { url ->
-        val context = LocalContext.current
-        CoverConversation()
-        AlertDialog(
-            onDismissRequest = { address = null },
-            title = { Text("Open link?") },
-            text = {
-                Text(
-                    remember(url) { revealHidden(url) },
-                    Modifier.verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                Action("Open", "open-link") {
-                    address = null
-                    try {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, url.toUri())
-                                .addCategory(Intent.CATEGORY_BROWSABLE)
-                        )
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
-                    }
+    address?.let { url -> LinkDialog(url) { address = null } }
+}
+
+@Composable
+internal fun LinkDialog(url: String, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    CoverConversation()
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Open link?") },
+        text = {
+            Text(
+                remember(url) { revealHidden(url) },
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            Action("Open", "open-link") {
+                dismiss()
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, url.toUri())
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
                 }
-            },
-            dismissButton = { Action("Cancel", "cancel-link") { address = null } },
-        )
-    }
+            }
+        },
+        dismissButton = { Action("Cancel", "cancel-link", onClick = dismiss) },
+    )
 }
 
 @Composable

@@ -169,6 +169,7 @@ internal fun MachinePane(
     server: () -> Unit,
     projects: () -> Unit,
     showAgents: () -> Unit,
+    forge: () -> Unit,
     open: (String) -> Unit,
 ) {
     val project by machine.project.collectAsState()
@@ -196,6 +197,7 @@ internal fun MachinePane(
         machine = machine.sessions,
         projects = projects,
         showAgents = showAgents,
+        forge = forge,
         server = server.takeIf { panel != null && !state.needsServerCard() },
         card = {
             if (panel != null && state.needsServerCard()) ServerCard(machine, panel, dialogs)
@@ -221,6 +223,7 @@ internal fun SessionPane(
     server: (() -> Unit)? = null,
     projects: (() -> Unit)? = null,
     showAgents: (() -> Unit)? = null,
+    forge: (() -> Unit)? = null,
     card: @Composable () -> Unit = {},
     machine: MachineSessions? = null,
     currentTime: () -> Long = System::currentTimeMillis,
@@ -252,6 +255,7 @@ internal fun SessionPane(
         put("Machine settings", settings)
         if (projects != null) put("Projects", projects)
         if (showAgents != null) put("Agents", showAgents)
+        if (forge != null) put("Forge", forge)
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
         Header(name, back, menu)

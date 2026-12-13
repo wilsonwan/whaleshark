@@ -164,6 +164,15 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                Forge.account,
+                Forge.issues,
+                Forge.pullRequests,
+                Forge.runs,
+                Forge.issue,
+                Forge.comments,
+                Forge.comment,
+                Forge.choices,
+                Forge.startText,
                 notifications,
                 folders,
                 addProject,

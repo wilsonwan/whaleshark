@@ -164,6 +164,7 @@ class FakeMachine(
         put("known", false)
     }
     val files = ScriptedFiles()
+    val forge by lazy { ScriptedForge() }
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
@@ -500,6 +501,7 @@ class FakeMachine(
         fun refused(code: String) =
             Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
+        if (call.method.startsWith("forge.")) return ok(forge.answer(call.method, params))
         when (call.method) {
             "ping" -> return ok()
             "notifications.subscribe" ->
@@ -863,6 +865,11 @@ class FakeMachine(
                 }
             }
         )
+    }
+
+    suspend fun removeProject(id: String) {
+        entries.remove(EntityKey("project", id))
+        directory.subscribe(null)
     }
 
     suspend fun removeSession(id: String) {
