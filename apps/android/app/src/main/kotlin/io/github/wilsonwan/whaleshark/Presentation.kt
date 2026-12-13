@@ -94,18 +94,22 @@ internal data class SessionRow(
                 else length
             substring(0, end).oneLine().ifEmpty { "New session" }
         }
+    val isolatedTitle =
+        "\u2068${title.filterNot { it in '\u2066'..'\u2069' || it in '\u202a'..'\u202e' || it == '\u2029' }}\u2069"
     val status = session.status()
     val background = session.hold?.let { "In the background: ${it.reason}" }
 
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
     fun label(agent: String) =
-        "$title, $project, $agent, ${status.words}" +
+        "$isolatedTitle, $project, $agent, ${status.words}" +
+            (if (session.unread) ", unread" else "") +
+            (if (session.pinnedAt != null) ", pinned" else "") +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
                 ?: "")
 
     val announcement
-        get() = "$title ${status.words.replaceFirstChar { it.lowercase() }}"
+        get() = "$isolatedTitle ${status.words.replaceFirstChar { it.lowercase() }}"
 
     val at =
         if (session.state == SessionState.NEEDS_YOU) session.request?.at ?: session.lastActivity

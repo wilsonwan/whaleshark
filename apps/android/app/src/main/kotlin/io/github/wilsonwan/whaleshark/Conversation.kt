@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -53,6 +56,7 @@ internal fun Conversation(
     connected: Boolean,
     epoch: String?,
     openPage: (ItemContent.Page) -> Unit,
+    machine: MachineSessions,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -93,6 +97,36 @@ internal fun Conversation(
     }
     val displayed = page
     val state = displayed.snapshot
+    val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    val phase by lifecycle.collectAsState()
+    val source = machine.link.state.collectAsState().value as? Connected
+    val cursor = state.cursor
+    val expectedItems = displayed.end + 1
+    val latest by
+        remember(list, expectedItems) {
+            derivedStateOf {
+                !list.canScrollForward && list.layoutInfo.totalItemsCount == expectedItems
+            }
+        }
+    if (
+        connected &&
+            source != null &&
+            phase == Lifecycle.State.RESUMED &&
+            session.unread &&
+            latest &&
+            state.current &&
+            !state.detached &&
+            cursor != null &&
+            cursor.epoch == epoch
+    ) {
+        DisposableEffect(machine, store, cursor, source, lifecycle) {
+            val hide =
+                machine.reads.show(store, cursor, source) {
+                    lifecycle.value == Lifecycle.State.RESUMED && latest && machine.page == null
+                }
+            onDispose(hide)
+        }
+    }
     val canFetch =
         connected &&
             state.older &&

@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -82,6 +84,7 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 @Composable
 internal fun ShellScreen(shell: Shell) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val machines by shell.machines.collectAsState()
     val message by shell.message.collectAsState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -252,6 +255,17 @@ internal fun ShellScreen(shell: Shell) {
                                                 ) {
                                                     over = null
                                                     session = it
+                                                    current.sessions?.let { source ->
+                                                        source.selected.value = it
+                                                        source.reads.open(it) {
+                                                            lifecycle.value ==
+                                                                Lifecycle.State.RESUMED &&
+                                                                machine?.sessions === source &&
+                                                                session == it &&
+                                                                over == null &&
+                                                                management == null
+                                                        }
+                                                    }
                                                 }
                                             }
                                             if (creating && current.sessions != null)

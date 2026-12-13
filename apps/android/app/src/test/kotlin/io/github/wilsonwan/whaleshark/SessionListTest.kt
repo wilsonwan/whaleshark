@@ -8,6 +8,52 @@ import org.junit.Test
 
 class SessionListTest {
     @Test
+    fun archiveSnoozePinAndWaitingPrecedenceAndTies() {
+        val pin = session(DONE, 3, title = "אב").copy(pinnedAt = 12, unread = true)
+        val asleep = pin.copy(snoozedUntil = 40)
+        val directory =
+            snapshot(
+                "project" to EntityData.Project("demo", "/demo", null),
+                "gone" to pin.copy(archivedAt = 1),
+                "waiting" to asleep.copy(state = NEEDS_YOU),
+                "later" to asleep.copy(snoozedUntil = 41),
+                "b" to asleep,
+                "a" to asleep,
+                "old" to pin.copy(pinnedAt = 0),
+                "d" to pin.copy(lastActivity = 100),
+                "c" to pin,
+                "recent" to session(WORKING, 200),
+            )
+        val before = directory.sessionList("project", 39)
+        assertEquals(8, before.chosen.count)
+        assertEquals(8, before.projects.first().count)
+        assertEquals(listOf("waiting"), before.needsYou.map { it.id })
+        assertEquals(listOf("c", "d", "old", "recent"), before.others.map { it.id })
+        assertEquals(listOf("a", "b", "later"), before.snoozed.map { it.id })
+        assertEquals(
+            "\u2068אב\u2069, demo, agent, Done, unread, pinned",
+            before.snoozed.first().label("agent"),
+        )
+        assertEquals(
+            listOf("a", "b", "c", "d", "old", "recent"),
+            directory.sessionList(null, 40).others.map { it.id },
+        )
+        assertNotNull(directory.sessions().find { it.id == "gone" })
+        assertEquals(
+            listOf(RowAction.UNPIN, RowAction.RENAME, RowAction.READ),
+            asleep.choices(Section.NEEDS_YOU),
+        )
+        assertEquals(
+            listOf(RowAction.RENAME, RowAction.READ, RowAction.WAKE),
+            asleep.choices(Section.SNOOZED),
+        )
+        assertEquals(
+            listOf(RowAction.PIN, RowAction.RENAME, RowAction.UNREAD, RowAction.SNOOZE),
+            session(DONE).choices(Section.SESSIONS),
+        )
+    }
+
+    @Test
     fun requestsUseWaitingTimeAndThenIdBeforeRowsWithoutASummary() {
         fun waiting(at: Long, activity: Long) =
             session(NEEDS_YOU, activity).copy(request = SessionRequest("r", "question", at, 1))
@@ -31,9 +77,12 @@ class SessionListTest {
     fun announcementsUseTheRowTitleAndOnlyNameARequestWhenPresent() {
         val long = "😀".repeat(200)
         val waiting = session(NEEDS_YOU, kind = "unknown", title = long + "more")
-        assertEquals("$long needs you: Request", SessionRow("s", waiting, "app").announcement)
         assertEquals(
-            "New session needs you",
+            "\u2068$long\u2069 needs you: Request",
+            SessionRow("s", waiting, "app").announcement,
+        )
+        assertEquals(
+            "\u2068New session\u2069 needs you",
             SessionRow("s", session(NEEDS_YOU), "app").announcement,
         )
     }
