@@ -261,8 +261,10 @@ class FakeMachine(
         mutableState.value = MachineState.Connected(app, emptyList(), emptyList(), nextConnection++)
     }
 
-    fun drop() {
-        mutableState.value = MachineState.Idle
+    fun drop() = disconnect(MachineState.Idle)
+
+    fun disconnect(state: MachineState) {
+        mutableState.value = state
         peer?.streamClosed()
         peer = null
         subscriptions.clear()
@@ -271,6 +273,7 @@ class FakeMachine(
     suspend fun restart() {
         drop()
         generation++
+        standing.clear()
         running.toList().forEach { end(it, "interrupted") }
         connect()
     }
@@ -297,6 +300,23 @@ class FakeMachine(
             if (method == "folders.list") cancelledListings++
             throw e
         }
+
+    val standing = mutableListOf<JsonObject>()
+
+    suspend fun notifySession(notice: JsonObject) {
+        standing.removeAll { it["session"] == notice["session"] }
+        standing.add(notice)
+        if (standing.size > 100) standing.removeAt(0)
+        emit(
+            Event(
+                "notifications.sent",
+                buildJsonObject {
+                    put("epoch", epoch)
+                    put("notification", notice)
+                },
+            )
+        )
+    }
 
     suspend fun emit(event: Event) {
         val client = peer ?: return
@@ -408,6 +428,13 @@ class FakeMachine(
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
         when (call.method) {
             "ping" -> return ok()
+            "notifications.subscribe" ->
+                return ok(
+                    buildJsonObject {
+                        put("epoch", epoch)
+                        put("notifications", JsonArray(standing.toList()))
+                    }
+                )
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {

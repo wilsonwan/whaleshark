@@ -52,6 +52,16 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 class ScriptedApp : WhalesharkApp() {
+    var watchStarts = 0
+    var elapsed = 0L
+    var refuse = false
+
+    override fun createWatch(scope: kotlinx.coroutines.CoroutineScope) =
+        WatchOwner(this, scope, { engine.connections }, { elapsed }) {
+            watchStarts++
+            if (refuse) throw android.app.ForegroundServiceStartNotAllowedException("test")
+        }
+
     internal val panels = mutableMapOf<String, ServerPanel>()
 
     override fun createServerPanel(

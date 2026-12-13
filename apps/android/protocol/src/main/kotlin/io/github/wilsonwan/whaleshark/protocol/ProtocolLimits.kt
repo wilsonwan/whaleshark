@@ -22,6 +22,7 @@ object ProtocolLimits {
     const val MAX_MODE_ID_LENGTH = 64
     const val MAX_AGENT_ID_LENGTH = 64
     const val MAX_REQUEST_KIND_LENGTH = 64
+    const val MAX_STANDING_NOTIFICATIONS = 100
     const val MAX_REQUEST_ID_LENGTH = 64
     const val MAX_FORGE_COMMENT_LENGTH = 65_503
     const val MAX_FORGE_LOG_BYTES = 1024 * 1024

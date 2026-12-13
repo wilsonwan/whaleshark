@@ -95,6 +95,7 @@ class SessionMethod<T> internal constructor(val name: String, private val read: 
 }
 
 object SessionMethods {
+    val notifications = SessionMethod("notifications.subscribe", ::readStanding)
     val folders = SessionMethod("folders.list", ::readFolders)
     val addProject = SessionMethod("projects.add", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
@@ -151,6 +152,7 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                notifications,
                 folders,
                 addProject,
                 renameProject,

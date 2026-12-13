@@ -18,13 +18,41 @@ class MachineConnections
 internal constructor(
     private val scope: CoroutineScope,
     private val make: (entry: MachineEntry, scope: CoroutineScope) -> MachineConnection,
+    private val elapsed: (() -> Long)? = null,
 ) {
     constructor(
         scope: CoroutineScope,
         parts: ConnectionParts,
-    ) : this(scope, { entry, own -> MachineConnection(entry, parts, own) })
+        elapsed: (() -> Long)? = null,
+    ) : this(scope, { entry, own -> MachineConnection(entry, parts, own) }, elapsed)
 
-    private class Held(val connection: MachineConnection, val job: Job)
+    private class Held(val connection: MachineConnection, val job: Job) {
+        var watching = false
+        var closed = false
+        var closes = 0L
+
+        fun closeIfReleased() {
+            if (!watching && !closed) {
+                closed = true
+                closes++
+                connection.close()
+            }
+        }
+    }
+
+    private var deadline = 0L
+
+    @Synchronized fun hiddenCloses(id: String) = held[id]?.closes ?: 0L
+
+    @Synchronized
+    fun watch(connections: Set<MachineConnection>) {
+        val expired = !visible && (elapsed?.invoke() ?: 0L) >= deadline
+        for (link in held.values) {
+            val previously = link.watching
+            link.watching = link.connection in connections
+            if (expired && (previously || closing != null)) link.closeIfReleased()
+        }
+    }
 
     private val held = HashMap<String, Held>()
     private var visible = false
@@ -61,6 +89,8 @@ internal constructor(
     fun appVisible() {
         visible = true
         closing?.cancel()
+        closing = null
+        held.values.forEach { it.closed = false }
         each {
             it.visible(true)
             it.start()
@@ -68,17 +98,19 @@ internal constructor(
         }
     }
 
-    /** Closes every connection unless the app is visible again within 30 seconds. */
+    /** Closes every unwatched connection unless the app is visible again within 30 seconds. */
     @Synchronized
     fun appHidden() {
         if (!visible) return
         visible = false
+        deadline = (elapsed?.invoke() ?: 0L) + HIDDEN_LIMIT.inWholeMilliseconds
         each { it.visible(false) }
         closing = scope.launch {
             delay(HIDDEN_LIMIT)
             synchronized(this@MachineConnections) {
                 ensureActive()
-                each { it.close() }
+                deadline = 0L
+                held.values.forEach { it.closeIfReleased() }
             }
         }
     }

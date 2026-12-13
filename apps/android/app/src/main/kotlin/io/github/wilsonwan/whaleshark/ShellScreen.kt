@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.EntityKey
 
 @Composable
 internal fun Action(text: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
@@ -97,6 +98,75 @@ internal fun ShellScreen(shell: Shell) {
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
     var management by rememberSaveable { mutableStateOf<String?>(null) }
+    val watch = activity?.watch
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    val foreground by lifecycle.collectAsState()
+    val currentMachine = machines?.find { it.entry.id == selected }
+    val source = currentMachine?.sessions
+    val uncovered =
+        window.isWindowFocused &&
+            foreground == Lifecycle.State.RESUMED &&
+            activity?.covers == 0 &&
+            source?.page == null &&
+            over == null &&
+            management == null
+    val screen =
+        if (uncovered && currentMachine != null)
+            session?.let { Destination(currentMachine.entry.id, it) }
+        else null
+    DisposableEffect(watch, screen) {
+        watch?.screen(screen)
+        onDispose { watch?.screen(null) }
+    }
+    fun openSession(machine: Machine, id: String) {
+        pending = null
+        over = null
+        session = id
+        machine.sessions?.let { sessions ->
+            sessions.selected.value = id
+            sessions.reads.open(id) {
+                sessions.page?.store?.session != id &&
+                    window.isWindowFocused &&
+                    lifecycle.value == Lifecycle.State.RESUMED &&
+                    activity?.covers == 0 &&
+                    shell.machines.value.orEmpty().any { it.sessions === sessions } &&
+                    selected == machine.entry.id &&
+                    session == id &&
+                    over == null &&
+                    management == null
+            }
+        }
+    }
+    if (watch != null) {
+        NotificationPermission(watch)
+        val opening by watch.opening.collectAsState()
+        LaunchedEffect(opening, machines) {
+            val request = opening ?: return@LaunchedEffect
+            val all = machines ?: return@LaunchedEffect
+            if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
+            val target = request.target
+            val machine = all.find { it.entry.id == target?.machine }
+            machine?.sessions?.closePage()
+            selected = machine?.entry?.id
+            session = null
+            pending = target?.session.takeIf { machine != null }
+            over = null
+            management = null
+        }
+    }
+    if (pending != null && source != null) {
+        val state by source.link.state.collectAsState()
+        val activityState by source.link.directory.activity.collectAsState()
+        LaunchedEffect(source, state, activityState, pending, uncovered) {
+            val id = pending ?: return@LaunchedEffect
+            if (!uncovered || source.connection == null || !activityState.current)
+                return@LaunchedEffect
+            pending = null
+            if (EntityKey("session", id) in source.link.directory.snapshot.value.entities)
+                openSession(currentMachine, id)
+            else shell.message.value = "This session no longer exists."
+        }
+    }
     val permission =
         rememberLauncherForActivityResult(RequestPermission()) { granted ->
             if (!granted) shell.message.value = LAN_REFUSED
@@ -110,6 +180,7 @@ internal fun ShellScreen(shell: Shell) {
         } else shell.connect(entry.id)
     }
     val open: (MachineEntry) -> Unit = {
+        pending = null
         management = null
         selected = it.id
         session = null
@@ -124,6 +195,7 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val back: () -> Unit = {
+        pending = null
         when {
             management != null -> {
                 val projects = machines?.find { it.entry.id == selected }?.sessions?.projects
@@ -259,22 +331,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     { management = "projects" },
                                                     { management = "agents" },
                                                 ) {
-                                                    over = null
-                                                    session = it
-                                                    current.sessions?.let { source ->
-                                                        source.selected.value = it
-                                                        source.reads.open(it) {
-                                                            source.page?.store?.session != it &&
-                                                                window.isWindowFocused &&
-                                                                lifecycle.value ==
-                                                                    Lifecycle.State.RESUMED &&
-                                                                activity?.covers == 0 &&
-                                                                machine?.sessions === source &&
-                                                                session == it &&
-                                                                over == null &&
-                                                                management == null
-                                                        }
-                                                    }
+                                                    openSession(current, it)
                                                 }
                                             }
                                             if (creating && current.sessions != null)
@@ -306,4 +363,28 @@ private fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composab
         }
         Box(Modifier.weight(0.58f)) { detail() }
     }
+}
+
+@Composable
+internal fun NotificationPermission(watch: WatchOwner) {
+    val request = rememberLauncherForActivityResult(RequestPermission()) { watch.refresh() }
+    val explain by watch.explain.collectAsState()
+    if (!explain) return
+    CoverConversation()
+    val dismiss = { watch.explain.value = false }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        text = {
+            Text(
+                "Whaleshark can tell you when a session needs you or finishes, while the app is closed. Allow notifications?"
+            )
+        },
+        confirmButton = {
+            Action("Continue", "allow-notifications") {
+                dismiss()
+                request.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        },
+        dismissButton = { Action("Not now", "skip-notifications", onClick = dismiss) },
+    )
 }

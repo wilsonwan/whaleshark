@@ -36,8 +36,12 @@ internal const val DAMAGED = "The saved machines could not be read."
 open class WhalesharkApp : Application() {
     internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
+    internal lateinit var watch: WatchOwner
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    internal open fun createWatch(scope: CoroutineScope) =
+        WatchOwner(this, scope, { machines.connections })
 
     internal open fun createMachines(prompts: PromptQueue) = Machines(this, prompts)
 
@@ -80,6 +84,8 @@ open class WhalesharkApp : Application() {
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
                         PackageManager.PERMISSION_GRANTED
             }
+        watch = createWatch(scope)
+        machines.onVisibility = watch::visibility
         scope.launch { shell.load() }
     }
 
