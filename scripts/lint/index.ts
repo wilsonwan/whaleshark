@@ -1,3 +1,4 @@
+import clockAssertion from "./clock-assertion.ts";
 import realSleep from "./real-sleep.ts";
 import droppedError from "./dropped-error.ts";
 import suppressionreason from "./suppression-reason.ts";
@@ -7,6 +8,7 @@ export default definePlugin({
   meta: { name: "workspace" },
   rules: {
     "app-boundary": boundary,
+    "clock-assertion": clockAssertion,
     "real-sleep": realSleep,
     "dropped-error": droppedError,
     "suppression-reason": suppressionreason,
