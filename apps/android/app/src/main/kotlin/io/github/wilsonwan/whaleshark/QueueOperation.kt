@@ -57,6 +57,7 @@ internal class QueueOperation(
         )
             return false
         if (!needsDraft) return true
+        if (owner.dictating) return false
         if (dispatch && !owner.reserved) return false
         return action != QueueAction.SEND_NOW || canSendNow(row)
     }
