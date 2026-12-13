@@ -41,7 +41,6 @@ const area =
 export function PublishForm({ store, snapshot, repository, moment }: PullRequestProps) {
   const title = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    title.current?.focus();
     return registerFocusTarget("publish", () => title.current);
   }, []);
   const { form, publishFailure, suggestion } = snapshot;

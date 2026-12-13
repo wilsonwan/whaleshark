@@ -150,6 +150,11 @@ export function App({
                     <TerminalProvider source={active?.terminals ?? terminals}>
                       <Voice source={active?.dictation}>
                         <Shell
+                          gitFor={(machine) =>
+                            workspace
+                              ? (workspace.tools.get(machine) ?? workspace.fallback).git
+                              : git
+                          }
                           directory={source}
                           desktopWindow={desktop.window}
                           pages={desktop.pages}

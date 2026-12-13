@@ -1,3 +1,4 @@
+import { moveDialogOpen } from "../worktrees/move-command";
 import { useEffect } from "react";
 import { closePalette, getOverlays } from "../shell/overlays";
 import { commandForKey, runCommand } from "./registry";
@@ -44,7 +45,7 @@ export function handleShortcut(event: KeyboardEvent) {
   )
     return;
   event.preventDefault();
-  if (event.repeat) return;
+  if (event.repeat || moveDialogOpen()) return;
   const overlays = getOverlays();
   if (overlays.palette) {
     if (command.id === "palette.open") closePalette();

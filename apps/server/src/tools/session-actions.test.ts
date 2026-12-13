@@ -542,6 +542,13 @@ test.each(["approval", "secret", "trust"])(
       ).toEqual({
         error: "not_allowed: Only a person answers approvals, secrets and trust questions",
       });
+    h.peer.request(h.peer.sent.length, "settings.update", { agentAnswerScope: "any" });
+    await tick();
+    expect(h.peer.sent.at(-1)).toMatchObject({ result: {} });
+    for (const value of [answers, null])
+      expect(
+        await h.call("session_answer", { session, request: request.id, answers: value }),
+      ).toEqual(refusal("not_allowed"));
     expect(h.data(session).request).toEqual(request);
     expect(items(h, session).at(-1)).toMatchObject({ outcome: "open" });
   },

@@ -198,27 +198,27 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     async cleanUp(request) {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
-      return claudeCodeCleanUp(program, request);
+      return claudeCodeCleanUp(program, request, clock);
     },
     async pullRequestText(request) {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
-      return claudeCodePullRequest(program, request);
+      return claudeCodePullRequest(program, request, clock);
     },
     async readLimits({ env, signal }) {
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
-      return readClaudeLimits({ program, env, signal, processes: noRecorder });
+      return readClaudeLimits({ program, env, signal, processes: noRecorder, clock });
     },
     async title(request) {
       const program = options.locate(request.env);
       if (!program) throw new Error(notInstalledText);
-      return claudeCodeTitle(program, request);
+      return claudeCodeTitle(program, request, clock);
     },
     async listModels({ env, signal }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);
-      return listClaudeCodeModels({ program, env, signal, processes: noRecorder });
+      return listClaudeCodeModels({ program, env, signal, processes: noRecorder, clock });
     },
     permissionModes: [
       { mode: "ask", enforcedBy: "agent" },
@@ -798,6 +798,7 @@ class ClaudeCodeSession implements AdapterSession {
       log: open.log,
       rawLog: (text) => this.#output.raw(this.#output.scrub(text)),
       processes: open.processes,
+      clock: this.#clock,
       onStderr: (line) => this.#stderrLine(line),
       onOutput: (text) => this.#lines.push(text),
       onExit: (exit) => this.#processEnded(exit),
