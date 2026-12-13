@@ -1104,3 +1104,60 @@ test("MCP dispatch checks the live connection even when the directory has not ch
   );
   expect(write).not.toHaveBeenCalled();
 });
+
+test("MCP discovery uses the selected live link and local project id, even with identical projects", async () => {
+  const { source, a, b, machines } = await live();
+  for (const [i, fake] of [a, b].entries())
+    fake.changed(1, "e" + i, 1, 2, [
+      { kind: "mcp", id: "machine", seq: 2, data: { servers: [], switches: [] } },
+      { kind: "project", id: "p", seq: 2, data: { name: "Notes", path: "/sample" } },
+    ]);
+  await tick();
+  const view = source.forMachine(forgeId);
+  const target = { connection: view.getConnection(), directory: view.getState()!.mcp! };
+  for (const whole of ["local/p", forgeId + "/missing", "p"])
+    expect((await view.repoMcp!(target, whole)).ok).toBe(false);
+  expect(b.waiting()).toEqual([]);
+  const repo = view.repoMcp!(target, forgeId + "/p");
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "mcp.repoFiles",
+    params: { project: "p" },
+    options: { connection: 1 },
+  });
+  b.replyTo("mcp.repoFiles", result({ files: [] }));
+  expect(await repo).toEqual(ok({ files: [] }));
+  const scan = view.scanMcp!(target);
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "mcp.scanImports",
+    params: {},
+    options: { connection: 1 },
+  });
+  b.replyTo("mcp.scanImports", result({ found: [] }));
+  expect(await scan).toEqual(ok({ found: [] }));
+  const found = Array.from({ length: 200 }, (_, i) => String(i).padStart(64, "a"));
+  for (const invalid of [[], ["a", "a"], ["a".repeat(65)], ["/"], [...found, "extra"]])
+    expect((await view.importMcp!(target, invalid)).ok).toBe(false);
+  expect(b.waiting()).toEqual([]);
+  const imported = view.importMcp!(target, found);
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "mcp.importServers",
+    params: { found },
+    options: { connection: 1 },
+  });
+  expect(JSON.stringify(b.requests.at(-1)).length).toBeLessThan(16 * 1024);
+  b.replyTo("mcp.importServers", { outcome: "failure", reason: "timeout" });
+  expect(await imported).toMatchObject({ ok: false, failure: { code: "uncertain" } });
+  const save = view.updateSettings({ agentAnswerScope: "any" });
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "settings.update",
+    params: { agentAnswerScope: "any" },
+  });
+  b.replyTo("settings.update", result({}));
+  expect((await save).ok).toBe(true);
+  const pending = view.scanMcp!(target);
+  machines.set([local, { ...remote, route: 2 }]);
+  b.replyTo("mcp.scanImports", result({ found: [] }));
+  expect((await pending).ok).toBe(false);
+  expect((await view.importMcp!(target, ["a"])).ok).toBe(false);
+  expect(a.waiting()).toEqual([]);
+});

@@ -17,7 +17,7 @@ import { firstTools } from "./first-tools.ts";
 import { setup } from "./test-session-tools.ts";
 
 const name = "browser_read";
-const page: BrowserReadResult = {
+const page: Extract<BrowserReadResult, { part: "text" }> = {
   part: "text",
   url: "http://127.0.0.1/",
   title: "A test fixture",
@@ -40,7 +40,7 @@ test("visible text is discoverable, pre-allowed and scoped to the current turn",
   expect(findMatches(name, firstTools()).names[0]).toBe(name);
   expect(listed(browserRead).inputSchema).toMatchObject({
     additionalProperties: false,
-    properties: { part: { maxLength: 4 }, from: { minimum: 0, maximum: 1_048_576 } },
+    properties: { part: { maxLength: 7 }, from: { minimum: 0, maximum: 1_048_576 } },
   });
   expect(encodedBytes(listed(browserRead).inputSchema)).toBeLessThanOrEqual(maxSchemaBytes);
 });
@@ -122,12 +122,12 @@ test.each([turnStoppedText, turnEndedText, agentClosedText, cancelledText])(
   },
 );
 
-function result(changes: Partial<BrowserReadResult>, secret: string) {
+function result(changes: Partial<typeof page>, secret: string) {
   const secrets = new GivenSecrets();
   secrets.add(1, secret);
   const text = browserResult({ ...page, ...changes }, 3, secrets);
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(maxResultBytes);
-  const answer = JSON.parse(text) as BrowserReadResult;
+  const answer = JSON.parse(text) as typeof page;
   expect(Array.from(answer.text).length).toBeLessThanOrEqual(6000);
   return answer;
 }

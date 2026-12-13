@@ -2,6 +2,8 @@ import { maxEntries } from "../machines/fields";
 import type { DesktopMachines, MachineSummary } from "../machines/interface";
 import { validReport, type SetupReport } from "../machines/setup-report";
 import {
+  agentSettingsAccessSchema,
+  agentAnswerScopeSchema,
   eventDataSchema,
   isMethodName,
   methods,
@@ -242,6 +244,30 @@ const boundText = (text: string, limit = maxErrorTextLength) =>
 const failureReasons = new Set(["not_connected", "connection_lost", "timeout"]);
 const invalidOutcome = { outcome: "failure", reason: "invalid" } as const;
 
+function omitUnknownAccessModes(value: unknown) {
+  const directory = record(value);
+  if (!Array.isArray(directory?.entities)) return value;
+  const entities = directory.entities.map((row: unknown) => {
+    const entity = record(row);
+    if (entity?.kind !== "settings") return row;
+    const data = record(entity.data);
+    if (!data) return row;
+    const settings = { ...data };
+    if (
+      typeof settings.agentSettingsAccess === "string" &&
+      !agentSettingsAccessSchema.safeParse(settings.agentSettingsAccess).success
+    )
+      delete settings.agentSettingsAccess;
+    if (
+      typeof settings.agentAnswerScope === "string" &&
+      !agentAnswerScopeSchema.safeParse(settings.agentAnswerScope).success
+    )
+      delete settings.agentAnswerScope;
+    return { ...entity, data: settings };
+  });
+  return { ...directory, entities };
+}
+
 /** Reads the outcome of a request for a method, checking a result against the method's schema. */
 export function readOutcome<M extends MethodName>(method: M, value: unknown): RequestOutcome<M> {
   const outcome = record(value);
@@ -249,7 +275,9 @@ export function readOutcome<M extends MethodName>(method: M, value: unknown): Re
   switch (outcome.outcome) {
     case "result": {
       const spec: MethodSpec = methods[method];
-      const result = spec.result.safeParse(outcome.result);
+      const result = spec.result.safeParse(
+        method === "directory.subscribe" ? omitUnknownAccessModes(outcome.result) : outcome.result,
+      );
       if (!isCount(outcome.connection) || !result.success) return invalidOutcome;
       return {
         outcome: "result",
@@ -298,7 +326,9 @@ export function readEvent(value: unknown): ServerEventMessage | undefined {
   }
   const schema = eventDataSchema(event.name);
   if (!schema) return undefined;
-  const data = schema.safeParse(event.data);
+  const data = schema.safeParse(
+    event.name === "directory.changed" ? omitUnknownAccessModes(event.data) : event.data,
+  );
   if (!data.success) return { kind: "invalid" };
   return {
     kind: "event",

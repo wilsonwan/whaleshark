@@ -6,7 +6,11 @@ import {
 } from "@whaleshark/protocol";
 import type { Change } from "./source";
 
-export function definition({ name, enabled, transport: t }: McpServer): McpDefinition {
+export function definition({
+  name,
+  enabled,
+  transport: t,
+}: Pick<McpServer, "name" | "enabled" | "transport">): McpDefinition {
   const names = ({ name }: { name: string }) => name;
   if (t.kind === "command")
     return { name, enabled, transport: { ...t, secretEnv: t.secretEnv.map(names) } };

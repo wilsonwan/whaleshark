@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { credentialLabel, Password, type Credential } from "./Credentials";
+import type { Draft } from "./draft";
 import { Editor } from "./Editor";
 import type { Offer } from "./Offers";
 import { Review, Text } from "./Review";
@@ -10,7 +11,7 @@ import { definition } from "./definition";
 import { stale, type Action, type Change, type SignIn, type Progress } from "./source";
 
 export type Selection =
-  | { kind: "edit"; row?: McpServer }
+  | { kind: "edit"; row?: McpServer; initial?: Draft; from?: string }
   | { kind: "offer"; row: McpServer; offer: Offer }
   | { kind: "set" | "clear"; row: McpServer; credential: Credential }
   | { kind: "remove" | "signIn" | "signOut"; row: McpServer };
@@ -101,6 +102,11 @@ export function Actions({
       footer={<Button onClick={cancel}>{invalid ? "Reload" : "Cancel"}</Button>}
     >
       <p>
+        {selection.kind === "edit" && selection.from && (
+          <>
+            From <Text value={selection.from} /> ·{" "}
+          </>
+        )}
         Machine <Text value={machine} />
         {row && (
           <>
@@ -114,7 +120,7 @@ export function Actions({
       ) : (
         <>
           {kind === "edit" ? (
-            <Editor old={row} busy={busy} send={send} />
+            <Editor initial={selection.initial} old={row} busy={busy} send={send} />
           ) : (
             <>
               <Review value={definition(selection.row)} />

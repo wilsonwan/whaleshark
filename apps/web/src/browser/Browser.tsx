@@ -29,16 +29,22 @@ export function BrowserLabel({ session }: { session: Session | null }) {
   const pane = (desktop.browser ?? sample)?.pane;
   const route = machine?.route ?? (sample ? 1 : undefined);
   const id = session?.id;
-  const [shared, setShared] = useState(false);
+  const [shared, setShared] = useState<string>();
   useLayoutEffect(() => {
-    setShared(false);
+    setShared(undefined);
     const parsed = id && splitId(id);
     if (!parsed || !route || !machine?.active) return;
     return pane?.watch({ machine: parsed.machine, session: parsed.id, route }, undefined, (view) =>
-      setShared(view.sharing === "shared"),
+      setShared(
+        view.sharing === "shared"
+          ? view.actions
+            ? "Shared with agent · read and control"
+            : "Shared with agent · read only"
+          : undefined,
+      ),
     );
   }, [pane, id, route, machine?.active]);
-  return shared ? <span className="text-accent">Browser · shared</span> : "Browser";
+  return shared ? <span className="text-accent">Browser · {shared}</span> : "Browser";
 }
 
 export function Browser({ session }: { session: Session | null }) {
@@ -81,6 +87,13 @@ export function Browser({ session }: { session: Session | null }) {
       key={route}
       browser={browser}
       agent={session.agent}
+      actions={
+        browser === sample ||
+        (status.source === "server" &&
+          status.state.state === "connected" &&
+          status.state.features.includes("clientRequests") &&
+          status.state.features.includes("browserActions"))
+      }
       negotiated={
         status.source === "server" &&
         status.state.state === "connected" &&

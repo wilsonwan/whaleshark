@@ -29,6 +29,7 @@ export function Pane({
   target,
   agent,
   negotiated,
+  actions,
   problem,
   connection,
   sample,
@@ -38,6 +39,7 @@ export function Pane({
   target: Target;
   agent: string;
   negotiated: boolean;
+  actions: boolean;
   problem: string | null;
   connection: number | null;
   sample: boolean;
@@ -77,7 +79,9 @@ export function Pane({
     view?.sharing === "starting"
       ? "Starting sharing…"
       : view?.sharing === "shared"
-        ? "Shared with agent · read only"
+        ? view.actions
+          ? "Shared with agent · read and control"
+          : "Shared with agent · read only"
         : view?.sharing === "failed"
           ? "Could not start sharing. Try again."
           : view?.sharing === "stopped"
@@ -222,14 +226,29 @@ export function Pane({
           disabled={!on && !!reason}
           aria-describedby={description}
           onCheckedChange={(checked) => {
-            if (view && (!checked || !reason)) pane?.share(view, checked ? agent : null);
+            if (view && (!checked || !reason))
+              pane?.share(view, checked ? agent : null, checked && actions);
           }}
         />
         <div id={description} className="text-small text-muted">
-          <p>
-            Let this session's agent read visible text on this dev server. Pages may contain private
-            information or instructions aimed at the agent.
-          </p>
+          {(on ? view.actions : actions) ? (
+            <>
+              <p>
+                Let this session's agent read and use the page on this dev server. It can submit
+                forms and change data. Pages can contain private information and misleading
+                instructions.
+              </p>
+              <p>
+                The approval history and agent conversation can include entered text and navigation
+                addresses.
+              </p>
+            </>
+          ) : (
+            <p>
+              Let this session's agent read visible text on this dev server. Pages may contain
+              private information or instructions aimed at the agent.
+            </p>
+          )}
           {!on && reason && <p>{reason}</p>}
         </div>
         <p aria-live="polite" className={view?.sharing === "shared" ? "text-accent" : "text-muted"}>
