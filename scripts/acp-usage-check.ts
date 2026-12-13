@@ -2,18 +2,20 @@ import { createInterface } from "node:readline/promises";
 import { acpAdapter } from "../apps/server/src/acp.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { modelOptions } from "../apps/server/src/acp-models.ts";
-import { loginShellReader } from "../apps/server/src/agent-environment.ts";
+import {
+  loginShellReader,
+  readLoginShellEnvironment,
+} from "../apps/server/src/agent-environment.ts";
 import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { PlanLimits } from "../apps/server/src/usage/limits.ts";
 import type { AgentLimits, ClientConnection, Result } from "../packages/protocol/src/index.ts";
-import { prompts, type AcpLogged } from "./acp-check.ts";
+import { checkedTurns, prompts, type CheckOptions, type AcpLogged } from "./acp-check.ts";
 import { conversationEvidence } from "./acp-conversation-check.ts";
 import {
   checkReply,
   isFields,
   openSession,
-  turnTools,
   type CheckView,
   type Timing,
 } from "./claude-code-check.ts";
@@ -46,6 +48,56 @@ export function judgeAcpUsage(
     (entry) => entry.direction === "from" && entry.message.id === opening?.message.id,
   );
   let model = modelOptions(answer?.message.result)?.current?.id ?? null;
+  if (hooks.promptUsage) {
+    const replies = log.filter(
+      (entry) =>
+        entry.direction === "from" &&
+        entry.message.method === undefined &&
+        entry.message.id === promptsSent[0]?.message.id,
+    );
+    if (replies.length !== 1) return false;
+    for (const update of updates) {
+      if (
+        update.sessionUpdate === "config_option_update" &&
+        (modelOptions(update)?.current?.id ?? null) !== model
+      )
+        model = null;
+    }
+    const tokens = hooks.promptUsage(replies[0]?.message.result, model);
+    if (!tokens) return false;
+    const own = sessions.rows[0];
+    const row = models.rows[0];
+    if (
+      sessions.rows.length !== 1 ||
+      !own ||
+      !("session" in own) ||
+      own.session !== session ||
+      own.agent !== hooks.id ||
+      models.rows.length !== 1 ||
+      !row ||
+      !("model" in row) ||
+      row.model !== tokens.model ||
+      row.agent !== hooks.id
+    )
+      return false;
+    const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+    if (own.priced === "unpriced") {
+      if (own.unpricedTokens !== total || own.estimatedCostMicros !== 0) return false;
+    } else if (own.priced !== "estimated" || tokens.model === null || own.unpricedTokens !== 0)
+      return false;
+    return [own, row, sessions.totals, models.totals].every(
+      (value) =>
+        value.turns === 1 &&
+        value.input === tokens.input &&
+        value.output === tokens.output &&
+        value.cacheRead === tokens.cacheRead &&
+        value.cacheWrite === tokens.cacheWrite &&
+        value.reportedCostMicros === 0 &&
+        value.priced === own.priced &&
+        value.estimatedCostMicros === own.estimatedCostMicros &&
+        value.unpricedTokens === own.unpricedTokens,
+    );
+  }
   let measured = false;
   let mixed = false;
   let total: number | undefined;
@@ -143,13 +195,28 @@ export function freshAcpLimits(
   );
 }
 
-async function checkPlan(hooks: AcpHooks, signal: AbortSignal, out: (line: string) => void) {
+async function checkPlan(
+  hooks: AcpHooks,
+  signal: AbortSignal,
+  out: (line: string) => void,
+  env?: NodeJS.ProcessEnv,
+  confirmIsolation?: () => Promise<boolean>,
+) {
+  const environment = env
+    ? () =>
+        readLoginShellEnvironment({
+          shell: env.SHELL ?? "/bin/sh",
+          env,
+          folder: env.HOME!,
+          clock: systemSessionClock,
+        })
+    : loginShellReader;
   const adapter = acpAdapter(hooks);
   const limits = new PlanLimits({
     adapters: [adapter],
     clock: systemSessionClock,
-    environment: loginShellReader,
-    check: async () => adapter.check({ env: await loginShellReader(), signal }),
+    environment,
+    check: async () => adapter.check({ env: await environment(), signal }),
     log: () => {},
   });
   const close = () => void limits.close();
@@ -165,6 +232,8 @@ async function checkPlan(hooks: AcpHooks, signal: AbortSignal, out: (line: strin
       reading = (await limits.list()).agents[0];
     signal.throwIfAborted();
     if (reading.state !== "ok") return false;
+    if (confirmIsolation)
+      return freshAcpLimits(reading, started, Date.now(), await confirmIsolation());
     const terminal = createInterface({ input: process.stdin, output: process.stderr });
     try {
       const answer = await terminal.question(
@@ -190,13 +259,16 @@ export async function checkAcpUsage(
   timing: Timing,
   signal: AbortSignal,
   out: (line: string) => void,
+  options: CheckOptions,
 ) {
-  if (!(await checkPlan(hooks, signal, out))) {
+  if (!(await checkPlan(hooks, signal, out, options.env, options.confirmIsolation))) {
     out("FAIL  Plan limits or read isolation");
     return false;
   }
   signal.throwIfAborted();
-  out("Unverified  Prompt token counts");
+  if (!hooks.promptUsage) out("Unverified  Prompt token counts");
+  else out("Unverified  Serving model, non-zero reasoning, resume and compaction");
+  out("Skipped  Quota exhaustion and reset spending");
   if (!hooks.reportsCost) out("Unverified  Cumulative US dollar cost");
   if (!hooks.limitStop) out("Unverified  Structured quota stops");
   out("Skipped  Configuration inspection and title generation");
@@ -207,11 +279,10 @@ export async function checkAcpUsage(
   const session = await openSession(client, view, project.id, "full-access", timing, hooks.id);
   await client.call("sessions.rename", { session, title: "ACP usage check" });
   const since = Date.now();
-  const result = await turnTools(client, view, session, timing, undefined).plain(
-    "usage",
-    prompts.reply,
-    checkReply,
-  );
+  const result = await checkedTurns(client, view, session, {
+    timing,
+    person: hooks.promptUsage ? { timing, signal, answer: options.answer } : undefined,
+  }).plain("usage", prompts.reply, checkReply);
   if (!result.passed) {
     out("FAIL  Short turn");
     return false;

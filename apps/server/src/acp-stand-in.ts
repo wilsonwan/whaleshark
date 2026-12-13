@@ -64,6 +64,12 @@ if (
   process.exit(0);
 }
 
+if (hookArgs[0] === "--headless") {
+  const { playQuota } = await import("./acp-stand-in-quota.ts");
+  await playQuota(hookArgs);
+  process.exit(process.exitCode ?? 0);
+}
+
 if (hookArgs[0] === "usage") {
   const folder = process.cwd();
   if (
@@ -156,10 +162,17 @@ const title = hookArgs.includes("--isolated-title")
   : undefined;
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
-let selected = "one";
+let selected = startScript === "priced" ? "gpt-5.6-sol" : "one";
 let level = "low";
 let authenticated = false;
-const ids = ["one", "two", "three", "four", ...(copilot ? ["auto"] : [])];
+const ids = [
+  ...(startScript === "priced" ? [selected] : []),
+  "one",
+  "two",
+  "three",
+  "four",
+  ...(copilot ? ["auto"] : []),
+];
 function modelState() {
   const choices = ids.map((value) => ({
     value,

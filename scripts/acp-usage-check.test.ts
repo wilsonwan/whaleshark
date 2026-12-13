@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import type { AgentLimits, Result } from "../packages/protocol/src/index.ts";
+import { copilot as copilotHooks } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { prompts, runAcpCheck, type AcpLogged } from "./acp-check.ts";
 import { judgeAcpUsage, freshAcpLimits } from "./acp-usage-check.ts";
@@ -104,6 +105,64 @@ test("judges a whole matching turn without trusting unrelated, late or unsupport
   expect(judgeAcpUsage(entries, hooks, session, sessions, models)).toBe(false);
 });
 
+test("the token check requires one matching result and reconciles both reports", () => {
+  const sessions = report("session", 0);
+  const models = report("model", 0);
+  const log = [
+    ...entries.slice(0, 4),
+    entry({
+      id: 2,
+      result: {
+        stopReason: "end_turn",
+        usage: {
+          inputTokens: 10,
+          outputTokens: 2,
+          totalTokens: 12,
+          cachedReadTokens: 4,
+          cachedWriteTokens: 3,
+          thoughtTokens: 1,
+        },
+      },
+    }),
+  ];
+  for (const value of [sessions, models]) {
+    Object.assign(value.totals, {
+      input: 3,
+      output: 2,
+      cacheRead: 4,
+      cacheWrite: 3,
+      priced: "unpriced",
+      unpricedTokens: 12,
+    });
+    Object.assign(value.rows[0]!, value.totals, { agent: "copilot" });
+  }
+  const matches = (entries: typeof log) =>
+    judgeAcpUsage(entries, copilotHooks, session, sessions, models);
+  expect(matches(log)).toBe(true);
+  expect(matches(entries)).toBe(false);
+  expect(matches([...log, log.at(-1)!])).toBe(false);
+  for (const change of [
+    { agent: "other" },
+    { model: "wrong" },
+    { input: 10 },
+    { output: 3 },
+    { cacheWrite: 0 },
+    { cacheRead: 0 },
+    { reportedCostMicros: 1 },
+    { turns: 2 },
+    { estimatedCostMicros: 1 },
+    { unpricedTokens: 1 },
+    { priced: "reported" },
+  ]) {
+    const original = models.rows[0]!;
+    models.rows[0] = { ...original, ...change } as typeof original;
+    expect(matches(log)).toBe(false);
+    models.rows[0] = original;
+  }
+  sessions.totals.input = 10;
+  expect(matches(log)).toBe(false);
+});
+
 test("a fresh limit check needs an isolated read and a usable window", () => {
   const limits = {
     plan: null,
@@ -135,7 +194,7 @@ test("a fresh limit check needs an isolated read and a usable window", () => {
 
 test("the usage selection is separate from approvals and other agents", async () => {
   for (const options of [
-    { agent: "copilot" },
+    { agent: "grok" },
     {
       approvals: true,
       answer: async () => {
@@ -147,38 +206,71 @@ test("the usage selection is separate from approvals and other agents", async ()
   }
 });
 
-test("the separate usage check makes one stand-in conversation without exposing account details", async () => {
-  const home = await mkdtemp(join(tmpdir(), "quota-"));
-  try {
-    const shell = join(home, "shell");
-    const standIn = fileURLToPath(new URL("../apps/server/src/acp-stand-in.ts", import.meta.url));
-    await symlink("/usr/bin/env", join(home, "env"));
-    await writeFile(shell, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 });
-    await writeFile(
-      join(home, "agy"),
-      `#!/bin/sh
-exec "${process.execPath}" --disable-sigusr1 "${standIn}" 1.5.29 0 resume,close "$@"
+test.each([agent, "copilot"])(
+  "the separate %s usage check makes one stand-in conversation without exposing account details",
+  async (chosen) => {
+    const copilot = chosen === "copilot";
+    const home = await mkdtemp(join(tmpdir(), "quota-"));
+    try {
+      const shell = join(home, "shell");
+      const standIn = fileURLToPath(new URL("../apps/server/src/acp-stand-in.ts", import.meta.url));
+      await symlink("/usr/bin/env", join(home, "env"));
+      await writeFile(shell, '#!/bin/sh\nexec /bin/sh -c "$3"\n', { mode: 0o700 });
+      await writeFile(
+        join(home, copilot ? "copilot" : "agy"),
+        `#!/bin/sh
+exec "${process.execPath}" --disable-sigusr1 "${standIn}" ${copilot ? "1.0.125 0 resume,close,check" : "1.5.29 0 resume,close"} "$@"
 `,
-      { mode: 0o700 },
-    );
-    const lines: string[] = [];
-    const code = await runAcpCheck({
-      agent,
-      usage: true,
-      root: home,
-      env: { HOME: home, PATH: home, SHELL: shell, TMPDIR: home },
-      out: (line) => lines.push(line),
-    });
-    expect(code, lines.join("\n")).toBe(0);
-    expect(lines.join("\n")).toContain("pass  Session and model reports");
-    expect(lines.join("\n")).not.toMatch(/stand-in|@|jsonrpc/u);
-    expect(lines.every((line) => line.length <= 600)).toBe(true);
-    expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
-    expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-}, 30000);
+        { mode: 0o700 },
+      );
+      if (copilot)
+        await writeFile(
+          join(home, "quota"),
+          JSON.stringify({
+            result: {
+              quotaSnapshots: {
+                chat: {
+                  hasQuota: true,
+                  isUnlimitedEntitlement: false,
+                  entitlementRequests: 10,
+                  usedRequests: 1,
+                },
+              },
+            },
+          }),
+        );
+      const lines: string[] = [];
+      let confirmations = 0;
+      const code = await runAcpCheck({
+        agent: chosen,
+        answer: async ({ details }) => {
+          if (details.kind !== "approval") throw new Error("Unexpected question");
+          return { kind: "approval", choice: details.choices.find((choice) => choice.allows)!.id };
+        },
+        confirmIsolation: async () => {
+          confirmations++;
+          return true;
+        },
+        usage: true,
+        root: home,
+        env: { HOME: home, PATH: home, SHELL: shell, TMPDIR: home, STAND_IN_USAGE: "1" },
+        out: (line) => lines.push(line),
+      });
+      expect(code, lines.join("\n")).toBe(0);
+      expect(lines.join("\n")).toContain("pass  Session and model reports");
+      expect(confirmations).toBe(copilot ? 1 : 0);
+      expect(lines.join("\n")).not.toMatch(
+        /stand-in|@|jsonrpc|private-account|private-selection|account.authChanged/u,
+      );
+      expect(lines.every((line) => line.length <= 600)).toBe(true);
+      expect(await readdir(join(home, ".acp-stand-in"))).toHaveLength(1);
+      expect((await readdir(home)).some((name) => name.startsWith("ws-acp-"))).toBe(false);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test("the usage check compares all 33 models through 32 folded rows", () => {
   const log = entries.slice(0, 4);

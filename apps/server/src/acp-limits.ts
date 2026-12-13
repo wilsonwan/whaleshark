@@ -7,7 +7,7 @@ import {
   type Limits,
 } from "@whaleshark/protocol";
 import type { AcpHooks } from "./acp-hooks.ts";
-import type { AcpOptions } from "./acp.ts";
+import type { AcpProgram } from "./acp.ts";
 import type { CheckOptions } from "./adapter.ts";
 import { cutString } from "./item-size.ts";
 import { limitsCommand } from "./limits-command.ts";
@@ -50,22 +50,25 @@ function checked(value: Limits): Limits {
 
 export function acpLimits(
   read: NonNullable<AcpHooks["readLimits"]>,
-  locate: NonNullable<AcpOptions["locate"]>,
+  prepare: (
+    options: CheckOptions,
+  ) => Promise<{ program: AcpProgram | undefined; env: CheckOptions["env"] }>,
 ) {
   return async ({ env, signal }: CheckOptions) => {
     try {
       signal.throwIfAborted();
-      const program = locate(env);
+      const { program, env: environment } = await prepare({ env, signal });
       if (!program) throw new Error(failed);
       const result = await read(
-        (args) =>
+        (args, exchange) =>
           limitsCommand(
             program.command,
             [...program.args, ...args],
             signal,
             "whaleshark-acp-",
-            () => env,
+            () => environment,
             "utf-8",
+            exchange,
           ),
         signal,
       );

@@ -151,7 +151,7 @@ describe("the adapter's members", () => {
         models: false,
         compact: hooks === copilot,
         contextUsage: hooks === antigravity || hooks === copilot,
-        limits: false,
+        limits: hooks === copilot,
         limitStop: false,
         spendReset: false,
         subagents: false,
