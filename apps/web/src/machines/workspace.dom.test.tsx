@@ -1,4 +1,4 @@
-import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { createMachinesStore } from "./store";
 import { createGitStore } from "../git/store";
@@ -19,7 +19,14 @@ import { ok, failed, type Outcome } from "../sessions/project-actions";
 import { missingMachine } from "../sessions/whole-id";
 import { renderApp } from "../test/app";
 import { deferred } from "../test/agents";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  anvilId,
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+} from "../test/machines";
 import {
   agent,
   archivedEntity,
@@ -272,6 +279,32 @@ test.each(["allow", "withdraw"])(
   },
 );
 
+test.each(["success", "failure"])(
+  "returning to Forge ignores the earlier agent listing's late %s on the same connection",
+  async (reply) => {
+    const { b, user } = await desktopApp();
+    await chooseMachine(user, /^Forge/);
+    expect(b.waiting()).toContain("agents.list");
+    await chooseMachine(user, /^This computer/);
+    await chooseMachine(user, /^Forge/);
+    await act(async () =>
+      b.replyTo(
+        "agents.list",
+        reply === "success"
+          ? result({ agents: [agent("old", "Abandoned agent")] })
+          : { outcome: "error", code: "failed", message: "Abandoned failure" },
+      ),
+    );
+    expect(screen.queryByText(/Abandoned/)).toBeNull();
+    const picker = () => screen.getByRole("combobox", { name: "Agent" });
+    expect(picker().textContent).toContain("Loading agents");
+    await act(async () =>
+      b.replyTo("agents.list", result({ agents: [agent("new", "Current agent")] })),
+    );
+    expect(picker().textContent).toContain("Current agent");
+  },
+);
+
 test("changing target abandons the start and upload but changing the filter preserves both", async () => {
   const { workspace, user, machines, local, remote, a, b } = await desktopApp();
   const field = () =>
@@ -412,6 +445,40 @@ test("All on a client without a local server shows the remote directory but neve
   expect(view()).toEqual({ kind: "session", id: key });
   expect(fake.waiting()).toContain("timeline.subscribe");
   expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test("removing the chosen machine on a client without This computer requires another choice", async () => {
+  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const other = sshSummary(anvilId, "Anvil", undefined, { active: false });
+  const machines = fakeMachines([remote, other]);
+  const forge = fakeServer(remote.state);
+  machines.part.server = () => forge.server;
+  const desktop = {
+    localServer: false,
+    server: fakeServer(noMachine).server,
+    machines: machines.part,
+  };
+  const workspace = createWorkspace(desktop);
+  const { user } = renderApp({ desktop, workspace });
+  await waitFor(() => expect(forge.waiting()).toContain("directory.subscribe"));
+  await act(async () => forge.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  await screen.findByRole("button", { name: "Machines: all, 1 connected of 2" });
+  await chooseMachine(user, /^Forge/);
+  const picker = () => screen.getByRole("combobox", { name: "Machine" });
+  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
+  expect(picker().textContent).toContain("Forge");
+  fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/old" } });
+  act(() => machines.set([other]));
+  expect(picker().textContent).toBe("Choose a machine");
+  expect(screen.getByLabelText<HTMLInputElement>("Folder").value).toBe("");
+  expect((button("Home") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button("Cancel"));
+  expect(picker().textContent).toBe("Choose a machine");
+  expect(screen.getByText("Choose a machine to start a session.")).toBeTruthy();
+  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  await chooseMachine(user, /^Anvil/);
+  expect(picker().textContent).toContain("Anvil");
+  expect(machines.mocks.connect).not.toHaveBeenCalled();
 });
 
 test("cleanup follows one explicit machine, qualifying reports and rejecting mixed selections", async () => {

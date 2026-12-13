@@ -20,7 +20,6 @@ export function chooseTarget(machine: string, project?: string) {
     abandonStart();
     const draft = draftFor(newSessionKey, old);
     draft.update({ failure: null });
-    if (machine !== old) draft.dropUploads();
   }
   selectTarget(machine, project);
 }

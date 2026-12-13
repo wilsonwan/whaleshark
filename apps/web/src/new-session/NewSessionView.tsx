@@ -123,7 +123,10 @@ export function NewSessionView() {
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const project = startingProject(projects, rememberedProject);
+  const { draft: inputs, machine, chips, text, dictation } = useDraft(newSessionKey);
+  const available = startingProject(projects, rememberedProject);
+  const project =
+    source.forMachine && inputs.occupied && available !== rememberedProject ? null : available;
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
   }, [target, live, project, rememberedProject]);
@@ -151,7 +154,6 @@ export function NewSessionView() {
       ? picked.mode
       : starts;
   const field = useRef<HTMLTextAreaElement>(null);
-  const { draft: inputs, machine, chips, text, dictation } = useDraft(newSessionKey);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
@@ -282,6 +284,7 @@ export function NewSessionView() {
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
                   aria-label="Project"
+                  placeholder="Choose a project"
                   icon={<Folder aria-hidden />}
                   items={projects.map((entry) => ({
                     value: entry.id,

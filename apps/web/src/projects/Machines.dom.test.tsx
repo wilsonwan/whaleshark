@@ -3,7 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { draftFor } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { getMemory } from "../new-session/memory";
-import { getOverlays, openAddProject, openSettings } from "../shell/overlays";
+import { closeSettings, getOverlays, openAddProject, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 import { changed, done, input, refused, running } from "../test/clones";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -435,4 +435,99 @@ test("Try again makes the third sample tree available without losing the path or
   expect(dialog().getByRole<HTMLButtonElement>("button", { name: "Add project" }).disabled).toBe(
     false,
   );
+});
+
+test.each(["clone", "directory"])(
+  "a draft without a project waits for a choice when %s arrives first",
+  async (first) => {
+    const { a, workspace } = await setup();
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    type(draft, "keep my draft");
+    await act(async () => a.replyTo("clones.subscribe", result({ clones: [] })));
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Add project" }));
+    await listed(a);
+    fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
+    type(url(), input.url);
+    fireEvent.click(dialog().getByRole("checkbox", { name: /Start a session/ }));
+    enter(url());
+    await act(async () => a.replyTo("projects.clone", result({ clone: done.id })));
+    const project = () =>
+      a.changed(1, "e", 1, 2, [
+        { kind: "project", id: done.project, seq: 2, data: { name: "repo", path: "/home/u/repo" } },
+      ]);
+    if (first === "directory") {
+      act(project);
+      await waitFor(() => expect(workspace.source.getState()?.projects).toHaveLength(1));
+      act(() => changed(a, [done]));
+    } else {
+      act(() => changed(a, [done]));
+      expect(dialog().queryByText("Change project")).toBeNull();
+      act(project);
+    }
+    const change = await screen.findByRole("button", { name: "Change project" });
+    expect(getMemory().project).toBeNull();
+    if (first === "directory") {
+      fireEvent.click(button("Keep current project"));
+      act(closeSettings);
+      expect(getMemory().project).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Project" }).textContent).toBe(
+        "Choose a project",
+      );
+      expect(button("Send").disabled).toBe(true);
+    } else {
+      fireEvent.click(change);
+      expect(getMemory().project).toBe("local/" + done.project);
+    }
+    expect(screen.getByDisplayValue("keep my draft")).toBeTruthy();
+    expect(a.waiting()).not.toContain("sessions.start");
+  },
+);
+
+test("Try again opens Add project focused on Machine with the failed clone ready to review", async () => {
+  const { b, user } = await setup();
+  await act(async () => {
+    b.replyTo("clones.subscribe", result({ clones: [refused()] }));
+    openSettings("projects");
+  });
+  await user.click(clone("Forge").getByRole("button", { name: "Try again" }));
+  expect(url().value).toBe(input.url);
+  await waitFor(() => expect(document.activeElement).toBe(machine()));
+  await user.keyboard("{ArrowDown}");
+  expect(await screen.findByRole("option", { name: /^This computer/ })).toBeTruthy();
+});
+
+test("connecting an inactive machine keeps the typed folder and clone inputs on its saved route", async () => {
+  const { machines, b } = await setup();
+  act(() => machines.set([local, { ...forge, active: false }]));
+  act(() => openAddProject("elsewhere", forgeId));
+  type(field(), "/my-work");
+  fireEvent.click(dialog().getByRole("tab", { name: "Clone by URL" }));
+  type(url(), input.url);
+  type(dialog().getByLabelText("Folder name"), "my-copy");
+  fireEvent.click(dialog().getByRole("button", { name: "Connect" }));
+  expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
+  act(() => machines.set([local, forge]));
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () => b.subscribed(1, directory));
+  await waitFor(() => expect(b.waiting()).toContain("folders.list"));
+  await listed(b);
+  expect(url().value).toBe(input.url);
+  expect(dialog().getByLabelText<HTMLInputElement>("Folder name").value).toBe("my-copy");
+  fireEvent.click(dialog().getByRole("tab", { name: "Existing folder" }));
+  expect(field().value).toBe("/my-work");
+  expect(dialog().getByRole("listbox", { name: "Folders in /home/u on Forge" })).toBeTruthy();
+  fireEvent.click(dialog().getByRole("button", { name: "Add project" }));
+  expect(b.requests.find((r) => r.method === "projects.add")?.params).toEqual({ path: "/my-work" });
+});
+
+test("a directory resynchronisation on the same connection keeps one clone subscription", async () => {
+  const { b, workspace } = await setup();
+  const source = workspace.source.forMachine!(forgeId);
+  await act(async () => b.replyTo("clones.subscribe", result({ clones: [running()] })));
+  act(() => b.changed(1, "e", 3, 4));
+  expect(b.waiting()).toContain("directory.subscribe");
+  await act(async () => b.subscribed(1, { ...directory, seq: 4 }));
+  expect(b.waiting()).not.toContain("clones.subscribe");
+  expect(source.getClones().current).toBe(true);
+  expect(source.getClones().clones).toEqual([running()]);
 });

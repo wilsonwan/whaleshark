@@ -139,8 +139,10 @@ export function CloneForm({
   const confirm =
     session && project && memory.project !== project.id && (memory.draft !== "" || draft.occupied);
   useLayoutEffect(() => lock(busy || choosing), [lock, busy, choosing]);
+  const wasActive = useRef(active);
   useLayoutEffect(() => {
-    if (active) field.current?.focus();
+    if (active && !wasActive.current) field.current?.focus();
+    wasActive.current = active;
   }, [active, field]);
   useEffect(() => {
     if (

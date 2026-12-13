@@ -1,10 +1,10 @@
 import { splitId } from "../sessions/whole-id";
+import { draftFor, newSessionKey } from "../composer/drafts";
 import type { PermissionMode } from "../permissions/modes";
 import type { Base, SessionSource } from "../sessions/data";
 import { useSyncExternalStore } from "react";
 
-/** The key the New session composer registers under, which no session's id can equal. */
-export const newSessionKey = "";
+export { newSessionKey };
 
 export interface WorktreeChoice {
   source: SessionSource;
@@ -59,7 +59,10 @@ export function memoryFor(machine: string) {
 export function selectTarget(machine: string, project?: string, explicit = true) {
   const previous = newMachine();
   const next = memoryFor(machine);
-  if (previous !== machine) saved.set(previous, memory);
+  if (previous !== machine) {
+    draftFor(newSessionKey, previous).dropUploads();
+    saved.set(previous, memory);
+  }
   saved.delete(machine);
   remember({
     ...next,

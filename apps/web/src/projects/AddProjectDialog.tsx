@@ -166,7 +166,9 @@ export function FolderDialog({
     open && addProject ? source.subscribeClones : noSubscription,
     () => source.getClones().target,
   );
-  const [owner] = useState({ source, target });
+  const [owner, setOwner] = useState({ source, target });
+  if (choice && owner.source !== source && owner.source.routeKey === source.routeKey)
+    setOwner({ source, target });
   const retry = addProject ? getOverlays().cloneReview : undefined;
   const abandoned = source !== owner.source || target !== owner.target;
   const review = retry?.source === source ? retry.input : undefined;

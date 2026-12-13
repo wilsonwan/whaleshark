@@ -204,3 +204,30 @@ test.each(["started", "not-sent", "occupied", "not-started", "waiting"] as const
     }
   },
 );
+
+test("opening a conversation on another machine abandons the previous New session upload", async () => {
+  const { here, local } = await sample();
+  const pending = deferred<Awaited<ReturnType<SessionSource["upload"]>>>();
+  const upload = vi.spyOn(here, "upload").mockReturnValue(pending.promise);
+  const file = new File(["abc"], "note.txt", { type: "text/plain" });
+  fireEvent.drop(message(), { dataTransfer: { files: [file] } });
+  await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  act(() => showView({ kind: "session", id: build + "/s01" }));
+  act(() => showView({ kind: "new" }));
+  expect(picker("Machine").textContent).toContain("build-linux");
+  await act(async () =>
+    pending.resolve(
+      ok({
+        id: "old",
+        name: file.name,
+        size: file.size,
+        kind: "file",
+        mediaType: null,
+      }),
+    ),
+  );
+  expect(draftFor("", build).read().chips).toEqual([]);
+  await local();
+  expect(upload.mock.calls[0]![2].aborted).toBe(true);
+  expect(draftFor("", "local").read().chips).toMatchObject([{ state: "failed" }]);
+});

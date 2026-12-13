@@ -224,7 +224,7 @@ export function mergedSource(
       next.some((row, i) => row.id !== rows[i]?.id);
     for (const row of rows) {
       const replacement = next.find((m) => m.id === row.id);
-      if (!replacement || replacement.route !== row.route || row.active !== replacement.active) {
+      if (!replacement || replacement.route !== row.route || (row.active && !replacement.active)) {
         retired.add(row.id);
         parts.get(row.id)?.stop();
         parts.delete(row.id);
@@ -240,8 +240,9 @@ export function mergedSource(
       const part = parts.get(row.id);
       if (part) part.name = row.name;
       else if (row.active) {
-        views.delete(row.id);
         activate(row);
+        const inactive = views.get(row.id);
+        if (inactive) views.set(row.id, createView(row.id, inactive.routeKey));
         if (!selected || selected === row.id) reset = true;
         now = true;
       }
@@ -287,6 +288,11 @@ export function mergedSource(
   function forMachine(id: string): SessionSource {
     const existing = views.get(id);
     if (existing) return existing;
+    const view = createView(id);
+    if (known(id) || id === "local") views.set(id, view);
+    return view;
+  }
+  function createView(id: string, routeKey = id + "/" + ++nextView): SessionSource {
     const part = parts.get(id);
     let previous: SourceState | undefined;
     let snapshot: SourceState | undefined;
@@ -309,14 +315,12 @@ export function mergedSource(
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
-    const view = {
+    return {
       ...bind(scoped, id),
       forMachine,
       machineId: id,
-      routeKey: id + "/" + ++nextView,
+      routeKey,
     };
-    if (known(id) || id === "local") views.set(id, view);
-    return view;
   }
   const root = { ...bind(merged, ""), forMachine };
   const stop = store.subscribe(sync);
