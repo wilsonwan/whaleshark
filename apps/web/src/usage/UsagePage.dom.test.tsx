@@ -1,5 +1,6 @@
+import { ResetButton } from "./PlanLimits";
 import { usageOf } from "./usage";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AgentLimits } from "@whaleshark/protocol";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory } from "../history/history";
@@ -220,6 +221,7 @@ test.each(["refresh failed", "method error", "lost"] as const)(
     if (kind === "lost") {
       expect(page().getByText(/not known whether the reset was spent/)).toBeTruthy();
       expect(resets()).toHaveLength(0);
+      read.mockResolvedValueOnce(readings({ readAt: Date.now() + 1 }));
       await user.click(button("Retry"));
       expect(read).toHaveBeenLastCalledWith({ refresh: true });
       expect(resets()).toHaveLength(2);
@@ -275,9 +277,13 @@ test("missing settings stay unavailable and the ten newest stops are ordered by 
   ).reverse();
   const source = createMockSource({
     projects: [project("p1")],
-    sessions: [...sessions, session("archive", { limitWait: wait, archivedAt: T0 })],
+    sessions,
     settings: { ...sampleSettings, continueAfterLimit: undefined },
   });
+  source.put({
+    sessions: [session("archive", { limitWait: wait, archivedAt: T0, lastActivity: T0 + 1 })],
+  });
+  expect(source.getState()?.sessions.some((row) => row.id === "archive")).toBe(true);
   const { user } = renderApp({ source });
   await open();
   expect(
@@ -363,4 +369,105 @@ test("a manual refresh during an opening read queues just one forced read, and l
   await act(async () => late.resolve(readings()));
   expect(page().getByText("Sample plan")).toBeTruthy();
   expect(page().queryByText("Pro")).toBeNull();
+});
+
+test("a cached forced refresh after a lost spend leaves the warning and no reset action", async () => {
+  const source = sample();
+  const cached = await source.usageLimits({});
+  const consume = source.spendReset;
+  vi.spyOn(source, "spendReset").mockImplementationOnce(async (params) => {
+    await consume(params);
+    return failed("Timeout");
+  });
+  const { user } = renderApp({ source });
+  await open();
+  await user.click(resets()[0]!);
+  await user.click(button("Spend"));
+  vi.spyOn(source, "usageLimits").mockResolvedValueOnce(cached);
+  await user.click(button("Retry"));
+  expect(page().getByText(/not known whether the reset was spent/)).toBeTruthy();
+  expect(resets()).toHaveLength(0);
+});
+
+test.each(["refresh", "reopen"])(
+  "a failed %s during a spend blocks sibling offers and keeps the spend result",
+  async (mode) => {
+    const other = agentWith("other", { limits: true, spendReset: true });
+    const source = createAgentSource({ sessions: [], agents: [ready, other] });
+    const read = vi
+      .spyOn(source, "usageLimits")
+      .mockResolvedValue(ok({ agents: [entry, { ...entry, agent: other.id }] }));
+    const pending = deferred<Outcome<AgentLimits>>();
+    vi.spyOn(source, "spendReset").mockReturnValueOnce(pending.promise);
+    const { user } = renderApp({ source });
+    await open();
+    expect(resets()).toHaveLength(2);
+    await user.click(resets()[0]!);
+    await user.click(button("Spend"));
+    read.mockResolvedValueOnce(failed("Busy"));
+    if (mode === "refresh") await user.click(button("Refresh usage"));
+    else {
+      await act(async () => showSettingsPage("general"));
+      await act(async () => showSettingsPage("usage"));
+    }
+    expect(page().getByText("Busy")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Use banked reset.*for other/ })).toBeNull();
+    await act(async () =>
+      pending.resolve(
+        ok({ ...entry, limits: { ...entry.limits!, plan: "After spend", banked: 1 } }),
+      ),
+    );
+    expect(page().getByText("After spend")).toBeTruthy();
+    expect(page().getByText("Busy")).toBeTruthy();
+    expect(resets().map((b) => b.textContent)).toEqual(["Use banked reset (1)"]);
+    await user.click(button("Retry"));
+    expect(read).toHaveBeenLastCalledWith({ refresh: true });
+    expect(resets()).toHaveLength(2);
+  },
+);
+
+test.each(["open", "spend"])(
+  "a cleared wait invalidates the stopped session's %s action before rendering",
+  async (action) => {
+    const source = sample();
+    const spend = vi.spyOn(source, "spendReset");
+    const { user } = renderApp({ source });
+    await open();
+    if (action === "spend") await user.click(resets()[1]!);
+    const control = button(action === "spend" ? "Spend" : "Session abc");
+    await act(async () => {
+      source.put({ sessions: [session("abc")] });
+      fireEvent.click(control);
+    });
+    expect(spend).not.toHaveBeenCalled();
+    expect(page().queryByRole("region", { name: "Stopped sessions" })).toBeNull();
+  },
+);
+
+test("a replacement reading that still offers a reset retires the confirmation", async () => {
+  const source = sample();
+  const { user } = renderApp({ source });
+  await open();
+  await user.click(resets()[0]!);
+  expect(button("Spend")).toBeTruthy();
+  await act(async () => usageOf(source).read(true));
+  expect(screen.queryByRole("button", { name: "Spend" })).toBeNull();
+  expect(resets()).toHaveLength(2);
+});
+
+test("a different connection retires confirmation even with the same agent and reading", async () => {
+  const usage = usageOf(sample());
+  const close = usage.show(0);
+  try {
+    const reset = (connection: number) => (
+      <ResetButton target={{ usage, name: "This computer", connection }} id={ready.id} />
+    );
+    const { rerender } = render(reset(0));
+    fireEvent.click(await screen.findByRole("button", { name: /Use banked reset/ }));
+    expect(button("Spend")).toBeTruthy();
+    rerender(reset(1));
+    expect(screen.queryByRole("button", { name: "Spend" })).toBeNull();
+  } finally {
+    close();
+  }
 });

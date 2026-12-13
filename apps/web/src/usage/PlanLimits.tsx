@@ -14,6 +14,7 @@ export interface Target {
   usage: Usage;
   name: string;
   connection: number;
+  session?: string;
 }
 
 export function ResetButton({ target, id }: { target: Target; id: string }) {
@@ -74,7 +75,7 @@ function ConfirmReset({
             variant="primary"
             onClick={() => {
               setConfirmation(undefined);
-              if (current) void usage.spend(agent, entry);
+              if (current) void usage.spend(agent, entry, target);
             }}
           >
             Spend
@@ -194,7 +195,7 @@ export function PlanLimits({ target, now }: { target: Target; now: number }) {
                   )}
                 </p>
               )}
-              {!failure && (!usage.loading || usage.currentReading) && (
+              {usage.currentReading(agent.id) && (
                 <Reading
                   target={target}
                   agent={agent}

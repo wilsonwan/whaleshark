@@ -1,3 +1,4 @@
+import { banked } from "./usage";
 import type { AgentLimits } from "@whaleshark/protocol";
 import type { Agent, SessionSource } from "../sessions/data";
 import { failed, ok } from "../sessions/project-actions";
@@ -59,18 +60,11 @@ export function mockUsage(
     async spendReset({ agent }) {
       const listed = agents.find((row) => row.id === agent);
       const entry = readings.find((row) => row.agent === agent);
-      if (
-        listed?.state !== "ready" ||
-        !listed.capabilities.limits ||
-        !listed.capabilities.spendReset ||
-        entry?.state !== "ok" ||
-        !entry.spendReset ||
-        !entry.limits?.banked
-      )
-        return failed("No banked reset is available.", "unsupported");
+      const balance = listed && banked(listed, entry);
+      if (!balance || !entry?.limits) return failed("No banked reset is available.", "unsupported");
       entry.limits = {
         ...entry.limits,
-        banked: entry.limits.banked - 1,
+        banked: balance - 1,
         windows: entry.limits.windows.map((window) =>
           window.percentUsed === 100 ? { ...window, percentUsed: 0 } : window,
         ),

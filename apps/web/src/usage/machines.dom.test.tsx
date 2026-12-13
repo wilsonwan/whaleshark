@@ -1,12 +1,14 @@
-import { fakeMachines, localSummary } from "../test/machines";
+import { usageOf } from "./usage";
+import type { AgentLimits } from "@whaleshark/protocol";
+import { fakeMachines, localSummary, sshSummary } from "../test/machines";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
-import { createAgentSource } from "../test/agents";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgentSource, deferred } from "../test/agents";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
-import { failed } from "../sessions/project-actions";
+import { failed, type Outcome } from "../sessions/project-actions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 
@@ -26,6 +28,7 @@ async function setup() {
     });
   return {
     ...app,
+    workspace,
     local: machine("local"),
     remote: machine(build),
     down: machine(offline),
@@ -117,6 +120,96 @@ test("a reconnect before the merged directory publishes cannot send a stale conf
     part.reconnect();
     expect((await source.spendReset({ agent: "sample-ready" })).ok).toBe(false);
     expect(spend).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    merged.close();
+  }
+});
+
+test("the current machine filter blocks a confirmation before the page rerenders", async () => {
+  const { local, user, workspace } = await setup();
+  const spend = vi.spyOn(local, "spendReset");
+  await act(async () => openSettings("usage"));
+  await user.click(region("This computer").getByRole("button", { name: /Use banked reset/ }));
+  const confirm = button("Spend");
+  await act(async () => {
+    workspace.store.desktop.choose(build);
+    expect(local.getState()?.filter).toBe(build);
+    fireEvent.click(confirm);
+  });
+  expect(spend).not.toHaveBeenCalled();
+});
+
+test.each(["pending", "uncertain"])(
+  "reactivating a machine preserves its %s spend and leaves other machines independent",
+  async (state) => {
+    const computer = localSummary();
+    const machines = fakeMachines([computer]);
+    const store = createMachinesStore(machines.part);
+    const pending = deferred<Outcome<AgentLimits>>();
+    const spend = vi.fn(() => pending.promise);
+    const merged = mergedSource(store, () => ({
+      ...createAgentSource({ sessions: [] }),
+      spendReset: spend,
+    }));
+    const stop = store.start();
+    try {
+      await Promise.resolve();
+      const { user, unmount } = renderApp({ source: merged.root });
+      await act(async () => openSettings("usage"));
+      await user.click(button(/Use banked reset/));
+      await user.click(button("Spend"));
+      expect(spend).toHaveBeenCalledTimes(1);
+      if (state === "uncertain") await act(async () => pending.resolve(failed("Lost")));
+      const first = merged.forMachine("local");
+      await act(async () => machines.set([{ ...computer, active: false }]));
+      await act(async () => machines.set([computer, sshSummary(build, "builder")]));
+      expect(merged.forMachine("local")).not.toBe(first);
+      expect(
+        region("builder").getByRole<HTMLButtonElement>("button", { name: /Use banked reset/ })
+          .disabled,
+      ).toBe(false);
+      expect(
+        region("This computer").queryByRole("button", { name: /Use banked reset/ }),
+      ).toBeNull();
+      if (state === "pending") {
+        expect(screen.getByText(/Spending a banked reset/)).toBeTruthy();
+        await act(async () => pending.resolve(failed("Lost")));
+      }
+      expect(screen.getByText(/not known whether the reset was spent/)).toBeTruthy();
+      expect(
+        region("This computer").queryByRole("button", { name: /Use banked reset/ }),
+      ).toBeNull();
+      expect(spend).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      stop();
+      merged.close();
+    }
+  },
+);
+
+test("a reconnect caught before dispatch leaves no uncertain spend", async () => {
+  const machines = fakeMachines([localSummary()]);
+  const store = createMachinesStore(machines.part);
+  const part = createAgentSource({ sessions: [] });
+  const spend = vi.spyOn(part, "spendReset");
+  const merged = mergedSource(store, () => part);
+  const stop = store.start();
+  try {
+    await Promise.resolve();
+    const { user, unmount } = renderApp({ source: merged.root });
+    await act(async () => openSettings("usage"));
+    await user.click(button(/Use banked reset/));
+    const confirm = button("Spend");
+    await act(async () => {
+      part.reconnect();
+      fireEvent.click(confirm);
+    });
+    expect(spend).not.toHaveBeenCalled();
+    expect(usageOf(merged.forMachine("local")).spends.size).toBe(0);
+    expect(screen.queryByText(/not known whether the reset was spent/)).toBeNull();
+    unmount();
   } finally {
     stop();
     merged.close();

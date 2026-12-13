@@ -117,7 +117,7 @@ function Stopped({
             <p>
               {resetTime(wait.resetsAt, now)} {waitAction(wait.action)}
             </p>
-            <ResetButton target={target} id={session.agent} />
+            <ResetButton target={{ ...target, session: session.id }} id={session.agent} />
           </div>
         );
       })}
