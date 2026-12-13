@@ -23,9 +23,9 @@ const available: UpdateState = {
 };
 const button = (name: string) => screen.getByRole("button", { name });
 const releases = "https://github.com/wilsonwan/whaleshark/releases";
-function api(linux = true) {
+function api(linux = true, canDownload = true) {
   let send!: (state: UpdateState) => void;
-  const initial = { ...available, canDownload: linux };
+  const initial = { ...available, canDownload };
   let revision = 1;
   let current = initial;
   let dismissed: string | undefined;
@@ -141,8 +141,22 @@ test("the keyboard palette retains the offer that was displayed when opened", as
   expect(raw.download).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
 });
 
-test("Windows can check and open the release but has no download command or button", async () => {
-  const { desktop, emit } = api(false);
+test("Windows accepts installed offers and bounds progress at the installer limit", async () => {
+  const { desktop, emit, raw } = api(false);
+  renderApp({ desktop });
+  fireEvent.click(await screen.findByRole("button", { name: "Download and restart" }));
+  expect(raw.download).toHaveBeenCalledWith("1.0.1", 1);
+  const limit = 160 * 1024 * 1024;
+  emit({ kind: "downloading", received: limit, total: limit });
+  emit({ kind: "downloading", received: limit + 1 });
+  emit({ kind: "downloading", received: 1, total: limit + 1 });
+  expect(screen.getByText("Downloading 1.0.1… 160.0 of 160.0 MiB")).toBeTruthy();
+  fireEvent.click(button("Cancel"));
+  expect(raw.cancel).toHaveBeenCalledOnce();
+});
+
+test("An unrecognised Windows install can only check and open the release", async () => {
+  const { desktop, emit } = api(false, false);
   const { user } = renderApp({ desktop });
   await screen.findByRole("button", { name: "What's new" });
   expect(screen.queryByText("Download and restart")).toBeNull();

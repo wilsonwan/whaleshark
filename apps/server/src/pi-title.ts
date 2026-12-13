@@ -90,6 +90,7 @@ export async function piTitle(
     env,
     folder,
     processes,
+    clock,
     sessionId: "the Pi title",
     log: () => {},
     rawLog: () => {},

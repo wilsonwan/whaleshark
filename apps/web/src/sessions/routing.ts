@@ -1,3 +1,4 @@
+import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
 import { cloneStore, type CloneSnapshot } from "./clones";
 import type { SessionSource } from "./data";
@@ -72,6 +73,26 @@ export function routed(
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
+    moveToWorktree: async (whole, branch) => {
+      const parsed = splitId(whole);
+      const target = parsed && part(parsed.machine);
+      if (!parsed || !target?.ready()) return failed(appFailures.not_connected, "not_connected");
+      const connection = target.source.getConnection();
+      if (
+        directory.getState()?.machines.find((m) => m.id === parsed.machine)?.connection !==
+        connection
+      )
+        return failed(appFailures.not_connected, "not_connected");
+      const row = target.source.getState()?.sessions.find((s) => s.id === parsed.id);
+      if (!row) return failed("Session not found.", "not_found");
+      const reason = moveReason(target.source, row);
+      if (reason) return failed(reason);
+      const outcome = await target.source.moveToWorktree(parsed.id, branch);
+      if (target.retired.aborted) return failed(appFailures.connection_lost, "connection_lost");
+      return outcome.ok
+        ? ok({ ...outcome.value, session: target.translate.session(outcome.value.session) })
+        : outcome;
+    },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>

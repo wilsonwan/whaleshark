@@ -5,15 +5,19 @@ import type { ForgePage, Forges, UnlinkedPull } from "./forge.ts";
 import { startText } from "./forge-start.ts";
 import { MethodError } from "./method-error.ts";
 
+type Reader = { signal?: AbortSignal };
 type List = "forge.issues" | "forge.pullRequests";
 
 export async function resolveForge(forges: Forges, target: GitTarget, request = forges.request()) {
+  request.signal.throwIfAborted();
   const location = await forges.locate(target, request);
+  request.signal.throwIfAborted();
   request.folders = location.folders;
   const { forge, repository: repo } = await forges.forTarget(
     { ...location, branch: await forges.branch(location) },
     request,
   );
+  request.signal.throwIfAborted();
   return { forge, repo, request };
 }
 
@@ -28,26 +32,48 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
   const cursors = new ForgeCursors();
   const links = linkedSessions(db);
 
-  async function resolve({ target, refresh = false }: { target: GitTarget; refresh?: boolean }) {
-    const { forge, repo, request } = await resolveForge(forges, target);
+  async function resolve({
+    target,
+    refresh = false,
+    signal,
+  }: Reader & { target: GitTarget; refresh?: boolean }) {
+    const own = forges.request();
+    const stop = own.signal;
+    if (signal) own.signal = AbortSignal.any([stop, signal]);
+    const { forge, repo, request } = await resolveForge(forges, target, own);
     const { host, owner, name } = repo;
     const repository = { forge: forge.id, owner, name };
     async function withAccount<T>(load: (login: string, force: boolean) => Promise<T | undefined>) {
       let force = refresh;
       for (;;) {
+        request.signal.throwIfAborted();
         const account = await forge.account(request, force);
+        request.signal.throwIfAborted();
         if (account.state !== "signed-in")
           throw new MethodError(
             account.state === "unavailable" ? errorCode.forgeUnavailable : errorCode.forgeSignedOut,
             account.message,
           );
         const value = await load(account.login, force);
+        request.signal.throwIfAborted();
         if (value !== undefined) return value;
         force = false;
       }
     }
-    function read<T extends object>(params: readonly unknown[], load: () => Promise<T>) {
-      return withAccount((login, force) => forge.cache.read(repo, login, params, force, load));
+    function read<T extends object>(
+      params: readonly unknown[],
+      load: (shared: typeof request) => Promise<T>,
+    ) {
+      return withAccount((login, force) =>
+        forge.cache.read(
+          repo,
+          login,
+          params,
+          force,
+          (shared) => load({ ...request, signal: AbortSignal.any([stop, shared]) }),
+          signal,
+        ),
+      );
     }
     const withSessions = <T extends UnlinkedPull>(pull: T) => ({
       ...pull,
@@ -73,7 +99,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
 
   async function list<T>(
     method: List,
-    params: ParsedParams<List>,
+    params: ParsedParams<List> & Reader,
     load: (
       context: Awaited<ReturnType<typeof resolve>>,
       after: string | null,
@@ -86,8 +112,8 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     const filter = { state: "open", sort: "updated", ...params.filter };
     const key = binding(method, filter, limit);
     const { after, position } = cursors.open(key, cursor);
-    const page = await read([method, filter, limit, after, position], () =>
-      load(context, after, Math.min(1000 - position, limit)),
+    const page = await read([method, filter, limit, after, position], (request) =>
+      load({ ...context, request }, after, Math.min(1000 - position, limit)),
     );
     return { page: { ...page, repository, ...continuation(key, position, page) }, withSessions };
   }
@@ -123,20 +149,20 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         return { ...page, repository, ...continuation(key, position, page) };
       });
     },
-    "forge.run": async (params: ParsedParams<"forge.run">) => {
-      const { forge, repo, request, repository, read } = await resolve(params);
-      const run = await read(["forge.run", params.run], () =>
+    "forge.run": async (params: ParsedParams<"forge.run"> & Reader) => {
+      const { forge, repo, repository, read } = await resolve(params);
+      const run = await read(["forge.run", params.run], (request) =>
         forge.readRun(repo, params.run, request),
       );
       return { repository, run };
     },
-    "forge.issues": async (params: ParsedParams<"forge.issues">) => {
+    "forge.issues": async (params: ParsedParams<"forge.issues"> & Reader) => {
       const { page } = await list("forge.issues", params, ({ forge, repo, request }, after, size) =>
         forge.listIssues(repo, params.filter ?? {}, after, size, request),
       );
       return page;
     },
-    "forge.pullRequests": async (params: ParsedParams<"forge.pullRequests">) => {
+    "forge.pullRequests": async (params: ParsedParams<"forge.pullRequests"> & Reader) => {
       const { page, withSessions } = await list(
         "forge.pullRequests",
         params,
@@ -145,19 +171,18 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       );
       return { ...page, items: page.items.map(withSessions) };
     },
-    "forge.issue": async (params: ParsedParams<"forge.issue">) => {
-      const { forge, repo, request, repository, read, comments } = await resolve(params);
+    "forge.issue": async (params: ParsedParams<"forge.issue"> & Reader) => {
+      const { forge, repo, repository, read, comments } = await resolve(params);
       const { number } = params;
-      const issue = await read(["forge.issue", number], () =>
+      const issue = await read(["forge.issue", number], (request) =>
         forge.readIssue(repo, number, request),
       );
       return { repository, issue: { ...issue, commentPage: comments(number, issue.commentPage) } };
     },
-    "forge.pullRequest": async (params: ParsedParams<"forge.pullRequest">) => {
-      const { forge, repo, request, repository, read, comments, withSessions } =
-        await resolve(params);
+    "forge.pullRequest": async (params: ParsedParams<"forge.pullRequest"> & Reader) => {
+      const { forge, repo, repository, read, comments, withSessions } = await resolve(params);
       const { number } = params;
-      const pull = await read(["forge.pullRequest", number], () =>
+      const pull = await read(["forge.pullRequest", number], (request) =>
         forge.readPullRequestFull(repo, number, request),
       );
       return {
@@ -165,52 +190,52 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         pullRequest: { ...withSessions(pull), commentPage: comments(number, pull.commentPage) },
       };
     },
-    "forge.changedFiles": async (params: ParsedParams<"forge.changedFiles">) => {
-      const { forge, repo, request, read, binding } = await resolve(params);
+    "forge.changedFiles": async (params: ParsedParams<"forge.changedFiles"> & Reader) => {
+      const { forge, repo, read, binding } = await resolve(params);
       const { number, cursor } = params;
       const key = binding("forge.changedFiles", number, 100);
       const { after } = cursors.open(key, cursor);
-      const page = await read(["forge.changedFiles", number, after], () =>
+      const page = await read(["forge.changedFiles", number, after], (request) =>
         forge.listChangedFiles(repo, number, after, request),
       );
       return { ...page, next: cursors.issue(key, page.next) };
     },
-    "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff">) => {
-      const { forge, repo, request, read } = await resolve(params);
+    "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff"> & Reader) => {
+      const { forge, repo, read } = await resolve(params);
       const { number, path } = params;
-      return read(["forge.fileDiff", number, path], () =>
+      return read(["forge.fileDiff", number, path], (request) =>
         forge.readFileDiff(repo, number, path, request),
       );
     },
     "forge.startText": async (params: ParsedParams<"forge.startText">) => {
-      const { forge, repo, request, read } = await resolve(params);
+      const { forge, repo, read } = await resolve(params);
       const { number, kind } = params;
-      return read(["forge.startText", kind, number], async () =>
+      return read(["forge.startText", kind, number], async (request) =>
         startText(repo, await forge.readStartItem(repo, kind, number, request)),
       );
     },
-    "forge.comments": async (params: ParsedParams<"forge.comments">) => {
-      const { forge, repo, request, read, comments, binding } = await resolve(params);
+    "forge.comments": async (params: ParsedParams<"forge.comments"> & Reader) => {
+      const { forge, repo, read, comments, binding } = await resolve(params);
       const { number, cursor } = params;
       const { after } = cursors.open(binding("forge.comments", number), cursor);
       return comments(
         number,
-        await read(["forge.comments", number, after], () =>
+        await read(["forge.comments", number, after], (request) =>
           forge.listComments(repo, number, after, request),
         ),
       );
     },
-    "forge.comment": async (params: ParsedParams<"forge.comment">) => {
-      const { forge, repo, request, read } = await resolve(params);
+    "forge.comment": async (params: ParsedParams<"forge.comment"> & Reader) => {
+      const { forge, repo, read } = await resolve(params);
       return {
-        comment: await read(["forge.comment", params.id], () =>
+        comment: await read(["forge.comment", params.id], (request) =>
           forge.readComment(repo, params.id, request),
         ),
       };
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
-      const { forge, repo, request, read } = await resolve(params);
-      return read(["forge.choices"], () => forge.listChoices(repo, request));
+      const { forge, repo, read } = await resolve(params);
+      return read(["forge.choices"], (request) => forge.listChoices(repo, request));
     },
   };
 }

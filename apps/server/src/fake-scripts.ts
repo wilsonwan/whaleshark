@@ -1095,6 +1095,19 @@ export const noTakeScript = "deaf-steer";
 /** The scripts that ignore an interrupt. */
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
+/** Scripts whose waits hold a turn open for mid-turn actions rather than pacing chunks. */
+export const heldSleepScripts: ReadonlySet<string> = new Set([
+  "slow",
+  "deaf",
+  "switch-exit",
+  "steps",
+  "deaf-steer",
+  "late-steer",
+  "compact-slow",
+  "withdraw",
+  "flood",
+]);
+
 /** The name of the script a message plays: its first word, or `default`. */
 export function scriptName(text: string): string {
   const [first = ""] = text.trim().split(/\s+/u);

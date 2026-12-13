@@ -48,6 +48,7 @@ export interface MachineSettings {
 export type Bases = Result<"worktrees.bases">;
 export type Base = Bases["default"];
 export type WorktreeDefaults = Bases["defaults"];
+export type MoveResult = Omit<Result<"sessions.moveToWorktree">, "session"> & { session: Session };
 export type WorktreeDetails = Result<"sessions.worktree">;
 export type WorktreeCheck = Result<"worktrees.check">;
 export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
@@ -298,6 +299,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     project: string,
     change: Partial<WorktreeDefaults>,
   ) => Promise<Outcome<void>>;
+  moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (

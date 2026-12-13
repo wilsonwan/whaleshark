@@ -58,6 +58,7 @@ export async function startOpenCode(
     );
     const child = await startAgentProcess({
       ...open,
+      clock,
       command: program.command,
       args: [...program.args, "serve", "--hostname", "127.0.0.1", "--port", "0"],
       env: { ...open.env, OPENCODE_PASSWORD: password },

@@ -288,6 +288,7 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    forge: () => reads,
     conversation: () => ({
       ...sessions.conversation(),
       projects,
@@ -387,6 +388,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
+  const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -554,7 +556,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
-  const dictation = createDictationHandlers(parts, options.dictation);
+  const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
@@ -648,7 +650,7 @@ function serverHandlers(
       return {};
     },
     "forge.account": (params) => forges.account(params),
-    ...forgeReads(forges, parts.db),
+    ...reads,
     ...forgeWrites(forges),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
@@ -701,7 +703,6 @@ function serverHandlers(
     "schedules.delete": ({ id }) => schedules.delete(id),
     "schedules.runs": (params) => schedules.runs(params),
     "schedules.runNow": ({ id }) => schedules.runNow(id),
-    ...logs.handlers,
   };
 }
 
