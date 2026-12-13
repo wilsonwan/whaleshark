@@ -171,13 +171,21 @@ class ComposerTest : ConversationFixture() {
     }
 
     @Test
-    fun draftAndWrittenTextStayOutOfTheSavedStateRegistry() {
+    fun draftAndWrittenTextStayOutOfTheSavedStateRegistry() = runTest {
+        open(0)
+        val composer = checkNotNull(sessions.composer)
+        composer.draft = Draft("private draft")
         val registry = SaveableStateRegistry(null) { true }
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
-                    DraftField(Draft("private draft"), "Message", "message") {}
+                    DraftField(
+                        composer.input,
+                        androidx.compose.ui.Modifier,
+                        true,
+                        "Message the agent",
+                    )
                     DraftField(Draft("private answer"), "Your answer", "answer") {}
                 }
             }
