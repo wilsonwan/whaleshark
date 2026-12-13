@@ -662,7 +662,7 @@ async function commandRequest(player: StandInPlayer, command: string, script: st
     "completed",
     commandItem(player, id, command, {
       status: accepted ? "completed" : "declined",
-      output: accepted ? (script === "ask-twice" ? command + "\n" : command) : null,
+      output: accepted ? command : null,
       exitCode: accepted ? 0 : null,
     }),
   );

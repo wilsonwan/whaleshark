@@ -20,6 +20,7 @@ import type { AdapterEvent } from "./adapter.ts";
 import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts";
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { finishWork } from "./server.ts";
+import { waitUntilGone } from "./test-session-server.ts";
 import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
 import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
 import {
@@ -58,18 +59,97 @@ test("folder removal waits for the last server write and closes inherited pipes"
         writeFileSync("last", "finished");
         process.exit(0);
       });
-      spawn(process.execPath, ["-e", "console.error('ready'); process.stdin.resume()"], {
-        stdio: ["pipe", "inherit", "inherit"],
+      spawn(process.execPath, ["-e", "console.error('ready', process.pid); setInterval(() => {}, 60000)"], {
+        stdio: ["ignore", "inherit", "inherit"],
       });
     `,
     ],
     { cwd: folder.path },
   );
-  await server.waitForLog(/ready/);
+  await server.waitForLog(/ready \d+\n/);
+  const pid = Number(/ready (\d+)\n/.exec(server.stderr())?.[1]);
+  let closed = false;
+  server.child.once("close", () => {
+    closed = true;
+  });
+  const listeners = server.child.listenerCount("close");
   killStartedServers();
-  await folder.remove();
-  expect(server.child.exitCode).toBe(0);
-  expect(existsSync(folder.path)).toBe(false);
+  try {
+    expect(server.child.listenerCount("close")).toBeGreaterThan(listeners);
+    const removal = folder.remove();
+    await server.exited;
+    await waitUntilGone(pid, 2000);
+    await removal;
+    expect(closed).toBe(true);
+    expect(server.child.stdout?.closed).toBe(true);
+    expect(server.child.stderr?.closed).toBe(true);
+    expect(server.child.exitCode).toBe(0);
+    expect(existsSync(folder.path)).toBe(false);
+  } finally {
+    if (!closed) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+  }
+});
+
+test("a server ignoring SIGTERM cannot block folder removal", async () => {
+  const folder = await temporaryFolder();
+  const server = startProcess([
+    "-e",
+    "process.on('SIGTERM', () => {}); console.error('ready'); setInterval(() => {}, 60000)",
+  ]);
+  await server.waitForLog(/ready/);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    killStartedServers();
+    const removal = folder.remove();
+    vi.runAllTimers();
+    await removal;
+    expect(server.child.signalCode).toBe("SIGKILL");
+    expect(existsSync(folder.path)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    server.child.kill("SIGKILL");
+  }
+});
+
+test("interrupting the runner ends both active and stopping servers", async () => {
+  const supportUrl = new URL("./test-support.ts", import.meta.url).href;
+  const runner = startProcess(
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import { startProcess, killStartedServers } from ${JSON.stringify(supportUrl)};
+    const start = async () => {
+      const server = startProcess(["-e", "process.on('SIGTERM', () => {}); console.error('ready'); setInterval(() => {}, 60000)"]);
+      await server.waitForLog(/ready/);
+      return server.child.pid;
+    };
+    const stopping = await start();
+    killStartedServers();
+    const active = await start();
+    console.error(stopping, active);
+  `,
+    ],
+    { env: { TMPDIR: tmpdir() } },
+  );
+  await runner.waitForLog(/^\d+ \d+\n/m);
+  const pids = /^(\d+) (\d+)\n/m.exec(runner.stderr())!.slice(1).map(Number);
+  runner.child.kill("SIGINT");
+  await runner.exited;
+  await Promise.all(
+    pids.map(async (pid) => {
+      try {
+        await waitUntilGone(pid, 2000);
+      } catch (error) {
+        process.kill(pid, "SIGKILL");
+        throw error;
+      }
+    }),
+  );
 });
 
 describe("compile cache in isolatedEnvironment", () => {

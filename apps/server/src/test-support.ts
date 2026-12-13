@@ -107,6 +107,8 @@ export function removeIsolatedEnvironment(): void {
   process.off("exit", removeIsolatedEnvironment);
   process.off("SIGTERM", onTerminate);
   process.off("SIGINT", onTerminate);
+  for (const child of started) forceStop(child);
+  for (const child of stopping.keys()) forceStop(child);
   removeTree(isolated.root);
   isolated = undefined;
 }
@@ -124,7 +126,14 @@ export interface ServerProcess {
 }
 
 const started = new Set<ChildProcess>();
-const stopping = new Set<Promise<void>>();
+const stopping = new Map<ChildProcess, Promise<void>>();
+const shutdownGraceMs = 4000;
+
+function forceStop(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") child.kill("SIGKILL");
+  else if (child.pid !== undefined) killProcessGroup(child.pid);
+}
 
 export interface StartOptions {
   cwd?: string;
@@ -218,9 +227,15 @@ export async function startListening(dataDir: string): Promise<ServerProcess> {
 /** Kills every server a test started and did not see exit. */
 export function killStartedServers(): void {
   for (const child of started) {
-    const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-    stopping.add(closed);
-    void closed.then(() => stopping.delete(closed));
+    const timer = setTimeout(() => forceStop(child), shutdownGraceMs);
+    const closed = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        clearTimeout(timer);
+        stopping.delete(child);
+        resolve();
+      });
+    });
+    stopping.set(child, closed);
     child.kill("SIGTERM");
   }
   started.clear();
@@ -258,7 +273,7 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
   return {
     path,
     async remove() {
-      await Promise.all(stopping);
+      await Promise.all(stopping.values());
       await rm(path, { recursive: true, force: true });
     },
   };

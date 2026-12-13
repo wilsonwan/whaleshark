@@ -2979,9 +2979,21 @@ export class Sessions implements ToolSessions {
         )
           return timeline.commit(() => timeline.omitSubagents(now, event.omittedSubagents));
         else if (event.type === "item-added")
-          reason = timeline.add(event.key, event.content, now, event.replacesSubagent);
+          reason = timeline.add(
+            event.key,
+            event.content,
+            now,
+            event.replacesSubagent,
+            event.outputPending,
+          );
         else if (event.type === "item-changed")
-          reason = timeline.change(event.key, event.content, now, event.keepOutput);
+          reason = timeline.change(
+            event.key,
+            event.content,
+            now,
+            event.keepOutput,
+            event.outputPending,
+          );
         else if (typeof event.text !== "string") reason = "appended text that is not a string";
         else reason = timeline.append(event.key, event.text, now);
         if (reason === "too many running subagents")
