@@ -1,3 +1,4 @@
+import { bestEffort } from "../best-effort.ts";
 import { constants } from "node:os";
 // oxlint-disable-next-line import/default -- Node exposes the CommonJS module.exports as the default export.
 import serializeAddon from "@xterm/addon-serialize";
@@ -232,9 +233,9 @@ export class HostedTerminal {
     this.#outboxBytes = 0;
     if (pty === undefined) return;
     const group = pty.pid;
-    try {
+    bestEffort(() => {
       process.kill(-group, "SIGHUP");
-    } catch {}
+    });
     // node-pty closes the pseudo-terminal only in `destroy`, which its types leave out.
     (pty as unknown as { destroy(): void }).destroy();
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);

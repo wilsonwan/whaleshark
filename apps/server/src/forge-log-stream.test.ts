@@ -136,7 +136,7 @@ test.each([
     const sink = vi.fn(ignore);
     const result = await gh.forge
       .downloadLog(repository, "23", sink, gh.request())
-      .catch((error) => error);
+      .catch((error: unknown) => error);
     expect(result).toMatchObject({ code });
     expect(sink).not.toHaveBeenCalled();
     expect(String(result)).not.toContain("private-link");

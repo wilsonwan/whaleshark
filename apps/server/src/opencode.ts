@@ -670,7 +670,7 @@ export class OpenCodeSession {
     void turn.requests?.release();
     if (turn.acknowledged || turn.phase === "running" || turn.phase === "enqueued")
       this.#sendInterrupt(turn);
-    void turn.steering?.stop().catch((error) => this.#fail(error, turn));
+    void turn.steering?.stop().catch((error: unknown) => this.#fail(error, turn));
   }
 
   answer(key: string, answer: Answer) {

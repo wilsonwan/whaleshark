@@ -148,7 +148,9 @@ function load(): LayoutState {
 function save(state: LayoutState) {
   try {
     storage()?.setItem(layoutStorageKey, JSON.stringify(state));
-  } catch {}
+  } catch {
+    return;
+  }
 }
 
 function currentWindowSize(): WindowSize {

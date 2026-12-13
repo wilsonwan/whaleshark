@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import {
   closeSync,
   constants,
@@ -87,10 +88,11 @@ export class RawLog implements RawLogWriter {
   }
 
   close(): void {
-    if (this.#fd === undefined) return;
-    try {
-      closeSync(this.#fd);
-    } catch {}
+    const fd = this.#fd;
+    if (fd === undefined) return;
+    bestEffort(() => {
+      closeSync(fd);
+    });
     this.#fd = undefined;
   }
 

@@ -643,9 +643,15 @@ class AcpSession implements AdapterSession {
     this.#mapping.close();
     if (!this.#exit && link) await Promise.all([link.repliesQueued(), this.#cancelling]);
     if (sendClose) {
-      try {
-        await link.request("session/close", { sessionId }, closeMs);
-      } catch {}
+      const connection = link;
+      async function closeSession() {
+        try {
+          await connection.request("session/close", { sessionId }, closeMs);
+        } catch {
+          return;
+        }
+      }
+      await closeSession();
     }
     link?.close();
     await this.#agent?.close();

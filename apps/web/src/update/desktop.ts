@@ -180,7 +180,9 @@ export function readUpdate(
   async function invoke(action: () => unknown) {
     try {
       await action();
-    } catch {}
+    } catch {
+      return;
+    }
   }
   return {
     async state() {

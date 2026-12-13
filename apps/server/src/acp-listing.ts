@@ -208,7 +208,9 @@ export async function isolatedAcp<T>(
       if (facts.close) {
         try {
           closed = isObject(await link.request("session/close", { sessionId }, 2000));
-        } catch {}
+        } catch {
+          closed = false;
+        }
       }
       const afterExit = !deletion && forget?.afterExit;
       if (afterExit) {

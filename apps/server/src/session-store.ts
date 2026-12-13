@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   pullRequestSchema,
@@ -159,9 +160,9 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
     db.exec("COMMIT");
     return result;
   } catch (error) {
-    try {
+    bestEffort(() => {
       if (db.isTransaction) db.exec("ROLLBACK");
-    } catch {}
+    });
     throw error;
   }
 }

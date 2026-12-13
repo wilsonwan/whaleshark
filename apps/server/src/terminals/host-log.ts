@@ -8,10 +8,12 @@ export const keptLogBytes = 1024 * 1024;
  * its last `keptLogBytes`, from the start of a line. A line that cannot be written is dropped.
  */
 export function hostLogger(path: string): (line: string) => void {
-  let size = 0;
+  let size: number;
   try {
     size = statSync(path).size;
-  } catch {}
+  } catch {
+    size = 0;
+  }
   return (line) => {
     const bytes = Buffer.from(`${new Date().toISOString()} ${line}\n`);
     try {
@@ -23,7 +25,9 @@ export function hostLogger(path: string): (line: string) => void {
       }
       size += bytes.length;
       if (size > maxLogBytes) size = cut(path, size);
-    } catch {}
+    } catch {
+      return;
+    }
   };
 }
 

@@ -1,3 +1,4 @@
+import { callFailure } from "./test-support.ts";
 import {
   chmodSync,
   existsSync,
@@ -282,9 +283,9 @@ exit $code`,
     const calls = Array.from({ length: 100 }, () =>
       status(caller, { project }).then(
         (result) => ({ result }),
-        (error: { failure?: { code: string } }) => {
+        (error: unknown) => {
           busy.push(error);
-          return { code: error.failure?.code };
+          return { code: callFailure(error).code };
         },
       ),
     );
@@ -397,8 +398,10 @@ describe("Git writes on the server", () => {
     const calls = [first, second].map((client) =>
       call(client, "git.commit", { target: { project }, message: "Both at once" }).then(
         (result) => outcomes.push({ commit: result.commit }),
-        (error: { failure?: { code: string; message: string } }) =>
-          outcomes.push({ code: error.failure?.code, message: error.failure?.message }),
+        (error: unknown) => {
+          const { code, message } = callFailure(error);
+          outcomes.push({ code, message });
+        },
       ),
     );
     try {

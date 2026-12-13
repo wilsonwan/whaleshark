@@ -236,9 +236,14 @@ export async function applyWindows(
     recorded(destination);
     actions.restart(inside(install.payload(version), "Whaleshark.exe"), token);
   } catch (error) {
-    try {
-      if (!attempt.folder && folder && directory(stage) === folder) rmdirSync(stage);
-    } catch {}
+    function removeEmptyStage() {
+      try {
+        if (!attempt.folder && folder && directory(stage) === folder) rmdirSync(stage);
+      } catch {
+        return;
+      }
+    }
+    removeEmptyStage();
     install.abandon(store, attempt);
     throw error;
   }

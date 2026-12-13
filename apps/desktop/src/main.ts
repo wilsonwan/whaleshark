@@ -144,9 +144,14 @@ const updater =
 const attachUpdates = updater && updateBridge(ipcMain, updater);
 const refresh = () => desktopEntry("refresh", home, process.env, icon);
 if (platform.localServer && app.isPackaged && !smoke && instance.kind === "default") {
-  try {
-    if (!store.read().attempt) refresh();
-  } catch {}
+  refreshIfIdle();
+  function refreshIfIdle() {
+    try {
+      if (!store.read().attempt) refresh();
+    } catch {
+      return;
+    }
+  }
 }
 const install =
   connection &&

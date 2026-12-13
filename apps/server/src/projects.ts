@@ -1,3 +1,4 @@
+import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -250,9 +251,9 @@ export class Projects {
       change(db);
       db.exec("COMMIT");
     } catch (error) {
-      try {
+      bestEffort(() => {
         if (db.isTransaction) db.exec("ROLLBACK");
-      } catch {}
+      });
       throw error;
     }
   }

@@ -293,7 +293,7 @@ test("a search joining a download after 15 seconds rechecks job access", async (
     {},
     { [endpoint]: [metadata, { status: 403, code: 1 }], [log]: { ...answer, wait: "file" } },
   );
-  const first = read().catch((error) => error);
+  const first = read().catch((error: unknown) => error);
   await gh.waitFor(2);
   gh.clock.advance(15000);
   const search = cache.use(context(), (file, index, check) =>
@@ -319,7 +319,7 @@ test.each([0, 1])(
     const access = await heldAccess();
     const controllers = [new AbortController(), new AbortController()];
     const start = (i: number) =>
-      read({ request: gh.request(controllers[i]!.signal) }).catch((error) => error);
+      read({ request: gh.request(controllers[i]!.signal) }).catch((error: unknown) => error);
     const readers = [start(0)];
     await gh.waitFor(3);
     readers.push(start(1));
@@ -342,7 +342,7 @@ test("a reader joining a metadata check has its own 30-second deadline", async (
   const first = read();
   await gh.waitFor(3);
   const second = read({ request: { ...gh.request(), startedAt: gh.clock.now() - 29999 } }).catch(
-    (error) => error,
+    (error: unknown) => error,
   );
   await vi.waitFor(() => expect(access).toHaveBeenCalledTimes(2));
   gh.clock.advance(1);
@@ -373,7 +373,7 @@ test("a rate limit refuses queued local readers before a slot becomes free", asy
     }),
   );
   await vi.waitFor(() => expect(active).toBe(4));
-  const queued = read().catch((error) => error);
+  const queued = read().catch((error: unknown) => error);
   try {
     await expect(gh.forge.account(gh.request(), true)).rejects.toMatchObject({
       code: "forge_rate_limited",

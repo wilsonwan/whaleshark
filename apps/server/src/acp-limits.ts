@@ -91,5 +91,7 @@ export function quotaStop(
       (result.resetsAt === null || (Number.isSafeInteger(result.resetsAt) && result.resetsAt >= 0))
     )
       return { resetsAt: result.resetsAt };
-  } catch {}
+  } catch {
+    return;
+  }
 }

@@ -128,8 +128,13 @@ export function Transfers({
         set({ kind: "choose", batch: { groups: groups(found) }, selected: [] });
         return;
       }
-    } catch {}
-    if (active.current === open) set({ kind: "error", message: refusal });
+    } catch {
+      return fail();
+    }
+    fail();
+    function fail() {
+      if (active.current === open) set({ kind: "error", message: refusal });
+    }
   }
 
   function copy(origin: Origin) {

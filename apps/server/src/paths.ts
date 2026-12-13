@@ -36,9 +36,11 @@ export function resolveDataDir(option: string | undefined, home: string = homedi
 
 /** The socket path for a data folder, through its real path when the folder exists. */
 export function socketPathFor(dataDir: string): string {
-  let real = dataDir;
+  let real: string;
   try {
     real = realpathSync(dataDir);
-  } catch {}
+  } catch {
+    real = dataDir;
+  }
   return join(real, socketFileName);
 }

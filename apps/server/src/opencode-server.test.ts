@@ -1,3 +1,4 @@
+import { callFailure } from "./test-support.ts";
 import {
   mkdirSync,
   readdirSync,
@@ -355,7 +356,7 @@ test("two clients racing to answer send one decision and the other gets request_
     [client, other].map(async (peer) =>
       answer(peer, session, request.request, deny).then(
         () => "answered",
-        (error) => error.failure.code,
+        (error: unknown) => callFailure(error).code,
       ),
     ),
   );

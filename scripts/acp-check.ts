@@ -596,7 +596,9 @@ export async function configuration(
           if (Array.isArray(list) && list.every((entry) => typeof entry === "string"))
             trusted = projects.map((project) => list.includes(project));
         }
-      } catch {}
+      } catch {
+        return bytes;
+      }
     }
     return bytes;
   });

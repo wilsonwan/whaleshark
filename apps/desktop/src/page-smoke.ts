@@ -330,7 +330,7 @@ app
   .then(run)
   .then(
     () => app.exit(0),
-    (error) => {
+    (error: unknown) => {
       reportPageFailure(error);
       app.exit(1);
     },

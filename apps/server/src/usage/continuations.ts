@@ -128,7 +128,7 @@ export class ContinueTimer {
               this.#busy.delete(id);
               this.schedule();
             })
-            .catch((error) => {
+            .catch((error: unknown) => {
               if (!this.#closed) this.#fail(error);
             });
         }

@@ -94,7 +94,7 @@ test("an interrupted wait releases file readers and aborts a stuck call", async 
       },
     },
   );
-  const held = gh.forge.readRun(repository, "97", gh.request()).catch((error) => error);
+  const held = gh.forge.readRun(repository, "97", gh.request()).catch((error: unknown) => error);
   const other = gh.forge.listRuns(repository, {}, null, 30, gh.request(independent.signal));
   try {
     await expect(

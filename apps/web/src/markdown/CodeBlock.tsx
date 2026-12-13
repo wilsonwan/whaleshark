@@ -56,7 +56,9 @@ export const CodeBlock = memo(function CodeBlock({
     };
     try {
       navigator.clipboard?.writeText(code).then(done, () => {});
-    } catch {}
+    } catch {
+      return;
+    }
   };
 
   return (

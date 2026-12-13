@@ -189,7 +189,7 @@ export class LogCache {
     this.#entries.set(key, entry);
     this.#files.add(entry);
     entry.pending = this.#download(entry, context)
-      .catch((error) => {
+      .catch((error: unknown) => {
         this.#drop(entry);
         throw error;
       })

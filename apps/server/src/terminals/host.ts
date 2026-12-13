@@ -1,3 +1,4 @@
+import { bestEffort } from "../best-effort.ts";
 import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, lstatSync, statSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
@@ -113,9 +114,9 @@ export class TerminalHost {
     for (const terminal of this.#terminals.values()) terminal.stopTimers();
     if (this.#ownsSocket()) {
       this.#server?.close();
-      try {
+      bestEffort(() => {
         unlinkSync(this.#socketPath);
-      } catch {}
+      });
     }
     this.#options.exit(0);
   }

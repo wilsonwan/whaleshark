@@ -34,6 +34,8 @@ export default defineConfig({
     plugins: ["typescript", "import", "react", "unicorn", "oxc"],
     rules: {
       "import/no-cycle": "error",
+      "typescript/use-unknown-in-catch-callback-variable": "error",
+      "no-empty": "error",
       "typescript/switch-exhaustiveness-check": [
         "error",
         { considerDefaultExhaustiveForUnions: true, allowDefaultCaseForExhaustiveSwitch: true },

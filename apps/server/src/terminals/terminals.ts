@@ -710,7 +710,9 @@ export class Terminals {
   #removeSocket(): void {
     try {
       if (lstatSync(this.#socketPath).isSocket()) unlinkSync(this.#socketPath);
-    } catch {}
+    } catch {
+      return;
+    }
   }
 
   #output(number: number, data: Uint8Array): void {
