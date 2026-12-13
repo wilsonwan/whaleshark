@@ -1284,6 +1284,10 @@ test.each([true, false])(
     expect(f.forwards.select({ ...target, route: 2 }, 1, "80")).toBeUndefined();
     expect(f.forwards.select(target, 2, "80")).toBeUndefined();
     expect(first.current()).toBe(true);
+    f.listeners[0]!.listening = false;
+    expect(first.current()).toBe(false);
+    expect(choose("80")).toBeUndefined();
+    f.listeners[0]!.listening = true;
     if (windows) {
       f.change(1, [policy(false)]);
       expect(first.current()).toBe(false);
@@ -1318,8 +1322,10 @@ test("local choices stop when another session reserves their port and cannot ope
   expect(choice.current()).toBe(true);
   await f.request({ ...create, session: "s/2", remote: 5173 });
   expect(choice.current()).toBe(false);
-  f.listeners[0]!.bound();
-  expect(f.forwards.select(local, 7, "http://localhost:5173/")).toBeUndefined();
+  f.listeners[0]!.fail();
+  f.listeners[1]!.bound(42001);
+  expect(f.forwards.select(local, 7, "http://localhost:42001/")).toBeUndefined();
+  expect(f.forwards.select(local, 7, "5173")).toBeDefined();
   const windows = await fixture(true, true);
   const link = windows.registry.target(target.machine)!;
   vi.spyOn(windows.registry, "target").mockReturnValue({

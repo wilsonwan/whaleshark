@@ -39,6 +39,7 @@ interface View {
   load: number;
   state: State;
   pending?: string;
+  committed?: number;
   address: string;
   title: string;
   timer?: ReturnType<typeof setTimeout>;
@@ -79,6 +80,7 @@ export function browsers(
   let bindings: ReturnType<typeof shortcuts> = [];
   let listener: ReturnType<typeof sink> | undefined;
   let closed = false;
+  let reservedPort: number | undefined;
   function current(row: View) {
     return live.get(key(row.target)) === row && row.choice.current();
   }
@@ -159,14 +161,10 @@ export function browsers(
   }
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
-    if (state === "blocked" && !row.address) {
-      clearTimeout(row.timer);
-    }
-    if (state === "blocked" && row.address) {
+    if (state === "blocked") {
       clearTimeout(row.timer);
       row.pending = undefined;
-    }
-    if (state !== "blocked") {
+    } else {
       setImmediate(() => {
         if (current(row) && row.state === state) end(row, state);
       });
@@ -177,8 +175,11 @@ export function browsers(
   function navigate(row: View, url: string) {
     if (!row.wc || !allowed(row, url)) return end(row, "offline");
     start(row, url);
+    loadAddress(row, row.wc, url);
+  }
+  function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
-    void row.wc.loadURL(url).catch(() => {
+    void wc.loadURL(url).catch(() => {
       if (current(row) && row.load === load && row.state === "loading") end(row, "failed");
     });
   }
@@ -229,7 +230,9 @@ export function browsers(
       send(row);
     }
     wc.on("did-navigate", (_e, url) => {
-      if (row.pending && row.pending !== url && allowed(row, url)) return;
+      if (!current(row) || wc.getURL() !== url) return;
+      if (row.pending !== url && allowed(row, url)) return;
+      row.committed = row.load;
       commit(url);
     });
     wc.on("did-navigate-in-page", (_e, url, main) => {
@@ -245,15 +248,19 @@ export function browsers(
       if (row.address) commit(row.address);
     });
     wc.on("dom-ready", () => {
-      const load = row.load;
+      const document = row.committed;
       keepDocument(wc, () => {
-        if (load === row.load) report(row, "blocked");
+        if (!current(row) || document !== row.committed) return false;
+        if (!row.pending || row.committed === row.load) report(row, "blocked");
+        return true;
       });
     });
     wc.on("did-finish-load", () => {
       if (
         !current(row) ||
-        (row.pending && wc.getURL() !== row.pending && row.address !== wc.getURL())
+        !row.pending ||
+        row.committed !== row.load ||
+        row.address !== wc.getURL()
       )
         return;
       if (!allowed(row, wc.getURL())) return end(row, "failed");
@@ -263,29 +270,21 @@ export function browsers(
       commit(wc.getURL());
     });
     wc.on("did-fail-load", (_event, code, _message, url, main) => {
-      if (
-        !main ||
-        code === -3 ||
-        !current(row) ||
-        (row.pending && row.pending !== url && row.state !== "blocked")
-      )
-        return;
+      if (!main || code === -3 || !current(row)) return;
+      const refused = row.state === "blocked" && !allowed(row, url);
+      if (!refused && row.pending !== url) return;
       const load = row.load;
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
-        if (
-          row.state === "blocked" &&
-          !allowed(row, url) &&
-          row.address &&
-          allowed(row, row.address)
-        ) {
+        if (!refused && row.pending !== url) return;
+        if (refused && row.address && allowed(row, row.address)) {
           navigate(row, row.address);
           report(row, "blocked");
         } else
           end(row, row.state === "login" || row.state === "certificate" ? row.state : "failed");
       });
     });
-    navigate(row, row.choice.url.href);
+    loadAddress(row, wc, row.choice.url.href);
   }
   function acquire() {
     let slot = slots.find((s) => !s.busy && !s.broken);
@@ -303,7 +302,7 @@ export function browsers(
     const choice = forwards.select(target, connection, text);
     if (!choice) return;
     const port = Number(choice.url.port || (choice.url.protocol === "https:" ? 443 : 80));
-    if (port === devPort) return;
+    if (port === devPort || port === reservedPort) return;
     const id = key(target);
     const old = live.get(id);
     if (old) {
@@ -340,7 +339,10 @@ export function browsers(
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
     start(row, choice.url.href);
-    const proxy = (listener ??= sink());
+    const proxy = (listener ??= sink().then((active) => {
+      reservedPort = active.port;
+      return active;
+    }));
     slot.ready = slot.ready
       .then(async (ok) => {
         if (!ok) throw Error("Unavailable");

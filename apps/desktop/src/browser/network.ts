@@ -104,6 +104,31 @@ export function requests(
     done({ responseHeaders: restrictHeaders(details.responseHeaders, origin) });
   });
 }
+// Electron 45 emits a Node warning containing the URL between its provisional
+// and final failure events, even when the caller handles the load rejection.
+function quietLoadWarning(_event: Electron.Event, code: number, _reason: string, url: string) {
+  if (code === -3) return;
+  const previous = Reflect.get(process, "emitWarning");
+  const filter = new Proxy(previous, {
+    apply(target, receiver, args) {
+      if (
+        args[1] === "electron" &&
+        typeof args[0] === "string" &&
+        args[0].startsWith("Failed to load URL: " + url + " with error: ")
+      ) {
+        restore();
+        return;
+      }
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  function restore() {
+    if (process.emitWarning === filter) process.emitWarning = previous;
+  }
+  process.emitWarning = filter;
+  setImmediate(restore);
+}
+
 export function guard(
   wc: WebContents,
   allowed: (url: string) => boolean,
@@ -120,6 +145,7 @@ export function guard(
       report("blocked");
     }
   });
+  wc.on("did-fail-provisional-load", quietLoadWarning);
   wc.on("will-navigate", check);
   wc.on("will-frame-navigate", check);
   wc.on("will-redirect", check);
@@ -143,26 +169,43 @@ export function guard(
 
 // Chromium can commit a network error before will-navigate. Cancel in the
 // isolated world as well, while the previous document is still active.
-export function keepDocument(wc: WebContents, blocked: () => void) {
-  void wc
-    .executeJavaScriptInIsolatedWorld(1001, [
-      {
-        code: `
-          new Promise(resolve => navigation.addEventListener("navigate", event => {
-            const url = new URL(event.destination.url)
-            if (url.origin !== location.origin || url.protocol !== location.protocol ||
-                url.username || url.password || url.href.length > 2048) {
-              event.preventDefault()
-              resolve(true)
-            }
-          }))
- `,
-      },
-    ])
-    .then(
-      (denied) => {
-        if (denied) blocked();
-      },
-      () => {},
-    );
+export function keepDocument(wc: WebContents, blocked: () => boolean) {
+  const subscribe = () => {
+    void wc
+      .executeJavaScriptInIsolatedWorld(1001, [
+        {
+          code: `
+      if (!globalThis.nextRefusal) {
+        let notify
+        let pending = false
+        navigation.addEventListener("navigate", event => {
+          const url = new URL(event.destination.url)
+          if (url.origin !== location.origin || url.protocol !== location.protocol ||
+              url.username || url.password || url.href.length > 2048) {
+            event.preventDefault()
+            if (notify) {
+              notify(true)
+              notify = undefined
+            } else pending = true
+          }
+        })
+        globalThis.nextRefusal = () => new Promise(resolve => {
+          if (pending) {
+            pending = false
+            resolve(true)
+          } else notify = resolve
+        })
+      }
+      globalThis.nextRefusal()
+    `,
+        },
+      ])
+      .then(
+        (denied) => {
+          if (denied && !wc.isDestroyed() && blocked()) subscribe();
+        },
+        () => {},
+      );
+  };
+  subscribe();
 }

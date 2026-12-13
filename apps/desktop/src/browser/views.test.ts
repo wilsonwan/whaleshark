@@ -4,7 +4,10 @@ import type { BrowserWindow } from "electron";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { browsers } from "./views";
 import { address } from "./address";
-import type { Target } from "./forwards";
+import { Forwards, type Target } from "./forwards";
+import type { Server } from "node:net";
+import { platformFor } from "../platform";
+import type { MachineRegistry } from "../ssh/machines";
 
 const origin = "http://127.0.0.1:5050";
 const target = { machine: "local", session: "abc", route: 1 };
@@ -98,7 +101,7 @@ afterEach(() => {
   vi.clearAllMocks();
   contents.length = 0;
 });
-function setup() {
+function fakeWindow() {
   const win = Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), {
       send: vi.fn(),
@@ -110,6 +113,10 @@ function setup() {
     getContentSize: () => [100, 100],
     contentView: { addChildView: vi.fn((_view: Native) => {}), removeChildView: vi.fn() },
   });
+  return win;
+}
+function setup() {
+  const win = fakeWindow();
   const route = new AbortController();
   let connected = true;
   const forwards = {
@@ -312,3 +319,201 @@ function defer() {
   });
   return { promise, resolve, reject };
 }
+
+test("a previous document cannot finish the pending navigation or cancel its deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  wc.emit("did-start-navigation", {
+    isMainFrame: true,
+    isSameDocument: false,
+    url: origin + "/next",
+  });
+  wc.emit("did-finish-load");
+  expect(b.last().state).toBe("loading");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(b.last().state).toBe("timeout");
+});
+
+test("a late failure for the same URL cannot close a successful retry", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  await b.request(load);
+  wc.finish();
+  wc.emit("did-fail-load", {}, -2, "private", wc.url, true);
+  await tick();
+  expect(b.last().state).toBe("loaded");
+  expect(wc.dead).toBe(false);
+});
+
+test("the document still reports blocked navigation after a toolbar fragment change", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  let block!: () => void;
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      block = () => resolve(true);
+    }),
+  );
+  wc.finish();
+  const text = origin + "/#hash";
+  await b.request({ ...load, text });
+  wc.emit("did-navigate-in-page", {}, text, true);
+  expect(b.last().state).toBe("loaded");
+  block();
+  await tick();
+  expect(b.last()).toMatchObject({ state: "blocked", address: text });
+});
+
+test("the first thirty seconds include partition preparation", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  const prepared = defer();
+  const p = partition();
+  p.setProxy.mockReturnValue(prepared.promise);
+  fromPartition.mockReturnValueOnce(p);
+  await b.request(load);
+  await vi.advanceTimersByTimeAsync(29000);
+  expect(contents).toHaveLength(0);
+  prepared.resolve();
+  await tick();
+  expect(contents[0]!.loadURL).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(b.last().state).toBe("timeout");
+  expect(contents[0]!.dead).toBe(true);
+});
+
+test("reserved ports and oversized input leave the safe view in place", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.title = "x".repeat(121);
+  wc.finish();
+  expect(b.last().title).toBe("x".repeat(120));
+  for (const port of [4000, 5000]) {
+    expect(await b.request({ ...load, text: "http://127.0.0.1:" + port })).toBeUndefined();
+    expect(wc.dead).toBe(false);
+  }
+  b.forwards.select.mockClear();
+  await b.request({ ...load, text: "x".repeat(2049) });
+  expect(b.forwards.select).not.toHaveBeenCalled();
+  expect(b.last().state).toBe("loaded");
+  wc.url = "http://127.0.0.1:4000/";
+  await b.command("reload");
+  expect(wc.reload).not.toHaveBeenCalled();
+  expect(wc.dead).toBe(true);
+});
+
+test("only the latest 128 notices remain after teardown", async () => {
+  const b = setup();
+  for (let i = 0; i < 129; i++) {
+    await b.request({ ...load, session: String(i) });
+    await tick();
+    contents.at(-1)!.emit("render-process-gone");
+  }
+  const status = (session: string) => b.request({ ...target, session, action: "status" });
+  expect(await status("0")).toBeUndefined();
+  expect(await status("1")).toMatchObject({ state: "failed" });
+  expect(await status("128")).toMatchObject({ state: "failed" });
+});
+
+test("membership is rechecked after pinning before creating native contents", async () => {
+  const b = setup();
+  const ready = defer();
+  const p = partition();
+  p.forceReloadProxyConfig.mockReturnValue(ready.promise);
+  fromPartition.mockReturnValueOnce(p);
+  const current = vi.fn(() => true);
+  b.forwards.select.mockReturnValueOnce({ url: new URL(origin), current, signal: b.route.signal });
+  await b.request(load);
+  await tick();
+  expect(p.forceReloadProxyConfig).toHaveBeenCalledOnce();
+  current.mockReturnValue(false);
+  ready.resolve();
+  await tick();
+  expect(contents).toHaveLength(0);
+});
+
+test("showing another native view hides the focused one and restores UI focus", async () => {
+  const b = setup();
+  for (const session of ["first", "second"]) {
+    await b.request({ ...load, session });
+    await tick();
+    contents.at(-1)!.finish();
+    await b.command("place", { rect, session });
+    await b.command("focus", { session });
+  }
+  expect(b.win.contentView.addChildView.mock.calls[0]![0].setVisible).toHaveBeenLastCalledWith(
+    false,
+  );
+  expect(b.win.webContents.focus).toHaveBeenCalledOnce();
+});
+
+test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
+  const scope = { ...target, machine: "aaaaaaaaaaaa" };
+  const directory = {
+    watching: true,
+    session: () => "present",
+    interrupted: () => undefined,
+    allowPortForwardStreams: true,
+  };
+  const connection = { machine: scope.machine, liveConnection: 1, directory, forwardClient: {} };
+  const signal = new AbortController().signal;
+  let changed!: () => void;
+  const registry = {
+    target: () => ({ active: true, route: 1, signal, connection }),
+    machines: {
+      onChange: (fn: () => void) => {
+        changed = fn;
+        return () => {};
+      },
+    },
+  };
+  const server = Object.assign(new EventEmitter(), {
+    listening: true,
+    listen: vi.fn(),
+    address: () => ({ address: "127.0.0.1", port: 5050 }),
+    close: vi.fn(),
+  });
+  const win = fakeWindow();
+  const forwards = new Forwards({
+    registry: registry as unknown as MachineRegistry,
+    commands: new WeakMap(),
+    platform: platformFor("win32"),
+    server: () => server as unknown as Server,
+    log: vi.fn(),
+    changed: () => manager.sync(),
+    open: (...args) => manager.open(...args),
+  });
+  const manager = browsers(win as unknown as BrowserWindow, forwards, 4000);
+  cleanups.push(() => {
+    manager.close();
+    forwards.close();
+  });
+  const id = await manager.request({ ...scope, action: "create", remote: 80, connection: 1 });
+  server.emit("listening");
+  const snapshot = await forwards.request({ ...scope, action: "list" });
+  if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
+  const generation = snapshot.rows[0]!.generation;
+  await manager.request({ ...scope, action: "open", id, generation });
+  await tick();
+  const wc = contents[0]!;
+  expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");
+  wc.finish();
+  expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "loaded" });
+  directory.allowPortForwardStreams = false;
+  changed();
+  expect(server.close).toHaveBeenCalledOnce();
+  expect(wc.dead).toBe(true);
+  expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "offline" });
+  await manager.request({ ...scope, action: "load", text: "5050", connection: 1 });
+  expect(contents).toHaveLength(1);
+});

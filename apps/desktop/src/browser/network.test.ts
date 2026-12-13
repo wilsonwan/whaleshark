@@ -42,6 +42,7 @@ test("only typed input accepts shorthand and both forms have a code point limit"
   const limit = (origin + "/").padEnd(2048, "a");
   expect(address(limit)?.href).toBe(limit);
   expect(address(limit + "a")).toBeUndefined();
+  expect(address(origin + "/" + "a".repeat(2048) + "/..")).toBeUndefined();
   expect(address(limit.slice(0, -1) + "é")).toBeUndefined();
   expect(address("http://localhost:65535", true)?.port).toBe("65535");
 });
@@ -87,6 +88,7 @@ test("the server cannot replace the connection policy and its own CSP still appl
     {
       "cOntent-security-Policy": ["script-src 'none'"],
       "CONNECTION-ALLOWLIST": ["*"],
+      "Connection-Allowlist-Report-Only": ["*"],
       Link: ["hint"],
       "Alt-Svc": ["other"],
       NEL: ["report"],
@@ -142,6 +144,7 @@ test("unverified proxy rules or an existing preload prevent use", async () => {
     resolveProxy: vi.fn(() => "DIRECT"),
   };
   await expect(pin(p as unknown as Session, origin, 4321)).rejects.toThrow();
+  expect(p.forceReloadProxyConfig).toHaveBeenCalledOnce();
   expect(p.setProxy).toHaveBeenCalledWith({
     mode: "fixed_servers",
     proxyRules: "http://127.0.0.1:4321",
@@ -151,4 +154,22 @@ test("unverified proxy rules or an existing preload prevent use", async () => {
     pin({ ...p, getPreloadScripts: () => [{}] } as unknown as Session, origin, 4321),
   ).rejects.toThrow();
   expect(p.setProxy).toHaveBeenCalledOnce();
+});
+
+test("only the guest load warning is filtered, and normal warning delivery resumes immediately", () => {
+  const wc = new EventEmitter();
+  guard(wc as WebContents, () => true, vi.fn());
+  const emit = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+  try {
+    const warning = "Failed to load URL: " + origin + "/ with error: ERR_EMPTY_RESPONSE";
+    wc.emit("did-fail-provisional-load", {}, -324, "ERR_EMPTY_RESPONSE", origin + "/", true);
+    process.emitWarning("unrelated", "electron");
+    process.emitWarning(warning, "electron");
+    expect(emit).toHaveBeenCalledExactlyOnceWith("unrelated", "electron");
+    expect(Reflect.get(process, "emitWarning")).toBe(emit);
+    process.emitWarning(warning, "electron");
+    expect(emit).toHaveBeenCalledTimes(2);
+  } finally {
+    emit.mockRestore();
+  }
 });

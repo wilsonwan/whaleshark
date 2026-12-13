@@ -31,14 +31,14 @@ const snapshot: Snapshot = {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const forward = () => button("Forward a port");
 const input = () => screen.getByRole("textbox", { name: "Remote port" });
-async function start(browser?: unknown) {
+async function start(browser?: unknown, session = target.session) {
   const workspace = createWorkspace({});
   const app = renderApp({ desktop: readDesktop({ browser }), workspace });
   const command = commandById("browser.show");
   expect(command.shortcut).toBeUndefined();
   expect(command.available()).toBe(false);
   await waitFor(() => expect(workspace.source.getState()?.sessions.length).toBeGreaterThan(0));
-  act(() => showView({ kind: "session", id: target.machine + "/" + target.session }));
+  act(() => showView({ kind: "session", id: target.machine + "/" + session }));
   act(() => {
     expect(runCommand(command)).toBe(true);
   });
@@ -245,18 +245,22 @@ test.each(["early", "late"])(
 );
 
 test("trusted toolbar keeps the committed address through edits, shortcuts and overlays", async () => {
+  const target = { machine: "000000000001", route: 1, session: "s05" };
   let emit!: (event: unknown) => void;
   const request = vi.fn(
     async (args: { action: string; bindings?: { key: string; ctrl: boolean }[] }) =>
-      args.action === "list" ? snapshot : args.action === "load",
+      args.action === "list" ? { ...snapshot, ...target } : args.action === "load",
   );
-  const { user } = await start({
-    request,
-    onChange: () => {},
-    onView(fn: typeof emit) {
-      emit = fn;
+  const { user } = await start(
+    {
+      request,
+      onChange: () => {},
+      onView(fn: typeof emit) {
+        emit = fn;
+      },
     },
-  });
+    target.session,
+  );
   const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
   expect(button("Reload").disabled).toBe(true);
   expect(button("Focus browser").disabled).toBe(true);
@@ -294,6 +298,9 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
     await user.keyboard(key);
     expect(request).toHaveBeenCalledWith(cmd(action));
   }
+  request.mockClear();
+  fireEvent.keyDown(field, { key: "F5", repeat: true });
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   await user.click(button("Focus browser"));
   expect(request).toHaveBeenCalledWith(cmd("focus"));
   act(() => emit({ ...current, shortcut: "escape" }));
@@ -310,6 +317,10 @@ test("trusted toolbar keeps the committed address through edits, shortcuts and o
   expect(screen.queryByText("stale")).toBeNull();
   await user.keyboard("{Control>}k{/Control}");
   await waitFor(() => expect(request).toHaveBeenCalledWith({ ...cmd("place"), rect: null }));
+  request.mockClear();
+  act(() => emit({ ...current, shortcut: 2 }));
+  fireEvent.keyDown(field, { key: "F5" });
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(button("Close browser"));
@@ -349,6 +360,7 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
     { state: "toString" },
     { address: view.address + "a" },
     { title: view.title + "b" },
+    { title: "x".repeat(121) },
     { shortcut: -1 },
     { shortcut: "key" },
     { forward: null },
