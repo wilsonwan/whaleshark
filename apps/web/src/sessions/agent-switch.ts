@@ -28,14 +28,22 @@ export function switchBlock(session: Session) {
 }
 
 /** Undefined if the server must decide, null if there is no safe mode. */
-export function switchMode(session: Session, agent: Agent, parent?: Session) {
+export function switchMode(
+  session: Session,
+  agent: Agent,
+  find: (id: string) => Session | undefined,
+) {
   if (!session.mode || !isPermissionMode(session.mode) || !agent.modes) return;
   const offered = agent.modes.map(({ mode }) => mode);
   if (!offered.every(isPermissionMode)) return;
   let ceiling = permissionModes.indexOf(session.mode);
-  if (session.parent) {
+  let id = session.parent;
+  // The server checks up to eight ancestors, the maximum subagentDepth.
+  for (let depth = 0; id && depth < 8; depth++) {
+    const parent = find(id);
     if (!parent?.mode || !isPermissionMode(parent.mode)) return;
     ceiling = Math.min(ceiling, permissionModes.indexOf(parent.mode));
+    id = parent.parent;
   }
   return startingMode(
     offered.filter((mode) => permissionModes.indexOf(mode) <= ceiling),

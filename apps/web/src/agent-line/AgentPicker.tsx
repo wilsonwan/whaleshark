@@ -1,12 +1,12 @@
 import { errorCode } from "@whaleshark/protocol";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useAgentList, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { modeName } from "../permissions/modes";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
 import {
   useConnection,
-  useSessionReference,
+  useSourceState,
   useSource,
   type Agent,
   type ConnectionStatus,
@@ -39,14 +39,19 @@ function options(list: AgentList, session: Session, known: Agent | null) {
     const name = list.status === "loading" ? (known?.name ?? session.agentName) : session.agent;
     items.push({ value: session.agent, label: cut(name, nameLimit), disabled: true });
   }
-  const labels = new Set<string>();
-  const duplicates = new Set<string>();
+  const groups = new Map<string, SelectItem<string>[]>();
   for (const item of items) {
-    if (labels.has(item.label)) duplicates.add(item.label);
-    labels.add(item.label);
+    const group = groups.get(item.label);
+    if (group) group.push(item);
+    else groups.set(item.label, [item]);
   }
-  for (const item of items) {
-    if (duplicates.has(item.label)) item.label += " (" + item.value + ")";
+  const collisions = Array.from(groups.values()).filter((group) => group.length > 1);
+  for (const group of collisions) {
+    for (const item of group) {
+      item.label += " (" + item.value + ")";
+      const conflict = groups.get(item.label);
+      if (conflict?.length === 1) collisions.push(conflict);
+    }
   }
   return items;
 }
@@ -81,6 +86,12 @@ interface Choice {
   failure?: string;
 }
 
+function AncestorReference({ id }: { id: string }) {
+  const source = useSource();
+  useEffect(() => source.showReference(id), [source, id]);
+  return null;
+}
+
 export function AgentPicker({ session }: { session: Session }) {
   const source = useSource();
   const connection = connectionId(useConnection());
@@ -88,9 +99,9 @@ export function AgentPicker({ session }: { session: Session }) {
   const known = useKnownAgent(source, session.agent);
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice>();
-  const [interrupted, setInterrupted] = useState<Choice>();
+  const [notice, setNotice] = useState<{ source: SessionSource; agent: string; message: string }>();
   const target = useKnownAgent(source, choice?.to.id ?? "");
-  const { state } = useSessionReference(choice && session.parent);
+  const state = useSourceState();
   const picker = useId();
   const description = useId();
   const cancel = useRef<HTMLButtonElement>(null);
@@ -107,8 +118,13 @@ export function AgentPicker({ session }: { session: Session }) {
             : list.status === "loading"
               ? "Loading agents…"
               : undefined));
-  const parent = state?.sessions.find((row) => row.id === session.parent);
-  const mode = target && switchMode(session, target, parent);
+  const ancestors = new Set<string>();
+  const mode =
+    target &&
+    switchMode(session, target, (id) => {
+      ancestors.add(id);
+      return state?.sessions.find((row) => row.id === id);
+    });
   const disabled = !!reason || !target || !canRun(target) || mode === null;
   const trigger = () => document.getElementById(picker);
   useLayoutEffect(() => {
@@ -126,11 +142,10 @@ export function AgentPicker({ session }: { session: Session }) {
     });
   }, [reason, picker, source, session.id]);
 
-  if (interrupted && (interrupted.source !== source || interrupted.from !== session.agent))
-    setInterrupted(undefined);
+  if (notice && (notice.source !== source || notice.agent !== session.agent)) setNotice(undefined);
   if (choice && (choice.source !== source || choice.connection !== connection)) {
-    if (pending && choice.source === source && choice.from === session.agent)
-      setInterrupted(choice);
+    if (pending && choice.source === source)
+      setNotice({ source, agent: session.agent, message: uncertain });
     setChoice(undefined);
   } else if (
     choice &&
@@ -140,6 +155,7 @@ export function AgentPicker({ session }: { session: Session }) {
       choice.to.name !== target.name ||
       list.status === "failed")
   ) {
+    if (choice.failure) setNotice({ source, agent: session.agent, message: choice.failure });
     setChoice(undefined);
   }
 
@@ -147,7 +163,7 @@ export function AgentPicker({ session }: { session: Session }) {
     if (reason || id === session.agent || list.status !== "listed") return;
     const to = list.agents.find((agent) => agent.id === id);
     if (to && canRun(to)) {
-      setInterrupted(undefined);
+      setNotice(undefined);
       setChoice({ source, connection, from: session.agent, to });
     }
   }
@@ -171,6 +187,9 @@ export function AgentPicker({ session }: { session: Session }) {
   const next = choice && <Revealed controls text={label(choice.to.id)} />;
   return (
     <>
+      {Array.from(ancestors, (id) => (
+        <AncestorReference key={id} id={id} />
+      ))}
       <Tooltip content={reason ?? "Switch agent"} side="top">
         <div
           className="@container w-48 max-w-full min-w-0"
@@ -196,9 +215,9 @@ export function AgentPicker({ session }: { session: Session }) {
           )}
         </div>
       </Tooltip>
-      {interrupted && (
-        <p role="alert" className="text-small text-error">
-          {uncertain}
+      {notice && (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          <Revealed controls text={notice.message} />
         </p>
       )}
       <Dialog

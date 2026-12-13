@@ -1096,7 +1096,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const chosen = agents.find((candidate) => candidate.id === agent);
     if (!chosen || !canRun(chosen))
       return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
-    const mode = switchMode(entry, chosen, entry.parent ? findAny(entry.parent) : undefined);
+    const mode = switchMode(entry, chosen, findAny);
     if (mode === null) return refusal(chosen.name + noSwitchMode, errorCode.modeUnavailable);
 
     const messages = timeline(session).items.filter(

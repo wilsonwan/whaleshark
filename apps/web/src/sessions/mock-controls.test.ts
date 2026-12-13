@@ -911,3 +911,25 @@ describe("switching the sample agent", () => {
     expect((await timeline()).at(-1)).toMatchObject({ handover: "You: " + text, leftOut: 1 });
   });
 });
+
+test("a sample switch respects the lowest mode across all eight ancestors", async () => {
+  const high = {
+    ...sampleAgents[0]!,
+    id: "high",
+    modes: [{ mode: "accept-edits", enforcedBy: "agent" }] as const,
+  };
+  const parents = Array.from({ length: 8 }, (_, i) =>
+    session("p" + i, {
+      mode: i === 7 ? "ask" : "auto",
+      parent: "p" + (i + 1),
+    }),
+  );
+  const { source, entry } = setUp([session("a", { mode: "auto", parent: "p0" }), ...parents], {
+    agents: [...sampleAgents, high],
+  });
+  expect(await source.switchAgent("a", "high")).toMatchObject({
+    failure: { code: "mode_unavailable" },
+  });
+  expect(await source.switchAgent("a", "sample-careful")).toMatchObject({ ok: true });
+  expect(entry().mode).toBe("ask");
+});

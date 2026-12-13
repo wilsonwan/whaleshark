@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
 import type { SessionSource } from "../sessions/data";
 import { closePalette, getOverlays } from "../shell/overlays";
@@ -9,11 +10,22 @@ interface Picker {
 }
 
 let enabled: Picker | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function setPicker(picker: Picker | null) {
+  enabled = picker;
+  for (const listener of listeners) listener();
+}
 
 export function registerAgentPicker(picker: Picker) {
-  enabled = picker;
+  setPicker(picker);
   return () => {
-    if (enabled === picker) enabled = null;
+    if (enabled === picker) setPicker(null);
   };
 }
 
@@ -25,6 +37,10 @@ function currentPicker() {
 }
 
 export const agentPickerAvailable = () => currentPicker() !== null;
+
+export function useAgentPickerAvailable() {
+  return useSyncExternalStore(subscribe, agentPickerAvailable, agentPickerAvailable);
+}
 
 export function openAgentPicker() {
   const picker = currentPicker();

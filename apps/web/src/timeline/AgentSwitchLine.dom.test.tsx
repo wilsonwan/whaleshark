@@ -69,3 +69,16 @@ test("two switches keep their own names and records, including exact markup, and
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(other));
 });
+
+test("the switch line distinguishes stored names that match after clipping", () => {
+  const name = "x".repeat(80);
+  const row = {
+    ...item,
+    from: { id: "one", name: name + "1" },
+    to: { id: "two", name: name + "2" },
+  };
+  render(<TimelineEntry item={row} now={3} header={false} />);
+  expect(
+    screen.getByRole("button", { name: "Show handover for " + name + "… (two)" }).textContent,
+  ).toBe("Switched from " + name + "… (one) to " + name + "… (two)");
+});
