@@ -18,8 +18,8 @@ import { sender, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { noScheduleMode, startMode } from "../tools/session-tools.ts";
 import { prefix, report, runCheck, stdoutLimit } from "./check.ts";
-import { scheduleDelivery, type Scheduled } from "./delivery.ts";
-import { newId, ScheduleStore, scriptCheck } from "./store.ts";
+import { DeliveryBlockedByMove, scheduleDelivery, type Scheduled } from "./delivery.ts";
+import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
 import { checkTime, nextTime } from "./time.ts";
 
 const unapproved = "its check script is not approved";
@@ -59,6 +59,8 @@ function checkSession({ target, createdBy }: Schedule) {
 }
 
 interface Job {
+  held?: boolean;
+  report?: HeldReport;
   schedule: Schedule;
   run: ScheduleRun;
 }
@@ -68,6 +70,7 @@ export class Schedules {
   #store: ScheduleStore;
   #clock: SessionClock;
   #waiting: Job[] = [];
+  #recovering = true;
   #active = new Map<Job, Promise<void>>();
   #stop = new AbortController();
   #rearm!: () => void;
@@ -86,6 +89,7 @@ export class Schedules {
       for (const id of ids) this.#store.prune(id);
       return runs;
     });
+    for (const job of this.#store.heldForMoves()) this.#waiting.push({ ...job, held: true });
     for (const run of interrupted) this.#log(run);
     for (const id of ids) this.#publish(id);
     this.#rearm();
@@ -238,7 +242,7 @@ export class Schedules {
   }
 
   delete(id: string) {
-    this.#store.remove(id);
+    inTransaction(this.#options.db, () => this.#store.remove(id));
     this.#waiting = this.#waiting.filter((job) => job.schedule.id !== id);
     this.#options.directory.put({ kind: "schedule", id, data: { removed: true } });
     this.#rearm();
@@ -263,7 +267,20 @@ export class Schedules {
   hasDelivery(session: string) {
     const targets = ({ schedule: { target }, run }: Job) =>
       target.kind === "self" ? target.session === session : run.session === session;
-    return this.#waiting.some(targets) || Array.from(this.#active.keys()).some(targets);
+    return (
+      this.#waiting.some((job) => !job.held && targets(job)) ||
+      Array.from(this.#active.keys()).some(targets)
+    );
+  }
+
+  resumeMoves(recovered = false) {
+    if (recovered) this.#recovering = false;
+    if (this.#recovering || this.#stop.signal.aborted) return;
+    for (const job of this.#waiting) {
+      if (job.held && !this.#options.sessions.moveBlocksDelivery(job.schedule.target))
+        job.held = false;
+    }
+    this.#pump();
   }
 
   earliest() {
@@ -296,13 +313,16 @@ export class Schedules {
       reason: missed ? "more than 12 hours late" : skipped ? unapproved : null,
       manual,
     };
+    const held = !missed && !skipped && this.#options.sessions.moveBlocksDelivery(schedule.target);
     const inserted = inTransaction(this.#options.db, () => {
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
-      return this.#store.insert(run);
+      if (!this.#store.insert(run)) return false;
+      if (held) this.#store.holdForMove(run.id, schedule);
+      return true;
     });
     if (inserted) {
       if (missed || skipped) this.#log(run);
-      else this.#waiting.push({ schedule, run });
+      else this.#waiting.push({ schedule, run, held });
     }
     this.#publish(schedule.id);
     return run;
@@ -312,10 +332,17 @@ export class Schedules {
     if (this.#stop.signal.aborted) return;
     this.#waiting.sort((a, b) => a.run.dueAt - b.run.dueAt);
     while (this.#active.size < 4 && this.#waiting.length) {
-      const job = this.#waiting.shift()!;
+      const next = this.#waiting.findIndex((job) => !job.held);
+      if (next < 0) break;
+      const job = this.#waiting.splice(next, 1)[0]!;
       const work = this.#run(job)
-        .then(() => {
+        .then((blocked) => {
           this.#active.delete(job);
+          if (blocked && !this.#stop.signal.aborted && this.#store.find(job.schedule.id)) {
+            this.#store.holdForMove(job.run.id, job.schedule, job.report);
+            job.held = this.#options.sessions.moveBlocksDelivery(job.schedule.target);
+            this.#waiting.push(job);
+          }
           this.#rearm();
           this.#pump();
         })
@@ -367,6 +394,8 @@ export class Schedules {
         prepare: async () => {
           const env = await environment();
           const cwd = await this.#folder(schedule, true);
+          if (sessions.moveBlocksDelivery(schedule.target)) throw new DeliveryBlockedByMove();
+          this.#store.releaseMove(run.id);
           return {
             shell: shell(),
             cwd,
@@ -378,15 +407,20 @@ export class Schedules {
       run.checkMs = result.checkMs;
       run.checkExit = result.checkExit;
       return result;
+    } catch (error) {
+      if (!(error instanceof DeliveryBlockedByMove))
+        run.checkMs = Math.max(0, this.#clock.now() - started);
+      throw error;
     } finally {
-      run.checkMs ??= Math.max(0, this.#clock.now() - started);
-      log(
-        `Schedule ${schedule.id} check exit ${run.checkExit ?? "unavailable"} in ${run.checkMs} ms`,
-      );
+      if (run.checkMs !== undefined)
+        log(
+          `Schedule ${schedule.id} check exit ${run.checkExit ?? "unavailable"} in ${run.checkMs} ms`,
+        );
     }
   }
 
-  async #run({ schedule, run }: Job) {
+  async #run(job: Job) {
+    const { schedule, run } = job;
     const { target, createdBy, modeCap } = schedule;
     const signal = this.#stop.signal;
     const from =
@@ -410,7 +444,8 @@ export class Schedules {
     let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
       if (schedule.check) {
-        const result = await this.#check(schedule, run, schedule.check.script);
+        if (this.#options.sessions.moveBlocksDelivery(target)) return true;
+        const result = job.report ?? (await this.#check(schedule, run, schedule.check.script));
         if (signal.aborted) return;
         if (result.kind !== "work") {
           run.endedAt = this.#clock.now();
@@ -424,6 +459,8 @@ export class Schedules {
           this.#publish(schedule.id);
           return;
         }
+        run.checkMs = result.checkMs;
+        run.checkExit = 0;
         retainOutput = (scrub) => {
           const clean = scrub(result.output);
           const output = prefix(clean, stdoutLimit);
@@ -462,7 +499,14 @@ export class Schedules {
       if (signal.aborted) return;
       if (!(error instanceof MethodError)) throw error;
       const owner = checkSession(schedule);
-      retainOutput?.((value) => (owner ? this.#options.sessions.scrubCheck(owner, value) : value));
+      const output = retainOutput?.((value) =>
+        owner ? this.#options.sessions.scrubCheck(owner, value) : value,
+      );
+      if (error instanceof DeliveryBlockedByMove) {
+        if (output !== undefined)
+          job.report = { kind: "work", checkMs: run.checkMs!, output, outputCut: run.outputCut! };
+        return true;
+      }
       const archived = error.code === errorCode.sessionArchived;
       const gone =
         target.kind === "self" &&

@@ -6,12 +6,16 @@ import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Project
+import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listCommands
+import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
 import io.github.wilsonwan.whaleshark.protocol.matches
@@ -20,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
+import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -87,6 +92,19 @@ class SessionActions(
 
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }
+
+    suspend fun folders(connection: Connected, path: String?, hidden: Boolean) =
+        withContext(dispatcher) { client.call(listFolders(path, hidden), writeOn = connection) }
+
+    suspend fun changeProject(
+        connection: Connected,
+        call: SessionCall<Project>,
+        eligible: () -> Boolean,
+    ) =
+        withContext(dispatcher) {
+            if (connection === client.online && eligible()) client.call(call, writeOn = connection)
+            else null
+        }
 
     suspend fun start(
         project: String,
@@ -189,6 +207,9 @@ class SessionActions(
 
         suspend fun setMode(session: String, mode: PermissionMode) =
             client.call(modeChange(session, mode), writeOn = connection)
+
+        suspend fun setTrust(id: String, trust: ProjectTrust) =
+            client.call(setProjectTrust(id, trust), writeOn = connection)
 
         suspend fun answer(
             session: String,

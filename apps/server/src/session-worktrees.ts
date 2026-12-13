@@ -28,6 +28,7 @@ export interface SessionWorktreesOptions {
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
+  moves?: import("./git-move.ts").SessionMoves;
   recovered?: () => void;
 }
 
@@ -74,21 +75,46 @@ export class SessionWorktrees {
     }
   }
 
+  async move(
+    params: ParsedParams<"sessions.moveToWorktree">,
+  ): Promise<Result<"sessions.moveToWorktree">> {
+    const { moves } = this.#options;
+    if (!moves) throw new Error("Moves are unavailable");
+    const id = randomUUID();
+    if (this.#starting.size >= maxWorktreeStarts) {
+      moves.refused(id, params.session);
+      throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
+    }
+    this.#starting.add(id);
+    try {
+      return await moves.move(id, params, this.#rolledBack);
+    } finally {
+      this.#starting.delete(id);
+    }
+  }
+
   async recover(): Promise<void> {
+    const moves = this.#options.moves?.pending();
     const left = new Map<string, StoredWorktree[]>();
     for (const stored of this.#store.worktreesIn(["creating"])) {
+      if (moves?.ids.has(stored.id)) continue;
       left.set(stored.repository, [...(left.get(stored.repository) ?? []), stored]);
     }
-    this.#rolledBack = Promise.all(
-      [...left.values()].map(async (records) => {
-        for (const stored of records) {
-          const plan = { ...stored, commit: stored.baseCommit };
-          if (await this.#rollBack(stored.project, plan)) {
-            this.#options.log(`Rolled back the worktree ${stored.id} that a start left unfinished`);
+    this.#rolledBack = Promise.all([
+      moves?.recover(),
+      Promise.all(
+        [...left.values()].map(async (records) => {
+          for (const stored of records) {
+            const plan = { ...stored, commit: stored.baseCommit };
+            if (await this.#rollBack(stored.project, plan)) {
+              this.#options.log(
+                `Rolled back the worktree ${stored.id} that a start left unfinished`,
+              );
+            }
           }
-        }
-      }),
-    );
+        }),
+      ),
+    ]);
     await this.#rolledBack;
     await this.#options.sessions.checkWorktrees();
     this.#options.recovered?.();

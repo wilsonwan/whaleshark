@@ -87,6 +87,7 @@ internal fun ShellScreen(shell: Shell) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
+    var management by rememberSaveable { mutableStateOf<String?>(null) }
     val permission =
         rememberLauncherForActivityResult(RequestPermission()) { granted ->
             if (!granted) shell.message.value = LAN_REFUSED
@@ -100,6 +101,7 @@ internal fun ShellScreen(shell: Shell) {
         } else shell.connect(entry.id)
     }
     val open: (MachineEntry) -> Unit = {
+        management = null
         selected = it.id
         session = null
         over = null
@@ -114,6 +116,10 @@ internal fun ShellScreen(shell: Shell) {
     }
     val back: () -> Unit = {
         when {
+            management != null -> {
+                val projects = machines?.find { it.entry.id == selected }?.sessions?.projects
+                if (management != "projects" || projects?.back() != true) management = null
+            }
             over != null -> over = null
             session != null -> session = null
             else -> selected = null
@@ -145,6 +151,7 @@ internal fun ShellScreen(shell: Shell) {
                 val panel = machine?.server
                 val inline =
                     key(panel) { machine?.state() }.needsServerCard() &&
+                        management == null &&
                         (opened == null || wide) &&
                         (over == null || (over == "new" && wide))
                 if (panel != null && (over == "server" || inline)) {
@@ -163,6 +170,7 @@ internal fun ShellScreen(shell: Shell) {
                         machine?.entry?.id?.let { "machine/$it" },
                         opened?.let { "session/$it" },
                         over,
+                        management,
                     )
                 val list: @Composable () -> Unit = {
                     MachinesList(
@@ -191,6 +199,8 @@ internal fun ShellScreen(shell: Shell) {
                             val current = machine
                             when (route) {
                                 "machines" -> list()
+                                "projects" -> current?.let { ProjectsScreen(it, back) }
+                                "agents" -> current?.let { AgentsScreen(it, back) }
                                 "server" -> current?.let { ServerScreen(it, dialogs, back) }
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
@@ -237,6 +247,8 @@ internal fun ShellScreen(shell: Shell) {
                                                     if (creating) null else create,
                                                     dialogs,
                                                     { over = "server" },
+                                                    { management = "projects" },
+                                                    { management = "agents" },
                                                 ) {
                                                     over = null
                                                     session = it

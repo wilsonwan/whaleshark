@@ -271,7 +271,7 @@ test("the socket refuses a signed-out agent even when no model is selected", asy
   await stop(server);
 });
 
-test.each([...new Set([24, scheduleCheckMigration - 1])])(
+test.each([24, scheduleCheckMigration - 1])(
   "the check migration from %i backs up unchecked schedules, claims and history",
   async (version) => {
     mkdirSync(dataDir, { mode: 0o700 });
@@ -299,16 +299,47 @@ test.each([...new Set([24, scheduleCheckMigration - 1])])(
         "INSERT INTO schedule_runs(id,schedule,due_at,started_at,ended_at,outcome,manual) VALUES(?,?,1,1,2,'started',0)",
       )
       .run(run, id);
+    const held = "c".repeat(22);
+    if (version === scheduleCheckMigration - 1) {
+      old.db
+        .prepare(
+          "INSERT INTO schedule_runs(id,schedule,due_at,started_at,outcome,manual) VALUES(?,?,2,2,'starting',0)",
+        )
+        .run(held, id);
+      old.db.prepare("INSERT INTO worktree_move_deliveries(run,definition) VALUES(?,?)").run(
+        held,
+        JSON.stringify({
+          ...definition,
+          id,
+          enabled: true,
+          nextDueAt: 900001,
+          updatedAt: 1,
+          disabledReason: null,
+        }),
+      );
+    }
     old.db.close();
     const { db, backupsFolder } = await openStorage({ ...options, migrations });
-    const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+    const backups = readdirSync(backupsFolder);
+    expect(backups).toEqual([expect.stringContaining(`server-v${version}-`)]);
+    const backup = new DatabaseSync(join(backupsFolder, backups[0]!), {
       readOnly: true,
     });
     try {
       expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+      expect(db.prepare("PRAGMA user_version").get()?.user_version).toBe(migrations.length);
       expect(() => backup.prepare("SELECT script FROM schedules")).toThrow();
-      expect(backup.prepare("SELECT id FROM schedule_runs").get()?.id).toBe(run);
+      expect(backup.prepare("SELECT id FROM schedule_runs WHERE id=?").get(run)?.id).toBe(run);
       const store = new ScheduleStore(db);
+      if (version === scheduleCheckMigration - 1) {
+        expect(backup.prepare("SELECT run FROM worktree_move_deliveries").get()?.run).toBe(held);
+        expect(store.heldForMoves()).toMatchObject([
+          {
+            run: { id: held, outcome: "starting" },
+            schedule: { id, prompt: definition.prompt },
+          },
+        ]);
+      }
       const schedule = store.get(id);
       expect(schedule).toEqual({
         ...definition,
@@ -322,6 +353,9 @@ test.each([...new Set([24, scheduleCheckMigration - 1])])(
       store.save({ ...schedule, name: "Edited" });
       expect(store.get(id).check).toBeNull();
       expect(store.runs({ id }).runs).toEqual([
+        ...(version === scheduleCheckMigration - 1
+          ? [expect.objectContaining({ id: held, outcome: "starting", endedAt: null })]
+          : []),
         {
           id: run,
           schedule: id,

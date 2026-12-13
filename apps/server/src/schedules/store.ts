@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import { z } from "zod";
 import {
   errorCode,
   scheduleSchema,
@@ -9,12 +10,22 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { stdoutLimit } from "./check.ts";
 
 export function newId() {
   return randomBytes(16).toString("base64url");
 }
 
 type Row = Record<string, SQLOutputValue>;
+
+const heldReport = z.object({
+  kind: z.literal("work"),
+  checkMs: scheduleRunSchema.shape.checkMs.unwrap(),
+  output: z.string().refine((text) => Buffer.byteLength(text) <= stdoutLimit),
+  outputCut: z.boolean(),
+});
+export type HeldReport = z.output<typeof heldReport>;
+const heldSchedule = scheduleSchema.extend({ report: heldReport.optional() });
 
 export function scriptCheck(script: string | null | undefined, approved: boolean) {
   return script == null
@@ -117,6 +128,11 @@ export class ScheduleStore {
   }
 
   remove(id: string) {
+    this.#db
+      .prepare(
+        "DELETE FROM worktree_move_deliveries WHERE run IN (SELECT id FROM schedule_runs WHERE schedule=?)",
+      )
+      .run(id);
     if (!this.#db.prepare("DELETE FROM schedules WHERE id=?").run(id).changes)
       throw new MethodError(errorCode.notFound, "No such schedule");
   }
@@ -178,11 +194,36 @@ export class ScheduleStore {
     return true;
   }
 
+  holdForMove(id: string, schedule: Schedule, report?: HeldReport) {
+    this.#db
+      .prepare(
+        "INSERT INTO worktree_move_deliveries(run,definition) VALUES(?,?) ON CONFLICT(run) DO UPDATE SET definition=excluded.definition",
+      )
+      .run(id, JSON.stringify({ ...schedule, report }));
+  }
+
+  heldForMoves() {
+    return this.#db
+      .prepare(`SELECT schedule_runs.*,definition FROM worktree_move_deliveries
+      JOIN schedule_runs ON schedule_runs.id=worktree_move_deliveries.run ORDER BY sequence`)
+      .all()
+      .map((row) => {
+        const { report, ...schedule } = heldSchedule.parse(JSON.parse(String(row.definition)));
+        return { run: readRun(row), schedule, report };
+      });
+  }
+
+  releaseMove(id: string) {
+    this.#db.prepare("DELETE FROM worktree_move_deliveries WHERE run=?").run(id);
+  }
+
   created(id: string, session: string) {
+    this.releaseMove(id);
     this.#db.prepare("UPDATE schedule_runs SET session=? WHERE id=?").run(session, id);
   }
 
   finish(run: ScheduleRun) {
+    this.releaseMove(run.id);
     const { stage, checkMs, checkExit, output, outputCut } = run;
     const result =
       checkMs === undefined
@@ -207,7 +248,7 @@ export class ScheduleStore {
   interrupt(now: number) {
     return this.#db
       .prepare(`UPDATE schedule_runs SET ended_at=?,outcome='interrupted',reason='the server stopped during the run'
-      WHERE ended_at IS NULL RETURNING *`)
+      WHERE ended_at IS NULL AND id NOT IN (SELECT run FROM worktree_move_deliveries) RETURNING *`)
       .all(now)
       .map(readRun);
   }

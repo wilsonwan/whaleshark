@@ -19,7 +19,7 @@ export interface Migration {
   run(db: DatabaseSync): undefined;
 }
 
-export const scheduleCheckMigration = 25;
+export const scheduleCheckMigration = 26;
 
 /** Every migration this server knows, in order. Fixed at build time. */
 export const migrations: readonly Migration[] = [
@@ -448,6 +448,33 @@ export const migrations: readonly Migration[] = [
         CREATE UNIQUE INDEX timed_runs ON schedule_runs (schedule, due_at) WHERE manual = 0;
         CREATE INDEX schedule_history ON schedule_runs (schedule, sequence DESC);
         CREATE INDEX pending_schedule_runs ON schedule_runs (schedule) WHERE ended_at IS NULL;
+      `);
+    },
+  },
+  {
+    number: 25,
+    name: "save unfinished moves into worktrees",
+    run(db) {
+      db.exec(`
+        CREATE TABLE worktree_move_deliveries (
+          run TEXT PRIMARY KEY,
+          definition TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE worktree_moves (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions (id),
+          phase TEXT NOT NULL CHECK (phase IN ('saving','saved','applied','done','failed')),
+          saved TEXT NOT NULL,
+          displacement TEXT,
+          applied_files INTEGER NOT NULL DEFAULT 0,
+          applied_index INTEGER NOT NULL DEFAULT 0,
+          rolled_back INTEGER NOT NULL DEFAULT 0,
+          index_cleared INTEGER NOT NULL DEFAULT 0,
+          cleared INTEGER NOT NULL DEFAULT 0,
+          leftovers TEXT NOT NULL DEFAULT '[]'
+        ) STRICT;
+        CREATE INDEX project_worktrees ON worktrees (project_id, created DESC, id DESC)
+          WHERE session_id IS NOT NULL;
       `);
     },
   },
