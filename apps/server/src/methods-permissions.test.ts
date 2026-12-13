@@ -132,6 +132,8 @@ describe("settings.update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -150,6 +152,8 @@ describe("settings.update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { subagentSettings, priceOverridesSchema, type PriceRow } from "./directory.ts";
+import {
+  agentSettingsAccessSchema,
+  agentAnswerScopeSchema,
+  subagentSettings,
+  priceOverridesSchema,
+  type PriceRow,
+} from "./directory.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 import { branchPrefixSchema, worktreeFolderSchema } from "./worktrees.ts";
@@ -19,6 +25,8 @@ export type SettingsValues = {
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
   allowPortForwardStreams?: boolean;
+  agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
+  agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
 };
 
 /** Each setting to change. At least one is required, and a name this version does not know fails. */
@@ -38,6 +46,8 @@ export const settingsUpdateParamsSchema = z
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
     allowPortForwardStreams: z.boolean().optional(),
+    agentSettingsAccess: agentSettingsAccessSchema.optional(),
+    agentAnswerScope: agentAnswerScopeSchema.optional(),
   })
   .refine(
     (params) =>
@@ -53,7 +63,9 @@ export const settingsUpdateParamsSchema = z
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
       params.branchPrefix !== undefined ||
-      params.allowPortForwardStreams !== undefined,
+      params.allowPortForwardStreams !== undefined ||
+      params.agentSettingsAccess !== undefined ||
+      params.agentAnswerScope !== undefined,
     "expected at least one setting",
   );
 
