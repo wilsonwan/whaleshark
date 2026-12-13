@@ -68,12 +68,14 @@ const feed = (key = keyText, platform: "linux" | "windows" = "linux") =>
 test.each(["linux", "windows"] as const)(
   "pins signed %s files to the discovered tag and uses an isolated TLS agent",
   async (platform) => {
-    replies.push(latest, redirect(asset), text(sums), text(armour()), text(linux));
+    const name = payload(version).find((file) => file.group === platform)!.name;
+    replies.push(latest, redirect(asset), text(sums), text(armour()), text(name));
     const api = feed(keyText, platform);
     const offer = await api.check(signal);
     expect(offer).toEqual({
       version,
-      digest: hash(payload(version)[platform === "linux" ? 0 : 1].name),
+      digest: hash(name),
+      ...(platform === "windows" && { serverDigest: hash("server-release.json") }),
     });
     expect(calls).toEqual([
       releases + "/latest",
@@ -82,15 +84,9 @@ test.each(["linux", "windows"] as const)(
       origin + "SHA256SUMS.sig",
     ]);
     const receive = vi.fn(async () => {});
-    if (platform === "linux") {
-      await api.image(offer!, signal, receive);
-      expect(calls.at(-1)).toBe(origin + linux);
-      expect(receive).toHaveBeenCalledExactlyOnceWith(
-        Buffer.from(linux),
-        linux.length,
-        linux.length,
-      );
-    } else expect(() => api.image(offer!, signal, receive)).toThrow();
+    await api.image(offer!, signal, receive);
+    expect(calls.at(-1)).toBe(origin + name);
+    expect(receive).toHaveBeenCalledExactlyOnceWith(Buffer.from(name), name.length, name.length);
     expect(new Set(connect.mock.calls.map(([, options]) => options.agent)).size).toBe(calls.length);
     for (const { value } of connect.mock.results) expect(value.maxHeadersCount).toBe(0);
     for (const [, options] of connect.mock.calls) {
