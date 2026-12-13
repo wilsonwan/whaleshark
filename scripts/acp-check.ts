@@ -16,6 +16,7 @@ import {
 } from "../apps/server/src/raw-log.ts";
 import type {
   Agent,
+  AgentModel,
   ClientConnection,
   SessionState,
   TimelineItem,
@@ -661,6 +662,7 @@ export function configurationNotes(before: Configuration, after: Configuration):
 }
 
 interface TurnOptions {
+  pinned?: AgentModel;
   timing?: Timing;
   announce?: (name: string) => void;
   person?: AnswerOptions;
@@ -781,7 +783,7 @@ export async function runTurns(
     results.push(
       judgement("model listing and cleanup", hooks.models ? models.length > 0 : "unsupported"),
     );
-  const [first] = models;
+  const first = options.pinned ?? models[0];
   const { session } = await client.call("sessions.start", {
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
@@ -840,6 +842,7 @@ export async function runTurns(
         readEntries,
         models,
         options.announce,
+        !!options.pinned,
       )
     : undefined;
   results.push(...(extra?.results ?? []));
@@ -980,6 +983,18 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
+    let pinned: AgentModel | undefined;
+    if (env.CHECK_MODEL !== undefined) {
+      if (checked.hooks.models) {
+        const { models } = await connection.client.call("agents.models", { agent: agentId });
+        pinned = models.find((row) => row.id === env.CHECK_MODEL);
+        if (!pinned) {
+          out("FAIL  CHECK_MODEL is not offered by the agent.");
+          return 1;
+        }
+        out("CHECK_MODEL " + oneLine(pinned.id));
+      } else out("CHECK_MODEL is not applicable to this agent.");
+    }
     if (options.usage) {
       const { checkAcpUsage } = await import("./acp-usage-check.ts");
       const passed = await checkAcpUsage(
@@ -992,6 +1007,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         controller.signal,
         out,
         options.env,
+        pinned?.id,
       );
       connection.close();
       connection = undefined;
@@ -1063,6 +1079,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       out("Grok Build " + (agent?.version ?? "unknown") + " · grok " + grok.args.join(" "));
     }
     const turns: TurnOptions = {
+      pinned,
       timing: options.timing,
       announce,
       person: {
@@ -1082,6 +1099,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         return entries;
       };
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {
+        model: pinned?.id,
         project,
         trustProject,
         readEntries: checkingGrok ? approvalEntries : readEntries,
@@ -1113,6 +1131,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           "ask",
           timing,
           grok.id,
+          { model: pinned?.id },
         );
         const stopped = await stopTurn(
           connection.client,
@@ -1243,6 +1262,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
             mode,
             turns.person!.timing,
             copilot.id,
+            { model: pinned?.id },
           );
           const before = (await readEntries()).length;
           const reply = await checkedTurns(connection.client, view, id, turns).plain(

@@ -727,6 +727,56 @@ export const standInScripts: Record<string, StandInScript> = {
       },
     };
   },
+  async "agy-command"(player) {
+    const command = player.prompt.startsWith("Run this exact")
+      ? player.prompt.split(": ")[1]!
+      : "cat notes.txt";
+    const toolCallId = player.callId();
+    const tool = { toolCallId, kind: "execute", title: command };
+    await player.update({ sessionUpdate: "tool_call", ...tool, status: "in_progress" });
+    let chosen = "allow_once";
+    if (player.mode() !== "auto") {
+      await player.update({ sessionUpdate: "tool_call_update", toolCallId, status: "pending" });
+      const options = permissionOptions("allow_once,reject_once");
+      chosen = chosenKind(
+        await player.request("session/request_permission", {
+          sessionId: player.sessionId,
+          toolCall: {
+            ...tool,
+            rawInput: {
+              CommandLine: command,
+              WaitMsBeforeAsync: 987654321,
+              toolSummary: "summary-canary",
+            },
+          },
+          options,
+        }),
+        options,
+      );
+      await player.update({ sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+    }
+    const allowed = chosen === "allow_once";
+    const file = command.split("> ")[1];
+    if (
+      allowed &&
+      file &&
+      [
+        "command-approved.txt",
+        "command-denied.txt",
+        "command-full.txt",
+        "command-auto.txt",
+      ].includes(file)
+    )
+      writeFileSync(join(player.folder, file), "whaleshark", { flag: "wx" });
+    await player.update({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: allowed ? "completed" : "failed",
+      ...(allowed && { rawOutput: { exitCode: 0 }, content: contentOf(commandOutput) }),
+    });
+    await say(player, [askText(chosen)], toolCallId);
+    return { stopReason: "end_turn" };
+  },
   async "grok-check"(player) {
     const text = player.prompt;
     if (text.startsWith("Create a file named "))
@@ -752,6 +802,33 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async check(player) {
+    if (player.args[0] === "acp") {
+      await player.update({ sessionUpdate: "usage_update", used: 4, size: 100 });
+      if (player.prompt.startsWith("Run ")) return standInScripts["agy-command"]!(player);
+      if (player.prompt.startsWith("Create a file named edited.txt")) {
+        const path = "edited.txt";
+        writeFileSync(join(player.folder, path), addedText, { flag: "wx" });
+        await runTool(
+          player,
+          {
+            title: "Create " + path,
+            kind: "edit",
+            rawInput: { Path: path, Content: addedText },
+            content: [{ type: "diff", path, oldText: null, newText: addedText }],
+          },
+          {},
+        );
+        return { stopReason: "end_turn" };
+      }
+      if (player.prompt.includes("mentioned.txt")) {
+        await say(player, ["nautilus red"], "mention");
+        return { stopReason: "end_turn" };
+      }
+      if (player.prompt.includes("just ok")) {
+        await say(player, ["ok"], "reply");
+        return { stopReason: "end_turn" };
+      }
+    }
     if (player.prompt.startsWith("Create a file named "))
       return askTool(player, { command: "edit", path: player.prompt.split(" ")[4] });
     if (player.prompt.startsWith("List the names")) {
@@ -1653,6 +1730,8 @@ export const startScripts: ReadonlySet<string> = new Set([
   "auth-required",
   "no-image",
   "no-model",
+  "reset-model",
+  "invalid-level",
   "flat",
   "refuse-level",
   "restore-fails",

@@ -129,7 +129,8 @@ const [
 const capabilities = new Set(capabilityList.split(","));
 const grok = hookArgs.join(" ") === "agent --no-leader stdio";
 const copilot = hookArgs[0] === "--acp";
-const check = (copilot || grok) && capabilities.has("check");
+const agy = hookArgs[0] === "acp";
+const check = (agy || copilot || grok) && capabilities.has("check");
 
 if (hookArgs.includes("--version")) {
   if (hookArgs.includes("--acp") || hookArgs.includes("agent")) process.exit(1);
@@ -164,17 +165,19 @@ const title = hookArgs.includes("--isolated-title")
   : undefined;
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
-let selected = startScript === "priced" ? "gpt-5.6-sol" : "one";
-let level = "low";
+let selected = agy ? "gemini-4-neon" : startScript === "priced" ? "gpt-5.6-sol" : "one";
+let level = agy ? "high" : "low";
 let authenticated = false;
-const ids = [
-  ...(startScript === "priced" ? [selected] : []),
-  "one",
-  "two",
-  "three",
-  "four",
-  ...(copilot ? ["auto"] : []),
-];
+const ids = agy
+  ? ["gemini-4-neon", "claude-sonnet-5-5", ...Array.from({ length: 6 }, (_, i) => "fixture-" + i)]
+  : [
+      ...(startScript === "priced" ? [selected] : []),
+      "one",
+      "two",
+      "three",
+      "four",
+      ...(copilot ? ["auto"] : []),
+    ];
 function modelState() {
   const choices = ids.map((value) => ({
     value,
@@ -183,13 +186,13 @@ function modelState() {
   }));
   return [
     {
-      id: listing === "moved-selector" && selected !== "one" ? "changed" : "engine",
+      id: agy ? "model" : listing === "moved-selector" && selected !== "one" ? "changed" : "engine",
       type: "select",
       category: "model",
       name: "Model",
       currentValue: startScript === "wrong-model" ? "one" : selected,
       options:
-        copilot || startScript === "flat"
+        agy || copilot || startScript === "flat"
           ? choices
           : [0, 2].map((index) => ({
               group: String(index),
@@ -201,12 +204,18 @@ function modelState() {
       ? []
       : [
           {
-            id: "effort-" + selected,
+            id: agy ? "thought_level" : "effort-" + selected,
             type: "select",
             category: "thought_level",
             name: "Thinking",
             currentValue: level,
-            options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+            options: [
+              "low",
+              "medium",
+              "high",
+              ...(agy ? ["xhigh"] : []),
+              ...(startScript === "invalid-level" ? ["bad\nlevel"] : []),
+            ].map((value) => ({ value, name: value })),
           },
         ]),
   ];
@@ -321,7 +330,7 @@ function modeState(): Record<string, unknown> {
   };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
-      ...(conversation && startScript !== "no-model" ? modelState() : []),
+      ...((agy || conversation) && startScript !== "no-model" ? modelState() : []),
       {
         id: "mode",
         name: "Mode",
@@ -390,7 +399,11 @@ let modeSet = copilot
     : startScript === "plan" || startScript === "missing-selected"
       ? modeUri("plan")
       : agentId
-  : undefined;
+  : agy
+    ? startScript === "mode-refused"
+      ? "auto"
+      : "default"
+    : undefined;
 let interactive = !copilot;
 let initializeParams: unknown;
 let projectConfig: unknown;
@@ -461,6 +474,8 @@ async function play(
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };
   running = turn;
+  if (agy && capabilities.has("record-model"))
+    appendFileSync(join(homedir(), "prompt-models"), selected + "\n");
   const turns = turnsOf(sessionId) ?? 0;
   if (copilot && turns === 0) writeFileSync(join(sessionsFolder, sessionId), "0");
   const signal = deaf ? undefined : cancel.signal;
@@ -873,7 +888,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         mode: "form",
         requestedSchema: { type: "object", properties: { note: { type: "string" } } },
       });
-    if (startScript === "trust-ask" || check || title === "early-permission") {
+    if (startScript === "trust-ask" || (check && !agy) || title === "early-permission") {
       const trust = trustPermission(sessionId, process.cwd());
       if (process.env.STAND_IN_USAGE) {
         Object.assign(trust.toolCall.rawInput, {
@@ -925,7 +940,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (sessionId === undefined) return sessionNotFound(id);
     if (copilot && method === "session/load" && !statSync(join(sessionsFolder, sessionId)).size)
       return sessionNotFound(id);
-    if (check)
+    if (check && !agy)
       await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
         _meta: { requestId: id },
@@ -937,7 +952,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
     if (
-      conversation &&
+      (agy || conversation) &&
       params?.configId !== "allow_all" &&
       params?.configId !== "mode" &&
       method === "session/set_config_option"
@@ -954,13 +969,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       }
       if (startScript === "held-model") await untilReleased();
       const value = String(params?.value);
-      if (params?.configId === "engine" && ids.includes(value)) {
+      if (params?.configId === (agy ? "model" : "engine") && ids.includes(value)) {
         if (value === "one" && startScript === "restore-fails")
           return fail(id, -32602, "Cannot restore");
-        selected = value;
-        level = "low";
+        if (startScript !== "unconfirmed") selected = value;
+        level = agy ? "high" : "low";
       } else if (
-        params?.configId === "effort-" + selected &&
+        params?.configId === (agy ? "thought_level" : "effort-" + selected) &&
         startScript !== "refuse-level" &&
         startScript !== "restore-fails"
       )
@@ -977,6 +992,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (copilot && params?.configId === "allow_all") {
       if (confirmationScript !== "unconfirmed") allowAll = String(params.value);
     } else modeSet = String(params?.modeId ?? params?.value);
+    if (startScript === "reset-model") selected = "gemini-4-neon";
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
     if (method === "session/set_mode") {

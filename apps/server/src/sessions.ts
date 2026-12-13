@@ -1914,6 +1914,17 @@ export class Sessions implements ToolSessions {
   }
 
   #live(record: SessionRecord): Live {
+    if (record.agent === "antigravity" && record.mode === "ask") {
+      inTransaction(this.#options.db, () => {
+        this.#store.setMode(record.id, "accept-edits");
+        this.#recoverNotice(
+          record,
+          "Antigravity does not offer ask. This session now uses accept-edits.",
+          this.#clock.now(),
+        );
+      });
+      record = { ...record, mode: "accept-edits", seq: record.seq + 1 };
+    }
     const feed = new TimelineFeed(record.id, this.#options.directory.epoch);
     const secrets = new GivenSecrets();
     const timeline = new Timeline({

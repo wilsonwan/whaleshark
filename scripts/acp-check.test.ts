@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { acpStandInPath, acpStandInVersion } from "../apps/server/src/test-setups.ts";
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messageEvidence, refined, secretResult, checkTools } from "./acp-tools-check.ts";
@@ -17,6 +18,7 @@ import {
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import type { Agent, ItemContent, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
+  runAcpCheck,
   changedWord,
   checkAgentsList,
   checkCommand,
@@ -936,3 +938,79 @@ describe("the tools and titles check", () => {
     expect(answered).toBe(false);
   });
 });
+
+test.each(["base", "pinned", "approvals", "unknown", "usage"])(
+  "Antigravity check with the stand-in: %s",
+  async (scenario) => {
+    const home = mkdtempSync(join(tmpdir(), "a-"));
+    try {
+      const shell = join(home, "shell");
+      const executable = (path: string, text: string) =>
+        writeFileSync(path, "#!/bin/sh\n" + text + "\n", { mode: 0o700 });
+      executable(shell, 'exec /bin/sh -c "$3"');
+      executable(join(home, "env"), 'exec /usr/bin/env "$@"');
+      executable(
+        join(home, "agy"),
+        `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,delete,record-model "$@"`,
+      );
+      const lines: string[] = [];
+      const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
+      const exit = await runAcpCheck({
+        agent: "antigravity",
+        root: home,
+        approvals: scenario === "approvals",
+        usage: scenario === "usage",
+        env: {
+          HOME: home,
+          PATH: home,
+          SHELL: shell,
+          TMPDIR: home,
+          ...(scenario !== "base" && { CHECK_MODEL: selected }),
+        },
+        out: (line) => lines.push(line),
+        timing: { turnMs: 8000, stopMs: 4000 },
+        answer: async ({ details }) => {
+          if (details.kind !== "approval") throw new Error("Unexpected question");
+          return {
+            kind: "approval",
+            choice: details.choices.find((c) => c.allows === !details.title.includes("denied"))!.id,
+          };
+        },
+      });
+      const report = lines.join("\n");
+      const log = join(home, "prompt-models");
+      if (scenario === "unknown") {
+        expect(exit, report).toBe(1);
+        expect(report).toContain("not offered");
+        expect(existsSync(log)).toBe(false);
+        return;
+      }
+      const ids = readFileSync(log, "utf8").trim().split("\n");
+      if (scenario !== "base") {
+        expect(lines[0]).toContain(selected);
+        expect(new Set(ids)).toEqual(new Set([selected]));
+        expect(report).not.toContain("model switch");
+      }
+      expect(exit, report).toBe(0);
+      if (scenario === "approvals") {
+        expect(ids).toHaveLength(5);
+        for (const step of [
+          "accept-edits",
+          "approve command",
+          "deny command",
+          "auto command",
+          "full-access command",
+        ])
+          expect(report).toContain("pass  " + step);
+        expect(report).not.toContain("Running approval");
+      } else if (scenario !== "usage") {
+        expect(report).toContain("pass  turn 2: a command");
+        expect(report).toContain("pass  model listing");
+        if (scenario === "base") expect(report).toContain("pass  model switch");
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

@@ -264,6 +264,7 @@ export async function checkAcpUsage(
   signal: AbortSignal,
   out: (line: string) => void,
   env?: NodeJS.ProcessEnv,
+  model?: string,
 ) {
   if (!(await checkPlan(hooks, signal, out, env))) {
     out("FAIL  Plan limits or read isolation");
@@ -288,6 +289,7 @@ export async function checkAcpUsage(
     hooks.modes?.["full-access"] ? "full-access" : "ask",
     timing,
     hooks.id,
+    { model },
   );
   await client.call("sessions.rename", { session, title: "ACP usage check" });
   const since = Date.now();

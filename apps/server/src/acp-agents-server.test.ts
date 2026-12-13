@@ -77,7 +77,6 @@ function listing(
     permissionModes: [
       ...(hooks === antigravity
         ? [
-            { mode: "ask", enforcedBy: "agent" },
             { mode: "accept-edits", enforcedBy: "agent" },
             { mode: "auto", enforcedBy: "agent" },
           ]
@@ -92,7 +91,7 @@ function listing(
     ],
     capabilities:
       hooks === antigravity
-        ? { ...noCapabilities, images: true, contextUsage: true }
+        ? { ...noCapabilities, models: true, images: true, contextUsage: true }
         : hooks === copilot
           ? { ...noCapabilities, limits: true, commands: true, compact: true, contextUsage: true }
           : noCapabilities,

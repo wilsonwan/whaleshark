@@ -1,6 +1,8 @@
 import { isObject } from "./acp-updates.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 
+const commandField = "CommandLine";
+
 export const antigravity: AcpHooks = {
   id: "antigravity",
   name: "Antigravity",
@@ -13,11 +15,16 @@ export const antigravity: AcpHooks = {
   program: { file: "agy" },
   args: ["acp"],
   images: true,
+  models: true,
+  inspectLevels: true,
+  sessionModelDefaults: true,
+  commandField,
+  omitInputFields: ["WaitMsBeforeAsync", "toolSummary"],
   contextUsage: true,
   hiddenCommands: ["plan", "mode", "model", "effort", "permissions", "sandbox", "trust"],
   minimumVersion: "antigravity",
   signedIn: { args: ["login", "--status"], signedIn: [0], signedOut: [1] },
-  modes: { ask: "default", "accept-edits": "accept-edits", auto: "auto", "full-access": "app" },
+  modes: { "accept-edits": "default", auto: "auto", "full-access": "app" },
   untrusted: "refuse",
   modeAllowed(mode, options) {
     return options.every((option) => {
@@ -27,7 +34,7 @@ export const antigravity: AcpHooks = {
         return value === false || value === "off" || value === "false";
       if (option.id !== "toolPermission" || value === "request-review") return true;
       if (value === "proceed-in-sandbox") return mode === "auto";
-      return value === "strict" && mode === "ask";
+      return false;
     });
   },
   tool(call, mapped) {
@@ -38,20 +45,15 @@ export const antigravity: AcpHooks = {
     )
       return;
     const input: unknown = JSON.parse(call.input.json);
-    if (
-      input &&
-      typeof input === "object" &&
-      "CommandLine" in input &&
-      typeof input.CommandLine === "string"
-    ) {
+    if (isObject(input) && typeof input[commandField] === "string" && input[commandField].trim()) {
       return {
         kind: "command",
-        command: input.CommandLine,
+        command: input[commandField],
         exitCode: call.output.exitCode,
         output: mapped.output,
         outputTruncated: mapped.outputTruncated,
       };
     }
   },
-  fullAccessBase: "accept-edits",
+  fullAccessBase: "default",
 };

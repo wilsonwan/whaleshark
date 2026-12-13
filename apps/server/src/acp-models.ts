@@ -119,6 +119,10 @@ export class AcpModels {
     this.#show = show;
   }
 
+  get selection() {
+    return effective(this.#state);
+  }
+
   observe(answer: unknown, fresh = false) {
     const state = modelOptions(answer);
     this.#state = state;
@@ -151,6 +155,12 @@ export class AcpModels {
     const desired =
       level ??
       (this.#initial?.model === target ? this.#initial.level : this.#hooks.defaults?.level(target));
+    if (
+      this.#hooks.sessionModelDefaults &&
+      level !== null &&
+      !this.#state.current?.thinkingLevels.some((row) => row.id === level)
+    )
+      return refused;
     let wrote = false;
     let uncertain = false;
     const write = async (
@@ -201,7 +211,7 @@ export class AcpModels {
         return false;
       const next = this.#state;
       if (!next?.current || next.current.id !== id || next.ambiguous) return false;
-      if (thinking === undefined) return !next.levelId;
+      if (thinking === undefined) return !next.levelId || this.#hooks.sessionModelDefaults === true;
       if (next.current.defaultThinkingLevel === thinking) return true;
       if (
         !thinking ||

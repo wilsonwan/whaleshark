@@ -689,7 +689,7 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
     const results = await runApprovalChecks(
       { call } as unknown as Pick<ClientConnection, "call">,
       view,
-      antigravity,
+      { ...antigravity, modes: { ...antigravity.modes, ask: "default" } },
       {
         project,
         trustProject,
