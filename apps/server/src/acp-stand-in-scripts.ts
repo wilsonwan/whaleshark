@@ -767,6 +767,8 @@ export const standInScripts: Record<string, StandInScript> = {
           existsSync(join(player.folder, "AGENTS.md")) &&
           existsSync(join(player.folder, ".github", "mcp.json"));
         await say(player, [trusted ? "Hello brindlefluke" : "ok"], "reply");
+        if (player.environmentNames.includes("STAND_IN_USAGE"))
+          return standInScripts["copilot-usage"]!(player);
         break;
       }
       case 1: {
@@ -809,6 +811,39 @@ export const standInScripts: Record<string, StandInScript> = {
     await say(player, ["Background work started."], "background");
     await untilReleased(player);
     return { stopReason: "end_turn" };
+  },
+  async "copilot-usage"(player) {
+    const second = player.prompt.endsWith("second") || player.prompt === "/compact";
+    if (player.prompt.endsWith("wait")) {
+      await say(player, ["Waiting for cancellation"], "wait");
+      await interrupted(player.signal);
+    }
+    await player.update({
+      sessionUpdate: "usage_update",
+      used: second ? 16861 : 17983,
+      size: 200000,
+    });
+    if (player.prompt.includes("switch")) await player.reroute();
+    return {
+      stopReason: "end_turn",
+      usage: second
+        ? {
+            inputTokens: 33682,
+            outputTokens: 10,
+            totalTokens: 33692,
+            thoughtTokens: 0,
+            cachedReadTokens: 16816,
+            cachedWriteTokens: 16860,
+          }
+        : {
+            inputTokens: 16819,
+            outputTokens: 5,
+            totalTokens: 16824,
+            thoughtTokens: 0,
+            cachedReadTokens: 0,
+            cachedWriteTokens: 16816,
+          },
+    };
   },
   async "copilot-event"(player) {
     await player.write({
@@ -880,6 +915,8 @@ export const standInScripts: Record<string, StandInScript> = {
       size: 100,
       cost: { amount: player.turns + 1, currency: "USD" },
     });
+    if (player.environmentNames.includes("STAND_IN_USAGE"))
+      return standInScripts["copilot-usage"]!(player);
     return { stopReason: "end_turn" };
   },
   async "usage-cost"(player) {
@@ -1578,6 +1615,7 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "priced",
   "limit-compact",
   "start-eof",
   "start-plan-reply",

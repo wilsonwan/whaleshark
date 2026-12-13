@@ -332,6 +332,32 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun secretWordsAreMarkedInThePanelSheetAndRecord() = runTest {
+        val machine = open(0)
+        machine.showRequest(
+            1,
+            buildJsonObject {
+                put("kind", "secret")
+                put("label", "Token$marker")
+                put("reason", "Download$marker")
+            },
+        )
+        settle()
+        panelText("Token$spoken").assertExists()
+        panelText("Download$spoken").assertExists()
+        await(hasContentDescription("Token$spoken\nWaiting for you"))
+        tag("give-secret").performScrollTo().performClick()
+        await(hasTestTag("provide-secret"))
+        for (word in listOf("Token$spoken", "Download$spoken")) compose
+            .onNode(hasText(word) and hasAnyAncestor(isDialog()))
+            .assertExists()
+        tag("cancel-secret").performScrollTo().performClick()
+        tag("decline-secret").performScrollTo().performClick()
+        settle()
+        await(hasContentDescription("Token$spoken\nDeclined"))
+    }
+
+    @Test
     fun editShowsTwoHundredLinesAndServerOmissions() = runTest {
         val machine = open(0)
         for (n in 200..201) {

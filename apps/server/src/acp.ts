@@ -159,7 +159,13 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   );
   return {
     ...(title && { title }),
-    ...(hooks.readLimits && { readLimits: acpLimits(hooks.readLimits, locate) }),
+    ...(hooks.readLimits && {
+      readLimits: acpLimits(hooks.readLimits, async (options) => {
+        if (!hooks.limitsEnv) return { program: locate(options.env), env: options.env };
+        const env = { ...options.env, ...hooks.limitsEnv };
+        return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
+      }),
+    }),
     ...(hooks.tools && { tools: "http" }),
     id: hooks.id,
     ...(hooks.setup && {
@@ -947,7 +953,8 @@ class AcpSession implements AdapterSession {
     const sessionId = this.#sessionId;
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
-    if (this.#hooks.reportsCost) this.#mapping.startUsage(sessionId, this.#open);
+    if (this.#hooks.reportsCost || this.#hooks.promptUsage)
+      this.#mapping.startUsage(sessionId, this.#open, this.#hooks.promptUsage);
     this.#prompted = true;
     this.#answered = false;
     this.#steering =
@@ -957,6 +964,7 @@ class AcpSession implements AdapterSession {
       .then(
         (result) => {
           if (this.#phase.type !== "prompting") return;
+          this.#mapping.promptUsage(result);
           const tokens = !this.#phase.cancelSent && this.#hooks.promptTokens?.(result, sessionId);
           if (tokens) this.#open.report({ type: "usage", ...tokens, cost: null });
           this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined });

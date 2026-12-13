@@ -152,7 +152,7 @@ describe("the adapter's members", () => {
         models: false,
         compact: hooks === copilot,
         contextUsage: hooks === antigravity || hooks === copilot,
-        limits: false,
+        limits: hooks === copilot,
         limitStop: false,
         spendReset: false,
         subagents: false,
@@ -165,7 +165,8 @@ describe("the adapter's members", () => {
       });
       expect(adapter.tools).toBeUndefined();
       expect(adapter).not.toHaveProperty("title");
-      expect(adapter).not.toHaveProperty("readLimits");
+      if (hooks === copilot) expect(adapter).toHaveProperty("readLimits", expect.any(Function));
+      else expect(adapter).not.toHaveProperty("readLimits");
       expect(adapter).not.toHaveProperty("spendReset");
       expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual(
         [],
