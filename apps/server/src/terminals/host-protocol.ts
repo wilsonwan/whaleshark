@@ -20,8 +20,8 @@ import {
 } from "@whaleshark/protocol";
 
 /**
- * The version of the messages between the server and its terminal host. The `hello` and `stop`
- * messages keep their shape in every version, so that a server can always stop a host of another.
+ * The `hello` and `stop` messages keep their shape in every version, so that a server can always
+ * stop a host of another.
  */
 export const hostProtocol = 1;
 
@@ -92,7 +92,6 @@ export type HostMessage =
   /** A terminal changed on its own: a new title, or the shell exited. */
   | { type: "changed"; terminal: HostTerminal };
 
-/** What a peer reads next: a message object, a terminal's output, a broken stream, or nothing yet. */
 export type HostRead =
   | { kind: "message"; value: Record<string, unknown> }
   | { kind: "output"; number: number; data: Uint8Array }

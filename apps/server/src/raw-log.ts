@@ -19,7 +19,6 @@ export const rotatedRawLogFileName = "agents.log.1";
 
 /** The size past which the raw log is rotated: 16 MiB. */
 export const maxRawLogBytes = 16 * 1024 * 1024;
-/** The most bytes of an entry's text: 64 KiB. */
 export const maxEntryTextBytes = 64 * 1024;
 /**
  * The most bytes, as `entryText` counts them, of a text it keeps whole. It counts each UTF-16 code
@@ -27,10 +26,8 @@ export const maxEntryTextBytes = 64 * 1024;
  */
 export const maxUncutEntryBytes = maxEntryTextBytes - 3;
 
-/** How long the raw log waits after it failed to open before it tries again. */
 const retryMs = 60_000;
 
-/** Where agents write what they report, for debugging. */
 export interface RawLogWriter {
   /** Writes one entry: one line with the time, the session's id and the text. */
   write(sessionId: string, text: string): void;
@@ -93,9 +90,7 @@ export class RawLog implements RawLogWriter {
     if (this.#fd === undefined) return;
     try {
       closeSync(this.#fd);
-    } catch {
-      // Nothing is lost: every entry was written with its own call.
-    }
+    } catch {}
     this.#fd = undefined;
   }
 
@@ -164,7 +159,6 @@ export class RawLog implements RawLogWriter {
 export function entryText(text: string): string {
   const pieces: string[] = [];
   let bytes = 0;
-  // Every code unit takes at least one byte, so nothing past this many can be kept.
   const end = Math.min(text.length, maxEntryTextBytes);
   let start = 0;
   let index = 0;
@@ -204,7 +198,6 @@ export function entryText(text: string): string {
   return end < text.length ? `${trimSurrogate(pieces.join(""))}…` : pieces.join("");
 }
 
-/** The text without a high surrogate left alone at its end by a cut. */
 function trimSurrogate(text: string): string {
   const last = text.charCodeAt(text.length - 1);
   return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;

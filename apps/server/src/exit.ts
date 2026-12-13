@@ -1,6 +1,5 @@
 import { getSystemErrorMessage } from "node:util";
 
-/** The exit codes of the server's commands. */
 export const exitCode = {
   /** Stopped cleanly after a signal. */
   stopped: 0,

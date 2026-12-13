@@ -27,7 +27,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts a real server process and real agents, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 120_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -68,7 +67,6 @@ async function start(setup = "sessions"): Promise<ServerProcess> {
   return server;
 }
 
-/** A client subscribed to the directory, so that it sees every change of a session's state. */
 async function connect(): Promise<ProtocolClient> {
   const client = await connectProtocolClient(socketPath);
   clients.push(client);
@@ -88,7 +86,6 @@ async function startSessions(client: ProtocolClient, count = 1): Promise<string[
   return sessions;
 }
 
-/** Waits until a session leaves `working`, after the client's `from`-th event. */
 async function settled(client: ProtocolClient, session: string, from: number): Promise<void> {
   const started = Date.now();
   for (;;) {
@@ -133,7 +130,6 @@ function changes(client: ProtocolClient, session: string, from = 0): TimelineCha
   return timelineChanges(client.events.slice(from), session);
 }
 
-/** Every item of a session's timeline, read page by page: the truth. */
 async function fetchAll(client: ProtocolClient, session: string): Promise<TimelineItem[]> {
   const items: TimelineItem[] = [];
   let before: number | undefined;
@@ -148,7 +144,6 @@ async function fetchAll(client: ProtocolClient, session: string): Promise<Timeli
   }
 }
 
-/** Waits until the session's stored timeline holds a version with a `rev` above `seq`. */
 async function storedPast(client: ProtocolClient, session: string, seq: number): Promise<void> {
   const started = Date.now();
   for (;;) {
@@ -159,7 +154,6 @@ async function storedPast(client: ProtocolClient, session: string, seq: number):
   }
 }
 
-/** Merges items by id, keeping the version with the highest `rev`, in `seq` order. */
 function merge(...lists: readonly (readonly TimelineItem[])[]): TimelineItem[] {
   const held = new Map<string, TimelineItem>();
   for (const list of lists) {
@@ -171,7 +165,6 @@ function merge(...lists: readonly (readonly TimelineItem[])[]): TimelineItem[] {
   return [...held.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Checks that events follow on from `seq`, each from the one before, and returns the last seq. */
 function followOn(seq: number, events: readonly TimelineChanged[]): number {
   let held = seq;
   for (const event of events) {
@@ -181,12 +174,10 @@ function followOn(seq: number, events: readonly TimelineChanged[]): number {
   return held;
 }
 
-/** The bytes of an event's items, counted as the server counts them. */
 function itemBytes(event: TimelineChanged): number {
   return event.items.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify(item)) + 1, 0);
 }
 
-/** The text an item carries, for the check that streamed text only grows. */
 function textOf(item: TimelineItem): string | undefined {
   if (item.kind === "agent" || item.kind === "thinking") return item.text;
   if (item.kind === "tool" && "output" in item.tool && !item.tool.outputTruncated) {
@@ -210,7 +201,6 @@ describe("live", () => {
     const final = await fetchAll(client, session);
     expect(followOn(subscribed.seq, events)).toBe(Math.max(...final.map((item) => item.rev)));
     expect(merge(...events.map((event) => event.items))).toEqual(final);
-    // Every version of an item is whole, and its text only grows from one version to the next.
     const versions = new Map<string, TimelineItem[]>();
     for (const item of events.flatMap((event) => event.items)) {
       versions.set(item.id, [...(versions.get(item.id) ?? []), item]);
@@ -412,8 +402,6 @@ describe("catch-up", () => {
     const held = merge(...heldEvents.map((event) => event.items));
     away.close();
 
-    // The message streams on while the client is away: it comes back once a newer version of it
-    // is stored.
     const back = await connect();
     await storedPast(back, session, cursor.seq);
     const caught = await back.client.call("timeline.subscribe", { session, cursor });
@@ -424,7 +412,6 @@ describe("catch-up", () => {
     expect(caught.items[0]).toMatchObject({ kind: "agent", streaming: true });
     expect(caught.items[0]?.rev).toBe(caught.seq);
     const from = back.events.length;
-    // The stop replies once the turn has been settled, and its items sent.
     await back.client.call("sessions.stop", { session });
     const events = changes(back, session, from);
     followOn(caught.seq, events);
@@ -475,7 +462,6 @@ describe("ending a subscription", () => {
     );
     expect(await client.client.call("timeline.unsubscribe", { session })).toEqual({});
     const events = changes(client, session);
-    // Pieces of the message are written meanwhile: wait until one is stored past the last event.
     await storedPast(client, session, events.at(-1)?.seq ?? 0);
     await client.client.call("sessions.stop", { session });
     await settled(client, session, from);
@@ -504,7 +490,6 @@ describe("ending a subscription", () => {
         .split("\n")
         .filter((line) => line.startsWith("Refused a subscription")),
     ).toHaveLength(1);
-    // The others stay: an earlier session's turn still reaches the connection.
     const from = client.events.length;
     const first = sessions[0] ?? "";
     await client.client.call("sessions.send", { session: first, text: "silent" });
@@ -513,7 +498,6 @@ describe("ending a subscription", () => {
   });
 });
 
-/** A client that subscribes to the sessions' timelines and then never reads again. */
 async function stalledClient(sessions: readonly string[]): Promise<ProtocolClient> {
   const client = await connectProtocolClient(socketPath);
   clients.push(client);
@@ -551,7 +535,6 @@ async function floodUntil(
   return slowestPing;
 }
 
-/** The lines the server logged for connections it closed. */
 function closedLines(server: ServerProcess): string[] {
   return server
     .stderr()
@@ -575,7 +558,6 @@ const manySlowClientsMemoryBound = 672 * mib;
  */
 const manyReadersMemoryBound = 200 * mib;
 
-/** The largest frame a timeline event can take: 8 MiB of items and its envelope. */
 const largestEvent = maxTimelineEventBytes + 64 * 1024;
 
 describe("a client that does not read", () => {
@@ -598,7 +580,6 @@ describe("a client that does not read", () => {
     const largestFloodEvent = maxItemBytes + 64 * 1024;
     expect(unsent).toBeLessThanOrEqual(32 * mib + largestFloodEvent);
     expect(slowestPing).toBeLessThan(2000);
-    // The stalled client's connection is gone, and the sessions go on to the end of their turns.
     stalled.socket.resume();
     await withTimeout(stalled.client.ended, 10_000, "the stalled connection to end");
     for (const session of sessions) await settled(reader, session, 0);
@@ -642,8 +623,6 @@ describe("a client that does not read", () => {
     });
     expect(byTotal.length + byOwn.length).toBe(20);
     expect(maxTotalHeldBytes).toBe(256 * mib);
-    // The total limit cut some of them, each as soon as the total passed 256 MiB, so the bytes
-    // held never stayed above it; each time the one cut was the one that held the most.
     expect(byTotal.length).toBeGreaterThan(0);
     for (const { held, next, total } of byTotal) {
       expect(total).toBeGreaterThan(maxTotalHeldBytes);
@@ -651,18 +630,13 @@ describe("a client that does not read", () => {
       expect(held).toBeGreaterThanOrEqual(next);
       expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
     }
-    // The rest were cut by their own limit, each just past 32 MiB, which a doubled limit of its
-    // own would break.
     expect(byOwn.length).toBeGreaterThan(0);
     for (const held of byOwn) {
       expect(held).toBeGreaterThan(maxHeldOutputBytes);
       expect(held).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
     }
-    // A doubled total would break this bound.
     expect(peak - before).toBeLessThan(manySlowClientsMemoryBound);
     expect(slowestPing).toBeLessThan(2000);
-    // The floods still running are stopped rather than waited for: twenty at once take long on a
-    // slow machine. Each stop replies once its turn has settled.
     await Promise.all(sessions.map((session) => reader.client.call("sessions.stop", { session })));
     for (const session of sessions) await settled(reader, session, 0);
     expect(await reader.client.call("ping")).toEqual({});
@@ -698,7 +672,6 @@ describe("many readers", () => {
     } finally {
       clearInterval(sampling);
     }
-    // Each reader has every event once the turn has settled and a ping sent after it is answered.
     for (const { reader } of readers) await reader.client.call("ping");
     expect(closedLines(server)).toEqual([]);
     const truth = await fetchAll(control, session);
@@ -707,7 +680,6 @@ describe("many readers", () => {
       followOn(subscribed.seq, events);
       expect(merge(subscribed.items, ...events.map((event) => event.items))).toEqual(truth);
     }
-    // Each event is encoded once and held once, however many readers wait for it.
     expect(peak - before).toBeLessThan(manyReadersMemoryBound);
     expect(server.child.exitCode).toBeNull();
   });

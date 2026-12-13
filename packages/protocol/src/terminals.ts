@@ -4,14 +4,11 @@ import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { realPathSchema } from "./paths.ts";
 
-/** The most terminals one target holds. */
 export const maxTerminalsPerTarget = 8;
 /** The most terminals the machine holds. */
 export const maxTerminals = 32;
-/** Columns, from `minTerminalCols` to `maxTerminalCols`. */
 export const minTerminalCols = 20;
 export const maxTerminalCols = 400;
-/** Rows, from `minTerminalRows` to `maxTerminalRows`. */
 export const minTerminalRows = 5;
 export const maxTerminalRows = 200;
 /** The most bytes of one `terminals.input`, as UTF-8. */
@@ -20,7 +17,6 @@ export const maxTerminalInputBytes = 65_536;
 export const maxTerminalTitleLength = 200;
 /** The longest terminal id, in characters. */
 export const maxTerminalIdLength = 64;
-/** The most bytes of one snapshot: 4 MiB. */
 export const maxTerminalSnapshotBytes = 4 * 1024 * 1024;
 /** The most bytes of terminal output in one data frame: 64 KiB. */
 export const maxTerminalFrameBytes = 64 * 1024;
@@ -105,7 +101,6 @@ export const terminalSchema = z
       .object({
         /** The exit code, or null when a signal ended the shell. */
         code: z.int().nullable(),
-        /** The signal's name, or null. */
         signal: boundedText(32).nullable(),
       })
       .optional(),
@@ -127,7 +122,6 @@ export type TerminalState = Terminal["state"];
 export type TerminalStartedBy = Terminal["startedBy"];
 
 export const terminalsListParamsSchema = z.object({
-  /** Only this target's terminals. */
   target: terminalTargetSchema.optional(),
   /** True subscribes the connection to `terminals.changed` and `terminals.removed`. */
   watch: z.boolean().optional(),

@@ -13,10 +13,6 @@ const serverHello = (protocol = 1): Hello => ({
   app: { name: "fake-server", version: "9.9.9" },
 });
 
-/**
- * A fake server built on the package's encoder and reader. It records what the client sends and
- * writes whatever a test tells it to.
- */
 function setup() {
   const reader = new MessageReader();
   const received: Message[] = [];
@@ -407,7 +403,6 @@ describe("event table", () => {
       name: "directory.changed",
       data: { epoch, previous, seq: previous + 1, entities: [machine(`name ${previous + 1}`)] },
     });
-    // On the wire: an event of an earlier subscription, the reply at seq 4, then a later event.
     fake.send(
       change(3),
       { type: "reply", id: 1, result: { epoch, seq: 4, reset: false, entities: [] } },
@@ -416,8 +411,6 @@ describe("event table", () => {
     seen.push(`after the chunk: ${fake.events.length} event(s)`);
     const result = await subscribed;
     expect(seen).toEqual(["after the chunk: 2 event(s)", "reply at seq 4, after 2 event(s)"]);
-    // The caller judges the held events against the reply's seq: the first is already in the
-    // reply, and the second follows on from it.
     const held = fake.events.flatMap((event) =>
       event.name === "directory.changed" ? [event.data] : [],
     );

@@ -36,7 +36,6 @@ export function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
 }
 
-/** The bytes one code point takes inside a JSON string, as `JSON.stringify` writes it. */
 function codePointBytes(code: number): number {
   if (code === 0x22 || code === 0x5c) return 2;
   if (code < 0x20) {
@@ -109,9 +108,7 @@ export function cutString(text: string, max = maxOtherStringLength): string {
   return text;
 }
 
-/** What fitting an item's content gives. */
 export interface Fitted {
-  /** The content, within the limit. */
   content: ItemContent;
   /**
    * For a message or thinking that passed the limit: the text that did not fit, which goes on in
@@ -133,7 +130,6 @@ export function fitContent(content: ItemContent, budget = maxContentBytes): Fitt
   let fitted = cutStrings(content);
   if (jsonBytes(fitted) <= budget) return { content: fitted };
   if (fitted.kind === "agent" || fitted.kind === "thinking") {
-    // Keep room for at least 64 KiB of text in each item, so that the text always moves on.
     const base = (value: typeof fitted) => jsonBytes({ ...value, text: "", streaming: false });
     fitted = shrinkUntil(fitted, (value) => base(value) <= budget - 64 * 1024);
     const start = takeStart(fitted.text, budget - base(fitted));
@@ -323,18 +319,10 @@ type EditSubject = Extract<ApprovalSubject, { kind: "edit" }>;
 type Edit = Pick<EditSubject, "changes" | "changesOmitted">;
 type Hunk = NonNullable<FileChange["hunks"]>[number];
 
-/** The digits of a count, as JSON writes it. */
 function digits(count: number): number {
   return String(count).length;
 }
 
-/**
- * Drops lines from the end of the hunks, change by change from the last, counting them in each
- * change's `linesOmitted`; a hunk left with no line goes too. When the changes do not fit with no
- * hunks at all, it drops the last changes and counts them in `changesOmitted`. The first change is
- * always kept. It takes time in step with the size of the edit: each line and each change is
- * measured once, and the whole is measured again only a few times.
- */
 function fitEdit<E extends Edit>(edit: E, bytesOf: (edit: E) => number, budget: number): E {
   const changes: FileChange[] = edit.changes.map((change) =>
     change.hunks === undefined
@@ -344,9 +332,6 @@ function fitEdit<E extends Edit>(edit: E, bytesOf: (edit: E) => number, budget: 
   let changesOmitted = edit.changesOmitted;
   const measure = () => bytesOf({ ...edit, changes, changesOmitted });
   let excess = measure() - budget;
-  // Each line is taken off by its own size, with its comma and the growth of the change's count,
-  // and each hunk left empty by its own. The whole is then measured again, in case the estimate
-  // was short; every pass after the first has only a few bytes left to take.
   while (excess > 0) {
     let dropped = false;
     for (let index = changes.length - 1; index >= 0 && excess > 0; index--) {
@@ -372,8 +357,6 @@ function fitEdit<E extends Edit>(edit: E, bytesOf: (edit: E) => number, budget: 
     excess = measure() - budget;
   }
   if (excess > 0 && changes.length > 1) {
-    // Keeps the longest run of changes from the first that fits with the count of the rest, by
-    // adding up the size of each change once.
     const empty = bytesOf({ ...edit, changes: [], changesOmitted: 0 }) - 1;
     let total = empty;
     let keep = 1;

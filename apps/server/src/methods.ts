@@ -73,7 +73,6 @@ import type { ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 
-/** What a handler can do on the connection its request came from. */
 export interface Call {
   requester?: ClientRequester;
   features?: readonly string[];
@@ -88,7 +87,6 @@ export interface Call {
   subscribe(stream: string, unsubscribe: () => void): void;
   /** Ends the connection's subscription to a stream, if it has one. */
   unsubscribe(stream: string): void;
-  /** The streams this connection is subscribed to. */
   subscriptions(): readonly string[];
   /** The connection's data transfers, the same object for every call on it. */
   transfers: Transfers;
@@ -96,7 +94,6 @@ export interface Call {
   afterReply(callback: () => void): void;
 }
 
-/** A handler for each method in the protocol's method table, given its parsed params. */
 export type Handlers = {
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester"> & {
@@ -107,7 +104,6 @@ export type Handlers = {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
 
-/** The parts of the running server that the handlers read. */
 export interface ServerParts {
   directory: Directory;
   db: DatabaseSync;
@@ -135,18 +131,14 @@ export interface ServerParts {
   machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
 
-/** What the handlers are built with, apart from the running server's parts. */
 export interface HandlerOptions {
   forwardSocket?: ForwardSocketFactory;
-  /** The most projects the server holds. */
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
   reader?: FolderReader;
   /** The clock that times a listing. The system's unless a test gives a fake. */
   clock?: Clock;
-  /** The agents the server offers. */
   adapters: readonly AgentAdapter[];
-  /** The most sessions the server holds. */
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
@@ -167,7 +159,6 @@ export interface HandlerOptions {
   presenceFiles?: PresenceFiles;
 }
 
-/** The handlers of the project methods, with the projects they serve. */
 export function createProjectHandlers(
   parts: ServerParts,
   options: Pick<HandlerOptions, "maxProjects" | "reader" | "clock"> & {
@@ -201,8 +192,6 @@ export function createProjectHandlers(
       "folders.list": (params) => folders.list(params),
       "projects.add": async (params) => {
         const path = await folders.checkProjectFolder(params.path);
-        // The directory changes before this returns, so a subscriber receives the change before
-        // the reply.
         return { project: projects.add(path) };
       },
       "projects.rename": (params) => ({ project: projects.rename(params.id, params.name) }),
@@ -818,7 +807,6 @@ const searchStream = "files.search";
 
 const timelinePrefix = "timeline:";
 
-/** The name of the stream of a session's timeline, apart from the directory's. */
 function timelineStream(session: string): string {
   return `${timelinePrefix}${session}`;
 }
@@ -840,7 +828,6 @@ function legacyOutcome(entity: Entity): Entity {
   };
 }
 
-/** The handlers of the methods that read only the directory. */
 export function directoryHandlers(
   directory: Directory,
 ): Pick<Handlers, "ping" | "directory.subscribe"> {

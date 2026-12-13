@@ -22,7 +22,6 @@ export {
 export const manifestFileName = "bundle.json";
 export const nodeFileName = "node";
 
-/** A bundle holds a few hundred files. More means that a whole dependency tree was copied. */
 export const maxBundleFiles = 20_000;
 export const maxPathBytes = 512;
 /** `maxBundleFiles` entries of about 150 bytes each. */

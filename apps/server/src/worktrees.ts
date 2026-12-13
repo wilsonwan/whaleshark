@@ -84,7 +84,6 @@ const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type GitOperation = (typeof gitOperations)[number];
 
-/** A worktree the create operation made, as its caller keeps it. */
 export interface WorktreeRecord {
   /** The id `create` was given, which marks the worktree as this record's. */
   id: string;
@@ -1079,10 +1078,6 @@ export class Worktrees {
     }
   }
 
-  /**
-   * What else uses the worktree's branch, or null when nothing does. With `own`, the worktree at
-   * the record's folder is the record's and does not count.
-   */
   async #branchUse(
     budget: Budget,
     located: Located,
@@ -1440,7 +1435,6 @@ export class Worktrees {
     };
   }
 
-  /** False, with nothing removed, when the worktree is no longer there, or not there, as checked. */
   async #removeWorktree(
     budget: Budget,
     located: Located,
@@ -1669,7 +1663,7 @@ async function commitAt(budget: Budget, cwd: string, revision: string): Promise<
 
 /**
  * Answers from one `ls-files` listing of the ignored files under `cwd`, made on the first call,
- * because `check-ignore` refuses the runner's `--literal-pathspecs`. A listing over 1 MiB fails.
+ * because `check-ignore` refuses the runner's `--literal-pathspecs`.
  */
 function ignoredIn(run: Run, cwd: string, folders: readonly string[]): IgnoredPaths {
   let listing: Promise<ReadonlySet<string>> | undefined;

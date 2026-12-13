@@ -75,7 +75,6 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
           };
         },
       },
-      // A test that meets an error the server would exit for fails with it.
       fail:
         options.fail ??
         ((error) => {
@@ -196,9 +195,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     logs,
     closes: () => closes,
     destroys: () => destroys,
-    /** Feeds the preamble and the client's hello. */
     hello: () => connection.receive(Buffer.concat([preamble, encodeMessage(clientHello())])),
-    /** Feeds a request. */
     request: (id: number, method: string, params?: unknown) =>
       connection.receive(encodeMessage({ type: "request", id, method, params })),
   };

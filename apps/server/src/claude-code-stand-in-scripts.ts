@@ -45,7 +45,7 @@ export interface StandInPlayer {
   /** Writes one stream message, as one JSON line. */
   write(message: unknown): Promise<void>;
   writeLine(line: string): Promise<void>;
-  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  /** It throws when the turn is interrupted, unless the script ignores interrupts. */
   sleep(ms: number): Promise<void>;
   /** Ends the program with an exit code, once what was written is out. */
   exit(code: number): Promise<never>;

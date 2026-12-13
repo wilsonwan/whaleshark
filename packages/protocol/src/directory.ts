@@ -8,11 +8,6 @@ import { requestIdSchema } from "./timeline.ts";
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
-/**
- * The directory: the latest state of each entity the server owns, with a sequence number for
- * every change. The README describes the rules; this file holds their schemas.
- */
-
 /** The longest entity `id`, in characters. */
 export const maxEntityIdLength = 200;
 /** The longest directory epoch, in characters. */
@@ -117,10 +112,7 @@ export function priceRowsSchema(limit: number) {
 
 export const priceOverridesSchema = priceRowsSchema(200);
 
-/**
- * The states of a session this version knows. A later version adds a state by growth. `needs-you`:
- * a turn runs and waits on at least one open request.
- */
+/** `needs-you`: a turn runs and waits on at least one open request. */
 export const sessionStates = ["idle", "working", "needs-you", "done", "stopped", "error"] as const;
 export type SessionState = (typeof sessionStates)[number];
 
@@ -211,10 +203,7 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
-/**
- * The entity kinds: the schema of each kind's `data`. A later version adds a kind by adding an
- * entry, and a field to a kind's `data` by growth. Kinds are lowercase ASCII words.
- */
+/** Kinds are lowercase ASCII words. */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
   machine: {
@@ -224,7 +213,7 @@ export const entityKinds = {
       archivedSessions: safeCount().optional(),
     }),
   },
-  /** A folder on the machine, added by the user. None is removed in this version. */
+  /** None is removed in this version. */
   project: {
     data: z.object({
       /** The project's name, for people. Two projects may have the same name. */
@@ -235,16 +224,14 @@ export const entityKinds = {
       trust: projectTrustReadSchema.optional(),
     }),
   },
-  /** A session: one agent at work in one project. None is removed in this version. */
+  /** None is removed in this version. */
   session: {
     data: z
       .object({
-        /** The id of the project it belongs to. */
         project: entityIdSchema,
         startedBy: entityIdSchema.nullable().optional(),
         schedule: scheduleIdSchema.optional(),
         parent: entityIdSchema.nullable().optional(),
-        /** The id of its agent. */
         agent: agentIdSchema,
         /** Its title, for people. Empty in this version. */
         title: z.string(),
@@ -338,7 +325,6 @@ export const entityKinds = {
 
 export type EntityKind = keyof typeof entityKinds;
 
-/** An entity of a kind this version knows, with its data parsed. */
 export type Entity = {
   [K in EntityKind]: {
     kind: K;
@@ -362,7 +348,7 @@ export function entityDataSchema(kind: string): z.ZodType<Record<string, unknown
   return Object.hasOwn(table, kind) ? table[kind]?.data : undefined;
 }
 
-/** The fields every entity has, whatever its kind. A received kind is only checked to be a string. */
+/** A received kind is only checked to be a string. */
 const entityEnvelopeSchema = z.object({
   kind: z.string(),
   id: entityIdSchema,

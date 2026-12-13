@@ -37,7 +37,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts a real server process, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -53,14 +52,10 @@ const manyListingsMemoryBound = 512 * 1024 * 1024;
 
 let root: string;
 let removeRoot: () => Promise<void>;
-/** The server's home folder, given through HOME. */
 let home: string;
-/** The data folder, inside the home folder as the default one is. */
 let dataDir: string;
 let socketPath: string;
-/** A folder each test builds its folders in. */
 let work: string;
-/** Folders a test set to mode 000, to open again before the cleanup. */
 const locked: string[] = [];
 const clients: ProtocolClient[] = [];
 
@@ -88,7 +83,6 @@ function lock(path: string): void {
   locked.push(path);
 }
 
-/** Starts the real server on the test's data folder and home folder, and waits until it listens. */
 async function start(setup?: string): Promise<ServerProcess> {
   const args = ["run", "--data-dir", dataDir];
   const options = { env: { HOME: home } };
@@ -109,7 +103,6 @@ async function connect(): Promise<ProtocolClient> {
   return client;
 }
 
-/** The error a call failed with, as its code and message. */
 async function refusal(promise: Promise<unknown>): Promise<{ code: string; message: string }> {
   const error = await promise.then(
     () => undefined,
@@ -174,7 +167,6 @@ describe("folders.list", () => {
       const hidden = await list(client, { path: base, hidden: true });
       expect(hidden.entries).toEqual([{ name: ".c", ...plain }, ...listing.entries]);
 
-      // A link to a folder lists its target, by its real path.
       expect(await list(client, { path: join(base, "link-a") })).toMatchObject({
         path: join(base, "a"),
         parent: base,
@@ -210,7 +202,6 @@ describe("folders.list", () => {
         truncated: false,
       });
       expect(await list(client, { path: "~" })).toEqual(atHome);
-      // The data folder is hidden, and listed only when hidden folders are asked for.
       expect(names(await list(client, { hidden: true }))).toEqual([
         ".whaleshark",
         "Docs",
@@ -281,12 +272,10 @@ describe("folders.list", () => {
     expect(names(listing)).toEqual(
       Array.from({ length: 2000 }, (_, index) => String(index).padStart(4, "0")),
     );
-    // The server does not log listings.
     expect(server.stderr()).not.toMatch(/folders\.list|Listing|big/);
   });
 });
 
-/** A client that speaks the protocol by hand and records every message in the order it came. */
 async function rawClient(): Promise<
   RawClient & { call: (id: number, method: MethodName, params: unknown) => Promise<Message> }
 > {
@@ -300,7 +289,6 @@ async function rawClient(): Promise<
   });
 }
 
-/** The result of a reply. */
 function resultOf(message: Message): Record<string, unknown> {
   if (message.type !== "reply" || message.result === undefined) {
     throw new Error(`Expected a reply with a result, not ${JSON.stringify(message)}`);
@@ -421,7 +409,6 @@ describe("projects.add", () => {
       path: join(work, "other", "api"),
     });
     expect(await add(client, "/")).toMatchObject({ name: "/", path: "/" });
-    // A folder that holds a project, added after it.
     expect(await add(client, join(work, "other"))).toMatchObject({ name: "other" });
   });
 
@@ -505,7 +492,6 @@ describe("projects.rename", () => {
     expect(
       await client.client.call("projects.rename", { id: project.id, name: "Payments" }),
     ).toEqual(renamed);
-    // A ping after the rename is answered after any event the rename would have sent.
     await watcher.client.call("ping");
     expect(watcher.events).toHaveLength(1);
     const after = await client.client.call("directory.subscribe", {});
@@ -556,7 +542,6 @@ describe("a restart", () => {
     expect(entities.slice(2, 5).map((entity) => ({ id: entity.id, ...entity.data }))).toEqual(
       added,
     );
-    // Each is a change with its own seq.
     expect(entities.map((entity) => entity.seq)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });
@@ -664,7 +649,6 @@ describe("many listings", () => {
       expect(listing.truncated).toBe(true);
       return "listed";
     });
-    // Each request got its listing or timed_out, and listings did finish.
     for (const outcome of outcomes) expect(["listed", "timed_out"]).toContain(outcome);
     expect(outcomes).toContain("listed");
     expect(maxRunningListings).toBe(8);

@@ -8,7 +8,6 @@ import { copilot } from "./copilot.ts";
 import { installedOpenCode, openCodeAdapter } from "./opencode.ts";
 import { piAdapter } from "./pi.ts";
 
-/** The agents the production server offers. */
 export const agents: readonly AgentAdapter[] = [
   claudeCodeAdapter({ locate: installedClaudeCode }),
   codexAdapter({ locate: installedCodex }),

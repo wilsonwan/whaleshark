@@ -17,7 +17,6 @@ export function lockName(uid: number, realDataDir: string): string {
  */
 export function acquireLock(uid: number, realDataDir: string): Promise<Server> {
   return new Promise((resolve, reject) => {
-    // The lock carries nothing: a connection to it is closed at once.
     const lock = createServer((connection) => connection.destroy());
     lock.once("error", (error) => {
       reject(
@@ -31,9 +30,7 @@ export function acquireLock(uid: number, realDataDir: string): Promise<Server> {
     });
     lock.listen(lockName(uid, realDataDir), () => {
       lock.removeAllListeners("error");
-      lock.on("error", () => {
-        // An accept error on the lock concerns one connection, which is closed anyway.
-      });
+      lock.on("error", () => {});
       resolve(lock);
     });
   });

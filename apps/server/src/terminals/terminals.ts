@@ -58,7 +58,6 @@ const startCheckMs = 50;
 
 export type Target = Terminal["target"];
 
-/** Something that sends events to one connection: a `Call`'s `sendEvent`. */
 export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => void;
 
 export const unsupportedJobs = "This terminal host does not support jobs.";
@@ -711,9 +710,7 @@ export class Terminals {
   #removeSocket(): void {
     try {
       if (lstatSync(this.#socketPath).isSocket()) unlinkSync(this.#socketPath);
-    } catch {
-      // Nothing to remove.
-    }
+    } catch {}
   }
 
   #output(number: number, data: Uint8Array): void {

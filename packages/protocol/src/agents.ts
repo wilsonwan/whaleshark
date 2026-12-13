@@ -6,7 +6,6 @@ import { offeredModesSchema } from "./permissions.ts";
 
 export { maxAgentTextLength } from "./agent-identity.ts";
 
-/** The states of an agent this version knows. A later version adds a state by growth. */
 export const agentStates = ["ready", "missing", "outdated", "signed-out", "unknown"] as const;
 export type AgentState = (typeof agentStates)[number];
 
@@ -24,9 +23,8 @@ export const agentStateSchema = z
   );
 
 /**
- * What an agent can do beyond what every agent does. A later version adds a key by growth. A
- * client that meets an agent without `capabilities`, or without a key, treats the capability as
- * absent.
+ * A client that meets an agent without `capabilities`, or without a key, treats the capability
+ * as absent.
  */
 export const agentCapabilitiesSchema = z.object({
   limits: z.boolean().default(false),

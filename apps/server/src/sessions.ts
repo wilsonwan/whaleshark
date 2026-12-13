@@ -153,9 +153,7 @@ export const maxQueued = 1000;
 /** How long a stopped turn has to end before the server closes its agent. */
 export const stopTimeoutMs = 5000;
 
-/** How a turn ended, as the server settles it. */
 export type TurnOutcome =
-  /** It ended normally. */
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
   | { kind: "failed"; error: string; limit?: { resetsAt: number | null } }
@@ -164,7 +162,6 @@ export type TurnOutcome =
   /** The agent ended it after an interrupt the user did not ask for. */
   | { kind: "interrupted" };
 
-/** The `turn-end` item and the state each outcome gives. */
 function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state: SessionState } {
   switch (outcome.kind) {
     case "done":
@@ -231,7 +228,6 @@ export interface SessionsOptions {
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
   db: DatabaseSync;
   directory: Directory;
-  /** The agents this server offers. */
   adapters: readonly AgentAdapter[];
   /** The most sessions this server holds. */
   limit: number;
@@ -297,16 +293,13 @@ type SwitchKind = "mode" | "model";
 
 interface Switch {
   kind: SwitchKind;
-  /** For people, such as "ask". */
   value: string;
-  /** For people, such as "the mode ask". */
   target: string;
   run(adapter: AdapterSession): Promise<ModeSwitch>;
   store(): void;
   refused(text: string): MethodError;
 }
 
-/** A running turn. */
 interface Turn {
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
@@ -314,7 +307,6 @@ interface Turn {
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   firstChildTurn: boolean;
-  /** Set once the user asked to stop it. */
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
@@ -377,23 +369,17 @@ interface WrittenRequest {
 
 type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop">;
 
-/** A session as the server holds it while it runs. */
 interface Live {
   record: SessionRecord;
   timeline: Timeline;
-  /** The subscribers to its timeline. */
   feed: TimelineFeed;
-  /** The open adapter session, if any. */
   adapter?: AdapterSession;
-  /** An adapter session being opened. */
   opening?: Promise<AdapterSession | undefined>;
-  /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
   turn?: Turn;
   replacement?: RequestScope & { state: SessionRecord["state"] };
   usageTurn?: UsageTurn;
   pendingResult?: UsageTurn;
-  /** The events dropped in the running turn, or since the last turn ended. */
   drops: number;
   referenceReported: boolean;
   idleTimer?: unknown;
@@ -417,12 +403,10 @@ const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
 ]);
 
 /**
- * The sessions: each belongs to one project and one agent, is stored in the database and is put
- * in the directory. The server owns them and their agents' processes; a client is only a view.
  * Every change to a session is one transaction, and the directory changes after it committed.
  * What a transaction wrote to a timeline reaches the timeline's subscribers after the commit and
- * before the directory changes, so a client that follows both sees a turn's last items before the
- * state that ends it.
+ * before the directory changes, so a client that follows both sees a turn's last items before
+ * the state that ends it.
  */
 export class Sessions implements ToolSessions {
   readonly pages: Pages;
@@ -658,7 +642,6 @@ export class Sessions implements ToolSessions {
     const live = this.#sessions.get(id);
     return live !== undefined && (live.adapter !== undefined || live.opening !== undefined);
   });
-  /** The errors escalated already. */
   #escalated = new WeakSet<object>();
   #reserved = 0;
   #removals = new Map<string, { done: Promise<void>; terminals: "close" | "preserve" }>();
@@ -739,7 +722,6 @@ export class Sessions implements ToolSessions {
           if (closedItem.request) cancelled.push(closedItem.request);
           if (closedItem.compaction) compactions.push(closedItem.compaction);
         }
-        // The turn end is fitted like every other version, although this one is always small.
         const rev = ++seq;
         const id = randomUUID();
         const turnEnd = fitContent({ kind: "turn-end", outcome: "interrupted" }).content;
@@ -907,7 +889,6 @@ export class Sessions implements ToolSessions {
     source?.started?.(record.id);
     const live = this.#live(record);
     this.#sessions.set(record.id, live);
-    // The directory changes before the reply, so a subscriber receives the change first.
     this.#put(live);
     this.#options.log(
       `Started the session ${record.id} in the project ${record.project} with the agent ${record.agent}`,
@@ -2652,11 +2633,6 @@ export class Sessions implements ToolSessions {
     );
   }
 
-  /**
-   * A switch the call gave up on may still take effect in the agent. When it does, the stored
-   * values no longer say what the agent runs with, so the adapter session is closed and the next
-   * send opens the agent with the stored ones. A late refusal or failure changes nothing.
-   */
   #closeOnLateSwitch(
     live: Live,
     adapter: AdapterSession,
@@ -2729,10 +2705,6 @@ export class Sessions implements ToolSessions {
     );
   }
 
-  /**
-   * Opens the adapter session if none is open, in a worktree only once it was found present again,
-   * then starts the turn. What the adapter throws, or a missing worktree, settles the turn as failed; what the settling throws, such as a database error, is escalated.
-   */
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: TurnInput): Promise<void> {
     if (live.opening) {
       await live.opening;
@@ -2877,10 +2849,6 @@ export class Sessions implements ToolSessions {
     this.#guard(() => this.#settle(live, settled));
   }
 
-  /**
-   * Applies one event an adapter session reported, in the order reported. An error in applying it,
-   * such as a database error, is escalated, and never thrown back into the adapter.
-   */
   #report(live: Live, generation: number, event: AdapterEvent): void {
     if (generation !== live.generation) return;
     if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
@@ -3297,10 +3265,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /**
-   * Logs a dropped event: one line for each of the first 10 in a turn or between two turns, and
-   * the count of the rest when that turn or that time ends, so that an agent cannot fill the log.
-   */
   #drop(live: Live, reason: string): void {
     live.drops++;
     if (live.drops <= loggedDrops && !reason.includes(handoverOpening)) {
@@ -3308,7 +3272,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** Ends a turn's count of dropped events, or the count between two turns. */
   #endDrops(live: Live): void {
     const rest = live.drops - loggedDrops;
     live.drops = 0;
@@ -3319,7 +3282,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /** Runs work that writes to the database, and escalates what it throws. */
   #guard(work: () => void): void {
     try {
       work();
@@ -3328,10 +3290,6 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  /**
-   * Escalates an error once: a timeline escalates the error of its failed transaction itself, and
-   * the caller that ran the transaction gets the same error thrown.
-   */
   #escalate = (error: unknown): void => {
     if (typeof error === "object" && error !== null) {
       if (this.#escalated.has(error)) return;
@@ -3354,7 +3312,6 @@ export class Sessions implements ToolSessions {
     live.idleTimer = undefined;
   }
 
-  /** Resolves once the agent's process has ended. */
   async #closeAgent(live: Live, reason: string): Promise<void> {
     this.#cancelIdle(live);
     const adapter = live.adapter;
@@ -3418,12 +3375,6 @@ export class Sessions implements ToolSessions {
     this.#guard(() => live.timeline.forgetSubagents(this.#clock.now()));
   }
 
-  /**
-   * Settles the running turn in one transaction: its open items close, every waiting version is
-   * written, the turn end for the outcome is added, and the state changes. The turn counts as
-   * ended, and the directory changes, only after the commit: when the transaction throws, the
-   * error goes to the caller and the session is left as it was.
-   */
   #settle(live: Live, outcome: TurnOutcome): void {
     const turn = live.turn;
     if (turn === undefined) return;
@@ -4569,7 +4520,6 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  /** With `generation` given, ends only a hold that adapter session set. */
   #endHold(live: Live, generation?: number): void {
     const hold = live.hold;
     if (hold === undefined || (generation !== undefined && hold.adapterGeneration !== generation))
@@ -4670,7 +4620,6 @@ function queueKind(delivery: Delivery): QueueKind | undefined {
   }
 }
 
-/** A session as a method returns it and the directory holds it. */
 function session(
   record: SessionRecord,
   oldest: OpenRequest | undefined,
@@ -4750,16 +4699,12 @@ function matchesWords(
   return words.every((word) => title.includes(word) || project.includes(word));
 }
 
-/** A stored item that was open when its turn was cut, closed with a new `rev`. */
 function closeStored(
   item: StoredItem,
   rev: number,
 ): { item: StoredItem; request?: { id: string; kind: string }; compaction?: string } {
   const stored = JSON.parse(item.body) as { id: string; seq: number; time: number };
   const content = itemContentSchema.safeParse(stored);
-  // How long a cut tool call ran is not known, so its duration stays as it was.
-  // Closing adds a byte or two to a version already fitted, which the room kept for the envelope
-  // takes, so fitting it again never splits a message.
   const body = content.success
     ? JSON.stringify({
         id: stored.id,

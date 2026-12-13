@@ -25,7 +25,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts a real server process, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -70,7 +69,6 @@ async function connect(read = true): Promise<RawClient> {
   return client;
 }
 
-/** A client that has sent its hello and had a ping answered. */
 async function openClient(id = 1): Promise<RawClient> {
   const client = await connect();
   client.hello();
@@ -79,7 +77,6 @@ async function openClient(id = 1): Promise<RawClient> {
   return client;
 }
 
-/** Checks that the server still serves a new client. */
 async function stillServes() {
   const client = await openClient(99);
   expect(client.messages.at(-1)).toEqual({ type: "reply", id: 99, result: {} });
@@ -336,16 +333,11 @@ describe("hello timeout", () => {
   });
 });
 
-/** The server's resident memory, from /proc. */
 function rss(): number {
   const status = readFileSync(`/proc/${server.child.pid}/status`, "utf8");
   return Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1]) * 1024;
 }
 
-/**
- * Writes pings without reading until the writes stall, and goes on trying for `ms`. Returns how
- * many pings were written.
- */
 async function pingWithoutReading(client: RawClient, ms: number): Promise<number> {
   const until = Date.now() + ms;
   let id = 0;
@@ -375,14 +367,10 @@ describe("back-pressure", () => {
     const startRss = rss();
     const sending = pingWithoutReading(writer, 3000);
     await sleep(1000);
-    // Another client is served while the first one is stalled.
     reader.write(ping(2));
     expect(await reader.reply(2, 2000)).toEqual({ type: "reply", id: 2, result: {} });
     const sent = await sending;
     expect(sent).toBeGreaterThan(10_000);
-    // The server holds at most about 1 MiB of output and one frame of input for the stalled
-    // client. Its memory stays within 64 MiB of where it started, which leaves room for garbage
-    // not yet collected.
     expect(rss() - startRss).toBeLessThan(64 * 1024 * 1024);
 
     writer.read();
@@ -398,7 +386,6 @@ describe("back-pressure", () => {
 describe("connections", () => {
   test("of 300 clients, 256 are served and 44 get bye with busy", async () => {
     const all = await Promise.all(Array.from({ length: 300 }, () => connect()));
-    // A refused client gets its hello and bye at once. A served one gets only the hello.
     await Promise.all(all.map((client) => client.waitFor((message) => message.type === "hello")));
     await sleep(300);
     const busy = all.filter((client) => client.messages.some((message) => message.type === "bye"));
@@ -417,7 +404,6 @@ describe("connections", () => {
     }
     await Promise.all(served.map((client) => client.reply(1)));
 
-    // With every place taken, a new client is refused, until a served one closes.
     const refused = await connect();
     await refused.waitForClose();
     expect(refused.messages.at(-1)).toMatchObject({ type: "bye", reason: "busy" });

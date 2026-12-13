@@ -34,8 +34,8 @@ interface Held {
 }
 
 /**
- * The models each agent offers. One listing of an agent runs at a time, a listing that succeeded
- * is kept for 10 minutes, and one that failed or passed 30 seconds is not kept.
+ * One listing of an agent runs at a time, a listing that succeeded is kept for 10 minutes, and
+ * one that failed or passed 30 seconds is not kept.
  */
 export class AgentModels {
   #options: AgentModelsOptions;

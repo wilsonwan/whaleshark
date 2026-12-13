@@ -1,7 +1,3 @@
-/**
- * With `WHALESHARK_FAKE_SINK` set to a Unix socket path, the fake reports to it the address, token
- * and pid it received, and how each tool call ended.
- */
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { createConnection } from "node:net";
@@ -151,7 +147,6 @@ export class FakeTools {
     return tools.map((tool) => tool.name);
   }
 
-  /** Reports how the call ended to the sink. */
   call(
     name: string,
     args: Record<string, unknown> = {},

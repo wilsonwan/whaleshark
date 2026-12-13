@@ -1,13 +1,3 @@
-/**
- * A later slice adds a tool by adding one entry, with its input schema, its handler, `core`,
- * `askFirst` and `needsTurn`, and the tests for that entry. It never adds a listener, a path, a
- * token or a way of loading: the endpoint, the session's token and `find_tools` serve every entry.
- * A condition other than a running turn comes as a new field of the entry, by growth.
- *
- * Tools grow as schemas do: a new input field is optional, a new result line goes at the end, and
- * nothing is removed or narrowed. A change that would break a caller is a new tool with a new
- * name, and the old one stays.
- */
 import type { errorCode, RequestDetails, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
@@ -101,12 +91,10 @@ export interface ToolEntry<Input = unknown> {
   run(call: ToolCall<Input>): ToolOutcome | Promise<ToolOutcome>;
 }
 
-/** Erases an entry's input type, so that entries of every input type share one catalogue. */
 export function defineTool<Input>(entry: ToolEntry<Input>): ToolEntry {
   return entry as unknown as ToolEntry;
 }
 
-/** A tool as `tools/list` gives it. */
 export interface ListedTool {
   name: string;
   title: string;

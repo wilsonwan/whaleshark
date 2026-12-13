@@ -4,25 +4,6 @@ import type { Answer } from "@whaleshark/protocol";
 import type { FakeAttachment, Player, Script } from "./fake-scripts.ts";
 import type { FakeTools, ToolScript, ToolsAccess } from "./fake-tool-scripts.ts";
 
-/*
-  The scripted fake agent: a program its adapter starts as a child process, as a real agent's
-  adapter starts its agent. It reads one command per line on stdin, as JSON: `turn`, with the
-  user's text and its attachments; `compact`; `interrupt`; `answer`, with a request's key and a
-  person's answer; `steer`, with a key, a text and attachments, which it keeps while a script
-  runs and takes at a step of the script or before the turn ends normally; `mode`, with the mode to switch to; and `model`, with
-  the model and the thinking level to switch to. It writes one event per line on stdout, as JSON,
-  in the shape of the adapter interface's events, one `mode-reply` line for each `mode` command and
-  one `model-reply` line for each `model` command. Before each turn's end it reports how full its
-  context is. An agent given Whaleshark's tools first gets `tools`, with the endpoint's address
-  and its token, before any turn. It ends when its input closes, so it never outlives the server.
-  Given tools, it ends on SIGTERM too, and either way only once its tool calls still running were
-  answered, or after `settleToolsMs`.
-  It reports its commands when it starts, and `/echo`, `/review` and `/summary` reply.
-  Its arguments are the session's id, the mode it opens in, `trusted` or `untrusted`, the model and
-  the thinking level it opens with, each empty for the default, and, when it was opened with one,
-  the reference.
-*/
-
 const [
   sessionId = "",
   openedMode = "full-access",

@@ -48,7 +48,6 @@ import {
 import { fewSessions } from "./test-setups.ts";
 import { residentBytes, withTimeout } from "./test-support.ts";
 
-// Each test starts a real server process and real agents, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 
 useSessionServers();
@@ -103,9 +102,6 @@ describe("a turn", () => {
         exitCode: 0,
       },
     });
-    // The fake gave no duration, so the server filled it from when the command was added to when
-    // it was done, which is before the read was added. The fake's output takes about a second;
-    // the floor leaves room for a busy machine that reads the command's first event late.
     const ran = (command as KnownItem & { kind: "tool" }).duration ?? 0;
     expect(ran).toBeGreaterThanOrEqual(500);
     expect((command?.time ?? 0) + ran).toBeLessThanOrEqual(read?.time ?? 0);
@@ -128,7 +124,6 @@ describe("a turn", () => {
       new RegExp(`^Started the session ${session} in the project \\S+ with the agent fake$`, "m"),
     );
 
-    // The same message gives the same items, with the same content.
     expect(await turn(client, session, "default")).toBe("done");
     const again = (await timeline(client, session)).slice(items.length);
     const content = (list: TimelineItem[]) =>
@@ -137,13 +132,11 @@ describe("a turn", () => {
       );
     expect(content(again)).toEqual(content(items));
 
-    // The raw log holds the session's lines, in a private file in a private folder.
     const logs = join(dataDir, "logs");
     expect(statSync(logs).mode & 0o777).toBe(0o700);
     expect(statSync(join(logs, "agents.log")).mode & 0o777).toBe(0o600);
     const raw = readFileSync(join(logs, "agents.log"), "utf8");
     expect(raw).toMatch(new RegExp(`^\\S+ ${session} \\{"type":"item-added"`, "m"));
-    // No message text or item content reaches the server's log.
     expect(server.stderr()).not.toContain("Here is the plan");
   });
 });
@@ -214,7 +207,6 @@ describe("scripts", () => {
     await server.waitForLog(
       new RegExp(`^The agent process ${pid} of session ${session} ended with exit code 0$`, "m"),
     );
-    // The next turn comes after the exit, so whatever the exit added would be before it.
     expect(await turn(client, session, "silent")).toBe("done");
     expect(new Set(agentPids(server, session)).size).toBe(2);
     expect(kinds(await timeline(client, session))).toEqual(["user", "agent", "user"]);
@@ -326,7 +318,6 @@ describe("stop", () => {
     const asked = Date.now();
     expect(await client.client.call("sessions.stop", { session })).toEqual({});
     expect(Date.now() - asked).toBeLessThan(6000);
-    // The change came before the reply.
     expect(states(client, session, from)).toEqual(["stopped"]);
     const items = known(await timeline(client, session));
     expect(kinds(items)).toEqual(["user", "agent", "turn-end"]);
@@ -378,7 +369,6 @@ describe("stop", () => {
     const stopAndCheck = async (state: SessionState) => {
       const from = client.events.length;
       expect(await client.client.call("sessions.stop", { session })).toEqual({});
-      // A change the stop made would come before its reply, and so before this ping's.
       await client.client.call("ping", {});
       expect(states(client, session, from)).toEqual([]);
       expect(states(client, session).at(-1)).toBe(state);
@@ -415,7 +405,6 @@ describe("stop", () => {
     expect(new Set([...first, ...second].map((item) => item.id)).size).toBe(
       first.length + second.length,
     );
-    // The other session's message goes on growing after the stop.
     const textOf = async () =>
       (known(await timeline(client, two))[1] as KnownItem & { kind: "agent" }).text;
     const atStop = await textOf();
@@ -477,7 +466,6 @@ describe("restart", () => {
         expect(code).toBe(0);
         expect(Date.now() - asked).toBeLessThan(5000);
       }
-      // The fake ends when the server closes it, or when its input closes.
       await waitUntilGone(pid as number);
       const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
       expect(db.prepare("SELECT state FROM sessions").get()?.state).toBe("working");
@@ -524,7 +512,6 @@ describe("restart", () => {
 });
 
 describe("left behind", () => {
-  /** Waits for the pid the stray agent wrote for this turn, and then until that process is gone. */
   async function strayGone(previous?: number): Promise<number> {
     const path = join(folder, strayPidFile);
     const began = Date.now();
@@ -542,7 +529,6 @@ describe("left behind", () => {
     await start();
     const client = await connect();
     const session = await startSession(client, "stray");
-    // In a turn: the agent exits with code 1, and the turn ends as for crash.
     expect(await turn(client, session, "crash")).toBe("error");
     const first = await strayGone();
     expect(known(await timeline(client, session)).at(-1)).toEqual(
@@ -551,7 +537,6 @@ describe("left behind", () => {
         error: "The agent stopped unexpectedly with exit code 1",
       }),
     );
-    // Between turns: the turn ends normally, then the agent exits with code 0.
     expect(await turn(client, session, "exit")).toBe("done");
     await strayGone(first);
     expect(kinds(await timeline(client, session))).toEqual(["user", "turn-end", "user"]);

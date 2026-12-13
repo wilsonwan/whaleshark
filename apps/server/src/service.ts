@@ -19,7 +19,6 @@ import { checkServer } from "./check.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
 import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
 
-/** What the service commands need from the machine, so tests can give their own. */
 export interface ServiceContext {
   /** The environment of the command, passed on to `systemctl` and `loginctl`. */
   env: NodeJS.ProcessEnv;
@@ -28,9 +27,7 @@ export interface ServiceContext {
   home: string;
   /** The folder that holds each user's runtime folder, `/run/user` on Linux. */
   runtimeBase: string;
-  /** The Node that the unit runs the server with. */
   nodePath: string;
-  /** The entry file that the unit runs. */
   entryPath: string;
   out(line: string): void;
   err(line: string): void;
@@ -156,7 +153,6 @@ export function unreachableMessage(problem: string): string {
   return `Cannot reach your user service manager (systemctl --user): ${problem}`;
 }
 
-/** Writes the unit and returns whether its text changed. The unit file gets mode 0644. */
 function writeUnit(path: string, text: string): boolean {
   let previous: string | undefined;
   try {

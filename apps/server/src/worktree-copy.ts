@@ -139,7 +139,6 @@ class Deadline {
 
 interface Level {
   readonly folder: OpenFolder;
-  /** The names from the start folder to this folder. */
   readonly rel: readonly Buffer[];
 }
 
@@ -163,7 +162,6 @@ interface Sink {
   skip(path: Buffer, reason: "link" | "outside" | "unreadable"): void;
   tick(): void;
   files(level: Level, names: readonly Buffer[]): Promise<void>;
-  /** Git could not say which of the files are ignored. */
   unknown(level: Level, names: readonly Buffer[]): void;
 }
 

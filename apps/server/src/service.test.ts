@@ -189,7 +189,6 @@ describe("status", () => {
     server = undefined;
   });
 
-  /** Listens with a fake server that speaks the protocol with the given major version. */
   async function listen(protocol = 1) {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     server = await listenFakeServer(join(dataDir(), "server.sock"), protocol);
@@ -229,7 +228,6 @@ describe("status", () => {
 
   test("a socket that accepts and says nothing does not count as answering", async () => {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
-    // It reads and discards, so that it sees the client close.
     server = createServer((connection) => connection.resume());
     await new Promise<void>((resolve) => server?.listen(join(dataDir(), "server.sock"), resolve));
     const startedAt = Date.now();

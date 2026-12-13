@@ -42,13 +42,13 @@ interface CallSettings {
 }
 
 /**
- * The files methods. At most 8 calls run at a time over all connections, and 64 wait in the
- * order they arrived; one more fails at once with `files_busy`. Each call gets `timed_out` 10
- * seconds after it arrived, 15 for a search, whether it waited or ran. One that times out while
- * waiting never starts; one that times out while running starts no further file system call or
- * Git command, and keeps its place until the call it was waiting on returns. A search keeps its
- * place only until it has opened its folder, and Git runs it after that. A search that its signal
- * ends fails with the signal's reason, in the same way.
+ * At most 8 calls run at a time over all connections, and 64 wait in the order they arrived; one
+ * more fails at once with `files_busy`. Each call gets `timed_out` 10 seconds after it arrived,
+ * 15 for a search, whether it waited or ran. One that times out while waiting never starts; one
+ * that times out while running starts no further file system call or Git command, and keeps its
+ * place until the call it was waiting on returns. A search keeps its place only until it has
+ * opened its folder, and Git runs it after that. A search that its signal ends fails with the
+ * signal's reason, in the same way.
  */
 export class Files {
   #options: FilesOptions;

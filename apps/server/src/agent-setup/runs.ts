@@ -159,7 +159,7 @@ export class AgentSetups {
     }
     const group = new SetupGroup(pty.pid);
     active.group = group;
-    // node-pty hides its input queue. Use the same descriptor writer as the terminal host.
+    // node-pty hides its input queue.
     active.input = new PtyInput((pty as unknown as { _fd: number })._fd, clock);
     active.timer = clock.setTimeout(() => {
       active.outcome = "timed-out";

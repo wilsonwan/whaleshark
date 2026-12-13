@@ -9,7 +9,6 @@ import {
 } from "./frame.ts";
 import { parseMessage, type Message } from "./messages.ts";
 
-/** What a reader has next. */
 export type ReadResult =
   /** A valid message of a known type, with unknown fields dropped. */
   | { kind: "message"; message: Message }
@@ -30,10 +29,9 @@ export interface ReaderOptions {
 }
 
 /**
- * Reads the messages one side of a connection receives. It skips frames of unknown kinds and
- * messages of unknown types, and validates every other message before returning it. Frames are
- * limited to 64 KiB until `helloAccepted` is called, and to 16 MiB after it. After a protocol
- * error it returns that error and reads nothing more.
+ * It skips frames of unknown kinds and messages of unknown types, and validates every other
+ * message before returning it. Frames are limited to 64 KiB until `helloAccepted` is called, and
+ * to 16 MiB after it. After a protocol error it returns that error and reads nothing more.
  */
 export class MessageReader {
   #decoder = new FrameDecoder(maxFrameLengthBeforeHello);

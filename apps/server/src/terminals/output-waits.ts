@@ -9,7 +9,6 @@ export const keptOutputBytes = 64 * 1024;
 export const maxWaitTextLength = 200;
 
 export type WaitCondition =
-  /** Output after `after`. */
   | { kind: "output"; after: number }
   /** No output for `quietMs`, counted from the start of the wait or the last output. */
   | { kind: "quiet"; quietMs: number }

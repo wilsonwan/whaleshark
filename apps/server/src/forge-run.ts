@@ -632,8 +632,6 @@ function apiReply(
     (operation === "readFileDiff" || operation === "listChangedFiles") &&
     !isUtf8(stdout)
   ) {
-    // Preserve literal U+FFFD. Lone surrogates mark undecodable bytes in JSON strings so the
-    // file mapper can reject just that path or patch.
     const escaped = stdout.toString("latin1").replaceAll("\xef\xbf\xbd", "\\ufffd");
     stdout = Buffer.from(
       Buffer.from(escaped, "latin1").toString().replaceAll("�", "\\ud800\\ud800"),

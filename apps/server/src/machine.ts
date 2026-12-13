@@ -4,7 +4,6 @@ import { maxMachineNameLength, type MachineEntity } from "@whaleshark/protocol";
 import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 
-/** Where the machine's host name comes from, and how often the server reads it. */
 export interface HostNameSetup {
   /** Reads the host name as the operating system gives it. It is given the server's data folder. */
   read(dataDir: string): string;
@@ -18,7 +17,6 @@ export const systemHostName: HostNameSetup = {
   checkIntervalMs: 30_000,
 };
 
-/** The name a machine shows for a host name. */
 export const unknownMachineName = "unknown";
 
 /**
@@ -45,9 +43,8 @@ export interface MachineOptions {
 }
 
 /**
- * The machine entity: the machine the server runs on, with its host name. There is exactly one,
- * and it is never removed. It is put in the directory at start, and again each time a check finds
- * that the name changed.
+ * There is exactly one, and it is never removed. It is put in the directory at start, and again
+ * each time a check finds that the name changed.
  */
 export class Machine {
   readonly id: string;

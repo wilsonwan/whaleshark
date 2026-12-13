@@ -423,8 +423,8 @@ class AcpSession implements AdapterSession {
   }
 
   /**
-   * An agent may still write updates of a turn after its answer, and ACP does not say which turn an
-   * update belongs to. What it wrote before it answers one more request is read first.
+   * An agent may still write updates of a turn after its answer, and ACP does not say which turn
+   * an update belongs to.
    */
   async #passUpdatesOfLastTurn(): Promise<boolean> {
     const link = this.#link;

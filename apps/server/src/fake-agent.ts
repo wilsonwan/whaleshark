@@ -16,10 +16,8 @@ import { LineSplitter, startAgentProcess } from "./agent-process.ts";
 import type { TitleAnswer } from "./test-title.ts";
 import { fakeLimits, fakeAuthor, fakeModels, fakeModes } from "./fake-scripts.ts";
 
-/** The fake agent's program, which its adapter starts as a child process. */
 export const fakeProgramPath = fileURLToPath(new URL("./fake-agent-program.ts", import.meta.url));
 
-/** The longest line the adapter reads from the program. A longer one is left out. */
 const maxLine = 8 * 1024 * 1024;
 
 const eventTypes = new Set([
@@ -95,8 +93,7 @@ export interface FakeOptions {
 
 /**
  * The adapter of the scripted fake agent: deterministic, spending no model usage, run as a child
- * process like a real agent. Tests choose it through the test entry. It is never offered to users,
- * and the production entry never imports it.
+ * process like a real agent.
  */
 export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
   let banked = 2;
@@ -200,7 +197,6 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       const lines = new LineSplitter(
         maxLine,
         (line) => {
-          // Every event the program plays goes to the raw log, for debugging.
           rawLog(line);
           const modelReply = parseModelReply(line);
           if (modelReply !== undefined) {
@@ -336,7 +332,6 @@ function parseModeReply(line: string): { mode: string; switched: boolean } | und
     : undefined;
 }
 
-/** An event the program wrote, or undefined for a line that is not one. */
 function parseEvent(line: string): AdapterEvent | undefined {
   let value: unknown;
   try {

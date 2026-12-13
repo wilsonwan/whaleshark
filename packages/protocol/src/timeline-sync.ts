@@ -3,11 +3,7 @@ import { cursorSchema, entityIdSchema, epochSchema } from "./directory.ts";
 import { safeCount } from "./messages.ts";
 import { timelineItemSchema } from "./timeline.ts";
 
-/**
- * Following a session's timeline as it is written: `timeline.subscribe`, `timeline.unsubscribe`
- * and the `timeline.changed` event. The README describes the rules; this file holds their schemas.
- * Field names are binding, because the Kotlin parser reads the same bytes.
- */
+/** Field names are binding, because the Kotlin parser reads the same bytes. */
 
 /** The most timeline subscriptions one connection holds. */
 export const maxTimelineSubscriptions = 100;
@@ -19,7 +15,6 @@ export const maxCatchUpBytes = 8 * 1024 * 1024;
 export const maxTimelineEventBytes = 8 * 1024 * 1024;
 
 export const timelineSubscribeParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
   /**
    * "I hold this session's timeline as it was at this `seq` of this epoch." Without one, the reply
@@ -47,7 +42,6 @@ export const timelineSubscribeResultSchema = z.object({
 export type TimelineSubscribeResult = z.output<typeof timelineSubscribeResultSchema>;
 
 export const timelineUnsubscribeParamsSchema = z.object({
-  /** The session's id. */
   session: entityIdSchema,
 });
 
@@ -55,7 +49,6 @@ export const timelineUnsubscribeResultSchema = z.object({});
 
 export const timelineChangedSchema = z
   .object({
-    /** The session's id. */
     session: entityIdSchema,
     /** The server's epoch. */
     epoch: epochSchema,

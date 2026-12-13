@@ -29,7 +29,6 @@ import { splitBatch } from "./timeline-feed.ts";
 
 const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 
-/** Lets queued work run: the turn starts after the reply to a send. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function setup() {
@@ -70,13 +69,11 @@ function setup() {
   });
   sessions.load();
   const start = () => sessions.start({ project: projectId, agent: "test" }).session.id;
-  /** Sends a message, and waits until the turn has started, so that the test can report. */
   const send = async (session: string, text = "go") => {
     sessions.send({ session, text });
     await tick();
     return agent.last().options.report;
   };
-  /** Subscribes to a session's timeline and records every event it receives. */
   const subscribe = (session: string, cursor?: Cursor) => {
     const events: TimelineChanged[] = [];
     const subscription = sessions.subscribe(
@@ -85,7 +82,6 @@ function setup() {
     );
     return { ...subscription, events };
   };
-  /** Every item of a session's timeline, read page by page, as `timeline.fetch` gives them. */
   const fetchAll = (session: string) => {
     const items: TimelineItem[] = [];
     let before: number | undefined;
@@ -107,14 +103,12 @@ const message = (text: string, streaming = true) => ({
   streaming,
 });
 
-/** Reports `count` finished messages, each a new item. */
 function addMessages(report: (event: AdapterEvent) => void, count: number, from = 0): void {
   for (let index = from; index < from + count; index++) {
     report({ type: "item-added", key: `k${index}`, content: message(`Message ${index}`, false) });
   }
 }
 
-/** Merges items by id, keeping the version with the highest `rev`, in `seq` order. */
 function merge(...lists: readonly TimelineItem[][]): TimelineItem[] {
   const held = new Map<string, TimelineItem>();
   for (const list of lists) {
@@ -126,7 +120,6 @@ function merge(...lists: readonly TimelineItem[][]): TimelineItem[] {
   return [...held.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Checks that events follow on from a reply, each from the `seq` of the one before. */
 function expectFollowOn(result: TimelineSubscribeResult, events: readonly TimelineChanged[]) {
   let held = result.seq;
   for (const event of events) {
@@ -197,7 +190,6 @@ describe("the cursor rules", () => {
     report({ type: "item-added", key: "b", content: message("Two", false) });
     report({ type: "item-added", key: "c", content: message("Three") });
     clock.advance(batchMs);
-    // The user's message is 1, and a, b and c are 2, 3 and 4.
     const cursor = { epoch: directory.epoch, seq: 4 };
     report({ type: "text-appended", key: "c", text: " and more" });
     clock.advance(batchMs);
@@ -272,7 +264,6 @@ describe("the cursor rules", () => {
     expect(result.reset).toBe(true);
     expect(result.seq).toBe(1 + count);
     expect(result.items).toEqual(sessions.fetch({ session }).items);
-    // The newest page is itself within 8 MiB.
     expect(result.items.length).toBeLessThan(count + 1);
     expect(result.older).toBe(true);
   });
@@ -343,7 +334,6 @@ describe("ordering", () => {
     report({ type: "item-added", key: "m", content: message("Working") });
     clock.advance(batchMs);
     const stopped = sessions.stop({ session });
-    // The adapter does not end the turn: the stop settles it once its time is up.
     clock.advance(10_000);
     await stopped;
     expect(seen).toEqual([
@@ -437,8 +427,6 @@ describe("splitting", () => {
     for (let index = 0; index < 10; index++) {
       report({ type: "text-appended", key: `m${index}`, text: "y".repeat(900_000) });
     }
-    // Each message is now large, and gets no new version within its second: the stop settles
-    // every one of them in one batch.
     const stopped = sessions.stop({ session });
     report({ type: "turn-ended", outcome: "interrupted" });
     await stopped;
@@ -558,8 +546,6 @@ describe("the methods on a connection", () => {
       `Refused a subscription to the timeline of session ${last}: the connection already follows 100 timelines`,
     ]);
     expect(client.connection.subscriptions).toHaveLength(maxTimelineSubscriptions);
-    // A subscription the connection holds can be made again at the limit, and the directory's
-    // does not count.
     expect(call("timeline.subscribe", { session: sessions[0] })).toMatchObject({ result: {} });
     expect(call("directory.subscribe", {})).toMatchObject({ result: {} });
     expect(client.connection.subscriptions).toHaveLength(maxTimelineSubscriptions + 1);

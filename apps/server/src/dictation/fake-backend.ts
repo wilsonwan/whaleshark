@@ -191,7 +191,6 @@ class FakeBackend implements EngineBackend {
 }
 
 export async function createFakeBackend(script: FakeScript): Promise<EngineBackend> {
-  // Only SIGKILL ends a fake child, so a test sees when the engine sends anything milder.
   process.on("SIGTERM", () => {});
   if (script.name === "timer") setInterval(() => {}, 60_000);
   if (script.name === "hang-on-start") await new Promise<void>(() => {});

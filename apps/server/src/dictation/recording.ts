@@ -76,10 +76,9 @@ export interface RecordingOptions {
 }
 
 /**
- * One dictation: the audio a client sends, cut at pauses and transcribed piece by piece, with the
- * text sent as events. It ends once, on one of the ways in `Ending`, and then holds no audio and
- * has released its engine hold. Every method is synchronous: the work runs in one loop that makes
- * one engine call at a time.
+ * It ends once, on one of the ways in `Ending`, and then holds no audio and has released its
+ * engine hold. Every method is synchronous: the work runs in one loop that makes one engine call
+ * at a time.
  */
 export class Recording {
   readonly id: string;

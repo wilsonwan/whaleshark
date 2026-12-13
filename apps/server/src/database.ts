@@ -15,8 +15,8 @@ import { log } from "./log.ts";
 export const databaseFileName = "server.db";
 
 /**
- * The SQLite `application_id` that marks a Whaleshark database: the bytes of "WSHK". Migration 1
- * sets it. It never changes, because databases already carry it.
+ * The SQLite `application_id` that marks a Whaleshark database: the bytes of "WSHK". It never
+ * changes, because databases already carry it.
  */
 export const applicationId = 0x5753484b;
 
@@ -95,7 +95,6 @@ export function databaseFiles(dbPath: string): DatabaseFiles {
   return { db: dbPath, wal: `${dbPath}-wal`, shm: `${dbPath}-shm` };
 }
 
-/** Which of the database's files existed when the server checked them. */
 export type ExistingFiles = Record<keyof DatabaseFiles, boolean>;
 
 /**
@@ -213,7 +212,6 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-/** What the header and the schema of a database say about it. */
 export interface DatabaseInfo {
   applicationId: number;
   version: number;

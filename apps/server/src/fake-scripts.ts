@@ -1,12 +1,3 @@
-/**
- * The scripts the fake agent plays: fixed data, deterministic, so that the same message gives the
- * same items, in the same order, with the same content. The first word of the user's message
- * names the script; a message whose first word names none plays `default`.
- *
- * This module is shared by the fake agent's program and by the tests that check what it plays.
- * It holds no logic for any real agent.
- */
-
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Answer, PermissionMode, QuestionAnswer } from "@whaleshark/protocol";
@@ -56,11 +47,9 @@ export function modelText(model: string | null, thinkingLevel: string | null): s
 
 export const compactionError = "The fake agent could not compact the conversation.";
 
-/** How the fake agent plays a script: what it reports, and how it waits. */
 export interface Player {
-  /** Reports one event to the adapter. */
   emit(event: Record<string, unknown>): Promise<void>;
-  /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
+  /** It throws when the turn is interrupted, unless the script ignores interrupts. */
   sleep(ms: number): Promise<void>;
   /** Throws when the turn is interrupted, unless the script ignores interrupts. */
   check(): void;
@@ -79,7 +68,6 @@ export interface Player {
   mode(): string;
   model(): { model: string | null; thinkingLevel: string | null };
   contextTokens(): number;
-  /** Makes the conversation as small as a compaction leaves it. */
   compacted(): void;
   /** The attachments of the message that started the turn. */
   attachments: readonly FakeAttachment[];
@@ -103,12 +91,10 @@ export function attachmentLines(attachments: readonly FakeAttachment[]): string 
 
 export type Script = (player: Player) => Promise<void>;
 
-/** The most output the fake keeps of a command, so that its own memory stays bounded too. */
 const keptOutput = 2 * 1024 * 1024;
 
 type Content = Record<string, unknown> & { kind: string };
 
-/** An item the script added, whose whole content it keeps, as a real agent's adapter would. */
 class Item {
   readonly key: string;
   content: Content;
@@ -126,7 +112,6 @@ class Item {
     return item;
   }
 
-  /** Adds text to the end of the item's text, or of its tool's output. */
   async append(text: string): Promise<void> {
     if (this.content.kind === "tool") {
       const tool = this.content.tool as Record<string, unknown>;
@@ -143,13 +128,11 @@ class Item {
     await this.#player.emit({ type: "text-appended", key: this.key, text });
   }
 
-  /** Changes fields of the item, and reports its whole new content. */
   async change(fields: Record<string, unknown>): Promise<void> {
     this.content = { ...this.content, ...fields };
     await this.#player.emit({ type: "item-changed", key: this.key, content: this.content });
   }
 
-  /** Changes fields of the item's tool, and reports its whole new content. */
   async changeTool(
     fields: Record<string, unknown>,
     item: Record<string, unknown> = {},
@@ -183,7 +166,6 @@ function running(tool: Record<string, unknown>): Content {
   return { kind: "tool", tool, status: "running", duration: null };
 }
 
-/** Streams text into an item, piece by piece. */
 async function stream(player: Player, item: Item, pieces: readonly string[], ms: number) {
   for (const piece of pieces) {
     await player.sleep(ms);
@@ -191,7 +173,6 @@ async function stream(player: Player, item: Item, pieces: readonly string[], ms:
   }
 }
 
-/** Text in pieces of about `size` characters, cut at spaces where it can be. */
 function pieces(text: string, size: number): string[] {
   const result: string[] = [];
   for (let start = 0; start < text.length; start += size)
@@ -327,7 +308,6 @@ export function largeChanges(): Record<string, unknown>[] {
   }));
 }
 
-/** The size of the `flood` script's output: 64 MiB. */
 export const floodBytes = 64 * 1024 * 1024;
 
 export const approvalChoices = [
@@ -900,7 +880,6 @@ export const scripts: Record<string, Script> = {
     );
     const piece = "y\n".repeat(32 * 1024);
     for (let written = 0; written < floodBytes; written += piece.length) {
-      // A pause of no time now and then lets an interrupt or a closed input arrive.
       if (written % (16 * piece.length) === 0) await player.sleep(0);
       await command.append(piece);
     }
@@ -1045,13 +1024,11 @@ export const scripts: Record<string, Script> = {
   },
 
   async bad(player) {
-    // An item that fails the schema: its text is not a string.
     await player.emit({
       type: "item-added",
       key: player.key(),
       content: { kind: "agent", author: fakeAuthor, model: fakeModel, text: 42, streaming: false },
     });
-    // A change for a key never added.
     await player.emit({
       type: "item-changed",
       key: "never-added",
@@ -1059,12 +1036,10 @@ export const scripts: Record<string, Script> = {
     });
     await Item.add(player, agent("Only this message is valid.", false));
     await player.emit(done);
-    // An item after the turn's end.
     await player.emit({ type: "item-added", key: player.key(), content: agent("Too late", false) });
   },
 };
 
-/** A message that streams for 60 seconds, a piece every half second. */
 async function slow(player: Player): Promise<void> {
   const message = await Item.add(player, agent("Working", true));
   for (let piece = 0; piece < 120; piece++) {

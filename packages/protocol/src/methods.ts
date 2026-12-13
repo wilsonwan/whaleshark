@@ -185,27 +185,23 @@ import {
   timelineUnsubscribeResultSchema,
 } from "./timeline-sync.ts";
 
-/** One entry of the method table: the schema of the method's params and of its result. */
 export interface MethodSpec {
   params: z.ZodType<Record<string, unknown>>;
   result: z.ZodType<Record<string, unknown>>;
 }
 
 /**
- * The method table: the only place a method is declared. A server answers exactly these methods,
- * and a client checks each result against its entry. A later version adds a method by adding an
- * entry here and a handler in the server. Objects drop the fields they do not know.
+ * A server answers exactly these methods, and a client checks each result against its entry.
+ * Objects drop the fields they do not know.
  */
 export const methods = {
   "browser.announce": browserAnnounce,
   ...mcpMethods,
-  /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
-  /** Lists the models an agent offers, each with its thinking levels. */
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
@@ -216,18 +212,14 @@ export const methods = {
     result: directorySubscribeResultSchema,
   },
   "notifications.subscribe": { params: z.object({}), result: notificationsSubscribeResultSchema },
-  /** Lists the folders inside one folder of the server's machine, for the folder browser. */
   "folders.list": { params: foldersListParamsSchema, result: foldersListResultSchema },
-  /** Adds a folder as a project. */
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
-  /** Changes a project's name. */
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
   /** Changes whether a project's folder may run its own agent settings. */
   "projects.setTrust": {
     params: projectsSetTrustParamsSchema,
     result: projectsSetTrustResultSchema,
   },
-  /** Changes the machine's default settings. */
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
@@ -240,7 +232,6 @@ export const methods = {
     params: sessionsSwitchAgentParamsSchema,
     result: sessionsSwitchAgentResultSchema,
   },
-  /** Switches a session to another permission mode its agent offers. */
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Switches a session's model and thinking level together. */
   "sessions.setModel": {
@@ -262,17 +253,13 @@ export const methods = {
     params: sessionsStopSubagentParamsSchema,
     result: sessionsStopSubagentResultSchema,
   },
-  /** Reads a session's follow-up queue. */
   "sessions.queue": { params: sessionsQueueParamsSchema, result: sessionsQueueResultSchema },
-  /** Removes a follow-up from a session's queue. */
   "sessions.unqueue": { params: sessionsUnqueueParamsSchema, result: sessionsUnqueueResultSchema },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
-  /** Pins or unpins a session. */
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
   /** Snoozes a session until a time, or wakes it. */
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
-  /** Archives or unarchives a session. */
   "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
   /** Marks a session read, or read up to the timeline `seq` the client has shown. */
   "sessions.markRead": {
@@ -291,7 +278,6 @@ export const methods = {
   },
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
-  /** Reads a page of a session's timeline. */
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   "pages.list": { params: pagesListParamsSchema, result: pagesListResultSchema },
   "pages.read": { params: pagesReadParamsSchema, result: pagesReadResultSchema },
@@ -303,12 +289,10 @@ export const methods = {
     params: timelineSubscribeParamsSchema,
     result: timelineSubscribeResultSchema,
   },
-  /** Ends the connection's subscription to a session's timeline. */
   "timeline.unsubscribe": {
     params: timelineUnsubscribeParamsSchema,
     result: timelineUnsubscribeResultSchema,
   },
-  /** Reads where a project's or a session's working folder stands in Git. */
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
@@ -334,16 +318,13 @@ export const methods = {
       z.object({ state: z.literal("unavailable"), message: boundedText(500) }),
     ]),
   },
-  /** Lists one folder of a project's or a session's working folder. */
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
-  /** Reads a page of one file of a project's or a session's working folder. */
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
   /**
    * Searches the text of the files below a folder of a project's or a session's working folder.
    * A newer search on the same connection ends this one with `superseded`.
    */
   "files.search": { params: filesSearchParamsSchema, result: filesSearchResultSchema },
-  /** Finds the files of a working folder whose paths match what the user typed. */
   "files.find": { params: filesFindParamsSchema, result: filesFindResultSchema },
   ...wordListMethods,
   /** Gives the dictation state, and starts sending each later one as a `dictation.changed` event. */
@@ -369,7 +350,6 @@ export const methods = {
     params: dictationCancelDownloadParamsSchema,
     result: dictationCancelDownloadResultSchema,
   },
-  /** Deletes a downloaded model's file. */
   "dictation.deleteModel": {
     params: dictationDeleteModelParamsSchema,
     result: dictationDeleteModelResultSchema,
@@ -427,15 +407,11 @@ export const methods = {
   },
   /** Lists the terminals, and with `watch` starts sending each later change as an event. */
   "terminals.list": { params: terminalsListParamsSchema, result: terminalsListResultSchema },
-  /** Starts a terminal for a project or a session. */
   "terminals.create": { params: terminalsCreateParamsSchema, result: terminalsCreateResultSchema },
   /** Registers a transfer for a terminal: its snapshot, then its output, come as data frames. */
   "terminals.attach": { params: terminalsAttachParamsSchema, result: terminalsAttachResultSchema },
-  /** Ends a transfer. */
   "terminals.detach": { params: terminalsDetachParamsSchema, result: terminalsDetachResultSchema },
-  /** Types text into a terminal. */
   "terminals.input": { params: terminalsInputParamsSchema, result: terminalsInputResultSchema },
-  /** Changes a terminal's size. */
   "terminals.resize": { params: terminalsResizeParamsSchema, result: terminalsResizeResultSchema },
   /** Hangs up a terminal's shell and removes the terminal. */
   "terminals.close": { params: terminalsCloseParamsSchema, result: terminalsCloseResultSchema },
@@ -452,29 +428,22 @@ export const methods = {
 
 export type MethodName = keyof typeof methods;
 
-/** What a caller passes as a method's params. */
 export type Params<M extends MethodName> = z.input<(typeof methods)[M]["params"]>;
 
 /** A method's params, as parsed by its schema: what a server's handler is given. */
 export type ParsedParams<M extends MethodName> = z.output<(typeof methods)[M]["params"]>;
 
-/** A method's result, as parsed by its schema. */
 export type Result<M extends MethodName> = z.output<(typeof methods)[M]["result"]>;
 
 export function isMethodName(name: string): name is MethodName {
   return Object.hasOwn(methods, name);
 }
 
-/** One entry of the event table: the schema of the event's data. */
 export interface EventSpec {
   data: z.ZodType<Record<string, unknown>>;
 }
 
-/**
- * The event table: the only place an event is declared. A client checks each event's data against
- * its entry, and ignores an event that is not here. A later version adds an event by adding an
- * entry.
- */
+/** A client checks each event's data against its entry, and ignores an event that is not here. */
 export const events = {
   "browser.cancel": browserCancel,
   ...setupEvents,
@@ -505,7 +474,6 @@ export const events = {
 
 export type EventName = keyof typeof events;
 
-/** An event's data, as parsed by its schema. */
 export type EventData<N extends EventName> = z.output<(typeof events)[N]["data"]>;
 
 /** The schema of an event's data, or undefined for an event this version does not know. */

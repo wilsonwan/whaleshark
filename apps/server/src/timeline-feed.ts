@@ -48,19 +48,16 @@ export function splitBatch(batch: CommittedBatch, limit = maxTimelineEventBytes)
   return parts;
 }
 
-/** The items of stored JSON bodies. Each was written by the server and fits its schema. */
 function items(bodies: readonly string[]): TimelineItem[] {
   return bodies.map((body) => JSON.parse(body) as TimelineItem);
 }
 
-/** What a subscriber to one session's timeline is given. */
 export type TimelineListener = (change: TimelineChanged) => void;
 
 /**
- * The subscribers to one session's timeline. Everything here is synchronous: a subscription's
- * reply is built and its listener attached in one step, and a committed batch reaches every
- * listener in the turn of the event loop that committed it, so no version falls between a reply
- * and the first event after it.
+ * Everything here is synchronous: a subscription's reply is built and its listener attached in
+ * one step, and a committed batch reaches every listener in the turn of the event loop that
+ * committed it, so no version falls between a reply and the first event after it.
  */
 export class TimelineFeed {
   readonly #session: string;
@@ -72,7 +69,6 @@ export class TimelineFeed {
     this.#epoch = epoch;
   }
 
-  /** The number of subscriptions attached. */
   get subscribers(): number {
     return this.#listeners.size;
   }

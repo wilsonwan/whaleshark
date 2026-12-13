@@ -283,7 +283,6 @@ export class AcpModes {
         this.#current,
       );
       if (choice?.current) return false;
-      // A correction in the same batch cannot replace a fresh restoration request.
       if (this.#selecting && !this.#confirm && this.#selecting.drift !== null)
         this.#selecting.drift = choice?.target ?? null;
       this.#verified = false;

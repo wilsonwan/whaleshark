@@ -93,10 +93,7 @@ const silentTypes = new Set([
   "command_lifecycle",
 ]);
 
-/**
- * Turns the messages the Claude Agent SDK yields into the adapter's events. It holds the state of
- * one session's stream, runs no process and never throws.
- */
+/** It holds the state of one session's stream, runs no process and never throws. */
 export class ClaudeCodeMapping {
   #sink: MappingSink;
   readonly tasks: ClaudeCodeTasks;
@@ -119,7 +116,7 @@ export class ClaudeCodeMapping {
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
-  /** Maps one message the SDK yielded. Never throws. */
+  /** Never throws. */
   message(message: unknown): void {
     try {
       this.#map(message);

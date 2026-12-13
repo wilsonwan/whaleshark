@@ -20,19 +20,12 @@ import { log } from "./log.ts";
 
 export const backupsFolderName = "backups";
 
-/** How many backups are kept. A fixed number, not a setting. */
 export const keptBackups = 3;
 
-/** A finished backup: `server-v<version>-<YYYYMMDDTHHMMSSZ>.db`. */
 const backupPattern = /^server-v(\d+)-(\d{8}T\d{6}Z)\.db$/;
 
-/**
- * A backup being written, and the files SQLite keeps beside it while it writes or checks it. Only
- * a server that holds the lock writes one, so any that is found at a start was left by a crash.
- */
 const unfinishedPattern = /^server-v\d+-\d{8}T\d{6}Z\.db\.partial(?:-journal|-wal|-shm)?$/;
 
-/** The name of a backup of a database at `version`, taken at `time`. */
 export function backupName(version: number, time: Date): string {
   return `server-v${version}-${timeStamp(time)}.db`;
 }
@@ -45,7 +38,6 @@ export function timeStamp(time: Date): string {
     .replace(/[-:]/g, "");
 }
 
-/** A backup found in the folder, with what its name says. */
 export interface FoundBackup {
   name: string;
   version: number;
@@ -193,7 +185,6 @@ export function pruneBackups(folder: string, written: string, version: number): 
   }
 }
 
-/** Raised from the backup's progress callback when a stop signal asks to abandon it. */
 class Abandoned extends Error {}
 
 export interface BackupOptions {
@@ -232,7 +223,6 @@ export async function writeBackup(options: BackupOptions): Promise<BackupResult>
         if (stopRequested()) throw new Abandoned();
       },
     });
-    // Let a stop signal that arrived during the last step be seen.
     await new Promise((resolve) => setImmediate(resolve));
     if (stopRequested()) throw new Abandoned();
     const problem = checkCopy(partial, version, options.applicationId);
@@ -249,7 +239,6 @@ export async function writeBackup(options: BackupOptions): Promise<BackupResult>
       );
     }
     syncFile(partial);
-    // A stop signal that arrived while the copy was checked or flushed still abandons it.
     await new Promise((resolve) => setImmediate(resolve));
     if (stopRequested()) throw new Abandoned();
     if (exists(path)) {
@@ -276,10 +265,6 @@ export async function writeBackup(options: BackupOptions): Promise<BackupResult>
   return { kind: "written", path };
 }
 
-/**
- * A name for a backup taken now that no file has. When the name for this second is taken, as by
- * a start that failed less than a second ago, it waits for the next second.
- */
 async function freeName(folder: string, version: number): Promise<string> {
   for (;;) {
     const name = backupName(version, new Date());
@@ -306,11 +291,6 @@ function createEmpty(path: string): void {
   closeSync(fd);
 }
 
-/**
- * Makes the copy one file that opens on its own, out of write-ahead logging, and checks it: its
- * integrity check passes and it carries the database's `application_id` and version. Returns what
- * is wrong with it, or undefined when it is sound.
- */
 function checkCopy(path: string, version: number, id: number): string | undefined {
   let copy: DatabaseSync | undefined;
   try {
@@ -345,7 +325,6 @@ function quickCheckPasses(db: DatabaseSync): boolean {
   }
 }
 
-/** Flushes a file or a folder to disk. */
 function syncFile(path: string): void {
   const fd = openSync(path, "r");
   try {
@@ -355,7 +334,6 @@ function syncFile(path: string): void {
   }
 }
 
-/** Removes a temporary backup and the files SQLite may have left beside it. */
 function removeTemporary(partial: string): void {
   for (const path of [partial, `${partial}-journal`, `${partial}-wal`, `${partial}-shm`]) {
     try {

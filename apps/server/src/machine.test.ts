@@ -3,7 +3,6 @@ import { Directory } from "./directory.ts";
 import { Machine, machineName, systemHostName } from "./machine.ts";
 import { hostname } from "node:os";
 
-/** A machine on a host name source the test controls. */
 function setup(first: string | Error) {
   let current: string | Error = first;
   const directory = new Directory();
@@ -35,7 +34,6 @@ describe("the machine's name", () => {
     expect(machineName("a".repeat(300))).toBe("a".repeat(255));
     expect(machineName("🐋".repeat(300))).toBe("🐋".repeat(255));
     expect(machineName(` ${"b".repeat(255)} `)).toBe("b".repeat(255));
-    // A cut that ends in white space is trimmed again.
     expect(machineName(`${"c".repeat(254)} d`)).toBe("c".repeat(254));
     expect(machineName(`${"c".repeat(250)}${" ".repeat(10)}d`)).toBe("c".repeat(250));
     expect(machineName(`${"🐋".repeat(254)}\u3000🐋`)).toBe("🐋".repeat(254));
@@ -90,7 +88,6 @@ describe("the machine entity", () => {
     const { directory, machine, logs, setHostName } = setup("workstation");
     machine.start();
     expect(machine.check()).toBe(false);
-    // The same name with white space around it is the same name.
     setHostName(" workstation\n");
     expect(machine.check()).toBe(false);
     expect(directory.seq).toBe(1);
@@ -107,7 +104,6 @@ describe("the machine entity", () => {
     setHostName("x".repeat(300));
     machine.check();
     expect(held()).toMatchObject({ seq: 3, data: { name: "x".repeat(255) } });
-    // Another 300-character name with the same first 255 characters is no change.
     setHostName(`${"x".repeat(255)}${"y".repeat(45)}`);
     expect(machine.check()).toBe(false);
   });

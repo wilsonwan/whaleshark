@@ -2,7 +2,6 @@ import { connect } from "node:net";
 import { CallError, ClientConnection, type Hello } from "@whaleshark/protocol";
 import { serverApp } from "./app.ts";
 
-/** What checking the server on a socket found. */
 export type ServerCheck =
   /** The hellos were exchanged and `ping` got a reply. */
   | { kind: "answers"; hello: Hello }

@@ -1,7 +1,3 @@
-/**
- * The one interface every agent is driven through. An adapter is code in the server; its agent
- * runs as a child process. The server's side, which every adapter shares, is in `sessions.ts`.
- */
 import type {
   AgentCapabilities,
   Limits,
@@ -16,7 +12,6 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 
-/** An agent the server offers, described by its adapter. */
 export interface AgentAdapter {
   readonly setup?: {
     install?: { command: string | null; docs: string };
@@ -122,7 +117,6 @@ export type UsageEvent = Usage<number> & {
 export interface AdapterOpenOptions {
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
-  /** The session's id. */
   sessionId: string;
   /** The folder the session runs in: its project's folder. */
   folder: string;
@@ -155,7 +149,6 @@ export interface AdapterOpenOptions {
   drop: (reason: string) => void;
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
-  /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
@@ -183,7 +176,6 @@ export interface AdapterTools {
   release?: () => void;
 }
 
-/** A session as an adapter holds it. */
 export interface AdapterSession {
   /** A session shutting down that must be replaced before another turn. */
   readonly closing?: boolean;
@@ -250,8 +242,8 @@ export interface AdapterSession {
 }
 
 /**
- * An attachment of a message, as the server hands it to an adapter. Its file stays at `path` at
- * least until the turn that received it ends; an adapter does not rely on it after that.
+ * Its file stays at `path` at least until the turn that received it ends; an adapter does not
+ * rely on it after that.
  */
 export interface AdapterAttachment {
   kind: AttachmentKind;
@@ -283,9 +275,7 @@ export type ReportedModel = Readonly<Record<string, unknown>>;
  */
 export type ReportedContent = Readonly<Record<string, unknown>>;
 
-/** How a turn ended, as the adapter reports it. */
 export type ReportedTurnEnd =
-  /** The turn ended normally. */
   | { outcome: "done" }
   /** The turn failed, with a text for people. */
   | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }

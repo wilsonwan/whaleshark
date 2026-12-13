@@ -31,7 +31,6 @@ export interface HostEvents {
   closed(connection: HostConnection): void;
 }
 
-/** What the server found on the host's socket. */
 export type HostProbe =
   | { kind: "answered"; connection: HostConnection }
   /** A host of another version: its pid and how many terminals it holds, as far as it said. */

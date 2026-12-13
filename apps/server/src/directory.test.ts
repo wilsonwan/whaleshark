@@ -14,7 +14,6 @@ import { ping } from "./test-support.ts";
 
 const machine = (id: string, name: string) => ({ kind: "machine" as const, id, data: { name } });
 
-/** Records every change a subscription receives. */
 function record(directory: Directory, cursor?: { epoch: string; seq: number }) {
   const changes: DirectoryChanged[] = [];
   const subscription = directory.subscribe(cursor, (change) => changes.push(change));
@@ -51,10 +50,10 @@ describe("epoch and seq", () => {
 describe("cursor rules", () => {
   function filled() {
     const directory = new Directory("epoch-1");
-    directory.put(machine("m1", "one")); // seq 1
-    directory.put(machine("m2", "two")); // seq 2
-    directory.put(machine("m1", "one, renamed")); // seq 3
-    directory.put(machine("m3", "three")); // seq 4
+    directory.put(machine("m1", "one"));
+    directory.put(machine("m2", "two"));
+    directory.put(machine("m1", "one, renamed"));
+    directory.put(machine("m3", "three"));
     return directory;
   }
   const all = [
@@ -261,8 +260,6 @@ describe("directory.subscribe on a connection", () => {
     directory.put(machine("m1", "a"));
     let armed = false;
     let changed = false;
-    // The change is made the moment the connection asks how much output it holds, right after it
-    // wrote the reply.
     const client: ReturnType<typeof setupConnection> = setupConnection({
       directory,
       handlers: handlersOn(directory),
@@ -338,7 +335,6 @@ describe("directory.subscribe on a connection", () => {
 describe("size", () => {
   test("a reply over the frame limit gets too_large and one log line, and the connection keeps serving", () => {
     const directory = new Directory();
-    // Each machine has a name of 255 four-byte characters, so 16,000 of them pass 16 MiB.
     const name = "🐋".repeat(255);
     for (let index = 0; index < 16_000; index++) directory.put(machine(`m${index}`, name));
     const probe = directory.subscribe(undefined, () => {});
@@ -358,14 +354,12 @@ describe("size", () => {
     expect(client.logs).toEqual([
       `The reply to directory.subscribe does not fit in one frame of ${maxFrameLength} bytes, so the server sent too_large`,
     ]);
-    // The failed call starts no subscription, so a later change sends nothing.
     expect(directory.subscribers).toBe(0);
     expect(client.connection.subscriptions).toEqual([]);
     directory.put(machine("m0", "renamed"));
     expect(events(client.sent)).toEqual([]);
     client.connection.receive(ping(2));
     expect(client.sent.at(-1)).toEqual({ type: "reply", id: 2, result: {} });
-    // A cursor that needs only the latest change fits.
     client.request(3, "directory.subscribe", {
       cursor: { epoch: directory.epoch, seq: directory.seq - 1 },
     });

@@ -233,9 +233,7 @@ export class HostedTerminal {
     const group = pty.pid;
     try {
       process.kill(-group, "SIGHUP");
-    } catch {
-      // The group has ended already.
-    }
+    } catch {}
     // node-pty closes the pseudo-terminal only in `destroy`, which its types leave out.
     (pty as unknown as { destroy(): void }).destroy();
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);

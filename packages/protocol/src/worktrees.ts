@@ -191,8 +191,8 @@ export function codePointsUpTo(max: number) {
 }
 
 /**
- * A new worktree for a session to start in. A `branch` is used as it is, and checked as Git checks
- * a new branch's name; without one, the name is formed from `hint`, or is `session`.
+ * A `branch` is used as it is, and checked as Git checks a new branch's name; without one, the
+ * name is formed from `hint`, or is `session`.
  */
 export const sessionWorktreeStartSchema = z.object({
   base: worktreeBaseSchema,
@@ -239,7 +239,6 @@ export const worktreeFingerprintSchema = z
   .string()
   .regex(/^[0-9a-f]{64}$/, "expected a fingerprint from worktrees.check");
 
-/** What removing a session's worktree would lose. */
 export const worktreeCheckSchema = z.object({
   /** Whether the folder exists and is still a linked worktree of its repository. */
   present: z.boolean(),

@@ -30,7 +30,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts a real server process, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 30_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -61,7 +60,6 @@ async function connect(): Promise<ProtocolClient> {
   return client;
 }
 
-/** Connects, subscribes with a cursor and returns the reply. */
 async function subscribe(cursor?: Cursor): Promise<{
   client: ProtocolClient;
   result: DirectorySubscribeResult;
@@ -76,7 +74,6 @@ const cursorOf = (result: DirectorySubscribeResult): Cursor => ({
   seq: result.seq,
 });
 
-/** The epoch the server logged when it started its directory. */
 function loggedEpoch(server: ServerProcess): string | undefined {
   return /^Started the directory, epoch (\S+)$/m.exec(server.stderr())?.[1];
 }
@@ -131,7 +128,6 @@ describe("on the real server", () => {
         data: { servers: [], switches: [] },
       },
     ]);
-    // The server logs its directory once, and no subscription.
     expect(server.stderr().match(/directory/g)).toHaveLength(1);
   });
 
@@ -153,7 +149,6 @@ describe("on the real server", () => {
     expect(after.result.epoch).not.toBe(before.result.epoch);
     expect(after.result.epoch).toBe(loggedEpoch(restarted));
     expect(after.result.entities).toHaveLength(3);
-    // The machine has a new random id in each start.
     expect(after.result.entities[0]?.id).not.toBe(before.result.entities[0]?.id);
   });
 
@@ -192,7 +187,6 @@ describe("a changed host name", () => {
     const changedAt = Date.now();
     writeFileSync(hostNameFile(dataDir), "second-name");
     const event = await watching.client.waitForEvent(isChange, 2000);
-    // The test setup reads the name every 100 ms.
     expect(Date.now() - changedAt).toBeLessThan(1000);
     const machine = watching.result.entities[0];
     expect(event).toEqual({
@@ -229,7 +223,6 @@ describe("a changed host name", () => {
         },
       ],
     });
-    // One change, one event: nothing more arrives while the name stays.
     await sleep(300);
     expect(watching.client.events).toHaveLength(1);
   });

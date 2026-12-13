@@ -38,10 +38,7 @@ export interface OpenFolder {
   close(): Promise<void>;
 }
 
-/**
- * The file system calls the files methods make, so that tests can give a fake one. Each fails as
- * Node's own calls do, with an error that has a `code` such as `ENOENT`.
- */
+/** Each fails as Node's own calls do, with an error that has a `code` such as `ENOENT`. */
 export interface FilesSystem {
   realPath(path: Buffer): Promise<Buffer>;
   /** What is at a path, without following a link there. `size` is in bytes. */

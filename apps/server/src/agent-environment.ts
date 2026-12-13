@@ -164,9 +164,9 @@ export interface AgentEnvironmentsOptions {
 }
 
 /**
- * The environment agents start with. A read that succeeds is kept for the life of the object. One
- * that fails is logged once and gives the fallback, and the next read waits for 60 seconds after
- * it. `get` never rejects, and calls that overlap share one read.
+ * A read that succeeds is kept for the life of the object. One that fails is logged once and
+ * gives the fallback, and the next read waits for 60 seconds after it. `get` never rejects, and
+ * calls that overlap share one read.
  */
 export class AgentEnvironments {
   #options: AgentEnvironmentsOptions;

@@ -63,7 +63,7 @@ const noSessionBody = jsonRpcError(-32000, "Bad Request: No valid session ID pro
 const bodyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const parseErrorBody = jsonRpcError(-32700, "Parse error: the body is not JSON");
 
-// The SDK's record parser drops __proto__. Keep the original keys for each tool's strict schema.
+// The SDK's record parser drops __proto__.
 const callParams = CallToolRequestSchema.shape.params;
 const strictToolRequestSchema = CallToolRequestSchema.extend({
   params: callParams.extend({

@@ -96,7 +96,6 @@ async function startWithSink(): Promise<{ server: ServerProcess; url: string; po
   return { server, url: match[1], port: Number(match[2]) };
 }
 
-/** Sends a message and waits until the session's newest agent message is a new one. */
 async function sendAndWaitForReply(
   client: ProtocolClient,
   session: string,
@@ -134,7 +133,6 @@ async function waitForNotices(
   }
 }
 
-/** Sends once the session's turn has ended, while a hold may still show it working. */
 async function sendWhenFree(client: ProtocolClient, session: string, text: string): Promise<void> {
   const start = Date.now();
   for (;;) {
@@ -152,7 +150,6 @@ async function sendWhenFree(client: ProtocolClient, session: string, text: strin
   }
 }
 
-/** A session whose agent ran `tools-message`, and the token and pid its fake received. */
 async function startWithToolsMessage(client: ProtocolClient, project?: string) {
   const session = await startSession(client, "fake", project);
   expect(await turn(client, session, "tools-message")).toBe("done");
@@ -228,7 +225,6 @@ async function mcpClient(
   return { client, sessionId: transport.sessionId ?? "" };
 }
 
-/** Resolves when the socket closes, with what it received before. */
 function closed(socket: Socket): Promise<string> {
   return new Promise((resolve) => {
     let received = "";
@@ -847,7 +843,6 @@ function sessionChanges(client: ProtocolClient, session: string, from = 0) {
   );
 }
 
-/** Holds the session working through the token its fake received, as the agent would. */
 async function holdThrough(url: string, token: string): Promise<string> {
   const { client } = await mcpClient(url, token);
   const result = await client.callTool({

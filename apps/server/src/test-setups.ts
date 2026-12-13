@@ -45,16 +45,6 @@ import {
   strayAdapter,
 } from "./test-adapters.ts";
 
-/**
- * What tests build a server from, by name. Each starts with the real migration 1. The test entry
- * passes one of them to the same start code that the production entry gives the real setup.
- * Only the setups named for the host name read it from anywhere but the operating system, only
- * the `few-projects` setup holds fewer than the real number of projects, only the
- * `few-sessions` setup fewer than the real number of sessions, and only the `few-queued` setup
- * fewer than the real number of queue entries. Only the `full-disk` setup
- * limits how far its database can grow.
- */
-
 const realHandlers = (parts: ServerParts): Handlers =>
   createHandlers(parts, {
     maxProjects,
@@ -191,7 +181,6 @@ export function acpAgents(
   ];
 }
 
-/** The agents the session setups offer. */
 export const testAgents: readonly AgentAdapter[] = [
   fakeAdapter,
   claudeCodeAdapter({ locate: () => standIn(standInVersion) }),
@@ -211,7 +200,6 @@ export const shortCheckCacheMs = 300;
 /** How many pages the database of the `full-disk` setup can grow by. */
 export const fullDiskPages = 64;
 
-/** The smaller limit on sessions of the `few-sessions` setup. */
 export const fewSessions = 3;
 
 export const fewQueued = 25;
@@ -232,17 +220,12 @@ const noSettings = () => {
   throw new Error("This test setup has no settings table");
 };
 
-/** The smaller limit on projects of the `few-projects` setup. */
 export const fewProjects = 3;
 
 const noProjects = () => {
   throw new Error("This test setup has no projects table");
 };
 
-/**
- * The handlers of a setup whose migrations are not the real ones after migration 1. Its database
- * has no projects table, so it reads no projects and answers no project method.
- */
 const storageOnlyHandlers = (parts: ServerParts): Handlers => {
   parts.machine.start();
   return {
@@ -411,7 +394,6 @@ export function releaseFile(dataDir: string): string {
   return join(dirname(dataDir), "release-migration");
 }
 
-/** Blocks the thread for a while, as a long migration would. */
 function pause(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -429,7 +411,6 @@ const waiting: Migration = {
   },
 };
 
-// The type refuses an async body; this one is cast past it to check the run-time refusal.
 const asynchronous = {
   number: 2,
   name: "create a table after the transaction, which is refused",
@@ -441,7 +422,6 @@ const asynchronous = {
 
 const six = [first, table(2, "two"), table(3, "three"), table(4, "four"), table(5, "five")];
 
-/** A SQLite error that says the database is damaged, made on a database in memory. */
 function damageError(): unknown {
   const db = new DatabaseSync(":memory:");
   try {
@@ -464,7 +444,6 @@ export function hostNameFile(dataDir: string): string {
   return join(dirname(dataDir), "host-name");
 }
 
-/** A host name read from the test's file, every 100 milliseconds. */
 const hostNameFromFile: HostNameSetup = {
   read: (dataDir) => readFileSync(hostNameFile(dataDir), "utf8"),
   checkIntervalMs: 100,
@@ -473,10 +452,6 @@ const hostNameFromFile: HostNameSetup = {
 /** The interval of the `rapid-host-name` setup: as short as a timer allows. */
 export const rapidCheckMs = 1;
 
-/**
- * A host name that changes at every read, as often as a timer allows. Each name has 255
- * characters of four bytes each, so that every change makes an event of about 1 KiB.
- */
 function rapidHostName(): HostNameSetup {
   let reads = 0;
   return {
@@ -881,7 +856,6 @@ export const testSetups: Record<string, ServerSetup> = {
   "pi-missing": withAdapters([piAdapter(() => undefined)]),
   "pi-old": withAdapters([piAdapter(() => piStandIn("1.8.0"))]),
   "pi-signed-out": withAdapters([piAdapter(() => piStandIn("1.10.0", 2))]),
-  // Only the real migration 1: a database as a server before projects left it.
   one: withMigrations([first]),
   three: withMigrations([first, table(2, "two"), table(3, "three")]),
   four: withMigrations([first, table(2, "two"), table(3, "three"), table(4, "four")]),
@@ -915,11 +889,9 @@ export const testSetups: Record<string, ServerSetup> = {
     }),
     hostName: systemHostName,
   },
-  // The real migrations and handlers, with the host name read from a file the test writes.
   "host-name-file": { migrations, handlers: realHandlers, hostName: hostNameFromFile },
   // The real migrations and handlers, with a host name that changes at every read.
   "rapid-host-name": { migrations, handlers: realHandlers, hostName: rapidHostName() },
-  // The real migrations and handlers, with a smaller limit on projects.
   "few-projects": {
     migrations,
     handlers: (parts) =>
@@ -937,7 +909,6 @@ export const testSetups: Record<string, ServerSetup> = {
   },
   two: withMigrations(migrations.slice(0, 2)),
   "agent-setup": withAdapters([setupAdapter]),
-  // The real migrations and handlers, offering the fake agent and the test adapters.
   sessions: {
     migrations,
     handlers: (parts) =>
@@ -1055,7 +1026,6 @@ export const testSetups: Record<string, ServerSetup> = {
       }),
     hostName: systemHostName,
   },
-  // The same, with a smaller limit on sessions.
   "few-sessions": {
     migrations,
     handlers: (parts) =>

@@ -102,7 +102,6 @@ export async function connect(): Promise<ProtocolClient> {
   return client;
 }
 
-/** The error a call failed with, as its code and message. */
 export async function refusal(
   promise: Promise<unknown>,
 ): Promise<{ code: string; message: string }> {

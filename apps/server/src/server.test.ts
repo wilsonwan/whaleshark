@@ -29,7 +29,6 @@ import {
   type ServerProcess,
 } from "./test-support.ts";
 
-// Each test starts real server processes, which can be slow on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
 
 afterAll(removeIsolatedEnvironment);
@@ -69,7 +68,6 @@ function connectionRefused(path: string): Promise<string | undefined> {
   });
 }
 
-/** Starts several servers at once and checks that exactly one serves and the rest exit with 3. */
 async function race(dataDir: string, count: number) {
   const servers = Array.from({ length: count }, () => startServer(["run", "--data-dir", dataDir]));
   const outcomes = await Promise.all(
@@ -230,8 +228,6 @@ describe("stale socket", () => {
 
 describe("live socket", () => {
   test("a socket that answers is left alone even when the lock is free, and the server exits with 3", async () => {
-    // A server the lock cannot see, as from another network namespace, is staged by a listener
-    // on the socket path that holds no lock.
     const dataDir = join(root, "data");
     mkdirSync(dataDir, { mode: 0o700 });
     const socketPath = join(dataDir, "server.sock");
@@ -289,7 +285,6 @@ describe("stop", () => {
       );
       for (const client of clients) {
         client.on("error", () => {});
-        // Read and discard the server's hello, so that each client sees its connection close.
         client.resume();
       }
       const startedAt = Date.now();
@@ -319,7 +314,6 @@ describe("connections", () => {
     };
     const client = await connectClient(join(dataDir, "server.sock"));
     client.write(concatBytes(preamble, encodeMessage(clientHello())));
-    // Frames of a kind the server does not know are read and skipped.
     const frame = encodeFrame(0x7f, new Uint8Array(1024 * 1024 - 1).fill(7));
     const send = async (megabytes: number) => {
       for (let sent = 0; sent < megabytes; sent++) {

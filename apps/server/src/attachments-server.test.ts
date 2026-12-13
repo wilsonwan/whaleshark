@@ -112,7 +112,6 @@ function stateById(): Record<string, string> {
 
 const escaped = (line: string) => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Waits until stderr holds the line: a reply on the socket can arrive before it. */
 const logged = (server: ServerProcess, line: string | RegExp) =>
   server.waitForLog(typeof line === "string" ? new RegExp(`^${escaped(line)}$`, "m") : line);
 

@@ -27,11 +27,6 @@ import {
 } from "@whaleshark/protocol";
 import { serverArgs } from "./paths.ts";
 
-/**
- * A fake `systemctl` and `loginctl` that never reach the real service manager. Every test process
- * gets them first on its PATH, so no test can touch the user service, whatever the code under test
- * does.
- */
 const refusingProgram = `#!/bin/sh
 echo "$(basename "$0") is a test fake and does not reach the service manager" >&2
 exit 1
@@ -115,7 +110,6 @@ export function removeIsolatedEnvironment(): void {
   isolated = undefined;
 }
 
-/** A process started on this Node, observed from outside. */
 export interface ServerProcess {
   child: ChildProcess;
   /** Everything it has written to stdout so far. */
@@ -141,7 +135,6 @@ export function startServer(args: readonly string[], options: StartOptions = {})
   return startProcess(serverArgs(args), options);
 }
 
-/** The entry that starts the server with a named test setup. */
 const testEntryPath = fileURLToPath(new URL("./test-entry.ts", import.meta.url));
 
 /** Starts a server command through the test entry, with the named test setup. */
@@ -256,12 +249,10 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
   return { path, remove: () => rm(path, { recursive: true, force: true }) };
 }
 
-/** The hello a test client sends, with the protocol major it is given. */
 export function clientHello(protocol = protocolMajor): Hello {
   return { type: "hello", protocol, features: [], app: { name: "test-client", version: "1.0.0" } };
 }
 
-/** A ping request with the given id. */
 export function ping(id: number): Uint8Array {
   return encodeMessage({ type: "request", id, method: "ping", params: {} });
 }
@@ -275,7 +266,6 @@ export class RawClient {
   readonly messages: Message[] = [];
   /** Every byte received, in order. */
   readonly bytes: Buffer[] = [];
-  /** Resolves when the connection has closed. */
   readonly closed: Promise<void>;
   #reader = new MessageReader();
   #listeners = new Set<() => void>();
@@ -299,7 +289,6 @@ export class RawClient {
     return new RawClient(await connectClient(path), read);
   }
 
-  /** Starts reading what the server sends. */
   read(): void {
     this.socket.on("data", (chunk: Buffer) => {
       this.bytes.push(chunk);
@@ -326,12 +315,10 @@ export class RawClient {
     this.write(preamble, encodeMessage(clientHello(protocol)));
   }
 
-  /** Waits until a message matches, and returns it. */
   waitFor(match: (message: Message) => boolean, timeoutMs = 5000): Promise<Message> {
     return this.#until(() => this.messages.find(match), timeoutMs, "a matching message");
   }
 
-  /** Waits for the reply to a request. */
   reply(id: number, timeoutMs = 5000): Promise<Message> {
     return this.waitFor((message) => message.type === "reply" && message.id === id, timeoutMs);
   }
@@ -412,12 +399,10 @@ export function concatBytes(...parts: Uint8Array[]): Buffer {
   return Buffer.concat(parts);
 }
 
-/** The package's client connection on a socket, with every event it reports. */
 export interface ProtocolClient {
   client: ClientConnection;
   socket: Socket;
   events: KnownEvent[];
-  /** Waits until an event matches, and returns it. */
   waitForEvent(match: (event: KnownEvent) => boolean, timeoutMs?: number): Promise<KnownEvent>;
   /** Waits until `check` returns a defined value, checking on each event and connection end. */
   waitForChange<T>(

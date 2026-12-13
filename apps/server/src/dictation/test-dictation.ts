@@ -31,7 +31,7 @@ const testEntry = (id: string, name: string, content: Buffer, liveText: boolean)
   liveText,
 });
 
-/** Small files of known content, so that a test server can verify them. The first is the default. */
+/** The first is the default. */
 export const testModelList: ModelList = {
   models: [
     testEntry("small", "Small model", testContents.small, false),

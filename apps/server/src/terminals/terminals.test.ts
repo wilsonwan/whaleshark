@@ -214,7 +214,6 @@ describe("the terminals module, at its edges", () => {
   });
 });
 
-/** A transfers port that keeps transfers as a server connection does, and can be closed. */
 class TestTransfers implements Transfers {
   readonly written = new Map<number, number>();
   #open = new Map<number, () => void>();
@@ -251,7 +250,6 @@ class TestTransfers implements Transfers {
   }
 }
 
-/** Attaches as a connection's call does, running the after-reply callbacks once it resolves. */
 async function attachOn(module: Terminals, transfers: Transfers, id: string, transfer: number) {
   const replied: (() => void)[] = [];
   const result = await module.attach(id, transfer, {
@@ -311,9 +309,7 @@ describe("attaching and detaching", () => {
   });
 });
 
-/** Passes a server's connections on to a host's socket, and can hold back or drop them. */
 class SocketProxy {
-  /** The bytes from the host held back, as Latin-1 text. */
   held = "";
   #holding = false;
   #sockets = new Set<Socket>();
