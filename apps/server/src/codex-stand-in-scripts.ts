@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export type Fields = Record<string, unknown>;
 

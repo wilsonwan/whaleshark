@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isObject } from "./acp-updates.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export const standInSessionId = (number: number) => `stand-in-session-${number}`;
 

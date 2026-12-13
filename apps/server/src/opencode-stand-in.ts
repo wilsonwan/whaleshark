@@ -1,14 +1,35 @@
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import type { ServerResponse } from "node:http";
 import type { Rule } from "./opencode-permissions.ts";
-import { OpenCodeScripts } from "./opencode-stand-in-scripts.ts";
+import type { OpenCodeScripts } from "./opencode-stand-in-scripts.ts";
 
 const [version, scenario, ...args] = process.argv.slice(2);
+if (
+  process.env.WHALESHARK_NO_FAST_PATH !== "1" &&
+  args.length === 1 &&
+  args[0] === "--version" &&
+  version !== "hang"
+) {
+  process.stdout.write(`opencode v${version}\n`, () => process.exit(0));
+  await new Promise(() => {});
+}
+
+const [
+  { spawn },
+  { randomUUID },
+  { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync },
+  { createServer },
+  { homedir },
+  { join },
+  { fileURLToPath },
+] = await Promise.all([
+  import("node:child_process"),
+  import("node:crypto"),
+  import("node:fs"),
+  import("node:http"),
+  import("node:os"),
+  import("node:path"),
+  import("node:url"),
+]);
 if (args[0] === "--version") {
   if (version === "hang") {
     writeFileSync(join(homedir(), "version-pid"), String(process.pid));
@@ -95,7 +116,10 @@ interface Session {
 }
 
 async function serve() {
-  const { readBody, bodyMs } = await import("./tools/endpoint.ts");
+  const [{ readBody, bodyMs }, { OpenCodeScripts }] = await Promise.all([
+    import("./tools/endpoint.ts"),
+    import("./opencode-stand-in-scripts.ts"),
+  ]);
   const password = process.env.OPENCODE_PASSWORD;
   if (!password) process.exit(1);
   const expected = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
