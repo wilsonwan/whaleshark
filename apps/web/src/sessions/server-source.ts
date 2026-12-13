@@ -131,6 +131,8 @@ function sessionOf({ id, data }: SessionEntity, agentName: string, machine: stri
     id,
     machine,
     project: data.project,
+    ...(data.parent !== undefined && { parent: data.parent }),
+    ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -138,7 +140,6 @@ function sessionOf({ id, data }: SessionEntity, agentName: string, machine: stri
     title: data.title,
     unread: data.unread ?? false,
     pinnedAt: data.pinnedAt ?? null,
-    ...(data.limitWait && { limitWait: data.limitWait }),
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
     lastActivity: data.lastActivity,
@@ -1024,11 +1025,14 @@ export function createServerSource(
     timeoutMs?: number,
   ): Promise<Outcome<T>> {
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
-    if ((method === "usage.limits" || method === "usage.spendReset") && outcome.outcome === "error")
-      return failed(outcome.message, outcome.code);
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : { ok: false, failure: failureOf(outcome) };
+      : (method === "sessions.switchAgent" ||
+            method === "usage.limits" ||
+            method === "usage.spendReset") &&
+          outcome.outcome === "error"
+        ? failed(outcome.message, outcome.code)
+        : { ok: false, failure: failureOf(outcome) };
   }
 
   const cleanupPlan: SessionSource["cleanupPlan"] = async (signal) => {
@@ -1295,6 +1299,8 @@ export function createServerSource(
     searchArchived,
     retain,
     showReference,
+    switchAgent: (session, agent) =>
+      call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {

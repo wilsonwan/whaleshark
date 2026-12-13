@@ -41,6 +41,8 @@ export type SessionState = (typeof sessionStates)[number];
 interface SessionFields {
   machine: string;
   id: string;
+  parent?: string | null;
+  limitWait?: SessionEntity["data"]["limitWait"];
   startedBy?: string | null;
   /** The id of its project. */
   project: string;
@@ -56,7 +58,6 @@ interface SessionFields {
   unread: boolean;
   pinnedAt: number | null;
   snoozedUntil: number | null;
-  limitWait?: NonNullable<SessionEntity["data"]["limitWait"]>;
   archivedAt: number | null;
   /** When the user last sent it a message, or when it was created. */
   lastActivity: number;

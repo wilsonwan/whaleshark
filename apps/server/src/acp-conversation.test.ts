@@ -239,13 +239,28 @@ test("commands keep order, hints, valid distinct names and frame bounds", () => 
   expect(drops.length).toBeGreaterThan(4);
 });
 
+test("hidden commands do not count towards the command limit", () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({ name: "visible" + i }));
+  const commands = acpCommands(hooks, [{ name: "UNSAFE" }, ...rows], () => {});
+  expect(commands?.map((row) => row.name)).toEqual(rows.map((row) => row.name));
+});
+
 test("fixed command and removal hooks are bounded at construction", () => {
+  expect(checkedHooks({ ...hooks, hiddenCommands: undefined }).hiddenCommands).toEqual([]);
   const names = Array<string>(64).fill("x".repeat(64));
   const args = ["é".repeat(2046)];
   expect(
     checkedHooks({ ...hooks, hiddenCommands: names, forget: { ...forget, args } }).forget?.args,
   ).toEqual(args);
-  for (const hiddenCommands of [[""], ["/unsafe"], ["x y"], ["x".repeat(65)], [...names, "x"]])
+  for (const hiddenCommands of [
+    [""],
+    ["/unsafe"],
+    ["x/y"],
+    ["x y"],
+    ["x\ty"],
+    ["x".repeat(65)],
+    [...names, "x"],
+  ])
     expect(() => checkedHooks({ ...hooks, hiddenCommands })).toThrow();
   for (const compactCommand of ["/x", "x x", "", "c".repeat(101)])
     expect(() => checkedHooks({ ...hooks, compactCommand })).toThrow();
@@ -306,7 +321,7 @@ test("mixed and attachment-only prompts preserve order, escaping, and exact size
     /ACP test agent/,
   );
   for (const text of ["/plan", "  /UNSAFE  now", "/Model\nother"])
-    await expect(input(text, [])).rejects.toThrow(/cannot send/);
+    await expect(input(text, [])).rejects.toThrow(/Use the session's controls instead/);
   const symlink = join(home, "link");
   symlinkSync(attachment.path, symlink);
   const folder = join(home, "folder");

@@ -111,7 +111,16 @@ type WriteInput<
     | "forge.setAutoMerge",
 > = WriteFields<ParsedParams<M>>;
 
+export type LogSink = (chunk: Buffer) => Promise<void>;
+
 export interface Forge {
+  /** A null sink checks access to the finished job without requesting the log. */
+  downloadLog(
+    repository: ForgeRepository,
+    job: string,
+    sink: LogSink | null,
+    request: ForgeRequest,
+  ): Promise<void>;
   addLineComment(
     repository: ForgeRepository,
     number: number,
