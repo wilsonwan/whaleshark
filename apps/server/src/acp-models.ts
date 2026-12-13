@@ -106,14 +106,24 @@ function effective(state?: Options): Pair | undefined {
     return { model: state.current.id, level: state.current.defaultThinkingLevel };
 }
 
+function omitsModelOptions(answer: unknown) {
+  return (
+    isObject(answer) &&
+    Array.isArray(answer.configOptions) &&
+    !answer.configOptions.some(
+      (row: unknown) =>
+        isObject(row) && (row.category === "model" || row.category === "thought_level"),
+    )
+  );
+}
+
 export class AcpModels {
   readonly #hooks: AcpHooks;
   readonly #show: (id?: string, name?: string) => void;
   #state?: Options;
   #initial?: Pair;
   #selectedDefault?: Pair;
-  #expected?: { model: string; level?: string };
-  #mismatch = false;
+  #check?: (state: Options | undefined, answer: unknown) => void;
 
   constructor(hooks: AcpHooks, show: (id?: string, name?: string) => void) {
     this.#hooks = hooks;
@@ -130,13 +140,7 @@ export class AcpModels {
     if (fresh) this.#initial = effective(state);
     const model = state?.current;
     this.#show(model?.id, model?.name);
-    const expected = this.#expected;
-    if (
-      expected &&
-      (model?.id !== expected.model ||
-        (expected.level !== undefined && model.defaultThinkingLevel !== expected.level))
-    )
-      this.#mismatch = true;
+    this.#check?.(state, answer);
   }
 
   async change(
@@ -173,24 +177,43 @@ export class AcpModels {
       value: string,
       expected: { model: string; level?: string },
     ) => {
-      this.#expected = expected;
-      this.#mismatch = false;
+      const before = this.selection;
+      const levelId = this.#state?.levelId;
+      if (!before) return false;
+      let replied = false;
+      let mismatch = false;
+      this.#check = (state, answer) => {
+        if (!replied && !state && omitsModelOptions(answer)) return;
+        const current = effective(state);
+        if (!current) {
+          mismatch = true;
+          return;
+        }
+        if (!replied && current.model === before.model && current.level === before.level) return;
+        mismatch ||=
+          current.model !== expected.model ||
+          (expected.level !== undefined
+            ? current.level !== expected.level
+            : state?.levelId === levelId && current.level !== before.level);
+      };
       try {
-        const answer = await link.request(
+        await link.request(
           "session/set_config_option",
           { sessionId, configId, value },
           9000,
+          (answer) => {
+            replied = true;
+            if (!isObject(answer) || !Array.isArray(answer.configOptions)) {
+              uncertain = true;
+              return;
+            }
+            this.observe(answer);
+            if (!policy(answer) || !this.selection) uncertain = true;
+          },
         );
         wrote = true;
-        if (!isObject(answer) || !Array.isArray(answer.configOptions)) {
-          uncertain = true;
-          return false;
-        }
-        this.observe(answer);
-        const verified = policy(answer);
-        if (!verified || !effective(this.#state)) uncertain = true;
         await link.settled();
-        return !uncertain && !this.#mismatch && !!effective(this.#state);
+        return replied && !uncertain && !mismatch && !!this.selection;
       } catch (error) {
         if (!(error instanceof RequestError) || (error.code !== -32602 && error.code !== -32601))
           uncertain = true;
@@ -202,7 +225,7 @@ export class AcpModels {
         }
         return false;
       } finally {
-        this.#expected = undefined;
+        this.#check = undefined;
       }
     };
     const apply = async (id: string, thinking: string | null | undefined) => {

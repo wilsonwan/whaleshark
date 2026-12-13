@@ -1903,6 +1903,8 @@ export const startScripts: ReadonlySet<string> = new Set([
   "reset-level",
   "missing-mode-reply",
   "target-level",
+  "late-model",
+  "late-level",
   "wrong-level-reply",
   "wrong-level-update",
   "reply-policy",

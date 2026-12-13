@@ -1320,6 +1320,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           : undefined;
       for (const line of conversationReport(completed.filter((step) => step !== failedStep)))
         out(line);
+      for (const step of completed)
+        if (step.reason === commandEditNote) out("note  " + step.reason);
       if (failedStep && !messages.size) out("FAIL  " + failedStep.name + ": " + failedStep.reason);
       for (const [index, checks] of reports.entries()) {
         out(index === 0 ? "First session" : "Second session");
