@@ -1,3 +1,5 @@
+import { sampleDirectory, mockMcp } from "../mcp/mock";
+import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
 import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
@@ -263,6 +265,7 @@ export const sampleAgents: readonly Agent[] = [
       spendReset: true,
       subagents: true,
       stopSubagent: true,
+      relayedServers: true,
     },
   },
   {
@@ -399,6 +402,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   let state: SourceState = {
     machines: [],
     projects: [...sample.projects],
+    mcp: sampleDirectory(sample.projects[0]?.id),
     sessions: shownAtFirst,
     settings: sample.settings === undefined ? sampleSettings : sample.settings,
     archivedCount:
@@ -451,6 +455,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.mcp && { mcp: change.mcp }),
       ...(change.settings !== undefined && { settings: change.settings }),
     };
     const replace = <T extends { id: string }>(
@@ -484,6 +489,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     };
     state = {
       machines: [],
+      mcp: full.mcp ?? state.mcp,
       projects: replace(state.projects, full.projects, full.removedProjects),
       sessions,
       settings: full.settings === undefined ? state.settings : full.settings,
@@ -1441,6 +1447,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   );
   return {
     ...clones,
+    canSignInMcp: true,
+    changeMcp: mockMcp(
+      () => state.mcp!,
+      (mcp) => publish({ mcp }),
+    ),
     close() {
       for (const player of players.values()) player.stop();
       for (const id of holdTimers.keys()) cancelExpiry(id);
@@ -1473,9 +1484,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     loadArchived,
     searchArchived,
     retain: () => {},
-    showReference(id) {
+    showReference(id, settled) {
       const session = hidden.get(id);
       if (session) giveOut([session]);
+      settled?.();
       return () => {};
     },
     listCommands,
@@ -1585,6 +1597,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...trees.actions,
     updateSettings,
     ...mockUsage(agents),
+    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,

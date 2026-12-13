@@ -320,6 +320,13 @@ export const commands: readonly Command[] = [
     run: () => openSettings("agents"),
   },
   {
+    id: "settings.mcp",
+    title: "Open MCP Servers",
+    words: ["workspace", "credentials", "gateway"],
+    available: always,
+    run: () => openSettings("mcp"),
+  },
+  {
     id: "settings.agent-tools",
     title: "Open Agent Tools",
     words: ["settings", "subagent", "limits"],

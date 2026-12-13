@@ -1,0 +1,473 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
+import kotlinx.coroutines.*
+
+internal fun Agent.offers(action: SetupAction): Boolean =
+    when (action) {
+        INSTALL ->
+            setup?.install != null &&
+                state in listOf(AgentState.MISSING, AgentState.OUTDATED, AgentState.UNKNOWN)
+        SIGN_IN ->
+            setup?.signIn != null && state != AgentState.MISSING && state != AgentState.OUTDATED
+    }
+
+internal class SetupReview(val connection: Connected, val agent: Agent, val action: SetupAction) {
+    val provider = action == SIGN_IN && agent.setup?.signIn?.provider == true
+    val docs = if (action == INSTALL) agent.setup?.install?.docs else agent.setup?.signIn?.docs
+
+    fun command(value: String): String? =
+        when {
+            action == INSTALL -> agent.setup?.install?.command
+            provider && value.isNotEmpty() ->
+                agent.setup?.signIn?.command?.replace("<provider>", value)
+            else -> agent.setup?.signIn?.command
+        }
+
+    fun accepts(value: String) =
+        (if (provider) validProvider(value) else value.isEmpty()) &&
+            command(value)?.let(::validSetupCommand) == true
+
+    var valid by mutableStateOf(true)
+}
+
+internal class SetupTail(text: String = "") {
+    private val buffer = StringBuilder(text)
+    private var bytes = text.setupBytes()
+    private var revision by mutableIntStateOf(0)
+    val text by derivedStateOf {
+        revision
+        buffer.toString()
+    }
+
+    var link by mutableStateOf<String?>(null)
+        private set
+
+    fun append(event: SetupOutputEvent) {
+        if (event.replace) {
+            val end = buffer.lastIndexOf("\n") + 1
+            bytes -= buffer.setupBytes(end)
+            buffer.setLength(end)
+        }
+        if (
+            buffer.lastOrNull()?.isHighSurrogate() == true &&
+                event.text.firstOrNull()?.isLowSurrogate() == true
+        )
+            bytes -= 2
+        bytes += event.text.setupBytes()
+        buffer.append(event.text)
+        var offset = 0
+        while (bytes > Limits.MAX_SETUP_TEXT_BYTES) {
+            val next = offset + Character.charCount(buffer.codePointAt(offset))
+            bytes -= buffer.setupBytes(offset, next)
+            offset = next
+        }
+        if (offset > 0) buffer.delete(0, offset)
+        revision++
+        if (event.hasLink) link = event.link
+    }
+}
+
+internal class SetupView(
+    val agent: String,
+    val action: SetupAction,
+    val review: SetupReview? = null,
+) {
+    var run by mutableStateOf<SetupRun?>(null)
+    var error by mutableStateOf<String?>(null)
+    var unavailable by mutableStateOf(false)
+    var interrupted by mutableStateOf(false)
+    var starting by mutableStateOf(false)
+    var confirmStop by mutableStateOf(false)
+}
+
+internal class AgentSetups(private val machine: MachineSessions) {
+    private var listening = false
+    private var collector: Job? = null
+    private var connection by mutableStateOf<Connected?>(null)
+    private var ready by mutableStateOf(false)
+    @Volatile private var snapshot = 0L
+    private var revision = 0L
+    private val pendingEnds = mutableMapOf<String, SetupRun>()
+    private val errors = mutableMapOf<String, String>()
+    private var writes = 0L
+    private val active = mutableStateMapOf<String, SetupRun>()
+    private val ended = linkedMapOf<String, SetupRun>()
+    private val owned = mutableStateSetOf<String>()
+    private val sending = mutableStateSetOf<String>()
+    private val stopping = mutableStateSetOf<String>()
+    private val tails = mutableStateMapOf<String, SetupTail>()
+    private val early = linkedMapOf<String, SetupTail>()
+    var unsupported by mutableStateOf(false)
+        private set
+
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    var view by mutableStateOf<SetupView?>(null)
+        private set
+
+    fun open() {
+        if (!listening) {
+            listening = true
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                machine.link.state.collect { connect(it as? Connected) }
+            }
+        } else {
+            ready = false
+            refresh()
+        }
+    }
+
+    private fun connect(next: Connected?) {
+        if (connection === next) return
+        collector?.cancel()
+        connection = next
+        ready = false
+        unsupported = false
+        failure = null
+        snapshot++
+        invalidateReview()
+        view?.let {
+            if (it.starting || it.run?.running == true) {
+                it.interrupted = true
+                it.confirmStop = false
+                if (it.starting || it.run?.id in sending || it.run?.id in stopping)
+                    it.error = UNKNOWN_OUTCOME
+                it.starting = false
+            }
+        }
+        errors.clear()
+        owned.clear()
+        sending.clear()
+        stopping.clear()
+        pendingEnds.clear()
+        early.clear()
+        tails.keys.retainAll(listOfNotNull(view?.run?.takeIf { it.action == INSTALL }?.id))
+        active.clear()
+        if (next == null) return
+        collector =
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                machine.link.events.collect { event ->
+                    if (machine.connection !== next || connection !== next) return@collect
+                    when (event.name) {
+                        "agents.setupChanged" -> change(readSetupChange(event.data))
+                        "agents.setupOutput" -> output(readSetupOutput(event.data))
+                    }
+                }
+            }
+        refresh()
+    }
+
+    fun refresh(retryOverlap: Boolean = true) {
+        val source = connection ?: return
+        val request = ++snapshot
+        val before = revision
+        val output = writes
+        failure = null
+        machine.scope.launch {
+            val result = machine.actions.setup(source, setupRuns()) { request == snapshot }
+            if (request != snapshot || machine.connection !== source) return@launch
+            when (result) {
+                is Failure -> {
+                    ready = false
+                    invalidateReview()
+                    unsupported = result.code == "unknown_method"
+                    if (unsupported) reconcile(emptyList()) else failure = result.message
+                }
+                is Success -> {
+                    // Snapshots have no output cursor. A fresh tail can repeat or miss text at the
+                    // boundary.
+                    if (before != revision || retryOverlap && output != writes) {
+                        refresh(false)
+                        return@launch
+                    }
+                    reconcile(result.value)
+                    ready = true
+                    unsupported = false
+                }
+                null -> Unit
+            }
+        }
+    }
+
+    private fun reconcile(runs: List<SetupRun>) {
+        val present = runs.map { it.id }.toSet()
+        val current = view
+        val lostView = current?.run?.let { it.running && it.id !in present } == true
+        if (current != null && lostView) {
+            current.unavailable = true
+            current.run = null
+        }
+        val refreshAgents =
+            lostView ||
+                active.keys.any { it !in present } ||
+                runs.any { !it.running && it.id !in ended }
+        active.keys.retainAll(present)
+        errors.keys.retainAll(present)
+        owned.retainAll(present)
+        sending.retainAll(present)
+        stopping.retainAll(present)
+        for (run in runs) {
+            if (run.running && run.id !in ended && run.action == INSTALL)
+                tails[run.id] = SetupTail(run.text.orEmpty())
+            change(run.copy(text = null), fromList = true)
+        }
+        if (refreshAgents) connection?.let { machine.agents.refresh(it, fresh = true) }
+        tails.keys.retainAll(active.keys + listOfNotNull(view?.run?.id))
+    }
+
+    private fun change(run: SetupRun, fromList: Boolean = false) {
+        if (run.id in ended || run.id in pendingEnds) return
+        revision++
+        val id = run.id
+        if (run.running) {
+            if (id !in active && active.size >= Limits.MAX_ACTIVE_SETUPS) {
+                refresh()
+                return
+            }
+            active[id] = run
+            if (run.action == INSTALL && id !in tails) tails[id] = early.remove(id) ?: SetupTail()
+            view?.review?.let {
+                if (blocked(it.agent.id, it.action, ignorePending = true) != null) it.valid = false
+            }
+        } else {
+            ended[id] = run
+            if (ended.size > Limits.MAX_ENDED_SETUPS) ended.remove(ended.keys.first())
+            active.remove(id)
+            owned.remove(id)
+            sending.remove(id)
+            stopping.remove(id)
+            val pending = view?.takeIf {
+                it.starting && it.action == run.action && it.agent == run.agent
+            }
+            errors.remove(id)
+            if (pending != null) pendingEnds[id] = run
+            if (run.action == SIGN_IN || pending == null) early.remove(id)
+            if (run.action == SIGN_IN || view?.run?.id != id) {
+                val tail = tails.remove(id)
+                if (
+                    pending != null &&
+                        run.action == INSTALL &&
+                        tail != null &&
+                        early.size < Limits.MAX_ACTIVE_SETUPS
+                )
+                    early[id] = tail
+            }
+            if (!fromList) connection?.let { machine.agents.refresh(it, fresh = true) }
+        }
+        view
+            ?.takeIf { it.run?.id == id }
+            ?.let {
+                it.run = run
+                if (!run.running) it.confirmStop = false
+            }
+    }
+
+    private fun output(event: SetupOutputEvent) {
+        val id = event.run
+        if (id in ended || id in pendingEnds) return
+        val run = active[id]
+        if (run == null || run.action == INSTALL) writes++
+        if (run?.action == INSTALL || id in owned && view?.run?.id == id) {
+            tails.getOrPut(id) { SetupTail() }.append(event)
+        } else if (
+            view?.starting == true &&
+                (run == null || run.agent == view?.agent && run.action == view?.action) &&
+                (early.size < Limits.MAX_ACTIVE_SETUPS || id in early)
+        ) {
+            early.getOrPut(id) { SetupTail() }.append(event)
+        }
+    }
+
+    fun running(agent: String) = active.values.find { it.agent == agent }
+
+    fun tail(id: String) = tails[id]
+
+    fun owns(id: String) =
+        connection != null && connection === machine.connection && id in owned && id in active
+
+    fun sending(id: String) = id in sending
+
+    fun stopping(id: String) = id in stopping
+
+    fun blocked(agent: String, action: SetupAction, ignorePending: Boolean = false): String? {
+        val pending = view?.takeIf { it.starting && !ignorePending && running(it.agent) == null }
+        return when {
+            !ready || connection == null || connection !== machine.connection ->
+                "Waiting for setup status."
+            running(agent) != null || pending?.agent == agent ->
+                "Setup is already running for this agent."
+            action == INSTALL &&
+                (active.values.any { it.action == INSTALL } || pending?.action == INSTALL) ->
+                "Another installation is running."
+            active.size + (if (pending == null) 0 else 1) >= Limits.MAX_ACTIVE_SETUPS ->
+                "Four setups are running."
+            else -> null
+        }
+    }
+
+    fun invalidateReview() {
+        view?.review?.valid = false
+    }
+
+    fun review(source: Connected, agent: Agent, action: SetupAction) {
+        if (
+            view?.starting == true ||
+                view?.run?.running == true ||
+                source !== connection ||
+                machine.agents.agent(source, agent.id) !== agent ||
+                !agent.offers(action) ||
+                blocked(agent.id, action) != null ||
+                action == INSTALL && agent.setup?.install?.command == null
+        )
+            return
+        leave()
+        view = SetupView(agent.id, action, SetupReview(source, agent, action))
+    }
+
+    fun watch(run: SetupRun) {
+        if (view != null || active[run.id] != run || connection !== machine.connection) return
+        view =
+            SetupView(run.agent, run.action).also {
+                it.run = run
+                it.error = errors[run.id]
+            }
+    }
+
+    fun leave() {
+        val old = view ?: return
+        old.review?.valid = false
+        old.run?.let {
+            if (it.action == SIGN_IN) owned.remove(it.id)
+            if (!it.running || it.action == SIGN_IN) tails.remove(it.id)
+        }
+        pendingEnds.clear()
+        early.clear()
+        view = null
+    }
+
+    fun back() {
+        val current = view ?: return
+        if (current.starting) return
+        if (current.action == SIGN_IN && current.run?.let { owns(it.id) } == true)
+            current.confirmStop = true
+        else leave()
+    }
+
+    fun start(target: SetupView, provider: String, unchanged: () -> Boolean) {
+        val review = target.review ?: return
+        val source = review.connection
+        fun eligible() =
+            view === target &&
+                target.run == null &&
+                review.valid &&
+                source === connection &&
+                machine.agents.agent(source, target.agent) === review.agent &&
+                blocked(target.agent, target.action, true) == null &&
+                unchanged()
+        if (target.starting || !review.accepts(provider) || !eligible()) return
+        target.starting = true
+        target.error = null
+        machine.scope.launch {
+            val result =
+                machine.actions.setup(
+                    source,
+                    setupStart(target.agent, target.action, provider.takeIf { review.provider }),
+                    ::eligible,
+                )
+            if (connection !== source || machine.connection !== source || view !== target)
+                return@launch
+            target.starting = false
+            when (result) {
+                is Success -> {
+                    val reply = result.value
+                    if (reply.agent != target.agent || reply.action != target.action) {
+                        review.valid = false
+                        target.error = UNKNOWN_OUTCOME
+                        refresh()
+                    } else {
+                        val run = pendingEnds[reply.id] ?: ended[reply.id] ?: reply
+                        target.run = run
+                        change(run)
+                        if (run.running) owned.add(run.id)
+                        if (run.action == INSTALL || run.running)
+                            early[run.id]?.let { tails[run.id] = it }
+                    }
+                }
+                is Failure -> failed(target, result)
+                null -> review.valid = false
+            }
+            pendingEnds.clear()
+            early.clear()
+            tails.keys.retainAll(active.keys + listOfNotNull(target.run?.id))
+        }
+    }
+
+    fun send(target: SetupView, id: String, text: String) {
+        if (validSetupInput(text)) write(target, id, setupInput(id, text), sending)
+    }
+
+    fun stop(target: SetupView, id: String) {
+        target.confirmStop = false
+        write(target, id, setupStop(id), stopping)
+    }
+
+    private fun write(
+        target: SetupView,
+        id: String,
+        call: SessionCall<Unit>,
+        pending: MutableSet<String>,
+    ) {
+        val source = connection ?: return
+        fun eligible() = view === target && target.run?.id == id && owns(id)
+        if (!eligible() || !pending.add(id)) return
+        errors.remove(id)
+        target.error = null
+        machine.scope.launch {
+            val result = machine.actions.setup(source, call, ::eligible)
+            if (source !== machine.connection || source !== connection) return@launch
+            if (result !is Success || pending === sending) pending.remove(id)
+            if (result is Failure && owns(id)) {
+                val current = view?.takeIf { it.run?.id == id } ?: target
+                failed(current, result)
+                errors[id] = checkNotNull(current.error)
+            }
+        }
+    }
+
+    private fun failed(target: SetupView, error: Failure) {
+        target.error = if (error.replyLost) UNKNOWN_OUTCOME else error.message
+        when {
+            error.replyLost -> {
+                invalidateReview()
+                ready = false
+                refresh()
+            }
+            error.code == "setup_busy" -> {
+                ready = false
+                invalidateReview()
+                refresh()
+            }
+            error.code in
+                listOf("invalid_params", "unknown_agent", "unsupported", "agent_unavailable") ->
+                connection?.let { machine.agents.refresh(it, fresh = true) }
+            error.code in listOf("not_allowed", "not_found") -> {
+                target.run?.id?.let {
+                    owned.remove(it)
+                    if (target.action == SIGN_IN) tails.remove(it)
+                }
+                refresh()
+            }
+        }
+    }
+
+    private companion object {
+        const val UNKNOWN_OUTCOME = "The outcome is unknown. Check setup status after reconnecting."
+    }
+}

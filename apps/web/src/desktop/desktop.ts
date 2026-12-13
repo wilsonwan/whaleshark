@@ -1,3 +1,4 @@
+import { readSignIn, type Bridge } from "../mcp/source";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
 import { readNotifications, type DesktopNotifications } from "../notifications/desktop";
@@ -27,6 +28,7 @@ export interface DesktopWindow {
 }
 
 export interface Desktop {
+  mcpSignIn?: Bridge;
   update?: DesktopUpdate;
   platform?: "linux" | "windows";
   localServer?: boolean;
@@ -152,6 +154,7 @@ export function readDesktop(source: unknown): Desktop {
   const notifications = part(readNotifications, "notifications");
   const browser = part(readBrowser, "browser");
   const pages = part(readPages, "pages");
+  const mcpSignIn = part(readSignIn, "mcpSignIn");
   const prompts = part(readPrompts, "prompts");
   const setup = part(readSetup, "setup");
   const sshMultiplexing = part(
@@ -160,6 +163,7 @@ export function readDesktop(source: unknown): Desktop {
   );
   const pairing = localServer === false ? undefined : part(readPairing, "pairing");
   return {
+    ...(mcpSignIn && { mcpSignIn }),
     ...(platform && { platform }),
     ...(localServer === undefined ? {} : { localServer }),
     ...(platform === "windows" &&

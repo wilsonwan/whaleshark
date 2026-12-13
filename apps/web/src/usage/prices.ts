@@ -1,0 +1,65 @@
+import {
+  agentIdSchema,
+  modelIdSchema,
+  priceOverridesSchema,
+  type PriceRow,
+} from "@whaleshark/protocol";
+import { counts } from "./report";
+
+export type Draft = Record<keyof PriceRow, string>;
+export const blank: Draft = {
+  agent: "",
+  model: "",
+  input: "",
+  output: "",
+  cacheRead: "",
+  cacheWrite: "",
+};
+
+export function draft(price: PriceRow): Draft {
+  return {
+    agent: price.agent ?? "",
+    model: price.model,
+    input: String(price.input),
+    output: String(price.output),
+    cacheRead: String(price.cacheRead),
+    cacheWrite: String(price.cacheWrite),
+  };
+}
+
+export function validate(drafts: Draft[]) {
+  const errors: Partial<Draft>[] = drafts.map(() => ({}));
+  const seen = new Map<string, number>();
+  const rows = drafts.map((item, index) => {
+    const error = errors[index]!;
+    const agent = item.agent || null;
+    if (agent && !agentIdSchema.safeParse(agent).success) error.agent = "Choose a valid agent.";
+    if (!modelIdSchema.safeParse(item.model).success)
+      error.model =
+        "Use 1 to 100 printable ASCII characters without spaces, double quotes or backslashes.";
+    const key = JSON.stringify([agent, item.model.toLowerCase()]);
+    const previous = seen.get(key);
+    if (previous !== undefined)
+      error.model = errors[previous]!.model = "This model already has a price for this agent.";
+    seen.set(key, index);
+    const row: PriceRow = {
+      agent,
+      model: item.model,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    };
+    for (const field of counts) {
+      const text = item[field];
+      if (!/^\d{1,5}(?:\.\d{1,6})?$/.test(text) || Number(text) > 10000)
+        error[field] = "Enter 0 to 10,000 with at most six decimal places.";
+      else row[field] = Number(text);
+    }
+    return row;
+  });
+  const valid =
+    errors.every((error) => !Object.keys(error).length) &&
+    priceOverridesSchema.safeParse(rows).success;
+  return { errors, rows: valid ? rows : null };
+}

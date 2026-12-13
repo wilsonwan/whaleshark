@@ -48,6 +48,11 @@ import {
   maxOptionDescriptionLength,
   maxWrittenLength,
   maxAgents,
+  maxSetupTextBytes,
+  maxSetupOutputBytes,
+  maxSetupLinkLength,
+  maxActiveSetups,
+  maxEndedSetups,
   maxAgentTextLength,
   maxOfferedModes,
   maxModels,
@@ -95,6 +100,7 @@ import {
   protocolMajor,
   sessionStates,
   unknownItemExamples,
+  setupLinkSchema,
 } from "../packages/protocol/src/index.ts";
 
 export const maxExportBytes = 4 * 1024 * 1024;
@@ -154,6 +160,11 @@ export const packageSource: ExportSource = {
     maxOptionDescriptionLength,
     maxWrittenLength,
     maxAgents,
+    maxSetupTextBytes,
+    maxSetupOutputBytes,
+    maxSetupLinkLength,
+    maxActiveSetups,
+    maxEndedSetups,
     maxAgentTextLength,
     maxOfferedModes,
     maxModels,
@@ -235,6 +246,11 @@ export function exportText(source: ExportSource = packageSource): string {
     streamFrames: source.streamFrames,
     items: source.items,
     unknownItems: source.unknownItems,
+    setupLinks: [
+      "https://[fe80::1%25eth0]/",
+      "https://sso_host.example/login",
+      "https://example.test/?scope=a|b",
+    ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
   });
   const bytes = Buffer.byteLength(text);
   if (bytes > maxExportBytes) {
