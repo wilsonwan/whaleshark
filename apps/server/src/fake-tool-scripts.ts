@@ -465,6 +465,23 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-schedules"(player, tools) {
+    await tools.call("find_tools", { query: "schedule" });
+    const created = await tools.call("schedule_create", {
+      name: "Morning review",
+      prompt: "folder",
+      target: "self",
+      when: { everyMinutes: 15 },
+    });
+    if (created.kind === "result" && !created.isError) {
+      const { id } = JSON.parse(created.text) as { id: string };
+      await tools.call("schedule_list", {});
+      await tools.call("schedule_run_now", { id });
+      await tools.call("schedule_delete", { id });
+    }
+    await player.emit(done);
+  },
+
   async "tools-settings"(player, tools) {
     await tools.call("find_tools", { query: "settings" });
     await tools.call("settings_read", { names: ["branchPrefix"] });
@@ -499,6 +516,7 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_move_to_worktree worktree_list",
       "subagent_start subagent_read subagent_send subagent_stop",
       "settings_read settings_update",
+      "schedule_create schedule_list schedule_delete schedule_run_now",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
@@ -508,6 +526,7 @@ export const toolScripts: Record<string, ToolScript> = {
         name === "worktree_list" ||
         name.startsWith("session_") ||
         name.startsWith("settings_") ||
+        name.startsWith("schedule_") ||
         name.startsWith("subagent_")
       )
         await tools.call(name, {});

@@ -299,6 +299,7 @@ function serverHandlers(
     forge: () => toolForge,
     conversation: () => ({
       ...sessions.conversation(),
+      schedules,
       projects,
       agents: conversation()["agents.list"],
       models: conversation()["agents.models"],

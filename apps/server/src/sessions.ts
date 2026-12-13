@@ -523,7 +523,7 @@ export class Sessions implements ToolSessions {
     const ceiling = this.#ceiling(caller, mode, original);
     const hops = this.#get(caller).hops + 1;
     if (hops > 8)
-      throw new ActionError(
+      throw new SessionLimitError(
         errorCode.limitReached,
         "This chain of sessions writing to each other has reached 8 messages with no person in it. A person must write to continue it.",
       );
@@ -1253,7 +1253,14 @@ export class Sessions implements ToolSessions {
     }
     const origin =
       source &&
-      (source.push?.origin ?? this.#message(source.session, this.#mode(live), source.ceiling));
+      (source.push?.origin ??
+        (schedule && source.session === params.session
+          ? {
+              session: source.session,
+              ceiling: this.#ceiling(source.session, this.#mode(live), source.ceiling),
+              hops: live.hops,
+            }
+          : this.#message(source.session, this.#mode(live), source.ceiling)));
     if (source?.push) {
       const mode = this.#mode(live);
       this.#ceiling(source.session, mode);
@@ -1974,7 +1981,7 @@ export class Sessions implements ToolSessions {
   #checkCap(count = 1): void {
     const { limit } = this.#options;
     if (this.#sessions.size + this.#reserved + count > limit) {
-      throw new ActionError(
+      throw new SessionLimitError(
         errorCode.tooManySessions,
         `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
@@ -3654,7 +3661,10 @@ export class Sessions implements ToolSessions {
     };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     if (input.kind === "message" && (!input.automatic || input.origin))
-      live.hops = input.origin?.hops ?? 0;
+      live.hops =
+        input.automatic === "schedule" && input.origin?.session === live.record.id
+          ? Math.max(live.hops, input.origin.hops)
+          : (input.origin?.hops ?? 0);
     live.turn = turn;
     live.usageTurn = { seq: firstSeq, at: null };
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
@@ -4453,6 +4463,8 @@ interface JobDelivery {
 export const sender = Symbol("sending session");
 
 export class ActionError extends MethodError {}
+
+export class SessionLimitError extends ActionError {}
 
 type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
 

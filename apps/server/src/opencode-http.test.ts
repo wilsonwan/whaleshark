@@ -587,6 +587,59 @@ test("stops paging when a cursor repeats and continues reading the stream", asyn
   expect(pages()).toBe(2);
 });
 
+test.each(["before", "after"])(
+  "a replacement stream that settles %s the last page continues the rebuilt text once",
+  async (order) => {
+    const page = pendingReply();
+    const { session, begin, reconnect, send, events, id, raw } = transport({
+      page: (_, n) =>
+        n === 1
+          ? Response.json({
+              data: [
+                {
+                  type: "assistant",
+                  id: livePart.assistantMessageID,
+                  model: { id: "sample", providerID: "test" },
+                  time: { created: 1 },
+                  content: [{ type: "text", text: "La" }],
+                },
+              ],
+              cursor: { next: "older" },
+            })
+          : page.promise,
+    });
+    await session.startTurn("test");
+    begin();
+    await reconnect();
+    const finishPage = () => page.resolve(Response.json({ data: [{ type: "user", id: id() }] }));
+    if (order === "after") {
+      finishPage();
+      await vi.waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          type: "item-added",
+          content: { kind: "agent", streaming: true },
+        }),
+      );
+    }
+    send("session.text.started", livePart);
+    send("session.text.delta", { ...livePart, delta: "Last" });
+    send("session.text.ended", { ...livePart, text: "Last" });
+    send("session.execution.succeeded");
+    if (order === "before") {
+      await vi.waitFor(() =>
+        expect(raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
+      );
+      finishPage();
+    }
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    await session.close();
+    expect(events.at(-2)).toMatchObject({
+      type: "item-changed",
+      content: { kind: "agent", text: "Last", streaming: false },
+    });
+  },
+);
+
 test("reads requests on the new stream while paging and discards a page for a settled turn", async () => {
   const page = pendingReply();
   const { session, begin, reconnect, send, paths, events, id, raw } = transport({

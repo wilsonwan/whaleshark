@@ -70,6 +70,10 @@ export class ScheduleStore {
     return !!this.#db.prepare("SELECT 1 FROM schedules WHERE id=?").get(id);
   }
 
+  sessionProject(id: string) {
+    return this.#db.prepare("SELECT project_id FROM sessions WHERE id=?").get(id)?.project_id;
+  }
+
   hasSession(id: string) {
     return !!this.#db.prepare("SELECT 1 FROM sessions WHERE id=?").get(id);
   }
@@ -168,6 +172,12 @@ export class ScheduleStore {
     return !!this.#db
       .prepare("SELECT 1 FROM schedule_runs WHERE schedule=? AND ended_at IS NULL")
       .get(id);
+  }
+
+  recentManual(id: string, now: number) {
+    return !!this.#db
+      .prepare("SELECT 1 FROM schedule_runs WHERE schedule=? AND manual=1 AND started_at>?")
+      .get(id, now - 60_000);
   }
 
   insert(run: ScheduleRun) {
