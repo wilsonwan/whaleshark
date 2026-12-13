@@ -216,7 +216,7 @@ test("equal session suffixes on two machines never share consent or late results
     error: { code: "browser_not_shared" },
   });
   expect(second.read).not.toHaveBeenCalled();
-  let finish!: (result: BrowserReadResult) => void;
+  let finish!: (result: typeof first.result) => void;
   first.read.mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve;
@@ -248,4 +248,61 @@ test("Off discards an acknowledgement already received before its continuation r
   expect(b.update.mock.calls).toEqual([["stopped"]]);
   expect(await b.request(1, generation)).toMatchObject({ error: { code: "browser_not_shared" } });
   b.connection.close();
+});
+
+test("control needs both features and explicit consent, and a mode change retires the generation", async () => {
+  for (const features of [
+    ["browserActions"],
+    ["clientRequests"],
+    ["browserActions", "clientRequests"],
+  ]) {
+    const peer = await setup(features);
+    await peer.agents(true);
+    const act = vi.fn(async () => ({ url: peer.result.url, title: "", changed: false }));
+    const start = () => peer.connection.browser?.(session, "fixture", peer.read, peer.update, act);
+    if (features.length === 1) {
+      expect(start()).toBeUndefined();
+      peer.connection.close();
+      continue;
+    }
+    const offer = peer.start()!;
+    const call = async (id: number, generation: string) => {
+      peer.socket.send({
+        type: "request",
+        id,
+        method: "browser.act",
+        params: { session, generation, input: { action: "reload", document: "f".repeat(32) } },
+      });
+      await settle();
+      return peer.socket.received.at(-1);
+    };
+    const old = peer.params().generation;
+    peer.reply({});
+    await settle();
+    expect(await call(1, old)).toMatchObject({ error: { code: "browser_not_shared" } });
+    offer();
+    const stop = start();
+    expect(stop).toBeDefined();
+    const { generation } = peer.params();
+    expect(peer.params()).toMatchObject({ shared: true, actions: true });
+    peer.reply({});
+    await settle();
+    expect(await call(2, old)).toMatchObject({ error: { code: "browser_not_shared" } });
+    expect(await call(3, generation)).toMatchObject({ result: { changed: false } });
+    peer.socket.send({
+      type: "event",
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous: 1,
+        seq: 2,
+        entities: [{ ...entity, seq: 2, data: { ...entity.data, mode: "ask" } }],
+      },
+    });
+    await settle();
+    expect(peer.update).toHaveBeenLastCalledWith("stopped");
+    expect(await call(4, generation)).toMatchObject({ error: { code: "browser_not_shared" } });
+    expect(act).toHaveBeenCalledOnce();
+    peer.connection.close();
+  }
 });

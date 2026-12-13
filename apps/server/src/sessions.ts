@@ -260,6 +260,7 @@ export interface SessionsOptions {
   archivedCount?: (count: number) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
+  modeChanged?: (id: string) => void;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
   /** Closes the terminals of a session. It never rejects. */
@@ -2526,6 +2527,7 @@ export class Sessions implements ToolSessions {
       for (const change of changes.reverse()) {
         const child = this.#get(change.id);
         child.record = { ...child.record, mode: change.mode ?? change.limit };
+        this.#options.modeChanged?.(child.record.id);
         void this.#closeAgent(child, "its parent’s permission mode changed");
         this.#put(child);
       }
@@ -2673,7 +2675,9 @@ export class Sessions implements ToolSessions {
 
   #storeMode(live: Live, mode: PermissionMode): void {
     inTransaction(this.#options.db, () => this.#store.setMode(live.record.id, mode));
+    const changed = mode !== live.record.mode;
     live.record = { ...live.record, mode };
+    if (changed) this.#options.modeChanged?.(live.record.id);
     this.#put(live);
     this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
   }

@@ -158,3 +158,10 @@ test("committed archive and agent replacement revoke before any later turn", asy
     code: "browser_not_shared",
   });
 });
+
+test("a mode change preserves an older text-only share", async () => {
+  const { sessions, browser, caller } = setup();
+  browser.announce({ ...on, session: caller }, desktop());
+  await sessions.setMode({ session: caller, mode: "ask" });
+  expect(await browser.read(caller, input, signal)).toEqual(page);
+});

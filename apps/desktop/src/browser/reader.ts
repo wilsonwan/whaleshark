@@ -1,10 +1,25 @@
 import type { WebContents } from "electron";
-import type { BrowserReadResult } from "@whaleshark/protocol";
+import {
+  BrowserReadError,
+  type BrowserActInput,
+  type BrowserOutlineItem,
+  type BrowserReadResult,
+} from "@whaleshark/protocol";
+import { controls } from "./controls";
 
-type Page = Pick<BrowserReadResult, "text" | "next" | "truncated">;
+type TextPage = Extract<BrowserReadResult, { part: "text" }>;
+type Outline = Extract<BrowserReadResult, { part: "outline" }>;
+type Page =
+  | Pick<TextPage, "text" | "next" | "truncated">
+  | Pick<Outline, "items" | "next" | "truncated">;
 
-// Electron runs this function's source in an isolated world. Only the two integers cross into it.
-function collect(from: number, budget: number): Page {
+// Electron runs this function's source in an isolated world without module bindings.
+function collect(
+  from: number,
+  budget: number,
+  actions?: ReturnType<typeof controls>,
+  outline = false,
+): Page {
   type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
   const root = document.documentElement;
   const scroll = document.scrollingElement ?? root;
@@ -21,11 +36,38 @@ function collect(from: number, budget: number): Page {
   let text = "";
   let space = false;
   let skipped = false;
-  const end = (truncated: boolean, next: number | null = null) => ({
-    text,
-    next,
-    truncated: truncated || skipped,
-  });
+  type Named = { name: string; length: number };
+  type Candidate = Named & { node: Node; role: BrowserOutlineItem["role"] };
+  const candidates: Candidate[] = [];
+  const labels = new Map<Node, Named & { label: Element }>();
+  function candidate(node: Node, role: BrowserOutlineItem["role"]): Candidate {
+    const item = { node, role, name: "", length: 0 };
+    if (position++ >= from && candidates.length <= 64) candidates.push(item);
+    return item;
+  }
+  function end(truncated: boolean, next: number | null = null): Page {
+    if (!outline || !actions) return { text, next, truncated: truncated || skipped };
+    const items: BrowserOutlineItem[] = [];
+    const encoder = new TextEncoder();
+    for (const { node, role, name } of candidates) {
+      if (items.length === 64) return { items, next: from + items.length, truncated: true };
+      const label = labels.get(node);
+      const ref = actions.remember(node, label?.label);
+      if (!ref) return { items, next: null, truncated: true };
+      const item: BrowserOutlineItem = { ref, role, name: (label?.name || name).trim() };
+      if (role === "heading" && node instanceof Element)
+        item.level = Number(node.localName.slice(1));
+      if ((role === "checkbox" || role === "radio") && node instanceof HTMLInputElement)
+        item.checked = node.checked;
+      if (node instanceof Element && node.matches(":disabled,[aria-disabled=true]"))
+        item.disabled = true;
+      budget -= encoder.encode(JSON.stringify(item)).length + (items.length ? 1 : 0);
+      if (budget < 0)
+        return { items, next: items.length ? from + items.length : null, truncated: true };
+      items.push(item);
+    }
+    return { items, next: null, truncated: truncated || skipped };
+  }
   function emit(char: string, bytes: number) {
     if (position >= 1048576) return false;
     if (position >= from) {
@@ -121,7 +163,7 @@ function collect(from: number, budget: number): Page {
   }
 
   const range = document.createRange();
-  function readText(node: Text, area: Box) {
+  function readText(node: Text, area: Box, owner?: Named) {
     for (let start = 0; start < node.length;) {
       if (!remaining) return end(true);
       let chunk = node.substringData(start, Math.min(4096, remaining));
@@ -151,6 +193,15 @@ function collect(from: number, budget: number): Page {
           range.setEnd(node, start);
           if (empty(intersect(range.getBoundingClientRect(), area))) continue;
         }
+        if (outline) {
+          if (!owner && char.trim() === "") continue;
+          owner ??= candidate(node, "text");
+          if (owner.length < 100) {
+            owner.name += /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(char) ? "�" : char;
+            owner.length++;
+          }
+          continue;
+        }
         if (char === " ") {
           space = true;
           continue;
@@ -167,9 +218,13 @@ function collect(from: number, budget: number): Page {
     }
   }
 
-  const stack: { items: Iterator<Node>; area: Box; block: boolean; painted: boolean }[] = [
-    { items: [root].values(), area: documentBox, block: false, painted: true },
-  ];
+  const stack: {
+    items: Iterator<Node>;
+    area: Box;
+    block: boolean;
+    painted: boolean;
+    owner?: Named;
+  }[] = [{ items: [root].values(), area: documentBox, block: false, painted: true }];
   while (stack.length) {
     const parent = stack[stack.length - 1]!;
     const item = parent.items.next();
@@ -182,16 +237,18 @@ function collect(from: number, budget: number): Page {
     if (!nodes--) return end(true);
     const node = item.value;
     if (node instanceof Text && parent.painted) {
-      const page = readText(node, parent.area);
+      const page = readText(node, parent.area, parent.owner);
       if (page) return page;
     }
     if (!(node instanceof Element)) continue;
     const style = getComputedStyle(node);
     if (
       node.matches(
-        "script,style,noscript,template,iframe,frame,object,embed,input,textarea,select,datalist,[inert],[hidden],[aria-hidden=true],[role=textbox],[role=searchbox],[data-secret],[data-private]",
+        "script,style,noscript,template,iframe,frame,object,embed,datalist,[inert],[hidden],[aria-hidden=true],[role=textbox],[role=searchbox],[data-secret],[data-private]",
       ) ||
       (node instanceof HTMLElement && node.isContentEditable) ||
+      (!outline && node.matches("input,textarea,select")) ||
+      (outline && actions?.sensitive(node)) ||
       style.display === "none" ||
       style.visibility !== "visible" ||
       style.contentVisibility === "hidden" ||
@@ -207,36 +264,129 @@ function collect(from: number, budget: number): Page {
     if (block) space = true;
     const fill = style.getPropertyValue("-webkit-text-fill-color") || style.color;
     const painted = !/^(?:rgba\(.*?,\s*0|.*?\/\s*0)\)$/.test(fill);
-    stack.push({ items: children(node), area, block, painted });
+    let owner = parent.owner;
+    if (outline && actions) {
+      const role = actions.role(node);
+      if (role && !empty(intersect(node.getBoundingClientRect(), area)))
+        owner = candidate(node, role);
+      if (node instanceof HTMLLabelElement && node.control) {
+        if (actions.sensitive(node.control) || !actions.role(node.control)) continue;
+        const label = { name: "", length: 0, label: node };
+        labels.set(node.control, label);
+        owner = label;
+      }
+      if (node.matches("input,textarea,select,option")) continue;
+      if (candidates.length > 64) return end(true);
+    }
+    stack.push({ items: children(node), area, block, painted, owner });
   }
   return end(false);
 }
 
-export async function readPage(
-  wc: WebContents,
-  from: number,
-  signal?: AbortSignal,
-): Promise<BrowserReadResult> {
-  signal?.throwIfAborted();
-  if (!Number.isSafeInteger(from) || from < 0 || from > 1048576) throw Error("Invalid offset");
+export function metadata(wc: WebContents) {
   const address = new URL(wc.getURL());
   const url = address.origin + address.pathname;
   const title = Array.from(wc.getTitle().slice(0, 240))
     .slice(0, 120)
     .join("")
     .replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}]/gu, "�");
-  const metadata = { part: "text" as const, url, title };
+  return { url, title };
+}
+
+export function readPage(wc: WebContents, from: number, signal?: AbortSignal): Promise<TextPage>;
+export function readPage(
+  wc: WebContents,
+  from: number,
+  signal: AbortSignal | undefined,
+  part: "text" | "outline",
+  document?: string,
+): Promise<BrowserReadResult>;
+export async function readPage(
+  wc: WebContents,
+  from: number,
+  signal?: AbortSignal,
+  part: "text" | "outline" = "text",
+  document?: string,
+): Promise<BrowserReadResult> {
+  signal?.throwIfAborted();
+  if (!Number.isSafeInteger(from) || from < 0 || from > (part === "outline" ? 5000 : 1048576))
+    throw Error("Invalid offset");
+  if (part === "outline" && !document) throw new BrowserReadError("not_allowed");
+  const address = wc.getURL();
+  const page = { part, ...metadata(wc), ...(document ? { document } : {}) };
   const budget =
     8192 -
-    Buffer.byteLength(JSON.stringify({ ...metadata, text: "", next: 1048576, truncated: false }));
+    Buffer.byteLength(
+      JSON.stringify({
+        ...page,
+        ...(part === "text" ? { text: "" } : { items: [] }),
+        next: 1048576,
+        truncated: false,
+      }),
+    );
   if (budget < 4) throw Error("Invalid address");
-  const code = "(" + collect.toString() + ")(" + from + "," + budget + ")";
-  const { text, next, truncated }: Page = await wc.executeJavaScriptInIsolatedWorld(
-    1002,
-    [{ code }],
-    false,
-  );
+  const registry = document
+    ? `(${controls.toString()})(${JSON.stringify(document)},true)`
+    : "undefined";
+  const code = `(${collect.toString()})(${from},${budget},${registry},${part === "outline"})`;
+  const result: Page = await wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
   signal?.throwIfAborted();
-  if (wc.isDestroyed() || wc.getURL() !== address.href) throw Error("Document changed");
-  return { ...metadata, text, next, truncated };
+  if (wc.isDestroyed() || wc.getURL() !== address) throw Error("Document changed");
+  if ("items" in result && document) return { ...page, part: "outline", document, ...result };
+  if ("text" in result) return { ...page, part: "text", ...result };
+  throw new BrowserReadError();
+}
+
+export function documentCurrent(wc: WebContents, handle: string): Promise<boolean> {
+  const code = `globalThis[Symbol.for("whaleshark.browser")]?.handle===${JSON.stringify(handle)}`;
+  return wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
+}
+
+export function discard(wc: WebContents, handle: string) {
+  const code = `{const index=globalThis[Symbol.for("whaleshark.browser")];if(index?.handle===${JSON.stringify(handle)})index.discard()}`;
+  void wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false).catch(() => {});
+}
+
+export async function perform(
+  wc: WebContents,
+  input: BrowserActInput,
+  deadline = Date.now() + 5000,
+) {
+  const data = JSON.stringify(JSON.stringify(input));
+  const code = `(${controls.toString()})("",false).perform(JSON.parse(${data}),${deadline})`;
+  const outcome: unknown = await wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
+  if (outcome === "timed_out") throw new BrowserReadError(outcome);
+  if (outcome !== "done")
+    throw new BrowserReadError(outcome === "not_found" ? "not_found" : "not_allowed");
+}
+
+function quiet() {
+  return new Promise<boolean>((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = setTimeout(() => {
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(false);
+    }, 5000);
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        clearTimeout(deadline);
+        observer.disconnect();
+        resolve(true);
+      }, 500);
+    };
+    const observer = new MutationObserver(changed);
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+    });
+    changed();
+  });
+}
+
+export function settled(wc: WebContents): Promise<boolean> {
+  return wc.executeJavaScriptInIsolatedWorld(1002, [{ code: `(${quiet.toString()})()` }], false);
 }

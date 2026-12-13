@@ -1,4 +1,4 @@
-import { readPage } from "./reader";
+import { readPage, perform, settled } from "./reader";
 import { clean } from "./views";
 import { app, netLog, session, type BrowserWindow } from "electron";
 import { strict as assert } from "node:assert";
@@ -303,6 +303,8 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   await Promise.all([navigating, assert.rejects(readPage(wc, 0), /Document changed/)]);
   await wc.loadURL(origin + "/");
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
+  await drive(wc);
+  await wc.loadURL(origin + "/");
   placed.focus();
   assert.equal(
     await wc.executeJavaScript(`new Promise(resolve=>{
@@ -471,4 +473,141 @@ async function quietFailures(p: Electron.Session, origin: string) {
     }
   }
   assert.deepEqual(outputs, [false, false], "Failed toolbar and page loads must be silent");
+}
+
+async function drive(wc: Electron.WebContents) {
+  const document = randomBytes(16).toString("hex");
+  const outline = async (from = 0) => {
+    const page = await readPage(wc, from, undefined, "outline", document);
+    assert(page.part === "outline");
+    assert(Buffer.byteLength(JSON.stringify(page)) <= 8192);
+    assert.equal(page.document, document);
+    return page;
+  };
+  await wc.executeJavaScript(`
+    document.body.innerHTML='<h2>Title</h2><label for="t">Entry</label><input id="t" style="width:60px"><button id="go">Go</button><select id="s"><option>First</option><option>Next</option><option>Same</option><option>Same</option><option disabled>Disabled</option></select><input id="check" type=checkbox><input type=password id="pass"><input id="file" type=file><input autocomplete="one-time-code"><input autocomplete="cc-number"><textarea style="width:60px">private</textarea><button disabled>Off</button><span hidden>private</span><div style="height:200vh"></div>'
+    window.clicked=0
+    window.chosen=false
+    window.picker=false
+    window.gesture=false
+    window.pasted=false
+    document.addEventListener("paste",()=>window.pasted=true)
+    document.getElementById("file").addEventListener("change",()=>window.picker=true)
+    document.getElementById("s").onchange=()=>window.chosen=true
+    const tryPicker=document.getElementById("file").click.bind(document.getElementById("file"))
+    document.getElementById("go").onclick=()=>{
+      window.clicked++
+      window.gesture=navigator.userActivation.isActive
+      tryPicker()
+      dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))
+      window.popup=!!open("/")
+    }
+    Element.prototype.matches=()=>false
+    HTMLInputElement.prototype.setRangeText=()=>{throw Error()}
+    HTMLElement.prototype.click=()=>{throw Error()}
+    window.getComputedStyle=()=>({display:"none"})
+    true
+  `);
+  const page = await outline();
+  assert.equal(page.items.filter((item) => item.role === "textbox").length, 2);
+  assert(!JSON.stringify(page).includes("private"));
+  assert.deepEqual(
+    page.items.map(({ role, name }) => [role, name]),
+    [
+      ["heading", "Title"],
+      ["textbox", "Entry"],
+      ["button", "Go"],
+      ["combobox", ""],
+      ["checkbox", ""],
+      ["textbox", ""],
+      ["button", "Off"],
+    ],
+  );
+  assert.equal(page.items[0]!.level, 2);
+  assert(page.items.at(-1)!.disabled);
+  for (const { ref } of page.items) assert.match(ref, /^[a-f0-9]{32}$/);
+  const [, field, go, select, checkbox] = page.items;
+  const click = (ref: string) => perform(wc, { action: "click", document, ref });
+  const press = (key: "Tab" | "Backspace" | "Enter") =>
+    perform(wc, { action: "press", document, key });
+  const choose = (text: string) =>
+    perform(wc, { action: "select", document, ref: select!.ref, text });
+  await assert.rejects(click(page.items.at(-1)!.ref), { code: "not_allowed" });
+  await perform(wc, {
+    action: "type",
+    document,
+    ref: field!.ref,
+    text: '");window.injected=true;//',
+  });
+  assert(
+    await wc.executeJavaScript(
+      `!window.injected && !pasted && document.activeElement.id==="t" && document.activeElement.value.endsWith("//")`,
+    ),
+  );
+  await press("Backspace");
+  assert(await wc.executeJavaScript(`document.activeElement.value.endsWith(";/")`));
+  await press("Tab");
+  assert.equal(await wc.executeJavaScript("document.activeElement.id"), "go");
+  await press("Enter");
+  await click(go!.ref);
+  assert(await wc.executeJavaScript("clicked===2 && !picker && !popup && !gesture"));
+  await choose("Next");
+  await assert.rejects(choose("Same"), { code: "not_allowed" });
+  await assert.rejects(choose("Disabled"), { code: "not_allowed" });
+  assert(await wc.executeJavaScript('chosen && document.getElementById("s").selectedIndex===1'));
+  await click(checkbox!.ref);
+  assert((await outline()).items.find((item) => item.role === "checkbox")!.checked);
+  await perform(wc, { action: "scroll", document, direction: "up" });
+  await perform(wc, { action: "scroll", document, direction: "down" });
+  assert(await wc.executeJavaScript("scrollY>0"));
+  for (const id of ["file", "pass"]) {
+    await wc.executeJavaScript(`document.getElementById("${id}").focus()`);
+    await assert.rejects(press("Enter"), { code: "not_allowed" });
+  }
+  await wc.executeJavaScript(`
+    const cover=document.createElement("div")
+    cover.style.cssText="position:fixed;inset:0;background:blue;z-index:99"
+    document.body.append(cover)
+    true
+  `);
+  await assert.rejects(click(go!.ref), { code: "not_allowed" });
+  await wc.executeJavaScript(
+    'cover.remove();document.getElementById("go").textContent="Changed";true',
+  );
+  await assert.rejects(click(go!.ref), { code: "not_found" });
+  const changed = (await outline()).items.find((item) => item.name === "Changed")!;
+  await wc.executeJavaScript(
+    'const original=document.getElementById("go"); original.replaceWith(original.cloneNode(true));true',
+  );
+  await assert.rejects(click(changed.ref), { code: "not_found" });
+  await wc.executeJavaScript('document.getElementById("go").replaceWith(original);true');
+  await assert.rejects(click(changed.ref), { code: "not_found" });
+  assert.equal(await wc.executeJavaScript("clicked"), 2);
+  await wc.executeJavaScript(`document.body.innerHTML="<button>B</button>".repeat(65);true`);
+  const first = await outline();
+  assert.equal(first.items.length, 64);
+  assert.equal(first.next, 64);
+  assert(first.truncated);
+  const last = await outline(64);
+  assert.equal(last.items.length, 1);
+  assert.equal(last.next, null);
+  await wc.executeJavaScript(
+    `document.body.innerHTML=("<button>"+"🦈".repeat(101)+"</button>").repeat(65);true`,
+  );
+  const large = await outline();
+  assert(large.next && large.next < 64 && large.next === large.items.length);
+  assert(large.items.every((item) => item.name === "🦈".repeat(100)));
+  await wc.executeJavaScript(
+    `document.body.innerHTML="<span></span>".repeat(5000)+"<button>late</button>";true`,
+  );
+  const limited = await outline();
+  assert(limited.truncated && limited.next === null && !limited.items.length);
+  await wc.executeJavaScript(`document.body.textContent="a".repeat(1048577);true`);
+  const huge = await outline();
+  assert(huge.truncated && huge.next === null);
+  await wc.executeJavaScript('document.body.innerHTML="<button>Again</button>";true');
+  const expired = (await outline()).items[0]!;
+  await readPage(wc, 0, undefined, "text", randomBytes(16).toString("hex"));
+  await assert.rejects(click(expired.ref), { code: "not_found" });
+  assert(await settled(wc));
 }
