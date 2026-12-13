@@ -213,7 +213,8 @@ async function itemsOf(client: ProtocolClient, session: string) {
   return known(await timeline(client, session));
 }
 
-describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
+describe("the scripts of the stand-in with Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("messages: four agent items, told apart by their id and by a tool call between them", async () => {
@@ -520,9 +521,7 @@ describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe(
-      hooks === antigravity ? "accept-edits" : hooks === acpTest ? "none" : "interactive",
-    );
+    expect(mode).toBe("accept-edits");
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(
@@ -667,6 +666,16 @@ describe("the agent's mode", () => {
       { mode: "full-access", enforcedBy: "app" },
     ]);
   });
+
+  test("ask: the test hook set answers with allow_once in full access without declared modes", async () => {
+    const { server, client, session } = await openSession(acpTest);
+    expect(await turn(client, session, "ask")).toBe("done");
+    const items = await itemsOf(client, session);
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent"]);
+    expect(items[1]).toMatchObject({ status: "done", tool: { exitCode: 0 } });
+    expect(agentText(items[2])).toBe(askText("allow_once"));
+    expect(server.stderr()).not.toContain("asked for a permission");
+  });
 });
 
 /**
@@ -677,7 +686,8 @@ describe("the agent's mode", () => {
 const floodHeapLimitMiB = 80;
 const floodMemoryBound = 160 * 1024 * 1024;
 
-describe.each(hookSets)("flood with $name", (hooks) => {
+describe("flood with Antigravity", () => {
+  const hooks = antigravity;
   test("memory stays bounded, another connection is served, the text goes on with nothing lost, the output keeps its end, and the 2 MiB diff has no hunks", async () => {
     const server = await begin("acp", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,

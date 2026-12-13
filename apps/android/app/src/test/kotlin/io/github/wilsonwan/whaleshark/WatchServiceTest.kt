@@ -28,6 +28,16 @@ class WatchServiceTest : ShellFixture() {
 
     private var stops = 0
 
+    private fun openExplanation() {
+        tag("skip-notifications").assertDoesNotExist()
+        tap("back")
+        awaitTag("notification-setup")
+        tap("notification-setup")
+        awaitTag("request-notifications")
+        tap("request-notifications")
+        awaitTag("skip-notifications")
+    }
+
     private fun grant() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         owner.refresh()
@@ -61,7 +71,7 @@ class WatchServiceTest : ShellFixture() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val fake = openList()
         fake.setState("working")
-        awaitTag("skip-notifications")
+        openExplanation()
         assertControls()
         tap("skip-notifications")
         owner.refresh()
@@ -300,7 +310,7 @@ class WatchServiceTest : ShellFixture() {
             }
         }
         fake.change(JsonObject(base + ("data" to data)))
-        awaitTag("skip-notifications")
+        openExplanation()
         tap("skip-notifications")
         fake.notifySession(notice("1", "needs-you", "s1"))
         testScheduler.runCurrent()
@@ -496,9 +506,9 @@ class WatchServiceTest : ShellFixture() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val fake = openList()
         fake.setState("working")
-        awaitTag("skip-notifications")
+        openExplanation()
         tap("skip-notifications")
-        val settings = java.io.File(app.noBackupFilesDir, "watch-settings")
+        val settings = java.io.File(app.noBackupFilesDir, "notification-setup")
         compose.waitUntil(10000) { settings.exists() }
         compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         val fresh = ScriptedApp()
@@ -510,6 +520,7 @@ class WatchServiceTest : ShellFixture() {
                 fresh.watch.settingsLoaded && fresh.shell.machines.value != null
             }
             assertEquals(1, fresh.shell.machines.value!!.size)
+            assertTrue(fresh.watch.setup!!.shown)
             assertFalse(fresh.watch.explain.value)
             shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             fresh.watch.refresh()
