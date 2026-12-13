@@ -35,6 +35,13 @@ export default defineRule({
           case "DoWhileStatement":
           case "ForOfStatement":
           case "ForInStatement": {
+            const once =
+              p.type === "ForStatement"
+                ? p.init
+                : p.type === "ForOfStatement" || p.type === "ForInStatement"
+                  ? p.right
+                  : null;
+            if (once && once.range[0] <= node.range[0] && node.range[1] <= once.range[1]) continue;
             const flags = loops.get(p) ?? {
               sleep: false,
               wait: p.type === "ForOfStatement" && p.await,
@@ -42,7 +49,8 @@ export default defineRule({
             };
             flags[key] = true;
             loops.set(p, flags);
-            return;
+            if (key !== "wait") return;
+            continue;
           }
         }
       }
@@ -58,6 +66,12 @@ export default defineRule({
       if (readsClock(context.sourceCode, node.test)) mark(node, "deadline");
     }
     return {
+      LogicalExpression(node) {
+        if (readsClock(context.sourceCode, node.left)) mark(node, "deadline");
+      },
+      ForOfStatement(node) {
+        if (node.await) mark(node, "wait");
+      },
       ForStatement: condition,
       WhileStatement: condition,
       DoWhileStatement: condition,
