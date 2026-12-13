@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messageEvidence, refined, secretResult, checkTools } from "./acp-tools-check.ts";
 import { askPerson, answerUntil } from "./acp-approvals-check.ts";
-import { CheckView } from "./claude-code-check.ts";
+import { checkEdit, CheckView } from "./claude-code-check.ts";
 import { acpTest, conversationHooks } from "../apps/server/src/test-acp-hooks.ts";
 import { describe, expect, test } from "vite-plus/test";
 import {
@@ -22,6 +22,7 @@ import {
   checkExit,
   confirmedReplacement,
   grokEdit,
+  baseEdit,
   AcpCheckView,
   modelListFailure,
   changedWord,
@@ -325,10 +326,16 @@ const agentItem = (text: string) =>
   item({ kind: "agent", author: "A", model: null, text, streaming: false });
 const userItem = (text: string) =>
   item({ kind: "user", text, attachments: [], steer: false } as unknown as ItemContent);
-const command = (status: "done" | "declined") =>
+const command = (status: "done" | "declined" | "failed", text = "cat") =>
   item({
     kind: "tool",
-    tool: { kind: "command", command: "cat", output: null, outputTruncated: false, exitCode: 0 },
+    tool: {
+      kind: "command",
+      command: text,
+      output: null,
+      outputTruncated: false,
+      exitCode: status === "failed" ? 1 : 0,
+    },
     status,
     duration: null,
   });
@@ -439,6 +446,60 @@ test("only the command that produced the final contents can pass a completed edi
     writeFileSync(path, "unchanged");
     expect(grokEdit(project, [ls], "done", ls.id).passed).toBe(false);
     expect(grokEdit(project, [edit], "done", edit.id).passed).toBe(false);
+  } finally {
+    rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test("Antigravity credits only the completed command that changed the file", () => {
+  const project = mkdtempSync(join(tmpdir(), "edit-"));
+  try {
+    const path = join(project, "notes.txt");
+    const expected = Buffer.from("one\ndeux\nthree\n");
+    const sed = command("done", "sed -i 's/two/deux/' notes.txt && cat notes.txt");
+    const failed = command("failed", "sed -i 's/two/deux/' notes.txt");
+    const cat = command("done", "cat notes.txt");
+    const judge = (
+      items: TimelineItem[],
+      editor: string | null,
+      state: "done" | "error" = "done",
+    ) => baseEdit(antigravity, project, items, state, editor, checkEdit(items, state));
+    const view = new AcpCheckView();
+    writeFileSync(path, "one\ntwo\nthree\n");
+    const observed = view.watchFile(path, expected);
+    writeFileSync(path, expected);
+    view.applyItems([sed]);
+    view.applyItems([cat]);
+    const editor = observed();
+    expect(editor).toBe(sed.id);
+    expect(judge([sed, cat], editor)).toMatchObject({
+      passed: true,
+      reason: "the agent used a command, not its file editing tool",
+    });
+    expect(judge([sed], sed.id, "error").passed).toBe(false);
+    expect(judge([failed, cat], failed.id).passed).toBe(false);
+    const other = item({
+      kind: "tool",
+      status: "done",
+      duration: null,
+      tool: { kind: "read", path, lines: null },
+    });
+    expect(judge([other, cat], other.id).passed).toBe(false);
+    const alreadyChanged = view.watchFile(path, expected);
+    const later = command("done", "cat notes.txt");
+    view.applyItems([later]);
+    expect(judge([later], alreadyChanged()).passed).toBe(false);
+    writeFileSync(path, Buffer.concat([expected, Buffer.from("extra")]));
+    expect(judge([cat], cat.id)).toMatchObject({
+      passed: false,
+      reason: "the file did not have the expected content",
+    });
+    expect(judge([sed], sed.id).passed).toBe(false);
+    const outside = view.watchFile(path, expected);
+    const read = command("done", "cat notes.txt");
+    view.applyItems([read]);
+    writeFileSync(path, expected);
+    expect(judge([read], outside()).passed).toBe(false);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
@@ -1024,6 +1085,8 @@ describe("the tools and titles check", () => {
 
 test.each([
   "base",
+  "command-edit",
+  "read-after-edit",
   "pinned",
   "approvals",
   "unknown",
@@ -1044,9 +1107,14 @@ test.each([
         writeFileSync(path, "#!/bin/sh\n" + text + "\n", { mode: 0o700 });
       executable(shell, 'exec /bin/sh -c "$3"');
       executable(join(home, "env"), 'exec /usr/bin/env "$@"');
+      const setup: Record<string, string> = {
+        "command-edit": "export STAND_IN_COMMAND_EDIT=1\n",
+        "read-after-edit": "export STAND_IN_READ_AFTER_EDIT=1\n",
+        "no-grant": "export STAND_IN_PREAUTHORISED=1\n",
+      };
       executable(
         join(home, "agy"),
-        `${scenario === "no-grant" ? "export STAND_IN_PREAUTHORISED=1\n" : ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
+        `${setup[scenario] ?? ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
@@ -1128,6 +1196,10 @@ test.each([
       } else if (scenario !== "usage") {
         expect(report).toContain("pass  turn 2: a command");
         expect(report).toContain("pass  model listing");
+        expect(report).toContain("pass  turn 4: an edit");
+        const note = "note  the agent used a command, not its file editing tool";
+        if (scenario === "command-edit") expect(lines).toContain(note);
+        else expect(report).not.toContain(note);
         if (scenario === "base") expect(report).toContain("pass  model switch");
       }
     } finally {
