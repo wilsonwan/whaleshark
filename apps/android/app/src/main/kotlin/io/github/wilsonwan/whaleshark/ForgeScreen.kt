@@ -112,6 +112,9 @@ internal fun ForgeScreen(
         }
         ForgeStatus(store, view, Part.ACCOUNT, online)
         ForgeActions(store, view) { active() && nav.store === store }
+        val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
+        val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
+        val diffPosition = retain(store, view.selection.path) { LazyListState() }
         if (view.form != null) return@Column
         val list: @Composable () -> Unit = { ForgeList(nav, store, view, enabled) }
         if (view.item == null) list()
@@ -126,7 +129,15 @@ internal fun ForgeScreen(
                         proposal.active = { active() && nav.store === store }
                         proposal.opened = create
                     }
-                    ForgeDetailPane(store, view, enabled, proposal) {
+                    ForgeDetailPane(
+                        store,
+                        view,
+                        enabled,
+                        proposal,
+                        positions,
+                        folded,
+                        diffPosition,
+                    ) {
                         if (
                             active() &&
                                 nav.store === store &&

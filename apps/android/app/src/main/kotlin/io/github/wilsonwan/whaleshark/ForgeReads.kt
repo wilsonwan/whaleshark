@@ -78,13 +78,15 @@ internal fun DiffPane(
     store: ForgeStore,
     view: Browser,
     enabled: Boolean,
+    position: LazyListState,
     thread: @Composable (ForgeThread) -> Unit,
 ) {
     val s = view.selection
     val diff = s.diff
     val rows =
         remember(diff, s.pull?.threads) { diff?.diff?.rows(s.pull?.threads.orEmpty()).orEmpty() }
-    LazyColumn(Modifier.fillMaxSize().testTag("forge-diff")) {
+    val interactive = enabled && store.canChoose(view)
+    LazyColumn(Modifier.fillMaxSize().testTag("forge-diff"), state = position) {
         item {
             Text(fileLabel(s.path.orEmpty()), inlineContent = marks)
             ForgeStatus(store, view, Part.DIFF, enabled)
@@ -107,7 +109,7 @@ internal fun DiffPane(
                 }
             val start = view.anchor
             val primary = sides.find { it.first == start?.side } ?: sides.lastOrNull()
-            val selectable = enabled && store.ready(view) && diff?.hidden == null && primary != null
+            val selectable = interactive && primary != null
             fun selectLine() {
                 val (side, n) = primary ?: return
                 store.choose(

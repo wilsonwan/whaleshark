@@ -119,6 +119,9 @@ class PullWritesTest {
         }
         rejects { d.review(1, head, "approve", "", List(51) { line }) }
         rejects { d.review(1, head, "request-changes", "", emptyList()) }
+        for (bad in listOf(" ", FORGE_FOOTER, "a\u0000", body + " ")) rejects {
+            d.review(1, head, "approve", bad, emptyList())
+        }
         rejects { d.review(1, head, "other", "text", emptyList()) }
         rejects { d.merge(1, head, "rebase", "a", null) }
         rejects { d.merge(1, head, "rebase", null, "") }

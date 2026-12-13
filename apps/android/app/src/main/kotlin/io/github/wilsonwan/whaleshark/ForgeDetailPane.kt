@@ -60,6 +60,9 @@ internal fun ForgeDetailPane(
     view: Browser,
     enabled: Boolean,
     proposal: IssueProposal,
+    positions: MutableMap<String, LazyListState>,
+    folded: MutableMap<String, Boolean>,
+    diffPosition: LazyListState,
     linked: (String) -> Unit,
 ) {
     val detail = view.detail
@@ -77,10 +80,6 @@ internal fun ForgeDetailPane(
             MarkdownCache()
         }
     val focus = remember { FocusRequester() }
-    val positions =
-        androidx.compose.runtime.retain.retain(store, view.item) {
-            mutableMapOf<String, LazyListState>()
-        }
     val position =
         positions.getOrPut(if (selection.runId != null) "run" else selection.section.name) {
             LazyListState()
@@ -128,10 +127,6 @@ internal fun ForgeDetailPane(
             }
         }
     }
-    val folded =
-        androidx.compose.runtime.retain.retain(store, view.item, view.version) {
-            mutableStateMapOf<String, Boolean>()
-        }
     @Composable
     fun ThreadCard(thread: ForgeThread) {
         val open = folded[thread.id] ?: !thread.resolved
@@ -161,7 +156,11 @@ internal fun ForgeDetailPane(
                     val focusReply = remember(thread.id, action) { FocusRequester() }
                     val enabledAction =
                         here != null && store.ready(view) && pending.none { it.conflicts(here) }
-                    Box(Modifier.focusRequester(focusReply)) {
+                    Box(
+                        Modifier.focusRequester(focusReply).focusProperties {
+                            canFocus = enabledAction
+                        }
+                    ) {
                         Action(action.label, "write-$action-${thread.id}", enabledAction) {
                             store.begin(action, view, thread = thread.id)
                         }
@@ -190,7 +189,7 @@ internal fun ForgeDetailPane(
     if (selection.path != null) {
         Column(Modifier.fillMaxSize()) {
             ForgeStatus(store, view, Part.DETAIL, enabled)
-            DiffPane(store, view, interactive) { ThreadCard(it) }
+            DiffPane(store, view, interactive, diffPosition) { ThreadCard(it) }
         }
         return
     }
@@ -239,7 +238,8 @@ internal fun ForgeDetailPane(
                     )
                     LaunchedEffect(row.key) {
                         if (
-                            store.state.value.version == view.version &&
+                            view.restoreThread == null &&
+                                store.state.value.version == view.version &&
                                 store.state.value.item == row.key &&
                                 position.firstVisibleItemIndex == 0 &&
                                 position.firstVisibleItemScrollOffset == 0

@@ -510,7 +510,16 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                     edit(
                         form.copy(
                             lines = form.lines.filterIndexed { j, _ -> i != j },
-                            refusals = form.refusals.filterKeys { !it.startsWith("pending-") },
+                            refusals =
+                                buildMap {
+                                    for ((field, error) in form.refusals) {
+                                        val index = field.removePrefix("pending-").toIntOrNull()
+                                        when {
+                                            index == null || index < i -> put(field, error)
+                                            index > i -> put("pending-${index-1}", error)
+                                        }
+                                    }
+                                },
                         )
                     )
                 }

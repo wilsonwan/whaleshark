@@ -37,7 +37,20 @@ fun PullDetail.offers(action: ForgeOperation, thread: String? = null): Boolean {
     }
 }
 
+internal fun ForgeForm.fingerprint(): List<Byte> =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(request().params.toString().toByteArray())
+        .toList()
+
 fun ForgeForm.problem(view: Browser): String? {
+    val problem = validate(view)
+    if (problem != null) return problem
+    if (protectedWrites.isNotEmpty() && fingerprint() in protectedWrites)
+        return "This change was already sent. Check the pull request before making another change."
+    return null
+}
+
+private fun ForgeForm.validate(view: Browser): String? {
     if (place.tab != ForgeTab.PULLS) return problem(view.detail)
     if (sent)
         return "This change may have happened. Check the pull request before starting a new draft."

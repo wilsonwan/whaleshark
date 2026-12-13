@@ -100,6 +100,8 @@ data class ForgeForm(
     val event: String = "comment",
     val lines: List<PendingLine> = emptyList(),
     val sent: Boolean = false,
+    internal val protectedWrites: Set<List<Byte>> = emptySet(),
+    internal val draftId: Long = 0,
 ) {
     val needsDraft
         get() = action.draft && !(place.tab == ForgeTab.PULLS && action == ForgeOperation.CLOSE)
@@ -253,6 +255,24 @@ class ForgeWork {
     private val entries = MutableStateFlow<Map<FormKey, ForgeForm>>(emptyMap())
     val drafts = entries.asStateFlow()
     internal val recent = mutableSetOf<Pair<FormKey, kotlinx.serialization.json.JsonObject>>()
+
+    internal fun reversed(key: FormKey): Boolean {
+        if (key.place.tab != ForgeTab.PULLS) return false
+        val opposite =
+            when (key.action) {
+                ForgeOperation.READY -> ForgeOperation.DRAFT
+                ForgeOperation.DRAFT -> ForgeOperation.READY
+                ForgeOperation.CLOSE -> ForgeOperation.REOPEN
+                ForgeOperation.REOPEN -> ForgeOperation.CLOSE
+                ForgeOperation.ENABLE -> ForgeOperation.DISABLE
+                ForgeOperation.DISABLE -> ForgeOperation.ENABLE
+                ForgeOperation.RESOLVE -> ForgeOperation.UNRESOLVE
+                ForgeOperation.UNRESOLVE -> ForgeOperation.RESOLVE
+                else -> return false
+            }
+        return recent.any { it.first == key.copy(action = opposite) }
+    }
+
     internal val stores = mutableSetOf<ForgeStore>()
     private val sending = MutableStateFlow<Set<Place>>(emptySet())
     val pending = sending.asStateFlow()
@@ -278,7 +298,9 @@ class ForgeWork {
                 entries.value.values.count { it.lines.isEmpty() } >= 32
         )
             return null
-        val next = form.copy(revision = ++version)
+        val revision = ++version
+        val next =
+            form.copy(revision = revision, draftId = entries.value[form.key]?.draftId ?: revision)
         entries.value = entries.value + (next.key to next)
         return next
     }

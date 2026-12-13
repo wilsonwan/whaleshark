@@ -326,33 +326,22 @@ class ForgeStore(
         if (discard) action?.invoke()
     }
 
+    fun canChoose(shown: Browser): Boolean {
+        val patch = shown.selection.diff ?: return false
+        return ready(shown) &&
+            !shown.leaving &&
+            shown.form == null &&
+            shown.question == null &&
+            patch.hidden == null &&
+            patch.diff.path == shown.selection.path &&
+            Part.DIFF !in shown.busy &&
+            Part.DIFF !in shown.errors
+    }
+
     fun choose(shown: Browser, side: String, line: Long, extend: Boolean = false) {
-        if (
-            view !== shown ||
-                !ready() ||
-                shown.leaving ||
-                shown.form != null ||
-                line !in 1..Int.MAX_VALUE.toLong()
-        )
-            return
-        val patch = selected.diff ?: return
-        if (
-            patch.hidden != null ||
-                patch.diff.path != selected.path ||
-                Part.DIFF in view.busy ||
-                Part.DIFF in view.errors
-        )
-            return
-        if (patch.diff.rows(emptyList()).none { (if (side == "old") it.old else it.new) == line })
-            return
-        val start =
-            if (extend)
-                view.anchor
-                    ?.takeIf { it.side == side && it.path == selected.path }
-                    ?.let { it.startLine ?: it.line } ?: return
-            else null
-        val anchor = Anchor(patch.diff.path, side, line.toInt(), start)
-        if (anchor.valid) view = view.copy(anchor = anchor)
+        if (view !== shown || !canChoose(shown)) return
+        val anchor = shown.lineAnchor(side, line, extend) ?: return
+        view = view.copy(anchor = anchor)
     }
 
     fun pend(form: ForgeForm) {
@@ -406,6 +395,7 @@ class ForgeStore(
         )
             return
         val key = FormKey(here, action, thread)
+        if (work.reversed(key)) return
         val pull = selected.pull?.takeIf { here.tab == ForgeTab.PULLS }
         val head = pull?.summary?.headCommit
         val issue = view.detail
@@ -496,7 +486,7 @@ class ForgeStore(
             cancel(Part.RELATED)
             view = view.copy(related = null)
         }
-        if (old.sent) return
+        if (old.sent || old == value) return
         if (old.place.tab == ForgeTab.PULLS) {
             if (old.commit != value.commit) {
                 if (
@@ -528,7 +518,7 @@ class ForgeStore(
             )
                 return
         }
-        val saved = work.save(value) ?: return
+        val saved = work.save(value.copy(protectedWrites = old.protectedWrites)) ?: return
         view = view.copy(form = saved, question = null)
     }
 
@@ -573,12 +563,7 @@ class ForgeStore(
             view = view.copy(notice = "Unlock the phone and return to the forge. Nothing was sent.")
             return
         }
-        if (
-            form.needsDraft && view.form !== form ||
-                work.pending.value.any { it.conflicts(form.place) } ||
-                view.question != null
-        )
-            return
+        if (work.pending.value.any { it.conflicts(form.place) } || view.question != null) return
         val request =
             Submission(
                 form,
@@ -614,9 +599,7 @@ class ForgeStore(
             request.run === shown.selection.run &&
             request.pull === shown.selection.pull &&
             !shown.leaving &&
-            (if (form.place.tab == ForgeTab.PULLS)
-                shown.selection.pull?.offers(form.action, form.key.thread) == true
-            else shown.offers(form.action)) &&
+            (form.place.tab == ForgeTab.PULLS || shown.offers(form.action)) &&
             (!form.needsDraft || shown.form === form && work.drafts.value[form.key] === form) &&
             form.problem(shown) == null
     }
@@ -699,39 +682,51 @@ class ForgeStore(
                 request.visit == view.visit &&
                 view.repository == here.destination.repository &&
                 (view.login == null || view.login == here.destination.login)
-        val same =
+        val sameItem =
             visiting &&
                 request.version == view.version &&
                 place() == here &&
                 request.connection === connection &&
                 request.run === selected.run &&
                 request.issue === view.detail &&
-                request.pull === selected.pull &&
-                (!form.needsDraft || view.form === form)
-        val active = work.drafts.value[form.key]
+                request.pull === selected.pull
+        val active = work.drafts.value[form.key]?.takeIf { it.draftId == form.draftId }
+        val sameValue = active != null && active.copy(revision = form.revision) == form
+        val same =
+            sameItem &&
+                (!form.needsDraft ||
+                    view.form === form ||
+                    here.tab == ForgeTab.PULLS && sameValue && view.form === active)
+        val stillEditing =
+            sameItem && here.tab == ForgeTab.PULLS && active != null && view.form === active
         if (change is Merged && same) work.mergeMethods[here.copy(item = null)] = form.method
-        if (
-            here.tab == ForgeTab.PULLS &&
-                active != null &&
-                (uncertain &&
-                    (active === form || active.body == form.body || active.lines.isNotEmpty()) ||
-                    confirmed && active !== form && active.lines.isNotEmpty())
-        ) {
-            val next = work.save(active.copy(sent = true))
-            for (store in work.stores) if (store.view.form === active)
-                store.view = store.view.copy(form = next, question = null)
-        } else if (confirmed) work.discard(form)
-        else if (
-            active != null &&
-                (commented && active.body == form.body ||
-                    conflict && active === form && form.action == ForgeOperation.EDIT)
-        ) {
+        if (active != null) {
             val next =
-                work.save(
-                    active.copy(body = if (commented) "" else active.body, conflict = conflict)
-                )
-            for (store in work.stores) if (store.view.form === active)
-                store.view = store.view.copy(form = next, question = null)
+                when {
+                    confirmed && (active === form || here.tab == ForgeTab.PULLS && sameValue) ->
+                        null
+                    here.tab == ForgeTab.PULLS &&
+                        uncertain &&
+                        (sameValue || active.lines.isNotEmpty()) -> active.copy(sent = true)
+                    here.tab == ForgeTab.PULLS && (confirmed || uncertain) ->
+                        active.copy(
+                            lines = if (confirmed) emptyList() else active.lines,
+                            protectedWrites = active.protectedWrites + setOf(form.fingerprint()),
+                        )
+                    commented && active.body == form.body ->
+                        active.copy(body = "", conflict = conflict)
+                    conflict &&
+                        form.action == ForgeOperation.EDIT &&
+                        (active === form || here.tab == ForgeTab.PULLS) ->
+                        active.copy(conflict = true)
+                    else -> active
+                }
+            if (next !== active) {
+                if (next == null) work.discard(active)
+                val saved = next?.let(work::save)
+                for (store in work.stores) if (store.view.form === active)
+                    store.view = store.view.copy(form = saved, question = null)
+            }
         }
         if (failure?.code == "forge_rate_limited") coolDown()
         val dirty = confirmed || uncertain || commented || conflict
@@ -760,11 +755,10 @@ class ForgeStore(
                                 else list.copy(page = null)
                             },
                         staleSummary = null,
-                        form = store.view.form?.takeUnless { it === form && confirmed },
                     )
             }
         }
-        if (!visiting || !same && !dirty) return
+        if (!visiting || !same && !dirty && !(stillEditing && failure != null)) return
         val message =
             when (change) {
                 is CreatedIssue ->
@@ -799,8 +793,8 @@ class ForgeStore(
                 else -> "Change saved."
             }
         view = view.copy(notice = message)
-        if (!same) return
-        view = view.copy(visit = view.visit + 1)
+        if (!same && !(stillEditing && (conflict || failure?.code == "forge_signed_out"))) return
+        if (same) view = view.copy(visit = view.visit + 1)
         val createdItem = (change as? CreatedIssue)?.issue?.key ?: created?.toString()
         if (createdItem != null) view = view.copy(item = createdItem, detail = null)
         if (failure?.code == "forge_signed_out") {
@@ -1340,7 +1334,7 @@ class ForgeStore(
                             staleSummary = null,
                         )
                     if (selected.section == PullTab.Files) files(refresh = refresh)
-                    selected.path?.let { diff(it, true) }
+                    selected.path?.let { diff(it) }
                     selected.runId?.let { run(it, refresh) }
                 }
             }
@@ -1399,21 +1393,22 @@ class ForgeStore(
         retireProposal()
         view = view.copy(anchor = null, visit = view.visit + 1)
         selected = selected.copy(path = path, diff = null)
-        diff(path, false)
+        diff(path)
     }
 
-    private fun diff(path: String, refresh: Boolean) {
-        val number = selected.pull?.summary?.number ?: return
+    private fun diff(path: String) {
+        val summary = selected.pull?.summary ?: return
         read(
             Part.DIFF,
-            forgeFileDiff(target, number, path, true.takeIf { refresh }),
-            { diff(path, refresh) },
+            forgeFileDiff(target, summary.number, path, true),
+            { diff(path) },
         ) { result ->
-            if (result.diff.path == path) {
+            if (
+                result.diff.path == path && selected.pull?.summary?.headCommit == summary.headCommit
+            ) {
                 selected = selected.copy(diff = result)
-                if (result.hidden == null)
-                    view = view.copy(inspected = selected.pull?.summary?.headCommit)
-            } else problem(Part.DIFF, "The file changed.") { diff(path, true) }
+                if (result.hidden == null) view = view.copy(inspected = summary.headCommit)
+            } else problem(Part.DIFF, "The file changed.") { diff(path) }
         }
     }
 
