@@ -317,4 +317,83 @@ class ProjectsScreenTest : ShellFixture() {
         tag("folder-open").assertIsEnabled()
         tag("folder-add").assertIsNotEnabled()
     }
+
+    @Test
+    fun aListingIdCannotOpenAProjectAtAnotherPath() = runTest {
+        val fake = openProjects(FakeMachine.project("wrong", "home", "/elsewhere"))
+        fake.folders[null] = folderResult("/home", "wrong")
+        tap("add-project")
+        testScheduler.runCurrent()
+        tag("folder-add").assertIsNotEnabled()
+        tag("folder-open").assertDoesNotExist()
+        fake.change(FakeMachine.project("right", "Here", "/home"))
+        testScheduler.runCurrent()
+        tap("folder-open")
+        compose.onNodeWithText("Here").assertExists()
+    }
+
+    @Test
+    fun aDuplicateRefreshCannotRedirectOpenToAnotherRealPath() = runTest {
+        val fake = openProjects(FakeMachine.project("other", "Other", "/other"))
+        fake.folders[null] = folderResult()
+        fake.folders["/home"] = folderResult("/other", "other")
+        fake.failNext("projects.add", "already_added", "Duplicate")
+        tap("add-project")
+        testScheduler.runCurrent()
+        tap("folder-add")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Duplicate").assertExists()
+        tag("folder-open").assertDoesNotExist()
+        tag("folder").assertTextContains("/home")
+        tag("folder-add").assertIsNotEnabled()
+        fake.change(FakeMachine.project("right", "Original", "/home"))
+        testScheduler.runCurrent()
+        tap("folder-open")
+        compose.onNodeWithText("Original").assertExists()
+    }
+
+    @Test
+    fun aDuplicateListingIdNeedsTheExactDirectoryPath() = runTest {
+        val fake = openProjects(FakeMachine.project("wrong", "home", "/elsewhere"))
+        fake.folders[null] = folderResult()
+        fake.folders["/home"] = folderResult("/home", "wrong")
+        fake.failNext("projects.add", "already_added", "Duplicate")
+        tap("add-project")
+        testScheduler.runCurrent()
+        tap("folder-add")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("/home is already a project.").assertExists()
+        tag("folder-open").assertDoesNotExist()
+        fake.change(FakeMachine.project("wrong", "Moved", "/home"))
+        testScheduler.runCurrent()
+        tap("folder-open")
+        compose.onNodeWithText("Moved").assertExists()
+    }
+
+    @Test
+    fun dismissingALostAddWarningNeverRepeatsTheWrite() = runTest {
+        val fake = openProjects()
+        fake.folders[null] = folderResult()
+        fake.folders["/home"] = folderResult()
+        fake.publishProjects = false
+        val gate = fake.hold("projects.add")
+        tap("add-project")
+        testScheduler.runCurrent()
+        tap("folder-add")
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        fake.restart()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        val warning = compose.onNodeWithText("The connection was lost. The outcome is unknown.")
+        warning.assertExists()
+        tag("folder-add").assertIsNotEnabled()
+        assertControls()
+        tap("dismiss-add-error")
+        warning.assertDoesNotExist()
+        tag("folder-add").assertIsEnabled()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("projects.add").size)
+    }
 }

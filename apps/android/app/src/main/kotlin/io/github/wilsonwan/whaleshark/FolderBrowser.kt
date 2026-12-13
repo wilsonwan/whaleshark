@@ -32,23 +32,49 @@ internal class FolderBrowser(private val machine: MachineSessions) {
     var error by mutableStateOf<String?>(null)
         private set
 
-    var addError by mutableStateOf<String?>(null)
+    private data class FailedAdd(
+        val path: String,
+        val message: String,
+        val uncertain: Boolean,
+        val cursor: Cursor?,
+    )
+
+    private var failedAdd by mutableStateOf<FailedAdd?>(null)
+
+    val addError
+        get() = failedAdd?.message
+
+    val uncertain
+        get() = failedAdd?.uncertain == true
+
+    fun dismissAddError() {
+        failedAdd = null
+    }
+
     var parent by mutableStateOf<String?>(null)
         private set
 
     var home by mutableStateOf<String?>(null)
         private set
 
+    private val directory
+        get() = machine.link.directory.snapshot.value
+
     private val currentEpoch
-        get() = machine.link.directory.snapshot.value.cursor?.epoch
+        get() = directory.cursor?.epoch
 
     fun observe() {
+        val snapshot = directory
+        failedAdd?.let {
+            if (it.uncertain && it.cursor != snapshot.cursor && snapshot.projectAt(it.path) != null)
+                dismissAddError()
+        }
         val connection = machine.connection
         if (connection === source && epoch == currentEpoch) return
         close()
         if (epoch != currentEpoch) {
             duplicate = null
-            addError = null
+            if (!uncertain) dismissAddError()
         }
         parent = null
         home = null
@@ -89,7 +115,7 @@ internal class FolderBrowser(private val machine: MachineSessions) {
     fun navigate(path: String) {
         if (!validClientPath(path)) return
         edited = false
-        addError = null
+        if (!uncertain) dismissAddError()
         duplicate = null
         request(path)
     }
@@ -113,29 +139,32 @@ internal class FolderBrowser(private val machine: MachineSessions) {
         loading = true
         wait =
             machine.scope.launch {
-                val result = machine.actions.folders(connection, path, showHidden)
-                if (ticket != lookup || connection !== machine.connection || epoch != currentEpoch)
-                    return@launch
-                loading = false
-                when (result) {
-                    is SessionResult.Failure -> error = result.message
-                    is SessionResult.Success -> {
-                        val row = result.value
-                        listed = row
-                        parent = row.parent?.takeIf(::validClientPath)
-                        home = row.home.takeIf(::validClientPath)
-                        requested = row.path.takeIf(::validClientPath) ?: path
-                        if (!edited) field = Draft(row.path)
-                    }
-                }
+                receive(ticket, connection, machine.actions.folders(connection, path, showHidden))
             }
     }
 
+    fun receive(ticket: Int, connection: Connected, result: SessionResult<FolderListing>) {
+        if (ticket != lookup || connection !== machine.connection || epoch != currentEpoch) return
+        loading = false
+        when (result) {
+            is SessionResult.Failure -> error = result.message
+            is SessionResult.Success -> {
+                val row = result.value
+                if (duplicate != null && row.path != duplicate) return
+                listed = row
+                parent = row.parent?.takeIf(::validClientPath)
+                home = row.home.takeIf(::validClientPath)
+                if (validClientPath(row.path)) requested = row.path
+                if (!edited) field = Draft(row.path)
+            }
+        }
+    }
+
     fun refused(path: String, failure: SessionResult.Failure) {
-        addError = failure.projectMessage()
+        failedAdd = FailedAdd(path, failure.projectMessage(), failure.replyLost, directory.cursor)
         if (failure.code == ErrorCodes.ALREADY_ADDED) {
             duplicate = path
-            if (machine.link.directory.snapshot.value.projectAt(path) == null) request(path)
+            if (directory.projectAt(path) == null) request(path)
         }
     }
 
@@ -144,7 +173,8 @@ internal class FolderBrowser(private val machine: MachineSessions) {
 
     fun canAdd(connection: Connected, directory: DirectorySnapshot, path: String): Boolean {
         val row = listing(connection, directory) ?: return false
-        return path == row.path &&
+        return !uncertain &&
+            path == row.path &&
             path == field.text &&
             fieldError == null &&
             validClientPath(path) &&

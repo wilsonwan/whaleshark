@@ -1,12 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class AgentsScreenTest : ShellFixture() {
     private val states =
@@ -104,5 +106,45 @@ class AgentsScreenTest : ShellFixture() {
         tag("agent-a1").assertDoesNotExist()
         tap("back")
         tag("machine").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w340dp-h240dp")
+    fun aLongAgentErrorLeavesRoomToRetry() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        fake.failNext("agents.list", "later", "W".repeat(300))
+        tap("menu-office")
+        tag("menu-Agents").performScrollTo().performClick()
+        awaitTag("agents")
+        testScheduler.runCurrent()
+        compose.onNodeWithText("W".repeat(300)).assertExists()
+        tag("agents-retry").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        tag("agents-retry").assertIsDisplayed().performClick()
+        testScheduler.runCurrent()
+        tag("agent-fake").assertExists()
+    }
+
+    @Test
+    fun agentNamesRevealDirectionalCharactersInTextAndSpeech() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        fake.agents = buildJsonObject {
+            putJsonArray("agents") {
+                addJsonObject {
+                    put("id", "renamed")
+                    put("name", "Ab\u202Ecd")
+                    put("state", "ready")
+                    put("version", JsonNull)
+                    put("message", JsonNull)
+                }
+            }
+        }
+        tap("menu-office")
+        tap("menu-Agents")
+        awaitTag("agents")
+        testScheduler.runCurrent()
+        tag("agent-renamed").assertContentDescriptionEquals("Ab⟨U+202E⟩cd, Ready")
+        compose.onNodeWithText("Ab⟨U+202E⟩cd", useUnmergedTree = true).assertExists()
     }
 }

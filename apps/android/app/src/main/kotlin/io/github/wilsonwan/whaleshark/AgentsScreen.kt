@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
@@ -46,7 +48,9 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
         when (val result = agents.current(connection)) {
             null -> CircularProgressIndicator(Modifier.testTag("agents-loading"))
             is SessionResult.Failure -> {
-                MessageLine(result.message)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    MessageLine(result.message)
+                }
                 Action("Try again", "agents-retry") { agents.refresh(connection) }
             }
             is SessionResult.Success -> {
@@ -66,7 +70,7 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
 
 @Composable
 private fun AgentRow(agent: Agent) {
-    val name = agent.displayName
+    val name = agent.displayName.marked()
     val status = agent.state.status()
     val version = agent.version?.oneLine()
     Column(Modifier.fillMaxWidth().padding(16.dp)) {

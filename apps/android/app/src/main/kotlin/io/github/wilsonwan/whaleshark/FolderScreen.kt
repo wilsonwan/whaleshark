@@ -73,7 +73,11 @@ internal fun FolderScreen(
             }
             if (view.loading || projects.adding)
                 LinearProgressIndicator(Modifier.testTag("folder-loading"))
-            view.addError?.let { MessageLine(it) }
+            view.addError?.let {
+                MessageLine(it)
+                if (view.uncertain)
+                    Action("Dismiss", "dismiss-add-error", onClick = view::dismissAddError)
+            }
             view.error?.let {
                 MessageLine(it)
                 Action("Try again", "folder-retry", enabled, view::retry)
@@ -82,14 +86,9 @@ internal fun FolderScreen(
                 listing?.takeIf { view.alreadyAdded(it, directory) }?.path ?: view.duplicate
             if (existing != null && connection != null) {
                 Text("${existing.marked()} is already a project.")
-                val matching =
-                    directory.projectAt(existing)
-                        ?: listing?.project?.takeIf {
-                            view.duplicate == null && directory.project(it) != null
-                        }
                 val epoch = directory.cursor?.epoch
-                if (matching != null && epoch != null)
-                    Action("Open", "folder-open", enabled) { projects.open(matching, epoch) }
+                if (directory.projectAt(existing) != null && epoch != null)
+                    Action("Open", "folder-open", enabled) { projects.openFolder(existing, epoch) }
             }
         }
         if (listing != null) {

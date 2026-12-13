@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
@@ -25,14 +27,15 @@ class MachineProjectsTest {
     private val view
         get() = checkNotNull(projects.browser)
 
-    private suspend fun TestScope.start() {
+    private suspend fun TestScope.start(link: (FakeMachine) -> MachineLink = { it }) {
         fake = FakeMachine(backgroundScope)
         fake.folders[null] = folderResult()
         fake.folders["/home"] = folderResult()
         fake.folders["/next"] = folderResult("/next")
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
-        machine = MachineSessions(fake, "test", backgroundScope, MutableStateFlow(null), worker)
+        machine =
+            MachineSessions(link(fake), "test", backgroundScope, MutableStateFlow(null), worker)
         testScheduler.runCurrent()
     }
 
@@ -264,4 +267,131 @@ class MachineProjectsTest {
         assertEquals(1, fake.params("folders.list").size)
         assertTrue(fake.params("projects.add").isEmpty())
     }
+
+    @Test
+    fun anUnconfirmedAddSurvivesServerRestart() = runTest {
+        start()
+        fake.publishProjects = false
+        val gate = fake.hold("projects.add")
+        prepare("projects.add")()
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        val warning = "The connection was lost. The outcome is unknown."
+        assertEquals(warning, view.addError)
+        fake.restart()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("/home", view.listing(connection, directory)?.path)
+        assertEquals(warning, view.addError)
+        view.navigate("/next")
+        testScheduler.runCurrent()
+        assertEquals(warning, view.addError)
+        fake.change(FakeMachine.project("other", "home", "/elsewhere"))
+        testScheduler.runCurrent()
+        assertEquals(warning, view.addError)
+        fake.change(FakeMachine.project("right", "Other name", "/home"))
+        testScheduler.runCurrent()
+        assertNull(view.addError)
+        assertEquals(1, fake.params("projects.add").size)
+    }
+
+    @Test
+    fun backingOutOfRenameKeepsTheLostReplyOnTheSameSheet() = runTest {
+        start()
+        fake.publishProjects = false
+        val gate = fake.hold("projects.rename")
+        prepare("projects.rename")()
+        testScheduler.runCurrent()
+        val sheet = checkNotNull(projects.editor)
+        assertTrue(projects.back())
+        fake.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertSame(sheet, projects.editor)
+        assertNull(sheet.rename)
+        assertEquals("The connection was lost. The outcome is unknown.", sheet.error)
+    }
+
+    @Test
+    fun aLostAddReplyCannotChangeAClosedBrowser() = runTest {
+        start()
+        val gate = fake.hold("projects.add")
+        prepare("projects.add")()
+        testScheduler.runCurrent()
+        val closed = view
+        projects.back()
+        projects.browse()
+        testScheduler.runCurrent()
+        fake.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNotSame(closed, view)
+        assertNull(closed.addError)
+        assertNull(view.addError)
+    }
+
+    private class DirectoryLink(machine: FakeMachine) : MachineLink by machine {
+        override var directory = machine.directory
+    }
+
+    @Test
+    fun theEditorRejectsANewEpochEvenBeforeTheObserverRuns() = runTest {
+        lateinit var link: DirectoryLink
+        start { DirectoryLink(it).also { value -> link = value } }
+        val replacement = FakeMachine(backgroundScope)
+        replacement.restart()
+        val tap = prepare("projects.rename")
+        worker.paused = true
+        tap()
+        testScheduler.runCurrent()
+        link.directory = replacement.directory
+        assertNotNull(projects.editor)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("projects.rename").isEmpty())
+        projects.observe()
+        assertNull(projects.editor)
+        projects.open("p", fake.epoch)
+        assertNull(projects.editor)
+    }
+
+    @Test
+    fun aPreviousLookupCannotFinishTheCurrentListing() = checkLateListing { _, previous ->
+        view.receive(previous, connection, SessionResult.Failure("Out of date"))
+    }
+
+    @Test
+    fun aListingFromAnotherConnectionIsIgnored() = checkLateListing { _, _ ->
+        view.receive(view.lookup, connection.copy(), SessionResult.Failure("Out of date"))
+    }
+
+    @Test
+    fun aListingFromAnEarlierEpochIsIgnored() = checkLateListing { link, _ ->
+        val replacement = FakeMachine(backgroundScope)
+        replacement.restart()
+        link.directory = replacement.directory
+        view.receive(view.lookup, connection, SessionResult.Failure("Out of date"))
+        link.directory = fake.directory
+    }
+
+    private fun checkLateListing(deliver: suspend TestScope.(DirectoryLink, Int) -> Unit) =
+        runTest {
+            lateinit var link: DirectoryLink
+            start { DirectoryLink(it).also { value -> link = value } }
+            projects.browse()
+            testScheduler.runCurrent()
+            val previous = view.lookup
+            val gate = fake.hold("folders.list")
+            view.navigate("/next")
+            testScheduler.runCurrent()
+            deliver(link, previous)
+            assertTrue(view.loading)
+            assertNull(view.error)
+            assertEquals("/home", view.field.text)
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertFalse(view.loading)
+            assertEquals("/next", view.field.text)
+        }
 }

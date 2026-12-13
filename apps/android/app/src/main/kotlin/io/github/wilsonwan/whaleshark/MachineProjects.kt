@@ -86,6 +86,11 @@ internal class MachineProjects(private val machine: MachineSessions) {
         editor = ProjectEditor(id, epoch)
     }
 
+    fun openFolder(path: String, epoch: String) {
+        val id = directory.projectAt(path) ?: return
+        open(id, epoch)
+    }
+
     fun browse() {
         if (browser != null || machine.connection == null || directory.cursor == null) return
         highlight = null
@@ -126,7 +131,11 @@ internal class MachineProjects(private val machine: MachineSessions) {
                             renameProject(sheet.id, checkNotNull(name)),
                             ::eligible,
                         )
-                if (editor !== sheet || sheet.rename !== draft) return@launch
+                if (editor !== sheet) return@launch
+                if (
+                    sheet.rename !== draft && !(result is SessionResult.Failure && result.replyLost)
+                )
+                    return@launch
                 when (result) {
                     is SessionResult.Success -> sheet.rename = null
                     is SessionResult.Failure -> sheet.error = result.projectMessage()
@@ -150,16 +159,17 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 view.canAdd(connection, directory, path)
         if (adding || !eligible()) return
         adding = true
-        view.addError = null
+        view.dismissAddError()
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val result = machine.actions.changeProject(connection, addProject(path), ::eligible)
-                if (view !== browser || epoch != directory.cursor?.epoch) return@launch
+                if (view !== browser) return@launch
                 if (result is SessionResult.Failure && result.replyLost) {
-                    view.addError = result.projectMessage()
+                    view.refused(path, result)
                     return@launch
                 }
-                if (lookup != view.lookup || editor != null) return@launch
+                if (epoch != directory.cursor?.epoch || lookup != view.lookup || editor != null)
+                    return@launch
                 when (result) {
                     is SessionResult.Success -> {
                         closeBrowser()
