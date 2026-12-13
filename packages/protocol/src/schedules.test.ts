@@ -188,6 +188,7 @@ test("the largest escaped replies fit the method budgets", () => {
   ).toBeLessThan(4 * 1024 ** 2);
   for (const bad of [
     { output: extended.output + "x" },
+    { output: "🐋".repeat(512) + "x" },
     { output: "🐋".repeat(513) },
     { checkExit: "x".repeat(33) },
     { checkExit: 0.5 },

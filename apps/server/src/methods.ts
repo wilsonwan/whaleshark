@@ -2,6 +2,7 @@ import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
   maxTimelineSubscriptions,
+  type Entity,
   type ForwardCarrier,
   type EventData,
   type EventName,
@@ -48,6 +49,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
+import { scheduled } from "./schedules/delivery.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { Settings } from "./settings.ts";
 import { PlanLimits } from "./usage/limits.ts";
@@ -67,6 +69,7 @@ import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
+  features?: readonly string[];
   /** Sends an event to the client, as long as the connection is open. */
   sendEvent<N extends EventName>(name: N, data: EventData<N>): void;
   /**
@@ -462,13 +465,21 @@ function serverHandlers(
   }
   async function start(params: ParsedParams<"sessions.start">) {
     await checkStart(params);
+    const delivery = scheduled(params);
+    if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
     const { worktree } = params;
     if (worktree !== undefined) return sessionWorktrees.start({ ...params, worktree });
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">) {
-    return sessions.inWorktree(params.session, () => sessions.send(params).pending ?? {}, params);
+    const deliver = () => sessions.send(params).pending ?? {};
+    const validate = scheduled(params)?.validateFolder;
+    return sessions.inWorktree(
+      params.session,
+      validate ? () => validate().then(deliver) : deliver,
+      params,
+    );
   }
   const schedules = new Schedules({
     ...parts,
@@ -670,7 +681,18 @@ function serverHandlers(
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),
     "schedules.delete": ({ id }) => schedules.delete(id),
-    "schedules.runs": (params) => schedules.runs(params),
+    "schedules.runs": (params, call) => {
+      const page = schedules.runs(params);
+      if (!call.features?.includes("schedule-checks")) {
+        for (const run of page.runs) {
+          if (run.outcome === "no-work") {
+            run.outcome = "skipped";
+            run.reason = "the check found no work";
+          }
+        }
+      }
+      return page;
+    },
     "schedules.runNow": ({ id }) => schedules.runNow(id),
   };
 }
@@ -718,6 +740,19 @@ function isTimelineStream(stream: string): boolean {
   return stream.startsWith(timelinePrefix);
 }
 
+function legacyOutcome(entity: Entity): Entity {
+  if (
+    entity.kind !== "schedule" ||
+    !("lastRun" in entity.data) ||
+    entity.data.lastRun?.outcome !== "no-work"
+  )
+    return entity;
+  return {
+    ...entity,
+    data: { ...entity.data, lastRun: { ...entity.data.lastRun, outcome: "skipped" } },
+  };
+}
+
 /** The handlers of the methods that read only the directory. */
 export function directoryHandlers(
   directory: Directory,
@@ -725,11 +760,16 @@ export function directoryHandlers(
   return {
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
+      const checks = call.features?.includes("schedule-checks");
       const subscription = directory.subscribe(params.cursor, (change) =>
-        call.sendEvent("directory.changed", change),
+        call.sendEvent(
+          "directory.changed",
+          checks ? change : { ...change, entities: change.entities.map(legacyOutcome) },
+        ),
       );
       call.subscribe("directory", subscription.unsubscribe);
-      return subscription.result;
+      const { result } = subscription;
+      return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };
     },
   };
 }

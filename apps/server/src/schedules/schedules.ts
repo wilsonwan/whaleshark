@@ -17,7 +17,7 @@ import { inTransaction } from "../session-store.ts";
 import { sender, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { noScheduleMode, startMode } from "../tools/session-tools.ts";
-import { prefix, report, runCheck } from "./check.ts";
+import { prefix, report, runCheck, stdoutLimit } from "./check.ts";
 import { scheduleDelivery, type Scheduled } from "./delivery.ts";
 import { newId, ScheduleStore, scriptCheck } from "./store.ts";
 import { checkTime, nextTime } from "./time.ts";
@@ -331,26 +331,27 @@ export class Schedules {
     return startMode(sessions.conversation(), agent, ceiling, requested, "schedule");
   }
 
+  #guard(schedule: Schedule) {
+    if (this.#stop.signal.aborted || !this.#store.has(schedule.id))
+      throw new MethodError("cancelled", "The schedule has stopped");
+    const owner = checkSession(schedule);
+    const record = owner ? this.#options.sessions.scheduleTarget(owner) : undefined;
+    if (record && record.archivedAt !== null)
+      throw new MethodError(errorCode.sessionArchived, "the session is archived");
+    return record;
+  }
+
   async #folder(schedule: Schedule, beforeCheck = false) {
     const { sessions, folder } = this.#options;
-    const { target, id } = schedule;
-    const owner = checkSession(schedule);
-    const guard = () => {
-      if (this.#stop.signal.aborted || !this.#store.has(id))
-        throw new MethodError("cancelled", "The schedule has stopped");
-      const record = owner ? sessions.scheduleTarget(owner) : undefined;
-      if (record && record.archivedAt !== null)
-        throw new MethodError(errorCode.sessionArchived, "the session is archived");
-      return record;
-    };
-    const record = guard();
+    const { target } = schedule;
+    const record = this.#guard(schedule);
     const resolve = () =>
       folder(target.kind === "self" ? { session: target.session } : { project: target.project });
     const { path } =
       beforeCheck && target.kind === "self" && record?.worktree
         ? await sessions.inWorktree(target.session, resolve)
         : await resolve();
-    guard();
+    this.#guard(schedule);
     return path;
   }
 
@@ -372,7 +373,7 @@ export class Schedules {
             env: { ...env, WHALESHARK_SCHEDULE: schedule.id, WHALESHARK_DUE_AT: String(run.dueAt) },
           };
         },
-        scrub: (text) => (owner ? sessions.conversation().scrub(owner, text) : text),
+        scrub: (text, cut) => (owner ? sessions.scrubCheck(owner, text, cut) : text),
       });
       run.checkMs = result.checkMs;
       run.checkExit = result.checkExit;
@@ -406,8 +407,8 @@ export class Schedules {
       },
     };
     const source = { ...from, [scheduleDelivery]: delivery };
+    let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
-      let text = schedule.prompt;
       if (schedule.check) {
         const result = await this.#check(schedule, run, schedule.check.script);
         if (signal.aborted) return;
@@ -423,10 +424,16 @@ export class Schedules {
           this.#publish(schedule.id);
           return;
         }
-        run.output = prefix(result.output, 2048);
-        run.outputCut = result.outputCut;
-        text = report(schedule.prompt, result.output);
-        await this.#folder(schedule);
+        retainOutput = (scrub) => {
+          const clean = scrub(result.output);
+          const output = prefix(clean, stdoutLimit);
+          run.output = prefix(output, 2048);
+          run.outputCut = result.outputCut || output !== clean;
+          return output;
+        };
+        delivery.report = (scrub) => report(schedule.prompt, retainOutput!(scrub), scrub);
+        delivery.guard = () => this.#guard(schedule);
+        delivery.validateFolder = () => this.#folder(schedule);
       }
       if (target.kind === "new") {
         if (createdBy.kind === "agent")
@@ -447,13 +454,15 @@ export class Schedules {
       if (signal.aborted) return;
       await this.#options.send({
         session: run.session,
-        text,
+        text: schedule.prompt,
         delivery: "queue",
         ...source,
       });
     } catch (error) {
       if (signal.aborted) return;
       if (!(error instanceof MethodError)) throw error;
+      const owner = checkSession(schedule);
+      retainOutput?.((value) => (owner ? this.#options.sessions.scrubCheck(owner, value) : value));
       const archived = error.code === errorCode.sessionArchived;
       const gone =
         target.kind === "self" &&

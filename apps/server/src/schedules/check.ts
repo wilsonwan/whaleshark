@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
+import { errorCode } from "@whaleshark/protocol";
+import { MethodError } from "../method-error.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { describeExit, killProcessGroup, type ProcessExit } from "../agent-process.ts";
 import type { SessionClock } from "../timeline.ts";
 
-const stdoutLimit = 16 * 1024;
+export const stdoutLimit = 16 * 1024;
 const stderrLimit = 4 * 1024;
 const streamLimit = 64 * 1024;
 
@@ -15,11 +17,20 @@ export function prefix(text: string, bytes: number) {
   });
 }
 
-export function report(prompt: string, output: string) {
+export function report(
+  prompt: string,
+  output: string,
+  scrub: (text: string) => string = (text) => text,
+) {
+  const introduction = scrub(`${prompt}\n\nThe schedule's check script reported:`);
   let length = 3;
   for (const [ticks] of output.matchAll(/`+/g)) length = Math.max(length, ticks.length + 1);
   const fence = "`".repeat(length);
-  return `${prompt}\n\nThe schedule's check script reported:\n${fence}text\n${output}\n${fence}`;
+  for (const label of ["text", " text", ""]) {
+    const message = `${introduction}\n${fence}${label}\n${output}\n${fence}`;
+    if (scrub(message) === message) return message;
+  }
+  throw new MethodError(errorCode.notAllowed, "The check report cannot be fenced");
 }
 
 export class CheckOutput {
@@ -41,13 +52,13 @@ export class CheckOutput {
     return this.#err <= streamLimit;
   }
 
-  work(scrub: (text: string) => string) {
+  work(scrub: (text: string, cut: boolean) => string) {
     const cut = this.#out > stdoutLimit;
     const raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
       this.#stdout.subarray(0, this.#out),
       { stream: cut },
     );
-    const clean = scrub(raw);
+    const clean = scrub(raw, cut);
     const output = prefix(clean, stdoutLimit);
     return { output, outputCut: cut || output !== clean };
   }
@@ -72,7 +83,7 @@ interface Options {
   clock: SessionClock;
   signal: AbortSignal;
   prepare: () => Promise<Launch>;
-  scrub: (text: string) => string;
+  scrub: (text: string, cut?: boolean) => string;
 }
 
 type Result =
@@ -110,14 +121,15 @@ export function runCheck({ script, clock, signal, prepare, scrub }: Options) {
         else if (!failure && exit.code === 1) resolve({ ...meta, kind: "no-work" });
         else {
           const cause = failure ?? describeExit(exit);
-          const diagnostic = Array.from(
-            output
-              .diagnostic(scrub)
-              .replace(/\p{Cc}/gu, " ")
-              .trim(),
-          );
-          const tail = diagnostic.slice(-(500 - cause.length - 2)).join("");
-          resolve({ ...meta, kind: "failed", reason: tail ? cause + ": " + tail : cause });
+          const line = output
+            .diagnostic(scrub)
+            .replace(/\p{Cc}/gu, " ")
+            .trim();
+          const tail = Array.from(scrub(line))
+            .slice(-(500 - cause.length - 2))
+            .join("");
+          const reason = scrub(tail ? cause + ": " + tail : cause);
+          resolve({ ...meta, kind: "failed", reason: Array.from(reason).slice(0, 500).join("") });
         }
       }
 

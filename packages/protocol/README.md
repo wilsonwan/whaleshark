@@ -1922,7 +1922,9 @@ The user's shell runs the text with `-c` in the project for a new session
 or the session folder for a follow-up. It receives `WHALESHARK_SCHEDULE`
 and `WHALESHARK_DUE_AT` (epoch milliseconds). Exit 0 sends the prompt
 and a fenced report, even for empty output. Exit 1 records `no-work`
-without a turn. Other exits, a timeout at 60 seconds or more than 64 KiB
+without a turn. Peers that did not announce `schedule-checks` see
+`skipped` for that outcome in directory updates, resets and run history.
+Other exits, a timeout at 60 seconds or more than 64 KiB
 on either stream fail the run with `stage: "check"`. The reason can
 include the end of stderr (up to 4 KiB within the 500-character reason).
 

@@ -5,6 +5,7 @@ import type { Files } from "./files-methods.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import { inTransaction, SessionStore, type StoredWorktree } from "./session-store.ts";
+import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { RemovalOptions, Worktrees } from "./worktrees.ts";
@@ -192,6 +193,8 @@ export class SessionWorktrees {
       undone: () => this.#forget(id),
     });
     try {
+      const delivery = scheduled(params);
+      if (delivery?.validateFolder) await delivery.validateFolder();
       release();
       const { session } = sessions.start(params, {
         id,

@@ -588,6 +588,13 @@ export class Sessions implements ToolSessions {
     schedules.load(() => this.#continues.schedule());
   }
 
+  scrubCheck(id: string, text: string, cut = false) {
+    const secrets = this.#find(id)?.secrets;
+    if (!secrets) return text;
+    const clean = secrets.scrub(text);
+    return cut ? clean.slice(0, clean.length - secrets.heldTail(clean)) : clean;
+  }
+
   scheduleTarget(id: string) {
     const record = this.#store.session(id);
     if (!record) throw new MethodError(errorCode.notFound, "No such session");
@@ -1215,15 +1222,22 @@ export class Sessions implements ToolSessions {
       if (higher(mode, source.push.origin.ceiling))
         throw new ActionError(errorCode.notAllowed, "The parent’s permission mode has changed");
     }
+    const message =
+      schedule?.report?.((value) => {
+        const clean = live.secrets.scrub(value);
+        return source && source.session !== params.session
+          ? this.scrubCheck(source.session, clean)
+          : clean;
+      }) ?? params.text;
     const text = source
       ? this.#forwarded(
           source.session,
           source.push !== undefined || live.record.parent === source.session
-            ? live.secrets.scrub(params.text)
-            : params.text,
+            ? live.secrets.scrub(message)
+            : message,
           schedule ? maxMessageLength : maxForwardedMessageLength,
         )
-      : params.text;
+      : message;
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
