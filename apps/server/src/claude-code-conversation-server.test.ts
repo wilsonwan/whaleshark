@@ -33,7 +33,9 @@ import {
   home,
   known,
   refusal,
-  sleep,
+  waitForTimeline,
+  waitForEmptyQueue,
+  waitForSession,
   start,
   startSession,
   states,
@@ -75,29 +77,24 @@ const queueOf = async (client: ProtocolClient, session: string): Promise<QueueEn
 const sessionData = (client: ProtocolClient, session: string) =>
   entityData(client, "session", session);
 
-async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string) {
-  const begun = Date.now();
-  for (;;) {
-    const value = await read();
-    if (done(value)) return value;
-    if (Date.now() - begun > 60_000) throw new Error(`Timed out waiting for ${what}`);
-    await sleep(20);
-  }
-}
-
-const settled = (client: ProtocolClient, session: string, state = "done") =>
-  until(
-    () => sessionData(client, session),
-    (data) => data.state === state && data.queue?.count === 0,
-    `session ${session} to be ${state} with an empty queue`,
+const waitForItems = (
+  client: ProtocolClient,
+  session: string,
+  match: (list: KnownItem[]) => boolean,
+  what: string,
+) =>
+  waitForTimeline(
+    session,
+    async () => {
+      const list = await items(client, session);
+      return match(list) ? list : undefined;
+    },
+    60000,
+    () => `Timed out waiting for ${what}`,
   );
 
 const waitForTool = (client: ProtocolClient, session: string) =>
-  until(
-    () => items(client, session),
-    (list) => list.some((item) => item.kind === "tool"),
-    "a tool item",
-  );
+  waitForItems(client, session, (list) => list.some((item) => item.kind === "tool"), "a tool item");
 
 const kindsAndTexts = (list: KnownItem[]) =>
   list.map((item) =>
@@ -181,7 +178,7 @@ describe("capabilities", () => {
     expect(await refusal(send(client, session, "Also this", "steer"))).toMatchObject({
       code: errorCode.unsupported,
     });
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
   });
 });
 
@@ -192,13 +189,14 @@ describe("steering", () => {
     const session = await claude(client);
     const from = client.events.length;
     await send(client, session, "steer");
-    await until(
-      () => items(client, session),
+    await waitForItems(
+      client,
+      session,
       (list) => list.filter((item) => item.kind === "tool").length >= 2,
       "the second call",
     );
     await send(client, session, "Also reply blue", "steer");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     const steered = list.findIndex(
       (item) => item.kind === "user" && item.text === "Also reply blue",
@@ -220,7 +218,7 @@ describe("steering", () => {
     await waitForTool(client, session);
     await send(client, session, "first", "steer");
     await send(client, session, "second", "steer");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const texts = kindsAndTexts(await items(client, session)).filter(
       (line) => line.startsWith("user") || line.startsWith("agent: Taking"),
     );
@@ -239,13 +237,14 @@ describe("steering", () => {
     const session = await claude(client);
     const from = client.events.length;
     await send(client, session, "steer-late");
-    await until(
-      () => items(client, session),
+    await waitForItems(
+      client,
+      session,
       (list) => list.some((item) => item.kind === "agent" && item.text === steerLateText),
       "the first text",
     );
     await send(client, session, "One more thing", "steer");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(kindsAndTexts(await items(client, session))).toEqual([
       "user: steer-late",
       `agent: ${steerLateText}`,
@@ -280,7 +279,7 @@ describe("steering", () => {
     });
 
     expect(await turn(client, session, "models")).toBe("done");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(
       kindsAndTexts(await items(client, session)).filter((line) => line.startsWith("user")),
     ).toEqual(["user: steer", "user: models", "user: Also reply blue"]);
@@ -303,7 +302,7 @@ describe("steering", () => {
       { kind: "follow-up", text: "Also reply blue" },
     ]);
     expect(await turn(client, session, "models")).toBe("done");
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     expect(
       kindsAndTexts(await items(client, session)).filter((line) => line.startsWith("user")),
     ).toEqual(["user: steer", "user: models", "user: Also reply blue"]);
@@ -428,17 +427,13 @@ describe("compaction and the context figure", () => {
     const client = await connect();
     const session = await claude(client);
     expect(await turn(client, session, "models")).toBe("done");
-    await until(
-      () => sessionData(client, session),
-      (data) => data.context !== null,
-      "the context figure",
-    );
+    await waitForSession(client, session, (data) => data.context !== null, "the context figure");
     expect((await sessionData(client, session)).context).toEqual({
       used: contextTokensBeforeCompaction,
       limit: contextWindow,
     });
     expect(await client.client.call("sessions.compact", { session })).toEqual({});
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const [compaction] = await compactions(client, session);
     expect(compaction).toMatchObject({
       trigger: "manual",
@@ -446,8 +441,9 @@ describe("compaction and the context figure", () => {
       tokensBefore: contextTokensBeforeCompaction,
       tokensAfter: contextTokensAfterCompaction,
     });
-    await until(
-      () => sessionData(client, session),
+    await waitForSession(
+      client,
+      session,
       (data) => data.context?.used === contextTokensAfterCompaction,
       "the context figure after the compaction",
     );
@@ -564,7 +560,7 @@ describe("attachments", () => {
     const file = await upload("notes.txt", Buffer.from("notes"));
     const photo = await upload("photo.jpg", second);
     await send(client, session, "look", undefined, [image.id, file.id, photo.id]);
-    await settled(client, session);
+    await waitForEmptyQueue(client, session);
     const reply = (await items(client, session)).at(-1) as TimelineItem & { text: string };
     const lines = reply.text.split("\n");
     expect(lines).toHaveLength(3);

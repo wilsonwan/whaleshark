@@ -2,7 +2,7 @@ import { callFailure } from "./test-support.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { QueueEntry, SessionQueue, SessionState, TimelineItem } from "@whaleshark/protocol";
+import type { QueueEntry, SessionQueue, TimelineItem } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
 import { fakeAuthor } from "./fake-scripts.ts";
@@ -16,7 +16,8 @@ import {
   folder,
   known,
   refusal,
-  sleep,
+  waitForTimeline,
+  waitForEmptyQueue,
   start,
   startSession,
   states,
@@ -60,28 +61,6 @@ function queueChanges(client: ProtocolClient, session: string, from = 0): Sessio
     );
 }
 
-async function until<T>(
-  read: () => Promise<T>,
-  done: (value: T) => boolean,
-  what: string,
-  timeoutMs = 60_000,
-): Promise<T> {
-  const start = Date.now();
-  for (;;) {
-    const value = await read();
-    if (done(value)) return value;
-    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
-    await sleep(20);
-  }
-}
-
-const settledAndEmpty = (client: ProtocolClient, session: string, state: SessionState = "done") =>
-  until(
-    () => entityData(client, "session", session),
-    (data) => data.state === state && data.queue?.count === 0,
-    `session ${session} to be ${state} with an empty queue`,
-  );
-
 const items = async (client: ProtocolClient, session: string) =>
   known(await timeline(client, session));
 
@@ -94,10 +73,14 @@ const waitForItem = (
   match: (item: ReturnType<typeof known>[number]) => boolean,
   what: string,
 ) =>
-  until(
-    () => items(client, session),
-    (list) => list.some(match),
-    what,
+  waitForTimeline(
+    session,
+    async () => {
+      const list = await items(client, session);
+      return list.some(match) ? list : undefined;
+    },
+    60000,
+    () => `Timed out waiting for ${what}`,
   );
 
 const isTool = (item: ReturnType<typeof known>[number]) => item.kind === "tool";
@@ -137,7 +120,7 @@ describe("sending during a turn", () => {
     expect(server.stderr()).not.toContain("as a new turn");
     const from = client.events.length;
     await send(client, session, "default");
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     expect(userTexts(await items(client, session))).toEqual([
       "slow",
       "default",
@@ -165,7 +148,7 @@ describe("sending during a turn", () => {
     await send(client, session, "default");
     await send(client, session, "silent please", "queue");
     const queuedAt = (await entityData(client, "session", session)).lastActivity;
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     const closing = list.findIndex(
       (item) => item.kind === "agent" && !item.streaming && item.text.startsWith("All done"),
@@ -205,7 +188,7 @@ describe("steering", () => {
     await send(client, session, "steps");
     await waitForItem(client, session, isTool, "the first tool");
     await send(client, session, "Look at the tests too", "steer");
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     const steered = list.findIndex(
       (item) => item.kind === "user" && item.text === "Look at the tests too",
@@ -241,7 +224,7 @@ describe("steering", () => {
       message:
         "The message was already handed to the agent, so it cannot be removed from the queue",
     });
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(userTexts(list)).toEqual(["deaf-steer", "silent steer"]);
     expect(list.some((item) => item.kind === "agent" && item.text.startsWith("Steered"))).toBe(
@@ -256,7 +239,7 @@ describe("steering", () => {
     await send(client, session, "late-steer");
     await waitForItem(client, session, (item) => item.kind === "agent", "late-steer's message");
     await send(client, session, "One more thing", "steer");
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(list.map((item) => item.kind)).toEqual(["user", "agent", "user", "agent"]);
     expect(list.at(-1)).toMatchObject({ text: "Steered: One more thing" });
@@ -277,7 +260,7 @@ describe("steering", () => {
       request: request?.request as string,
       answer: { kind: "trust", trusted: true },
     });
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     expect(userTexts(list)).toEqual(["steps", "Also this"]);
     expect(list.some((item) => item.kind === "agent" && item.text === "Steered: Also this")).toBe(
@@ -313,7 +296,7 @@ describe("steering", () => {
       request: request?.request as string,
       answer: { kind: "approval", choice: "once" },
     });
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const list = await items(client, session);
     const steered = list.findIndex((item) => item.kind === "user" && item.text === "Also this");
     const answered = list.findIndex((item) => item.kind === "request");
@@ -377,7 +360,7 @@ describe("the queue's limits and removal", () => {
         () => "removed",
         (error: unknown) => callFailure(error).code,
       );
-    await settledAndEmpty(client, session);
+    await waitForEmptyQueue(client, session);
     const ran = userTexts(await items(client, session)).filter((text) => text === "silent once");
     if (outcome === "removed") {
       expect(ran).toEqual([]);
@@ -436,7 +419,7 @@ describe("failures, restarts and clients", () => {
       expect(next.stderr()).toMatch(/back into a follow-up: the agent did not take it/);
       expect(agentPids(next, session)).toEqual([]);
       await send(later, session, "silent now");
-      await settledAndEmpty(later, session);
+      await waitForEmptyQueue(later, session);
       expect(userTexts(await items(later, session))).toEqual([
         "slow",
         "silent now",
@@ -456,7 +439,7 @@ describe("failures, restarts and clients", () => {
     await send(client, session, "silent two", "queue");
     client.close();
     const later = await connect();
-    await settledAndEmpty(later, session);
+    await waitForEmptyQueue(later, session);
     expect(userTexts(await items(later, session))).toEqual(["default", "silent one", "silent two"]);
   });
 
@@ -467,10 +450,13 @@ describe("failures, restarts and clients", () => {
     const session = await startSession(one);
     await send(one, session, "slow");
     await send(one, session, "silent later", "queue");
-    const changes = await until(
-      async () => queueChanges(two, session),
-      (seen) => seen.some((queue) => queue.count > 0),
-      "the other connection to see the queue change",
+    const changes = await two.waitForChange(
+      () => {
+        const seen = queueChanges(two, session);
+        return seen.some((queue) => queue.count > 0) ? seen : undefined;
+      },
+      60000,
+      () => "The other connection did not see the queue change",
     );
     expect(changes.filter((queue) => queue.count > 0)).toEqual([{ count: 1, version: 1 }]);
     expect(await queueOf(two, session)).toEqual(await queueOf(one, session));

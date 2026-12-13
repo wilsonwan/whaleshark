@@ -27,7 +27,7 @@ import {
   isRunning,
   known,
   root,
-  sleep,
+  waitForTimeline,
   start,
   startSession,
   stop,
@@ -103,13 +103,15 @@ async function sendAndWaitForReply(
 ): Promise<string> {
   const before = agentTexts(await timeline(client, session)).length;
   await client.client.call("sessions.send", { session, text });
-  const start = Date.now();
-  for (;;) {
-    const texts = agentTexts(await timeline(client, session));
-    if (texts.length > before) return texts.at(-1) as string;
-    if (Date.now() - start > 30_000) throw new Error(`No agent message came for ${text}`);
-    await sleep(20);
-  }
+  return waitForTimeline(
+    session,
+    async () => {
+      const texts = agentTexts(await timeline(client, session));
+      return texts.length > before ? texts.at(-1) : undefined;
+    },
+    30000,
+    () => `No agent message came for ${text}`,
+  );
 }
 
 function agentTexts(items: readonly unknown[]): string[] {
@@ -126,28 +128,32 @@ async function waitForNotices(
   text: string,
   count: number,
 ): Promise<void> {
-  const start = Date.now();
-  while (notices(await timeline(client, session)).filter((each) => each === text).length < count) {
-    if (Date.now() - start > 20_000) throw new Error(`Fewer than ${count} notices came`);
-    await sleep(20);
-  }
+  await waitForTimeline(
+    session,
+    async () =>
+      notices(await timeline(client, session)).filter((each) => each === text).length >= count
+        ? true
+        : undefined,
+    20000,
+    () => `Fewer than ${count} notices came`,
+  );
 }
 
 async function sendWhenFree(client: ProtocolClient, session: string, text: string): Promise<void> {
-  const start = Date.now();
-  for (;;) {
-    const sent = await client.client.call("sessions.send", { session, text }).then(
-      () => true,
-      (error: unknown) => {
-        const code = (error as { failure?: { code?: string } }).failure?.code;
-        if (code !== errorCode.sessionBusy) throw error;
-        return false;
-      },
-    );
-    if (sent) return;
-    if (Date.now() - start > 30_000) throw new Error("The turn did not end");
-    await sleep(20);
-  }
+  await waitForTimeline(
+    session,
+    async () =>
+      client.client.call("sessions.send", { session, text }).then(
+        () => true,
+        (error: unknown) => {
+          const code = (error as { failure?: { code?: string } }).failure?.code;
+          if (code !== errorCode.sessionBusy) throw error;
+          return undefined;
+        },
+      ),
+    30000,
+    () => "The turn did not end",
+  );
 }
 
 async function startWithToolsMessage(client: ProtocolClient, project?: string) {
@@ -1002,12 +1008,11 @@ describe("MCP sessions", () => {
     );
     await waitForNotices(client, session, waitingText, maxRunningCalls);
     for (const call of waiting) call.destroy();
-    const ended = new RegExp(`^Tool call in session ${session}: test_wait, `, "gm");
-    const start = Date.now();
-    while ((server.stderr().match(ended) ?? []).length < maxRunningCalls) {
-      if (Date.now() - start > 10_000) throw new Error("The dropped calls did not end");
-      await sleep(20);
-    }
+    const ended = new RegExp(
+      `(?:^Tool call in session ${session}: test_wait, [\\s\\S]*?){${maxRunningCalls}}`,
+      "m",
+    );
+    await server.waitForLog(ended);
     const { client: mcp } = await mcpClient(url, token);
     const result = await mcp.callTool({ name: "test_lookup", arguments: {} });
     expect(result.isError).not.toBe(true);

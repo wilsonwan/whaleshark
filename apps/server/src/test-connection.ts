@@ -137,6 +137,7 @@ export class FakeClock implements Clock {
 }
 
 export interface ConnectionSetupOptions {
+  onMessage?: (message: Message) => void;
   escalate?: (error: unknown) => void;
   failWrites?: () => boolean;
   /** The directory the handlers serve. A new one unless the test gives its own. */
@@ -178,6 +179,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
         for (let result = reader.next(); result; result = reader.next()) {
           if (result.kind !== "message") throw new Error(result.kind);
           sent.push(result.message);
+          options.onMessage?.(result.message);
         }
       },
       unsentBytes: () => options.unsentBytes?.() ?? 0,
