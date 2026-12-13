@@ -152,4 +152,29 @@ class AgentSetupTest {
         }
         assertFalse("provider" in setupStart("a".repeat(64), SetupAction.SIGN_IN, null).params)
     }
+
+    @Test
+    fun exportedSetupAddressesMatchTheWireAndBrowserChecks() {
+        for (example in ExportedExamples.root.objects("setupLinks")) {
+            val address = example.str("address")
+            assertEquals(address, example.flag("valid"), validSetupAddress(address))
+            if (example.flag("valid"))
+                assertEquals(address, readSetupOutput(output.with("link", address)).link)
+            else bad { readSetupOutput(output.with("link", address)) }
+        }
+    }
+
+    @Test
+    fun escapedSurrogatesUseTextEncoderByteLimits() {
+        fun escaped(n: Int) =
+            Json.parseToJsonElement("\"" + "\\ud800".repeat(n) + "\"").jsonPrimitive.content
+        val event = escaped(21845) + "x"
+        assertEquals(event, readSetupOutput(output.with("text", event)).text)
+        bad { readSetupOutput(output.with("text", escaped(21846))) }
+        for (unit in listOf('\uD800', '\uDC00')) {
+            val history = unit.toString().repeat(87381)
+            assertEquals(history + "x", runs(active.with("text", history + "x")).single().text)
+            bad { runs(active.with("text", history + unit)) }
+        }
+    }
 }

@@ -3,7 +3,9 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -455,5 +457,118 @@ class AgentSetupsTest {
         assertFalse(store.owns(setupId()))
         assertNull(target.run)
         assertTrue(target.error!!.contains("unknown"))
+    }
+
+    @Test
+    fun lateInstallReplyFindsItsOwnEndAndTailAfterOtherSummaries() = runTest {
+        prepare()
+        val gate = fake.hold("agents.setupStart")
+        start(INSTALL)
+        testScheduler.runCurrent()
+        fake.setupChange(setupRun(2, INSTALL))
+        fake.output("another install", 2)
+        fake.setupChange(setupRun(2, INSTALL, "failed"))
+        fake.setupChange(setupRun(action = INSTALL))
+        fake.output("our install")
+        fake.setupChange(setupRun(action = INSTALL, state = "succeeded"))
+        repeat(8) { fake.setupChange(setupRun(3 + it, state = "stopped", agent = "other")) }
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(SetupState.SUCCEEDED, target.run?.state)
+        assertEquals("our install", store.tail(setupId())?.text)
+        assertNull(store.tail(setupId(2)))
+        assertFalse(store.owns(setupId()))
+        store.back()
+        assertNull(store.tail(setupId()))
+    }
+
+    @Test
+    fun stopRefusalFollowsTheInstallAcrossBack() = runTest {
+        prepare()
+        start(INSTALL)
+        testScheduler.runCurrent()
+        val run = checkNotNull(target.run)
+        val hold = fake.hold("agents.setupStop")
+        fake.failNext("agents.setupStop", "session_busy", "Still running")
+        store.stop(target, run.id)
+        testScheduler.runCurrent()
+        store.back()
+        store.watch(run)
+        hold.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(store.owns(run.id))
+        assertEquals("Still running", target.error)
+        store.back()
+        store.watch(run)
+        assertEquals("Still running", target.error)
+    }
+
+    @Test
+    fun replacementAndTrimmingCountUnpairedSurrogates() {
+        val tail = SetupTail("x" + "\uD800".repeat(87381))
+        tail.append(SetupOutputEvent(setupId(), "a", null, false))
+        assertEquals("\uD800".repeat(87381) + "a", tail.text)
+        tail.append(SetupOutputEvent(setupId(), "🐋\nnew", null, true))
+        tail.append(SetupOutputEvent(setupId(), "\uD800", null, true))
+        tail.append(SetupOutputEvent(setupId(), "\uDC00", null, false))
+        tail.append(SetupOutputEvent(setupId(), "x".repeat(262144 - 9), null, false))
+        assertTrue(tail.text.startsWith("🐋\n\uD800\uDC00"))
+        tail.append(SetupOutputEvent(setupId(), "x", null, false))
+        assertTrue(tail.text.startsWith("\n\uD800\uDC00"))
+    }
+
+    @Test
+    fun queuedEventFromClosedConnectionDoesNotFinishTheInstall() = runTest {
+        prepare()
+        start(INSTALL)
+        testScheduler.runCurrent()
+        val gate = fake.hold("agents.setupRuns")
+        fake.setupRuns = listOf(setupRun(action = INSTALL, text = "resumed"))
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            fake.setupChange(setupRun(action = INSTALL, state = "failed"))
+        }
+        fake.drop()
+        testScheduler.runCurrent()
+        assertTrue(target.run!!.running)
+        fake.connect()
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(target.run!!.running)
+        assertEquals("resumed", store.tail(setupId())?.text)
+    }
+
+    @Test
+    fun startReplyForWrongActionGivesNoControl() = runTest {
+        prepare()
+        start()
+        fake.setupStart = setupRun(action = INSTALL)
+        testScheduler.runCurrent()
+        assertNull(target.run)
+        assertFalse(store.owns(setupId()))
+    }
+
+    @Test
+    fun staleViewCannotReserveSendOrStop() = runTest {
+        prepare()
+        start(INSTALL)
+        testScheduler.runCurrent()
+        val old = target
+        val run = checkNotNull(old.run)
+        store.back()
+        store.watch(run)
+        store.send(old, run.id, "old")
+        store.stop(old, run.id)
+        assertFalse(store.sending(run.id))
+        assertFalse(store.stopping(run.id))
+        store.send(target, run.id, "current")
+        store.stop(target, run.id)
+        testScheduler.runCurrent()
+        assertEquals(
+            "current",
+            fake.params("agents.setupInput").single().getValue("text").jsonPrimitive.content,
+        )
+        assertEquals(1, fake.params("agents.setupStop").size)
     }
 }

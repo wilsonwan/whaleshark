@@ -67,9 +67,11 @@ internal fun AgentsScreen(machine: Machine, back: () -> Unit) {
             }
             is SessionResult.Success -> {
                 Action("Refresh", "agents-refresh") { agents.refresh(connection) }
-                SetupFailure(setups)
+                val failure = setups.failure
+                if (failure != null) Action("Try again", "setup-retry") { setups.refresh() }
                 if (result.value.isEmpty()) Text("No agents on $name.")
                 LazyColumn(Modifier.testTag("agent-list")) {
+                    if (failure != null) item { MessageLine(failure) }
                     items(result.value) { agent -> AgentRow(agent, connection, setups) }
                 }
             }

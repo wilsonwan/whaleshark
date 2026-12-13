@@ -37,24 +37,39 @@ internal class SetupReview(val connection: Connected, val agent: Agent, val acti
 }
 
 internal class SetupTail(text: String = "") {
-    var text by mutableStateOf(text)
-        private set
+    private val buffer = StringBuilder(text)
+    private var bytes = text.setupBytes()
+    private var revision by mutableIntStateOf(0)
+    val text by derivedStateOf {
+        revision
+        buffer.toString()
+    }
 
     var link by mutableStateOf<String?>(null)
         private set
 
     fun append(event: SetupOutputEvent) {
-        val prior = if (event.replace) text.take(text.lastIndexOf('\n') + 1) else text
-        val joined = prior + event.text
-        val bytes = joined.encodeToByteArray()
-        var offset = bytes.size - Limits.MAX_SETUP_TEXT_BYTES
-        text =
-            if (offset <= 0) joined
-            else {
-                while (bytes[offset].toInt() and 0xc0 == 0x80) offset++
-                bytes.decodeToString(offset)
-            }
-        if (event.link != null) link = event.link
+        if (event.replace) {
+            val end = buffer.lastIndexOf("\n") + 1
+            bytes -= buffer.setupBytes(end)
+            buffer.setLength(end)
+        }
+        if (
+            buffer.lastOrNull()?.isHighSurrogate() == true &&
+                event.text.firstOrNull()?.isLowSurrogate() == true
+        )
+            bytes -= 2
+        bytes += event.text.setupBytes()
+        buffer.append(event.text)
+        var offset = 0
+        while (bytes > Limits.MAX_SETUP_TEXT_BYTES) {
+            val next = offset + Character.charCount(buffer.codePointAt(offset))
+            bytes -= buffer.setupBytes(offset, next)
+            offset = next
+        }
+        if (offset > 0) buffer.delete(0, offset)
+        revision++
+        if (event.hasLink) link = event.link
     }
 }
 
@@ -78,7 +93,8 @@ internal class AgentSetups(private val machine: MachineSessions) {
     private var ready by mutableStateOf(false)
     @Volatile private var snapshot = 0L
     private var revision = 0L
-    private var pendingEnd: SetupRun? = null
+    private val pendingEnds = mutableMapOf<String, SetupRun>()
+    private val errors = mutableMapOf<String, String>()
     private var writes = 0L
     private val active = mutableStateMapOf<String, SetupRun>()
     private val ended = linkedMapOf<String, SetupRun>()
@@ -126,10 +142,11 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 it.starting = false
             }
         }
+        errors.clear()
         owned.clear()
         sending.clear()
         stopping.clear()
-        pendingEnd = null
+        pendingEnds.clear()
         early.clear()
         tails.keys.retainAll(listOfNotNull(view?.run?.takeIf { it.action == INSTALL }?.id))
         active.clear()
@@ -192,6 +209,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 active.keys.any { it !in present } ||
                 runs.any { !it.running && it.id !in ended }
         active.keys.retainAll(present)
+        errors.keys.retainAll(present)
         owned.retainAll(present)
         sending.retainAll(present)
         stopping.retainAll(present)
@@ -201,11 +219,11 @@ internal class AgentSetups(private val machine: MachineSessions) {
             change(run.copy(text = null), fromList = true)
         }
         if (refreshAgents) connection?.let { machine.agents.refresh(it, fresh = true) }
-        tails.keys.retainAll(active.keys + listOfNotNull(view?.run?.id, pendingEnd?.id))
+        tails.keys.retainAll(active.keys + listOfNotNull(view?.run?.id))
     }
 
     private fun change(run: SetupRun, fromList: Boolean = false) {
-        if (run.id in ended) return
+        if (run.id in ended || run.id in pendingEnds) return
         revision++
         val id = run.id
         if (run.running) {
@@ -228,11 +246,19 @@ internal class AgentSetups(private val machine: MachineSessions) {
             val pending = view?.takeIf {
                 it.starting && it.action == run.action && it.agent == run.agent
             }
-            if (pending != null && pendingEnd == null) pendingEnd = run
-            val held = early.remove(id)
-            if (run.action == SIGN_IN || view?.run?.id != id && pendingEnd?.id != id)
-                tails.remove(id)
-            else if (held != null) tails[id] = held
+            errors.remove(id)
+            if (pending != null) pendingEnds[id] = run
+            if (run.action == SIGN_IN || pending == null) early.remove(id)
+            if (run.action == SIGN_IN || view?.run?.id != id) {
+                val tail = tails.remove(id)
+                if (
+                    pending != null &&
+                        run.action == INSTALL &&
+                        tail != null &&
+                        early.size < Limits.MAX_ACTIVE_SETUPS
+                )
+                    early[id] = tail
+            }
             if (!fromList) connection?.let { machine.agents.refresh(it, fresh = true) }
         }
         view
@@ -245,7 +271,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     private fun output(event: SetupOutputEvent) {
         val id = event.run
-        if (id in ended) return
+        if (id in ended || id in pendingEnds) return
         val run = active[id]
         if (run == null || run.action == INSTALL) writes++
         if (run?.action == INSTALL || id in owned && view?.run?.id == id) {
@@ -307,7 +333,11 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     fun watch(run: SetupRun) {
         if (view != null || active[run.id] != run || connection !== machine.connection) return
-        view = SetupView(run.agent, run.action).also { it.run = run }
+        view =
+            SetupView(run.agent, run.action).also {
+                it.run = run
+                it.error = errors[run.id]
+            }
     }
 
     fun leave() {
@@ -317,8 +347,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
             if (it.action == SIGN_IN) owned.remove(it.id)
             if (!it.running || it.action == SIGN_IN) tails.remove(it.id)
         }
-        pendingEnd?.let { tails.remove(it.id) }
-        pendingEnd = null
+        pendingEnds.clear()
         early.clear()
         view = null
     }
@@ -363,20 +392,18 @@ internal class AgentSetups(private val machine: MachineSessions) {
                         target.error = UNKNOWN_OUTCOME
                         refresh()
                     } else {
-                        val run =
-                            pendingEnd?.takeIf { it.id == reply.id } ?: ended[reply.id] ?: reply
+                        val run = pendingEnds[reply.id] ?: ended[reply.id] ?: reply
                         target.run = run
                         change(run)
-                        if (run.running) {
-                            owned.add(run.id)
+                        if (run.running) owned.add(run.id)
+                        if (run.action == INSTALL || run.running)
                             early[run.id]?.let { tails[run.id] = it }
-                        }
                     }
                 }
                 is Failure -> failed(target, result)
                 null -> review.valid = false
             }
-            pendingEnd = null
+            pendingEnds.clear()
             early.clear()
             tails.keys.retainAll(active.keys + listOfNotNull(target.run?.id))
         }
@@ -400,12 +427,17 @@ internal class AgentSetups(private val machine: MachineSessions) {
         val source = connection ?: return
         fun eligible() = view === target && target.run?.id == id && owns(id)
         if (!eligible() || !pending.add(id)) return
+        errors.remove(id)
         target.error = null
         machine.scope.launch {
             val result = machine.actions.setup(source, call, ::eligible)
             if (source !== machine.connection || source !== connection) return@launch
             if (result !is Success || pending === sending) pending.remove(id)
-            if (result is Failure && owns(id)) failed(target, result)
+            if (result is Failure && owns(id)) {
+                val current = view?.takeIf { it.run?.id == id } ?: target
+                failed(current, result)
+                errors[id] = checkNotNull(current.error)
+            }
         }
     }
 

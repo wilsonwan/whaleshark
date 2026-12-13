@@ -45,6 +45,7 @@ data class SetupOutputEvent(
     val text: String,
     val link: String?,
     val replace: Boolean,
+    val hasLink: Boolean = link != null,
 )
 
 private val uuid =
@@ -63,27 +64,74 @@ fun validSetupCommand(value: String) =
     value.codePointCount(0, value.length) in 1..500 &&
         value.none { it.isISOControl() || it in "\u2028\u2029" }
 
-fun validSetupAddress(value: String, limit: Int = Limits.MAX_SETUP_LINK_LENGTH): Boolean {
+private enum class AddressCheck {
+    VALID,
+    INVALID,
+    UNSUPPORTED,
+}
+
+private fun checkAddress(value: String, limit: Int): AddressCheck {
     if (
         value.codePointCount(0, value.length) !in 1..limit ||
             !value.startsWith("https://", true) ||
-            value.any { it.isWhitespace() || it.isISOControl() || it in "\\\"'<>\ufeff" }
+            value.any { (it.isWhitespace() && it !in '\u001c'..'\u001f') || it in "\\\"'<>\ufeff" }
     )
-        return false
+        return AddressCheck.INVALID
+    val authority = value.drop(8).takeWhile { it !in "/?#" }.substringAfterLast('@')
+    if (authority.isEmpty()) return AddressCheck.INVALID
+    if (value.any { it.isISOControl() }) return AddressCheck.UNSUPPORTED
+    if (authority.startsWith('[')) {
+        if ('%' in authority) return AddressCheck.INVALID
+        return try {
+            val parsed = URI("https://" + authority)
+            if (parsed.host != null && parsed.port in -1..65535) AddressCheck.VALID
+            else AddressCheck.INVALID
+        } catch (_: java.net.URISyntaxException) {
+            AddressCheck.INVALID
+        }
+    }
+    val host = authority.substringBefore(':')
+    val port = authority.substringAfter(':', "")
+    if (
+        host.isEmpty() ||
+            host.any { it in "[]^|" } ||
+            port.isNotEmpty() && (port.any { it !in '0'..'9' } || port.toIntOrNull() !in 0..65535)
+    )
+        return AddressCheck.INVALID
+    // URI requires an RFC server name and escapes in the path that URL.canParse does not.
+    // Check the host separately, preserving the original spelling for the browser.
+    if ('%' in host) return AddressCheck.UNSUPPORTED
     return try {
-        val uri = URI(value)
-        val authority = uri.rawAuthority ?: return false
-        val host = authority.substringAfterLast('@').substringBefore(':')
-        val parsed =
-            if (uri.host != null) uri
-            else URI("https://" + authority.replaceFirst(host, IDN.toASCII(host)))
-        parsed.host != null && parsed.port in -1..65535
+        val ascii = IDN.toASCII(host)
+        if (
+            ascii.isEmpty() ||
+                ascii.any { it in "/:?#@\\[]^|<>" || it.isWhitespace() || it.isISOControl() }
+        )
+            return AddressCheck.INVALID
+        val last = ascii.removeSuffix(".").substringAfterLast('.')
+        if (
+            last.all { it in '0'..'9' } ||
+                last.startsWith("0x", true) && last.drop(2).all { it.digitToIntOrNull(16) != null }
+        ) {
+            val parts = ascii.removeSuffix(".").split('.')
+            if (
+                parts.size != 4 ||
+                    parts.any {
+                        it.length > 1 && it.startsWith('0') ||
+                            it.any { c -> c !in '0'..'9' } ||
+                            it.toIntOrNull() !in 0..255
+                    }
+            )
+                return AddressCheck.UNSUPPORTED
+        }
+        AddressCheck.VALID
     } catch (_: IllegalArgumentException) {
-        false
-    } catch (_: java.net.URISyntaxException) {
-        false
+        AddressCheck.UNSUPPORTED
     }
 }
+
+fun validSetupAddress(value: String, limit: Int = Limits.MAX_SETUP_LINK_LENGTH) =
+    checkAddress(value, limit) == AddressCheck.VALID
 
 private fun command(v: JsonElement, path: String) =
     readString(v, path).also {
@@ -119,10 +167,29 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
 private fun Fields.runId(key: String) =
     text(key, 36).also { if (!uuid.matches(it)) invalid(at(key), "invalid run id") }
 
+/** UTF-8 length as in TextEncoder, including three bytes per unpaired surrogate. */
+fun CharSequence.setupBytes(start: Int = 0, end: Int = length): Int {
+    var size = 0
+    var index = start
+    while (index < end) {
+        val c = this[index++]
+        size +=
+            when {
+                c.code < 128 -> 1
+                c.code < 2048 -> 2
+                c.isHighSurrogate() && index < end && this[index].isLowSurrogate() -> {
+                    index++
+                    4
+                }
+                else -> 3
+            }
+    }
+    return size
+}
+
 private fun Fields.output(max: Int) =
     string("text").also {
-        if (it.length > max || it.encodeToByteArray().size > max)
-            invalid(at("text"), "too much output")
+        if (it.length > max || it.setupBytes() > max) invalid(at("text"), "too much output")
     }
 
 internal fun readSetupRun(f: Fields, listed: Boolean = false): SetupRun {
@@ -181,9 +248,15 @@ fun readSetupOutput(data: JsonObject): SetupOutputEvent {
         f.runId("run"),
         f.output(Limits.MAX_SETUP_OUTPUT_BYTES),
         f.optional("link") { v, p ->
-            readString(v, p).also { if (!validSetupAddress(it)) invalid(p, "invalid setup link") }
+            val address = readString(v, p)
+            when (checkAddress(address, Limits.MAX_SETUP_LINK_LENGTH)) {
+                AddressCheck.VALID -> address
+                AddressCheck.INVALID -> invalid(p, "invalid setup link")
+                AddressCheck.UNSUPPORTED -> null
+            }
         },
         replace,
+        "link" in data,
     )
 }
 
