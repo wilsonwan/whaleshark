@@ -435,6 +435,18 @@ export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): Chec
       problems.push("expected agent-enforced auto and full access");
     return result(name, problems, "auto and full access enforced by Grok Build");
   }
+  if (hooks === copilot) {
+    const offered = agent.permissionModes;
+    if (
+      offered?.length !== 3 ||
+      offered[0].mode !== "ask" ||
+      offered[1].mode !== "auto" ||
+      offered[2].mode !== "full-access" ||
+      offered.some((m) => m.enforcedBy !== "agent")
+    )
+      problems.push("expected agent-enforced ask, auto and full-access");
+    return result(name, problems, "ask, auto and full-access enforced by Copilot");
+  }
   const full = agent.permissionModes?.find((offered) => offered.mode === "full-access");
   if (full?.enforcedBy !== "app") {
     problems.push(`full-access is ${full ? `enforced by ${full.enforcedBy}` : "not offered"}`);
@@ -779,7 +791,7 @@ export async function runTurns(
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
     agent: hooks.id,
-    mode: hooks === grok ? "auto" : "full-access",
+    mode: hooks === grok ? "auto" : hooks === copilot ? "ask" : "full-access",
   });
   view.watch(session.id);
   view.applyItems((await client.call("timeline.subscribe", { session: session.id })).items);
@@ -790,7 +802,13 @@ export async function runTurns(
   );
   const tools = checkedTurns(client, view, session.id, options);
   const deadline = Date.now() + 120_000;
+  if (hooks === copilot) options.announce?.("Copilot in ask");
   results.push(await tools.plain("turn 1: a reply", prompts.reply, checkReply));
+  if (hooks === copilot && view.state === "error") {
+    const probe = await import("./copilot-check.ts");
+    const notes = probe.openingRefusal(await readEntries(), session.id, view.itemsAfter(0));
+    if (notes) return { results, notes, session: session.id, agent, words: [] };
+  }
   const stopped = { results, notes: [], session: session.id, agent, words: [] };
   if (hooks === grok && (grokFailure(view) || refusedOpening(await readEntries(), session.id)))
     return stopped;
@@ -1065,7 +1083,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         }
         return entries;
       };
-      const results: Verdict[] = await runApprovalChecks(connection.client, view, checked.hooks, {
+      const results = await runApprovalChecks(connection.client, view, checked.hooks, {
         project,
         trustProject,
         readEntries: checkingGrok ? approvalEntries : readEntries,
@@ -1083,7 +1101,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ? AbortSignal.any([controller.signal, approvals.signal])
           : controller.signal,
         timing: options.timing ?? defaultTiming,
-      }).catch((error: unknown) => {
+      }).catch((error: unknown): Awaited<ReturnType<typeof runApprovalChecks>> => {
         if (approvals.signal.aborted && !interrupted) return [];
         throw error;
       });
@@ -1174,7 +1192,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         return results.every((check) => check.passed) ? 0 : 1;
       }
       for (const check of results) {
-        const mark = !check.passed ? "FAIL" : check.skipped ? "skip" : "pass";
+        for (const line of check.refusal ?? []) out(line);
+        const mark = check.unverified
+          ? "unverified"
+          : !check.passed
+            ? "FAIL"
+            : check.skipped
+              ? "skip"
+              : "pass";
         out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
       }
       for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
@@ -1190,6 +1215,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const results: Verdict[] = [];
     let words: string[];
     let session: string;
+    const additionalSessions: string[] = [];
     let version: string | null = null;
     try {
       const run = await runTurns(
@@ -1200,7 +1226,56 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         readEntries,
         turns,
       );
+      if (probe && run.notes.length) {
+        for (const line of run.notes) out(line);
+        for (const name of [
+          "reply",
+          "command permission",
+          "stop",
+          "edit",
+          "conversation checks",
+          "resume",
+          "question",
+        ])
+          out("unverified  " + name + ": " + run.notes[0]);
+      }
       results.push(...run.results);
+      if (probe && view.session) {
+        const projectId = view.session.data.project;
+        for (const mode of ["auto", "full-access"] as const) {
+          const id = await openSession(
+            connection.client,
+            view,
+            projectId,
+            mode,
+            turns.person!.timing,
+            copilot.id,
+          );
+          const before = (await readEntries()).length;
+          const reply = await checkedTurns(connection.client, view, id, turns).plain(
+            "Copilot in " + mode,
+            prompts.reply,
+            checkReply,
+          );
+          const log = await readEntries();
+          additionalSessions.push(id);
+          const refusal = probe.openingRefusal(log, id, view.itemsAfter(0));
+          if (refusal) {
+            for (const line of refusal) out(line);
+            out("unverified  reply: " + refusal[0]);
+          }
+          results.push(
+            judgement(
+              mode + " opening",
+              reply.passed && probe.copilotApprovalTurn(log, id, before, prompts.reply, mode),
+            ),
+          );
+        }
+      }
+      if (probe && run.notes.length) {
+        await reportSettings();
+        return 1;
+      }
       words = run.words;
       session = run.session;
       version = run.agent?.version ?? null;
@@ -1242,9 +1317,23 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const beforeResume = words.length
         ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)
         : 0;
+      const beforeLoad = probe ? (await readEntries()).length : 0;
       const resumedTurn = await runResumeTurn(connection.client, view, session, turns);
       if (await reportGrokFailure(results)) return 1;
       results.push(resumedTurn);
+      if (probe && view.state === "error") {
+        const refusal = probe.openingRefusal(
+          (await readEntries()).slice(beforeLoad),
+          session,
+          view.itemsAfter(beforeResume),
+        );
+        if (refusal) {
+          for (const line of refusal) out(line);
+          out("unverified  resume and question: " + refusal[0]);
+          await reportSettings();
+          return 1;
+        }
+      }
       if (words.length) {
         const resumed = view.itemsAfter(beforeResume);
         const queued = (await connection.client.call("sessions.queue", { session })).entries;
@@ -1297,7 +1386,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
 
     const reading = readAcpRawLog(await rawLogFiles());
     if (probe) {
-      const report = probe.copilotReport(reading.entries, session);
+      const report = probe.copilotReport(reading.entries, session, additionalSessions);
       results.push(...report.checks);
       out(`GitHub Copilot CLI version: ${version ?? "not reported"}`);
       for (const check of results.slice(0, maxListed))

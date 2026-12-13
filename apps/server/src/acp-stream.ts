@@ -11,7 +11,7 @@ import {
 import { AcpOutput } from "./acp-output.ts";
 import { markedSecret, sensitive } from "./acp-forms.ts";
 import { readId } from "./acp-answers.ts";
-import { LineSplitter } from "./agent-process.ts";
+import { LineSplitter, type AgentWriteCallback } from "./agent-process.ts";
 import { StreamBatch } from "./stream-batch.ts";
 import { quote } from "./log.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -53,8 +53,9 @@ type Reply<T> = T | Promise<T>;
 export interface AcpLinkOptions {
   token?: string;
   onNotification?: (method: string, params: unknown, early: boolean) => boolean;
+  onPromptWritten?: () => void;
   onInvalidLine?: () => void;
-  write: (text: string, written: () => void) => void;
+  write: (text: string, written: AgentWriteCallback) => void;
   pauseOutput: () => void;
   resumeOutput: () => void;
   rawLog: (text: string) => void;
@@ -188,8 +189,10 @@ export class AcpLink {
             (sent.method === "session/new" ||
               sent.method === "session/load" ||
               sent.method === "session/resume");
-          options.write(text, () => {
+          options.write(text, (result) => {
+            if (result !== "written") return;
             if (opening) this.#openingWritten = true;
+            if (isRecord(sent) && sent.method === "session/prompt") options.onPromptWritten?.();
           });
         } else {
           this.#writing.add(replyId);

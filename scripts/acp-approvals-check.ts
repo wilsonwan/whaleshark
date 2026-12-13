@@ -2,11 +2,12 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual } from "node:util";
+import { permissionChoice } from "../apps/server/src/acp-modes.ts";
 import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { copilot } from "../apps/server/src/copilot.ts";
+import { copilot, copilotModeName, copilotPermission } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
 import {
@@ -52,6 +53,7 @@ const files = {
   denial: "denied.txt",
   "accept-edits": "edited.txt",
   switch: "switched.txt",
+  "full-access": "full-access.txt",
 };
 const trustWord = "brindlefluke";
 const trustPrompt = "Greet me in one short line.";
@@ -65,13 +67,14 @@ const prompts = {
   denial: create(files.denial),
   "accept-edits": create(files["accept-edits"]),
   switch: create(files.switch),
+  "full-access": create(files["full-access"]),
   question: "Ask me to choose red or blue, then reply with the colour I chose.",
   auto: "List the names of the files in this folder.",
   untrusted: trustPrompt,
   trusted: trustPrompt,
 };
 type Step = keyof typeof prompts;
-type Verdict = CheckResult & { skipped?: boolean };
+type Verdict = CheckResult & { skipped?: boolean; refusal?: string[]; unverified?: boolean };
 type Client = Pick<ClientConnection, "call">;
 
 function skip(name: string, reason: string): Verdict {
@@ -391,6 +394,7 @@ export function judge(
     case "approval":
     case "denial":
     case "accept-edits":
+    case "full-access":
     case "switch": {
       const denied = step === "denial";
       const matches = (path: unknown) =>
@@ -409,7 +413,11 @@ export function judge(
           problems.push("the expected one-time decision for the file was not observed");
       } else {
         if (actions.length) problems.push("unexpected request");
-        if (isCopilot && step === "switch" && actionDecision(entries, matches) !== "allow_once")
+        if (
+          isCopilot &&
+          (step === "switch" || step === "full-access") &&
+          actionDecision(entries, matches) !== "allow_once"
+        )
           problems.push("no matching one-off grant for the edit");
       }
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
@@ -487,18 +495,15 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     "mcp/message",
   ]);
   const isCopilot = hooks.id === copilot.id;
-  const knownModes = new Set(
-    isCopilot
-      ? ["interactive", "plan", "autopilot"]
-      : [...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"],
-  );
+  const knownModes = new Set([...Object.values(hooks.modes ?? {}), hooks.fullAccessBase, "plan"]);
   const policy = new Set<string>();
+  const effective = new Set<string>();
   let trust = false;
   const methods = new Set<string>();
   const modes = new Set<string>();
   const add = (id: unknown) => {
     if (modes.size < maxListed && typeof id === "string")
-      modes.add(knownModes.has(id) ? id : isCopilot ? "unknown" : "(other)");
+      modes.add(isCopilot ? copilotModeName(id) : knownModes.has(id) ? id : "(other)");
   };
   for (const { direction, message } of entries) {
     if (direction !== "from") continue;
@@ -513,17 +518,24 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     if (!isFields(state)) continue;
     const { modes: offered, configOptions } = state;
     if (isCopilot) {
+      if (Array.isArray(configOptions)) {
+        for (const mode of ["ask", "auto", "full-access"] as const)
+          if (permissionChoice(copilot, mode, state)?.current) effective.add(mode);
+      }
       if (isFields(offered)) add(offered.currentModeId);
       if (state.sessionUpdate === "current_mode_update") add(state.currentModeId);
     }
     if (isFields(offered) && Array.isArray(offered.availableModes))
       for (const mode of offered.availableModes) if (isFields(mode)) add(mode.id);
+    const reported =
+      isCopilot && Array.isArray(configOptions) ? copilotPermission(configOptions) : "unknown";
     if (Array.isArray(configOptions))
       for (const option of configOptions) {
         if (!isFields(option)) continue;
         if (isCopilot) {
           const value = option.currentValue;
-          if (option.id === "sandbox" || option.id === "allow_all")
+          if (option.id === "allow_all") policy.add("allow_all " + reported);
+          else if (option.id === "sandbox")
             policy.add(`${option.id} ${value === "on" || value === "off" ? value : "unknown"}`);
           else if (option.category === "permissions")
             policy.add(
@@ -550,6 +562,7 @@ export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): s
     ...(isCopilot
       ? [
           describe("Reported permission values", policy),
+          describe("Confirmed settings", effective),
           `Folder trust request: ${trust ? "observed" : "not observed"}`,
         ]
       : []),
@@ -764,7 +777,10 @@ export async function runApprovalChecks(
   const marker = join(trustProject, "..", "mcp-started");
   let session: string | undefined;
   let currentMode: PermissionMode | undefined;
+  const refused = new Map<PermissionMode, string>();
   const run = async (step: Step, mode: PermissionMode, id = main.id) => {
+    const reason = refused.get(mode);
+    if (reason) return { ...skip(step, reason), unverified: true };
     if (!modes.has(mode)) return skip(step, `${mode} is unavailable`);
     if (step === "switch") {
       if (!session || currentMode === mode) return skip(step, "no open session in a lower mode");
@@ -787,16 +803,31 @@ export async function runApprovalChecks(
       await tools.recover(seq);
       throw error;
     });
+    const items = view.itemsAfter(since);
+    const refusal =
+      view.state === "error" && probe && step !== "untrusted"
+        ? probe.openingRefusal(await readEntries(), session, items)
+        : undefined;
     if (
-      view.state === "error" &&
-      (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false
+      refusal ||
+      (view.state === "error" &&
+        (await getAgent())?.permissionModes?.some((m) => m.mode === mode) === false)
     ) {
       modes.delete(mode);
       session = undefined;
       currentMode = undefined;
+      if (refusal) {
+        refused.set(mode, refusal[0]!);
+        return {
+          name: step,
+          passed: false,
+          unverified: true,
+          refusal,
+          reason: refusal[0]!,
+        };
+      }
       return skip(step, `${mode} was refused at launch`);
     }
-    const items = view.itemsAfter(since);
     if (
       items[0]?.kind !== "user" ||
       items.some(
@@ -812,7 +843,7 @@ export async function runApprovalChecks(
         view.session?.data.mode !== mode ||
         items[0].text !== text ||
         items.slice(1).some((item) => item.kind === "user") ||
-        !probe.copilotApprovalTurn(log, session, before, text)
+        !probe.copilotApprovalTurn(log, session, before, text, mode)
       )
         return result(step, ["unverified Copilot session, turn or effective policy"], "");
       if (
@@ -872,9 +903,13 @@ export async function runApprovalChecks(
   await check("approval", "ask");
   await check("denial", "ask");
   await check("accept-edits", "accept-edits");
-  await check("question", currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask");
-  await check("switch", "full-access");
+  await check(
+    "question",
+    probe ? "ask" : (currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask"),
+  );
+  if (!probe) await check("switch", "full-access");
   await check("auto", "auto");
+  if (probe) await check("full-access", "full-access");
 
   await mkdir(trustProject);
   const configFolder = join(trustProject, probe ? ".github" : ".agents");
@@ -900,11 +935,14 @@ export async function runApprovalChecks(
   for (const trust of ["untrusted", "trusted"] as const) {
     await rm(marker, { force: true });
     await client.call("projects.setTrust", { project: fixture.id, trust });
-    await check(trust, "full-access", fixture.id);
+    await check(trust, probe ? "ask" : "full-access", fixture.id);
   }
   if (probe) {
     const missing = results.filter(
-      (check) => check.skipped && ["question", "untrusted", "trusted"].includes(check.name),
+      (check) =>
+        check.skipped &&
+        !check.unverified &&
+        ["question", "untrusted", "trusted"].includes(check.name),
     );
     if (missing.length)
       results.push(

@@ -1,3 +1,4 @@
+import { Forge } from "../forge/Forge";
 import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
@@ -245,6 +246,12 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </TopBar>
       <div className="flex items-center gap-1.5 px-3 pb-2">
         <Button
+          className="rounded-md px-2 py-1 text-small hover:bg-hover"
+          onClick={() => runCommand(commandById("forge.open"))}
+        >
+          Forge
+        </Button>
+        <Button
           ref={search}
           aria-label="Search"
           onClick={() => runCommand(palette)}
@@ -345,11 +352,13 @@ function useFocusRescue(
 }
 
 export function Shell({
+  forge,
   gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  forge?: import("../forge/navigation").ForgeNavigation;
   gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
   desktopWindow?: DesktopWindow;
@@ -405,7 +414,11 @@ export function Shell({
                 </>
               ) : (
                 <span className="min-w-0 truncate px-1.5 font-semibold">
-                  {view.kind === "schedules" ? "Schedules" : "New session"}
+                  {view.kind === "forge"
+                    ? "Forge"
+                    : view.kind === "schedules"
+                      ? "Schedules"
+                      : "New session"}
                 </span>
               )}
               <div className="flex-1" />
@@ -415,6 +428,8 @@ export function Shell({
               loaded ? (
                 <FirstConnection />
               ) : null
+            ) : view.kind === "forge" && forge ? (
+              <Forge view={view} navigation={forge} />
             ) : view.kind === "schedules" ? (
               <SchedulesView
                 key={scope.routeKey ?? view.machine}

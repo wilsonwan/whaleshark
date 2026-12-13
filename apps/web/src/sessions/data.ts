@@ -315,6 +315,7 @@ export type StartOutcome =
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
+  forge: (project: string) => import("../forge/source").RoutedForge;
   schedules?: import("../schedules/source").Schedules;
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;

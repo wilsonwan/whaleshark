@@ -1,3 +1,4 @@
+import { prices } from "../apps/server/src/usage/prices.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,13 +22,47 @@ import {
 import { redPng } from "./claude-code-conversation-check.ts";
 import type { CodexLogEntry } from "./codex-check.ts";
 
-export function selectModels(models: readonly AgentModel[]) {
-  const price = (m: AgentModel) =>
-    /mini/u.test(m.id) ? 0 : /nano/u.test(m.id) ? 1 : /pro|spark/u.test(m.id) ? 3 : 2;
-  const sorted = [...models].sort((a, b) => price(a) - price(b));
-  const first =
-    sorted.find((m) => m.thinkingLevels.some((level) => level.id === "low")) ?? sorted[0];
-  if (!first) throw new Error("Codex returned no visible model");
+export class CheckFailure extends Error {}
+
+export class Steps {
+  failed = false;
+  out: (line: string) => void;
+  constructor(out: (line: string) => void) {
+    this.out = out;
+  }
+  async run(name: string, work: () => Promise<void>) {
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      this.failed = true;
+      this.out(
+        "FAIL " +
+          name +
+          ", " +
+          (error instanceof CheckFailure ? error.message : "the operation did not finish"),
+      );
+      return false;
+    }
+  }
+  finish() {
+    if (this.failed) throw new CheckFailure("one or more steps failed");
+  }
+}
+
+export function selectModels(models: readonly AgentModel[], chosen?: string) {
+  const lookup = prices([]);
+  const price = (model: AgentModel) => {
+    const rate = lookup("codex", model.id);
+    return rate ? Number(rate.input + rate.output) : Infinity;
+  };
+  const sorted = chosen
+    ? models.filter((m) => m.id === chosen)
+    : [...models].sort((a, b) => price(a) - price(b));
+  const first = sorted[0];
+  if (!first && chosen) throw new CheckFailure("CHECK_MODEL is not a listed Codex model");
+  if (!first || (!chosen && !Number.isFinite(price(first))))
+    throw new CheckFailure("Codex listed no priced model");
   const level = (m: AgentModel, preferred: string) =>
     m.thinkingLevels.find((l) => l.id === preferred)?.id ??
     m.defaultThinkingLevel ??
@@ -48,8 +83,20 @@ export function selectModels(models: readonly AgentModel[]) {
   ] as const;
 }
 
+export async function checkModels(
+  client: Pick<ClientConnection, "call">,
+  chosen: string | undefined,
+  out: (line: string) => void,
+) {
+  const { models } = await client.call("agents.models", { agent: "codex" });
+  const selections = selectModels(models, chosen);
+  out("Model " + selections[0].model);
+  if (chosen) out("Second model skipped: one model chosen");
+  return selections;
+}
+
 function requireCheck(passed: unknown, reason: string): asserts passed {
-  if (!passed) throw new Error(reason);
+  if (!passed) throw new CheckFailure(reason);
 }
 
 export function judgeReply(
@@ -65,15 +112,11 @@ export function judgeReply(
     .join(" ")
     .toLowerCase();
   requireCheck(state === "done", "the reply did not finish");
-  requireCheck(replies.at(-1)?.model === model, "the timeline gave a different model");
+  requireCheck(replies.at(-1)?.model === model, "expected timeline model " + model);
   requireCheck(!text.includes(forbidden.toLowerCase()), "the stopped steer ran later");
-  const found = new Set(
-    replies
-      .at(-1)
-      ?.text.toLowerCase()
-      .split(/[^a-z0-9]+/u),
-  );
-  for (const word of words) requireCheck(found.has(word.toLowerCase()), "the reply missed " + word);
+  const found = new Set(text.split(/[^a-z0-9]+/u));
+  const missing = words.filter((word) => !found.has(word.toLowerCase()));
+  requireCheck(!missing.length, "the reply missed " + missing.join(", "));
 }
 
 export function judgeSteer(items: TimelineItem[], text: string) {
@@ -174,7 +217,7 @@ export function judgeStart(entries: readonly CodexLogEntry[], selection: Selecti
     starts.length === 1 &&
       p.model === selection.model &&
       (selection.thinkingLevel === undefined || p.effort === selection.thinkingLevel),
-    "expected one turn/start with the selected model and effort",
+    `expected one turn/start with model ${selection.model} and effort ${selection.thinkingLevel ?? "default"}`,
   );
   const answer = entries.find((e) => !e.fromAdapter && e.message.id === start?.id)?.message.result;
   requireCheck(
@@ -217,6 +260,7 @@ interface Connection {
   view: CheckView;
 }
 interface Run extends Connection {
+  chosen?: string;
   project: string;
   timing?: Timing;
   out: (line: string) => void;
@@ -228,17 +272,17 @@ export async function checkConversation(run: Run) {
   let { client, view } = run;
   const { project, out, read } = run;
   const timing = run.timing ?? defaultTiming;
-  const { models } = await client.call("agents.models", { agent: "codex" });
-  const [first, second] = selectModels(models);
+  const [first, second] = await checkModels(client, run.chosen, out);
+  const steps = new Steps(out);
   out("Model listing completed without a thread notification in the listing process.");
   const agent = (await client.call("agents.list", {})).agents.find((a) => a.id === "codex");
   const caps = agent?.capabilities;
   requireCheck(caps?.models, "Codex does not offer models");
-  out(`Codex ${agent?.version}, ${models.length} visible models. ${JSON.stringify(caps)}`);
+  out(`Codex ${agent?.version}, ${JSON.stringify(caps)}`);
   out(
     `Selections ${first.model} ${first.thinkingLevel ?? "default"} then ${second.model} ${second.thinkingLevel ?? "default"}`,
   );
-  if (first.model === second.model) out("Skip second model, only one is listed");
+  if (!run.chosen && first.model === second.model) out("Skip second model, only one is listed");
   if (!first.thinkingLevel || !second.thinkingLevel || first.thinkingLevel === second.thinkingLevel)
     out("Skip effort change, no distinct effort selected");
   const word = () => randomUUID().slice(0, 8);
@@ -276,12 +320,7 @@ export async function checkConversation(run: Run) {
           .itemsAfter(since)
           .some((i) => i.kind === "tool" && i.tool.kind === "command" && i.status === "running"),
     );
-    if (settled()) {
-      const last = view.itemsAfter(since).at(-1);
-      throw new Error(
-        last?.kind === "turn-end" ? (last.error ?? "the turn ended early") : "no running command",
-      );
-    }
+    requireCheck(!settled(), "expected a running command before the turn ended");
   };
   const finish = async (seq: number) =>
     view.waitFor("settlement", timing.turnMs, tools().settledAfter(seq));
@@ -308,137 +347,174 @@ export async function checkConversation(run: Run) {
   const stopped = word();
   const steerFile = word();
   const steerText = `After pwd, use cat to read the attached file, then include ${steered} and ${task} in your short reply.`;
-  const extra = caps.steer ? await attachments(steerFile) : [];
-  const one = await tools().begin(
-    "1. Commands and switch",
-    "Run shell commands one at a time. First run `sleep 4` and wait for it, then run `pwd` separately. Reply briefly.",
-  );
-  await running(one.since, one.seq);
-  if (caps.steer)
-    await client.call("sessions.send", {
-      session,
-      delivery: "steer",
-      text: steerText,
-      attachments: extra,
-    });
-  await client.call("sessions.setModel", {
-    session,
-    model: second.model,
-    thinkingLevel: second.thinkingLevel ?? null,
-  });
-  await finish(one.seq);
-  const entries = await read();
-  const start = judgeStart(entries, first);
-  const change = entries.find((e) => e.message.method === "turn/settings/update");
-  const answer = entries.find((e) => !e.fromAdapter && e.message.id === change?.message.id)?.message
-    .result;
-  const live = isFields(answer) && answer.status === "applied";
-  const items = view.itemsAfter(one.since);
-  if (caps.steer) {
-    judgeSteer(items, steerText);
-    out("Consumption at " + String(judgeReceipt(entries, start.thread, start.turn, true)));
-  }
-  judgeReply(
-    items,
-    view.state,
-    caps.steer ? [steered, ...expected(steerFile)] : [],
-    stopped,
-    live ? second.model : first.model,
-  );
-  out(
-    "Pass, switch applies " +
-      (live ? "during the turn" : "at the next turn") +
-      ". " +
-      judgeMeter(entries, start.thread, start.turn, view.session?.data.context),
-  );
-  if (caps.steer) {
-    const two = await tools().begin(
-      "2. Stop with a pending steer",
-      "Run sleep 8 as one shell command, wait for it, then reply done.",
+  let thread: unknown;
+  let selected = first;
+  const attempt = async (name: string, work: () => Promise<void>) => {
+    const seq = view.session?.seq ?? 0;
+    const passed = await steps.run(name, work);
+    if (!passed && !view.aborted && (view.state === "working" || view.state === "needs-you"))
+      await tools().recover(seq);
+    return passed;
+  };
+  await attempt("commands and switch", async () => {
+    const extra = caps.steer ? await attachments(steerFile) : [];
+    const one = await tools().begin(
+      "1. Commands and switch",
+      "Run shell commands one at a time. First run `sleep 4` and wait for it, then run `pwd` separately. Reply briefly.",
     );
-    await running(two.since, two.seq);
-    const text = "Include " + stopped + " in your reply.";
-    await client.call("sessions.send", { session, delivery: "steer", text });
-    await client.call("sessions.stop", { session });
-    await finish(two.seq);
-    const queue = await client.call("sessions.queue", { session });
-    const entry = judgeStop(view.itemsAfter(two.since), view.state, queue.entries, text);
-    await client.call("sessions.unqueue", { session, entry });
-    const secondLog = (await read()).slice(entries.length);
-    const next = judgeStart(secondLog, second);
-    judgeReceipt(secondLog, next.thread, next.turn, false);
-    out("Pass, stopped with one follow-up and no receipt. Removed it before resume.");
-  } else out("Skip steering, unavailable");
-  const commands = caps.commands ? await client.call("sessions.commands", { session }) : undefined;
-  if (caps.commands) requireCheck(commands?.known, "the skill listing failed");
-  const listed = commands?.commands.some((c) => c.name === name);
-  if (!listed)
+    await running(one.since, one.seq);
+    if (caps.steer)
+      await client.call("sessions.send", {
+        session,
+        delivery: "steer",
+        text: steerText,
+        attachments: extra,
+      });
+    const switching = first.model !== second.model || first.thinkingLevel !== second.thinkingLevel;
+    if (switching)
+      await client.call("sessions.setModel", {
+        session,
+        model: second.model,
+        thinkingLevel: second.thinkingLevel ?? null,
+      });
+    selected = second;
+    await finish(one.seq);
+    const entries = await read();
+    const start = judgeStart(entries, first);
+    thread = start.thread;
+    const change = entries.find((e) => e.message.method === "turn/settings/update");
+    const answer = entries.find((e) => !e.fromAdapter && e.message.id === change?.message.id)
+      ?.message.result;
+    const live = isFields(answer) && answer.status === "applied";
+    const items = view.itemsAfter(one.since);
+    if (caps.steer) {
+      judgeSteer(items, steerText);
+      out("Consumption at " + String(judgeReceipt(entries, start.thread, start.turn, true)));
+    }
+    judgeReply(
+      items,
+      view.state,
+      caps.steer ? [steered, ...expected(steerFile)] : [],
+      stopped,
+      live ? second.model : first.model,
+    );
     out(
-      "Skip skill invocation, " +
-        (commands?.known
-          ? "Codex did not list the temporary project skill"
-          : "no command list available"),
+      "Pass commands" +
+        (switching
+          ? live
+            ? ", switch applies during the turn"
+            : ", switch applies at the next turn"
+          : "") +
+        ". " +
+        judgeMeter(entries, start.thread, start.turn, view.session?.data.context),
     );
-  ({ client, view } = await run.restart());
-  view.applyEntities((await client.call("directory.subscribe", {})).entities);
-  view.watch(session);
-  view.applyItems((await client.call("timeline.subscribe", { session })).items);
-  const fileWord = word();
-  let offset = (await read()).length;
-  const three = await tools().begin(
-    "3. Resume with attachments and a mention",
-    `${listed ? "/" + name + " " : ""}Reply briefly with ${task} and the word in @reference.txt. Include any marker required by the skill.`,
-    await attachments(fileWord),
-  );
-  await finish(three.seq);
-  const thirdLog = (await read()).slice(offset);
-  const third = judgeStart(thirdLog, second);
-  requireCheck(
-    third.thread === start.thread && !JSON.stringify(thirdLog).includes(stopped),
-    "the thread changed or the stopped steer returned",
-  );
-  if (listed) {
-    const input = params(thirdLog.find((e) => e.message.method === "turn/start")?.message).input;
-    requireCheck(
-      Array.isArray(input) &&
-        input.some(
-          (block: unknown) =>
-            isFields(block) &&
-            block.type === "skill" &&
-            block.name === name &&
-            block.path === join(skillFolder, "SKILL.md"),
-        ),
-      "the skill input was missing",
-    );
+  });
+  if (caps.steer) {
+    await attempt("stop with a pending steer", async () => {
+      const offset = (await read()).length;
+      const two = await tools().begin(
+        "2. Stop with a pending steer",
+        "Run sleep 8 as one shell command, wait for it, then reply done.",
+      );
+      await running(two.since, two.seq);
+      const text = "Include " + stopped + " in your reply.";
+      await client.call("sessions.send", { session, delivery: "steer", text });
+      await client.call("sessions.stop", { session });
+      await finish(two.seq);
+      const queue = await client.call("sessions.queue", { session });
+      const entry = judgeStop(view.itemsAfter(two.since), view.state, queue.entries, text);
+      await client.call("sessions.unqueue", { session, entry });
+      const secondLog = (await read()).slice(offset);
+      const next = judgeStart(secondLog, selected);
+      judgeReceipt(secondLog, next.thread, next.turn, false);
+      out("Pass, stopped with one follow-up and no receipt. Removed it before resume.");
+    });
+  } else out("Skip steering, unavailable");
+  let listed = false;
+  await steps.run("skill listing", async () => {
+    const commands = caps.commands
+      ? await client.call("sessions.commands", { session })
+      : undefined;
+    if (caps.commands) requireCheck(commands?.known, "the skill listing failed");
+    listed = commands?.commands.some((c) => c.name === name) ?? false;
+  });
+  if (!listed) out("Skill invocation unverified: the temporary project skill was not listed");
+  const restarted = await steps.run("restart", async () => {
+    ({ client, view } = await run.restart());
+    view.applyEntities((await client.call("directory.subscribe", {})).entities);
+    view.watch(session);
+    view.applyItems((await client.call("timeline.subscribe", { session })).items);
+  });
+  if (!restarted) {
+    out("Resume unverified: restart failed");
+    out("Compaction unverified: restart failed");
+    return steps.finish();
   }
-  judgeReply(
-    view.itemsAfter(three.since),
-    view.state,
-    [mentioned, ...expected(fileWord), ...(listed ? [marker] : [])],
-    stopped,
-    second.model,
-  );
-  out(
-    "Pass, selected model, supplied words and no replay. " +
-      judgeMeter(thirdLog, third.thread, third.turn, view.session?.data.context),
-  );
-  if (!caps.compact) return out("Skip compaction, unavailable");
-  offset = (await read()).length;
-  const four = await tools().begun("4. Compact", () =>
-    client.call("sessions.compact", { session }),
-  );
-  await finish(four.seq);
-  const log = (await read()).slice(offset);
-  const counts = judgeCompact(view.itemsAfter(four.since), view.state);
-  const turns = log.filter(
-    (e) => e.message.method === "turn/started" && params(e.message).threadId === start.thread,
-  );
-  const compact = params(turns[0]?.message).turn;
-  requireCheck(
-    turns.length === 1 && isFields(compact) && typeof compact.id === "string",
-    "missing or duplicate compaction turn",
-  );
-  out(
-    `Pass, manual compaction ${JSON.stringify(counts)}. ${judgeMeter(log, start.thread, compact.id, view.session?.data.context)}`,
-  );
+  await attempt("resume with attachments and a mention", async () => {
+    const fileWord = word();
+    const offset = (await read()).length;
+    const three = await tools().begin(
+      "3. Resume with attachments and a mention",
+      `${listed ? "/" + name + " " : ""}Reply briefly with ${task} and the word in @reference.txt. Include any marker required by the skill.`,
+      await attachments(fileWord),
+    );
+    await finish(three.seq);
+    const thirdLog = (await read()).slice(offset);
+    const third = judgeStart(thirdLog, selected);
+    if (!thread) out("Thread continuity unverified: the first turn did not supply a thread");
+    requireCheck(
+      (!thread || third.thread === thread) && !JSON.stringify(thirdLog).includes(stopped),
+      "the thread changed or the stopped steer returned",
+    );
+    thread = third.thread;
+    if (listed) {
+      const input = params(thirdLog.find((e) => e.message.method === "turn/start")?.message).input;
+      requireCheck(
+        Array.isArray(input) &&
+          input.some(
+            (block: unknown) =>
+              isFields(block) &&
+              block.type === "skill" &&
+              block.name === name &&
+              block.path === join(skillFolder, "SKILL.md"),
+          ),
+        "the skill input was missing",
+      );
+    }
+    judgeReply(
+      view.itemsAfter(three.since),
+      view.state,
+      [mentioned, ...expected(fileWord), ...(listed ? [marker] : [])],
+      stopped,
+      selected.model,
+    );
+    out(
+      "Pass, selected model, supplied words and no replay. " +
+        judgeMeter(thirdLog, third.thread, third.turn, view.session?.data.context),
+    );
+  });
+  if (!caps.compact) out("Skip compaction, unavailable");
+  else if (!thread) out("Compaction unverified: no turn supplied a thread");
+  else
+    await attempt("compaction", async () => {
+      const offset = (await read()).length;
+      const four = await tools().begun("4. Compact", () =>
+        client.call("sessions.compact", { session }),
+      );
+      await finish(four.seq);
+      const log = (await read()).slice(offset);
+      const counts = judgeCompact(view.itemsAfter(four.since), view.state);
+      const turns = log.filter(
+        (e) => e.message.method === "turn/started" && params(e.message).threadId === thread,
+      );
+      const compact = params(turns[0]?.message).turn;
+      requireCheck(
+        turns.length === 1 && isFields(compact) && typeof compact.id === "string",
+        "missing or duplicate compaction turn",
+      );
+      out(
+        `Pass, manual compaction ${JSON.stringify(counts)}. ${judgeMeter(log, thread, compact.id, view.session?.data.context)}`,
+      );
+    });
+  steps.finish();
 }

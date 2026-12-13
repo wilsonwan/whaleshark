@@ -126,7 +126,7 @@ type Pending = { key: string } & (
       childSession?: string;
       trust: boolean;
       opening: boolean;
-      grant?: number;
+      decision?: number;
       resolve: (reply: RequestPermissionResponse) => void;
     }
   | {
@@ -142,6 +142,7 @@ interface Sink {
   log(line: string): void;
   overflow(): void;
   onceOnly?: boolean;
+  verifyDenials?: boolean;
   verified(): boolean;
   preAllowed?(call: Fields): boolean;
 }
@@ -319,7 +320,7 @@ export class AcpRequests {
     for (const [id, pending] of this.#pending) {
       if (pending.key !== key) continue;
       if (pending.kind === "approval" && answer.kind === "approval") {
-        if (pending.grant !== undefined) return;
+        if (pending.decision !== undefined) return;
         const index = Number(answer.choice);
         const option = pending.ids[index];
         if (!option || String(index) !== answer.choice) return;
@@ -330,8 +331,8 @@ export class AcpRequests {
           return;
         }
         if (!allows && !pending.trust && !pending.childSession) this.#mapping.deny(pending.tool);
-        if (allows && !pending.opening && !this.#sink.verified()) {
-          pending.grant = index;
+        if ((allows || this.#sink.verifyDenials) && !pending.opening && !this.#sink.verified()) {
+          pending.decision = index;
           return;
         }
         pending.resolve(selected(option));
@@ -347,10 +348,10 @@ export class AcpRequests {
 
   verified() {
     for (const [id, pending] of this.#pending) {
-      if (pending.kind === "approval" && pending.grant !== undefined) {
+      if (pending.kind === "approval" && pending.decision !== undefined) {
         this.#pending.delete(id);
         if (this.#mapping.current(pending.tool, pending.version, pending.childSession))
-          pending.resolve(selected(pending.ids[pending.grant]!));
+          pending.resolve(selected(pending.ids[pending.decision]!));
         else this.#cancel(pending);
       }
     }

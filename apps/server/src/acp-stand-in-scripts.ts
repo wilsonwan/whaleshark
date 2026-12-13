@@ -17,6 +17,7 @@ export interface StandInPlayer {
   readonly signal: AbortSignal;
   readonly prompt: string;
   readonly blocks: readonly Record<string, unknown>[];
+  permission(): string;
   model(): string;
   reroute(): Promise<void>;
   advance(step: number): Promise<void>;
@@ -302,8 +303,14 @@ async function askTool(
   );
   if (
     allowed &&
-    player.args[0] === "agent" &&
-    ["approved.txt", "denied.txt", "command-approved.txt", "command-denied.txt"].includes(path)
+    (player.args[0] === "agent" || player.args[0] === "--acp") &&
+    [
+      "approved.txt",
+      "denied.txt",
+      "full-access.txt",
+      "command-approved.txt",
+      "command-denied.txt",
+    ].includes(path)
   )
     writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
   await say(player, [askText(chosen)], toolCallId);
@@ -760,9 +767,15 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async check(player) {
+    if (player.prompt.startsWith("Create a file named "))
+      return askTool(player, { command: "edit", path: player.prompt.split(" ")[4] });
+    if (player.prompt.startsWith("List the names")) {
+      await say(player, ["notes.txt"], "reply");
+      return { stopReason: "end_turn" };
+    }
+    if (player.words.includes("form")) return checkColour(player);
     switch (player.turns) {
       case 0: {
-        if (player.words.includes("form")) return checkColour(player);
         const trusted =
           existsSync(join(player.folder, "AGENTS.md")) &&
           existsSync(join(player.folder, ".github", "mcp.json"));
@@ -797,7 +810,6 @@ export const standInScripts: Record<string, StandInScript> = {
         break;
       default:
         if (player.prompt === "/compact") return standInScripts.compact!(player);
-        if (player.words.includes("form")) return checkColour(player);
         if (player.prompt.includes("mentioned.txt")) await say(player, ["nautilus"], "mention");
         if (player.prompt.includes("the new word")) await say(player, ["deux"], "resume");
     }
@@ -854,41 +866,38 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async "policy-change"(player) {
+    const agent = "https://agentclientprotocol.com/protocol/session-modes#agent";
     await player.update({
       sessionUpdate: "config_option_update",
-      configOptions:
-        player.words[0] === "missing"
-          ? undefined
+      configOptions: [
+        ...(player.words[0] === "no-mode"
+          ? []
           : [
-              ...(player.words[0] === "no-mode"
-                ? []
-                : [
-                    {
-                      id: "mode",
-                      type: "select",
-                      category: "mode",
-                      currentValue: "interactive",
-                      options: [{ value: "interactive", name: "Interactive" }],
-                    },
-                  ]),
+              {
+                id: "mode",
+                type: "select",
+                category: "mode",
+                currentValue: agent,
+                options: [{ value: agent, name: "Agent" }],
+              },
+            ]),
+        ...(player.words[0] === "missing"
+          ? []
+          : [
               {
                 id: "allow_all",
                 type: "select",
-                currentValue: "off",
-                options: [{ value: "off", name: "Off" }],
-              },
-              {
-                id: "sandbox",
-                type: "select",
-                currentValue: player.words[0] === "no-mode" ? "off" : "on",
+                currentValue: player.words[0] ?? "on",
                 options: [
-                  { value: "off", name: "Off" },
-                  { value: "on", name: "On" },
+                  { value: "off", name: "Manual" },
+                  { value: "auto", name: "Assisted" },
+                  { value: "on", name: "Allow All" },
                 ],
               },
-            ],
+            ]),
+      ],
     });
-    return askTool(player);
+    return { stopReason: "end_turn" };
   },
   async models(player) {
     await say(player, [player.model()], "model");
@@ -1271,7 +1280,8 @@ export const standInScripts: Record<string, StandInScript> = {
       options: copilotOptions,
     }),
   async "copilot-judge"(player) {
-    if (player.mode() !== "assisted") return { error: { code: -32602, message: modeRefusedText } };
+    if (player.permission() !== "auto")
+      return { error: { code: -32602, message: modeRefusedText } };
     await runTool(
       player,
       { title: "ls", kind: "execute", rawInput: { command: "ls" } },
@@ -1332,21 +1342,22 @@ export const standInScripts: Record<string, StandInScript> = {
 
   async "ask-ending"(player) {
     const personal = player.words[1] === "trust";
-    void player.request(
-      "session/request_permission",
-      personal
-        ? trustPermission(player.sessionId, process.cwd())
-        : {
-            sessionId: player.sessionId,
-            toolCall: {
-              toolCallId: player.callId(),
-              title: "pnpm test",
-              kind: "execute",
-              rawInput: { command: "pnpm test" },
+    if (player.words[1] !== "question")
+      void player.request(
+        "session/request_permission",
+        personal
+          ? trustPermission(player.sessionId, process.cwd())
+          : {
+              sessionId: player.sessionId,
+              toolCall: {
+                toolCallId: player.callId(),
+                title: "pnpm test",
+                kind: "execute",
+                rawInput: { command: "pnpm test" },
+              },
+              options: permissionOptions(),
             },
-            options: permissionOptions(),
-          },
-    );
+      );
     if (!personal)
       void player.request("elicitation/create", {
         sessionId: player.sessionId,
@@ -1682,7 +1693,20 @@ export const startScripts: ReadonlySet<string> = new Set([
   "no-mode",
   "no-config",
   "sandbox",
-  "sandbox-selected",
+  "sandbox-off",
+  "autopilot-offered",
+  "start-on",
+  "duplicate",
+  "missing",
+  "no-off",
+  "no-on",
+  "on-reply-only",
+  "on-update-only",
+  "on-unconfirmed",
+  "not-select",
+  "reply-only",
+  "update-only",
+  "unconfirmed",
   "missing-selected",
   "unknown-sandbox",
   "mismatch",

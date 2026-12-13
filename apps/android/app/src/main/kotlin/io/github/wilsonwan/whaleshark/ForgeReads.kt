@@ -1,0 +1,272 @@
+package io.github.wilsonwan.whaleshark
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import io.github.wilsonwan.whaleshark.forge.*
+import io.github.wilsonwan.whaleshark.protocol.*
+
+internal fun LazyListScope.commitItems(pull: PullDetail) {
+    if (pull.commits.size < pull.commitsTotal)
+        item { Text("Showing ${pull.commits.size} of ${pull.commitsTotal} commits") }
+    items(pull.commits) { c ->
+        Revealed(
+            "${c.id.take(8)} · ${c.headline} · ${c.author?.login?:"ghost"} · ${forgeDate(c.committedAt)}"
+                .forgePlain()
+        )
+    }
+}
+
+internal fun LazyListScope.checkItems(store: ForgeStore, pull: PullDetail, enabled: Boolean) {
+    item {
+        val checks = pull.summary.checks
+        with(checks.counts) {
+            Text(
+                "${checks.summary} · $passed passed · $failed failed · $pending pending · $skipped skipped"
+            )
+        }
+        if (pull.truncated) Text("Showing ${pull.checks.size} checks. More on GitHub.")
+    }
+    itemsIndexed(pull.checks.sortedBy { it.state != "failed" }) { i, c ->
+        Revealed("${c.name} · ${c.state}".forgePlain())
+        if (c.run != null && c.job != null)
+            Action("Open run and job", "check-$i", enabled) { store.check(c) }
+        else GitHub(c.url, "check-url-$i")
+    }
+}
+
+internal fun LazyListScope.fileItems(store: ForgeStore, view: Browser, enabled: Boolean) {
+    val files = view.selection.files
+    itemsIndexed(files?.items.orEmpty()) { i, file ->
+        val name = buildString {
+            append(file.path)
+            file.oldPath?.let { append(" from $it") }
+            append(" · ${file.change.name.lowercase()} +${file.additions} −${file.deletions}")
+            if (file.binary) append(" · Binary")
+        }
+        ForgeButton(name, "file-$i", enabled) { store.openFile(file.path) }
+    }
+    item {
+        ForgeStatus(store, view, Part.FILES, enabled)
+        if (files != null) {
+            if (files.unreadable > 0) Text("${files.unreadable} unreadable files")
+            if (files.filesCapped) Text("GitHub lists only the first 3,000 changed files.")
+            if (files.next != null)
+                Action(
+                    "Load more files",
+                    "more-files",
+                    enabled && Part.FILES !in view.busy,
+                    store::moreFiles,
+                )
+        }
+    }
+}
+
+@Composable
+internal fun DiffPane(
+    store: ForgeStore,
+    view: Browser,
+    enabled: Boolean,
+    thread: @Composable (ForgeThread) -> Unit,
+) {
+    val s = view.selection
+    val diff = s.diff
+    val rows =
+        remember(diff, s.pull?.threads) { diff?.diff?.rows(s.pull?.threads.orEmpty()).orEmpty() }
+    LazyColumn(Modifier.fillMaxSize().testTag("forge-diff")) {
+        item {
+            Text(fileLabel(s.path.orEmpty()), inlineContent = marks)
+            ForgeStatus(store, view, Part.DIFF, enabled)
+            ForgeStatus(store, view, Part.EXPAND, enabled)
+            if (!enabled && diff != null) Text("Showing previous data")
+            if (diff != null) {
+                diff.added?.let { Text("$it additions · ${diff.removed} deletions") }
+                when (diff.hidden) {
+                    "binary" -> Text("Binary file")
+                    "too-large" -> Text("The patch is too large.")
+                    "not-utf8" -> Text("The patch is not UTF-8.")
+                    "unavailable" -> Text("GitHub does not show this file's changes.")
+                }
+            }
+        }
+        items(rows) { row ->
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                DiffText(row.line, "${row.old?:" "}  ${row.new?:" "}  ")
+            }
+            for (t in row.threads) thread(t)
+        }
+    }
+}
+
+private fun ForgeTask.description() = buildString {
+    append("$name · $status")
+    result?.let { append(" · " + it.replace('-', ' ')) }
+    startedAt?.let { append(" · Started ${forgeDate(it)}") }
+    completedAt?.let { append(" · Finished ${forgeDate(it)}") }
+}
+    .forgePlain()
+
+internal fun LazyListScope.runItems(
+    store: ForgeStore,
+    view: Browser,
+    run: RunDetail,
+    enabled: Boolean,
+) {
+    val requested = view.selection.requestedJob
+    item {
+        with(run.summary) {
+            Revealed("Attempt $attempt · $headCommit")
+            Text("Created ${forgeDate(createdAt)}")
+            startedAt?.let { Text("Started ${forgeDate(it)}") }
+            Text("Pull requests " + pullRequests.joinToString { "#$it" }.ifEmpty { "none" })
+            if (pullRequestsMore) Text("More pull requests on GitHub")
+        }
+        if (requested != null && run.jobs.any { it.id == requested })
+            ForgeButton("Open log for requested job $requested", "requested-log", enabled) {
+                store.openLog(requested)
+            }
+        if (run.jobsMore > 0) Text("${run.jobsMore} more jobs")
+        if (requested != null && run.jobs.none { it.id == requested }) {
+            Revealed("Job $requested is missing from the latest attempt.")
+            ForgeButton("Open log for job $requested", "missing-log", enabled) {
+                store.openLog(requested)
+            }
+        }
+    }
+    for (job in
+        run.jobs.sortedBy { it.task.result !in setOf("failed", "timed-out", "needs-action") }) {
+        item {
+            HorizontalDivider()
+            Revealed(job.task.description())
+            GitHub(job.url, "job-url-${job.id}")
+            ForgeButton("Open log for ${job.task.name} · ${job.id}", "log-${job.id}", enabled) {
+                store.openLog(job.id)
+            }
+        }
+        items(job.steps) { step -> Revealed("${step.number}. ${step.task.description()}") }
+        if (job.stepsMore > 0) item { Text("${job.stepsMore} more steps") }
+    }
+}
+
+@Composable
+internal fun LogPane(store: ForgeStore, view: Browser, enabled: Boolean) {
+    val log = view.selection.log ?: return
+    val page = log.page
+    val lines = page?.lines.orEmpty()
+    val position =
+        androidx.compose.runtime.retain.retain(store, log.job, view.version) { LazyListState() }
+    val context = LocalContext.current
+    val hits = log.hits
+    val name =
+        fileLabel(
+            "Log for job ${log.job} " +
+                view.selection.run?.jobs?.find { it.id == log.job }?.task?.name.orEmpty()
+        )
+    Text(name, inlineContent = marks)
+    if (!enabled && page != null) Text("Showing previous data")
+    ForgeStatus(store, view, Part.LOG, enabled)
+    if (page == null) return
+    if (page.dropped > 0) Text("${page.dropped} earlier lines dropped")
+    if (lines.isEmpty()) {
+        Text("The log is empty.")
+        return
+    }
+    val ready = enabled && Part.LOG !in view.busy
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Action("Load earlier", "log-earlier", ready && lines.first().line > 1, store::earlier)
+        Action("Load later", "log-later", ready && lines.last().line < page.total, store::later)
+        Action("Copy lines", "log-copy") {
+            val text =
+                position.layoutInfo.visibleItemsInfo
+                    .mapNotNull { item ->
+                        lines.getOrNull(item.index)?.takeIf { it.line == item.key }?.text
+                    }
+                    .joinToString("\n")
+            if (position.layoutInfo.visibleItemsInfo.isNotEmpty())
+                context
+                    .getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Log lines", text))
+        }
+    }
+    Row {
+        OutlinedTextField(
+            log.query,
+            store::query,
+            Modifier.weight(1f).testTag("log-query"),
+            label = { Text("Search in log") },
+            singleLine = true,
+            enabled = enabled,
+        )
+        Action("Search", "log-search", enabled && log.query.isNotEmpty(), store::find)
+    }
+    ForgeStatus(store, view, Part.MATCHES, enabled)
+    if (hits != null) {
+        Text(
+            "${hits.matches.size} matches" +
+                if (hits.more) " · More matches: narrow the search" else "",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        LazyRow {
+            item {
+                Action("Previous", "log-previous", enabled && log.index > 0) {
+                    store.jump(log.index - 1)
+                }
+            }
+            item {
+                Action("Next", "log-next", enabled && log.index + 1 < hits.matches.size) {
+                    store.jump(log.index + 1)
+                }
+            }
+            itemsIndexed(hits.matches) { i, n ->
+                Action("Line $n", "hit-$i", enabled) { store.jump(i) }
+            }
+        }
+    }
+    LaunchedEffect(log.focus, log.jump, enabled) {
+        val target = log.focus ?: return@LaunchedEffect
+        val index = lines.indexOfFirst { it.line == target }
+        if (enabled && index >= 0 && store.state.value.selection.log === log)
+            position.scrollToItem(index)
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("log-lines").semantics { contentDescription = name.text },
+        state = position,
+    ) {
+        items(lines, key = { it.line }) { line ->
+            val focus = remember { FocusRequester() }
+            val text =
+                remember(line) {
+                    fileLabel(
+                        "${line.line} " +
+                            (line.time?.let { forgeDate(it) + " " } ?: "") +
+                            line.text +
+                            if (line.cut) " · Shortened" else ""
+                    )
+                }
+            Text(
+                text,
+                Modifier.testTag("line-${line.line}")
+                    .focusRequester(focus)
+                    .focusable()
+                    .horizontalScroll(rememberScrollState()),
+                inlineContent = marks,
+                softWrap = false,
+                fontFamily = FontFamily.Monospace,
+            )
+            if (line.line == log.focus)
+                LaunchedEffect(log.jump, enabled) {
+                    if (enabled && store.state.value.selection.log === log) focus.requestFocus()
+                }
+        }
+    }
+}

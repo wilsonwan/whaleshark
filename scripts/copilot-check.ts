@@ -3,17 +3,18 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { readLoginShellEnvironment, userShell } from "../apps/server/src/agent-environment.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
-import {
-  chooseMode,
-  readId,
-  readInitialize,
-  type ModeTarget,
-} from "../apps/server/src/acp-answers.ts";
-import { currentMode } from "../apps/server/src/acp-modes.ts";
+import { readId, readInitialize, type ModeTarget } from "../apps/server/src/acp-answers.ts";
+import { confirmsSelection, currentMode, permissionChoice } from "../apps/server/src/acp-modes.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
-import { copilot, copilotPolicy } from "../apps/server/src/copilot.ts";
-import type { SessionState, TimelineItem } from "../packages/protocol/src/index.ts";
+import {
+  agentMode,
+  copilot,
+  copilotModeName,
+  copilotPermission,
+} from "../apps/server/src/copilot.ts";
+import { acpTexts } from "../apps/server/src/acp-texts.ts";
+import type { PermissionMode, SessionState, TimelineItem } from "../packages/protocol/src/index.ts";
 import { judgement } from "./acp-conversation-check.ts";
 import { approvalNotes } from "./acp-approvals-check.ts";
 import {
@@ -125,18 +126,34 @@ export function checkQuestion(
 }
 
 const fields = (value: unknown): Fields => (isFields(value) ? value : {});
-function policyChoice(body: Fields) {
-  const mode = currentMode(body);
-  const choice = chooseMode(body, "interactive");
+export function openingRefusal(
+  log: readonly AcpLogged[],
+  session: string,
+  items: readonly TimelineItem[],
+) {
+  let state: Fields = {};
+  for (const entry of log) {
+    if (entry.session !== session) continue;
+    const { method, params, result } = entry.message;
+    if (entry.direction === "to" && method === "session/prompt") return;
+    if (entry.direction !== "from") continue;
+    const body = fields(method === "session/update" ? fields(params).update : result);
+    if ("modes" in body || "configOptions" in body) state = body;
+  }
+  const signedOut = acpTexts.signedOutTurn(copilot.name);
   if (
-    !mode ||
-    !choice ||
-    !Array.isArray(body.configOptions) ||
-    !copilotPolicy(body.configOptions) ||
-    copilot.clientAccepted?.(body._meta) === false
+    items.some(
+      (item) => item.kind === "turn-end" && item.outcome === "failed" && item.error === signedOut,
+    )
   )
-    return;
-  return choice;
+    return [signedOut];
+  const options = Array.isArray(state.configOptions) ? state.configOptions : [];
+  return [
+    acpTexts.modeUnavailable(copilot.name),
+    "Mode: " + copilotModeName(currentMode(state)),
+    "allow_all: " + copilotPermission(options),
+    "sandbox: not reported",
+  ];
 }
 
 const rpcId = (value: unknown) => Number.isSafeInteger(value) || !!readId(value);
@@ -232,7 +249,10 @@ export function commandAllowed(entries: readonly AcpLogged[], session: string, s
 const modeSelection = (method: unknown) =>
   method === "session/set_mode" || method === "session/set_config_option";
 
-function copilotSession(entries: readonly AcpLogged[]) {
+function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "ask") {
+  const policyChoice = (body: Fields) => permissionChoice(copilot, mode, body);
+  let confirmation: ReturnType<typeof policyChoice>;
+  let waiting = false;
   const pending = new Map<unknown, Fields>();
   let sessionId: string | undefined;
   let target: ModeTarget | undefined;
@@ -269,6 +289,8 @@ function copilotSession(entries: readonly AcpLogged[]) {
       if (method === "session/set_config_option" && params.configId === "contextTier")
         tierChanged = true;
       if (modeSelection(method)) {
+        confirmation = undefined;
+        waiting = true;
         verified = false;
         safe &&=
           rpcId(id) && ![...pending.values()].some((request) => modeSelection(request.method));
@@ -298,9 +320,18 @@ function copilotSession(entries: readonly AcpLogged[]) {
       const update = fields(params.update);
       if (update.sessionUpdate === "config_option_update") {
         observeTier(update);
-        safe &&= policyChoice(update)?.current === true;
+        const choice = policyChoice(update);
+        if (waiting) {
+          confirmation = choice;
+          safe &&= confirmsSelection(target, choice, copilot.permissionOption!.id);
+          if (![...pending.values()].some((r) => modeSelection(r.method))) {
+            verified = choice?.current === true;
+            target = choice?.target;
+            waiting = false;
+          }
+        } else safe &&= choice?.current === true;
       }
-      if (update.sessionUpdate === "current_mode_update" && update.currentModeId !== "interactive")
+      if (update.sessionUpdate === "current_mode_update" && update.currentModeId !== agentMode)
         safe = false;
     }
     if (method !== undefined) continue;
@@ -328,6 +359,7 @@ function copilotSession(entries: readonly AcpLogged[]) {
           fields(request.params).sessionId === sessionId &&
           (body.sessionId === undefined || body.sessionId === sessionId);
       if (initialized && matching && succeeded) observeTier(body);
+      waiting = false;
       target = initialized && matching && succeeded ? choice?.target : undefined;
       safe &&= !!target;
       initialized = false;
@@ -336,20 +368,26 @@ function copilotSession(entries: readonly AcpLogged[]) {
       verified = !!target && choice?.current === true;
     } else if (modeSelection(request.method)) {
       const params = fields(request.params);
-      const reply = policyChoice(body);
-      if (succeeded && params.sessionId === sessionId) observeTier(body);
-      verified =
+      const reply = "configOptions" in body || "modes" in body ? policyChoice(body) : confirmation;
+      safe &&=
         succeeded &&
         params.sessionId === sessionId &&
-        reply?.current === true &&
         (request.method === "session/set_mode"
           ? target?.type === "mode" && params.modeId === target.modeId
           : target?.type === "config" &&
             params.configId === target.configId &&
-            params.value === target.value &&
-            reply.target.type === "config" &&
-            reply.target.configId === target.configId);
-      safe &&= verified;
+            params.value === target.value);
+      if (
+        !reply &&
+        !("configOptions" in body || "modes" in body) &&
+        request.method === "session/set_config_option"
+      )
+        continue;
+      if (succeeded && params.sessionId === sessionId && "configOptions" in body) observeTier(body);
+      safe &&= confirmsSelection(target, reply, copilot.permissionOption!.id);
+      verified = reply?.current === true;
+      target = reply?.target;
+      waiting = false;
     }
   }
   return {
@@ -378,8 +416,12 @@ export function copilotApprovalTurn(
   session: string,
   before: number,
   text: string,
+  mode: PermissionMode = "ask",
 ) {
-  const { sessionId, verified } = copilotSession(log.filter((entry) => entry.session === session));
+  const { sessionId, verified } = copilotSession(
+    log.filter((entry) => entry.session === session),
+    mode,
+  );
   if (!sessionId || !verified) return false;
   const turn = log.slice(before).filter((entry) => entry.session === session);
   const prompts = turn.filter(
@@ -410,7 +452,11 @@ export function copilotApprovalTurn(
   );
 }
 
-export function copilotReport(log: readonly AcpLogged[], session: string) {
+export function copilotReport(
+  log: readonly AcpLogged[],
+  session: string,
+  additionalSessions: readonly string[] = [],
+) {
   const entries = log.filter((e) => e.session === session);
   const {
     sessionId,
@@ -425,9 +471,9 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
   const handshake = readHandshake(entries);
   const checks: CheckResult[] = [
     result(
-      "interactive mode and policy",
+      "Agent mode and policy",
       verified && prompted && resumedPrompt ? [] : ["unverified opening, resume or policy"],
-      "interactive, sandbox off and allow_all off on the new and resumed session",
+      "Agent and allow_all off on the new and resumed session",
     ),
     result(
       "command permission",
@@ -443,7 +489,10 @@ export function copilotReport(log: readonly AcpLogged[], session: string) {
     `Capabilities: ${capabilities}`,
     `Explicit client classification: ${classification}`,
     `Background work: ${background ? "observed" : "not observed"}`,
-    ...approvalNotes(entries, copilot),
+    ...approvalNotes(
+      log.filter((e) => e.session === session || additionalSessions.includes(e.session)),
+      copilot,
+    ),
   ]
     .slice(0, maxListed)
     .map((note) => cut(note, maxTextLength));
