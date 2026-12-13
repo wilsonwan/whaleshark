@@ -260,6 +260,7 @@ ${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
 
 test("only ordinary installs restore the pnpm store and the documented exceptions stay narrow", () => {
   expect(install.split("  steps:\n")[0]).toContain('    default: "true"');
+  expect(install.split("  steps:\n")[0]).toContain("save-cache:\n    description:");
   expect(install.trimEnd().split("\n    - ").slice(1)).toEqual([
     node.replaceAll("\n  ", "\n"),
     `shell: bash
@@ -268,8 +269,14 @@ test("only ordinary installs restore the pnpm store and the documented exception
       if: inputs.cache == 'true'
       shell: bash
       run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"`,
+    `uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true' && inputs.save-cache != 'true'
+      with:
+        path: \${{ steps.store.outputs.path }}
+        key: pnpm-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-\${{ runner.os }}-\${{ runner.arch }}-`,
     `uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && inputs.save-cache == 'true'
       with:
         path: \${{ steps.store.outputs.path }}
         key: pnpm-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}

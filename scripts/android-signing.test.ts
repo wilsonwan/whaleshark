@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -12,7 +12,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { buildSignedApk, cleanSigningFiles, packageApk, writeKeystore } from "./android-signing.ts";
+import {
+  buildSignedApk,
+  checkSigning,
+  cleanSigningFiles,
+  packageApk,
+  writeKeystore,
+} from "./android-signing.ts";
 import { appVersion } from "./release-version.ts";
 import { writeServerRelease } from "./server-release.ts";
 
@@ -169,4 +175,65 @@ test("only a checked matching release reaches Gradle as one absolute argument", 
   writeFileSync(path, readFileSync(path, "utf8").replaceAll(version, otherVersion));
   expect(() => build(withList)).toThrow(/but the app/);
   expect(args).toHaveLength(1);
+});
+
+test("checkSigning runs a single cached release build and verifies every signing check", async () => {
+  const gradleCalls: { args: string[]; hasKeystore: boolean }[] = [];
+  const verifiedDigests: string[] = [];
+  let schemesChecked = false;
+  let packaged = false;
+  const certA = Buffer.from("cert-a");
+  const certB = Buffer.from("cert-b");
+  const digestA = createHash("sha256").update(certA).digest("hex");
+  const digestB = createHash("sha256").update(certB).digest("hex");
+  const incompleteMessage =
+    "Release signing needs all of: WHALESHARK_SIGNING_KEYSTORE, WHALESHARK_SIGNING_STORE_PASSWORD, WHALESHARK_SIGNING_KEY_PASSWORD.";
+
+  await checkSigning(
+    { RUNNER_TEMP: root },
+    {
+      runGradle: (_command, args, options) => {
+        gradleCalls.push({ args, hasKeystore: Boolean(options.env.WHALESHARK_SIGNING_KEYSTORE) });
+        if (args[0] === "assembleRelease" && !args.includes(":app:testReleaseSigning")) {
+          return { status: 1, stderr: incompleteMessage };
+        }
+        return { status: 0 };
+      },
+      keytool: (args) => {
+        if (args[0] === "-exportcert") {
+          return args.includes("different") ? certB : certA;
+        }
+        return Buffer.alloc(0);
+      },
+      verifySchemes: () => {
+        schemesChecked = true;
+      },
+      verifyApk: (_apkPath, expectedPath) => {
+        const expected = readFileSync(expectedPath, "utf8").trim();
+        verifiedDigests.push(expected);
+        if (expected === digestA) return { status: 0, stderr: "" };
+        return {
+          status: 1,
+          stderr: `The APK is signed with ${digestA}, not the expected ${expected}.`,
+        };
+      },
+      packageApk: async () => {
+        packaged = true;
+      },
+    },
+  );
+
+  expect(gradleCalls.map((call) => call.args)).toEqual([
+    ["assembleDebug", "--max-workers=4"],
+    ["assembleDebug", "--max-workers=4"],
+    ["assembleRelease", "--max-workers=4", ":app:testReleaseSigning"],
+    ["assembleRelease", "--max-workers=4"],
+  ]);
+  for (const call of gradleCalls) {
+    expect(call.args).not.toContain("--no-build-cache");
+    expect(call.args).not.toContain("--no-daemon");
+  }
+  expect(schemesChecked).toBe(true);
+  expect(verifiedDigests).toEqual([digestA, digestB]);
+  expect(packaged).toBe(false);
 });

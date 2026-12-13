@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { jobsForPaths } from "./change-jobs.ts";
+import { jobsForPaths, mergedJobFlags } from "./change-jobs.ts";
 import { changedPaths } from "./changed-paths.ts";
 
 const all = {
@@ -159,12 +159,15 @@ test.each([
   "scripts/bundle-server.ts",
 ])("%s alone skips Windows", (path) => expect(jobsForPaths([path]).windows).toBe(false));
 
-test("gate depends on every job, including Windows", () => {
+test("gate depends on every job, including Windows, without separate lint or bundle jobs", () => {
   const workflow = readFileSync(".github/workflows/check.yml", "utf8");
   const jobs = [...workflow.matchAll(/^  ([\w-]+):$/gm)]
     .map((m) => m[1])
     .filter((name) => name !== "gate" && name !== "push" && name !== "pull_request");
   expect(jobs).toContain("windows");
+  expect(jobs).not.toContain("lint");
+  expect(jobs).not.toContain("bundle");
+  expect(jobs).toContain("bundle-arm64");
   expect(
     workflow
       .match(/  gate:\n    needs:\s+\[([^\]]+)\]/)?.[1]
@@ -173,6 +176,105 @@ test("gate depends on every job, including Windows", () => {
       .filter(Boolean)
       .sort(),
   ).toEqual(jobs.sort());
+});
+
+test("merged job flags cover lint alone, build with lint, bundle alone and package with bundle", () => {
+  expect(mergedJobFlags(none)).toMatchObject({
+    build_job: false,
+    lint: false,
+    build: false,
+    package_job: false,
+    package: false,
+    bundle: false,
+    bundle_only: false,
+  });
+  expect(mergedJobFlags({ ...none, lint: true })).toMatchObject({
+    build_job: true,
+    lint: true,
+    build: false,
+  });
+  expect(mergedJobFlags({ ...none, lint: true, build: true })).toMatchObject({
+    build_job: true,
+    lint: true,
+    build: true,
+  });
+  expect(mergedJobFlags({ ...none, bundle: true })).toMatchObject({
+    package_job: true,
+    package: false,
+    bundle: true,
+    bundle_only: true,
+  });
+  expect(mergedJobFlags({ ...none, package: true, bundle: true })).toMatchObject({
+    package_job: true,
+    package: true,
+    bundle: true,
+    bundle_only: false,
+  });
+  expect(mergedJobFlags({ ...none, package: true })).toMatchObject({
+    package_job: true,
+    package: true,
+    bundle: false,
+    bundle_only: false,
+  });
+});
+
+test("changing only the test shard script or duration table runs the tests", () => {
+  for (const path of [
+    "scripts/test-durations.json",
+    "scripts/test-shard.ts",
+    "scripts/test-shards.ts",
+  ]) {
+    expect(jobsForPaths([path]).test).toBe(true);
+    expect(jobsForPaths([path]).lint).toBe(true);
+  }
+});
+
+test("build runs lint first, package runs bundle check, and each cache key saves from one job", () => {
+  const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
+  const buildJob = workflow.split("\n  build:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
+  expect(buildJob).toContain("if: needs.changes.outputs.build_job == 'true'");
+  const lintPos = buildJob.indexOf("run: pnpm lint");
+  const buildPos = buildJob.indexOf("run: pnpm build");
+  expect(lintPos).toBeGreaterThan(-1);
+  expect(buildPos).toBeGreaterThan(lintPos);
+
+  const packageJob = workflow.split("\n  package:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
+  expect(packageJob).toContain("if: needs.changes.outputs.package_job == 'true'");
+  expect(packageJob).toContain('run: pnpm package --build "${BUILD_ID:0:12}"');
+  expect(packageJob).toContain("if: needs.changes.outputs.bundle_only == 'true'");
+  expect(packageJob).toContain('run: pnpm bundle:server --build "${BUILD_ID:0:12}"');
+  expect(packageJob).toContain("run: pnpm check:bundle");
+  expect(packageJob).toContain("name: whaleshark-server-linux-x64");
+  expect(packageJob).toContain(
+    "path: apps/server/dist/bundle/whaleshark-server-*-linux-x64.tar.gz",
+  );
+
+  const jobBlocks = workflow
+    .split("\njobs:\n")[1]!
+    .split(/\n(?=  [\w-]+:\n)/)
+    .map((block) => {
+      const match = /^  ([\w-]+):\n([\s\S]*)$/.exec(block);
+      return match ? ([match[1]!, match[2]!] as const) : undefined;
+    })
+    .filter((entry): entry is readonly [string, string] => entry !== undefined);
+  const saveJobsByCache = new Map<string, string[]>();
+  for (const [name, body] of jobBlocks) {
+    const runner = /runs-on:\s*(\S+)/.exec(body)?.[1] ?? "unknown";
+    if (body.includes('save-cache: "true"')) {
+      const key = `pnpm:${runner}`;
+      saveJobsByCache.set(key, [...(saveJobsByCache.get(key) ?? []), name!]);
+    }
+    for (const match of body.matchAll(
+      /uses: actions\/cache@[a-f0-9]{40}[^\n]*\n(?:[ \t]+(?:if|id|continue-on-error):[^\n]*\n)*[ \t]+with:\n[ \t]+path:[^\n]*\n[ \t]+key:\s*([^\n]+)/g,
+    )) {
+      const key = `${runner}:${match[1]!.trim()}`;
+      saveJobsByCache.set(key, [...(saveJobsByCache.get(key) ?? []), name!]);
+    }
+  }
+  expect(saveJobsByCache.size).toBeGreaterThan(0);
+  for (const [key, writers] of saveJobsByCache) {
+    expect(writers, `cache ${key} has multiple savers`).toHaveLength(1);
+  }
 });
 
 test("Windows uses the path decision and the read-only pull request workflow", () => {
