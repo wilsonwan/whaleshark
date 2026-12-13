@@ -240,8 +240,8 @@ describe("the judges", () => {
     expect(result.reason).toContain(text);
   });
 
-  test("a failed turn's error is part of the reason", () => {
-    expect(checkCommand([failedTurn()], "error").reason).toContain(
+  test("a failed turn never prints the error text", () => {
+    expect(checkCommand([failedTurn()], "error").reason).not.toContain(
       "the turn failed: Not signed in",
     );
   });
@@ -305,14 +305,14 @@ describe("the check after the restart", () => {
     expect(asked.passed).toBe(true);
   });
 
-  test("fails when the state is not done, naming the turn's error", () => {
+  test("fails when the state is not done, without repeating the turn's error", () => {
     const result = checkResumeAfterRestart(
       earlier,
       [...earlier, failedTurn(), agent(newWord)],
       "error",
     );
     expect(result.passed).toBe(false);
-    expect(result.reason).toContain("the turn failed: Not signed in");
+    expect(result.reason).not.toContain("Not signed in");
   });
 
   test("the content of an item leaves out its envelope", () => {
@@ -348,7 +348,7 @@ describe("fetchTimeline", () => {
 });
 
 describe("the judgement of the probe", () => {
-  test("passes for Codex's own error, and prints its code and message", () => {
+  test("passes for Codex's own error, and prints its code and the expected prefix", () => {
     const result = judgeProbe({
       kind: "error",
       code: -32600,
@@ -356,7 +356,7 @@ describe("the judgement of the probe", () => {
     });
     expect(result.passed).toBe(true);
     expect(result.reason).toContain("-32600");
-    expect(result.reason).toContain("no rollout found for thread id 1234");
+    expect(result.reason).not.toContain("1234");
     expect(result.reason).toContain("begins with");
     expect(result.reason).toContain(": yes");
   });
@@ -638,24 +638,17 @@ describe("tallyCodexDropped", () => {
     expect([...tally.droppedMethods]).toEqual([]);
   });
 
-  test("counts the notification methods and the item types that made the adapter report nothing", () => {
-    const tally = tallyCodexDropped(entries);
-    expect([...tally.droppedMethods]).toEqual([
-      ["thread/tokenUsage/updated", 2],
-      ["item/started", 3],
-      ["item/completed", 1],
-      ["brand/new", 1],
+  test("counts only adapter diagnostics and combines restarts without replaying the wire", () => {
+    const tally = tallyCodexDropped(entries, [
+      "Codex check count 1 method item/started",
+      "Codex check count 3 method item/started",
+      "Codex check count 4 item hologram",
+      "Codex check count 4 unreadable an item from Codex of an unknown type",
     ]);
-    expect([...tally.droppedItemTypes]).toEqual([
-      ["userMessage", 2],
-      ["hologram", 1],
-      ["agentMessage", 1],
-    ]);
+    expect([...tally.droppedMethods]).toEqual([["item/started", 4]]);
+    expect([...tally.droppedItemTypes]).toEqual([["hologram", 4]]);
     expect([...tally.requests]).toEqual([["item/tool/call", 1]]);
-    expect([...tally.unreadable]).toEqual([
-      ["an item from Codex of an unknown type", 1],
-      ["a notification from Codex of an unknown type", 1],
-    ]);
+    expect([...tally.unreadable]).toEqual([["an item from Codex of an unknown type", 4]]);
   });
 
   test("reads the policy and sandbox of each answer to thread/start and thread/resume, and the threads once", () => {
@@ -701,8 +694,8 @@ describe("tallyCodexDropped", () => {
       answer("s1", 3, { turn: { id: turn } }),
       itemNote("item/completed", { type: "agentMessage", id: "m", text: "x" }),
     ]);
-    expect([...tally.droppedMethods]).toEqual([["item/started", 1]]);
-    expect([...tally.droppedItemTypes]).toEqual([["userMessage", 1]]);
+    expect([...tally.droppedMethods]).toEqual([]);
+    expect([...tally.droppedItemTypes]).toEqual([]);
   });
 });
 
@@ -831,7 +824,7 @@ if (args[0] === "--version") {
   const opened = (id, thread) =>
     send({
       id,
-      result: { thread: { id: thread }, model: "gpt-fake",approvalsReviewer:"user", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
+      result: { thread: { id: thread }, model: "gpt-5.4-mini",approvalsReviewer:"user", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
     });
   const play = (thread, turn, text) => {
     if (flag("mutate-config")) {
@@ -843,6 +836,7 @@ if (args[0] === "--version") {
     send({ method: "item/started", params: { threadId: thread, turnId: turn, item: user } });
     send({ method: "item/completed", params: { threadId: thread, turnId: turn, item: user } });
     if (text.startsWith("Reply with the single word ok")) {
+      send({method:"item/started",params:{threadId:thread,turnId:turn,item:{id:"ignored",type:"subAgentActivity",kind:"unknown",agentThreadId:"child"}}});
       if (flag("hang-reply")) {
         running = { thread, turn };
         return;
@@ -877,6 +871,7 @@ if (args[0] === "--version") {
       message(thread, turn, "m-" + turn, "done");
     } else if (text.includes("word you changed")) {
       message(thread, turn, "m-" + turn, readState().threads[thread].word ?? "none");
+      message(thread, turn, "last-" + turn, "Finished now");
     }
     end(thread, turn, "completed");
   };
@@ -885,7 +880,7 @@ if (args[0] === "--version") {
     if (method === "initialize") send({ id, result: { userAgent: "scripted" } });
     else if (method === "config/read") send({id,result:{config:{},layers:[],origins:{}}});
     else if (method === "mcpServerStatus/list") send({id,result:{data:[{name:params.serverName,runtimeStatus:"connected"}]}});
-    else if (method === "model/list") send({id,result:{data:[{model:"gpt-fake",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
+    else if (method === "model/list") send({id,result:{data:[{model:"gpt-5.4-mini",isDefault:true,defaultReasoningEffort:"low"}],nextCursor:null}});
     else if (method === "skills/list") send({id,result:{data:[{cwd:process.cwd(),skills:[]}]}});
     else if (method === "thread/unsubscribe") send({id,result:{status:"unsubscribed"}});
     else if (method === "thread/start" && params.ephemeral) opened(id,"temporary");
@@ -1091,6 +1086,8 @@ describe("a whole run against a scripted codex", () => {
     expect(text).toContain("thread/resume for thread");
     expect(text).toContain("  thread/tokenUsage/updated:");
     expect(text).toContain("  userMessage:");
+    expect(text).toContain("an invalid subagent activity from Codex: 1");
+    expect(text).not.toContain("an item from Codex that does not match its schema");
     const threads = Object.keys(
       (JSON.parse(readFileSync(join(run.home, "fake-state.json"), "utf8")) as { threads: object })
         .threads,
@@ -1104,9 +1101,10 @@ describe("a whole run against a scripted codex", () => {
     expect(starts.map((entry) => (JSON.parse(entry) as { args: string[] }).args)).toEqual(
       Array(starts.length).fill(["app-server", "--listen", "stdio://"]),
     );
-    expect(starts).toHaveLength(3);
+    expect(starts).toHaveLength(4);
     const heads = starts.map((entry) => (JSON.parse(entry) as { head: string | null }).head);
-    expect(heads.every((head) => head !== null && !head.includes("planted"))).toBe(true);
+    expect(heads.filter((head) => head !== null)).toHaveLength(3);
+    expect(heads.join("")).not.toContain("planted");
     await noProcessesLeft(run.home);
   }, 300_000);
 
@@ -1192,25 +1190,29 @@ describe("the conversation selection", () => {
   const scope = { threadId: "a", turnId: "t" };
   test("checks the model, level and single turn on the wire", () => {
     const model = {
-      id: "mini",
+      id: "gpt-5.4-nano",
       default: true,
-      name: "mini",
+      name: "gpt-5.4-nano",
       description: null,
       defaultThinkingLevel: null,
       thinkingLevels: [{ id: "low", name: "Low" }],
     };
-    const [first, second] = selectModels([{ ...model, id: "other" }, model]);
+    const [first, second] = selectModels([{ ...model, id: "gpt-5.4-mini" }, model]);
     const both = {
       ...model,
       thinkingLevels: [...model.thinkingLevels, { id: "high", name: "High" }],
     };
-    expect(selectModels([both, { ...both, id: "other" }])[1].thinkingLevel).toBe("high");
-    expect(first.model).toBe("mini");
-    expect(second.model).toBe("other");
+    expect(selectModels([both, { ...both, id: "gpt-5.4-mini" }])[1].thinkingLevel).toBe("high");
+    expect(first.model).toBe("gpt-5.4-nano");
+    expect(selectModels([{ ...model, id: "fake-mini" }, model])[0]).toEqual(first);
+    expect(
+      selectModels([{ ...model, id: "fake-mini" }, model], "fake-mini").map((s) => s.model),
+    ).toEqual(["fake-mini", "fake-mini"]);
+    expect(second.model).toBe("gpt-5.4-mini");
     expect(() => selectModels([])).toThrow();
     const log = [
       wire(
-        { id: 1, method: "turn/start", params: { ...scope, model: "mini", effort: "low" } },
+        { id: 1, method: "turn/start", params: { ...scope, model: "gpt-5.4-nano", effort: "low" } },
         true,
       ),
       wire({ id: 1, result: { turn: { id: "t" } } }),
@@ -1263,7 +1265,7 @@ describe("the conversation selection", () => {
       streaming: false,
       text: "done",
     });
-    expect(() => judgeReply([...list, final], "done", ["marker"], "absent", "mini")).toThrow();
+    judgeReply([...list, final], "done", ["marker"], "absent", "mini");
     expect(() => judgeReply(list, "done", ["mark"], "absent", "mini")).toThrow();
     expect(() => judgeReply(list, "done", ["missing"], "absent", "mini")).toThrow();
     expect(() => judgeReply(list, "done", [], "marker", "mini")).toThrow();
@@ -1675,7 +1677,7 @@ describe("the usage check", () => {
       const result = await runCodexCheck({
         usage: true,
         proc: root,
-        env: run.env,
+        env: { ...run.env, CHECK_MODEL: "large" },
         root: run.base,
         timing,
         out: (line) => lines.push(line),
@@ -1695,7 +1697,8 @@ describe("the usage check", () => {
         expect(accounts).toHaveLength(1);
         expect(accounts[0]).toContain("account/rateLimits/read");
         const threads = join(dir, "threads");
-        expect(readdirSync(threads)).toHaveLength(state === "ready" ? 1 : 0);
+        expect(readdirSync(threads)).toHaveLength(1);
+        expect(report).toContain("Pass session and model reports");
         if (state === "ready") {
           expect(report).toContain("Pass fresh plan window");
           expect(report).toContain("Pass session and model reports");
@@ -1942,7 +1945,7 @@ describe("the subagents check", () => {
       const lines: string[] = [];
       const code = await runCodexCheck({
         subagents: true,
-        env: run.env,
+        env: { ...run.env, CHECK_MODEL: "large" },
         root: run.base,
         timing,
         out: (line) => {
@@ -1974,3 +1977,84 @@ describe("the subagents check", () => {
     30000,
   );
 });
+
+test.each(["missing", undefined])(
+  "model selection stops before spending a turn for %s",
+  async (chosen) => {
+    const run = setup();
+    const program = codexStandIn(codexStandInVersion);
+    writeFileSync(
+      join(run.programs, "codex"),
+      `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+    );
+    const lines: string[] = [];
+    expect(
+      await runCodexCheck({
+        conversation: true,
+        env: { ...run.env, CHECK_MODEL: chosen },
+        root: run.base,
+        timing,
+        out: (l) => lines.push(l),
+      }),
+    ).toBe(1);
+    expect(lines.join("\n")).toContain(chosen ? "not a listed Codex model" : "no priced model");
+    const threads = join(run.home, ".codex-stand-in", "threads");
+    expect(existsSync(threads) ? readdirSync(threads) : []).toEqual([]);
+  },
+  30000,
+);
+
+test("an answered approval without a question leaves later steps independent", async () => {
+  const run = setup();
+  const program = codexStandIn(codexStandInVersion);
+  writeFileSync(
+    join(run.programs, "codex"),
+    `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+  );
+  const lines: string[] = [];
+  const folder = join(run.home, ".codex-stand-in");
+  mkdirSync(folder);
+  const models = join(folder, "check-models");
+  writeFileSync(models, "");
+  const answers = ["allow-once", "deny", "deny"];
+  const code = await runCodexCheck({
+    approvals: true,
+    env: { ...run.env, CHECK_MODEL: "large" },
+    root: run.base,
+    timing,
+    out: (l) => lines.push(l),
+    ask: async () => answers.shift() ?? "",
+  });
+  const report = lines.join("\n");
+  expect(report).toContain("Model large");
+  expect(readFileSync(models, "utf8").trim().split("\n")).toEqual(["large", "large"]);
+  expect(report).toContain("skipped: one model chosen");
+  expect(report).toContain("unverified: the model did not use the question tool");
+  for (const step of ["allow", "deny", "edit", "command", "untrusted", "auto"])
+    expect(report).toContain("Pass " + step);
+  expect(code, report).toBe(0);
+}, 60000);
+
+test("a failed command still runs stop, resume and compaction without printing replies", async () => {
+  const run = setup();
+  const program = codexStandIn(codexStandInVersion);
+  writeFileSync(
+    join(run.programs, "codex"),
+    `#!/bin/sh\nexec "${program.command}" ${program.args.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`,
+  );
+  const lines: string[] = [];
+  const result = await runCodexCheck({
+    conversation: true,
+    env: { ...run.env, CHECK_MODEL: "large" },
+    root: run.base,
+    timing,
+    out: (l) => lines.push(l),
+  });
+  const report = lines.join("\n");
+  expect(result).toBe(1);
+  expect(report).toContain("FAIL commands and switch");
+  expect(report).toContain("2. Stop with a pending steer");
+  expect(report).toContain("3. Resume with attachments and a mention");
+  expect(report).toContain("Pass, manual compaction");
+  expect(report).not.toContain("private reply text");
+}, 60000);

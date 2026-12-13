@@ -1,3 +1,4 @@
+import { writeSync } from "node:fs";
 import { LineSplitter } from "./agent-process.ts";
 import { cutString } from "./item-size.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -28,6 +29,21 @@ export const supportedRequests = new Set([
   userInput,
   elicitation,
 ]);
+
+const checkCounts = new Map<string, number>();
+export function countCodexDrop(category: "method" | "item" | "unreadable", value: string) {
+  if (process.env.WHALESHARK_CODEX_CHECK !== "1") return;
+  const name =
+    category === "unreadable" ? value : /^[a-zA-Z0-9_./-]{1,60}$/u.test(value) ? value : "(other)";
+  let key = category + " " + name;
+  if (checkCounts.size >= 256 && !checkCounts.has(key)) key = category + " (other)";
+  if (!checkCounts.size)
+    process.once("exit", () => {
+      for (const [label, n] of checkCounts)
+        writeSync(2, "Codex check count " + n + " " + label + "\n");
+    });
+  checkCounts.set(key, (checkCounts.get(key) ?? 0) + 1);
+}
 
 export type RpcId = number | string;
 export type Fields = Readonly<Record<string, unknown>>;
@@ -82,7 +98,14 @@ export class CodexRpc {
   #ended = false;
 
   constructor(options: CodexRpcOptions) {
-    this.#options = options;
+    const drop = options.drop;
+    this.#options = {
+      ...options,
+      drop: (reason) => {
+        countCodexDrop("unreadable", reason);
+        drop(reason);
+      },
+    };
     let object: boolean | undefined;
     this.#lines = new LineSplitter(
       maxCodexLine,
@@ -92,7 +115,7 @@ export class CodexRpc {
       },
       () => {
         options.rawLog("(a line over 16 MiB was left out)");
-        options.drop("a line from Codex over 16 MiB");
+        this.#options.drop("a line from Codex over 16 MiB");
         if (object !== false) options.onOverflow?.();
         object = undefined;
       },
@@ -214,14 +237,23 @@ export class CodexRpc {
       (typeof id === "string" && id.length <= maxRequestIdLength);
     const reply = typeof id === "number" ? this.#pending.get(id)?.method : undefined;
     const params = isFields(message.params) ? message.params : {};
-    if (
+    if (isFields(params.item) && params.item.type === "subAgentActivity") {
+      const { type, kind } = params.item;
+      this.#options.rawLog(
+        JSON.stringify({
+          method,
+          params: {
+            item: { type, kind: kind === "started" || kind === "completed" ? kind : undefined },
+          },
+        }),
+      );
+    } else if (
       this.#options.mainThread &&
       typeof method === "string" &&
       !incoming &&
       (method === "thread/started" ||
         (typeof params.threadId === "string" && params.threadId !== this.#options.mainThread()) ||
-        (isFields(params.item) &&
-          (params.item.type === "collabAgentToolCall" || params.item.type === "subAgentActivity")))
+        (isFields(params.item) && params.item.type === "collabAgentToolCall"))
     )
       this.#options.rawLog(JSON.stringify({ method }));
     else if (

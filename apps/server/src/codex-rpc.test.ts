@@ -559,5 +559,9 @@ test("without a tool grant, direct and nested collaboration details stay out of 
   );
   expect(notifications.at(-1)).toMatchObject(["turn/completed", { turn: { items } }]);
   expect(raw).toHaveLength(3);
+  expect(JSON.parse(raw[0]!)).toEqual({
+    method: "item/completed",
+    params: { item: { type: "subAgentActivity", kind: "started" } },
+  });
   expect(raw.join("")).not.toContain("private");
 });

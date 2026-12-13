@@ -12,7 +12,7 @@ import {
 import { CodexUsage } from "./codex-usage.ts";
 import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
-import { isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
+import { countCodexDrop, isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
 import { cutString, fitContent } from "./item-size.ts";
 
 export const codexAuthor = "Codex";
@@ -93,7 +93,6 @@ const unshownItems: ReadonlySet<string> = new Set([
   "exitedReviewMode",
   "functionCallOutput",
   "hookPrompt",
-  "subAgentActivity",
   "sleep",
   "imageGeneration",
 ]);
@@ -209,6 +208,14 @@ export class CodexMapping {
   #pendingEnd: ReportedTurnEnd | undefined;
 
   constructor(sink: MappingSink, open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference">) {
+    const drop = sink.drop.bind(sink);
+    sink = {
+      ...sink,
+      drop(reason) {
+        countCodexDrop("unreadable", reason);
+        drop(reason);
+      },
+    };
     this.#usage = new CodexUsage(sink, open);
     this.subagents = new CodexSubagents(sink);
     this.#sink = sink;
@@ -370,6 +377,7 @@ export class CodexMapping {
       case "turn/completed":
         return this.#turnCompleted(params);
       default: {
+        countCodexDrop("method", method);
         if (unshownNotifications.has(method)) return;
         this.#sink.drop("a notification from Codex of an unknown type");
       }
@@ -444,14 +452,21 @@ export class CodexMapping {
     const { type } = item;
     const key = itemKey(turn, id);
     if (type === "userMessage") {
+      if (!item.clientId) {
+        countCodexDrop("method", "item/" + phase);
+        countCodexDrop("item", type);
+      }
       const client = boundedId(item.clientId);
       if (client && !this.#open.has(key) && Array.isArray(item.content))
         this.#sink.receipt?.(client);
       return;
     }
+    if (type === "subAgentActivity") return this.subagents.activity(item);
     if (type === "contextCompaction") return this.#compact(key, phase);
     const reader = typeof type === "string" ? itemReaders.get(type) : undefined;
     if (typeof type !== "string" || reader === undefined) {
+      countCodexDrop("method", "item/" + phase);
+      countCodexDrop("item", typeof type === "string" ? type : "");
       if (typeof type === "string" && unshownItems.has(type)) return;
       return this.#sink.drop("an item from Codex of an unknown type");
     }
@@ -513,7 +528,7 @@ export class CodexMapping {
     const model = this.#captured === undefined ? this.#usageModel : this.#captured;
     if (this.#usage.record(isFields(usage) ? usage.total : undefined, model) !== "duplicate")
       this.#captured = undefined;
-    if (!isFields(usage) || !isFields(usage.last)) return;
+    if (!isFields(usage) || !isFields(usage.last)) return countCodexDrop("method", method);
     const used = usage.last.totalTokens;
     const limit = usage.modelContextWindow;
     if (!isInteger(used) || used < 0 || !isInteger(limit) || limit < 1) return;

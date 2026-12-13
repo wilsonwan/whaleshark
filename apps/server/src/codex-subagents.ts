@@ -49,6 +49,7 @@ interface Child {
   content: Subagent;
   updates: SubagentProgress;
   report?: Report;
+  activityTurn?: string;
   reused: boolean;
   previousResult?: string | null;
 }
@@ -148,6 +149,9 @@ export class CodexSubagents {
   }
 
   finish() {
+    for (const child of this.#children.values())
+      if (child.activityTurn === this.#turn && !child.run.end)
+        this.#end(child.run, "stopped", child);
     for (const spawn of this.#spawns.values()) if (!spawn.matched) spawn.show?.();
     if (this.#omitted.size) this.#sink.report(omittedSubagents(this.#omitted.size));
     this.#reset();
@@ -206,7 +210,11 @@ export class CodexSubagents {
     const state = item.agentsStates[thread];
     if (!isFields(state) || state.status !== "completed" || typeof state.message !== "string")
       return;
-    const text = this.#text(state.message, limits.result + 1, scrub);
+    return this.#report(state.message, scrub);
+  }
+
+  #report(message: string, scrub: (text: string) => string) {
+    const text = this.#text(message, limits.result + 1, scrub);
     const result = cutString(text, limits.result);
     return { result, resultCut: result !== text };
   }
@@ -275,6 +283,64 @@ export class CodexSubagents {
       candidate.name = this.#text(name, limits.name, this.#scrubber({ senderThreadId: id }));
   }
 
+  activity(item: Fields) {
+    const { agentThreadId: id, kind, agentPath, model } = item;
+    if (
+      !validThread(id) ||
+      id === this.#main ||
+      id === this.#lookup ||
+      (kind !== "started" && kind !== "completed")
+    )
+      return this.#sink.drop("an invalid subagent activity from Codex");
+    const child = this.#children.get(id);
+    if (kind === "completed") {
+      if (child?.parent === this.#main && child.activityTurn === this.#turn)
+        this.#end(child.run, "done", child);
+      return;
+    }
+    if (child) {
+      if (!child.run.end && child.parent === this.#main) child.activityTurn = this.#turn;
+      return;
+    }
+    const candidate = this.#candidates.get(id);
+    const waiting = this.#waiting.get(id);
+    if (
+      this.#invalid.has(id) ||
+      this.#omitted.has(id) ||
+      candidate?.ambiguous ||
+      (candidate?.parent && candidate.parent !== this.#main) ||
+      (waiting && waiting.spawn.sender !== this.#main)
+    )
+      return;
+    if (waiting) this.#matched(waiting.spawn);
+    this.#waiting.delete(id);
+    this.#candidates.delete(id);
+    const scrub = this.#scrubber({ senderThreadId: id });
+    const name =
+      typeof agentPath === "string" ? agentPath.slice(agentPath.lastIndexOf("/") + 1) : "";
+    const run = candidate?.run ?? {
+      turn: "",
+      start: this.#clock.now(),
+      tools: new Set<string>(),
+      baseline: 0,
+    };
+    if (run.turn && !run.end) this.#authorise(id, run.turn);
+    this.#publish(
+      id,
+      run,
+      this.#main,
+      {
+        name: name.trim() ? this.#text(name, limits.name, scrub) : (candidate?.name ?? null),
+        description: typeof model === "string" ? this.#text(model, limits.description, scrub) : "",
+        depth: 1,
+      },
+      undefined,
+      waiting?.report,
+    );
+    const announced = this.#children.get(id);
+    if (announced) announced.activityTurn = this.#turn;
+  }
+
   observe(method: string, params: Fields) {
     const { threadId, thread, turn, turnId, item } = params;
     if (method === "thread/started" && isFields(thread)) return this.#threadStarted(thread);
@@ -297,6 +363,11 @@ export class CodexSubagents {
         baseline: child ? child.run.total : 0,
       };
       if (child) {
+        if (!child.run.turn) {
+          child.run.turn = run.turn;
+          if (!child.run.end) this.#authorise(threadId, run.turn);
+          return;
+        }
         this.#end(child.run, "stopped", child);
         return this.#publish(threadId, run, child.parent, child.content, child);
       }
@@ -328,7 +399,26 @@ export class CodexSubagents {
     )
       this.#extraStarts.set(threadId, undefined);
     const run = child?.run ?? this.#candidates.get(threadId)?.run;
-    if (!run || run.end) return;
+    if (!run) return;
+    if (
+      child?.activityTurn &&
+      method === "turn/completed" &&
+      isFields(turn) &&
+      turn.id === run.turn &&
+      turn.status === "completed" &&
+      Array.isArray(turn.items) &&
+      !child.report &&
+      (!run.end || run.end.status === "done")
+    ) {
+      const final: unknown = turn.items.findLast(
+        (i: unknown) => isFields(i) && i.type === "agentMessage" && i.phase === "final_answer",
+      );
+      if (isFields(final) && typeof final.text === "string") {
+        child.report = this.#report(final.text, this.#scrubber({ senderThreadId: threadId }));
+        if (run.end) this.#change(child);
+      }
+    }
+    if (run.end) return;
     if (method === "thread/closed") return this.#end(run, "stopped", child);
     if (method === "turn/completed" && isFields(turn) && turn.id === run.turn) {
       if (turn.status === "completed") this.#end(run, "done", child);
@@ -432,6 +522,8 @@ export class CodexSubagents {
     if (room) this.#spawns.set(key, spawn);
     const verified = this.#starter(spawn);
     for (const id of ids) {
+      const existing = this.#children.get(id);
+      if (existing?.activityTurn === turn && existing.parent === sender) this.#matched(spawn);
       if (
         id === this.#lookup ||
         this.#children.has(id) ||

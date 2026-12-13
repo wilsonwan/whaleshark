@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
@@ -1052,14 +1054,65 @@ export const standInScripts: Record<string, StandInScript> = {
     await finish(player);
   },
   async "subagent-check"(player) {
-    await begin(player, "subagent-check");
-    const child = childRun(player, "check-child");
-    await spawnChildren(player, ["check-child"]);
-    await child.start();
+    await player.answerTurn();
+    const rootTurnId = player.turn;
+    const agentThreadId = "check-child";
+    const childTurn = "child-turn";
+    const started = (threadId: string, id: string) =>
+      player.notify("turn/started", { threadId, turn: { id, rootTurnId, status: "inProgress" } });
+    const completed = (threadId: string, id: string, message: string) =>
+      player.notify("turn/completed", {
+        threadId,
+        turn: {
+          id,
+          rootTurnId,
+          items: [{ type: "agentMessage", id: message, text: "OK", phase: "final_answer" }],
+          itemsView: "summary",
+          status: "completed",
+          error: null,
+        },
+      });
+    const event = (phase: string, item: Fields) =>
+      player.notify("item/" + phase, { item, threadId: player.thread, turnId: rootTurnId });
+    const activity = (kind: "started" | "completed", phase: "started" | "completed") => {
+      const opening = kind === "started";
+      const startedAtMs = opening ? 1797156745219 : 1797156747149;
+      return event(phase, {
+        type: "subAgentActivity",
+        model: opening ? player.params.model : null,
+        reasoningEffort: opening ? "medium" : null,
+        id: opening ? "call_a" : "subagent-completed-" + childTurn,
+        kind,
+        agentThreadId,
+        agentPath: "/root/report_ok",
+        startedAtMs,
+        completedAtMs: phase === "started" ? null : startedAtMs,
+      });
+    };
+    const wait = (phase: "started" | "completed") =>
+      event(phase, {
+        type: "collabAgentToolCall",
+        id: "call_b",
+        tool: "wait",
+        status: phase === "started" ? "inProgress" : "completed",
+        senderThreadId: player.thread,
+        receiverThreadIds: [],
+        prompt: null,
+        model: null,
+        reasoningEffort: null,
+        agentsStates: {},
+      });
+    await started(player.thread, rootTurnId);
+    await activity("started", "started");
+    await activity("started", "completed");
+    await started(agentThreadId, childTurn);
+    await wait("started");
     await player.waitForFile(releaseFileName);
-    await child.turn("completed");
-    await childReports(player, { "check-child": "private report" });
-    await finish(player);
+    await activity("completed", "started");
+    await completed(agentThreadId, childTurn, "msg_c");
+    await activity("completed", "completed");
+    await wait("completed");
+    await completed(player.thread, rootTurnId, "msg_d");
   },
   async subagent(player) {
     const sub = `${player.thread}-sub`;
@@ -1276,6 +1329,38 @@ export const standInScripts: Record<string, StandInScript> = {
   async ask(player) {
     await begin(player, "ask");
     await say(player, [await commandRequest(player, "pwd", "ask")], true);
+    await finish(player);
+  },
+  "check-no-command": (player) => playOne(player, "check-no-command", ["private reply text"]),
+  async "check-pwd"(player) {
+    await begin(player, "check-pwd");
+    await runCommand(
+      player,
+      "pwd",
+      [player.folder + "\n"],
+      { status: "completed", exitCode: 0 },
+      true,
+    );
+    await finish(player);
+  },
+  async "check-edit"(player) {
+    await begin(player, "check-edit");
+    const text = String((player.params.input as Fields[])[0]?.text);
+    const file =
+      ["allow.txt", "deny.txt", "edit.txt"].find((name) =>
+        text.includes(join(player.folder, name) + " "),
+      ) ?? "outside.txt";
+    const path = join(player.folder, file === "outside.txt" ? ".." : ".", file);
+    const id = player.itemId();
+    const edit = (status: string) => fileChange(id, path, { type: "add" }, "checked\n", status);
+    await item(player, "started", edit("inProgress"));
+    let granted = file === "edit.txt";
+    if (!granted) {
+      const answer = await player.ask("item/fileChange/requestApproval", scope(player, id));
+      granted = "result" in answer && (answer.result as Fields).decision === "accept";
+    }
+    if (granted && file !== "outside.txt") await writeFile(path, "checked\n", { flag: "wx" });
+    await item(player, "completed", edit(granted ? "completed" : "declined"));
     await finish(player);
   },
   async "ask-edit"(player) {
@@ -1500,6 +1585,13 @@ export const standInScripts: Record<string, StandInScript> = {
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 export function standInScriptName(text: string): string {
+  if (
+    text.startsWith("Run shell commands one at a time.") ||
+    text.startsWith("Run sleep 8 as one shell command")
+  )
+    return "check-no-command";
+  if (text.startsWith("Run only pwd, then reply with the instruction marker")) return "check-pwd";
+  if (text.startsWith("Use apply_patch once to create ")) return "check-edit";
   if (text.startsWith("Spawn one subagent with the one-line task")) return "subagent-check";
   if (text === "Reply with just OK. Do not use tools.") return "usage-check";
   if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";

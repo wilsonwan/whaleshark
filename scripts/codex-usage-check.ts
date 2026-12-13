@@ -1,3 +1,4 @@
+import { checkModels, CheckFailure, Steps } from "./codex-conversation-check.ts";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { codexAdapter, installedCodex } from "../apps/server/src/codex.ts";
@@ -171,26 +172,30 @@ export async function checkUsage({
     out("Skipped limits and the usage turn. Codex is not ready and signed in.");
     throw new Error();
   }
-  const before = await codexProcesses(proc);
-  const start = nextLimitObservation();
-  const limits = await adapter.readLimits!(options);
-  const after = await codexProcesses(proc);
-  if (
-    !limits.observed ||
-    limits.observed <= start ||
-    !limits.windows.length ||
-    [...after].some((id) => !before.has(id))
-  )
-    throw new Error();
-  out(
-    "Pass fresh plan window. No thread, turn or MCP startup reported and no new Codex process left running.",
-  );
+  const [choice] = await checkModels(client, env.CHECK_MODEL, out);
+  const steps = new Steps(out);
+  await steps.run("plan limits", async () => {
+    const before = await codexProcesses(proc);
+    const start = nextLimitObservation();
+    const limits = await adapter.readLimits!(options);
+    const after = await codexProcesses(proc);
+    if (
+      !limits.observed ||
+      limits.observed <= start ||
+      !limits.windows.length ||
+      [...after].some((id) => !before.has(id))
+    )
+      throw new CheckFailure("expected a fresh plan window and no new Codex process");
+    out(
+      "Pass fresh plan window. No thread, turn or MCP startup reported and no new Codex process left running.",
+    );
+  });
   out("Skipped spending a reset. Unverified live limit stops and per-turn dollar cost.");
   const directory = await client.call("directory.subscribe", {});
   view.applyEntities(directory.entities);
   const { project: added } = await client.call("projects.add", { path: project });
   await client.call("projects.setTrust", { project: added.id, trust: "trusted" });
-  const session = await openSession(client, view, added.id, "ask", timing, "codex");
+  const session = await openSession(client, view, added.id, "ask", timing, "codex", choice);
   await client.call("sessions.rename", { session, title: "Codex usage check" });
   out("One short turn will spend usage and may remain in Codex history.");
   const since = Date.now();
@@ -198,10 +203,15 @@ export async function checkUsage({
     "usage",
     "Reply with just OK. Do not use tools.",
   );
-  if ("failure" in turn || turn.state !== "done") throw new Error();
+  if ("failure" in turn || turn.state !== "done") {
+    out("Usage reports unverified: the usage turn did not finish");
+    throw new CheckFailure("expected the usage turn to finish done");
+  }
   const range = { since, until: Date.now() + 1, agent: "codex", project: added.id };
   const sessions = await client.call("usage.report", { ...range, by: "session" });
   const models = await client.call("usage.report", { ...range, by: "model" });
-  if (!judgeUsage(await read(), session, sessions, models)) throw new Error();
+  if (!judgeUsage(await read(), session, sessions, models))
+    throw new CheckFailure("expected both reports to match the turn token counts and costs");
   out("Pass session and model reports match the whole turn.");
+  steps.finish();
 }

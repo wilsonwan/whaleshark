@@ -143,3 +143,27 @@ test("Codex output ending retires the idle child before the session is resumed",
   expect(await play("subagent")).toBe("done");
   expect(await children()).toMatchObject([{ id: first.id, status: "stopped" }, { status: "done" }]);
 });
+
+test("the activity announcement stays running through wait and receives the child's summary", async () => {
+  const { client, session, items, children, release, log } = await open();
+  await client.client.call("sessions.send", { session, text: "subagent-check" });
+  await vi.waitFor(
+    async () =>
+      expect((await items()).filter((i) => i.kind === "tool")).toMatchObject([
+        { status: "running", tool: { name: "wait" } },
+      ]),
+    { timeout: 10000 },
+  );
+  const first = await children();
+  expect(first).toMatchObject([
+    { name: "report_ok", description: "codex-stand-in", status: "running" },
+  ]);
+  release();
+  await waitForState(client, session, "done");
+  const last = await children();
+  expect(last).toMatchObject([
+    { id: first[0]!.id, seq: first[0]!.seq, status: "done", result: "OK" },
+  ]);
+  expect(last[0]!.rev).toBeGreaterThan(first[0]!.rev);
+  expect(log()).not.toMatch(/check-child|report_ok|child-turn/u);
+});

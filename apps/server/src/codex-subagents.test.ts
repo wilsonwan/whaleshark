@@ -825,3 +825,82 @@ test("ten thousand conflicting identities close new pairings for this turn witho
   h.spawn("after");
   expect(h.latest().content.status).toBe("running");
 });
+
+function activity(
+  h: ReturnType<typeof setup>,
+  agentThreadId: unknown,
+  kind = "started",
+  extra: Fields = {},
+  turnId = "turn",
+) {
+  h.notify("item/started", {
+    threadId: "parent",
+    turnId,
+    item: { type: "subAgentActivity", id: "call", kind, agentThreadId, ...extra },
+  });
+}
+
+test("activity binds each child once and tolerates either announcement order", () => {
+  const h = setup();
+  h.call("spawn", ["one"]);
+  activity(h, "one");
+  activity(h, "one");
+  h.start("one");
+  activity(h, "two");
+  h.call("also", ["two"]);
+  h.start("two");
+  h.start("unknown");
+  h.end("unknown");
+  h.end("two", "failed");
+  activity(h, "two", "completed");
+  activity(h, "one", "other");
+  activity(h, undefined, "completed");
+  expect(h.drops).toHaveLength(2);
+  expect(h.revisions().map((e) => e.content.status)).toEqual(["running", "running", "failed"]);
+  h.end("one", "interrupted");
+  expect(h.latest().key).toBe(h.revisions()[0]!.key);
+  expect(h.latest().content.status).toBe("stopped");
+  h.finish();
+  expect(h.events.filter((e) => e.type === "item-added")).toHaveLength(2);
+});
+
+test("the turn summary alone finishes an activity and replay cannot reopen it", () => {
+  const h = setup();
+  activity(h, "one", "started", { agentPath: "/root/" + "a".repeat(101), model: "b".repeat(1001) });
+  expect(h.latest().content).toMatchObject({
+    name: "a".repeat(99) + "…",
+    description: "b".repeat(999) + "…",
+  });
+  h.start("one");
+  const finish = () =>
+    h.notify("turn/completed", {
+      threadId: "one",
+      turn: {
+        id: "run",
+        status: "completed",
+        items: [
+          { type: "agentMessage", text: "private", phase: "commentary" },
+          { type: "agentMessage", text: "OK", phase: "final_answer" },
+        ],
+      },
+    });
+  finish();
+  expect(h.latest().content).toMatchObject({ status: "done", result: "OK" });
+  h.finish();
+  h.next("again");
+  activity(h, "one", "started", {}, "again");
+  h.start("one");
+  finish();
+  activity(h, "one", "completed", {}, "again");
+  expect(h.revisions()).toHaveLength(2);
+});
+
+test("a completion announcement settles immediately and an unfinished activity stops at parent end", () => {
+  const h = setup();
+  activity(h, "one");
+  activity(h, "one", "completed");
+  expect(h.latest().content).toMatchObject({ status: "done", result: null });
+  activity(h, "two");
+  h.finish();
+  expect(h.latest().content.status).toBe("stopped");
+});
