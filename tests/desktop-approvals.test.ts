@@ -52,6 +52,8 @@ describe("approvals and permissions through a real server", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
 
     const started = await source.startSession({
@@ -153,6 +155,8 @@ describe("approvals and permissions through a real server", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
     });
   }, 60_000);
 });
