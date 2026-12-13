@@ -47,6 +47,8 @@ sealed class RequestDetails(val kind: String) {
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
 
+    data class Secret(val label: String, val reason: String?) : RequestDetails("secret")
+
     data class Trust(val folder: String, val why: String?) : RequestDetails("trust")
 }
 
@@ -112,6 +114,11 @@ private fun readDetails(f: Fields): RequestDetails =
         }
         "question" ->
             RequestDetails.Questions(f.list("questions", 1, Limits.MAX_QUESTIONS, ::readQuestion))
+        "secret" ->
+            RequestDetails.Secret(
+                f.text("label", Limits.MAX_SECRET_LABEL_LENGTH),
+                f.nullableText("reason", Limits.MAX_SECRET_REASON_LENGTH),
+            )
         "trust" ->
             RequestDetails.Trust(
                 f.text("folder", Limits.MAX_PATH_LENGTH),
@@ -136,8 +143,14 @@ internal fun readRequestItem(f: Fields): ItemContent.Request {
     if (!requestId.matches(id)) invalid(f.at("request"), "invalid request id")
     val details = readDetails(f.fields("details"))
     val outcome = f.enum<RequestOutcome>("outcome")
-    if (outcome == RequestOutcome.DISMISSED && details !is RequestDetails.Questions)
-        invalid(f.at("outcome"), "only questions may be dismissed")
+    if (details is RequestDetails.Secret) {
+        if (
+            f.json.keys !=
+                setOf("id", "seq", "rev", "time", "kind", "request", "details", "outcome")
+        )
+            invalid(f.path, "unexpected secret request fields")
+    } else if (outcome == RequestOutcome.DISMISSED && details !is RequestDetails.Questions)
+        invalid(f.at("outcome"), "unexpected dismissal")
     val answered = outcome == RequestOutcome.ANSWERED
     f.presentIf("choice", answered && details is RequestDetails.Approval)
     f.presentIf("answers", answered && details is RequestDetails.Questions)

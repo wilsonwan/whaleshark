@@ -122,8 +122,7 @@ internal class Timelines(
 
     fun remove(store: TimelineStore) = stores.remove(store.session, store)
 
-    fun current(session: String) =
-        stores[session]?.snapshot?.value?.takeIf { it.current && client.online != null }
+    fun current(session: String) = stores[session]?.currentSnapshot()
 }
 
 class TimelineStore
@@ -156,6 +155,11 @@ internal constructor(
     private val held = mutableListOf<TimelineChange>()
     private var heldBytes = 0
     private var overflow = false
+
+    internal fun currentSnapshot() =
+        snapshot.value.takeIf {
+            it.current && connection != null && connection === client.online
+        }
 
     fun setViewingPage(open: Boolean) {
         owner.scope.launch {

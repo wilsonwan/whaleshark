@@ -100,7 +100,11 @@ class ClientConnection(
         Hello(PROTOCOL_MAJOR.toLong(), features.toList(), AppInfo(ANDROID_APP_NAME, appVersion))
     private var decoder: FrameDecoder? = FrameDecoder()
 
-    private class Pending(val method: String, val continuation: CancellableContinuation<JsonObject>)
+    private class Pending(
+        val method: String,
+        val secret: Boolean,
+        val continuation: CancellableContinuation<JsonObject>,
+    )
 
     private val waiting = HashMap<Long, Pending>()
     private val listeners = mutableListOf<(KnownEvent) -> Unit>()
@@ -154,8 +158,9 @@ class ClientConnection(
                     waiting.size >= MAX_WAITING_CALLS -> CallFailure.TooManyWaiting
                     else -> {
                         val id = nextId++
-                        enqueue(encodeMessage(Request(id, method, params)))
-                        waiting[id] = Pending(method, continuation)
+                        val request = Request(id, method, params)
+                        enqueue(encodeMessage(request))
+                        waiting[id] = Pending(method, request.secret, continuation)
                         id
                     }
                 }
@@ -297,7 +302,11 @@ class ClientConnection(
                     }
                     is Reply.Failure -> { ->
                         continuation.resumeWithException(
-                            CallException(CallFailure.Server(message.error))
+                            CallException(
+                                CallFailure.Server(
+                                    if (pending.secret) message.error.forSecret() else message.error
+                                )
+                            )
                         )
                     }
                 }
@@ -365,3 +374,14 @@ private fun typeName(message: Message) =
 private fun cutToCodePoints(text: String, max: Int): String =
     if (text.codePointCount(0, text.length) <= max) text
     else text.substring(0, text.offsetByCodePoints(0, max))
+
+private fun ReplyError.forSecret(): ReplyError {
+    val safe =
+        when (code) {
+            ErrorCodes.REQUEST_CLOSED,
+            ErrorCodes.NOT_FOUND,
+            ErrorCodes.INVALID_PARAMS -> code
+            else -> ErrorCodes.INTERNAL
+        }
+    return ReplyError(safe, "The answer could not be sent.")
+}

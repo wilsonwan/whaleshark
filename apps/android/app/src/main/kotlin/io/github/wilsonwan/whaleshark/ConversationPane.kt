@@ -139,6 +139,14 @@ private fun ConversationBody(
                             val request = controls.request?.takeIf { it.summary == session.request }
                             if (session.request == null || request != null)
                                 key(request) {
+                                    if (request != null && request.summary.kind == "secret")
+                                        SecretSheet(
+                                            request,
+                                            connection,
+                                            row.agentName(sessions.agents),
+                                            row.project,
+                                            machine,
+                                        )
                                     RequestPanel(
                                         request,
                                         connection,

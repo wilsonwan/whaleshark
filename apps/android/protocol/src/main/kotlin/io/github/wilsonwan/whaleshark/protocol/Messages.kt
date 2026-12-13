@@ -23,7 +23,18 @@ data class Hello(val protocol: Long, val features: List<String>, val app: AppInf
  * [params] is empty when the request has none. A received request's [params] may be any JSON value,
  * as the package reads it; a request this client sends carries an object.
  */
-data class Request(val id: Long, val method: String, val params: JsonElement) : Message
+data class Request(val id: Long, val method: String, val params: JsonElement) : Message {
+    internal val secret: Boolean
+        get() =
+            method == "sessions.answer" &&
+                ((params as? JsonObject)?.get("answer") as? JsonObject)?.get("kind") ==
+                    JsonPrimitive("secret")
+
+    override fun toString() =
+        "Request(id=$id, method=$method, params=" +
+            (if (secret) "[redacted]" else params.toString()) +
+            ")"
+}
 
 sealed interface Reply : Message {
     val id: Long
