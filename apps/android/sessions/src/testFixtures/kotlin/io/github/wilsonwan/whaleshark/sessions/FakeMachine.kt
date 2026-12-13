@@ -159,6 +159,7 @@ class FakeMachine(
         put("commands", JsonArray(emptyList()))
         put("known", false)
     }
+    val files = ScriptedFiles()
     var foundFiles = buildJsonObject {
         put("paths", JsonArray(emptyList()))
         put("complete", true)
@@ -470,6 +471,17 @@ class FakeMachine(
                 )
             }
             "agents.list" -> return ok(agents)
+            "files.list",
+            "files.read",
+            "files.search" -> {
+                val target = params.getValue("target").jsonObject.string("session")
+                if (EntityKey("session", target) !in entries) return refused("not_found")
+                return when (call.method) {
+                    "files.list" -> ok(files.list(params))
+                    "files.read" -> ok(files.read(params))
+                    else -> ok(files.search(params))
+                }
+            }
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

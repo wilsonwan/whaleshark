@@ -1,0 +1,147 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import io.github.wilsonwan.whaleshark.protocol.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class FileBookTest {
+    private fun page(text: String, start: Long = 0, next: Long? = null, version: String = "v") =
+        FilePage(version, 5242880, start, next, FileContent(ContentKind.TEXT, text))
+
+    @Test
+    fun shortPagesAndEmptyFinalPage() {
+        val b = FileBook("x")
+        assertTrue(b.accept(page("a\r", 0, 2), 0, false))
+        assertTrue(b.accept(page("\n\nb🐋", 5, 12), 2, false))
+        assertTrue(b.accept(page("c\n", 12, 14), 12, false))
+        assertTrue(b.accept(page("", 14), 14, false))
+        assertEquals(3, b.lines)
+        assertEquals(listOf("a", "", "b🐋c"), List(3, b::line))
+        assertNull(b.next)
+        assertFalse(b.accept(page("no", 18), 14, false))
+        assertFalse(b.accept(page("no", 13), 14, false))
+        val empty = FileBook("empty")
+        empty.accept(page(""), 0, false)
+        assertEquals(0, empty.lines)
+        assertEquals(1, empty.revision)
+    }
+
+    @Test
+    fun lineIndexAndDisplayCountOriginalCodePoints() {
+        val b = FileBook("x")
+        val exact = "🐋".repeat(5000)
+        b.accept(page("a\n".repeat(100000) + exact + "\n" + exact + "🐋"), 0, false)
+        assertEquals(100002, b.lines)
+        assertEquals(exact, b.line(100000))
+        assertEquals("$exact… 1 more characters", b.line(100001))
+        val long = FileBook("x")
+        val part = "a".repeat(1048576)
+        long.accept(page(part, next = 1048576), 0, false)
+        long.accept(page(part, 1048576), 1048576, false)
+        assertEquals("a".repeat(5000) + "… 2092152 more characters", long.line(0))
+    }
+
+    @Test
+    fun clipOnlyAtWholeCharactersAndOnlyWhenMoreRemains() {
+        val mb = 1048576L
+        for (extra in listOf("", "!", "🐋")) {
+            val b = FileBook("x", 2, true)
+            val data = "a".repeat(mb.toInt())
+            repeat(3) { b.accept(page(data, it * mb, (it + 1) * mb), it * mb, false) }
+            b.accept(page(data.dropLast(2), 3 * mb, 4 * mb - 2), 3 * mb, false)
+            assertFalse(b.clipped)
+            b.accept(page(if (extra == "🐋") extra else "ab$extra", 4 * mb - 2), 4 * mb - 2, false)
+            assertEquals(extra != "", b.clipped)
+            assertEquals(b.clipped, b.beyond)
+            assertNull(b.next)
+            assertTrue(
+                b.line(0)
+                    .endsWith(
+                        if (extra == "🐋") "4189302 more characters" else "4189304 more characters"
+                    )
+            )
+        }
+        val b = FileBook("x")
+        repeat(4) { b.accept(page("x".repeat(mb.toInt()), it * mb, (it + 1) * mb), it * mb, false) }
+        assertNull(b.next)
+        assertTrue(b.clipped)
+    }
+
+    @Test
+    fun nonTextEvenLaterClearsAndStops() {
+        for (kind in listOf(ContentKind.NOT_UTF8, ContentKind.BINARY)) {
+            val b = FileBook("x")
+            b.accept(page("a", next = 1), 0, false)
+            b.accept(FilePage("v", 3, 1, 2, FileContent(kind)), 1, false)
+            assertEquals(0, b.lines)
+            assertNull(b.next)
+            assertEquals(kind, b.kind)
+        }
+        for (ext in "png jpg jpeg gif webp avif ico bmp tif tiff heic svg".split(" ")) {
+            assertTrue(
+                fileNotice(ContentKind.BINARY, "a." + ext.uppercase())
+                    .contains("Images are not shown in this version.")
+            )
+        }
+        assertEquals("Binary file", fileNotice(ContentKind.BINARY, "no"))
+        assertTrue(fileNotice(ContentKind.NOT_UTF8, "x.jpg").contains("not UTF-8"))
+    }
+
+    @Test
+    fun unchangedAndChangedNeverMixVersions() {
+        val b = FileBook("x")
+        b.accept(page("first", next = 5), 0, false)
+        val unchanged = FilePage("v", 10, 0, null, FileContent(ContentKind.UNCHANGED))
+        assertFalse(b.accept(unchanged, 0, false))
+        assertTrue(b.accept(unchanged, 0, true))
+        assertEquals(5L, b.next)
+        b.accept(page("new", 5, 8, "v2"), 5, false)
+        assertTrue(b.changed)
+        assertNull(b.next)
+        assertEquals("first", b.line(0))
+    }
+
+    @Test
+    fun labelsAndHighlightsUseOriginalUnits() {
+        val style = SpanStyle(fontWeight = FontWeight.Bold)
+        for (cut in Cut.entries) {
+            val line = SearchLine(1, "🐋\u202e\nxy", cut, 4, 1)
+            val shown = snippet(line, style)
+            assertTrue(shown.text.contains("U+202E"))
+            assertTrue(shown.text.contains("U+000A"))
+            assertEquals(cut in listOf(Cut.BOTH, Cut.START), shown.text.startsWith("…"))
+            assertEquals(cut in listOf(Cut.BOTH, Cut.END), shown.text.endsWith("…"))
+            val span = shown.spanStyles.single()
+            assertEquals("x", shown.text.substring(span.start, span.end))
+            assertTrue(
+                snippet(line.copy(text = "", column = 0, length = null), style).spanStyles.none {
+                    it.end > it.start
+                }
+            )
+        }
+    }
+
+    @Test
+    fun messagesAndInputBoundaries() {
+        val full = "🐋".repeat(1000)
+        assertEquals(full, searchInput("", full + "!"))
+        assertEquals("old", searchInput("old", "a\u0000"))
+        for (end in "\r\n") assertEquals("a", searchInput("", "a${end}b"))
+        val folder = FileListing("", emptyList(), true, 4, false, 1, Ignored.UNKNOWN)
+        assertEquals(
+            listOf(
+                "Ignored files could not be marked.",
+                "Showing 0 of 4 or more entries. Use Go to file or Search to find others.",
+                "Names skipped because they are not UTF-8: 1",
+            ),
+            folder.notes(),
+        )
+        assertEquals(1, folder.copy(truncated = false, ignored = Ignored.NONE).notes().size)
+        assertEquals(listOf("No results"), FileSearch(emptyList(), true, 0).summary())
+        assertFalse("No results" in FileSearch(emptyList(), false, 0).summary())
+        assertFalse("No results" in FileSearch(emptyList(), true, 1).summary())
+        assertEquals("12 KB", fileSize(12288))
+    }
+}

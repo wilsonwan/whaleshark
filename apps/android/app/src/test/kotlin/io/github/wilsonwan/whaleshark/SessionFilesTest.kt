@@ -1,0 +1,422 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class SessionFilesTest {
+    private lateinit var machine: MachineSessions
+    private lateinit var fake: FakeMachine
+    private lateinit var files: SessionFiles
+
+    private suspend fun TestScope.start() {
+        fake = FakeMachine(backgroundScope)
+        fake.connect()
+        machine =
+            MachineSessions(
+                fake,
+                "test",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        files = SessionFiles(machine, "s")
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+    }
+
+    private fun queries(method: String) =
+        fake.params("files.$method").map { it.getValue("query").jsonPrimitive.content }
+
+    private fun reads() = fake.params("files.read")
+
+    private fun listings() = fake.params("files.list")
+
+    private fun entry(name: String) = files.listing!!.entries.single { it.name == name }
+
+    @Test
+    fun browserKeepsEightAncestorsAndOneOutstandingRefresh() = runTest {
+        start()
+        assertFalse("path" in listings().single())
+        val gate = fake.hold("files.list")
+        files.browse("", true)
+        testScheduler.runCurrent()
+        repeat(8) {
+            files.browse("", true)
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, listings().size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, listings().size)
+        val paths = (1..8).map { n -> List(n) { "sub" }.joinToString("/") }
+        for (path in paths) {
+            files.browse(path)
+            testScheduler.runCurrent()
+        }
+        for (path in paths.reversed()) {
+            files.browse(path)
+            testScheduler.runCurrent()
+        }
+        assertEquals(11, listings().size)
+        files.browse("")
+        testScheduler.runCurrent()
+        assertEquals(12, listings().size)
+        files.enter(entry("many"))
+        testScheduler.runCurrent()
+        val many = files.listing!!
+        assertEquals(5000, many.entries.size)
+        assertEquals(
+            "Showing 5000 of 6000 entries. Use Go to file or Search to find others.",
+            many.notes().single(),
+        )
+    }
+
+    @Test
+    fun linksUseTheirOwnFilePathOrTheReturnedFolderAndNeverSendBadJoins() = runTest {
+        start()
+        val root = files.listing!!
+        assertEquals(listOf("docs", "many", "alias"), root.entries.take(3).map { it.name })
+        assertTrue(entry("ignored").ignored == true)
+        for (name in listOf("outside", "other", "pipe", "unavailable", "broken", "root")) files
+            .enter(entry(name))
+        testScheduler.runCurrent()
+        assertEquals(1, listings().size)
+        assertTrue(reads().isEmpty())
+        files.enter(entry("alias"))
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("alias"), reads().single()["path"])
+        files.back()
+        files.enter(entry("folder"))
+        testScheduler.runCurrent()
+        assertEquals("docs", files.listing!!.path)
+        files.browse("a".repeat(4092))
+        testScheduler.runCurrent()
+        files.enter(entry("note"))
+        testScheduler.runCurrent()
+        assertEquals("invalid_params", files.failure?.code)
+        assertEquals(1, reads().size)
+        files.enter(entry("sub"))
+        testScheduler.runCurrent()
+        assertEquals(4096, files.listing!!.path.length)
+    }
+
+    @Test
+    fun searchReplacesPendingAndRunningWorkWithoutWaiting() = runTest {
+        start()
+        files.enter(entry("docs"))
+        testScheduler.runCurrent()
+        files.show(FileView.SEARCH)
+        files.change("🐋")
+        delay(500)
+        assertTrue(queries("search").isEmpty())
+        files.submit()
+        testScheduler.runCurrent()
+        assertEquals(listOf("🐋"), queries("search"))
+        files.change("old")
+        delay(399)
+        files.change("old", case = true)
+        delay(399)
+        assertEquals(1, queries("search").size)
+        val gate = fake.hold("files.search")
+        fake.failNext("files.search", "git_busy", "obsolete")
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(2, queries("search").size)
+        files.change("new")
+        delay(400)
+        testScheduler.runCurrent()
+        assertEquals(listOf("🐋", "old", "new"), queries("search"))
+        val params = fake.params("files.search").last()
+        assertEquals(JsonPrimitive("docs"), params["path"])
+        assertEquals(JsonPrimitive(true), params["caseSensitive"])
+        assertEquals(JsonPrimitive(false), params["regex"])
+        val results = files.search!!
+        assertEquals(
+            listOf(
+                "4 matching lines",
+                "Not every match is shown. Narrow the search.",
+                "Matching lines skipped because their paths or text are not UTF-8: 1",
+            ),
+            results.summary(),
+        )
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertSame(results, files.search)
+        assertNull(files.failure)
+        files.change("cancel")
+        files.change("")
+        delay(500)
+        assertNull(files.search)
+        assertEquals(3, queries("search").size)
+        files.change("[", pattern = true)
+        fake.failNext("files.search", "invalid_params", "bad")
+        files.submit()
+        testScheduler.runCurrent()
+        assertEquals("The regular expression is not valid.", files.message(files.failure!!))
+        fake.failNext("files.search", "superseded", "old")
+        files.retry()
+        testScheduler.runCurrent()
+        assertNull(files.failure)
+        assertFalse(files.loading)
+    }
+
+    @Test
+    fun findStartsAtLeast150msApartAndKeepsOnlyNewestWaiting() = runTest {
+        start()
+        fake.foundFiles = fileReply("old")
+        val gate = fake.hold("files.find")
+        files.show(FileView.FIND)
+        testScheduler.runCurrent()
+        files.change("old")
+        delay(150)
+        files.change("new")
+        testScheduler.runCurrent()
+        assertEquals(listOf(""), queries("find"))
+        fake.foundFiles = fileReply("new", "best", complete = false)
+        val latest = fake.hold("files.find")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(files.found)
+        latest.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(FoundFiles(listOf("new", "best"), false), files.found)
+        files.change("skip")
+        delay(149)
+        assertEquals(2, queries("find").size)
+        files.change("🐋".repeat(201))
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(listOf("", "new", "🐋".repeat(200)), queries("find"))
+        files.change("hidden")
+        files.back()
+        delay(200)
+        assertEquals(3, queries("find").size)
+    }
+
+    @Test
+    fun readRetryVersionProbeAndLateFailure() = runTest {
+        start()
+        files.open("alias")
+        testScheduler.runCurrent()
+        val b = files.book!!
+        val gate = fake.hold("files.read")
+        fake.failNext("files.read", "permission_denied", "Denied")
+        repeat(4) {
+            files.nextPage()
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, reads().size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("Denied", files.failure?.message)
+        assertEquals("se", b.line(1))
+        files.observe(false, machine.connection)
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("v"), reads().last()["known"])
+        assertEquals(JsonPrimitive(0L), reads().last()["offset"])
+        assertEquals(9L, b.next)
+        files.nextPage()
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(9L), reads().last()["offset"])
+        assertFalse("known" in reads().last())
+        assertEquals("second", b.line(1))
+        files.back()
+        val stale = fake.hold("files.read")
+        fake.failNext("files.read", "files_busy", "late")
+        files.open("changes")
+        testScheduler.runCurrent()
+        files.back()
+        files.open("changes")
+        testScheduler.runCurrent()
+        stale.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(files.failure)
+        files.nextPage()
+        testScheduler.runCurrent()
+        assertTrue(files.book!!.changed)
+        assertEquals("se", files.book!!.line(1))
+    }
+
+    @Test
+    fun searchJumpAndAllCallsStayInTheSession() = runTest {
+        start()
+        files.show(FileView.FIND)
+        testScheduler.runCurrent()
+        files.back()
+        files.show(FileView.SEARCH)
+        files.change("second")
+        files.submit()
+        testScheduler.runCurrent()
+        val hit = files.search!!.files.single()
+        fake.files.read = { p ->
+            val n = p["offset"]?.jsonPrimitive?.long ?: 0L
+            fake.files.page("row\n", n, n + 4)
+        }
+        files.open(hit.path, hit.lines.single().line)
+        testScheduler.runCurrent()
+        assertEquals(2, reads().size)
+        assertEquals(2, files.book!!.lines)
+        assertTrue(files.book!!.mark)
+        val calls = fake.calls.filter { it.method.startsWith("files.") }
+        assertEquals(
+            setOf("files.list", "files.read", "files.search", "files.find"),
+            calls.map { it.method }.toSet(),
+        )
+        for (call in calls) {
+            val p = call.params.jsonObject
+            assertEquals(buildJsonObject { put("session", "s") }, p["target"])
+            p["path"]?.let { assertTrue(validFilePath(it.jsonPrimitive.content)) }
+        }
+    }
+
+    @Test
+    fun disconnectedAndObsoleteViewsCannotPublishOrStartWork() = runTest {
+        start()
+        files.open("alias")
+        testScheduler.runCurrent()
+        val page = fake.hold("files.read")
+        files.nextPage()
+        testScheduler.runCurrent()
+        val old = machine.connection!!
+        fake.drop()
+        files.observe(true, null)
+        page.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("se", files.book!!.line(1))
+        assertNotNull(files.failure)
+        val count = fake.calls.size
+        files.retry()
+        assertTrue(machine.actions.listing(old, "s", "") is SessionResult.Failure)
+        assertTrue(machine.actions.read(old, "s", "x", null, null) is SessionResult.Failure)
+        assertTrue(machine.actions.search(old, "s", "", "a", false, false) is SessionResult.Failure)
+        assertEquals(count, fake.calls.size)
+        fake.connect()
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        val later = fake.hold("files.read")
+        files.nextPage()
+        testScheduler.runCurrent()
+        machine.selected.value = "other"
+        later.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("se", files.book!!.line(1))
+        machine.selected.value = "s"
+        fake.restart()
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertEquals("se", files.book!!.line(1))
+    }
+
+    @Test
+    fun rootRefusalsAndWorktreesStayBoundedAndRetryable() = runTest {
+        start()
+        for (code in
+            listOf(
+                "not_found",
+                "not_a_folder",
+                "outside_folder",
+                "permission_denied",
+                "not_a_file",
+                "invalid_params",
+                "files_busy",
+                "worktree_missing",
+                "worktree_removed",
+                "timed_out",
+            )) {
+            fake.failNext("files.list", code, "x".repeat(301))
+            files.browse("", true)
+            testScheduler.runCurrent()
+            val failure = files.failure!!
+            assertEquals(code, failure.code)
+            assertEquals(
+                if (code == "not_found") "This session's folder no longer exists."
+                else "x".repeat(300),
+                files.message(failure),
+            )
+            assertNull(files.book)
+        }
+        files.retry()
+        testScheduler.runCurrent()
+        assertNull(files.failure)
+    }
+
+    @Test
+    fun aForegroundCheckWaitsForThePreviousPageAndDropsItsReply() = runTest {
+        start()
+        files.open("alias")
+        testScheduler.runCurrent()
+        val gate = fake.hold("files.read")
+        files.nextPage()
+        testScheduler.runCurrent()
+        files.observe(false, machine.connection)
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertEquals(2, reads().size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("v"), reads().last()["known"])
+        assertEquals("se", files.book!!.line(1))
+        assertEquals(9L, files.book!!.next)
+    }
+
+    @Test
+    fun aLineBeyondTheCapStopsAfterFourPages() = runTest {
+        start()
+        val text = "x".repeat(1048576)
+        fake.files.read = { p ->
+            val offset = p["offset"]?.jsonPrimitive?.long ?: 0L
+            fake.files.page(text, offset, offset + 1048576, size = 5242880)
+        }
+        files.open("long", 2)
+        testScheduler.runCurrent()
+        assertEquals(4, reads().size)
+        assertTrue(files.book!!.beyond)
+        assertTrue(files.book!!.clipped)
+        assertNull(files.book!!.next)
+    }
+
+    @Test
+    fun hidingBeforeTheSessionWorkerRunsPreventsTheCall() = runTest {
+        fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
+        machine =
+            MachineSessions(
+                fake,
+                "test",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                clock = testScheduler.timeSource,
+            )
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        files = SessionFiles(machine, "s")
+        worker.paused = true
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        files.observe(false, machine.connection)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(listings().isEmpty())
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        worker.paused = true
+        files.enter(entry("alias"))
+        testScheduler.runCurrent()
+        files.observe(false, machine.connection)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(reads().isEmpty())
+    }
+}
