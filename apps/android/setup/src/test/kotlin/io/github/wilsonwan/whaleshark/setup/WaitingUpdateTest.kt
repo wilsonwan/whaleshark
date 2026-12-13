@@ -9,6 +9,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -82,11 +83,20 @@ class WaitingUpdateTest : SetupFixture() {
         assertTrue(setup.probe() is Outcome.Checked)
     }
 
-    private suspend fun change(seq: Long, state: String) = coroutineScope {
+    private suspend fun change(seq: Long, state: String) {
         val event = Event("directory.changed", directory(seq, state, seq - 1))
-        launch(start = CoroutineStart.UNDISPATCHED) { machine.events.first { it == event } }
-        link.send(event)
-        machine.directory.snapshot.first { it.cursor?.seq == seq }
+        try {
+            coroutineScope {
+                launch(start = CoroutineStart.UNDISPATCHED) { machine.events.first { it == event } }
+                link.send(event)
+                machine.directory.snapshot.first { it.cursor?.seq == seq }
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            throw AssertionError(
+                "Timed out waiting for directory sequence $seq in state $state",
+                timeout,
+            )
+        }
     }
 
     @Test

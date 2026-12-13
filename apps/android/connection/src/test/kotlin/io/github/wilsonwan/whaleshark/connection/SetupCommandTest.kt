@@ -64,6 +64,7 @@ class SetupCommandTest {
     private class Link(
         val stall: Stage? = null,
         val fail: Stage? = null,
+        val failFirstAbort: Boolean = false,
     ) : SshConnection, SshCommand {
         val aborted = CompletableDeferred<Unit>()
         val paused = CompletableDeferred<Unit>()
@@ -126,7 +127,7 @@ class SetupCommandTest {
         }
 
         override fun abort() {
-            aborted.complete(Unit)
+            if (aborted.complete(Unit) && failFirstAbort) throw IOException("abort failed")
         }
 
         override suspend fun close() {
@@ -432,6 +433,30 @@ class SetupCommandTest {
         assertEquals(1, link.releases)
         assertTrue(link.aborted.isCompleted)
         assertEquals(CommandResult.Closed, setup.step())
+    }
+
+    @Test
+    fun aFailedAbortPreservesTheLaunchRejection() = runTest {
+        val link = Link(failFirstAbort = true)
+        val reason = IllegalStateException("no longer idle")
+        val result = setup(link).step { throw reason } as CommandResult.Rejected
+        assertSame(reason, result.reason)
+        assertFalse(result.launched)
+        assertTrue(link.aborted.isCompleted)
+    }
+
+    @Test
+    fun aFailedAbortPreservesTheWriteInterruption() = runTest {
+        val link = Link(fail = Stage.Write, failFirstAbort = true)
+        assertEquals(CommandResult.Interrupted(true), setup(link).step())
+        assertTrue(link.aborted.isCompleted)
+    }
+
+    @Test
+    fun aSuccessfulCommandNeverAborts() = runTest {
+        val link = Link(failFirstAbort = true)
+        assertEquals(CommandResult.Exited(7), setup(link).step())
+        assertFalse(link.aborted.isCompleted)
     }
 
     @Test
