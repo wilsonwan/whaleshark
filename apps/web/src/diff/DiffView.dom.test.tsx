@@ -182,19 +182,16 @@ describe("the diff view", () => {
       },
     );
     try {
+      vi.useFakeTimers();
       const lines = Array.from({ length: 60 }, (_, index) => `+const a${index} = ${index};`);
       const { container } = render(<DiffView path="a.ts" hunks={[hunk(1, 1, lines)]} />);
-      await userEvent.click(screen.getByRole("button", { name: "Show 40 more lines" }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 40 more lines" }));
       expect(observed.length).toBe(3);
-      vi.useFakeTimers();
-      try {
-        await act(async () => {
-          await highlight("ts", "const ready = true;");
-          await vi.advanceTimersByTimeAsync(200);
-        });
-      } finally {
-        vi.useRealTimers();
-      }
+      await act(async () => {
+        await highlight("ts", "const ready = true;");
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      vi.useRealTimers();
       expect(container.querySelector("[data-highlighted]")).toBeNull();
       const second = observed[1]!;
       second.callback(
@@ -207,6 +204,7 @@ describe("the diff view", () => {
       expect(lit.size).toBe(1);
       expect([...lit][0]).toBe(second.target);
     } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });
