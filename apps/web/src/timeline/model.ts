@@ -30,6 +30,7 @@ export interface UserMessage extends ItemFields {
 
 export interface AgentMessage extends ItemFields {
   kind: "agent";
+  /** The agent's display name. */
   author: string;
   model: string | null;
   text: string;
@@ -100,6 +101,7 @@ export interface FetchTool extends Output {
 
 export interface OtherTool extends Output {
   kind: "other";
+  /** The tool's name as the agent gave it. */
   name: string;
   /** A one-line summary. */
   summary: string | null;
@@ -124,6 +126,7 @@ export interface ToolCall extends ItemFields {
 */
 export type RequestItem = ItemFields & {
   kind: "request";
+  /** The request's id. */
   request: string;
 } & RequestRecord;
 

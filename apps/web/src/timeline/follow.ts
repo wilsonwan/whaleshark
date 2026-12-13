@@ -8,7 +8,9 @@ export const followDistance = 48;
 
 export type FollowInput =
   | { kind: "grow" }
+  /** The user began to scroll towards the start: with the wheel, the scrollbar, a touch or a key. */
   | { kind: "user-away" }
+  /** The user scrolled: with the wheel, the scrollbar, a touch or a key. */
   | { kind: "user-scroll"; previousTop: number; top: number; distanceFromEnd: number }
   | { kind: "jump" };
 

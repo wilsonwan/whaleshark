@@ -629,6 +629,10 @@ function LoadingLine({ loaded, onRetry }: { loaded: Loaded | null; onRetry: () =
   );
 }
 
+/**
+  It takes at most half the height of the session view, and its body scrolls with the buttons
+  in view below.
+*/
 export function ApprovalsPanel({
   session,
   request: summary,

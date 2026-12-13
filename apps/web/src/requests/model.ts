@@ -23,7 +23,6 @@ type BothKinds<C extends readonly ApprovalChoice[]> = true extends C[number]["al
     : { error: "An approval needs a choice that denies" }
   : { error: "An approval needs a choice that allows" };
 
-/** Checks a list of choices: it must hold one that allows and one that denies. */
 export function approvalChoices<const C extends readonly ApprovalChoice[]>(
   choices: C & BothKinds<C>,
 ): ApprovalChoices {

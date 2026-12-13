@@ -85,6 +85,7 @@ export interface ArchivedList {
   searchRevision?: number;
   /** Newest archived first: the pages loaded since the last reset, with no gap between them. */
   sessions: readonly Session[];
+  /** Whether a page has been loaded since the last reset. */
   loaded: boolean;
   more: boolean;
   /** Whether more may follow but the list is at its most, so no more are loaded. */
@@ -128,11 +129,14 @@ export interface SourceState {
   archived: ArchivedList;
 }
 
+/** A change, as whole entities. */
 export interface SourceChange {
   mcp?: Directory | null;
   machines?: readonly SourceMachine[];
   retired?: readonly string[];
+  /** Projects added or changed. */
   projects: readonly Project[];
+  /** Sessions added or changed. */
   sessions: readonly Session[];
   removedProjects: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
@@ -233,6 +237,7 @@ export interface Agent {
   name: string;
   state: AgentState;
   version: string | null;
+  /** For any state but `ready`, what is wrong and what the user can do. */
   message: string | null;
   /** The modes it offers now, in ladder order. Null when the source does not say. */
   modes: readonly OfferedMode[] | null;
@@ -354,7 +359,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   retryConnection: (...args: T) => void;
 
   /*
-    The row actions. None changes the source's sessions itself: the change reaches the UI
+    None changes the source's sessions itself: the change reaches the UI
     through a change, as every change does.
   */
   pin: (id: string) => Promise<Outcome<void>>;
@@ -366,6 +371,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   wake: (id: string) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
+  /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;
   markUnread: (id: string) => Promise<Outcome<void>>;
   /**
@@ -444,7 +450,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   subscribeTimeline: (session: string, listener: TimelineListener) => () => void;
 
   /*
-    The project actions. None changes the source's projects itself: a new or renamed project
+    None changes the source's projects itself: a new or renamed project
     reaches the UI through a change, as every change does.
   */
   listFolder: (...args: [...T, params: ListFolderParams]) => Promise<Outcome<FolderListing>>;
@@ -466,7 +472,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"usage.spendReset">>>;
 
   /*
-    The session start actions. Neither changes the source's sessions itself: the new session
+    Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;

@@ -13,6 +13,7 @@ export interface ReplyContext {
   /** Makes the ids of the reply's items unique in the session. */
   prefix: string;
   author: { author: string; model: string | null };
+  /** The folder of the session's project. */
   folder: string;
 }
 

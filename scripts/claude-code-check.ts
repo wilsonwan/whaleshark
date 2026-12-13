@@ -848,6 +848,7 @@ export class CheckView {
     this.#wake();
   }
 
+  /** The watched session, as the directory holds it. */
   get session(): Extract<Entity, { kind: "session" }> | undefined {
     return this.#watched === undefined ? undefined : this.#sessions.get(this.#watched);
   }

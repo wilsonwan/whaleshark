@@ -145,6 +145,7 @@ export interface ServerConnectionOptions {
   /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
   portForwardStreams?: boolean;
+  /** What an `unavailable` state says when the server sent no hello in time. */
   noHelloMessage?: () => string;
 }
 

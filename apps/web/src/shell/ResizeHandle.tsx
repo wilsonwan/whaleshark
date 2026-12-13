@@ -4,6 +4,7 @@ import { cx } from "../ui/classes";
 
 export interface ResizeHandleProps {
   label: string;
+  /** The orientation of the line the handle sits on. */
   orientation: "vertical" | "horizontal";
   value: number;
   min: number;

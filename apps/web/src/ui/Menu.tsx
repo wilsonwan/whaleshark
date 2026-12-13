@@ -95,6 +95,7 @@ function ItemBody({
 
 export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "children"> {
   icon?: ReactNode;
+  /** A keyboard shortcut shown at the end of the item. */
   hint?: string;
   children: ReactNode;
 }

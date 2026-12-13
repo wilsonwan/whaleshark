@@ -2,6 +2,7 @@ import { file, folder, link, repo, type FolderTree, type TreeEntry } from "./moc
 
 export const sampleHome = "/home/dev";
 
+/** How many folders the scratch folder holds: more than one listing shows. */
 export const scratchFolders = 2500;
 
 function scratch(): Record<string, TreeEntry> {

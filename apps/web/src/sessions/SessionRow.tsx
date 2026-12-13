@@ -98,6 +98,7 @@ function StateDisplay({ session }: { session: Session }) {
 
 export interface RowKeys {
   onExpand?: (open: boolean) => void;
+  /** Up, Down, Home or End on the row. */
   onNavigate: (key: string) => void;
   onRename: () => void;
   /** Shift+F10 or the Menu key. */

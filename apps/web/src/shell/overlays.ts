@@ -31,6 +31,7 @@ export interface Overlays {
   cloneReview?: { source: SessionSource; input: CloneInput };
   palette: boolean;
   fileMode: boolean;
+  /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
   wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */

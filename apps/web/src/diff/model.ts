@@ -7,7 +7,9 @@ export interface DiffLine {
 }
 
 export interface Hunk {
+  /** The number of the hunk's first line in the old file. */
   oldStart: number;
+  /** The number of the hunk's first line in the new file. */
   newStart: number;
   lines: readonly DiffLine[];
 }
@@ -49,5 +51,6 @@ export function hunkHeader(hunk: Hunk): string {
   return `@@ -${hunk.oldStart},${old} +${hunk.newStart},${next} @@`;
 }
 
+/** The number of lines in all hunks. */
 export const diffLength = (hunks: readonly Hunk[]) =>
   hunks.reduce((total, hunk) => total + hunk.lines.length, 0);

@@ -14,6 +14,7 @@ export interface HeldTimeline {
   /** Items placed at or after this `seq` are loaded. Infinity before the first page. */
   from: number;
   hasOlder: boolean;
+  /** Whether the first page has arrived. */
   loaded: boolean;
 }
 

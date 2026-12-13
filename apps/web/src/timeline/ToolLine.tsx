@@ -37,6 +37,7 @@ export function StatusIcon({ status }: { status: ToolStatus }) {
   );
 }
 
+/** "Declined" or "Cancelled", for a call that never finished. */
 export function EndedWord({ status }: { status: ToolStatus }) {
   const word = endedWords[status];
   return word ? <span className="text-muted">{word}</span> : null;
@@ -161,6 +162,9 @@ function LineEnd({ call }: { call: LineCall }) {
   );
 }
 
+/**
+  A line with input or output to show is a disclosure button that opens them below it.
+*/
 export function ToolLine({ call }: { call: LineCall }) {
   const { tool, status } = call;
   const details = useMemo(() => toolDetails(tool), [tool]);

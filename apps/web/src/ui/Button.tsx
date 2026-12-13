@@ -6,6 +6,7 @@ export type ButtonVariant = "default" | "primary";
 
 export interface ButtonProps extends Omit<BaseButton.Props, "className"> {
   variant?: ButtonVariant;
+  /** Shown before the label. */
   icon?: ReactNode;
   className?: string;
 }

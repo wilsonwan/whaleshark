@@ -167,7 +167,9 @@ export const TimelineEntry = memo(function TimelineEntry({
   now,
 }: {
   item: TimelineItem;
+  /** For an agent message, whether it shows its header. */
   header: boolean;
+  /** Whether it follows a line closely, as a line after another does. */
   tight?: boolean;
   /** The time the view opened, which decides how times read. */
   now: number;

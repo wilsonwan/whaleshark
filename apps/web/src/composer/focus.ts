@@ -13,6 +13,7 @@ export function registerComposer(session: string, element: HTMLTextAreaElement |
   }
 }
 
+/** The composer of a session, while it is drawn. */
 export function composerOf(session: string): HTMLTextAreaElement | null {
   return mounted?.session === session && mounted.element.isConnected ? mounted.element : null;
 }
@@ -24,6 +25,7 @@ export function focusComposer(session: string) {
   else pending = session;
 }
 
+/** For tests: forgets the composer and any focus asked for. */
 export function resetComposerFocus() {
   mounted = null;
   pending = null;

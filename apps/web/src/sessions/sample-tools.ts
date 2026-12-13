@@ -78,6 +78,7 @@ export function longBuildOutput(lines = 2600): string {
   return out.join("\n");
 }
 
+/** A progress bar drawn with carriage returns and backspaces, then a last line. */
 export function progressOutput(): string {
   let out = "Writing lines\n";
   for (let percent = 0; percent <= 60; percent += 10) {
@@ -102,6 +103,7 @@ export function lockfileLines(count = 3240): string[] {
   return lines.slice(0, count);
 }
 
+/** A change of more than 20 lines to a file in a known language. */
 export function sidebarChange(): FileChange {
   const removed = [
     "export function SessionLists({ sessions }: { sessions: readonly Session[] }) {",

@@ -23,6 +23,7 @@ export type StateBody =
   | { state: "not-running"; connectedBefore: boolean }
   /** The server's major differs from the app's. */
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
+  /** Any other failure, with a message for people. */
   | { state: "unavailable"; message: string; connectedBefore: boolean }
   /** No attempt is made until the person asks for one. */
   | {
@@ -47,7 +48,9 @@ export type FailureOutcome =
   | { state: "unavailable"; message: string }
   | { state: "not-running" };
 
+/** How connecting to the socket failed, before any byte was exchanged. */
 export interface ConnectFailure {
+  /** The operating system's error code, such as `ENOENT`, when there is one. */
   code?: string;
   /**
     The reason, for people. It is shown only for `ENAMETOOLONG`, whose message the carrier

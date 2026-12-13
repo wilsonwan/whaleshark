@@ -17,6 +17,7 @@ export interface RadioOption<Value extends string> {
 
 export interface RadioGroupProps<Value extends string> {
   options: readonly RadioOption<Value>[];
+  /** Null when no option is chosen. */
   value?: Value | null;
   defaultValue?: Value;
   onValueChange?: (value: Value) => void;

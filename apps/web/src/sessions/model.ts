@@ -43,7 +43,9 @@ interface SessionFields {
   limitWait?: SessionEntity["data"]["limitWait"];
   schedule?: string;
   startedBy?: string | null;
+  /** The id of its project. */
   project: string;
+  /** The id of its agent. */
   agent: string;
   /** The agent's name from the agents list, or its id while the list has no name for it. */
   agentName: string;

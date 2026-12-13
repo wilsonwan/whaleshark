@@ -9,6 +9,7 @@ import type { Token } from "markdown-it";
 export type Inline =
   | { type: "text"; value: string }
   | { type: "break" }
+  /** A line ending inside a paragraph. */
   | { type: "softbreak" }
   | { type: "emphasis" | "strong" | "delete"; children: Inline[] }
   | { type: "code"; value: string }

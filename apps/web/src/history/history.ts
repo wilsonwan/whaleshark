@@ -9,6 +9,7 @@ export type View =
 
 export interface ViewHistory {
   views: readonly View[];
+  /** The view shown. */
   index: number;
 }
 

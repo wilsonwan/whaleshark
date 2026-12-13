@@ -25,6 +25,7 @@ export interface SmokeFolders {
   dataDir: string;
   userData: string;
   home: string;
+  /** A folder named `smoke-project` in the home folder, for the check to add as a project. */
   project: string;
   session: string;
 }
@@ -47,6 +48,7 @@ export interface SmokeOptions {
 
 const stopSignals = ["SIGINT", "SIGTERM"] as const;
 
+/** Adds the folder as a project, and resolves with the project's id. */
 export async function addSmokeProject(
   dataDir: string,
   folder: string,

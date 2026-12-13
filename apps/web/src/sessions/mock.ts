@@ -102,6 +102,7 @@ export type ScriptItem = DistributiveOmit<ItemDraft, "time">;
 export interface ToolUpdate {
   id: string;
   status?: ToolStatus;
+  /** For a command only. */
   exitCode?: number | null;
   duration?: number | null;
 }

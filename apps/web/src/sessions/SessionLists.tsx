@@ -38,7 +38,6 @@ import { RenamingRow, SessionRow } from "./SessionRow";
 
 const minute = 60_000;
 
-/** The time, updated every minute. */
 export function useMinuteClock() {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

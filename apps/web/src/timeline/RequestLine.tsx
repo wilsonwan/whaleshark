@@ -58,6 +58,9 @@ function Answers({ record }: { record: RequestRecord & { details: { kind: "quest
   );
 }
 
+/**
+  An answered or dismissed question opens to show its answers.
+*/
 export function RequestLine({ item }: { item: RequestItem }) {
   const keepInPlace = useKeepInPlace();
   const [open, setOpen] = useState(false);

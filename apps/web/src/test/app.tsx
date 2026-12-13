@@ -23,7 +23,6 @@ import { initAppearance } from "../theme/appearance";
 
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 
-/** Sets the window's size, as the browser reports it, and tells listeners it changed. */
 export function setWindowSize(width: number, height = 900, notify = true) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
   Object.defineProperty(window, "innerHeight", {

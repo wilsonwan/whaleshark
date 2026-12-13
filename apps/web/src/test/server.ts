@@ -164,6 +164,7 @@ export function fakeServer(
 
 export type FakeServer = ReturnType<typeof fakeServer>;
 
+/** Lets the replies and events given so far reach the source. */
 export const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export const agent = (id: string, name: string) => ({
@@ -195,6 +196,7 @@ export async function liveSource({
   return { fake, source };
 }
 
+/** Connects again to a server that started over, whose directory is a reset. */
 export async function restart(
   fake: FakeServer,
   entities: Entity[] = [],

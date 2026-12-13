@@ -4,8 +4,8 @@ export const sidebarWidth = 296;
 export const centreMinWidth = 400;
 export const toolsWidths = { default: 680, min: 320 } as const;
 export const bottomHeights = { default: 240, min: 120 } as const;
-/** The bottom pane always leaves this much height above it. */
 export const aboveBottomMinHeight = 200;
+/** How far a resize handle moves for one arrow key. */
 export const handleStep = 16;
 
 export const drawers = ["snoozed", "archived"] as const;
@@ -15,7 +15,9 @@ export interface LayoutState {
   sidebar: boolean;
   tools: boolean;
   bottom: boolean;
+  /** The width the user left the tools pane at. */
   toolsWidth: number;
+  /** The height the user left the bottom pane at. */
   bottomHeight: number;
   drawer: Drawer | null;
 }

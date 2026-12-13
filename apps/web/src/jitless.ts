@@ -5,7 +5,7 @@
   configuration in `globalThis.__zod_globalConfig`: it uses the object it finds there when it
   loads, or makes one. This sets `jitless` on that same object, making it only when it is
   missing, so it holds whether zod has loaded yet or not, as long as it comes before the first
-  schema is built. main.tsx imports this module before anything else.
+  schema is built.
 
   The global is not in zod's type declarations.
 */
