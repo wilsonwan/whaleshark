@@ -1141,3 +1141,17 @@ test("a crash after the resume reference but before submission keeps the prefix 
   expect(restarted.other.last().options.reference).toBe("early");
   expect(restarted.other.last().turns).toEqual([h.prefix(session) + "new message"]);
 });
+
+test("a move and an agent switch claim the same session in both directions", async () => {
+  const h = scene();
+  const id = h.start();
+  const release = h.sessions.claimMove(id);
+  await expect(h.change(id)).rejects.toMatchObject(busy);
+  release();
+  const gate = barrier<AgentCheck>();
+  const switching = h.change(id, "other", () => gate.promise);
+  expect(() => h.sessions.claimMove(id)).toThrow(busy.message);
+  gate.release(ready);
+  await switching;
+  h.sessions.claimMove(id)();
+});

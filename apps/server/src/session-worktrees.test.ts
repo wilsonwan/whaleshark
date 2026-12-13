@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
+  closeSync,
+  openSync,
+  writeSync,
+  linkSync,
+  readlinkSync,
+  truncateSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -35,6 +42,11 @@ import {
   writeGitWrapper,
   type GitEnvironment,
 } from "./git-test-support.ts";
+import { GitTargets } from "./git-target.ts";
+import { MoveFiles } from "./git-move-files.ts";
+import { MoveGit } from "./git-move-trees.ts";
+import { ToolCalls, agentClosedText, endCalls } from "./tools/calls.ts";
+import { TokenStore } from "./tools/tokens.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
 import {
@@ -61,7 +73,7 @@ import {
   waitForStep,
   watchedClock,
 } from "./worktree-test-support.ts";
-import { submodulesMessage } from "./worktrees.ts";
+import { submodulesMessage, Worktrees } from "./worktrees.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -86,11 +98,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   killListed(pids);
   rmSync(root, { recursive: true, force: true });
 });
 
 interface SceneOptions {
+  grant?: boolean;
   db?: DatabaseSync;
   environment?: GitEnvironment;
   clock?: SessionClock;
@@ -115,7 +129,18 @@ async function open(options: SceneOptions = {}) {
     directory,
     dataDir,
     home: join(root, "home"),
-    adapters: [agent.adapter],
+    adapters: [options.grant ? { ...agent.adapter, tools: "http" } : agent.adapter],
+    grant: options.grant
+      ? () => ({
+          tools: {
+            url: "http://127.0.0.1:1/mcp",
+            token: "a".repeat(43),
+            preAllowed: [],
+            servers: [],
+          },
+          revoke: () => {},
+        })
+      : undefined,
     log: (line) => logs.push(line),
     fail: (error) => failed.push(error),
     sessionClock: clock,
@@ -2477,6 +2502,102 @@ describe("scheduled worktrees", () => {
     );
   }
 
+  test.each(["one-time", "repeating", "rollback", "restart", "new session"])(
+    "a scheduled delivery waits for a move and arrives once after %s",
+    async (kind) => {
+      const steps = steppedGit(["branch --no-track"]);
+      const clock = new TestClock();
+      const scene = await open({ clock, environment: steps.environment });
+      const session = await inProject(scene);
+      const at = clock.now() + 15 * 60_000;
+      const {
+        schedule: { id },
+      } = await scene.call("schedules.create", {
+        ...task,
+        target:
+          kind === "new session"
+            ? { kind: "new", project: scene.project, agent: "test" }
+            : { kind: "self", session },
+        trigger: kind === "repeating" ? task.trigger : { kind: "time", time: { kind: "once", at } },
+      });
+      write(repo, "a.txt", "pending");
+      clock.advance(15 * 60_000 - 1);
+      if (kind === "restart")
+        scene.db.exec(
+          "CREATE TRIGGER stop_move BEFORE UPDATE OF index_cleared ON worktree_moves BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+        );
+      const moving = scene.call("sessions.moveToWorktree", { session });
+      await waitForStep(steps, "branch --no-track");
+      clock.advance(1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const held = await scene.call("schedules.runs", { id });
+      const sessions = rows(scene, "sessions");
+      const opened = scene.agent.opened.length;
+      if (kind === "rollback") write(repo, "a.txt", "newer");
+      steps.open("branch --no-track");
+      let active = scene;
+      if (kind === "restart") {
+        await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+        scene.db.exec("DROP TRIGGER stop_move");
+        await scene.call("schedules.update", { id, prompt: "changed after the claim" });
+        active = await restartMove(scene);
+      } else if (kind === "rollback") {
+        await expect(moving).rejects.toMatchObject({ code: "changed" });
+        expect(worktreeList()).toEqual([repo]);
+      } else await moving;
+      expect(held.runs).toMatchObject([
+        { outcome: "starting", dueAt: at, manual: false, endedAt: null },
+      ]);
+      expect(opened).toBe(0);
+      expect(sessions).toHaveLength(1);
+      const run = await finished(active, id);
+      expect(run).toMatchObject({
+        id: held.runs[0]!.id,
+        outcome: kind === "new session" ? "started" : "sent",
+        reason: null,
+      });
+      if (kind !== "new session") expect(run.session).toBe(session);
+      else expect(run.session).not.toBe(session);
+      const expected =
+        kind === "rollback" || kind === "new session"
+          ? repo
+          : (await active.details(session)).sessionFolder;
+      await vi.waitFor(() => expect(active.agent.last().turns).toEqual([task.prompt]), {
+        timeout: 10000,
+      });
+      expect(active.agent.last().options.folder).toBe(expected);
+      const items = async (current: Scene) =>
+        (await current.call("timeline.fetch", { session: run.session! })).items.filter(
+          (item) => item.kind === "user",
+        );
+      expect(await items(active)).toMatchObject([{ text: task.prompt, automaticId: id }]);
+      active.agent.report({ type: "turn-ended", outcome: "done" });
+      expect((await active.call("schedules.get", { id })).schedule.nextDueAt).toBe(
+        kind === "repeating" ? at + 15 * 60_000 : null,
+      );
+      if (kind === "repeating") {
+        clock.advance(15 * 60_000);
+        await vi.waitFor(
+          async () =>
+            expect((await active.call("schedules.runs", { id })).runs).toMatchObject([
+              { outcome: "sent", dueAt: at + 15 * 60_000 },
+              { id: run.id, outcome: "sent", dueAt: at },
+            ]),
+          { timeout: 10000 },
+        );
+        expect(await items(active)).toHaveLength(2);
+      }
+      if (kind === "restart") {
+        const next = await open({ db: active.db });
+        expect((await next.call("schedules.runs", { id })).runs).toMatchObject([
+          { id: run.id, outcome: "sent" },
+        ]);
+        expect(await items(next)).toHaveLength(1);
+        expect(next.agent.opened).toHaveLength(0);
+      }
+    },
+  );
+
   test("a person's scheduled worktree keeps the name and prompt out of every log line", async () => {
     const scene = await open();
     const name = "privatelabel";
@@ -2586,3 +2707,1917 @@ describe("scheduled worktrees", () => {
     expect(scene.agent.opened).toHaveLength(0);
   });
 });
+
+async function inProject(scene: Scene, project = scene.project) {
+  return (await scene.call("sessions.start", { project, agent: "test" })).session.id;
+}
+
+function originalFileMethod<K extends "read" | "replace">(method: K) {
+  return Object.getOwnPropertyDescriptor(MoveFiles.prototype, method)!.value as MoveFiles[K];
+}
+
+function privateRefs() {
+  return git(env, repo, "for-each-ref", "refs/whaleshark/moves");
+}
+function status(folder = repo) {
+  return git(env, folder, "status", "--porcelain", "-uall");
+}
+
+describe("moving a session into a worktree", () => {
+  test("preserves separate index and work tree bytes, modes, links, deletions and ignored copies at the session cap", async () => {
+    const scene = await open({ maxSessions: 1 });
+    const session = await inProject(scene);
+    write(repo, "deleted", "old");
+    write(repo, "replacement", "old");
+    write(repo, "bin", "data");
+    write(repo, "mode", "script");
+    symlinkSync("a.txt", join(repo, "symlink"));
+    commitAll(env, repo);
+    write(repo, "a.txt", "stage");
+    write(repo, "added", "new");
+    git(env, repo, "add", "a.txt", "added");
+    write(repo, "a.txt", "unstaged");
+    git(env, repo, "rm", "replacement");
+    write(repo, "replacement", "replacement");
+    rmSync(join(repo, "deleted"));
+    rmSync(join(repo, "symlink"));
+    symlinkSync("/outside", join(repo, "symlink"));
+    chmodSync(join(repo, "mode"), 0o755);
+    write(repo, "bin", Buffer.from([0, 255, 1]));
+    write(repo, "odd\nname", "work");
+    const before = status();
+    const result = await scene.call("sessions.moveToWorktree", { session, branch: "run" });
+    expect(result).toMatchObject({
+      session: { id: session, data: { worktree: { branch: "run", state: "ready" } } },
+      moved: { paths: 8, untrackedBytes: 15 },
+      copied: { files: 1 },
+      left: { count: 0 },
+      submodules: { count: 0 },
+    });
+    const { folder } = await scene.details(session);
+    expect(status(folder)).toEqual(before);
+    expect(git(env, folder, "show", ":a.txt")).toBe("stage");
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("unstaged");
+    expect(readFileSync(join(folder, "bin"))).toEqual(Buffer.from([0, 255, 1]));
+    expect(readlinkSync(join(folder, "symlink"))).toBe("/outside");
+    expect(readFileSync(join(folder, ".env"))).toEqual(readFileSync(join(repo, ".env")));
+    expect(status()).toBe("");
+    expect(privateRefs()).toBe("");
+    expect(rows(scene, "sessions")).toHaveLength(1);
+    expect(scene.failed).toEqual([]);
+    expect(git(env, repo, "stash", "list")).toBe("");
+  });
+  test("takes only the project side of a rename, on detached HEAD with a stash and a non-current default", async () => {
+    write(repo, "app/a", "base");
+    write(repo, "docs/a", "old");
+    commitAll(env, repo);
+    write(repo, "docs/a", "stashed");
+    git(env, repo, "stash", "push");
+    const stash = head(repo, "refs/stash");
+    git(env, repo, "checkout", "--detach");
+    write(repo, "app/a", "detached");
+    commitAll(env, repo);
+    git(env, repo, "mv", "docs/a", "app/b");
+    write(repo, "docs/other", "stay");
+    const scene = await open();
+    const project = await scene.add(join(repo, "app"));
+    await scene.call("projects.setWorktreeSettings", {
+      project,
+      defaultBase: { kind: "local", branch: "main" },
+    });
+    const session = await inProject(scene, project);
+    await scene.call("sessions.rename", { session, title: "A different task" });
+    await scene.call("sessions.moveToWorktree", { session });
+    const { folder, branch, sessionFolder } = await scene.details(session);
+    expect(branch).toBe("ws/a-different-task");
+    expect(head(folder)).toBe(head(repo));
+    expect(sessionFolder).toBe(join(folder, "app"));
+    expect(status(folder)).toBe("A  app/b\n");
+    expect(status()).toBe("D  docs/a\n?? docs/other\n");
+    expect(head(repo, "refs/stash")).toBe(stash);
+  });
+  test("refuses an untracked sparse file over 1 GiB", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "large");
+    truncateSync(join(repo, "large"), 1024 ** 3 + 1);
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "too_large",
+    });
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+  });
+});
+
+function toolsFor(scene: Scene, session: string) {
+  const calls = new ToolCalls({ ...scene.toolOptions, log: (line) => scene.logs.push(line) });
+  const tokens = new TokenStore();
+  const { grant } = tokens.issue(session, scene.clock.now());
+  const move = (args: object = {}, signal = new AbortController().signal) =>
+    calls.call(grant, { name: "session_move_to_worktree", args, signal, load: () => {} });
+  return { move, grant, tokens };
+}
+
+function moveRow(scene: Scene) {
+  return scene.db.prepare("SELECT phase, saved, cleared, index_cleared FROM worktree_moves").get();
+}
+
+async function restartMove(scene: Scene) {
+  const next = await open({ db: scene.db });
+  await vi.waitFor(() => expect(next.logs.some((line) => line.includes("Recovery "))).toBe(true), {
+    timeout: 20_000,
+  });
+  return next;
+}
+
+function atPhase(scene: Scene, phase: string, action: () => void) {
+  scene.db.function("during_move", () => {
+    action();
+    return null;
+  });
+  scene.db.exec(
+    "CREATE TRIGGER during_move AFTER UPDATE OF phase ON worktree_moves WHEN NEW.phase='" +
+      phase +
+      "' BEGIN SELECT during_move(); END",
+  );
+}
+
+describe("move guards and recovery", () => {
+  test("refuses absent, archived, clean, already attached and busy sessions before creating anything", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    const move = (id = session) => failure(scene.call("sessions.moveToWorktree", { session: id }));
+    expect(await move("private")).toEqual({
+      code: "not_found",
+      message: expect.not.stringContaining("private"),
+    });
+    expect(await move()).toEqual({
+      code: "invalid_params",
+      message: "There are no uncommitted changes to move",
+    });
+    write(repo, "a.txt", "change");
+    await scene.call("sessions.archive", { session, archived: true });
+    expect((await move()).code).toBe("session_archived");
+    await scene.call("sessions.archive", { session, archived: false });
+    await scene.call("sessions.send", { session, text: "go" });
+    expect((await move()).code).toBe("session_busy");
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["go"]));
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    const tools = scene.toolOptions.sessions();
+    tools.setHold(session, { reason: "Wait", until: scene.clock.now() + 10000 });
+    expect((await move()).code).toBe("session_busy");
+    tools.setHold(session, undefined);
+    expect(branches()).toEqual(["main"]);
+    expect(worktreeList()).toEqual([repo]);
+    const tree = await scene.start();
+    expect(await move(tree)).toEqual({
+      code: "invalid_params",
+      message: "This session already has a worktree",
+    });
+    expect(status()).toBe(" M a.txt\n");
+  });
+
+  test.each(["rebase-merge", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"])(
+    "refuses the operation marked by %s",
+    async (file) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, ".git/" + file, "");
+      write(repo, "a.txt", "dirty");
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        code: "operation_in_progress",
+      });
+      expect(privateRefs()).toBe("");
+      expect(branches()).toEqual(["main"]);
+    },
+  );
+
+  test("refuses conflicts anywhere in the index", async () => {
+    git(env, repo, "checkout", "-b", "other");
+    write(repo, "a.txt", "other");
+    commitAll(env, repo);
+    git(env, repo, "checkout", "main");
+    write(repo, "a.txt", "one more");
+    commitAll(env, repo);
+    expect(() => git(env, repo, "merge", "other")).toThrow();
+    rmSync(join(repo, ".git", "MERGE_HEAD"));
+    const scene = await open();
+    const session = await inProject(scene);
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "operation_in_progress",
+      message: expect.stringContaining("conflict"),
+    });
+    expect(status()).toContain("UU a.txt");
+  });
+
+  test("refuses missing or old Git, missing folders, non-repositories and unborn HEAD", async () => {
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    const scene = await open();
+    const session = await inProject(scene, await scene.add(plain));
+    const attempt = () => failure(scene.call("sessions.moveToWorktree", { session }));
+    expect((await attempt()).code).toBe("not_a_repository");
+    initRepository(env, plain);
+    expect(await attempt()).toMatchObject({
+      code: "not_found",
+      message: expect.stringContaining("no commit"),
+    });
+    rmSync(plain, { recursive: true });
+    expect((await attempt()).code).toBe("not_found");
+    const bin = join(root, "bin");
+    writeGitWrapper(bin, env, "echo git version 2.33.9; exit 0");
+    for (const PATH of [bin, join(root, "missing")]) {
+      const missing = await open({ environment: { ...env, PATH } });
+      await expect(
+        missing.call("sessions.moveToWorktree", { session: await inProject(missing) }),
+      ).rejects.toMatchObject({ code: "git_unavailable" });
+    }
+  });
+
+  test("refuses invalid and taken names and rolls back a session folder absent from HEAD", async () => {
+    const scene = await open();
+    write(repo, "new/a", "new");
+    const session = await inProject(scene, await scene.add(join(repo, "new")));
+    for (const [branch, code] of [
+      ["..", "invalid_branch"],
+      ["main", "branch_exists"],
+      ["feature", "not_found"],
+    ]) {
+      await expect(
+        scene.call("sessions.moveToWorktree", { session, branch }),
+      ).rejects.toMatchObject({ code });
+      expect(status()).toBe("?? new/a\n");
+      expect(branches()).toEqual(["main"]);
+      expect(worktreeList()).toEqual([repo]);
+      expect(privateRefs()).toBe("");
+    }
+  });
+
+  test("counts busy sessions in the same checkout, but allows another linked checkout", async () => {
+    write(repo, "nested/x", "x");
+    commitAll(env, repo);
+    const scene = await open();
+    const other = await inProject(scene, await scene.add(join(repo, "nested")));
+    const own = await inProject(scene);
+    const session = await inProject(scene);
+    const tree = await scene.start();
+    const hold = (id: string) =>
+      scene.toolOptions
+        .sessions()
+        .setHold(id, { reason: "testing", until: scene.clock.now() + 10000 });
+    write(repo, "a.txt", "change");
+    hold(tree);
+    hold(own);
+    await scene.call("sessions.send", { session: other, text: "work" });
+    expect(await failure(scene.call("sessions.moveToWorktree", { session }))).toMatchObject({
+      code: "session_busy",
+      message: expect.stringContaining("(2)"),
+    });
+    scene.toolOptions.sessions().setHold(own, undefined);
+    await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    expect((await scene.call("sessions.moveToWorktree", { session })).left.count).toBe(0);
+  });
+
+  test("the private ref protects raw and staged states before branch creation, excluding source actions and writes", async () => {
+    const steps = steppedGit(["branch --no-track"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    const other = await inProject(scene);
+    write(repo, "a.txt", "staged");
+    git(env, repo, "add", "a.txt");
+    write(repo, "a.txt", "later");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "branch --no-track");
+    const ref = privateRefs().trim().split("\t")[1]!;
+    expect(ref).toMatch(/^refs\/whaleshark\/moves\//);
+    expect(git(env, repo, "show", ref + ":a.txt")).toBe("later");
+    expect(git(env, repo, "show", ref + "^2:a.txt")).toBe("staged");
+    expect(moveRow(scene)?.phase).toBe("saved");
+    expect(branches()).toEqual(["main"]);
+    for (const id of [session, other]) {
+      expect(() =>
+        scene.toolOptions
+          .sessions()
+          .setHold(id, { reason: "hold", until: scene.clock.now() + 10000 }),
+      ).toThrow();
+      await expect(scene.call("sessions.compact", { session: id })).rejects.toMatchObject({
+        code: "session_busy",
+      });
+      await expect(
+        scene.call("sessions.send", { session: id, text: "sent" }),
+      ).rejects.toMatchObject({ code: "session_busy" });
+    }
+    await expect(scene.call("sessions.archive", { session, archived: true })).rejects.toMatchObject(
+      { code: "session_busy" },
+    );
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "session_busy",
+    });
+    await expect(scene.call("git.stage", { target: { session }, all: true })).rejects.toMatchObject(
+      { code: "git_busy" },
+    );
+    await expect(scene.call("sessions.moveToWorktree", { session: other })).rejects.toMatchObject({
+      code: "git_busy",
+    });
+    steps.open("branch --no-track");
+    await moving;
+    expect(status()).toBe("");
+    expect(privateRefs()).toBe("");
+  });
+
+  test("shares the limit of four starts including waits", async () => {
+    const steps = steppedGit(["worktree add"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "dirty");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "worktree add");
+    const starts = Array.from({ length: 3 }, (_, i) => scene.start({ branch: "other-" + i }));
+    await vi.waitFor(() =>
+      expect(
+        steps.calls().filter((line) => line.includes("--git-common-dir")).length,
+      ).toBeGreaterThanOrEqual(5),
+    );
+    await expect(
+      scene.call("sessions.moveToWorktree", { session: await inProject(scene) }),
+    ).rejects.toMatchObject({ code: "git_busy", message: worktreeStartsBusyMessage });
+    await expect(scene.start()).rejects.toMatchObject({ code: "git_busy" });
+    steps.open("worktree add");
+    await Promise.all([moving, ...starts]);
+  });
+
+  test("10,001 changed paths fail before saving anything", async () => {
+    const scene = await open();
+    for (let i = 0; i <= 10000; i++) write(repo, "new/" + i);
+    await expect(
+      scene.call("sessions.moveToWorktree", { session: await inProject(scene) }),
+    ).rejects.toMatchObject({ code: "too_large", message: expect.stringContaining("10,000") });
+    expect(privateRefs()).toBe("");
+    expect(branches()).toEqual(["main"]);
+  });
+
+  test("the final source comparison catches an extra untracked file and a later save", async () => {
+    const steps = steppedGit(["cat-file"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "first");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "cat-file");
+    write(repo, "a.txt", "later");
+    write(repo, "extra", "new");
+    steps.open("cat-file");
+    await expect(moving).rejects.toMatchObject({ code: "changed" });
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("later");
+    expect(status()).toContain("?? extra");
+    expect(worktreeList()).toEqual([repo]);
+    expect(privateRefs()).toBe("");
+    expect(branches()).toEqual(["main"]);
+  });
+
+  test("a mismatch on destination read-back cannot clear the source", async () => {
+    const scene = await open();
+    write(repo, "a.txt", "original");
+    const read = originalFileMethod("read");
+    let wrong = false;
+    vi.spyOn(MoveFiles.prototype, "read").mockImplementation(async function (
+      this: MoveFiles,
+      ...args
+    ) {
+      const [folder, path] = args;
+      if (!wrong && folder !== repo && path === "a.txt" && existsSync(join(folder, ".git"))) {
+        wrong = true;
+        write(folder, path, "OriginAl");
+        const mismatch = await read.call(this, ...args);
+        write(folder, path, "original");
+        return mismatch;
+      }
+      return read.call(this, ...args);
+    });
+    await expect(
+      scene.call("sessions.moveToWorktree", { session: await inProject(scene) }),
+    ).rejects.toMatchObject({ code: "git_failed" });
+    expect(wrong).toBe(true);
+    expect(status()).toBe(" M a.txt\n");
+    expect(branches()).toEqual(["main"]);
+    expect(worktreeList()).toEqual([repo]);
+  });
+
+  test("later edits, a staged write and a replaced link survive clearing, with at most 20 paths reported", async () => {
+    const scene = await open();
+    for (let i = 0; i < 22; i++) write(repo, "file" + i, "work");
+    write(repo, "a.txt", "new");
+    symlinkSync("a.txt", join(repo, "link"));
+    atPhase(scene, "applied", () => {
+      for (let i = 0; i < 22; i++) write(repo, "file" + i, "later");
+      git(env, repo, "add", "file1");
+      rmSync(join(repo, "link"));
+      symlinkSync("later", join(repo, "link"));
+    });
+    const result = await scene.call("sessions.moveToWorktree", { session: await inProject(scene) });
+    expect(result.left.count).toBe(23);
+    expect(result.left.paths).toHaveLength(20);
+    expect(readlinkSync(join(repo, "link"))).toBe("later");
+    expect(readFileSync(join(repo, "file0"), "utf8")).toBe("later");
+    expect(git(env, repo, "show", ":file1")).toBe("later");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  test("an unavailable destination stays protected across two restarts and recovers without starting a turn", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "a.txt", "pending");
+    let folder = "";
+    atPhase(scene, "applied", () => {
+      folder = worktreeList().find((path) => path !== repo)!;
+      renameSync(folder, folder + "-away");
+    });
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+      message: expect.stringContaining("pending"),
+    });
+    expect(moveRow(scene)?.phase).toBe("applied");
+    const ref = privateRefs();
+    expect(ref).not.toBe("");
+    let current = scene;
+    for (let i = 0; i < 2; i++) {
+      current = await restartMove(current);
+      expect(moveRow(current)?.phase).toBe("applied");
+      expect(privateRefs()).toBe(ref);
+      await expect(current.call("sessions.send", { session, text: "go" })).rejects.toMatchObject({
+        code: "session_busy",
+      });
+      expect(current.agent.opened).toEqual([]);
+    }
+    renameSync(folder + "-away", folder);
+    const next = await restartMove(scene);
+    expect(await next.details(session)).toMatchObject({ folder, state: "ready" });
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("pending");
+    expect(privateRefs()).toBe("");
+    expect(moveRow(next)).toBeUndefined();
+    expect(next.agent.opened).toEqual([]);
+  });
+
+  test.each(["saving", "saved", "applied", "done"])(
+    "a failed %s transaction cannot lose the source or the recovery copy",
+    async (phase) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "pending");
+      const event = phase === "saving" ? "INSERT" : "UPDATE OF phase";
+      scene.db.exec(
+        "CREATE TRIGGER fail_phase BEFORE " +
+          event +
+          " ON worktree_moves WHEN NEW.phase='" +
+          phase +
+          "' BEGIN SELECT RAISE(ABORT,'disk error'); END",
+      );
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        code: "git_failed",
+      });
+      expect(scene.failed).toHaveLength(1);
+      if (phase === "done") {
+        expect(moveRow(scene)?.phase).toBe("applied");
+        expect(privateRefs()).not.toBe("");
+        expect(status()).toBe("");
+        write(repo, "a.txt", "later");
+        scene.db.exec("DROP TRIGGER fail_phase");
+        const next = await restartMove(scene);
+        expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("later");
+        expect((await next.details(session)).state).toBe("ready");
+        const again = await open({ db: scene.db });
+        expect((await again.details(session)).state).toBe("ready");
+      } else {
+        expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("pending");
+        expect(worktreeList()).toEqual([repo]);
+        expect(branches()).toEqual(["main"]);
+      }
+      expect(moveRow(scene)).toBeUndefined();
+      expect(privateRefs()).toBe("");
+    },
+  );
+});
+
+describe("requests to move at turn end", () => {
+  test("the last successful request runs first and resumes the same conversation for a queued follow-up", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    const { move } = toolsFor(scene, session);
+    expect(await move()).toMatchObject({ error: expect.stringContaining("no turn") });
+    write(repo, "a.txt", "work");
+    await scene.call("sessions.send", { session, text: "begin" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["begin"]));
+    const first = scene.agent.last();
+    scene.agent.report({ type: "reference", reference: "conversation" });
+    for (const branch of ["first", "last"])
+      expect(await move({ branch })).toEqual({ text: '{"pending":true}' });
+    expect(await move({ session })).toHaveProperty("error");
+    expect(await move({ branch: "cancelled" }, AbortSignal.abort())).toHaveProperty("error");
+    await scene.call("sessions.send", { session, text: "next", delivery: "queue" });
+    expect(worktreeList()).toEqual([repo]);
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await expect(scene.call("sessions.send", { session, text: "racing" })).rejects.toMatchObject({
+      code: "session_busy",
+    });
+    await vi.waitFor(() => expect(scene.agent.opened).toHaveLength(2), { timeout: 20000 });
+    const details = await scene.details(session);
+    expect(details.branch).toBe("last");
+    expect(first.closes).toBe(1);
+    expect(scene.agent.last().options).toMatchObject({
+      reference: "conversation",
+      folder: details.sessionFolder,
+      sessionId: session,
+    });
+    expect(scene.agent.last().turns).toEqual(["next"]);
+    const { items } = await scene.call("timeline.fetch", { session });
+    expect(items.slice(-2)).toMatchObject([
+      { kind: "notice", text: expect.stringContaining("last") },
+      { kind: "user", text: "next" },
+    ]);
+    expect(await scene.call("git.status", { target: { session } })).toMatchObject({
+      folder: details.sessionFolder,
+    });
+  });
+
+  test.each(["failed", "interrupted", "held", "clean"] as const)(
+    "a %s turn or refusal leaves follow-ups alone and adds one notice",
+    async (reason) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      await scene.call("sessions.send", { session, text: "begin" });
+      await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+      if (reason !== "clean") write(repo, "a.txt", "work");
+      expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+      await scene.call("sessions.send", { session, text: "queued", delivery: "queue" });
+      if (reason === "held")
+        scene.toolOptions
+          .sessions()
+          .setHold(session, { until: scene.clock.now() + 60000, reason: "held" });
+      scene.agent.report(
+        reason === "failed"
+          ? { type: "turn-ended", outcome: "failed", error: "failure" }
+          : { type: "turn-ended", outcome: reason === "interrupted" ? reason : "done" },
+      );
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await scene.call("timeline.fetch", { session })).items.filter(
+              (item) => item.kind === "notice",
+            ),
+          ).toHaveLength(1),
+        { timeout: 10000 },
+      );
+      expect((await scene.data(session)).queue?.count).toBe(1);
+      expect(worktreeList()).toEqual([repo]);
+      expect(scene.agent.last().turns).toEqual(["begin"]);
+    },
+  );
+
+  test.each(["cancel", "revoke", "end", "timeout"])(
+    "%s during preflight cannot register a move on this or a later turn",
+    async (reason) => {
+      const steps = steppedGit(["rev-parse"]);
+      const clock = new TestClock();
+      const scene = await open({ environment: steps.environment, clock });
+      const session = await inProject(scene);
+      write(repo, "a.txt", "change");
+      await scene.call("sessions.send", { session, text: "first" });
+      await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+      const controller = new AbortController();
+      const { grant, tokens, move } = toolsFor(scene, session);
+      const call = move({}, controller.signal);
+      await waitForStep(steps, "rev-parse");
+      if (reason === "cancel") controller.abort();
+      else if (reason === "revoke") {
+        tokens.remove(grant);
+        endCalls(grant, agentClosedText);
+      } else if (reason === "timeout") {
+        clock.advance(29999);
+        expect(controller.signal.aborted).toBe(false);
+        clock.advance(1);
+      } else {
+        scene.agent.report({ type: "turn-ended", outcome: "done" });
+        await scene.call("sessions.send", { session, text: "second" });
+        steps.open("rev-parse");
+      }
+      expect(await call).toHaveProperty("error");
+      steps.open("rev-parse");
+      scene.agent.report({ type: "turn-ended", outcome: "done" });
+      await scene.call("sessions.archive", { session, archived: true });
+      expect(scene.logs.filter((line) => line.includes("session_move_to_worktree"))).toHaveLength(
+        1,
+      );
+      expect(scene.logs.some((line) => line.startsWith("Worktree move "))).toBe(false);
+      expect(scene.failed).toEqual([]);
+    },
+  );
+});
+
+test("a Git read returning a cut listing never creates a branch or moves a file", async () => {
+  const scene = await open();
+  const spy = vi.spyOn(MoveGit.prototype, "records");
+  let cut = false;
+  spy.mockImplementationOnce(async function (this: MoveGit, args) {
+    const run = this.run;
+    spy.mockRestore();
+    this.run = async (command) => {
+      cut = true;
+      return { ...(await run(command)), cut: true };
+    };
+    return this.records(args);
+  });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "change");
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    code: "git_failed",
+  });
+  expect(branches()).toEqual(["main"]);
+  expect(status()).toBe(" M a.txt\n");
+  expect(cut).toBe(true);
+});
+
+describe("move snapshots and restart boundaries", () => {
+  test("leaves submodule checkouts alone even when Git normally ignores them, listing only twenty", async () => {
+    for (let i = 0; i < 21; i++) {
+      const name = "module-" + i;
+      const folder = join(repo, name);
+      initRepository(env, folder);
+      write(folder, "file", "inside");
+      commitAll(env, folder);
+      git(env, repo, "update-index", "--add", "--cacheinfo", "160000," + head(folder) + "," + name);
+      write(folder, "file", "local edits");
+    }
+    git(env, repo, "commit", "-m", "modules");
+    git(env, repo, "config", "diff.ignoreSubmodules", "all");
+    const scene = await open();
+    write(repo, "a.txt", "move this");
+    const session = await inProject(scene);
+    const result = await scene.call("sessions.moveToWorktree", { session });
+    expect(result.moved.paths).toBe(1);
+    expect(result.submodules.count).toBe(21);
+    expect(result.submodules.paths).toHaveLength(20);
+    expect(readFileSync(join(repo, "module-0", "file"), "utf8")).toBe("local edits");
+    expect(existsSync(join((await scene.details(session)).folder, "module-0", "file"))).toBe(false);
+  });
+
+  test("carries actual raw bytes even when Git normalises line endings, and swaps a file with a folder", async () => {
+    write(repo, ".gitattributes", "*.txt text eol=lf\n");
+    write(repo, "dir/file", "old");
+    commitAll(env, repo);
+    write(repo, "a.txt", "one\r\n");
+    rmSync(join(repo, "dir"), { recursive: true });
+    write(repo, "dir", "new file");
+    const scene = await open();
+    const session = await inProject(scene);
+    const { left } = await scene.call("sessions.moveToWorktree", { session });
+    expect(left.count).toBe(0);
+    const { folder } = await scene.details(session);
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("one\r\n");
+    expect(readFileSync(join(folder, "dir"), "utf8")).toBe("new file");
+    expect(readFileSync(join(repo, "dir/file"), "utf8")).toBe("old");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  test("an index a move cannot represent and a nested repository are never copied or cleared", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "intent", "value");
+    git(env, repo, "add", "--intent-to-add", "intent");
+    const before = status();
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(status()).toBe(before);
+    git(env, repo, "reset", "--", "intent");
+    const nested = join(repo, "nested");
+    initRepository(env, nested);
+    write(nested, "untracked", "private");
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(branches()).toEqual(["main"]);
+    expect(privateRefs()).toBe("");
+    expect(readFileSync(join(nested, "untracked"), "utf8")).toBe("private");
+  });
+
+  test("a held index lock is preserved and later work is counted, never overwritten", async () => {
+    const scene = await open();
+    write(repo, "a.txt", "pending");
+    git(env, repo, "add", "a.txt");
+    atPhase(scene, "applied", () => write(repo, ".git/index.lock", "someone else"));
+    const result = await scene.call("sessions.moveToWorktree", { session: await inProject(scene) });
+    expect(result.left).toEqual({ count: 1, paths: ["a.txt"] });
+    expect(git(env, repo, "show", ":a.txt")).toBe("pending");
+    expect(readFileSync(join(repo, ".git/index.lock"), "utf8")).toBe("someone else");
+  });
+
+  test("a changed HEAD after applied leaves every source path alone", async () => {
+    const scene = await open();
+    write(repo, "a.txt", "to move");
+    atPhase(scene, "applied", () => git(env, repo, "checkout", "--detach"));
+    const result = await scene.call("sessions.moveToWorktree", { session: await inProject(scene) });
+    expect(result.left).toEqual({ count: 1, paths: ["a.txt"] });
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("to move");
+  });
+
+  test.each(["index_cleared", "cleared"])(
+    "recovery after the %s checkpoint distinguishes the two saved states and leaves later changes",
+    async (column) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "staged");
+      git(env, repo, "add", "a.txt");
+      write(repo, "a.txt", "unstaged");
+      write(repo, "z", "untracked");
+      scene.db.exec(
+        "CREATE TRIGGER partial BEFORE UPDATE OF " +
+          column +
+          " ON worktree_moves BEGIN SELECT RAISE(ABORT,'partial'); END",
+      );
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      expect(moveRow(scene)?.phase).toBe("applied");
+      expect(git(env, repo, "show", ":a.txt")).toBe("one\n");
+      scene.db.exec("DROP TRIGGER partial");
+      write(repo, "z", "after");
+      const next = await restartMove(scene);
+      expect(status()).toBe("?? z\n");
+      expect(readFileSync(join(repo, "z"), "utf8")).toBe("after");
+      const { folder } = await next.details(session);
+      expect(git(env, folder, "show", ":a.txt")).toBe("staged");
+      expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("unstaged");
+      expect(privateRefs()).toBe("");
+      expect(next.logs.join("\n")).toContain("left 1");
+    },
+  );
+
+  test.each(["saving", "saved"])(
+    "recovery retries a failed rollback of %s without ordinary recovery deleting its worktree",
+    async (phase) => {
+      write(repo, "a.txt", "pending");
+      const bin = join(root, "injected");
+      writeGitWrapper(
+        bin,
+        env,
+        'case " $* " in *" ' +
+          (phase === "saving" ? "update-ref --no-deref" : "worktree unlock") +
+          ' "*) exit 1;; esac',
+      );
+      const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+      const session = await inProject(scene);
+      scene.db.exec(
+        "CREATE TRIGGER fail_rollback BEFORE UPDATE OF phase ON worktree_moves WHEN NEW.phase='failed' BEGIN SELECT RAISE(ABORT,'rollback'); END",
+      );
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        code: "git_failed",
+      });
+      expect(moveRow(scene)?.phase).toBe(phase);
+      expect(rows(scene, "worktrees")).toMatchObject([{ state: "creating" }]);
+      expect(privateRefs() !== "").toBe(phase === "saved");
+      scene.db.exec("DROP TRIGGER fail_rollback");
+      const next = await restartMove(scene);
+      expect(next.logs.join("\n")).not.toContain("a start left unfinished");
+      expect(moveRow(next)).toBeUndefined();
+      expect(privateRefs()).toBe("");
+      expect(branches()).toEqual(["main"]);
+      expect(status()).toBe(" M a.txt\n");
+      expect(worktreeList()).toEqual([repo]);
+      expect(rows(await open({ db: scene.db }), "worktrees")).toEqual([]);
+    },
+  );
+
+  test("only the expected ref is removed, including on repeated cleanup after done", async () => {
+    const bin = join(root, "ref");
+    writeGitWrapper(bin, env, 'case " $* " in *" update-ref --no-deref -d "*) exit 1;; esac');
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "work");
+    await scene.call("sessions.moveToWorktree", { session });
+    expect(moveRow(scene)?.phase).toBe("done");
+    const ref = privateRefs().trim().split("\t")[1]!;
+    const tip = head(repo, ref);
+    expect(scene.logs.join(" ")).toContain(ref);
+    git(env, repo, "update-ref", ref, head(repo));
+    write(repo, "a.txt", "after");
+    const retry = await restartMove(scene);
+    expect(head(repo, ref)).toBe(head(repo));
+    expect(moveRow(retry)?.phase).toBe("done");
+    git(env, repo, "update-ref", ref, tip);
+    const next = await restartMove(retry);
+    expect(privateRefs()).toBe("");
+    expect(moveRow(next)).toBeUndefined();
+    expect((await next.details(session)).state).toBe("ready");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("after");
+  });
+
+  test.each(["before", "after"])(
+    "a deadline %s the applied transaction protects the remaining paths",
+    async (when) => {
+      const clock = new TestClock();
+      const scene = await open({ clock });
+      const session = await inProject(scene);
+      write(repo, "a.txt", "work");
+      atPhase(scene, when === "before" ? "saved" : "applied", () => clock.jump(600001));
+      const moving = scene.call("sessions.moveToWorktree", { session });
+      if (when === "before") {
+        await expect(moving).rejects.toMatchObject({ code: "timed_out" });
+        expect(branches()).toEqual(["main"]);
+        expect(worktreeList()).toEqual([repo]);
+      } else expect((await moving).left).toEqual({ count: 1, paths: ["a.txt"] });
+      expect(privateRefs()).toBe("");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("work");
+    },
+  );
+});
+
+test("move copies skip nested repositories even when the entire folder is ignored and listed", async () => {
+  const scene = await open();
+  write(repo, ".gitignore", ".env\nignored/\n");
+  commitAll(env, repo);
+  const nested = join(repo, "ignored");
+  initRepository(env, nested);
+  write(nested, "inside", "private");
+  await scene.call("projects.setWorktreeSettings", {
+    project: scene.project,
+    copyIgnored: ["ignored"],
+  });
+  write(repo, "a.txt", "change");
+  const session = await inProject(scene);
+  const result = await scene.call("sessions.moveToWorktree", { session });
+  expect(result.copied.files).toBe(0);
+  expect(existsSync(join((await scene.details(session)).folder, "ignored", "inside"))).toBe(false);
+  expect(readFileSync(join(nested, "inside"), "utf8")).toBe("private");
+});
+
+test("a secret in a branch is refused and a supplied hint is scrubbed before the move, notice and log", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  const { move } = toolsFor(scene, session);
+  write(repo, "a.txt", "work");
+  await scene.call("sessions.send", { session, text: "begin" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+  const secret = "keepitprivate";
+  const pending = scene.toolOptions
+    .sessions()
+    .askForSecret(session, { label: "Test", reason: null }, new AbortController().signal);
+  await scene.call("sessions.answer", {
+    session,
+    request: (await scene.data(session)).request!.id,
+    answer: { kind: "secret", value: secret },
+  });
+  await pending;
+  const rejected = await move({ branch: "work-" + secret });
+  expect(rejected).toMatchObject({ error: expect.stringContaining("invalid_input") });
+  expect(await move({ hint: "work " + secret })).toHaveProperty("text");
+  scene.agent.report({ type: "turn-ended", outcome: "done" });
+  await vi.waitFor(
+    async () =>
+      expect((await scene.call("timeline.fetch", { session })).items.at(-1)).toMatchObject({
+        kind: "notice",
+      }),
+    { timeout: 20000 },
+  );
+  const { branch } = await scene.details(session);
+  expect(branch).toBe("ws/work-secret");
+  expect(
+    JSON.stringify([
+      rejected,
+      scene.logs,
+      scene.db.prepare("SELECT body FROM timeline_items").all(),
+    ]),
+  ).not.toContain(secret);
+  expect(scene.logs.filter((line) => line.includes("session_move_to_worktree"))).toHaveLength(2);
+  expect(scene.logs.filter((line) => line.startsWith("Worktree move "))).toHaveLength(1);
+  expect(scene.logs.join(" ")).not.toContain(branch);
+});
+
+test("held steer entries stay held when a move starts after the turn", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "work");
+  await scene.call("sessions.send", { session, text: "begin" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+  await scene.call("sessions.send", { session, text: "steer", delivery: "steer" });
+  scene.agent.report({
+    type: "message-pending",
+    key: scene.agent.last().steers[0]!.key,
+    pending: true,
+  });
+  expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+  scene.agent.report({ type: "turn-ended", outcome: "done" });
+  await vi.waitFor(
+    async () =>
+      expect((await scene.call("timeline.fetch", { session })).items.at(-1)).toMatchObject({
+        kind: "notice",
+      }),
+    { timeout: 20000 },
+  );
+  expect((await scene.data(session)).worktree?.state).toBe("ready");
+  expect((await scene.call("sessions.queue", { session })).entries).toMatchObject([
+    { kind: "follow-up", text: "steer" },
+  ]);
+  expect(
+    scene.db.prepare("SELECT kind FROM queue_entries WHERE session_id = ?").get(session),
+  ).toEqual({ kind: "held" });
+  expect(scene.agent.opened).toHaveLength(1);
+});
+
+test("a changed destination and failed rollback retain the ref and the session claim until a safe retry", async () => {
+  const steps = steppedGit(["cat-file"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "work");
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "cat-file");
+  const folder = worktreeList().find((path) => path !== repo)!;
+  write(folder, "a.txt", "edited after verification");
+  write(repo, "a.txt", "later");
+  steps.open("cat-file");
+  await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+  expect(privateRefs()).not.toBe("");
+  expect(moveRow(scene)?.phase).toBe("saved");
+  const next = await restartMove(scene);
+  expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("edited after verification");
+  await expect(next.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    code: "session_busy",
+  });
+  write(folder, "a.txt", "work");
+  await restartMove(next);
+  expect(worktreeList()).toEqual([repo]);
+  expect(privateRefs()).toBe("");
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("later");
+});
+
+test("clearing preserves an entire replacement folder, even with the same file bytes", async () => {
+  const scene = await open();
+  write(repo, "src/file", "old");
+  commitAll(env, repo);
+  write(repo, "src/file", "dirty");
+  atPhase(scene, "applied", () => {
+    renameSync(join(repo, "src"), join(root, "previous"));
+    write(repo, "src/file", "dirty");
+  });
+  const session = await inProject(scene);
+  const result = await scene.call("sessions.moveToWorktree", { session });
+  expect(result.left).toEqual({ count: 1, paths: ["src/file"] });
+  for (const path of [join(repo, "src"), join(root, "previous")])
+    expect(readFileSync(join(path, "file"), "utf8")).toBe("dirty");
+});
+
+test("a growing file fails during the bounded read", async () => {
+  const path = join(repo, "large");
+  writeFileSync(path, Buffer.alloc(1024 * 1024));
+  let checks = 0;
+  const files = new MoveFiles(head(repo), () => {
+    if (++checks === 3) truncateSync(path, 1024 * 1024 + 1);
+  });
+  await expect(files.read(repo, "large")).rejects.toMatchObject({ code: "changed" });
+});
+
+test("a save between the first comparison and removal is restored to its original name", async () => {
+  const path = join(repo, "a.txt");
+  const expected = await new MoveFiles(head(repo), () => {}).read(repo, "a.txt");
+  let checks = 0;
+  const files = new MoveFiles(head(repo), () => {
+    if (++checks === 4) writeFileSync(path, "just saved");
+  });
+  await expect(files.replace(repo, "a.txt", expected, null, "", false)).rejects.toMatchObject({
+    code: "changed",
+  });
+  expect(readFileSync(path, "utf8")).toBe("just saved");
+  expect(readdirSync(repo).filter((name) => name.startsWith(".whaleshark-"))).toEqual([]);
+});
+
+test("a fifth simultaneous move is refused and can be retried when the other four release their places", async () => {
+  const steps = steppedGit(["branch --no-track"]);
+  const scene = await open({ environment: steps.environment });
+  const sessions: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const path = join(root, "project-" + i);
+    initRepository(env, path);
+    write(path, "a", "base");
+    commitAll(env, path);
+    write(path, "a", "edit");
+    sessions.push(await inProject(scene, await scene.add(path)));
+  }
+  const move = (session: string) => scene.call("sessions.moveToWorktree", { session });
+  const running = Promise.allSettled(sessions.slice(0, 4).map(move));
+  try {
+    await waitForStep(steps, "branch --no-track", 4);
+    await expect(move(sessions[4]!)).rejects.toMatchObject({
+      code: "git_busy",
+      message: worktreeStartsBusyMessage,
+    });
+  } finally {
+    steps.open("branch --no-track");
+    await running;
+  }
+  for (const result of await running)
+    expect(result).toMatchObject({ status: "fulfilled", value: { moved: { paths: 1 } } });
+  expect(
+    scene.logs.filter(
+      (line) =>
+        line.startsWith("Worktree move ") &&
+        line.includes(sessions[4]!) &&
+        line.includes("git_busy"),
+    ),
+  ).toHaveLength(1);
+  expect((await move(sessions[4]!)).moved.paths).toBe(1);
+});
+
+test("a new index entry after the index checkpoint protects the working file too", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  scene.db.function("stage_file", () => {
+    git(env, repo, "add", "a.txt");
+    return null;
+  });
+  scene.db.exec(
+    "CREATE TRIGGER stage_file AFTER UPDATE OF index_cleared ON worktree_moves BEGIN SELECT stage_file(); END",
+  );
+  const moved = await scene.call("sessions.moveToWorktree", { session });
+  expect(moved.left).toEqual({ count: 1, paths: ["a.txt"] });
+  expect(git(env, repo, "show", ":a.txt")).toBe("draft");
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
+});
+
+test.each(["branch --no-track", "worktree add"])(
+  "a failure at %s releases the branch, recovery ref and claim",
+  async (step) => {
+    const bin = join(root, "fail-creation");
+    writeGitWrapper(bin, env, 'case " $* " in *" ' + step + ' "*) exit 1;; esac');
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "dirty");
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(privateRefs()).toBe("");
+    expect(moveRow(scene)).toBeUndefined();
+    expect(branches()).toEqual(["main"]);
+    expect(worktreeList()).toEqual([repo]);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("dirty");
+    await scene.turnDone(session);
+  },
+);
+
+test("an interrupted worktree add with its own lock but no index or checkout can be undone", async () => {
+  const steps = steppedGit(["worktree add"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "pending");
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "worktree add");
+  const { id, folder, branch } = rows(scene, "worktrees")[0] as {
+    id: string;
+    folder: string;
+    branch: string;
+  };
+  git(
+    env,
+    repo,
+    "worktree",
+    "add",
+    "--lock",
+    "--reason",
+    "Whaleshark is making the worktree " + id,
+    "--no-checkout",
+    folder,
+    branch,
+  );
+  expect(existsSync(join(folder, "a.txt"))).toBe(false);
+  steps.open("worktree add");
+  await expect(moving).rejects.toMatchObject({ code: "git_failed" });
+  expect(moveRow(scene)).toBeUndefined();
+  expect(privateRefs()).toBe("");
+  expect(worktreeList()).toEqual([repo]);
+  expect(branches()).toEqual(["main"]);
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("pending");
+});
+
+describe("move review", () => {
+  test("a save through an open descriptor during final confirmation survives clearing", async () => {
+    const path = join(repo, "draft");
+    write(repo, "draft", "draft");
+    const fd = openSync(path, "r+");
+    const files = new MoveFiles(head(repo), () => {});
+    const expected = await files.read(repo, "draft");
+    let checks = 0;
+    try {
+      await expect(
+        files.replace(repo, "draft", expected, null, "", false, false, undefined, async () => {
+          if (++checks === 3) writeSync(fd, "later", 0);
+        }),
+      ).rejects.toMatchObject({ code: "changed" });
+      expect(readFileSync(path, "utf8")).toBe("later");
+    } finally {
+      closeSync(fd);
+    }
+  });
+
+  test.each(["edit", "delete"])(
+    "rollback preserves a destination %s after publication",
+    async (change) => {
+      const scene = await open();
+      write(repo, "a.txt", "dirty");
+      const original = originalFileMethod("replace");
+      vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+        this: MoveFiles,
+        ...args
+      ) {
+        await original.call(this, ...args);
+        if (args[0] !== repo && args[3] && args[1] === "a.txt") {
+          if (change === "edit") write(args[0], "a.txt", "later");
+          else rmSync(join(args[0], "a.txt"));
+          write(repo, "a.txt", "newer");
+        }
+      });
+      const session = await inProject(scene);
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      const folder = worktreeList().find((path) => path !== repo)!;
+      expect(moveRow(scene)?.phase).toBe("saved");
+      const next = await restartMove(scene);
+      expect(moveRow(next)?.phase).toBe("saved");
+      if (change === "edit") expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("later");
+      else expect(existsSync(join(folder, "a.txt"))).toBe(false);
+      expect(privateRefs()).not.toBe("");
+    },
+  );
+
+  test("a timeout before branch creation keeps a competing branch at the same commit", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "dirty");
+    atPhase(scene, "saved", () => {
+      git(env, repo, "branch", "other");
+      clock.jump(600001);
+    });
+    await expect(
+      scene.call("sessions.moveToWorktree", { session, branch: "other" }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+    expect(branches()).toEqual(["main", "other"]);
+    expect(moveRow(await restartMove(scene))?.phase).toBe("saved");
+    expect(privateRefs()).not.toBe("");
+  });
+
+  test("live cleanup and recovery leave a replacement scratch directory alone", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "dirty");
+    let temp = "";
+    atPhase(scene, "saved", () => {
+      temp = JSON.parse(String(moveRow(scene)!.saved)).temp;
+      renameSync(temp, temp + "-away");
+      write(temp, "later", "mine");
+      clock.jump(600001);
+    });
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      message: expect.stringContaining("pending"),
+    });
+    expect(readFileSync(join(temp, "later"), "utf8")).toBe("mine");
+    expect(moveRow(await restartMove(scene))?.phase).toBe("saved");
+    expect(readFileSync(join(temp, "later"), "utf8")).toBe("mine");
+  });
+
+  test.each(["tracked intent", "sparse"])("refuse a %s entry before saving", async (kind) => {
+    const scene = await open();
+    const session = await inProject(scene);
+    if (kind === "tracked intent") {
+      git(env, repo, "rm", "--cached", "a.txt");
+      write(repo, "a.txt", "edit");
+      git(env, repo, "add", "-N", "a.txt");
+    } else git(env, repo, "update-index", "--skip-worktree", "a.txt");
+    write(repo, "extra", "move");
+    const before = git(env, repo, "ls-files", "--debug");
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(git(env, repo, "ls-files", "--debug")).toBe(before);
+    expect(worktreeList()).toEqual([repo]);
+    expect(privateRefs()).toBe("");
+  });
+
+  test("an empty staged file changed to intent-to-add after applied stays in the source", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "empty", "");
+    git(env, repo, "add", "empty");
+    atPhase(scene, "applied", () => {
+      git(env, repo, "rm", "--cached", "-f", "empty");
+      git(env, repo, "add", "-N", "empty");
+    });
+    const result = await scene.call("sessions.moveToWorktree", { session });
+    expect(result.left).toEqual({ count: 1, paths: ["empty"] });
+    expect(git(env, repo, "ls-files", "--debug", "empty")).toContain("20004000");
+    expect(existsSync(join(repo, "empty"))).toBe(true);
+  });
+
+  test.each(["turn", "move"])(
+    "checkout aliases exclude concurrent work with the %s first",
+    async (first) => {
+      const steps = steppedGit(["branch --no-track"]);
+      const scene = await open({ environment: steps.environment });
+      const session = await inProject(scene);
+      const alias = join(root, "alias");
+      mkdirSync(alias);
+      const other = await inProject(scene, await scene.add(alias));
+      rmSync(alias, { recursive: true });
+      symlinkSync(repo, alias);
+      write(repo, "a.txt", "edit");
+      const send = () => scene.call("sessions.send", { session: other, text: "begin" });
+      if (first === "turn") {
+        steps.open("branch --no-track");
+        await send();
+        await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+        await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+          code: "session_busy",
+        });
+        expect(status()).toBe(" M a.txt\n");
+      } else {
+        const moving = scene.call("sessions.moveToWorktree", { session });
+        await waitForStep(steps, "branch --no-track");
+        const response = await failure(send()).catch(() => ({ code: "sent" }));
+        steps.open("branch --no-track");
+        await moving;
+        expect(response.code).toBe("session_busy");
+      }
+    },
+  );
+
+  test("the move scrubs a title set before a secret was given even after revoking the grant", async () => {
+    const scene = await open({ grant: true });
+    const session = await inProject(scene);
+    const secret = "titleprivate";
+    await scene.call("sessions.rename", { session, title: "task " + secret });
+    write(repo, "a.txt", "draft");
+    await scene.call("sessions.send", { session, text: "go" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+    const pending = scene.toolOptions
+      .sessions()
+      .askForSecret(session, { label: "test", reason: null }, new AbortController().signal);
+    await scene.call("sessions.answer", {
+      session,
+      request: (await scene.data(session)).request!.id,
+      answer: { kind: "secret", value: secret },
+    });
+    await pending;
+    expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(
+      async () =>
+        expect((await scene.call("timeline.fetch", { session })).items.at(-1)).toMatchObject({
+          kind: "notice",
+        }),
+      { timeout: 20000 },
+    );
+    const details = await scene.details(session);
+    const notice = (await scene.call("timeline.fetch", { session })).items.at(-1);
+    expect(JSON.stringify([details, notice, scene.logs]).includes(secret)).toBe(false);
+    expect(details.branch).toBe("ws/task-secret");
+  });
+
+  test("a raw LF file moves when its clean checkout would use CRLF", async () => {
+    write(repo, ".gitattributes", "*.txt text eol=crlf\n");
+    commitAll(env, repo);
+    write(repo, "a.txt", "one\n");
+    write(repo, "extra", "move");
+    const scene = await open();
+    const session = await inProject(scene);
+    const result = await scene.call("sessions.moveToWorktree", { session });
+    expect(result.moved.paths).toBe(2);
+    expect(readFileSync(join((await scene.details(session)).folder, "a.txt"), "utf8")).toBe(
+      "one\n",
+    );
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\r\n");
+    expect(privateRefs()).toBe("");
+  });
+
+  test("a regular file replacing a gitlink refuses the move", async () => {
+    git(env, repo, "update-index", "--add", "--cacheinfo", "160000," + head(repo) + ",module");
+    git(env, repo, "commit", "-m", "gitlink");
+    write(repo, "module", "file");
+    write(repo, "other", "move");
+    const scene = await open();
+    const session = await inProject(scene);
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(readFileSync(join(repo, "module"), "utf8")).toBe("file");
+    expect(readFileSync(join(repo, "other"), "utf8")).toBe("move");
+    expect(privateRefs()).toBe("");
+  });
+});
+
+test("recovery restores a journalled displacement before retrying a tracked file", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "edit");
+  let held = "";
+  const original = originalFileMethod("replace");
+  vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+    this: MoveFiles,
+    ...args
+  ) {
+    if (args[0] === repo && args[1] === "a.txt") {
+      const confirm = args[8];
+      args[8] = async () => {
+        await confirm?.();
+        const name = readdirSync(repo).find((name) => name.endsWith(".old"));
+        if (name && !held) {
+          held = join(repo, name);
+          renameSync(held, join(root, "interrupted"));
+          throw new Error("interrupted");
+        }
+      };
+    }
+    await original.call(this, ...args);
+  });
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    message: expect.stringContaining("pending"),
+  });
+  expect(moveRow(scene)?.phase).toBe("applied");
+  expect(privateRefs()).not.toBe("");
+  expect(existsSync(join(repo, "a.txt"))).toBe(false);
+  renameSync(join(root, "interrupted"), held);
+  const next = await restartMove(scene);
+  expect(status()).toBe("");
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+  expect(readFileSync(join((await next.details(session)).folder, "a.txt"), "utf8")).toBe("edit");
+  expect(privateRefs()).toBe("");
+  expect(moveRow(next)).toBeUndefined();
+});
+
+test("a wrong byte in the apply input aborts publication and rolls back the checkout", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  let wrong = false;
+  const original = originalFileMethod("replace");
+  vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+    this: MoveFiles,
+    ...args
+  ) {
+    if (args[5] && !wrong) {
+      wrong = true;
+      write(root, "incorrect", "draFt");
+      args[4] = join(root, "incorrect");
+    }
+    await original.call(this, ...args);
+  });
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    code: "git_failed",
+  });
+  expect(wrong).toBe(true);
+  expect(privateRefs()).toBe("");
+  expect(branches()).toEqual(["main"]);
+  expect(worktreeList()).toEqual([repo]);
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
+});
+
+test("a file arriving after rollback inspection keeps the destination and recovery ref", async () => {
+  const steps = steppedGit(["cat-file"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "cat-file");
+  const folder = worktreeList().find((path) => path !== repo)!;
+  write(repo, "a.txt", "changed");
+  const original = originalFileMethod("replace");
+  let late = false;
+  vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+    this: MoveFiles,
+    ...args
+  ) {
+    if (!late && args[0] === folder) {
+      write(folder, "late", "later");
+      late = true;
+    }
+    await original.call(this, ...args);
+  });
+  steps.open("cat-file");
+  await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+  expect(late).toBe(true);
+  expect(readFileSync(join(folder, "late"), "utf8")).toBe("later");
+  const next = await restartMove(scene);
+  expect(moveRow(next)?.phase).toBe("saved");
+  expect(privateRefs()).not.toBe("");
+  rmSync(join(folder, "late"));
+  const done = await restartMove(next);
+  expect(moveRow(done)).toBeUndefined();
+  expect(privateRefs()).toBe("");
+});
+
+describe("move verification", () => {
+  test.each([
+    "same length",
+    "zero byte",
+    "index only",
+    "mode",
+    "rename",
+    "HEAD",
+    "branch",
+    "operation",
+    "count",
+  ])("the last source check catches a change to %s", async (kind) => {
+    const steps = steppedGit(["cat-file"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    if (kind === "count") write(repo, "other", "draft");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "cat-file");
+    switch (kind) {
+      case "same length":
+        write(repo, "a.txt", "later");
+        break;
+      case "zero byte":
+        write(repo, "empty", "");
+        break;
+      case "index only":
+        git(env, repo, "add", "a.txt");
+        break;
+      case "mode":
+        chmodSync(join(repo, "a.txt"), 0o755);
+        break;
+      case "rename":
+        write(repo, "b.txt", "draft");
+        write(repo, "a.txt", "one\n");
+        break;
+      case "HEAD":
+        git(env, repo, "commit", "--allow-empty", "-m", "next");
+        break;
+      case "branch":
+        git(env, repo, "checkout", "--detach");
+        break;
+      case "operation":
+        write(repo, ".git/MERGE_HEAD", head(repo) + "\n");
+        break;
+      case "count":
+        vi.spyOn(MoveFiles.prototype, "size").mockResolvedValueOnce(6);
+        break;
+    }
+    steps.open("cat-file");
+    await expect(moving).rejects.toMatchObject({ code: "changed" });
+    expect(worktreeList()).toEqual([repo]);
+    expect(privateRefs()).toBe("");
+    expect(readFileSync(join(repo, kind === "rename" ? "b.txt" : "a.txt"), "utf8")).toBe(
+      kind === "same length" ? "later" : "draft",
+    );
+  });
+
+  test("a different repository identity at the final source check stops the move", async () => {
+    const steps = steppedGit(["cat-file"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "cat-file");
+    vi.spyOn(GitTargets.prototype, "repository").mockResolvedValueOnce({
+      root: repo,
+      gitDir: join(root, "different"),
+    });
+    steps.open("cat-file");
+    await expect(moving).rejects.toMatchObject({ code: "changed" });
+    expect(status()).toBe(" M a.txt\n");
+    expect(worktreeList()).toEqual([repo]);
+  });
+  test("the planned base must still be the saved commit", async () => {
+    const steps = steppedGit(["write-tree"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "write-tree");
+    git(env, repo, "commit", "--allow-empty", "-m", "next");
+    steps.open("write-tree");
+    await expect(moving).rejects.toMatchObject({ code: "changed" });
+    expect(steps.calls().some((line) => line.includes("branch --no-track"))).toBe(false);
+    expect(privateRefs()).toBe("");
+  });
+
+  test.each(["commit", "branch", "mark", "folder"])(
+    "check the destination %s again before clearing",
+    async (change) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "draft");
+      atPhase(scene, "applied", () => {
+        const folder = worktreeList().find((p) => p !== repo)!;
+        if (change === "commit") git(env, folder, "commit", "--allow-empty", "-m", "next");
+        if (change === "branch") git(env, folder, "checkout", "--detach");
+        if (change === "mark")
+          write(git(env, folder, "rev-parse", "--absolute-git-dir").trim(), markFile, randomUUID());
+        if (change === "folder") {
+          renameSync(folder, folder + "-away");
+          mkdirSync(folder);
+          for (const name of readdirSync(folder + "-away"))
+            linkSync(join(folder + "-away", name), join(folder, name));
+        }
+      });
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
+      expect(moveRow(scene)?.phase).toBe("applied");
+      expect(privateRefs()).not.toBe("");
+    },
+  );
+
+  test.each(["live", "applied", "recovery", "rollback"])(
+    "a missing saved blob blocks %s verification",
+    async (when) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "never in the index");
+      let lost = false;
+      const remove = () => {
+        const id = JSON.parse(String(moveRow(scene)!.saved)).changes[0].work.oid as string;
+        rmSync(join(repo, ".git", "objects", id.slice(0, 2), id.slice(2)));
+        lost = true;
+      };
+      if (when === "live" || when === "applied")
+        atPhase(scene, when === "live" ? "saved" : "applied", remove);
+      if (when === "recovery") {
+        scene.db.exec(
+          "CREATE TRIGGER fail_index BEFORE UPDATE OF index_cleared ON worktree_moves BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+        );
+      }
+      if (when === "rollback") {
+        const original = originalFileMethod("read");
+        vi.spyOn(MoveFiles.prototype, "read").mockImplementation(async function (
+          this: MoveFiles,
+          ...args
+        ) {
+          if (
+            !lost &&
+            args[0] === repo &&
+            moveRow(scene)?.phase === "saved" &&
+            args[1] === "a.txt"
+          ) {
+            remove();
+            write(repo, "a.txt", "later save");
+          }
+          return original.call(this, ...args);
+        });
+      }
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      if (when === "recovery") {
+        scene.db.exec("DROP TRIGGER fail_index");
+        remove();
+      }
+      expect(lost).toBe(true);
+      const expected = when === "live" || when === "rollback" ? "saved" : "applied";
+      expect(moveRow(scene)?.phase).toBe(expected);
+      const next = await restartMove(scene);
+      expect(moveRow(next)?.phase).toBe(expected);
+      expect(privateRefs()).not.toBe("");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe(
+        when === "rollback" ? "later save" : "never in the index",
+      );
+    },
+  );
+
+  test("a colliding private ref is never advanced or removed", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    const previous = head(repo);
+    scene.db.function("collision", (ref) => {
+      git(env, repo, "update-ref", String(ref), previous);
+      return null;
+    });
+    scene.db.exec(
+      "CREATE TRIGGER collision AFTER INSERT ON worktree_moves BEGIN SELECT collision(json_extract(NEW.saved,'$.ref')); END",
+    );
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+    });
+    expect(privateRefs()).toContain(previous);
+    expect(branches()).toEqual(["main"]);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
+  });
+  test("only local Git commands run from saving through cleanup", async () => {
+    const bin = join(root, "local");
+    writeGitWrapper(
+      bin,
+      env,
+      'case " $* " in *" --version "*) ;; *) [ "$GIT_NO_LAZY_FETCH" = 1 ] && [ "$GIT_ALLOW_PROTOCOL" = "" ] && [ "$' +
+        '{GIT_ALLOW_PROTOCOL+x}" = x ] || exit 1;; esac',
+    );
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    await scene.call("sessions.moveToWorktree", { session });
+    expect(privateRefs()).toBe("");
+    expect(status()).toBe("");
+  });
+  test.each([419999, 420000])(
+    "the creation budget at %i ms remains inside the move budget",
+    async (elapsed) => {
+      const clock = new TestClock();
+      const scene = await open({ clock });
+      const session = await inProject(scene);
+      write(repo, "a.txt", "draft");
+      atPhase(scene, "saved", () => clock.jump(elapsed));
+      const moving = scene.call("sessions.moveToWorktree", { session });
+      if (elapsed === 420000) await expect(moving).rejects.toMatchObject({ code: "timed_out" });
+      else expect((await moving).left.count).toBe(0);
+      expect(worktreeList()).toHaveLength(elapsed === 420000 ? 1 : 2);
+    },
+  );
+});
+
+test.each(["draft", "a.txt"])(
+  "the method reports a descriptor save to %s during final confirmation as a leftover",
+  async (name) => {
+    const scene = await open();
+    const session = await inProject(scene);
+    const path = join(repo, name);
+    write(repo, name, "draft");
+    const fd = openSync(path, "r+");
+    const original = originalFileMethod("replace");
+    vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+      this: MoveFiles,
+      ...args
+    ) {
+      if (args[0] === repo && args[1] === name) {
+        let at = 0;
+        const confirm = args[8];
+        args[8] = async () => {
+          await confirm?.();
+          if (++at === 3) writeSync(fd, "later", 0);
+        };
+      }
+      await original.call(this, ...args);
+    });
+    try {
+      const moved = await scene.call("sessions.moveToWorktree", { session });
+      expect(moved.left).toEqual({ count: 1, paths: [name] });
+      expect(readFileSync(path, "utf8")).toBe("later");
+      expect(readFileSync(join((await scene.details(session)).folder, name), "utf8")).toBe("draft");
+      expect(readdirSync(repo).filter((path) => path.startsWith(".whaleshark-"))).toEqual([]);
+      expect(moveRow(scene)).toBeUndefined();
+      expect(privateRefs()).toBe("");
+    } finally {
+      closeSync(fd);
+    }
+  },
+);
+
+test("a second recovery recognises the scratch directory created by the first", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  scene.db.exec(
+    "CREATE TRIGGER partial BEFORE UPDATE OF index_cleared ON worktree_moves BEGIN SELECT RAISE(ABORT,'interrupted'); END",
+  );
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    message: expect.stringContaining("pending"),
+  });
+  scene.db.exec("DROP TRIGGER partial");
+  let path = "";
+  scene.db.function("replace_clear", (temp) => {
+    if (!path && String(temp).includes("whaleshark-clear-")) {
+      path = String(temp);
+      renameSync(path, path + "-away");
+      write(path, "new", "other");
+    }
+    return null;
+  });
+  scene.db.exec(
+    "CREATE TRIGGER replace_clear AFTER UPDATE OF saved ON worktree_moves BEGIN SELECT replace_clear(json_extract(NEW.saved,'$.temp')); END",
+  );
+  const failed = await restartMove(scene);
+  expect(path).toContain("whaleshark-clear-");
+  expect(moveRow(failed)?.phase).toBe("applied");
+  const next = await restartMove(failed);
+  expect(readFileSync(join(path, "new"), "utf8")).toBe("other");
+  expect(moveRow(next)?.phase).toBe("applied");
+  renameSync(path, path + "-other");
+  renameSync(path + "-away", path);
+  const done = await restartMove(next);
+  expect((await done.details(session)).state).toBe("ready");
+  expect(privateRefs()).toBe("");
+});
+
+test("a preflight finishing one millisecond before the deadline registers the move", async () => {
+  const steps = steppedGit(["rev-parse"]);
+  const clock = new TestClock();
+  const scene = await open({ environment: steps.environment, clock });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  await scene.call("sessions.send", { session, text: "first" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+  const request = toolsFor(scene, session).move();
+  await waitForStep(steps, "rev-parse");
+  clock.advance(29999);
+  steps.open("rev-parse");
+  expect(await request).toHaveProperty("text");
+  scene.agent.report({ type: "turn-ended", outcome: "interrupted" });
+});
+
+test("the method scrubs an explicit hint before deriving a branch after closing the adapter", async () => {
+  const scene = await open({ grant: true });
+  const session = await inProject(scene);
+  const secret = "hintprivate";
+  write(repo, "a.txt", "draft");
+  await scene.call("sessions.send", { session, text: "go" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+  const pending = scene.toolOptions
+    .sessions()
+    .askForSecret(session, { label: "test", reason: null }, new AbortController().signal);
+  await scene.call("sessions.answer", {
+    session,
+    request: (await scene.data(session)).request!.id,
+    answer: { kind: "secret", value: secret },
+  });
+  await pending;
+  scene.agent.report({ type: "turn-ended", outcome: "done" });
+  const moved = await scene.call("sessions.moveToWorktree", { session, hint: "task " + secret });
+  expect((await scene.details(session)).branch).toBe("ws/task-secret");
+  expect(JSON.stringify([moved, scene.logs, branches()]).includes(secret)).toBe(false);
+});
+
+test("a pre-existing private ref at the expected tip does not belong to the move", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  scene.db.function("take_ref", (ref, tip) => {
+    git(env, repo, "update-ref", String(ref), String(tip));
+    return null;
+  });
+  scene.db.exec(
+    "CREATE TRIGGER take_ref AFTER INSERT ON worktree_moves BEGIN SELECT take_ref(json_extract(NEW.saved,'$.ref'),json_extract(NEW.saved,'$.tip')); END",
+  );
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    code: "git_failed",
+  });
+  const refs = privateRefs();
+  expect(refs).not.toBe("");
+  expect(worktreeList()).toEqual([repo]);
+  const next = await restartMove(scene);
+  expect(privateRefs()).toBe(refs);
+  expect(moveRow(next)).toBeDefined();
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
+});
+
+test("rollback removes empty checkout folders after publishing a deletion", async () => {
+  write(repo, "sub/only", "content");
+  commitAll(env, repo);
+  rmSync(join(repo, "sub/only"));
+  const steps = steppedGit(["cat-file"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "cat-file");
+  write(repo, "later", "later");
+  steps.open("cat-file");
+  await expect(moving).rejects.toMatchObject({ code: "changed" });
+  expect(worktreeList()).toEqual([repo]);
+  expect(privateRefs()).toBe("");
+  expect(readFileSync(join(repo, "later"), "utf8")).toBe("later");
+});
+
+test("rollback preserves a replacement for an emptied checkout directory", async () => {
+  write(repo, "sub/only", "content");
+  commitAll(env, repo);
+  rmSync(join(repo, "sub/only"));
+  const steps = steppedGit(["cat-file"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "cat-file");
+  const folder = worktreeList().find((path) => path !== repo)!;
+  renameSync(join(folder, "sub"), join(root, "original"));
+  mkdirSync(join(folder, "sub"));
+  write(repo, "later", "later");
+  steps.open("cat-file");
+  await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+  expect(existsSync(join(folder, "sub"))).toBe(true);
+  expect(privateRefs()).not.toBe("");
+  expect(moveRow(await restartMove(scene))?.phase).toBe("saved");
+});
+
+test("rollback keeps an index staged after inspection even when working bytes match", async () => {
+  const steps = steppedGit(["cat-file"]);
+  const scene = await open({ environment: steps.environment });
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  const moving = scene.call("sessions.moveToWorktree", { session });
+  await waitForStep(steps, "cat-file");
+  const folder = worktreeList().find((path) => path !== repo)!;
+  write(repo, "a.txt", "later");
+  const original = Object.getOwnPropertyDescriptor(MoveGit.prototype, "entries")!
+    .value as MoveGit["entries"];
+  let staged = false;
+  vi.spyOn(MoveGit.prototype, "entries").mockImplementation(async function (
+    this: MoveGit,
+    ...args
+  ) {
+    const entries = await original.call(this, ...args);
+    if (!staged && this.cwd === folder && !args[1] && !args[2]) {
+      write(folder, "a.txt", "staged later");
+      git(env, folder, "add", "a.txt");
+      write(folder, "a.txt", "draft");
+      staged = true;
+    }
+    return entries;
+  });
+  steps.open("cat-file");
+  await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+  expect(staged).toBe(true);
+  expect(moveRow(await restartMove(scene))?.phase).toBe("saved");
+  expect(git(env, folder, "show", ":a.txt")).toBe("staged later");
+  expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("draft");
+  expect(privateRefs()).not.toBe("");
+});
+
+test("recovery returns a later tracked save to its source path after installing the base", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "draft");
+  let held = "";
+  const original = originalFileMethod("replace");
+  vi.spyOn(MoveFiles.prototype, "replace").mockImplementation(async function (
+    this: MoveFiles,
+    ...args
+  ) {
+    if (args[0] === repo && args[1] === "a.txt" && !held) {
+      let count = 0;
+      const confirm = args[8];
+      args[8] = async () => {
+        await confirm?.();
+        if (++count !== 3) return;
+        held = join(
+          repo,
+          readdirSync(repo).find((name) => name.endsWith(".old"))!,
+        );
+        writeFileSync(held, "later");
+        renameSync(held, join(root, "interrupted"));
+        throw new Error("interrupted");
+      };
+    }
+    return original.call(this, ...args);
+  });
+  await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+    message: expect.stringContaining("pending"),
+  });
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+  renameSync(join(root, "interrupted"), held);
+  const next = await restartMove(scene);
+  expect(moveRow(next)).toBeUndefined();
+  expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("later");
+  expect(readFileSync(join((await next.details(session)).folder, "a.txt"), "utf8")).toBe("draft");
+  expect(readdirSync(repo).filter((name) => name.startsWith(".whaleshark-"))).toEqual([]);
+  expect(privateRefs()).toBe("");
+  expect(next.logs.some((line) => line.includes("Recovery ok") && line.includes("left 1"))).toBe(
+    true,
+  );
+});
+
+test.each(["index", "index.lock"])(
+  "rollback preserves a changed %s before deleting Git's record",
+  async (name) => {
+    const steps = steppedGit(["cat-file"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "draft");
+    let path = "";
+    const original = Object.getOwnPropertyDescriptor(Worktrees.prototype, "moveTurn")!
+      .value as Worktrees["moveTurn"];
+    const injected = vi.spyOn(Worktrees.prototype, "moveTurn");
+    injected.mockImplementation(function (this: Worktrees, project, run, deadline, expired, work) {
+      return original.call(this, project, run, deadline, expired, (turn) =>
+        work({
+          ...turn,
+          undo: async (...args) => {
+            writeFileSync(path, "later index");
+            return turn.undo(...args);
+          },
+        }),
+      );
+    });
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "cat-file");
+    const folder = worktreeList().find((path) => path !== repo)!;
+    const admin = git(env, folder, "rev-parse", "--absolute-git-dir").trim();
+    path = join(admin, name);
+    write(repo, "a.txt", "later");
+    steps.open("cat-file");
+    await expect(moving).rejects.toMatchObject({ message: expect.stringContaining("pending") });
+    expect(readFileSync(path, "utf8")).toBe("later index");
+    injected.mockRestore();
+    expect(moveRow(await restartMove(scene))?.phase).toBe("saved");
+    expect(readFileSync(path, "utf8")).toBe("later index");
+    expect(privateRefs()).not.toBe("");
+  },
+);

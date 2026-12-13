@@ -958,3 +958,16 @@ test("Git is stopped when a clone process cannot be recorded", async () => {
   expect(processId).toBeGreaterThan(1);
   expect(alive(processId)).toBe(false);
 });
+
+test("a move's temporary index belongs only to its Git command", async () => {
+  environment.GIT_INDEX_FILE = "inherited";
+  fakeGit('printf "%s" "$GIT_INDEX_FILE"');
+  const indexFile = join(root, "scratch index");
+  const [move, ordinary] = await Promise.all([
+    call(["ls-files"], { indexFile, localOnly: true }),
+    call(["ls-files"]),
+  ]);
+  expect(move.stdout.toString()).toBe(indexFile);
+  expect(ordinary.stdout.length).toBe(0);
+  expect((await call(["ls-files"])).stdout.length).toBe(0);
+});
