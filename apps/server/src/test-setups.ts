@@ -799,6 +799,28 @@ function withAcpTools(variant: "resume" | "load" | "no-http" | "no-origin" | "mi
   );
 }
 
+function grokClockSetup(): ServerSetup {
+  const clock = new TestClock();
+  const setup = withAdapters(
+    [acpAdapter(grok, { clock, locate: () => acpStandIn({ version: grokStandInVersion }) })],
+    fakeDictation,
+    firstTools,
+    clock,
+  );
+  return {
+    ...setup,
+    handlers(parts) {
+      return {
+        ...setup.handlers(parts),
+        ping() {
+          clock.advance(Number(readFileSync(join(parts.home, "advance"), "utf8")));
+          return {};
+        },
+      };
+    },
+  };
+}
+
 export const testSetups: Record<string, ServerSetup> = {
   "worktree-cleanup": {
     migrations,
@@ -1094,6 +1116,7 @@ export const testSetups: Record<string, ServerSetup> = {
     modesAdapter("app-auto", [{ mode: "auto", enforcedBy: "app" } satisfies OfferedMode]),
   ]),
   acp: onlyAcp(),
+  "grok-clock": grokClockSetup(),
   grok: withAdapters([
     acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
   ]),

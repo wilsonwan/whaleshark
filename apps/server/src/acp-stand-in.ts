@@ -127,7 +127,8 @@ const [
 ]);
 
 const capabilities = new Set(capabilityList.split(","));
-const grok = hookArgs.join(" ") === "agent --no-leader stdio";
+const grok = hookArgs[0] === "agent" && hookArgs.at(-1) === "stdio";
+const full = grok && hookArgs[1] === "--always-approve";
 const copilot = hookArgs[0] === "--acp";
 const agy = hookArgs[0] === "acp";
 const check = (agy || copilot || grok) && capabilities.has("check");
@@ -157,9 +158,7 @@ if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
 }
 const startFile = join(process.cwd(), "stand-in-script");
 const releaseFile = join(process.cwd(), "release");
-const [named, nextStart] = existsSync(startFile)
-  ? readFileSync(startFile, "utf8").trim().split(/\s+/u)
-  : [];
+const [named] = existsSync(startFile) ? readFileSync(startFile, "utf8").trim().split(/\s+/u) : [];
 const title = hookArgs.includes("--isolated-title")
   ? ([...capabilities].find((value) => value.startsWith("title-"))?.slice(6) ?? "normal")
   : undefined;
@@ -457,7 +456,9 @@ async function play(
       ? "unavailable"
       : check
         ? grok
-          ? "grok-check"
+          ? capabilities.has("pricing") || (full && capabilities.has("full-pricing"))
+            ? "grok-pricing"
+            : "grok-check"
           : "check"
         : conversation && message === "/compact" && startScript !== "no-compact"
           ? startScript === "limit-compact"
@@ -573,7 +574,7 @@ async function play(
 }
 
 async function replay(sessionId: string): Promise<void> {
-  const turns = grok && nextStart === "start-replay" ? 1 : (turnsOf(sessionId) ?? 0);
+  const turns = turnsOf(sessionId) ?? 0;
   if (conversation)
     for (const update of [
       {
@@ -605,17 +606,15 @@ type Params = Record<string, unknown> | undefined;
 
 async function opened(id: unknown, sessionId: string, params: Params, fresh: boolean) {
   const script =
-    !fresh && nextStart && startScripts.has(nextStart)
-      ? nextStart
-      : fresh && capabilities.has("new-auto")
-        ? "start-auto"
-        : capabilities.has(fresh ? "new-plan" : "resume-plan") ||
-            (fresh &&
-              ((capabilities.has("first-plan") && sessionId === standInSessionId(1)) ||
-                (capabilities.has("second-plan") && sessionId === standInSessionId(2))))
-          ? "start-plan"
-          : startScript;
-  if (script === "start-gone") return sessionNotFound(id);
+    fresh && capabilities.has("new-auto") && !full
+      ? "start-auto"
+      : (fresh && !full && capabilities.has("auto-refused")) ||
+          capabilities.has(fresh ? "new-plan" : "resume-plan") ||
+          (fresh &&
+            ((capabilities.has("first-plan") && sessionId === standInSessionId(1)) ||
+              (capabilities.has("second-plan") && sessionId === standInSessionId(2))))
+        ? "start-plan"
+        : startScript;
   const meta = params?._meta as Params;
   const groups = (meta?.["x.ai/hooks"] as Params)?.SessionStart;
   const ids =
@@ -626,33 +625,58 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   if (typeof callback !== "string" || !/^[0-9a-f]{48}$/u.test(callback))
     return fail(id, -32602, "Invalid registration");
   const after =
+    script === "start-drift" ||
+    script === "start-drift-back" ||
+    script === "start-plan-budget" ||
     script === "start-auto-late" ||
     script === "start-auto-after" ||
     script === "start-after" ||
     script === "start-late" ||
     script === "start-missing";
+  const currentModeId = script?.startsWith("start-plan-")
+    ? "plan"
+    : script?.startsWith("start-ask-")
+      ? "ask"
+      : "default";
   const reply = () =>
     respond(id, {
       ...(fresh && { sessionId }),
+      ...(script === "start-plan-both" && {
+        configOptions: [
+          {
+            id: "permission",
+            category: "mode",
+            type: "select",
+            currentValue: "plan",
+            options: [{ value: "default", name: "Agent" }],
+          },
+        ],
+      }),
       ...(script === "start-wrong-reply" && { sessionId: "other" }),
-      ...(script === "start-plan-reply" && { modes: { currentModeId: "plan" } }),
+      modes: {
+        currentModeId,
+        availableModes: script?.endsWith("-reply") ? [] : [{ id: "default", name: "Agent" }],
+      },
     });
-  if (script === "start-controlled-auto") {
-    process.on("SIGTERM", () => writeFileSync(join(process.cwd(), "closing"), ""));
-    void untilReleased().then(() => process.exit(0));
-  }
-  if (script === "start-held-auto") {
-    process.on("SIGTERM", () => setTimeout(() => process.exit(0), 500));
-  }
   if (after) await reply();
+  if (script === "start-drift" || script === "start-drift-back") {
+    await notify(sessionId, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
+    await notify(script === "start-drift" ? "other" : sessionId, {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "default",
+    });
+  }
+  if (script === "start-plan-budget") await untilReleased(releaseFile + "-start");
   if (script === "start-missing") return;
   if (script === "start-auto-late") await untilReleased(releaseFile + "-new");
   if (script === "start-late") await untilReleased();
-  const policy =
-    meta?.autoMode === false &&
-    meta.yoloMode === false &&
-    script !== "start-no-auto" &&
-    script !== "start-no-yolo";
+  if (
+    !meta ||
+    (full
+      ? "autoMode" in meta || "yoloMode" in meta
+      : meta.autoMode !== false || meta.yoloMode !== false)
+  )
+    return fail(id, -32602, "Invalid policy metadata");
   const mode = script?.slice(6) ?? "";
   const event = (permissionMode: string) =>
     JSON.stringify({
@@ -691,15 +715,13 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
       : script === "start-differing"
         ? event("default") + "\n" + event("auto")
         : event(
-            !policy ||
-              script === "start-auto-late" ||
-              script === "start-controlled-auto" ||
-              script === "start-held-auto" ||
-              script === "start-auto-after"
+            script === "start-auto-late" || script === "start-auto-after"
               ? "auto"
-              : ["auto", "plan", "bypassPermissions"].includes(mode)
+              : ["auto", "plan", "bypassPermissions", "default", "unknown"].includes(mode)
                 ? mode
-                : "default",
+                : full
+                  ? "bypassPermissions"
+                  : "default",
           ),
   );
   if (script === "start-eof") {
@@ -996,6 +1018,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
     if (method === "session/set_mode") {
+      if (grok && startScript === "start-plan-wrong")
+        return respond(id, { modes: { currentModeId: "ask" } });
+      if (grok && (startScript === "start-plan-delayed" || startScript === "start-plan-budget"))
+        await untilReleased();
+      if (grok && startScript?.endsWith("-silent")) return respond(id, {});
+      if (grok && startScript?.endsWith("-confirm"))
+        return respond(id, { modes: { currentModeId: modeSet } });
       await respond(id, copilot ? modeState() : {});
       await update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
     } else {
@@ -1070,5 +1099,7 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-if (startScript !== "start-held-auto" && startScript !== "start-controlled-auto")
-  process.stdin.on("end", () => process.exit(0));
+if (startScript === "start-hold-exit") {
+  process.on("SIGTERM", () => writeFileSync(join(process.cwd(), "closing"), ""));
+  void untilReleased().then(() => process.exit(0));
+} else process.stdin.on("end", () => process.exit(0));

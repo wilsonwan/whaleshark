@@ -927,13 +927,13 @@ export async function runApprovalChecks(
     await check("full-access command", "full-access");
     return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
   }
-  await check("approval", "ask");
-  await check("denial", "ask");
   if (hooks === grok) {
-    await check("approve command", "ask");
-    await check("deny command", "ask");
+    for (const step of ["approval", "denial", "approve command", "deny command"] as const)
+      await check(step, "auto");
     return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
   }
+  await check("approval", "ask");
+  await check("denial", "ask");
   await check("accept-edits", "accept-edits");
   await check(
     "question",

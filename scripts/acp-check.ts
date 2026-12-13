@@ -5,7 +5,7 @@ import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { grokReport, refusedOpening } from "./grok-check.ts";
+import { grokDependents, grokFailure, grokReport, refusedOpening } from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
@@ -427,9 +427,14 @@ export function checkAgentsList(agents: readonly Agent[], hooks: AcpHooks): Chec
   if (agent.version === null) problems.push("no version");
   if (hooks === grok) {
     const offered = agent.permissionModes;
-    if (offered?.length !== 1 || offered[0].mode !== "ask" || offered[0].enforcedBy !== "agent")
-      problems.push("expected agent-enforced ask only");
-    return result(name, problems, "ask enforced by Grok Build");
+    if (
+      offered?.length !== 2 ||
+      offered[0].mode !== "auto" ||
+      offered[1].mode !== "full-access" ||
+      offered.some((row) => row.enforcedBy !== "agent")
+    )
+      problems.push("expected agent-enforced auto and full access");
+    return result(name, problems, "auto and full access enforced by Grok Build");
   }
   if (hooks === copilot) {
     const offered = agent.permissionModes;
@@ -788,7 +793,7 @@ export async function runTurns(
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
     agent: hooks.id,
-    mode: hooks === grok || hooks === copilot ? "ask" : "full-access",
+    mode: hooks === grok ? "auto" : hooks === copilot ? "ask" : "full-access",
   });
   view.watch(session.id);
   view.applyItems((await client.call("timeline.subscribe", { session: session.id })).items);
@@ -806,8 +811,9 @@ export async function runTurns(
     const notes = probe.openingRefusal(await readEntries(), session.id, view.itemsAfter(0));
     if (notes) return { results, notes, session: session.id, agent, words: [] };
   }
-  if (hooks === grok && refusedOpening(await readEntries(), session.id))
-    return { results, notes: [], session: session.id, agent, words: [] };
+  const stopped = { results, notes: [], session: session.id, agent, words: [] };
+  if (hooks === grok && (grokFailure(view) || refusedOpening(await readEntries(), session.id)))
+    return stopped;
   if (conversation) {
     const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
     if (title) {
@@ -829,8 +835,11 @@ export async function runTurns(
   const notes = options.person
     ? []
     : permissionNotes(permissionObservations((await readEntries()).slice(before)));
+  if (hooks === grok && grokFailure(view)) return stopped;
   results.push(await stopTurn(client, view, session.id, timing, tools));
+  if (hooks === grok && grokFailure(view)) return stopped;
   results.push(await tools.plain("turn 4: an edit", prompts.edit, checkEdit));
+  if (hooks === grok && grokFailure(view)) return stopped;
   const extra = conversation
     ? await conversationChecks(
         client,
@@ -925,6 +934,10 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     ...(options.env ?? process.env),
     WHALESHARK_TERMINAL_HOST: "detached",
   };
+  if (checked.hooks === grok && env.CHECK_MODEL) {
+    env.WHALESHARK_GROK_CHECK_MODEL = env.CHECK_MODEL;
+    out("Grok Build model " + oneLine(env.CHECK_MODEL));
+  }
   const home = env.HOME ?? homedir();
   const configPaths = checked.configFiles.map((file) => join(home, file));
   let view = new CheckView();
@@ -1020,55 +1033,43 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       for (const check of checks)
         out(
           cut(
-            `${check.skipped ? "not checked" : check.passed ? "pass" : "FAIL"}  ${check.name}: ${check.reason}`,
+            `${check.status ?? (check.skipped ? "not checked" : check.passed ? "pass" : "FAIL")}  ${check.name}: ${check.reason}`,
             maxTextLength,
           ),
         );
     };
-    const reportRefusal = async (
-      session = view.session?.id,
-      completed: readonly Verdict[] = [],
-      firstSession?: string,
-    ) => {
-      if (!checkingGrok || !session) return false;
+    let autoSession: string | undefined;
+    let fullSession: string | undefined;
+    let autoError: string | undefined;
+    const reportGrokFailure = async (completed: readonly Verdict[]) => {
+      if (!checkingGrok) return false;
       const entries = await readEntries();
-      if (!refusedOpening(entries, session)) return false;
-      const report = grokReport(entries, session);
-      for (const line of conversationReport(completed)) out(line);
-      if (firstSession) {
-        out("First session");
-        showOpening(grokReport(entries, firstSession, false));
-        out("Second session");
+      const firstId = autoSession ?? view.session?.id;
+      if (!firstId) return false;
+      const launches = [
+        { id: firstId, mode: "auto" as const, error: autoError },
+        ...(fullSession
+          ? [{ id: fullSession, mode: "full-access" as const, error: undefined }]
+          : []),
+      ];
+      const messages = new Set<string>();
+      let refusal: string | undefined;
+      const reports = launches.map(({ id, mode, error }) => {
+        const checks = grokReport(entries, id, false, mode);
+        const message = view.session?.id === id ? grokFailure(view) : error;
+        if (refusedOpening(entries, id)) refusal ??= checks[0]!.reason;
+        else if (message) messages.add(message);
+        return checks;
+      });
+      if (!refusal && !messages.size) return false;
+      for (const line of conversationReport(completed.filter((step) => step.passed))) out(line);
+      for (const [index, checks] of reports.entries()) {
+        out(index === 0 ? "First session" : "Second session");
+        showOpening(checks);
       }
-      showOpening(report);
-      const later = firstSession
-        ? ["stop the second session", "continue the first session", "resume after restart"]
-        : completed.length
-          ? ["resume after restart", ...(options.approvals ? [] : ["tools after restart"])]
-          : options.approvals
-            ? [
-                "approval",
-                "denial",
-                "approve command",
-                "deny command",
-                "stop the second session",
-                "continue the first session",
-                "resume after restart",
-              ]
-            : [
-                "turn 1: a reply",
-                "turn 2: a command",
-                "stop",
-                "turn 4: an edit",
-                "conversation and tools",
-                "resume after restart",
-              ];
-      for (const line of conversationReport(
-        later.map((name) => ({
-          ...judgement(name, "unverified"),
-          reason: "opening refused (" + report[0]!.reason + ")",
-        })),
-      ))
+      for (const message of messages) out("FAIL  prompt: " + message);
+      const reason = refusal ? "opening refused (" + refusal + ")" : "prompt failed (see above)";
+      for (const line of conversationReport(grokDependents(reason, !!options.approvals, completed)))
         out(line);
       return true;
     };
@@ -1090,11 +1091,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     };
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
+      const approvals = new AbortController();
       const approvalEntries = async () => {
         const entries = await readEntries();
-        if (view.session && refusedOpening(entries, view.session.id)) {
-          controller.abort();
-          controller.signal.throwIfAborted();
+        if (view.session && (refusedOpening(entries, view.session.id) || grokFailure(view))) {
+          approvals.abort();
+          approvals.signal.throwIfAborted();
         }
         return entries;
       };
@@ -1113,26 +1115,30 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
                 line.includes("Started the agent process ") &&
                 line.endsWith("for session " + session),
             ),
-        signal: controller.signal,
+        signal: checkingGrok
+          ? AbortSignal.any([controller.signal, approvals.signal])
+          : controller.signal,
         timing: options.timing ?? defaultTiming,
       }).catch((error: unknown): Awaited<ReturnType<typeof runApprovalChecks>> => {
-        if (checkingGrok && controller.signal.aborted && !interrupted) return [];
+        if (approvals.signal.aborted && !interrupted) return [];
         throw error;
       });
-      if (await reportRefusal()) return 1;
       const main = checkingGrok ? view.session : undefined;
       let secondOpening: Verdict[] = [];
       if (main) {
+        autoSession = main.id;
+        autoError = grokFailure(view);
         const timing = turns.person!.timing;
         const other = await openSession(
           connection.client,
           view,
           main.data.project,
-          "ask",
+          "full-access",
           timing,
           grok.id,
           { model: pinned?.id },
         );
+        fullSession = other;
         const stopped = await stopTurn(
           connection.client,
           view,
@@ -1140,8 +1146,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           timing,
           checkedTurns(connection.client, view, other, turns),
         );
-        if (await reportRefusal(other, results, main.id)) return 1;
-        secondOpening = grokReport(await readEntries(), other, false);
+        if (await reportGrokFailure(results)) return 1;
+        secondOpening = grokReport(await readEntries(), other, false, "full-access");
         results.push({ ...stopped, name: "stop the second session" });
         view.watch(main.id);
         view.applyItems(
@@ -1153,6 +1159,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
+        if (await reportGrokFailure(results)) return 1;
         const continued = (await readEntries())
           .slice(before)
           .filter((e) => e.session === main.id && e.direction === "to");
@@ -1184,7 +1191,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
-        if (await reportRefusal(main.id, results)) return 1;
+        if (await reportGrokFailure(results)) return 1;
         results.push({ ...reply, name: "resume after restart" });
         connection.close();
         connection = undefined;
@@ -1201,7 +1208,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         out("Second session");
         showOpening(secondOpening);
         results.push(...secondOpening);
-        return results.every((check) => check.passed && !check.skipped) ? 0 : 1;
+        return results.every((check) => check.passed) ? 0 : 1;
       }
       for (const check of results) {
         for (const line of check.refusal ?? []) out(line);
@@ -1291,10 +1298,28 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       words = run.words;
       session = run.session;
-      if (await reportRefusal(session)) return 1;
       version = run.agent?.version ?? null;
+      if (checkingGrok && view.session) {
+        autoSession = session;
+        autoError = grokFailure(view);
+        fullSession = await openSession(
+          connection.client,
+          view,
+          view.session.data.project,
+          "full-access",
+          turns.person!.timing,
+          grok.id,
+        );
+        const fullReply = await checkedTurns(connection.client, view, fullSession, turns).plain(
+          "full access",
+          prompts.reply,
+          checkReply,
+        );
+        if (await reportGrokFailure(results)) return 1;
+        results.push({ ...fullReply, name: "full access reply" });
+      }
     } catch {
-      if (!interrupted && (await reportRefusal())) return 1;
+      if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
@@ -1314,7 +1339,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         : 0;
       const beforeLoad = probe ? (await readEntries()).length : 0;
       const resumedTurn = await runResumeTurn(connection.client, view, session, turns);
-      if (await reportRefusal(session, results)) return 1;
+      if (await reportGrokFailure(results)) return 1;
       results.push(resumedTurn);
       if (probe && view.state === "error") {
         const refusal = probe.openingRefusal(
@@ -1371,7 +1396,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
     } catch {
-      if (!interrupted && (await reportRefusal(view.session?.id, results))) return 1;
+      if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
@@ -1399,11 +1424,14 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     }
     for (const line of conversationReport(results)) out(line);
     if (checkingGrok) {
-      const report = grokReport(reading.entries, session);
+      const report = [
+        ...grokReport(reading.entries, session),
+        ...(fullSession ? grokReport(reading.entries, fullSession, false, "full-access") : []),
+      ];
       showOpening(report);
       results.push(...report);
     }
-    return results.every((check) => check.passed && !check.skipped) ? 0 : 1;
+    return results.every((check) => check.passed && (checkingGrok || !check.skipped)) ? 0 : 1;
   } catch {
     if (interrupted) return interruptedCode();
     if (!options.approvals) return cannotRun();
