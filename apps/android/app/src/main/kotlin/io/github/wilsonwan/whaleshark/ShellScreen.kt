@@ -97,8 +97,10 @@ internal fun ShellScreen(shell: Shell) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
+    var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
     var management by rememberSaveable { mutableStateOf<String?>(null) }
     val watch = activity?.watch
+    val opening = watch?.opening?.collectAsState()?.value
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val foreground by lifecycle.collectAsState()
     val currentMachine = machines?.find { it.entry.id == selected }
@@ -138,8 +140,7 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     if (watch != null) {
-        NotificationPermission(watch)
-        val opening by watch.opening.collectAsState()
+        NotificationPermission(activity)
         LaunchedEffect(opening, machines) {
             val request = opening ?: return@LaunchedEffect
             val all = machines ?: return@LaunchedEffect
@@ -168,14 +169,15 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val permission =
-        rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        rememberLauncherForActivityResult(remember { RequestPermission() }) { granted ->
             if (!granted) shell.message.value = LAN_REFUSED
-            shell.pendingPermission?.let(shell::connect)
-            shell.pendingPermission = null
+            shell.pendingPermission.value?.let(shell::connect)
+            shell.pendingPermission.value = null
+            activity?.refreshNotifications()
         }
     val connect: (MachineEntry) -> Unit = { entry ->
         if (Build.VERSION.SDK_INT >= 37 && shell.needsPermission(entry)) {
-            shell.pendingPermission = entry.id
+            shell.pendingPermission.value = entry.id
             permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         } else shell.connect(entry.id)
     }
@@ -193,6 +195,21 @@ internal fun ShellScreen(shell: Shell) {
             open(saved.entry)
             connect(saved.entry)
         }
+    }
+    if (watch != null) {
+        val prompts by shell.prompts.pending.collectAsState()
+        val localRequest by shell.pendingPermission.collectAsState()
+        val ready =
+            uncovered &&
+                session == null &&
+                pending == null &&
+                prompts.isEmpty() &&
+                localRequest == null &&
+                addState == AddState.Idle &&
+                opening == null &&
+                watch.connectedOnce &&
+                watch.setup?.shown == false
+        if (ready) SideEffect { over = "notification-setup" }
     }
     val archives = machines?.find { it.entry.id == selected }?.sessions?.archives
     val back: () -> Unit = {
@@ -264,7 +281,11 @@ internal fun ShellScreen(shell: Shell) {
                         { over = "add" },
                         { over = "key" },
                         dialogs,
-                    )
+                        checkNotNull(activity),
+                    ) { event ->
+                        refusal = event
+                        over = "notifications"
+                    }
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     message?.let { text ->
@@ -285,6 +306,18 @@ internal fun ShellScreen(shell: Shell) {
                                 "projects" -> current?.let { ProjectsScreen(it, back) }
                                 "agents" -> current?.let { AgentsScreen(it, back) }
                                 "server" -> current?.let { ServerScreen(it, dialogs, back) }
+                                "notifications",
+                                "notification-setup" -> {
+                                    val initial = route == "notification-setup"
+                                    if (initial && watch?.setup?.shown == false)
+                                        SideEffect { watch.updateSetup { copy(shown = true) } }
+                                    NotificationScreen(
+                                        checkNotNull(activity),
+                                        initial,
+                                        refusal,
+                                        back,
+                                    )
+                                }
                                 "key" -> PhoneKeyScreen(shell.keys, back)
                                 "add",
                                 "settings" -> {
@@ -382,8 +415,12 @@ private fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composab
 }
 
 @Composable
-internal fun NotificationPermission(watch: WatchOwner) {
-    val request = rememberLauncherForActivityResult(RequestPermission()) { watch.refresh() }
+internal fun NotificationPermission(activity: MainActivity) {
+    val watch = activity.watch
+    val request =
+        rememberLauncherForActivityResult(remember { RequestPermission() }) {
+            activity.refreshNotifications()
+        }
     val explain by watch.explain.collectAsState()
     if (!explain) return
     CoverConversation()
@@ -398,6 +435,7 @@ internal fun NotificationPermission(watch: WatchOwner) {
         confirmButton = {
             Action("Continue", "allow-notifications") {
                 dismiss()
+                watch.requested()
                 request.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },

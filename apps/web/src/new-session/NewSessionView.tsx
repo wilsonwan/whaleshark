@@ -69,7 +69,7 @@ const agentItems = (agents: readonly Agent[]) =>
     detail: canRun(agent) ? undefined : (agent.message ?? undefined),
   }));
 
-function AgentPicker({
+export function AgentPicker({
   list,
   chosen,
   onChoose,

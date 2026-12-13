@@ -1,3 +1,4 @@
+import { SchedulesView } from "../schedules/SchedulesView";
 import { UpdateNotice } from "../update/Updates";
 import { TerminalPane } from "../terminals/TerminalPane";
 import { BranchMenu, WorktreeDialogs } from "../worktrees/SessionWorktree";
@@ -5,6 +6,7 @@ import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
 import { Button } from "@base-ui/react/button";
 import {
+  CalendarClock,
   ArrowLeft,
   ArrowRight,
   FolderPlus,
@@ -279,6 +281,11 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
         />
+        <IconButton
+          label="Schedules"
+          icon={<CalendarClock />}
+          onClick={() => runCommand(commandById("schedules.open"))}
+        />
         <ConnectionButton />
         <IconButton
           label={dark ? "Switch to light mode" : "Switch to dark mode"}
@@ -353,6 +360,7 @@ export function Shell({
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
   const shown = useShownSession();
+  const view = currentView(useHistory());
   const scope = useSource();
   const { machines, loaded } = useMachines();
   const client = useDesktop().localServer === false && machines.length === 0;
@@ -396,7 +404,9 @@ export function Shell({
                   <BranchMenu session={shown.session} />
                 </>
               ) : (
-                <span className="min-w-0 truncate px-1.5 font-semibold">New session</span>
+                <span className="min-w-0 truncate px-1.5 font-semibold">
+                  {view.kind === "schedules" ? "Schedules" : "New session"}
+                </span>
               )}
               <div className="flex-1" />
               {state.tools ? null : cluster}
@@ -405,6 +415,12 @@ export function Shell({
               loaded ? (
                 <FirstConnection />
               ) : null
+            ) : view.kind === "schedules" ? (
+              <SchedulesView
+                key={scope.routeKey ?? view.machine}
+                machine={view.machine}
+                linked={view.id}
+              />
             ) : shown ? (
               <SessionView session={shown.session} />
             ) : (
