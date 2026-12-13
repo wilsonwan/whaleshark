@@ -1,3 +1,4 @@
+import type { Directory, Dispatch } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
@@ -98,6 +99,7 @@ export const noArchived: ArchivedList = {
 };
 
 export interface SourceMachine {
+  mcp?: Directory;
   id: string;
   name: string;
   kind: "local" | "ssh";
@@ -108,6 +110,7 @@ export interface SourceMachine {
 }
 
 export interface SourceState {
+  mcp?: Directory;
   machines: readonly SourceMachine[];
   filter?: string | null;
   projects: readonly Project[];
@@ -122,6 +125,7 @@ export interface SourceState {
 
 /** A change, as whole entities. */
 export interface SourceChange {
+  mcp?: Directory | null;
   machines?: readonly SourceMachine[];
   retired?: readonly string[];
   /** Projects added or changed. */
@@ -175,6 +179,7 @@ export interface TimelineListener {
 export type AgentState = "ready" | "missing" | "outdated" | "signed-out" | "unknown";
 
 export interface AgentCapabilities {
+  relayedServers: boolean;
   steer: boolean;
   models: boolean;
   compact: boolean;
@@ -190,6 +195,7 @@ export interface AgentCapabilities {
 }
 
 export const noCapabilities: AgentCapabilities = {
+  relayedServers: false,
   steer: false,
   models: false,
   compact: false,
@@ -294,6 +300,8 @@ export type StartOutcome =
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
+  changeMcp?: Dispatch;
+  canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;
   routeKey?: string;
   close?: () => void;

@@ -984,3 +984,28 @@ test("a worktree or reconnect already received before the next merged frame prev
   expect((await source.moveToWorktree(key)).ok).toBe(false);
   expect(move).not.toHaveBeenCalled();
 });
+
+test("MCP ids are local to the chosen source and only its own project ids cross the boundary", async () => {
+  const { source, parts } = await mock();
+  const view = source.forMachine(forgeId);
+  const target = { connection: view.getConnection(), directory: view.getState()!.mcp! };
+  expect(source.root.changeMcp).toBeUndefined();
+  expect(target.directory.switches[0]?.id).toBe(forgeId + "/p1");
+  const send = vi.spyOn(parts[1]!, "changeMcp");
+  const change = (id: string) =>
+    view.changeMcp!(target, {
+      method: "mcp.setSwitch",
+      params: { server: "docs", scope: "project", id, on: false },
+    });
+  expect((await change("local/p1")).ok).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  expect((await change(forgeId + "/p1")).ok).toBe(true);
+  expect(send.mock.calls[0]?.[1]).toEqual({
+    method: "mcp.setSwitch",
+    params: { server: "docs", scope: "project", id: "p1", on: false },
+  });
+  expect((await change(forgeId + "/p1")).ok).toBe(false);
+  await tick();
+  expect(view.getState()?.mcp?.switches[0]?.on).toBe(false);
+  expect(source.forMachine("local").getState()?.mcp?.switches[0]?.on).toBe(true);
+});

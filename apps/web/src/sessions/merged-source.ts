@@ -1,3 +1,5 @@
+import { failed } from "./project-actions";
+import { stale, uncertain, type Directory } from "../mcp/source";
 import type { Notification } from "@whaleshark/protocol";
 import { noMachine } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
@@ -52,6 +54,20 @@ export function mergedSource(
 ) {
   const slots = new FollowSlots();
   const parts = new Map<string, Part>();
+  const directories = new WeakMap<Directory, Directory>();
+  function translatedDirectory(part: Part, raw: Directory) {
+    let result = directories.get(raw);
+    if (!result) {
+      result = {
+        servers: raw.servers,
+        switches: raw.switches.map((row) =>
+          row.scope === "project" ? { ...row, id: part.translate.key(row.id) } : row,
+        ),
+      };
+      directories.set(raw, result);
+    }
+    return result;
+  }
   const views = new Map<string, SessionSource>();
   let rows: readonly MachineSummary[] = [];
   let filter: string | null = null;
@@ -105,6 +121,7 @@ export function mergedSource(
         kind,
         active,
         connection,
+        ...(part && data?.mcp && { mcp: translatedDirectory(part, data.mcp) }),
         settings: data?.settings ?? null,
         archivedCount: data?.archivedCount ?? null,
       };
@@ -144,10 +161,21 @@ export function mergedSource(
     for (const key of oldSessions.keys()) removed.add(key);
     const settings = machines.find((m) => m.id === (filter ?? "local"))?.settings ?? null;
     const archived = archive.snapshot();
-    state = { machines, filter, settings, archived, archivedCount, projects, sessions };
+    const mcp = machines.find((row) => row.id === filter)?.mcp;
+    state = {
+      machines,
+      filter,
+      ...(mcp && { mcp }),
+      settings,
+      archived,
+      archivedCount,
+      projects,
+      sessions,
+    };
     const change: SourceChange = {
       machines,
       retired: [...retired],
+      ...(before?.mcp !== mcp && { mcp: mcp ?? null }),
       projects: changedProjects,
       sessions: changedSessions,
       removedProjects: [...oldProjects.keys()],
@@ -296,7 +324,9 @@ export function mergedSource(
       if (state !== previous) {
         previous = state;
         const settings = state.machines.find((machine) => machine.id === id)?.settings ?? null;
-        snapshot = settings === state.settings ? state : { ...state, settings };
+        const mcp = state.machines.find((machine) => machine.id === id)?.mcp;
+        snapshot =
+          settings === state.settings && mcp === state.mcp ? state : { ...state, settings, mcp };
       }
       return snapshot;
     }
@@ -309,7 +339,44 @@ export function mergedSource(
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
-    const view = { ...bind(scoped, id), forMachine, routeKey: id + "/" + (part?.route ?? "off") };
+    const view: SessionSource = {
+      ...bind(scoped, id),
+      canSignInMcp: part?.source.canSignInMcp,
+      async changeMcp(target, action) {
+        const raw = part?.source.getState()?.mcp;
+        if (
+          !part?.ready() ||
+          !raw ||
+          !part.source.changeMcp ||
+          target.connection !== part.source.getConnection() ||
+          target.directory !== translatedDirectory(part, raw)
+        )
+          return failed(stale);
+        if (action.method === "mcp.setSwitch" && action.params.scope === "project") {
+          const parsed = splitId(action.params.id);
+          if (
+            !parsed ||
+            parsed.machine !== id ||
+            !part.source.getState()?.projects.some((row) => row.id === parsed.id)
+          )
+            return failed(stale);
+          action = { ...action, params: { ...action.params, id: parsed.id } };
+        }
+        const result = await part.source.changeMcp({ ...target, directory: raw }, action);
+        return part.retired.aborted ? failed(uncertain, "uncertain") : result;
+      },
+      subscribe(listener) {
+        let previous = getState()?.mcp;
+        return directory.subscribe(({ mcp: _root, ...change }) => {
+          const current = getState()?.mcp;
+          const changed = current !== previous;
+          previous = current;
+          listener(changed ? { ...change, mcp: current ?? null } : change);
+        });
+      },
+      forMachine,
+      routeKey: id + "/" + (part?.route ?? "off"),
+    };
     if (known(id) || id === "local") views.set(id, view);
     return view;
   }

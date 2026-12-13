@@ -17,6 +17,7 @@ import { connectedState } from "./server";
 import { project, T0 } from "./sessions";
 
 export const allCapabilities: AgentCapabilities = {
+  relayedServers: true,
   steer: true,
   models: true,
   compact: true,

@@ -1,3 +1,4 @@
+import { sampleDirectory } from "../mcp/mock";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { noArchived, noCapabilities } from "./data";
 import { requestClosedText, type RequestKind } from "../requests/model";
@@ -37,6 +38,7 @@ describe("mock source", () => {
     expect(createMockSource(sample).getState()).toEqual({
       ...sample,
       machines: [],
+      mcp: sampleDirectory("p1"),
       settings: sampleSettings,
       archivedCount: 0,
       archived: noArchived,

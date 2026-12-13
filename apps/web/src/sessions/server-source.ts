@@ -1,3 +1,12 @@
+import { methods as protocolMethods } from "@whaleshark/protocol";
+import {
+  signIn,
+  stale,
+  outcome as mcpOutcome,
+  uncertain,
+  type Bridge,
+  type Directory,
+} from "../mcp/source";
 import type { FollowSlots } from "./follow-slots";
 import { noMachine } from "../desktop/server";
 import { serverClones } from "./server-clones";
@@ -190,6 +199,7 @@ function agentOf({
     modes: permissionModes ?? null,
     capabilities: capabilities
       ? {
+          relayedServers: capabilities.relayedServers ?? false,
           steer: capabilities.steer,
           models: capabilities.models,
           compact: capabilities.compact,
@@ -253,6 +263,7 @@ export function createServerSource(
   localServer = true,
   slots?: FollowSlots,
   owner = "local",
+  bridge?: Bridge,
 ): ServerSource {
   let closed = false;
   let state: ServerState = localServer
@@ -301,6 +312,7 @@ export function createServerSource(
   const details = new Map<string, { request: string; result: Promise<Outcome<Request>> }>();
   let fetching = 0;
   const waiting: (() => void)[] = [];
+  let mcp: Directory | undefined;
   let data: SourceState | undefined;
   let live = false;
   let tooOld = false;
@@ -398,12 +410,14 @@ export function createServerSource(
   function apply(
     entities: readonly Entity[],
     epoch: string,
-  ): Pick<SourceChange, "projects" | "sessions" | "settings"> {
+  ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
+    const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
     let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
       if (entity.kind === "machine") machines.set(entity.id, entity);
+      else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
         const { name, path } = entity.data;
         // Only the fields the UI knows are kept.
@@ -450,6 +464,7 @@ export function createServerSource(
       }
     }
     return {
+      ...(previousMcp !== mcp && { mcp }),
       projects: changedProjects,
       sessions: changedSessions,
       ...(changedSettings && { settings: changedSettings }),
@@ -519,6 +534,7 @@ export function createServerSource(
     const empty =
       full.projects.length === 0 &&
       full.sessions.length === 0 &&
+      full.mcp === undefined &&
       full.settings === undefined &&
       full.removedProjects.length === 0 &&
       full.removedSessions.length === 0 &&
@@ -527,6 +543,7 @@ export function createServerSource(
     if (!first && (empty || data === undefined)) return;
     data = {
       machines: [],
+      ...(mcp && { mcp }),
       projects: [...projects.values()],
       sessions: [...sessions.values()],
       settings,
@@ -616,7 +633,7 @@ export function createServerSource(
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
-    const before = { settings, archivedCount };
+    const before = { settings, archivedCount, mcp };
     for (const lose of unanswered) lose();
     for (const id of removedSessions) forget(id);
     awaited = [];
@@ -637,6 +654,7 @@ export function createServerSource(
       sessions: [],
       removedProjects,
       removedSessions,
+      ...(before.mcp && { mcp: null }),
       ...(before.settings !== null && { settings: null }),
       ...(before.archivedCount !== null && { archivedCount: null }),
       ...(archived !== noArchived && { archived: noArchived }),
@@ -707,7 +725,7 @@ export function createServerSource(
       held = [];
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
-        const before = { projects, sessions, settings };
+        const before = { projects, sessions, settings, mcp };
         if (result.reset) reset(result.entities);
         const changed = apply(result.entities, result.epoch);
         cursor = { epoch: result.epoch, seq: result.seq };
@@ -715,6 +733,7 @@ export function createServerSource(
         report(
           {
             ...changed,
+            ...(before.mcp && !mcp && { mcp: null }),
             ...(before.settings !== null && settings === null && { settings: null }),
             removedProjects: [...before.projects.keys()].filter((id) => !projects.has(id)),
             removedSessions: [...before.sessions.keys()].filter((id) => !sessions.has(id)),
@@ -756,6 +775,7 @@ export function createServerSource(
     machines = new Map();
     projects = new Map();
     sessions = kept;
+    mcp = undefined;
     settings = null;
     details.clear();
     pagesGeneration++;
@@ -1493,6 +1513,33 @@ export function createServerSource(
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     listAgents,
+    canSignInMcp: !!bridge,
+    async changeMcp(target, action) {
+      const on = connection;
+      if (
+        closed ||
+        !live ||
+        on === undefined ||
+        state.machine !== owner ||
+        status !== target.connection ||
+        target.directory !== mcp
+      )
+        return failed(stale);
+      try {
+        if (action.method === "signIn")
+          return bridge
+            ? await signIn(bridge, owner, action)
+            : failed("Update the desktop app to sign in.");
+        if (!protocolMethods[action.method].params.safeParse(action.params).success)
+          return failed("Invalid MCP settings. Check the fields.");
+        const reply = await ask(action.method, action.params, { connection: on });
+        if (connection !== on || closed || (reply.outcome === "result" && reply.connection !== on))
+          return failed(uncertain, "uncertain");
+        return mcpOutcome(action.method, reply);
+      } catch {
+        return failed(uncertain, "uncertain");
+      }
+    },
     setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
     setupInput: (params) => connectionCall("agents.setupInput", params, done),
     setupStop: (params) => connectionCall("agents.setupStop", params, done),
