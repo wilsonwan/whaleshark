@@ -133,7 +133,9 @@ test("the picker follows a link to an existing project, handles root, and return
   const list = picker().getByRole("listbox");
   fireEvent.keyDown(list, { key: "ArrowDown" });
   await act(async () => enter(list));
-  expect(picker().getByRole("listbox", { name: "Folders in /added" })).toBeTruthy();
+  expect(
+    picker().getByRole("listbox", { name: "Folders in /added on This computer" }),
+  ).toBeTruthy();
   await act(async () => {
     fireEvent.click(choose());
   });

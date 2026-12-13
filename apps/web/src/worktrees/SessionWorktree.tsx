@@ -4,6 +4,7 @@ import { composerOf } from "../composer/focus";
 import { commandById, runCommand } from "../commands/registry";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
+import { chooseTarget } from "../new-session/start";
 import { remember } from "../new-session/memory";
 import { useRowActions } from "../sessions/ActionNotice";
 import { agentRunning } from "../sessions/current";
@@ -209,6 +210,7 @@ export function BranchMenu({ session }: { session: Session }) {
 }
 
 export function WorktreeNotice({ session }: { session: Session }) {
+  const source = useSource();
   const { disabled, reason, open } = useActions(session);
   const button = useRef<HTMLButtonElement>(null);
   if (!session.worktree || session.worktree.state === "ready") return null;
@@ -232,7 +234,8 @@ export function WorktreeNotice({ session }: { session: Session }) {
           <p>This session's worktree was removed. Start a new session to keep working.</p>
           <Button
             onClick={() => {
-              remember({ project: session.project });
+              if (source.machineId) chooseTarget(source.machineId, session.project);
+              else remember({ project: session.project });
               runCommand(commandById("session.new"));
             }}
           >

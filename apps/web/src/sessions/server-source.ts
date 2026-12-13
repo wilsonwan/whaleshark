@@ -673,7 +673,8 @@ export function createServerSource(
         subscribe(true);
         followAll();
         void listAgents();
-        clones.connect(next.connection);
+        if (slots) clones.disconnect();
+        else clones.connect(next.connection);
       }
     } else {
       clones.disconnect();
@@ -714,6 +715,7 @@ export function createServerSource(
         const changed = apply(result.entities, result.epoch);
         cursor = { epoch: result.epoch, seq: result.seq };
         live = true;
+        if (slots) clones.connect(on);
         report(
           {
             ...changed,

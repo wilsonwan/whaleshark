@@ -296,6 +296,7 @@ export type StartOutcome =
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forMachine?: (id: string) => SessionSource;
+  machineId?: string;
   routeKey?: string;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
