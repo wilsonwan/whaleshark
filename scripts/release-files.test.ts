@@ -335,6 +335,7 @@ test("the write job imports only built-ins and its local dependency closure", ()
     "release-command.ts",
     "release-draft.ts",
     "release-files.ts",
+    "release-manifest.ts",
   ]);
 });
 

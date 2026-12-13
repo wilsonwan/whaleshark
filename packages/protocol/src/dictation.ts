@@ -147,7 +147,7 @@ export const dictationStateSchema = z.object({
   gpu: gpuStateSchema,
   /** Whether a dictation runs on the machine, whichever connection began it. */
   dictating: z.boolean(),
-  cleanUp: z.boolean().default(false).optional(),
+  cleanUp: z.boolean().optional(),
   cloud: cloudStateSchema.optional(),
 });
 

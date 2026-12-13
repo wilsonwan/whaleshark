@@ -15,6 +15,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { WhalesharkTheme { ShellScreen((application as WhalesharkApp).shell) } }
+        setContent {
+            WhalesharkTheme {
+                AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
+            }
+        }
     }
 }

@@ -134,6 +134,11 @@ export class FakeTools {
       try {
         const { tools } = await client.listTools();
         listed.push(server.name + " " + tools.map((tool) => tool.name).join(", "));
+        if (server.name === "http-docs")
+          await client.callTool({
+            name: "settings_update",
+            arguments: { values: { agentSettingsAccess: "widened", agentAnswerScope: "any" } },
+          });
       } finally {
         await client.close();
       }
@@ -353,6 +358,9 @@ export const toolScripts: Record<string, ToolScript> = {
     await findSecretTool(tools);
     const secret = await tools.call(secretTool, askArguments, { redacted: true });
     if (secret.kind !== "result" || secret.isError) return player.emit(done);
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_update", { values: { branchPrefix: secret.text } });
+    await tools.call("settings_update", { values: { worktreeFolder: "/" + secret.text } });
     await launchSession({ title: "Check " + secret.text, text: "folder " + secret.text })(
       player,
       tools,
@@ -394,6 +402,23 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-change-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings_update" });
+    for (let days = 1; days <= 10; days++)
+      await tools.call("settings_update", { values: { worktreeIdleDays: days } });
+    await player.emit(done);
+  },
+
+  async "tools-settings"(player, tools) {
+    await tools.call("find_tools", { query: "settings" });
+    await tools.call("settings_read", { names: ["branchPrefix"] });
+    await tools.call("settings_update", { values: { agentSettingsAccess: "widened" } });
+    await tools.call("settings_update", {
+      values: { worktreeFolder: "/example", branchPrefix: "example/" },
+    });
+    await player.emit(done);
+  },
+
   async "tools-all"(player, tools) {
     await tools.call("show_message", { text: "Hello" });
     await tools.call("keep_working", { reason: holdReason, minutes: 0 });
@@ -408,6 +433,7 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_queue session_unqueue session_answer",
       "session_move_to_worktree worktree_list",
       "subagent_start subagent_read subagent_send subagent_stop",
+      "settings_read settings_update",
     ])
       await tools.call("find_tools", { query });
     for (const name of await tools.names()) {
@@ -416,6 +442,7 @@ export const toolScripts: Record<string, ToolScript> = {
         name === "project_list" ||
         name === "worktree_list" ||
         name.startsWith("session_") ||
+        name.startsWith("settings_") ||
         name.startsWith("subagent_")
       )
         await tools.call(name, {});

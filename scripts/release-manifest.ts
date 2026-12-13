@@ -1,0 +1,48 @@
+const MiB = 1024 * 1024;
+export const limits = {
+  linux: 256 * MiB,
+  windows: 160 * MiB,
+  server: 160 * MiB,
+  android: 200 * MiB,
+  sidecar: 256,
+  list: 4096,
+  sums: 4096,
+};
+export const sumsName = "SHA256SUMS";
+export const signatureName = "SHA256SUMS.sig";
+
+export function payload(version: string, bounds = limits) {
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}$/.test(version) || version === "0.0.0")
+    throw new Error("Invalid draft version.");
+  const apk = `whaleshark-android-${version}.apk`;
+  return [
+    { group: "linux", name: `Whaleshark-${version}-x86_64.AppImage`, limit: bounds.linux },
+    { group: "windows", name: `Whaleshark-Setup-${version}-x64.exe`, limit: bounds.windows },
+    { group: "list", name: "server-release.json", limit: bounds.list },
+    { group: "android", name: apk, limit: bounds.android },
+    { group: "android", name: apk + ".sha256", limit: bounds.sidecar },
+    ...["arm64", "x64"].map((group) => ({
+      group,
+      name: `whaleshark-server-${version}-linux-${group}.tar.gz`,
+      limit: bounds.server,
+    })),
+  ];
+}
+
+export function readSums(bytes: Buffer) {
+  if (bytes.length > limits.sums) throw Error("Checksums too large.");
+  const lines = bytes.toString("latin1").split("\n");
+  const version = /^[a-f0-9]{64}  Whaleshark-([0-9.]{5,11})-x86_64\.AppImage$/.exec(lines[0])?.[1];
+  if (!version) throw Error("Unexpected release version.");
+  const files = payload(version);
+  if (lines.pop() !== "" || lines.length !== files.length)
+    throw Error("Invalid release file count.");
+  const entries = files.map((file, index) => {
+    const line = lines[index];
+    const digest = line.slice(0, 64);
+    if (!/^[a-f0-9]{64}$/.test(digest) || line !== digest + "  " + file.name)
+      throw Error("Invalid release checksum line.");
+    return { ...file, digest };
+  });
+  return { version, entries };
+}

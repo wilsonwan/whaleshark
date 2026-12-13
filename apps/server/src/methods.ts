@@ -122,7 +122,7 @@ export interface ServerParts {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   /** Must already be listening. */
-  tools: Pick<ToolsEndpoint, "serve">;
+  tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
   machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
@@ -231,7 +231,17 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db));
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
-  const settings = new Settings({ db: parts.db, directory: parts.directory, log: parts.log });
+  const settings = new Settings({
+    containsToken: (text) => parts.tools.containsToken(text),
+    db: parts.db,
+    directory: parts.directory,
+    log: parts.log,
+    changed(params) {
+      if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
+      if (params.continueAfterLimit === false) sessions.cancelContinues();
+    },
+  });
   const { projects, folders, handlers } = createProjectHandlers(parts, {
     ...options,
     defaultTrust: () => settings.values.defaultProjectTrust,
@@ -296,6 +306,8 @@ function serverHandlers(
       unqueue: conversation()["sessions.unqueue"],
       stop: conversation()["sessions.stop"],
       answer: conversation()["sessions.answer"],
+      readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
+      updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
     }),
     terminals: () => terminals,
     sessions: () => sessions,
@@ -308,6 +320,7 @@ function serverHandlers(
     },
     limits,
     limitSettings: () => settings.values,
+    answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     turnEnded: (session) => pullRequests.after(session, "turn"),
     tools: sessionTools,
@@ -606,10 +619,7 @@ function serverHandlers(
     "usage.spendReset": (params) => limits.spend(params.agent),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.update": (params) => {
-      settings.update(params);
-      if (params.allowPortForwardStreams === false) forwards.cancel();
-      if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
-      if (params.continueAfterLimit === false) sessions.cancelContinues();
+      settings.update("person", params);
       return {};
     },
     "timeline.fetch": (params) => sessions.fetch(params),
