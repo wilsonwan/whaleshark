@@ -41,6 +41,7 @@ function setup() {
     setHold: (_, hold) => holds.push(hold),
     turnRunning: () => turn.running,
     showPage: () => Promise.reject(new Error("These tests show no page")),
+    askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
   };
   const calls = new ToolCalls({

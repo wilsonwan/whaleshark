@@ -16,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -627,14 +628,40 @@ class ShellTest : ShellFixture() {
                     "project" to EntityData.Project("app", "path", null),
                 )
         }
-        compose.onNodeWithContentDescription("Test, app, agent, Done").assertIsDisplayed()
+        compose
+            .onNodeWithContentDescription("\u2068Test\u2069, app, agent, Done")
+            .assertIsDisplayed()
         compose.onNodeWithText("1m", useUnmergedTree = true).assertExists()
         now += 60000L
         compose.mainClock.advanceTimeBy(60000)
         compose.onNodeWithText("2m", useUnmergedTree = true).assertExists()
+        compose.runOnIdle {
+            directory.value =
+                snapshot(
+                    "server" to EntityData.Machine("Workbench"),
+                    "s" to
+                        session(SessionState.DONE, title = "Test").copy(snoozedUntil = now + 1000),
+                    "project" to EntityData.Project("app", "path", null),
+                )
+        }
+        compose.onNodeWithText("Snoozed").assertExists()
+        now += 1000
+        compose.mainClock.advanceTimeBy(1000)
+        compose.onNodeWithText("Snoozed").assertDoesNotExist()
+        now -= 1000
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitForIdle()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Snoozed").assertExists()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitForIdle()
+        now += 1000
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Snoozed").assertDoesNotExist()
+        compose.onNodeWithText("Sessions").assertExists()
         compose.runOnIdle { state.value = MachineState.Reconnecting(0, "offline") }
         compose.onNodeWithText("Not up to date · Reconnecting in 0 s · offline").assertExists()
-        compose.onNodeWithContentDescription("Test, app, agent, Done").assertExists()
+        compose.onNodeWithContentDescription("\u2068Test\u2069, app, agent, Done").assertExists()
         compose.runOnIdle { state.value = MachineState.Incompatible(connected.app, 2) }
         compose
             .onNodeWithText(
@@ -684,7 +711,7 @@ class ShellTest : ShellFixture() {
         tag("sessions").performScrollToKey("s800")
         val row = tag("session-s800")
         val before = row.getUnclippedBoundsInRoot().top
-        row.assertContentDescriptionEquals("New session, Demo, fake, Idle")
+        row.assertContentDescriptionEquals("\u2068New session\u2069, Demo, fake, Idle")
             .assertHasClickAction()
             .performClick()
         tag("conversation").assertIsDisplayed()
@@ -714,7 +741,7 @@ class ShellTest : ShellFixture() {
         tag("session-s1")
             .assertIsSelected()
             .assertHasClickAction()
-            .assertContentDescriptionEquals("New session, Demo, fake, Idle")
+            .assertContentDescriptionEquals("\u2068New session\u2069, Demo, fake, Idle")
         tag("session-s2").assertIsNotSelected()
         assertTrue(
             tag("machine").getUnclippedBoundsInRoot().right <=
@@ -863,7 +890,7 @@ class ShellTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("session-s1")
             .assertContentDescriptionEquals(
-                "New session, Demo, Fake agent, Working, working in the background: waithidden character U+200B"
+                "\u2068New session\u2069, Demo, Fake agent, Working, working in the background: waithidden character U+200B"
             )
         compose
             .onNodeWithText(
@@ -873,7 +900,8 @@ class ShellTest : ShellFixture() {
             .assertExists()
         fake.change(FakeMachine.session("s1"))
         testScheduler.runCurrent()
-        tag("session-s1").assertContentDescriptionEquals("New session, Demo, Fake agent, Idle")
+        tag("session-s1")
+            .assertContentDescriptionEquals("\u2068New session\u2069, Demo, Fake agent, Idle")
     }
 
     @Test
@@ -914,7 +942,7 @@ class ShellTest : ShellFixture() {
         compose.onAllNodes(polite).assertCountEquals(1)
         fake.play("s2", Turn.TRUST)
         testScheduler.runCurrent()
-        compose.onNodeWithText("New session needs you: Trust").assertIsDisplayed()
+        compose.onNodeWithText("\u2068New session\u2069 needs you: Trust").assertIsDisplayed()
     }
 
     @Test
@@ -928,7 +956,8 @@ class ShellTest : ShellFixture() {
             },
         )
         testScheduler.runCurrent()
-        tag("session-s2").assertContentDescriptionEquals("New session, Demo, Fake agent, Working")
+        tag("session-s2")
+            .assertContentDescriptionEquals("\u2068New session\u2069, Demo, Fake agent, Working")
         fake.play("s2", Turn.QUESTION)
         val heading = compose.onNodeWithText("Needs you (1)")
         heading
@@ -938,7 +967,7 @@ class ShellTest : ShellFixture() {
             tag("session-s2").getUnclippedBoundsInRoot().top <
                 tag("session-s1").getUnclippedBoundsInRoot().top
         )
-        val notice = compose.onNodeWithText("New session needs you: Question")
+        val notice = compose.onNodeWithText("\u2068New session\u2069 needs you: Question")
         notice.assertIsDisplayed()
         compose
             .onNode(
@@ -1164,11 +1193,11 @@ class ShellTest : ShellFixture() {
         val fake = openList(200)
         fake.play("s99", Turn.APPROVAL)
         tag("session-s99").assertIsDisplayed()
-        compose.onNodeWithText("New session needs you: Approval").assertDoesNotExist()
+        compose.onNodeWithText("\u2068New session\u2069 needs you: Approval").assertDoesNotExist()
         tag("sessions").performScrollToKey("s70")
         tag("session-s70").assertIsDisplayed()
         fake.play("s70", Turn.TRUST)
         tag("session-s70").assertDoesNotExist()
-        compose.onNodeWithText("New session needs you: Trust").assertIsDisplayed()
+        compose.onNodeWithText("\u2068New session\u2069 needs you: Trust").assertIsDisplayed()
     }
 }

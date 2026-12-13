@@ -211,6 +211,7 @@ internal fun Choice(
     }
     if (open) {
         val close = { open = false }
+        CoverConversation()
         AlertDialog(
             onDismissRequest = close,
             title = { Text(label) },

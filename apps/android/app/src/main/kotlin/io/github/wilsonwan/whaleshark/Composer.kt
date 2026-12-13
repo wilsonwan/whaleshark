@@ -121,6 +121,7 @@ internal fun PermissionControl(
             if (busy) CircularProgressIndicator(Modifier.size(18.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CoverConversation()
             for (offer in offers) {
                 DropdownMenuItem(
                     text = {
@@ -307,6 +308,7 @@ private fun SendButton(
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            CoverConversation()
             DropdownMenuItem(
                 text = { Text(alternative.label) },
                 onClick = {

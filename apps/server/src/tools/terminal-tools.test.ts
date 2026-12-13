@@ -66,6 +66,7 @@ async function setup(clock = systemSessionClock) {
       showPage: unused,
       addNotice: unused,
       setHold: unused,
+      askForApproval: unused,
       askForSecret: unused,
     }),
   });

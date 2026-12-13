@@ -116,6 +116,9 @@ describe("the queue, models and compaction through a real server", () => {
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: true,
       subagents: true,
       stopSubagent: true,
     });
@@ -127,6 +130,9 @@ describe("the queue, models and compaction through a real server", () => {
       commands: true,
       images: true,
       files: true,
+      limits: true,
+      limitStop: true,
+      spendReset: false,
       subagents: true,
       stopSubagent: true,
     });
