@@ -550,3 +550,53 @@ test("a rate limit that begins during a cache hit stops the log handler", async 
     db.close();
   }
 });
+
+test("an aborted reader starts no load after the account wait", async () => {
+  const { db, forge, read, listIssues } = fixture();
+  const controller = new AbortController();
+  vi.spyOn(forge, "account").mockImplementationOnce(async () => {
+    controller.abort();
+    return { state: "signed-in", login: "river" };
+  });
+  try {
+    await expect(read["forge.issues"]({ target, signal: controller.signal })).rejects.toMatchObject(
+      { name: "AbortError" },
+    );
+    expect(listIssues).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+
+test.each([true, false])(
+  "aborting a reader cancels the shared load only without another reader (joined %s)",
+  async (joined) => {
+    const { db, cache, read, listIssues } = fixture();
+    const controller = new AbortController();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reads = vi.spyOn(cache, "read");
+    listIssues.mockImplementationOnce(async () => {
+      await held;
+      return { items: [], next: null, total: 0, unreadable: 0 };
+    });
+    try {
+      const first = read["forge.issues"]({ target, signal: controller.signal });
+      await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1), { timeout: 10000 });
+      const second = joined ? read["forge.issues"]({ target }) : undefined;
+      if (joined)
+        await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2), { timeout: 10000 });
+      controller.abort();
+      await expect(first).rejects.toBe(controller.signal.reason);
+      expect(listIssues.mock.calls[0]![4].signal.aborted).toBe(!joined);
+      release();
+      if (second) expect((await second).items).toEqual([]);
+      expect(listIssues).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      db.close();
+    }
+  },
+);

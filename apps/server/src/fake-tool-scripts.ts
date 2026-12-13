@@ -347,6 +347,31 @@ export const toolScripts: Record<string, ToolScript> = {
     );
   },
 
+  async "tools-forge"(player, tools) {
+    await tools.client();
+    const changed = tools.listChanged();
+    await tools.call("find_tools", { query: "forge" });
+    await changed;
+    await say(player, (await tools.names()).join(", "));
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("issue_list");
+    await tools.call("issue_list", { cursor: "stale" });
+    await tools.call("issue_list", { query: "prefix" + tools.token });
+    await tools.call("pull_request_list");
+    for (const part of ["summary", "body", "comments"])
+      await tools.call("issue_read", { number: 42, part });
+    await tools.call("issue_read", { part: "comments", id: "note_1=" });
+    for (const part of ["summary", "body", "threads", "commits", "checks", "files"])
+      await tools.call("pull_request_read", { number: 42, part });
+    await tools.call("pull_request_diff", { number: 42, path: "new" });
+    await tools.call("ci_logs", { number: 42 });
+    await tools.call("ci_logs", { run: "97" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("ci_logs", { job: "24" });
+    await player.emit(done);
+  },
+
   async "tools-all"(player, tools) {
     await tools.call("show_message", { text: "Hello" });
     await tools.call("keep_working", { reason: holdReason, minutes: 0 });
@@ -370,6 +395,11 @@ export const toolScripts: Record<string, ToolScript> = {
         name.startsWith("subagent_")
       )
         await tools.call(name, {});
+    }
+    await tools.call("find_tools", { query: "forge" });
+    for (const name of await tools.names()) {
+      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name === "ci_logs")
+        await tools.call(name, { number: 0 });
     }
     await tools.call("find_tools", { query: "terminal" });
     for (const name of await tools.names()) {

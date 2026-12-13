@@ -133,6 +133,7 @@ interface Served {
 
 /** The MCP library passes data of a request to its handlers only in `req.auth`, so these travel in its `extra`. */
 interface RequestEnds {
+  scrubGrant: (text: string) => string;
   closed: AbortSignal;
   answered: Promise<void>;
 }
@@ -402,7 +403,12 @@ export class ToolsEndpoint {
         resolve();
       });
     });
-    const ends: RequestEnds = { closed: closed.signal, answered };
+    const ends: RequestEnds = {
+      closed: closed.signal,
+      answered,
+      scrubGrant: (text) =>
+        text.replaceAll(req.headers.authorization!.slice("Bearer ".length), "[secret]"),
+    };
     const authed = Object.assign(req, {
       auth: { token: "", clientId: grant.session, scopes: [], extra: { ends } },
     });
@@ -464,7 +470,7 @@ export class ToolsEndpoint {
           name: request.params.name,
           args: request.params.arguments,
           signal,
-          ...(ends && { answered: ends.answered }),
+          ...(ends && { answered: ends.answered, scrubGrant: ends.scrubGrant }),
           load: (names) => {
             const listed = new Set([...catalogue.core.map((entry) => entry.name), ...loaded]);
             const added = names.filter((name) => !listed.has(name) && catalogue.entries.has(name));

@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
 import type { Terminals } from "../terminals/terminals.ts";
+import type { ForgeTools } from "./forge-tools.ts";
 import type { Conversation } from "./session-tools.ts";
 import type { PageInput } from "./show-page.ts";
 
@@ -57,6 +58,8 @@ export interface ToolCall<Input> {
   sessions: ToolSessions;
   terminals?: Terminals;
   conversation?: Conversation;
+  forge?: ForgeTools;
+  scrubGrant?: (text: string) => string;
   logDetail?: (detail: string) => void;
   started?: number;
   now: () => number;

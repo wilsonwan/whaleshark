@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MethodError } from "../method-error.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
+import { forgeTools } from "./forge-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
 import { showPage } from "./show-page.ts";
 import { terminalTools } from "./terminal-tools.ts";
@@ -84,5 +85,6 @@ export function firstTools(): ToolEntry[] {
     ...terminalTools,
     ...sessionTools,
     ...subagentTools,
+    ...forgeTools,
   ];
 }
