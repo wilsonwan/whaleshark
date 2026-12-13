@@ -70,19 +70,26 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (connection != null) retry(connection)
     }
 
+    var onClosed: (() -> Unit)? = null
+
     fun checkTimeline() {
-        val store = machine.timeline.value ?: return
-        if (store.session != composer.id || closed) return
-        val snapshot = store.snapshot.value
-        if (snapshot.cursor?.epoch != composer.epoch) return
-        val item =
-            snapshot.items.lastOrNull { it.seq == summary.seq }?.content as? ItemContent.Request
-                ?: return
-        if (item.request == summary.id && item.outcome != RequestOutcome.OPEN) close()
+        if (!closed && timelineClosed()) close()
     }
 
-    private fun close() {
+    fun timelineClosed(): Boolean {
+        val store = machine.timeline.value ?: return false
+        if (store.session != composer.id) return false
+        val snapshot = store.snapshot.value
+        if (snapshot.cursor?.epoch != composer.epoch) return false
+        val item =
+            snapshot.items.lastOrNull { it.seq == summary.seq }?.content as? ItemContent.Request
+                ?: return false
+        return item.request == summary.id && item.outcome != RequestOutcome.OPEN
+    }
+
+    private fun close(notify: Boolean = true) {
         closed = true
+        if (notify) onClosed?.invoke()
         read?.cancel()
         result = null
         responses = emptyList()
@@ -131,34 +138,49 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     answer.answers != responses.map { it.answer() })
         )
             return
+        if (!reserve(connection)) return
+        machine.scope.launch {
+            var sent: SessionResult<Unit>? = null
+            try {
+                sent =
+                    machine.actions.write(connection) {
+                        if (matchesSession(connection) && !timelineClosed())
+                            answer(composer.id, summary, answer)
+                        else null
+                    }
+            } finally {
+                finish(connection, sent)
+            }
+        }
+    }
+
+    fun uncertainOn(connection: Connected) = uncertain === connection
+
+    fun reserve(connection: Connected): Boolean {
+        checkTimeline()
+        if (busy || closed || uncertainOn(connection) || composer.request !== this) return false
         busy = true
         failure = null
-        machine.scope.launch {
-            try {
-                val sent =
-                    machine.actions.write(connection) {
-                        if (matchesSession(connection)) answer(composer.id, summary, answer)
-                        else null
-                    } ?: return@launch
-                if (composer.request !== this@PendingRequest || closed) return@launch
-                when (sent) {
-                    is SessionResult.Success -> close()
-                    is SessionResult.Failure -> {
-                        failure =
-                            if (sent.replyLost) {
-                                uncertain = connection
-                                "The connection was lost before the answer was confirmed."
-                            } else sent.message
-                        if (
-                            sent.code == ErrorCodes.REQUEST_CLOSED ||
-                                sent.code == ErrorCodes.NOT_FOUND
-                        )
-                            close()
-                    }
-                }
-            } finally {
-                busy = false
+        return true
+    }
+
+    fun finish(connection: Connected, sent: SessionResult<Unit>?, notify: Boolean = true) {
+        busy = false
+        if (composer.request !== this || closed) return
+        when (sent) {
+            null -> Unit
+            is SessionResult.Success -> close(notify)
+            is SessionResult.Failure -> {
+                failure =
+                    if (sent.replyLost) {
+                        uncertain = connection
+                        LOST_ANSWER
+                    } else sent.message
+                if (sent.code == ErrorCodes.REQUEST_CLOSED || sent.code == ErrorCodes.NOT_FOUND)
+                    close(notify)
             }
         }
     }
 }
+
+internal const val LOST_ANSWER = "The connection was lost before the answer was confirmed."
