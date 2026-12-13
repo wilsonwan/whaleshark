@@ -115,65 +115,73 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
     }
     var address by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        MarkdownBlocks(blocks) { address = it }
+        MarkdownBlocks(blocks, source.reveal) { address = it }
         if (source.streaming) Text("▍", Modifier.testTag("streaming-caret").clearAndSetSemantics {})
     }
-    address?.let { url ->
-        val context = LocalContext.current
-        CoverConversation()
-        AlertDialog(
-            onDismissRequest = { address = null },
-            title = { Text("Open link?") },
-            text = {
-                Text(
-                    remember(url) { revealHidden(url) },
-                    Modifier.verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                Action("Open", "open-link") {
-                    address = null
-                    try {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, url.toUri())
-                                .addCategory(Intent.CATEGORY_BROWSABLE)
-                        )
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            },
-            dismissButton = { Action("Cancel", "cancel-link") { address = null } },
-        )
-    }
+    address?.let { url -> LinkDialog(url) { address = null } }
 }
 
 @Composable
-private fun MarkdownBlocks(blocks: List<MarkdownBlock>, open: (String) -> Unit) {
+internal fun LinkDialog(url: String, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    CoverConversation()
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Open link?") },
+        text = {
+            Text(
+                remember(url) { revealHidden(url) },
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = {
+            Action("Open", "open-link") {
+                dismiss()
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, url.toUri())
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                    )
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No browser available.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        dismissButton = { Action("Cancel", "cancel-link", onClick = dismiss) },
+    )
+}
+
+@Composable
+private fun MarkdownBlocks(blocks: List<MarkdownBlock>, reveal: Boolean, open: (String) -> Unit) {
     for (block in blocks) when (block) {
-        is MarkdownBlock.Prose -> RichText(block.text, block.heading, open)
+        is MarkdownBlock.Prose -> RichText(block.text, block.heading, reveal, open)
         is MarkdownBlock.Indented ->
             Row {
-                Text(block.marker, Modifier.padding(end = 6.dp))
-                Column { MarkdownBlocks(block.body, open) }
+                Text(
+                    if (reveal) revealHidden(block.marker) else AnnotatedString(block.marker),
+                    Modifier.padding(end = 6.dp),
+                    inlineContent = marks,
+                )
+                Column { MarkdownBlocks(block.body, reveal, open) }
             }
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Code -> {
             val context = LocalContext.current
             Row {
                 block.language?.let {
-                    Text(it, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                    if (reveal) Revealed(it)
+                    else Text(it, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
                 }
                 Action("Copy", "copy-code") { context.copyText(block.text) }
             }
-            Monospace(block.text, reveal = false)
+            Monospace(block.text, reveal = reveal)
         }
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
                 block.rows.forEachIndexed { index, cells ->
                     Row {
                         for (cell in cells) Box(Modifier.width(144.dp).padding(4.dp)) {
-                            RichText(cell, index == 0, open)
+                            RichText(cell, index == 0, reveal, open)
                         }
                     }
                     HorizontalDivider()
@@ -183,7 +191,13 @@ private fun MarkdownBlocks(blocks: List<MarkdownBlock>, open: (String) -> Unit) 
 }
 
 @Composable
-private fun RichText(text: AnnotatedString, title: Boolean, open: (String) -> Unit) {
+private fun RichText(
+    original: AnnotatedString,
+    title: Boolean,
+    reveal: Boolean,
+    open: (String) -> Unit,
+) {
+    val text = remember(original, reveal) { if (reveal) markedText(original) else original }
     val color = MaterialTheme.colorScheme.primary
     val formatted =
         remember(text, color, open) {
@@ -214,6 +228,7 @@ private fun RichText(text: AnnotatedString, title: Boolean, open: (String) -> Un
                 if (title) MaterialTheme.typography.titleMedium
                 else MaterialTheme.typography.bodyLarge,
             fontWeight = if (title) FontWeight.Bold else null,
+            inlineContent = if (reveal) marks else emptyMap(),
         )
     }
     if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)
