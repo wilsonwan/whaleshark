@@ -53,11 +53,15 @@ internal enum class Operation {
 
 internal class ComposerState(val machine: MachineSessions, val id: String, val epoch: String) {
     private val key = DraftKey(machine.machineId, id)
+    var cleanUpFailure by mutableStateOf<String?>(null)
+    val dictating
+        get() = machine.dictation.locked(this)
+
     val reserved
         get() = machine.drafts.reserved(key)
 
     val canRecover
-        get() = machine.drafts.canReserve(key)
+        get() = !dictating && machine.drafts.canReserve(key)
 
     var draft: Draft
         get() = machine.drafts[key]
@@ -66,7 +70,8 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         }
 
     val input =
-        MessageInput(machine, key, { !reserved }, { session()?.agent }) { connection ->
+        MessageInput(machine, key, { !reserved && !dictating }, { session()?.agent }) { connection
+            ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 
@@ -99,15 +104,36 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         return session()
     }
 
-    private fun session(): EntityData.Session? {
+    fun session(): EntityData.Session? {
         val snapshot = machine.link.directory.snapshot.value
         if (snapshot.cursor?.epoch != epoch) return null
         return snapshot.session(id)?.data as? EntityData.Session
     }
 
-    fun send(connection: Connected, sent: Draft, agent: String, action: SendAction) {
+    @Volatile private var visit = 0L
+
+    fun leftComposer() {
+        visit++
+    }
+
+    fun send(
+        connection: Connected,
+        sent: Draft,
+        agent: String,
+        action: SendAction,
+        dictated: Boolean = false,
+    ) {
+        val requested = visit
         fun eligible(row: EntityData.Session): Boolean {
-            if (reserved || row.agent != agent || draft !== sent || !sent.sendable) return false
+            if (
+                dictating ||
+                    (dictated && (row.archivedAt != null || visit != requested)) ||
+                    reserved ||
+                    row.agent != agent ||
+                    draft !== sent ||
+                    !sent.sendable
+            )
+                return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
             return row.sendAction(current) == required && sent.attachmentProblem(current) == null
