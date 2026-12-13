@@ -15,9 +15,11 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -32,6 +34,7 @@ internal const val SAVE_FAILED =
 internal const val DAMAGED = "The saved machines could not be read."
 
 open class WhalesharkApp : Application() {
+    internal lateinit var captures: Deferred<File>
     internal lateinit var shell: Shell
     private lateinit var machines: Machines
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -60,6 +63,7 @@ open class WhalesharkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        captures = scope.async(Dispatchers.IO) { prepareCaptures(cacheDir) }
         val prompts = PromptQueue()
         machines = createMachines(prompts)
         shell =
@@ -70,6 +74,7 @@ open class WhalesharkApp : Application() {
                 { noBackupFilesDir },
                 ::createSessions,
                 ::createServerPanel,
+                drafts::removeMachine,
             ) {
                 Build.VERSION.SDK_INT < 37 ||
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
@@ -111,6 +116,7 @@ internal class Shell(
     folder: () -> File,
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
+    private val removeDrafts: (String) -> Unit,
     private val allowed: () -> Boolean,
 ) {
     private val connections
@@ -152,6 +158,7 @@ internal class Shell(
         for ((id, machine) in previous) {
             val replaced = machine.connection !== connections.get(id)
             if (replaced) machine.sessions?.cancel()
+            if (id !in entries) removeDrafts(id)
             if (replaced || machine.entry != entries[id]) {
                 machine.server?.close()
                 machine.setup?.cancel()

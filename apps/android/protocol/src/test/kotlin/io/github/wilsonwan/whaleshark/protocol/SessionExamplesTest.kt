@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -165,6 +166,8 @@ class SessionExamplesTest {
         fun session() = p.str("session")
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
+            "attachments.upload" ->
+                uploadAttachment(p.str("name"), p.num("size"), p.num("transfer").toInt())
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
@@ -253,9 +256,28 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun uploadBounds() {
+        val name = "🐋".repeat(255)
+        uploadAttachment(name, 20L * 1024 * 1024, Int.MAX_VALUE)
+        uploadAttachment("🐋", 0, 1)
+        for (invalid in listOf("", name + "🐋")) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            uploadAttachment(invalid, 1, 1)
+        }
+        for (invalid in listOf(-1L, 20L * 1024 * 1024 + 1)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            uploadAttachment(name, invalid, 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
+    }
+
+    @Test
     fun allMethodExamples() {
         val expected =
             setOf(
+                "attachments.upload",
                 "folders.list",
                 "projects.add",
                 "projects.rename",
@@ -303,6 +325,7 @@ class SessionExamplesTest {
                         assertEquals(raw.flag("reset"), result.reset)
                         assertEquals(raw.flag("older"), result.older)
                     }
+                    is Attachment -> compareFields(raw["attachment"], result)
                     is FolderListing -> compareFields(raw, result)
                     is Project -> {
                         val project = raw.obj("project")
@@ -373,6 +396,7 @@ class SessionExamplesTest {
                 "timeline.fetch",
                 "timeline.subscribe",
                 "sessions.start",
+                "attachments.upload",
                 "folders.list",
                 "projects.add",
                 "projects.rename",

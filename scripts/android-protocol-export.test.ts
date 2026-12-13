@@ -89,6 +89,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxAttachmentNameLength: 255,
     maxMessageAttachments: 10,
     maxImageBytes: 5 * 1024 * 1024,
+    maxDataBytes: 1024 * 1024,
+    maxUploadTransfer: 2_147_483_647,
     maxFileBytes: 20 * 1024 * 1024,
     maxMessageAttachmentBytes: 50 * 1024 * 1024,
     maxPageHtmlBytes: 4 * 1024 * 1024,

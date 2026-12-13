@@ -236,6 +236,8 @@ describe("settings", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
@@ -267,6 +269,8 @@ describe("settings", () => {
             worktreeSweep: false,
             worktreeIdleDays: 14,
             allowPortForwardStreams: true,
+            agentSettingsAccess: "default",
+            agentAnswerScope: "started",
           },
         }),
       ]);
@@ -289,6 +293,8 @@ describe("settings", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
   });
 
@@ -372,6 +378,8 @@ describe("migration 6", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
     });
     const migrated = new DatabaseSync(dbPath, { readOnly: true });
     expect(migrated.prepare("PRAGMA user_version").get()?.user_version).toBe(
