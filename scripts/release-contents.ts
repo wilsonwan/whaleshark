@@ -1,3 +1,4 @@
+import { readSums } from "./release-manifest.ts";
 import { randomUUID } from "node:crypto";
 import { writeFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -48,11 +49,7 @@ export function checkReleaseFolder(folder: string, unsigned: boolean, root = "."
     const sig = smallFile(join(folder, signatureName), signatureLimit);
     const result = verify(signed, sig.toString(), releaseKey(root));
     if (!result.ok) throw new Error(result.reason);
-    const match = /^[a-f0-9]{64}  Whaleshark-([0-9.]{5,11})-x86_64\.AppImage\n/.exec(
-      signed.toString(),
-    );
-    if (!match) throw new Error("Invalid signed release name.");
-    version = releaseVersion(match[1]);
+    version = releaseVersion(readSums(signed).version);
   }
   const { sums } = checkFiles(folder, version, unsigned ? "draft" : "signed");
   if (signed && !sums.equals(signed)) throw new Error("Signed checksums changed.");

@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.ConnectionEndedException
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.connection.serverText
 import io.github.wilsonwan.whaleshark.protocol.CallException
@@ -12,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +24,8 @@ interface MachineLink {
     val state: StateFlow<MachineState>
     val directory: DirectoryStore
     val events: Flow<Event>
+
+    suspend fun upload(connection: MachineState.Connected, upload: Upload): JsonObject
 
     suspend fun call(method: String, params: JsonObject): JsonObject
 
@@ -39,6 +43,9 @@ class ConnectionLink(private val machine: MachineConnection) : MachineLink {
     override val state = machine.state
     override val directory = machine.directory
     override val events = machine.events
+
+    override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
+        machine.upload(connection, upload)
 
     override suspend fun call(method: String, params: JsonObject) = machine.call(method, params)
 
@@ -72,17 +79,25 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
         call: SessionCall<T>,
         waitForSlotOn: MachineState.Connected? = null,
         writeOn: MachineState.Connected? = null,
+    ): SessionResult<T> =
+        request(call.method) {
+            when {
+                writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
+                waitForSlotOn != null -> callWhenFree(call, waitForSlotOn)
+                else -> link.call(call.method.name, call.params)
+            }
+        }
+
+    suspend fun upload(connection: MachineState.Connected, upload: Upload) =
+        request(SessionMethods.upload) { link.upload(connection, upload) }
+
+    private suspend fun <T> request(
+        method: SessionMethod<T>,
+        run: suspend () -> JsonObject?,
     ): SessionResult<T> {
         if (online == null) return disconnected()
         return try {
-            val result =
-                when {
-                    writeOn != null -> link.callOn(writeOn, call.method.name, call.params)
-                    waitForSlotOn != null ->
-                        callWhenFree(call, waitForSlotOn) ?: return disconnected()
-                    else -> link.call(call.method.name, call.params)
-                }
-            SessionResult.Success(call.method.result(result))
+            SessionResult.Success(method.result(run() ?: return disconnected()))
         } catch (_: NotConnectedException) {
             disconnected()
         } catch (_: ConnectionEndedException) {
@@ -96,7 +111,13 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
                     val error = failure.error
                     val message =
                         when {
-                            call.method != SessionMethods.answer ->
+                            method == SessionMethods.upload &&
+                                error.code == ErrorCodes.TOO_MANY_UPLOADS ->
+                                "Too many uploads at once. Try again when one finishes."
+                            method == SessionMethods.upload &&
+                                error.code == ErrorCodes.STORAGE_FULL ->
+                                "The machine has no room for this attachment."
+                            method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')
                             error.code == ErrorCodes.REQUEST_CLOSED ->
                                 "This request was already answered or has ended."

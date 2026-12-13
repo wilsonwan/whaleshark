@@ -52,7 +52,7 @@ describe("settings window", () => {
     expect(pageButton("Shortcuts").getAttribute("aria-current")).toBe("page");
   });
 
-  test("shows App with General, Shortcuts and Notifications, Voice with Dictation, Workspace with Projects, Connections and Agents, and Activity with Usage", async () => {
+  test("shows the pages under App, Voice, Workspace and Activity with no empty category", async () => {
     const { user } = renderApp();
     await user.keyboard("{Control>},{/Control}");
     const pages = await screen.findByRole("navigation", { name: "Settings pages" });
@@ -70,11 +70,20 @@ describe("settings window", () => {
       "Shortcuts",
       "Notifications",
       "Dictation",
+      "Word list",
       "Projects",
       "Connections",
       "Agents",
       "Usage",
     ]);
+  });
+
+  test("Open word list opens the personal list", async () => {
+    const { user } = renderApp();
+    await openFromPalette(user, "open word list");
+    expect(await screen.findByRole("dialog", { name: "Word list" })).toBeTruthy();
+    expect(pageButton("Word list").getAttribute("aria-current")).toBe("page");
+    expect(await screen.findByText("Personal (12 of 500)")).toBeTruthy();
   });
 
   test("Open dictation settings opens it on Dictation", async () => {

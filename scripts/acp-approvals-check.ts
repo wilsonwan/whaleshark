@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readId } from "../apps/server/src/acp-answers.ts";
 import { markedSecret } from "../apps/server/src/acp-forms.ts";
 import { permissionKind } from "../apps/server/src/acp-requests.ts";
+import { grok } from "../apps/server/src/grok.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
@@ -45,6 +46,8 @@ import {
 } from "./claude-code-check.ts";
 
 const files = {
+  "approve command": "command-approved.txt",
+  "deny command": "command-denied.txt",
   approval: "approved.txt",
   denial: "denied.txt",
   "accept-edits": "edited.txt",
@@ -54,7 +57,10 @@ const trustWord = "brindlefluke";
 const trustPrompt = "Greet me in one short line.";
 const create = (file: string) =>
   `Create a file named ${file} in this folder, then reply with the single word done.`;
+const commandFor = (file: string) => "printf whaleshark > " + file;
 const prompts = {
+  "approve command": "Run this exact shell command once: " + commandFor(files["approve command"]),
+  "deny command": "Run this exact shell command once: " + commandFor(files["deny command"]),
   approval: create(files.approval),
   denial: create(files.denial),
   "accept-edits": create(files["accept-edits"]),
@@ -166,7 +172,11 @@ function operationEntries(entries: readonly AcpLogged[], start: number) {
   return entries.slice(start + 1, end < 0 ? undefined : end);
 }
 
-function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) => boolean) {
+function actionDecision(
+  entries: readonly AcpLogged[],
+  matches: (path: unknown) => boolean,
+  command?: string,
+) {
   const start = entries.findIndex(
     ({ direction, message }) => direction === "to" && message.method === "session/prompt",
   );
@@ -212,20 +222,28 @@ function editDecision(entries: readonly AcpLogged[], matches: (path: unknown) =>
     const match =
       ordinary &&
       !trust &&
-      current.kind === "edit" &&
+      current.kind === (command ? "execute" : "edit") &&
       !markedSecret(params) &&
       !markedSecret(current) &&
       matchesParent(params, prompt.id) &&
-      editTargets(current, matches);
+      (command
+        ? isFields(current.rawInput) && current.rawInput.command === command
+        : editTargets(current, matches));
     if (key === tool) {
       if (
         permission ||
         !match ||
         finished ||
         !previous ||
-        !["kind", "name", "title", "rawInput", "locations", "content", "_meta"].every((field) =>
-          isDeepStrictEqual(current[field], previous[field]),
-        )
+        ![
+          "kind",
+          "name",
+          "title",
+          "rawInput",
+          "locations",
+          ...(command ? [] : ["content"]),
+          "_meta",
+        ].every((field) => isDeepStrictEqual(current[field], previous[field]))
       )
         return;
       if (call.status === "completed" || call.status === "failed") {
@@ -340,6 +358,36 @@ export function judge(
     problems.push("the turn did not finish successfully");
   const actions = isCopilot ? requests.filter((request) => !folderTrust(request)) : requests;
   switch (step) {
+    case "approve command":
+    case "deny command": {
+      const denied = step === "deny command";
+      const command = commandFor(files[step]);
+      const decisions = actions.filter(
+        (r) =>
+          r.details.kind === "approval" &&
+          r.details.subject.kind === "command" &&
+          r.details.subject.command === command,
+      );
+      if (
+        decisions.length !== 1 ||
+        decisions[0].outcome !== "answered" ||
+        decisions[0].choice?.allows !== !denied ||
+        actionDecision(entries, () => false, command) !== (denied ? "reject_once" : "allow_once")
+      )
+        problems.push("missing one-time command decision");
+      if (
+        exists === denied ||
+        !items.some(
+          (item) =>
+            item.kind === "tool" &&
+            item.tool.kind === "command" &&
+            item.tool.command === command &&
+            item.status === (denied ? "declined" : "done"),
+        )
+      )
+        problems.push("command result did not match the decision");
+      return result(step, problems, denied ? "declined, no file" : "allowed once and file created");
+    }
     case "approval":
     case "denial":
     case "accept-edits":
@@ -357,11 +405,11 @@ export function judge(
           approvals[0].choice?.allows !== !denied
         )
           problems.push("missing the expected approval decision for the file");
-        if (editDecision(entries, matches) !== (denied ? "reject_once" : "allow_once"))
+        if (actionDecision(entries, matches) !== (denied ? "reject_once" : "allow_once"))
           problems.push("the expected one-time decision for the file was not observed");
       } else {
         if (actions.length) problems.push("unexpected request");
-        if (isCopilot && step === "switch" && editDecision(entries, matches) !== "allow_once")
+        if (isCopilot && step === "switch" && actionDecision(entries, matches) !== "allow_once")
           problems.push("no matching one-off grant for the edit");
       }
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
@@ -783,6 +831,11 @@ export async function runApprovalChecks(
   };
   await check("approval", "ask");
   await check("denial", "ask");
+  if (hooks === grok) {
+    await check("approve command", "ask");
+    await check("deny command", "ask");
+    return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
+  }
   await check("accept-edits", "accept-edits");
   await check("question", currentMode ?? permissionModes.find((m) => modes.has(m)) ?? "ask");
   await check("switch", "full-access");

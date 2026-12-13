@@ -1,3 +1,4 @@
+import { dictationSubscribeResultSchema, dictationChangedSchema } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import type { ModelDownload } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -10,7 +11,8 @@ import {
 import { createDictationServerSource } from "../dictation/server-source";
 import { shortcutModeKey } from "../dictation/shortcut-mode";
 import type { UnavailableReason } from "../dictation/source";
-import { appFailures } from "../sessions/project-actions";
+import { deferred } from "../test/agents";
+import { appFailures, failed, type Outcome } from "../sessions/project-actions";
 import { createServerSource } from "../sessions/server-source";
 import { closeSettings, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
@@ -94,7 +96,7 @@ describe("the model table", () => {
 
   test("the column headers explain the word list and live text", async () => {
     const { user } = await openPage();
-    await user.hover(screen.getByText("Word list"));
+    await user.hover(within(screen.getByRole("table")).getByText("Word list"));
     expect(
       await screen.findByText("Whether the model can be given a list of terms to spell right."),
     ).toBeTruthy();
@@ -498,3 +500,84 @@ describe("the heading", () => {
     source.close();
   });
 });
+
+describe("Clean-up by model", () => {
+  const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
+  test.each([true, false])(
+    "sends just the setting in both directions, cloud present=%s",
+    async (cloud) => {
+      const initial = sampleDictation();
+      if (!cloud) delete initial.cloud;
+      const source = createMockDictationSource({ initial, ticker: () => () => {} });
+      if (cloud) {
+        await source.configure({ provider: "openai" });
+        await source.consent({ provider: "openai", given: true });
+      }
+      const before = source.state();
+      const configure = vi.spyOn(source, "configure");
+      const { user } = await openPage(source);
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      toggle().focus();
+      await user.keyboard(" ");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      await user.click(toggle());
+      expect(configure.mock.calls).toEqual([[{ cleanUp: true }], [{ cleanUp: false }]]);
+      expect(source.state()).toEqual(before);
+    },
+  );
+  test("explains a missing setting and follows state until a failed write settles", async () => {
+    const initial = sampleDictation();
+    delete initial.cleanUp;
+    const source = createMockDictationSource({ initial, ticker: () => () => {} });
+    const pending = deferred<Outcome<void>>();
+    const configure = vi.spyOn(source, "configure").mockReturnValueOnce(pending.promise);
+    const { user } = await openPage(source);
+    expect(screen.getByText(/Update the server to use clean-up/)).toBeTruthy();
+    await user.click(toggle());
+    expect(configure).not.toHaveBeenCalled();
+    act(() => source.update({ cleanUp: false }));
+    await user.click(toggle());
+    await user.click(toggle());
+    expect(configure).toHaveBeenCalledExactlyOnceWith({ cleanUp: true });
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    await act(async () => pending.resolve(failed("Declined.")));
+    expect(screen.getByText("Declined.")).toBeTruthy();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+test.each(["reply", "event"])(
+  "a validated %s without clean-up disables the switch and explains the update",
+  async (kind) => {
+    const fake = fakeServer(connectedState(1, "0.0.0", ["dictation"]));
+    const dictation = createDictationServerSource(fake.server);
+    renderApp({ dictation });
+    act(() => openSettings("dictation"));
+    await waitFor(() => expect(fake.waiting()).toContain("dictation.subscribe"));
+    const old = sampleDictation();
+    delete old.cleanUp;
+    await act(async () =>
+      fake.replyTo("dictation.subscribe", {
+        outcome: "result",
+        connection: 1,
+        result: dictationSubscribeResultSchema.parse(kind === "reply" ? old : sampleDictation()),
+      }),
+    );
+    const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
+    if (kind === "event") {
+      expect(disabled(toggle())).toBe(false);
+      act(() =>
+        fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "dictation.changed",
+          data: dictationChangedSchema.parse(old),
+        }),
+      );
+    }
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(disabled(toggle())).toBe(true);
+    expect(screen.getByText(/Update the server to use clean-up/)).toBeTruthy();
+    dictation.close();
+  },
+);
