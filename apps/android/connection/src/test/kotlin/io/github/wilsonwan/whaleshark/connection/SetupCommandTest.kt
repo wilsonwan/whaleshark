@@ -435,6 +435,24 @@ class SetupCommandTest {
     }
 
     @Test
+    fun losingTheExitStatusOnAbortPreservesTheLaunchRejection() = runTest {
+        val link = Link(stall = Stage.Status).apply { code = null }
+        val transport =
+            object : SshConnection by link {
+                override fun abort() {
+                    link.abort()
+                    link.resume.complete(Unit)
+                    testScheduler.runCurrent()
+                }
+            }
+        val reason = IllegalStateException("no longer idle")
+        val result = setup(transport).step { throw reason } as CommandResult.Rejected
+        assertSame(reason, result.reason)
+        assertFalse(result.launched)
+        assertTrue(link.writes.isEmpty())
+    }
+
+    @Test
     fun earlyOutputCanRejectTheCommandBeforeAnyInput() = runTest {
         val link = Link()
         link.stdout.send(byteArrayOf(9))

@@ -68,14 +68,9 @@ internal suspend fun <T> SshConnection.abortOnCancellation(
 ): T = coroutineScope {
     val breaker = Job(coroutineContext.job)
     breaker.invokeOnCompletion { if (it != null) abort() }
-    try {
-        work()
-    } catch (e: Throwable) {
-        breaker.cancel()
-        throw e
-    } finally {
-        breaker.complete()
-    }
+    val result = work()
+    breaker.complete()
+    result
 }
 
 interface SignInHandler {
