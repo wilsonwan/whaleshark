@@ -430,6 +430,9 @@ export function createServerSource(
           branchPrefix,
           worktreeIdleDays,
           allowPortForwardStreams,
+          subagentDepth,
+          subagentsRunning,
+          subagentFailures,
           worktreeSweep,
           priceOverrides,
           continueAfterLimit,
@@ -442,6 +445,9 @@ export function createServerSource(
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(subagentDepth !== undefined && { subagentDepth }),
+          ...(subagentsRunning !== undefined && { subagentsRunning }),
+          ...(subagentFailures !== undefined && { subagentFailures }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
@@ -673,7 +679,8 @@ export function createServerSource(
         subscribe(true);
         followAll();
         void listAgents();
-        clones.connect(next.connection);
+        if (slots) clones.disconnect();
+        else clones.connect(next.connection);
       }
     } else {
       clones.disconnect();
@@ -714,6 +721,7 @@ export function createServerSource(
         const changed = apply(result.entities, result.epoch);
         cursor = { epoch: result.epoch, seq: result.seq };
         live = true;
+        if (slots) clones.connect(on);
         report(
           {
             ...changed,

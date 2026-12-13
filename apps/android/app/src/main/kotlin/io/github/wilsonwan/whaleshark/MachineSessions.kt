@@ -39,6 +39,9 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    val fileRequests = FileRequests(clock)
+    val rowActions = RowActions(this)
+    val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
@@ -99,6 +102,7 @@ internal class MachineSessions(
                     removed
                 }
                 val row = id?.let(::session)
+                if (id != null && row?.unread != true) reads.read(id)
                 if (row != null) newSession.lastProject = row.project
                 newSession.updateDirectory(snapshot)
                 page?.let {

@@ -179,12 +179,34 @@ class SessionExamplesTest {
                 )
             "agents.list" -> listAgents()
             "sessions.commands" -> listCommands(session())
+            "files.list",
+            "files.read",
+            "files.search",
             "files.find" -> {
                 val t = p.obj("target")
                 val target =
                     if ("session" in t) FileTarget.Session(t.str("session"))
                     else FileTarget.Project(t.str("project"))
-                findFiles(target, p.str("query"))
+                val path = p["path"]?.jsonPrimitive?.content.orEmpty()
+                when (name) {
+                    "files.list" -> listFiles(target, path)
+                    "files.read" ->
+                        readFile(
+                            target,
+                            path,
+                            p["offset"]?.jsonPrimitive?.long,
+                            p["known"]?.jsonPrimitive?.content,
+                        )
+                    "files.search" ->
+                        searchFiles(
+                            target,
+                            p.str("query"),
+                            path,
+                            p["regex"]?.jsonPrimitive?.boolean,
+                            p["caseSensitive"]?.jsonPrimitive?.boolean,
+                        )
+                    else -> findFiles(target, p.str("query"))
+                }
             }
             "pages.list" -> listPages(session())
             "pages.read" -> readPage(session(), p.str("page"))
@@ -206,6 +228,11 @@ class SessionExamplesTest {
                     p["model"]?.jsonPrimitive?.contentOrNull,
                     p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
                 )
+            "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
+            "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
+            "sessions.markUnread" -> markUnread(session())
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.send" ->
@@ -283,6 +310,9 @@ class SessionExamplesTest {
                 "projects.rename",
                 "agents.list",
                 "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
                 "files.find",
                 "agents.models",
                 "projects.setTrust",
@@ -295,6 +325,11 @@ class SessionExamplesTest {
                 "sessions.queue",
                 "sessions.unqueue",
                 "sessions.answer",
+                "sessions.rename",
+                "sessions.pin",
+                "sessions.snooze",
+                "sessions.markRead",
+                "sessions.markUnread",
                 "sessions.stop",
                 "sessions.setMode",
                 "timeline.subscribe",
@@ -332,8 +367,21 @@ class SessionExamplesTest {
                         assertEquals(project.str("id"), result.id)
                         compareFields(project, result.data)
                     }
-                    is StartedSession -> compareFields(raw["session"], result)
+                    is StartedSession -> {
+                        val session = raw.obj("session")
+                        val data = session.obj("data")
+                        compareFields(
+                            session.with(
+                                "data",
+                                data.with("unread", data["unread"] ?: JsonPrimitive(false)),
+                            ),
+                            result,
+                        )
+                    }
                     is SessionCommands,
+                    is FileListing,
+                    is FilePage,
+                    is FileSearch,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
                     is List<*> -> {
@@ -402,6 +450,9 @@ class SessionExamplesTest {
                 "projects.rename",
                 "agents.list",
                 "sessions.commands",
+                "files.list",
+                "files.read",
+                "files.search",
                 "files.find",
                 "agents.models",
                 "pages.list",

@@ -1,3 +1,4 @@
+import { checkPageFocus, reportPageFailure } from "./page-smoke-checks";
 import { browserSmoke } from "./browser/smoke";
 import { placeView } from "./view-placement";
 import { prepareResolver } from "./page-test-resolver";
@@ -57,8 +58,14 @@ async function listen(http = false) {
   udp.bind(0, address);
   await Promise.all([once(tcp, "listening"), once(udp, "listening")]);
   const info = tcp.address();
-  assert(info && typeof info !== "string" && info.address === address && info.port > 0);
-  assert(udp.address().address === address && udp.address().port > 0);
+  assert(
+    info && typeof info !== "string" && info.address === address && info.port > 0,
+    "Expected a local TCP listener",
+  );
+  assert(
+    udp.address().address === address && udp.address().port > 0,
+    "Expected a local UDP listener",
+  );
   return {
     tcp: info.port,
     udp: udp.address().port,
@@ -291,7 +298,7 @@ async function run() {
   }
   assert.equal(win.webContents.getURL(), "about:blank");
   assert.equal(BrowserWindow.getAllWindows().length, 1);
-  assert(netLog.currentlyLogging);
+  assert(netLog.currentlyLogging, "Network capture stopped early");
   await netLog.stopLogging();
   const log = namesInLog(path);
   for (const { mode, probe, child, name, ports } of attempts) {
@@ -324,7 +331,7 @@ app
   .then(
     () => app.exit(0),
     (error) => {
-      console.error(error);
+      reportPageFailure(error);
       app.exit(1);
     },
   );
@@ -361,7 +368,7 @@ function requestPage(probe: string, target: string) {
 async function exercise(wc: WebContents, probe: string, mode: string, url: string) {
   const program = "window.attempt()";
   if (!navigation.has(probe)) {
-    assert(await wc.executeJavaScript(program));
+    assert(await wc.executeJavaScript(program), "The page request did not complete");
     return;
   }
   const end = new Promise<void>((resolve) => {
@@ -397,7 +404,7 @@ async function capabilities(
     downloaded = 0;
   const partition = wc.session;
   const deny = (e: Electron.Event) => {
-    if (mode === "handlers") assert(e.defaultPrevented);
+    if (mode === "handlers") assert(e.defaultPrevented, "The download was not prevented");
     downloaded++;
     e.preventDefault();
   };
@@ -419,8 +426,8 @@ async function capabilities(
     }),
   );
   await wc.loadURL(url);
-  assert(await frame);
-  assert(await wc.executeJavaScript(isolated));
+  assert(await frame, "The child frame was not isolated");
+  assert(await wc.executeJavaScript(isolated), "The page was not isolated");
   assert.equal(
     await wc.executeJavaScript(`fetch(${JSON.stringify(file)}).then(()=>true,()=>false)`),
     false,
@@ -429,6 +436,7 @@ async function capabilities(
     await wc.executeJavaScript(
       `!isSecureContext && !navigator.serviceWorker && !window.WebTransport && !navigator.mediaDevices && !navigator.clipboard && !navigator.bluetooth && !navigator.usb && !navigator.hid && !navigator.serial`,
     ),
+    "The page exposed a restricted browser capability",
   );
   const ready = mode === "off" || mode === "handlers" ? once(partition, "will-download") : null;
   const storage = await wc.executeJavaScript(
@@ -474,7 +482,7 @@ async function responsiveness(win: BrowserWindow, profile: Profile) {
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
 
   placed.focus();
-  assert(await wc.executeJavaScript("document.hasFocus()"));
+  await checkPageFocus(wc);
   await wc.executeJavaScript(
     'dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}));keys=[]',
   );

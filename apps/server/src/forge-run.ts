@@ -259,6 +259,9 @@ export class GhRunner {
     return this.withinDeadline(
       request,
       async (signal) => {
+        const guard = mutation && request.writeGuard;
+        if (guard) await guard.verify();
+        signal.throwIfAborted();
         await this.#slots.acquire(signal, !!sink);
         try {
           this.checkLimit();
@@ -278,6 +281,10 @@ export class GhRunner {
             env.XDG_CONFIG_HOME,
           ].filter(Boolean);
           const command = await this.#program(env, signal, folders);
+          if (guard) {
+            checkReady();
+            await guard.verifyCheckout();
+          }
           checkReady();
           mutation?.beforeSpawn();
           return await this.#logged(operation, async () => {
@@ -293,6 +300,7 @@ export class GhRunner {
                 JSON.stringify(body),
                 () => {
                   sent = true;
+                  if (guard) guard.outcome.status = "sent";
                 },
                 sink &&
                   new LogResponse(async (chunk) => {
@@ -303,7 +311,7 @@ export class GhRunner {
               );
               if (operation === "readJob") this.checkJobDeadline(request);
               if (sink && clock.now() >= request.startedAt + logDeadlineMs) throw logTimeout();
-              return parse(
+              const result = parse(
                 apiReply(
                   output,
                   folders,
@@ -313,9 +321,12 @@ export class GhRunner {
                   mutation,
                   () => {
                     sent = false;
+                    if (guard) guard.outcome.status = undefined;
                   },
                 ),
               );
+              if (guard) guard.outcome.status = "accepted";
+              return result;
             } catch (error) {
               if (error instanceof RateLimit && (!this.#limit || this.#limit.until < error.until)) {
                 this.#limit = error;

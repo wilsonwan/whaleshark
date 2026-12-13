@@ -1,4 +1,5 @@
 import { sampleReport } from "../usage/sample-report";
+import { families, runningBelow } from "./subagents";
 import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
@@ -152,7 +153,11 @@ export interface SampleSet {
 
 export interface MockSource extends SessionSource {
   /** Adds or replaces whole entities, as a server would report them. */
-  put(entities: { projects?: readonly Project[]; sessions?: readonly Session[] }): void;
+  put(entities: {
+    settings?: MachineSettings;
+    projects?: readonly Project[];
+    sessions?: readonly Session[];
+  }): void;
   setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
   /** Removes entities by id. */
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
@@ -218,6 +223,9 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
 };
 
 export const sampleSettings: MachineSettings = {
+  subagentFailures: 3,
+  subagentsRunning: 4,
+  subagentDepth: 4,
   allowPortForwardStreams: true,
   defaultPermissionMode: "full-access",
   defaultProjectTrust: "ask",
@@ -946,21 +954,38 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
+  const groups = new Map<string, symbol>();
   function archive(id: string, archived: boolean) {
     return gated(archived ? "archive" : "unarchive", id, (entry) => {
-      if (!archived) {
-        if (entry.archivedAt === null) return done;
-        if (atCap()) return capRefusal();
-        return change(entry, { archivedAt: null });
-      }
-      if (entry.archivedAt !== null) return done;
-      if (entry.state === "working" || entry.state === "needs-you") {
+      if (!archived && entry.archivedAt === null) return done;
+      const all = [...state.sessions, ...hidden.values()];
+      const descendants = families(all).descendants.get(id) ?? [];
+      const group = archived ? Symbol() : groups.get(id);
+      const affected = [entry, ...descendants].filter((row) =>
+        archived
+          ? row.archivedAt === null
+          : row.id === id || (row.archivedAt !== null && group && groups.get(row.id) === group),
+      );
+      if (affected.some((row) => row.state === "working" || row.state === "needs-you" || row.hold))
         return refusal(
           "The session is working on a turn, so it cannot be archived until the turn ends",
           errorCode.sessionBusy,
         );
+      if (
+        !archived &&
+        state.sessions.filter((row) => row.archivedAt === null).length + affected.length >
+          maxSessions
+      )
+        return capRefusal();
+      const fields = archived
+        ? { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null }
+        : { archivedAt: null };
+      for (const row of affected) {
+        if (archived && group) groups.set(row.id, group);
+        else groups.delete(row.id);
       }
-      return change(entry, { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null });
+      if (affected.length) publish({ sessions: affected.map((row) => ({ ...row, ...fields })) });
+      return done;
     });
   }
 
@@ -1265,6 +1290,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   function stop(session: string): Promise<Outcome<void>> {
+    for (const child of runningBelow(families(state.sessions), session)) void stopOne(child.id);
+    return stopOne(session);
+  }
+
+  function stopOne(session: string): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry || (entry.state !== "working" && entry.state !== "needs-you")) return done;
     if (betweenTurns(entry)) {
@@ -1565,9 +1595,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const session = findAny(id);
       if (session) publish({ sessions: [{ ...session, pullRequest }] });
     },
-    put: ({ projects = [], sessions = [] }) =>
+    put: ({ settings, projects = [], sessions = [] }) =>
       publish(
-        { projects, sessions },
+        { projects, sessions, ...(settings && { settings }) },
         sessions.map((session) => session.id),
       ),
     remove: ({ projects = [], sessions = [] }) => {

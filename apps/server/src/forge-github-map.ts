@@ -252,17 +252,20 @@ function checkCounts(data: Node): UnlinkedPull["checks"] {
   };
 }
 
-function pullFields(data: Node) {
+function pullFields(data: Node, scrub?: (value: string) => string) {
   const merged = data.state === "MERGED";
-  const pull = pullRequest({
-    ...data,
-    state: merged ? "closed" : state(data.state),
-    draft: data.isDraft,
-    merged_at: merged ? "merged" : null,
-    html_url: data.url,
-    head: { ref: data.headRefName, sha: data.headRefOid },
-    base: { ref: data.baseRefName },
-  });
+  const pull = pullRequest(
+    {
+      ...data,
+      state: merged ? "closed" : state(data.state),
+      draft: data.isDraft,
+      merged_at: merged ? "merged" : null,
+      html_url: data.url,
+      head: { ref: data.headRefName, sha: data.headRefOid },
+      base: { ref: data.baseRefName },
+    },
+    scrub,
+  );
   const decision = data.reviewDecision;
   if (data.autoMergeRequest !== null) record(data.autoMergeRequest);
   const mergeState = data.mergeStateStatus;
@@ -316,8 +319,9 @@ export function pullDetail(
   data: Node,
   repo: Node,
   write: boolean,
+  scrub?: (value: string) => string,
 ): Omit<UnlinkedPullFull, "checks"> {
-  const pull = pullFields(data);
+  const pull = pullFields(data, scrub);
   const locked = flag(data.locked);
   const mergeMethods = allowedMethods(repo);
   const commits = nodes(data.commits, 100).map(({ commit }) => {

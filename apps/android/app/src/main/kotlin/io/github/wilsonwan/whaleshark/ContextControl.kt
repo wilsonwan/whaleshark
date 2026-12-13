@@ -53,6 +53,7 @@ internal fun ContextControl(
     }
     if (controls.contextFor != agent.id) return
     val close = { controls.showContext(null) }
+    CoverConversation()
     AlertDialog(
         onDismissRequest = close,
         title = { Text(if (agent.contextUsage) "Context" else "Compact") },

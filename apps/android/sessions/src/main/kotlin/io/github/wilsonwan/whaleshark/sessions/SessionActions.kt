@@ -16,16 +16,24 @@ import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listCommands
+import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
+import io.github.wilsonwan.whaleshark.protocol.markRead as readMark
+import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.renameSession
+import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -104,6 +112,48 @@ class SessionActions(
 
     suspend fun commands(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
+
+    suspend fun listing(
+        connection: Connected,
+        session: String,
+        path: String,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (!beforeCall()) return@withContext null
+            client.call(listFiles(FileTarget.Session(session), path), writeOn = connection)
+        }
+
+    suspend fun read(
+        connection: Connected,
+        session: String,
+        path: String,
+        offset: Long?,
+        known: String?,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (!beforeCall()) return@withContext null
+            client.call(
+                readFile(FileTarget.Session(session), path, offset, known),
+                writeOn = connection,
+            )
+        }
+
+    suspend fun search(
+        connection: Connected,
+        session: String,
+        path: String,
+        query: String,
+        regex: Boolean,
+        caseSensitive: Boolean,
+    ) =
+        withContext(dispatcher) {
+            client.call(
+                searchFiles(FileTarget.Session(session), query, path, regex, caseSensitive),
+                writeOn = connection,
+            )
+        }
 
     suspend fun files(
         connection: Connected,
@@ -231,6 +281,21 @@ class SessionActions(
 
         suspend fun unqueue(session: String, entry: String) =
             client.call(unqueueMessage(session, entry), writeOn = connection)
+
+        suspend fun rename(session: String, title: String) =
+            client.call(renameSession(session, title), writeOn = connection)
+
+        suspend fun pin(session: String, pinned: Boolean) =
+            client.call(pinSession(session, pinned), writeOn = connection)
+
+        suspend fun snooze(session: String, until: Long?) =
+            client.call(snoozeSession(session, until), writeOn = connection)
+
+        suspend fun markRead(session: String, seq: Long? = null) =
+            client.call(readMark(session, seq), writeOn = connection)
+
+        suspend fun markUnread(session: String) =
+            client.call(unreadMark(session), writeOn = connection)
 
         suspend fun stop(session: String) = client.call(stopSession(session), writeOn = connection)
 
