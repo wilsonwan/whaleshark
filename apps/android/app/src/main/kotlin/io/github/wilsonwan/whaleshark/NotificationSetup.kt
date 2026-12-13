@@ -83,12 +83,13 @@ internal fun MainActivity.notificationState() =
 internal fun NotificationScreen(
     activity: MainActivity,
     initial: Boolean,
-    refusal: Long?,
+    refusal: Refusal?,
     back: () -> Unit,
 ) {
     val watch = activity.watch
     val state = activity.notifications
     val saved = watch.setup ?: return
+    val displayed by rememberSaveable { mutableStateOf(refusal ?: watch.unseen) }
     val asked = watch.flags?.asked == true
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -108,11 +109,14 @@ internal fun NotificationScreen(
                     "Open Android Settings and find Whaleshark under Apps.",
                     color = MaterialTheme.colorScheme.error,
                 )
-            if (!initial && refusal != null) {
-                val date = DateFormat.getDateTimeInstance().format(Date(refusal))
-                Text("Android could not start background watching on $date. Check background use.")
-                LaunchedEffect(refusal) { watch.acknowledge(refusal) }
-            }
+            if (!initial)
+                displayed?.let { event ->
+                    val date = DateFormat.getDateTimeInstance().format(Date(event.time))
+                    Text(
+                        "Android could not start background watching on $date. Check background use."
+                    )
+                    LaunchedEffect(event) { watch.acknowledge(event) }
+                }
             Text(
                 "Whaleshark can notify you about sessions it has seen working or waiting for you. It keeps those machines connected in the background. A new turn on a disconnected machine cannot wake the app."
             )
@@ -164,21 +168,21 @@ internal fun NotificationScreen(
 }
 
 @Composable
-internal fun NotificationCards(activity: MainActivity, open: (Long?) -> Unit) {
+internal fun NotificationCards(activity: MainActivity, open: (Refusal?) -> Unit) {
     val watch = activity.watch
     val saved = watch.setup ?: return
     val state = activity.notifications
-    watch.unseen?.let { time ->
+    watch.unseen?.let { event ->
         Card(Modifier.fillMaxWidth().padding(8.dp)) {
             Text("Android could not start background watching.", Modifier.padding(12.dp))
-            Action("Details", "refusal-details") { open(time) }
-            Action("Dismiss", "refusal-dismiss") { watch.acknowledge(time) }
+            Action("Details", "refusal-details") { open(event) }
+            Action("Dismiss", "refusal-dismiss") { watch.acknowledge(event) }
         }
     }
     if (saved.shown && !saved.hidden && watch.watching && (!state.allowed || !state.exempt)) {
         Card(Modifier.fillMaxWidth().padding(8.dp)) {
             Text("Notifications in the background are not set up.", Modifier.padding(12.dp))
-            Action("Set up", "notification-setup") { open(watch.unseen) }
+            Action("Set up", "notification-setup") { open(null) }
             Action("Not now", "hide-setup") { watch.updateSetup { copy(hidden = true) } }
         }
     }

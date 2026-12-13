@@ -86,8 +86,18 @@ internal class WatchOwner(
     var watching by mutableStateOf(false)
         private set
 
-    val unseen: Long?
-        get() = setup?.let { saved -> flags?.refused?.takeIf { it > saved.acknowledged } }
+    val unseen: Refusal?
+        get() {
+            val saved = setup ?: return null
+            val latest = flags ?: return null
+            if (latest.sequence == 0L && latest.refused == 0L) return null
+            if (
+                latest.sequence == saved.acknowledgedSequence &&
+                    latest.refused == saved.acknowledged
+            )
+                return null
+            return Refusal(latest.refused, latest.sequence)
+        }
 
     fun updateSetup(change: SetupFlags.() -> SetupFlags) {
         val next = checkNotNull(setup).change()
@@ -96,7 +106,10 @@ internal class WatchOwner(
         scope.launch(io) { files.await().save(next) }
     }
 
-    fun acknowledge(time: Long) = updateSetup { copy(acknowledged = maxOf(acknowledged, time)) }
+    fun acknowledge(event: Refusal) {
+        if (event != unseen) return
+        updateSetup { copy(acknowledged = event.time, acknowledgedSequence = event.sequence) }
+    }
 
     fun requested() = remember(checkNotNull(flags).copy(asked = true))
 
@@ -386,7 +399,13 @@ internal class WatchOwner(
             loadedFlags.await()
             val stored = checkNotNull(flags)
             val warn = stored.canWarn(now) && notices.allowed
-            remember(stored.copy(refused = at, warned = if (warn) now else stored.warned))
+            remember(
+                stored.copy(
+                    refused = at,
+                    sequence = stored.nextSequence,
+                    warned = if (warn) now else stored.warned,
+                )
+            )
             if (warn) notices.refused()
         }
     }

@@ -97,7 +97,7 @@ internal fun ShellScreen(shell: Shell) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
-    var refusal by rememberSaveable { mutableStateOf<Long?>(null) }
+    var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
     var management by rememberSaveable { mutableStateOf<String?>(null) }
     val watch = activity?.watch
     val opening = watch?.opening?.collectAsState()?.value
@@ -282,8 +282,8 @@ internal fun ShellScreen(shell: Shell) {
                         { over = "key" },
                         dialogs,
                         checkNotNull(activity),
-                    ) { time ->
-                        refusal = time
+                    ) { event ->
+                        refusal = event
                         over = "notifications"
                     }
                 }

@@ -79,7 +79,7 @@ internal fun MachinesList(
     key: () -> Unit,
     dialogs: ServerDialogs,
     activity: MainActivity,
-    notifications: (Long?) -> Unit,
+    notifications: (Refusal?) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().testTag("machines")) {
         Header(
@@ -87,7 +87,7 @@ internal fun MachinesList(
             menu =
                 mapOf(
                     "Phone key" to key,
-                    "Notifications" to { notifications(activity.watch.unseen) },
+                    "Notifications" to { notifications(null) },
                 ),
         )
         if (machines.isEmpty()) {

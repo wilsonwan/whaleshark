@@ -7,9 +7,15 @@ import org.junit.Test
 class BatteryLintTest {
     private val manifest = "app/src/main/AndroidManifest.xml"
     private val request = "app/src/main/kotlin/io/github/wilsonwan/whaleshark/NotificationSetup.kt"
+    private val provider =
+        "connection/src/main/kotlin/io/github/wilsonwan/whaleshark/connection/Ed25519Verification.kt"
+    private val providerDeclaration =
+        Regex(
+            """@Suppress\("DEPRECATION"\) // Android 14 has no other constructor of Provider\.\s+internal class Ed25519Verification : Provider\(NAME, 1\.0, "Verifies Ed25519 signatures"\)"""
+        )
     private val permission =
         Regex(
-            """<uses-permission\s+android:name="android\.permission\.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\s+tools:ignore="BatteryLife"\s*/> +<!-- [^\n]+ -->"""
+            """<uses-permission\s+android:name="android\.permission\.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"\s+tools:ignore="BatteryLife"\s*/> +<!-- [^<>\r\n]+ -->"""
         )
     private val builder =
         Regex(
@@ -17,8 +23,12 @@ class BatteryLintTest {
         )
     private val suppression =
         Regex(
-            """@(?:\w+:\s*)?(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s*\(|\btools:ignore\s*=|\bnoinspection\b"""
+            """@(?:\w+:\s*)?(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s*\(|[\w.-]+:ignore\s*=|\bnoinspection\b"""
         )
+
+    private val aliasedImport =
+        Regex("""(?m)^\s*import\s+(?:[\w.]+\.)?Suppress(?:Lint|Warnings)?\s+as\b""")
+    private val exceptions = mapOf(manifest to permission, request to builder)
 
     @Test
     fun onlyTheBatteryPermissionAndRequestSetAsidePlayPolicy() {
@@ -28,22 +38,53 @@ class BatteryLintTest {
                 .walk()
                 .onEnter { it.name != "build" && !it.name.startsWith(".") }
                 .filter { it.isFile && it.extension in setOf("kt", "kts", "java", "xml") }
-        val exceptions = mapOf(manifest to permission, request to builder)
         for ((path, pattern) in exceptions) {
             assertEquals(path, 1, pattern.findAll(root.resolve(path).readText()).count())
         }
         for (file in sources) {
             val path = file.relativeTo(root).invariantSeparatorsPath
-            val source = file.readText()
-            val remaining = exceptions[path]?.replace(source, "") ?: source
-            val checked =
-                if (file.name == "Ed25519Verification.kt")
-                    remaining.replaceFirst("""@Suppress("DEPRECATION")""", "")
-                else if (file.name.endsWith("Test.kt"))
-                    remaining.replace(Regex("\"\"\".*?\"\"\""), "")
-                else remaining
-            assertFalse(path, suppression.containsMatchIn(checked))
+            assertFalse(path, hasExtraSuppression(path, file.readText()))
         }
+    }
+
+    private fun hasExtraSuppression(path: String, source: String): Boolean {
+        val remaining = exceptions[path]?.replace(source, "") ?: source
+        val checked =
+            if (path == provider) providerDeclaration.replaceFirst(remaining, "")
+            else if (path.endsWith("Test.kt")) remaining.replace(Regex("\"\"\".*?\"\"\""), "")
+            else remaining
+        return suppression.containsMatchIn(checked) || aliasedImport.containsMatchIn(checked)
+    }
+
+    @Test
+    fun extraSuppressionBesidePermissionIsCaught() {
+        val original = File("..", manifest).readText()
+        val extra =
+            """<uses-permission android:name="android.permission.CAMERA" tools:ignore="NewApi" /> <!-- extra -->"""
+        assertTrue(hasExtraSuppression(manifest, original.replace(" -->", " --> $extra")))
+    }
+
+    @Test
+    fun alternateToolsPrefixIsCaught() {
+        val xml =
+            """<manifest xmlns:other="http://schemas.android.com/tools" other:ignore="NewApi" />"""
+        assertTrue(hasExtraSuppression(manifest, xml))
+    }
+
+    @Test
+    fun aliasedSuppressionIsCaught() {
+        val alias = "import android.annotation.SuppressLint as Quiet"
+        assertTrue(hasExtraSuppression(request, "$alias\n@Quiet(\"NewApi\") fun screen() {}"))
+    }
+
+    @Test
+    fun deprecationExceptionRequiresTheOriginalPathAndDeclaration() {
+        val path = provider
+        val original = File("..", path).readText()
+        assertTrue(hasExtraSuppression("elsewhere/Ed25519Verification.kt", original))
+        assertTrue(
+            hasExtraSuppression(path, original.replace("class Ed25519Verification", "class Other"))
+        )
     }
 
     @Test
