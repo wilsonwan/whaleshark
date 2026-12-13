@@ -42,12 +42,15 @@ export interface MachineSettings {
   branchPrefix?: string;
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
+  continueAfterLimit?: boolean;
+  snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
 }
 
 export type Bases = Result<"worktrees.bases">;
 export type Base = Bases["default"];
 export type WorktreeDefaults = Bases["defaults"];
+export type MoveResult = Omit<Result<"sessions.moveToWorktree">, "session"> & { session: Session };
 export type WorktreeDetails = Result<"sessions.worktree">;
 export type WorktreeCheck = Result<"worktrees.check">;
 export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
@@ -57,6 +60,8 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { continueAfterLimit: boolean }
+  | { snoozeUntilLimit: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
@@ -177,6 +182,11 @@ export interface AgentCapabilities {
   commands: boolean;
   images: boolean;
   files: boolean;
+  limits: boolean;
+  limitStop: boolean;
+  spendReset: boolean;
+  subagents: boolean;
+  stopSubagent: boolean;
 }
 
 export const noCapabilities: AgentCapabilities = {
@@ -187,6 +197,11 @@ export const noCapabilities: AgentCapabilities = {
   commands: false,
   images: false,
   files: false,
+  limits: false,
+  limitStop: false,
+  spendReset: false,
+  subagents: false,
+  stopSubagent: false,
 };
 
 export type SetupEvent = Extract<
@@ -295,6 +310,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     project: string,
     change: Partial<WorktreeDefaults>,
   ) => Promise<Outcome<void>>;
+  moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
@@ -385,6 +401,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   compact: (session: string) => Promise<Outcome<void>>;
   /** Stops the reply that is running. The mock source ignores it unless one is running. */
   stop: (session: string) => Promise<Outcome<void>>;
+  stopSubagent: (session: string, item: string) => Promise<Outcome<void>>;
   /**
     Answers one of the session's open requests. Only a person answers a request, so only the UI
     calls this, on the user's action. Fails with `requestClosedText` for a request that is no
@@ -424,6 +441,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** Changes the machine's default settings. The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+
+  usageLimits: (
+    ...args: [...T, params: Params<"usage.limits">]
+  ) => Promise<Outcome<Result<"usage.limits">>>;
+  spendReset: (
+    ...args: [...T, params: Params<"usage.spendReset">]
+  ) => Promise<Outcome<Result<"usage.spendReset">>>;
 
   /*
     The session start actions. Neither changes the source's sessions itself: the new session

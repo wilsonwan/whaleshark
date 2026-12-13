@@ -111,7 +111,8 @@ function valid(
         result !== "available" ||
         (kind !== "failed" && kind !== "available"))) ||
     typeof automatic !== "boolean" ||
-    canDownload !== linux ||
+    typeof canDownload !== "boolean" ||
+    (linux && !canDownload) ||
     (problem !== undefined && problem !== "storage" && problem !== "interrupted") ||
     (reason !== undefined && (typeof reason !== "string" || !Object.hasOwn(failures, reason))) ||
     (kind === "failed") !== (reason !== undefined) ||
@@ -121,7 +122,7 @@ function valid(
   )
     return false;
   if (kind === "downloading") {
-    const limit = 256 * 1024 * 1024;
+    const limit = (linux ? 256 : 160) * 1024 * 1024;
     if (
       !nonnegative(received) ||
       received > limit ||
@@ -134,7 +135,7 @@ function valid(
     if (!offered || compareVersions(offered, running) <= 0 || !nonnegative(offerId) || !offerId)
       return false;
     if (kind === "available") return true;
-    if (!linux) return false;
+    if (!canDownload) return false;
     if (kind === "failed")
       return reason === "checksum" || reason === "exists" || reason === "download";
     return kind === "waiting" || kind === "downloading" || kind === "verifying" || kind === "ready";

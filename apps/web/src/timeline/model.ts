@@ -21,7 +21,7 @@ interface ItemFields {
 
 export interface UserMessage extends ItemFields {
   kind: "user";
-  automatic?: "limit-reset" | "schedule";
+  automatic?: "limit-reset" | "schedule" | "job-ended";
   text: string;
   from?: { session: string };
   attachments?: readonly Attachment[];
@@ -154,9 +154,11 @@ export interface PageItem extends ItemFields {
 }
 
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
+export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
 export type TimelineItem =
   | AgentSwitch
+  | SubagentItem
   | (ItemFields & { kind: "notice"; text: string })
   | PageItem
   | UserMessage

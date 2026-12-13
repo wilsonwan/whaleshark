@@ -1,3 +1,4 @@
+import { moveDialogOpen } from "../worktrees/move-command";
 import { useEffect } from "react";
 import { closePalette, getOverlays } from "../shell/overlays";
 import { commandForKey, runCommand } from "./registry";
@@ -11,6 +12,12 @@ import { commandForKey, runCommand } from "./registry";
 export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event);
   if (!command) return;
+  if (
+    (command.id === "history.back" || command.id === "history.forward") &&
+    event.target instanceof HTMLElement &&
+    event.target.closest("[data-browser-pane]")
+  )
+    return;
   const terminal =
     event.target instanceof HTMLElement && event.target.hasAttribute("data-terminal-input");
   if (!terminal && (command.id === "terminal.next" || command.id === "terminal.previous")) return;
@@ -38,7 +45,7 @@ export function handleShortcut(event: KeyboardEvent) {
   )
     return;
   event.preventDefault();
-  if (event.repeat) return;
+  if (event.repeat || moveDialogOpen()) return;
   const overlays = getOverlays();
   if (overlays.palette) {
     if (command.id === "palette.open") closePalette();

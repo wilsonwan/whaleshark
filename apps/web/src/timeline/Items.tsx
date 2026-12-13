@@ -1,3 +1,4 @@
+import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
 import { Revealed } from "../ui/Revealed";
@@ -21,13 +22,13 @@ import { CompactionLine } from "./CompactionLine";
 import { EditCards, type EditCall } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
+import { SubagentLine } from "./SubagentLine";
 import { ThinkingLine } from "./ThinkingLine";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 /**
   Whether an agent message gets a header: after a user message or a turn end, after an agent
-  message by another author, or as the first item loaded. Tool calls and requests are part of the
-  agent's turn, so the item looked at is the last one before that is neither.
+  message by another author, or as the first item loaded.
 */
 export function showsHeader(previous: TimelineItem | undefined, item: AgentMessage): boolean {
   return !previous || previous.kind !== "agent" || previous.author !== item.author;
@@ -39,21 +40,25 @@ export const isToolLine = (item: TimelineItem | undefined): item is LineCall =>
 
 export const isLine = (item: TimelineItem | undefined) =>
   isToolLine(item) ||
+  item?.kind === "subagent" ||
   item?.kind === "request" ||
   item?.kind === "thinking" ||
   item?.kind === "compaction";
 
-/** An item the agent's turn holds between its messages: a tool call or a request. */
-export const isTurnPart = (item: TimelineItem) => item.kind === "tool" || item.kind === "request";
+export const isTurnPart = (item: TimelineItem) =>
+  item.kind === "tool" || item.kind === "request" || item.kind === "subagent";
 
 function UserMessageView({ item }: { item: UserMessage }) {
   const sender = useOrigin(item.from?.session);
+  const automatic =
+    item.automatic === "limit-reset" ? "Sent by Whaleshark after the limit reset" : null;
   return (
     <article
-      aria-label={sender ? `Message from ${sender.name}` : "You"}
+      aria-label={sender ? `Message from ${sender.name}` : (automatic ?? "You")}
       className="flex justify-end"
     >
       <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
+        {!sender && automatic && <p className="text-meta text-muted">{automatic}</p>}
         {sender && <OriginLine label="From" origin={sender} />}
         {sender ? (
           <p className="whitespace-pre-wrap wrap-anywhere">
@@ -120,6 +125,7 @@ function TurnEndView({ item }: { item: TurnEnd }) {
         </span>
         {outcomeLabels[item.outcome]}
       </p>
+      {item.outcome === "failed" && item.limit && <LimitStop {...item.limit} />}
       {item.outcome === "failed" ? (
         <p className="text-small whitespace-pre-wrap text-muted wrap-anywhere">{item.error}</p>
       ) : null}
@@ -175,6 +181,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "thinking":
       content = <ThinkingLine item={item} />;
+      break;
+    case "subagent":
+      content = <SubagentLine item={item} />;
       break;
     case "compaction":
       content = <CompactionLine item={item} />;

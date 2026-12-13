@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
+import { requestFocus } from "./focus";
 import { ActionButton } from "./ActionButton";
 import { pushAvailability, refreshAvailability, type Moment } from "./model";
 import { plainText } from "./paths";
@@ -176,7 +177,10 @@ export function PullRequestSection({ store, snapshot, repository, moment }: Pull
             variant="primary"
             disabled={!availability.enabled}
             focusableWhenDisabled
-            onClick={store.openPublish}
+            onClick={() => {
+              store.openPublish();
+              requestFocus("publish");
+            }}
           >
             Publish
           </Button>

@@ -44,6 +44,7 @@ internal fun Copyable(text: String, markdown: Boolean = false, content: @Composa
     ) {
         content()
         DropdownMenu(show, { show = false }) {
+            CoverConversation()
             fun copy() {
                 context.copyText(text)
                 show = false
@@ -119,6 +120,7 @@ internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: ()
     }
     address?.let { url ->
         val context = LocalContext.current
+        CoverConversation()
         AlertDialog(
             onDismissRequest = { address = null },
             title = { Text("Open link?") },

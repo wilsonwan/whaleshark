@@ -178,11 +178,22 @@ export class AgentEnvironments {
     this.#options = options;
   }
 
+  #fallback() {
+    const env = withoutInherited(this.#options.fallback());
+    const service =
+      /^(?:INVOCATION_ID|NOTIFY_SOCKET|JOURNAL_STREAM|LISTEN_FDS|LISTEN_PID|LISTEN_FDNAMES)$/;
+    const privateName =
+      /^WHALESHARK_|(?:TOKEN|PASSWORD|PASSWD|PASSPHRASE|SECRET|API_KEY|SESSION_ID)/i;
+    return Object.fromEntries(
+      Object.entries(env).filter(([name]) => !service.test(name) && !privateName.test(name)),
+    );
+  }
+
   get(): Promise<AgentEnvironment> {
     if (this.#kept !== undefined) return Promise.resolve(this.#kept);
     if (this.#reading !== undefined) return this.#reading;
     if (this.#failedAt !== undefined && this.#options.clock.now() - this.#failedAt < retryAfterMs) {
-      return Promise.resolve(withoutInherited(this.#options.fallback()));
+      return Promise.resolve(this.#fallback());
     }
     this.#reading = this.#read().finally(() => {
       this.#reading = undefined;
@@ -200,7 +211,7 @@ export class AgentEnvironments {
       this.#options.log(
         `Cannot read the environment of the login shell, so agents start with the server's own: ${reason}`,
       );
-      return withoutInherited(this.#options.fallback());
+      return this.#fallback();
     }
   }
 }

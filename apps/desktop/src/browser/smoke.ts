@@ -1,0 +1,409 @@
+import { clean } from "./views";
+import { app, netLog, session, type BrowserWindow } from "electron";
+import { strict as assert } from "node:assert";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createSecureServer } from "node:http2";
+import { createServer as createListener, type Server } from "node:net";
+import { join } from "node:path";
+import { isolatedView, restrictPageSession } from "../page-view";
+import { prepareResolver } from "../page-test-resolver";
+import { namesInLog, logLimit } from "../page-log";
+import { placeView } from "../view-placement";
+import { destination } from "./address";
+import { pin, requests, sink, guard, keepDocument } from "./network";
+
+async function listen(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const info = server.address();
+  assert(info && typeof info !== "string");
+  return "127.0.0.1:" + info.port;
+}
+
+function fixture() {
+  const home = app.getPath("home");
+  const key = join(home, "test-key");
+  const cert = join(home, "test-crt");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-new",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+    ],
+    { stdio: "ignore" },
+  );
+  return { key: readFileSync(key), cert: readFileSync(cert) };
+}
+
+async function dnsControl(
+  source: string,
+  name: string,
+  log: string,
+  resolver: number,
+  load: () => Promise<void>,
+) {
+  // Page load can finish before Chromium dispatches a speculative lookup.
+  // A separate resolver port keeps a previous hint's A and HTTPS queries apart.
+  const listener = createListener((socket) => socket.destroy());
+  const address = await listen(listener);
+  const expected = "Expected DNS control lookup for " + source + " dns-prefetch";
+  try {
+    prepareResolver(app, Number(address.split(":")[1]));
+    await netLog.startLogging(log, { captureMode: "everything", maxFileSize: logLimit });
+    try {
+      const signal = AbortSignal.timeout(10_000);
+      const lookup = once(listener, "connection", { signal });
+      await Promise.all([load(), lookup]).catch((error: unknown) => {
+        if (signal.aborted) throw new Error(expected, { cause: error });
+        throw error;
+      });
+    } finally {
+      await netLog.stopLogging();
+    }
+    assert(namesInLog(log).includes(name), expected);
+  } finally {
+    prepareResolver(app, resolver);
+    listener.close();
+  }
+}
+
+export async function browserSmoke(win: BrowserWindow, resolver: number) {
+  const proxy = await sink();
+  const tls = fixture();
+  const fingerprint = new X509Certificate(tls.cert).fingerprint256;
+  const log = join(app.getPath("home"), "logs", "browser.json");
+  const names: string[] = [];
+
+  let hits = 0;
+  const target = createServer((_req, res) => res.end("ok"));
+  target.on("connection", (socket) => {
+    hits++;
+    socket.on("error", () => {});
+    socket.destroy();
+  });
+  const other = await listen(target);
+  const hints = createSecureServer(tls, (req, res) => {
+    const [, source, rel, host] = req.url.split("/");
+    const url = "https://" + host;
+    const link = "<" + url + ">; rel=" + rel + (rel === "preload" ? "; as=script" : "");
+    if (source === "early") res.stream.additionalHeaders({ ":status": 103, link });
+    if (source === "header") res.setHeader("Link", link);
+    res.setHeader("X-DNS-Prefetch-Control", "on");
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      "<!doctype html><body>" +
+        (source === "html" ? '<link rel="' + rel + '" as="script" href="' + url + '">' : ""),
+    );
+  });
+  const secure = "https://" + (await listen(hints));
+  for (const guarded of [false, true]) {
+    const p = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
+    p.setCertificateVerifyProc((req, done) =>
+      done(
+        req.hostname === "127.0.0.1" &&
+          new X509Certificate(req.certificate.data).fingerprint256 === fingerprint
+          ? 0
+          : -2,
+      ),
+    );
+    if (guarded) {
+      await netLog.startLogging(log, { captureMode: "everything", maxFileSize: logLimit });
+      await pin(p, secure, proxy.port);
+      restrictPageSession(p);
+      requests(
+        p,
+        secure,
+        () => true,
+        () => {},
+      );
+    } else await p.setProxy({ mode: "direct" });
+    const view = isolatedView(p);
+    const wc = view.webContents;
+    win.contentView.addChildView(view);
+    if (guarded)
+      guard(
+        wc,
+        (url) => destination(url, secure),
+        () => {},
+      );
+    for (const source of ["early", "header", "html"])
+      for (const rel of ["preconnect", "preload", "dns-prefetch"])
+        for (const named of [false, true]) {
+          const dns = rel === "dns-prefetch";
+          const name = randomBytes(8).toString("hex") + (dns ? ".test" : ".listener.test");
+          const host = named ? other.replace("127.0.0.1", name) : other;
+          const url = secure + "/" + source + "/" + rel + "/" + host;
+          if (guarded) names.push(name);
+          else if (dns && named && source !== "early") {
+            await dnsControl(source, name, log, resolver, () => wc.loadURL(url));
+            continue;
+          }
+          // Electron delegates ordinary preconnect hints to the embedder. Only
+          // Early Hints preconnects open sockets without embedder intervention.
+          const delegated = source !== "early" && rel === "preconnect";
+          const seen =
+            guarded || dns
+              ? undefined
+              : delegated
+                ? new Promise<void>((resolve) => {
+                    function onHint(_event: Electron.Event, url: string) {
+                      if (url !== "https://" + host + "/") return;
+                      p.off("preconnect", onHint);
+                      resolve();
+                    }
+                    p.on("preconnect", onHint);
+                  })
+                : once(target, "connection");
+          await wc.loadURL(url);
+          await seen;
+          if (guarded) assert.equal(hits, 0, source + " " + rel);
+        }
+    win.contentView.removeChildView(view);
+    wc.close({ waitForBeforeUnload: false });
+    await p.closeAllConnections();
+    if (!guarded) {
+      assert(hits);
+      hits = 0;
+    }
+  }
+  const source = createServer((req, res) => {
+    if (req.url?.startsWith("/silent?")) return req.socket.destroy();
+
+    if (req.url === "/worker") {
+      res.setHeader("Content-Type", "application/javascript");
+      return res.end('if(!self.registration) self.postMessage("running")');
+    }
+    if (req.url === "/redirect") {
+      res.writeHead(302, { Location: "http://" + other });
+      return res.end();
+    }
+    if (req.url === "/file") res.setHeader("Content-Disposition", "attachment; filename=test.txt");
+    res.setHeader("Content-Type", "text/html");
+    res.end("<!doctype html><body>Fixture");
+  });
+  const origin = "http://" + (await listen(source));
+  source.on("upgrade", (req, socket) => {
+    const accept = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.on("error", () => {});
+    socket.end(
+      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+        accept +
+        "\r\n\r\n\x81\x02ok",
+      "latin1",
+    );
+  });
+  const p = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
+  await pin(p, origin, proxy.port);
+  restrictPageSession(p);
+  let blocks = 0;
+  requests(
+    p,
+    origin,
+    () => true,
+    () => blocks++,
+  );
+  const view = isolatedView(p);
+  const wc = view.webContents;
+  guard(
+    wc,
+    (url) => destination(url, origin),
+    () => blocks++,
+  );
+  let keys = 0;
+  const placed = placeView(
+    win,
+    view,
+    () => [{ key: "k", ctrl: true, alt: false, shift: false }],
+    () => keys++,
+  );
+  await wc.loadURL(origin + "/");
+  placed.place({ x: 0, y: 0, width: 100, height: 100 });
+  placed.focus();
+  assert.equal(
+    await wc.executeJavaScript(`new Promise(resolve=>{
+ const ws=new WebSocket(location.origin.replace('http','ws'))
+ ws.onmessage=e=>resolve(e.data);ws.onerror=()=>resolve(false)
+ })`),
+    "ok",
+  );
+  const worker = `new Promise(resolve=>{
+    try{
+      const worker=new Worker("/worker")
+      worker.onmessage=e=>{worker.terminate();resolve(e.data==="running")}
+      worker.onerror=()=>resolve(false)
+    }catch{resolve(false)}
+  })`;
+  const serviceWorker = `navigator.serviceWorker.register('/worker').then(async registration=>{await registration.unregister();return true},()=>false)`;
+  const plain = isolatedView(session.fromPartition(randomBytes(16).toString("hex")));
+  await plain.webContents.loadURL(origin + "/");
+  for (const check of [worker, serviceWorker]) {
+    assert.equal(await plain.webContents.executeJavaScript(check), true);
+    assert.equal(await wc.executeJavaScript(check), false);
+  }
+  plain.webContents.close({ waitForBeforeUnload: false });
+  keepDocument(wc, () => {
+    blocks++;
+    return true;
+  });
+  const download = once(p, "will-download");
+  assert(
+    await wc.executeJavaScript(
+      `(async()=>{
+ if(window.require||window.process||window.whaleshark||window.opener||open('/'))return false
+ dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true}))
+ const url="http://${other}/"
+ for(const tag of ['iframe','img','script']){
+ const el=document.createElement(tag)
+ el.src=url
+ await new Promise(done=>{el.onload=el.onerror=()=>done();document.body.append(el)})
+ }
+ const form=document.createElement('form');form.action=url;document.body.append(form);form.submit()
+ navigator.sendBeacon(url,'test')
+ try{new Worker(url)}catch{}
+
+ for(const dest of [url,'/redirect'])if(await fetch(dest).then(()=>true,()=>false))return false
+ const a=document.createElement('a');a.download="test.txt";a.href='/file';document.body.append(a);a.click()
+ return true
+ })()`,
+      true,
+    ),
+  );
+  assert((await download)[0].defaultPrevented);
+  assert(await wc.executeJavaScript("fetch('/test').then(r=>r.ok,()=>false)"));
+  blocks = 0;
+  await wc.loadURL(origin + "/#hash");
+  await wc.executeJavaScript(`location.href="http://${other}/";true`);
+  await wc.executeJavaScript("fetch('/done').then(r=>r.ok)");
+  assert(blocks);
+  assert.equal(keys, 0);
+  assert.equal(wc.getURL(), origin + "/#hash");
+  assert.equal(win.webContents.getURL(), "about:blank");
+  assert.equal(hits, 0);
+  assert(
+    await wc.executeJavaScript(`(async()=>{
+ document.cookie="fixture=one"
+ localStorage.fixture="one"
+ await caches.open("fixture")
+ return document.cookie==="fixture=one" && localStorage.fixture==="one" && await caches.has("fixture")
+ })()`),
+  );
+  const rtc = `(async()=>{
+ const pc=window.pc=new RTCPeerConnection({iceServers:[{urls:"turn:${other}?transport=tcp",username:"test",credential:"test"}]})
+ pc.createDataChannel("test")
+ const end=new Promise(resolve=>pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==="complete")resolve(true)})
+ await pc.setLocalDescription(await pc.createOffer())
+ return end
+ })()`;
+  const control = isolatedView(session.fromPartition(randomBytes(16).toString("hex")));
+  control.webContents.setWebRTCIPHandlingPolicy("default");
+  await control.webContents.loadURL(origin + "/");
+  assert.equal(hits, 0);
+  const received = once(target, "connection");
+  await control.webContents.executeJavaScript(rtc);
+  await received;
+  control.webContents.close({ waitForBeforeUnload: false });
+  hits = 0;
+  const headerPartition = session.fromPartition(randomBytes(16).toString("hex"));
+  await headerPartition.setProxy({ mode: "direct" });
+  headerPartition.webRequest.onHeadersReceived((details, done) =>
+    done({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Connection-Allowlist": ["(response-origin)"],
+      },
+    }),
+  );
+  const header = isolatedView(headerPartition);
+  header.webContents.setWebRTCIPHandlingPolicy("default");
+  await header.webContents.loadURL(origin + "/");
+  for (const page of [header.webContents, wc]) {
+    await Promise.race([page.executeJavaScript(rtc), once(page, "render-process-gone")]);
+    assert.equal(hits, 0);
+  }
+  header.webContents.close({ waitForBeforeUnload: false });
+  assert.equal(hits, 0);
+  const destroyed = once(wc, "destroyed");
+  placed.end();
+  await destroyed;
+  await clean(p);
+  assert.equal((await p.cookies.get({})).length, 0);
+  await pin(p, origin, proxy.port);
+  requests(
+    p,
+    origin,
+    () => true,
+    () => {},
+  );
+  const next = isolatedView(p);
+  await next.webContents.loadURL(origin + "/");
+  assert(
+    await next.webContents.executeJavaScript(
+      `(async()=>!document.cookie&&!localStorage.length&&!(await caches.has("fixture")))()`,
+    ),
+  );
+  next.webContents.close({ waitForBeforeUnload: false });
+  assert.equal(hits, 0);
+
+  await netLog.stopLogging();
+  await quietFailures(p, origin);
+  const lookups = namesInLog(log);
+  for (const name of names) assert(!lookups.includes(name));
+  for (const server of [target, source, hints]) server.close();
+  proxy.close();
+}
+
+async function quietFailures(p: Electron.Session, origin: string) {
+  const outputs: boolean[] = [];
+  for (const fromPage of [false, true]) {
+    const view = isolatedView(p);
+    const wc = view.webContents;
+    guard(
+      wc,
+      (url) => destination(url, origin),
+      () => {},
+    );
+    await wc.loadURL(origin + "/");
+    const write = Reflect.get(process.stderr, "write");
+    const out = Reflect.get(process.stdout, "write");
+    let printed = false;
+    try {
+      process.stderr.write = process.stdout.write = () => {
+        printed = true;
+        return true;
+      };
+      const failed = once(wc, "did-fail-load");
+      if (fromPage)
+        void wc.executeJavaScript("location.href='/silent?fixture=page';true").catch(() => {});
+      else void wc.loadURL(origin + "/silent?fixture=toolbar").catch(() => {});
+      const [, , , url, main] = await failed;
+      assert(main && url.startsWith(origin + "/silent?"));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      outputs.push(printed);
+    } finally {
+      process.stderr.write = write;
+      process.stdout.write = out;
+      wc.close({ waitForBeforeUnload: false });
+    }
+  }
+  assert.deepEqual(outputs, [false, false], "Failed toolbar and page loads must be silent");
+}

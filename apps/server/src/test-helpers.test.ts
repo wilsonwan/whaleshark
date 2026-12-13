@@ -1,0 +1,699 @@
+import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { maxItemBytes } from "@whaleshark/protocol";
+import { maxItemBytes as limitMaxItemBytes } from "@whaleshark/protocol/timeline-limits";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import type { AdapterEvent } from "./adapter.ts";
+import { AgentProcess, killGraceMs, startAgentProcess } from "./agent-process.ts";
+import { fakeAdapterWith } from "./fake-agent.ts";
+import { finishWork } from "./server.ts";
+import { MemoryProcesses, scaledClock, TestClock } from "./test-sessions.ts";
+import { acpStandIn, codexStandIn, openCodeStandIn, piStandIn, standIn } from "./test-setups.ts";
+import {
+  isolatedEnvironment,
+  killStartedServers,
+  removeIsolatedEnvironment,
+  startProcess,
+} from "./test-support.ts";
+
+const folders: string[] = [];
+
+function tempFolder(prefix: string): string {
+  const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  folders.push(path);
+  return path;
+}
+
+afterEach(() => {
+  killStartedServers();
+  removeIsolatedEnvironment();
+  for (const folder of folders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+describe("compile cache in isolatedEnvironment", () => {
+  test("passes a temporary compile cache folder to child processes and removes it", async () => {
+    const previous = process.env.WHALESHARK_COMPILE_CACHE;
+    delete process.env.WHALESHARK_COMPILE_CACHE;
+    try {
+      const env = isolatedEnvironment();
+      const cacheDir = env.NODE_COMPILE_CACHE;
+      expect(cacheDir).toBeDefined();
+      expect(existsSync(cacheDir as string)).toBe(true);
+      expect(resolve(cacheDir as string).startsWith(resolve(homedir()))).toBe(false);
+      expect(env.PATH?.split(delimiter)[0]).toBe(join(dirname(cacheDir as string), "bin"));
+
+      const child = startProcess([
+        "-e",
+        "process.stdout.write(process.env.NODE_COMPILE_CACHE ?? '')",
+      ]);
+      const exit = await child.exited;
+      expect(exit.code).toBe(0);
+      expect(child.stdout()).toBe(cacheDir);
+
+      removeIsolatedEnvironment();
+      expect(existsSync(cacheDir as string)).toBe(false);
+    } finally {
+      if (previous !== undefined) process.env.WHALESHARK_COMPILE_CACHE = previous;
+    }
+  });
+
+  test("shares WHALESHARK_COMPILE_CACHE across isolated environments without deleting it per file", () => {
+    const shared = tempFolder("ws-shared-cache-");
+    const previous = process.env.WHALESHARK_COMPILE_CACHE;
+    process.env.WHALESHARK_COMPILE_CACHE = shared;
+    try {
+      const first = isolatedEnvironment();
+      const firstHome = first.HOME as string;
+      expect(first.NODE_COMPILE_CACHE).toBe(shared);
+      removeIsolatedEnvironment();
+      expect(existsSync(firstHome)).toBe(false);
+      expect(existsSync(shared)).toBe(true);
+
+      const second = isolatedEnvironment();
+      expect(second.NODE_COMPILE_CACHE).toBe(shared);
+      removeIsolatedEnvironment();
+      expect(existsSync(shared)).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.WHALESHARK_COMPILE_CACHE;
+      else process.env.WHALESHARK_COMPILE_CACHE = previous;
+    }
+  });
+
+  test("removes a read-only compile cache without throwing", () => {
+    const previous = process.env.WHALESHARK_COMPILE_CACHE;
+    delete process.env.WHALESHARK_COMPILE_CACHE;
+    try {
+      const env = isolatedEnvironment();
+      const cacheDir = env.NODE_COMPILE_CACHE as string;
+      const nested = join(cacheDir, "entry");
+      mkdirSync(nested);
+      const file = join(nested, "cache.bin");
+      writeFileSync(file, "compiled");
+      chmodSync(file, 0o444);
+      chmodSync(nested, 0o555);
+      chmodSync(cacheDir, 0o555);
+
+      expect(() => removeIsolatedEnvironment()).not.toThrow();
+      expect(existsSync(cacheDir)).toBe(false);
+    } finally {
+      if (previous !== undefined) process.env.WHALESHARK_COMPILE_CACHE = previous;
+    }
+  });
+
+  test("removes its temporary folder when terminated by SIGTERM without explicit cleanup", async () => {
+    const supportUrl = new URL("./test-support.ts", import.meta.url).href;
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+          import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+          import { dirname, join } from "node:path";
+          import { isolatedEnvironment } from ${JSON.stringify(supportUrl)};
+          delete process.env.WHALESHARK_COMPILE_CACHE;
+          const env = isolatedEnvironment();
+          const cache = env.NODE_COMPILE_CACHE;
+          const nested = join(cache, "sub");
+          mkdirSync(nested);
+          writeFileSync(join(nested, "data"), "x");
+          chmodSync(join(nested, "data"), 0o444);
+          chmodSync(nested, 0o555);
+          process.stdout.write(JSON.stringify({ root: dirname(env.HOME), cache }) + "\\n");
+          setInterval(() => {}, 60000);
+        `,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let paths: { root: string; cache: string } | undefined;
+    try {
+      const line = await new Promise<string>((resolveLine, rejectLine) => {
+        let buffer = "";
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          buffer += chunk;
+          const end = buffer.indexOf("\n");
+          if (end !== -1) resolveLine(buffer.slice(0, end));
+        });
+        child.once("exit", () => rejectLine(new Error("Child exited before printing paths")));
+      });
+      paths = JSON.parse(line) as { root: string; cache: string };
+      expect(existsSync(paths.root)).toBe(true);
+      const exited = new Promise<void>((resolveExit) => child.once("exit", () => resolveExit()));
+      child.kill("SIGTERM");
+      await exited;
+      expect(existsSync(paths.cache)).toBe(false);
+      expect(existsSync(paths.root)).toBe(false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      if (paths && existsSync(paths.root)) {
+        chmodSync(paths.cache, 0o755);
+        chmodSync(join(paths.cache, "sub"), 0o755);
+        rmSync(paths.root, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+describe("stand-in fast paths match the full program", () => {
+  test("timeline-limits exports the same maxItemBytes as @whaleshark/protocol", () => {
+    expect(limitMaxItemBytes).toBe(maxItemBytes);
+  });
+
+  function runStandIn(
+    program: { command: string; args: readonly string[] },
+    extraArgs: readonly string[],
+    options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+  ) {
+    const baseEnv = { ...isolatedEnvironment(), ...options.env };
+    const fast = spawnSync(program.command, [...program.args, ...extraArgs], {
+      cwd: options.cwd,
+      env: baseEnv,
+      encoding: "utf8",
+    });
+    const full = spawnSync(program.command, [...program.args, ...extraArgs], {
+      cwd: options.cwd,
+      env: { ...baseEnv, WHALESHARK_NO_FAST_PATH: "1" },
+      encoding: "utf8",
+    });
+    return { fast, full };
+  }
+
+  test("claude-code stand-in answers --version and auth status identically", () => {
+    const cases: [ReturnType<typeof standIn>, string[]][] = [
+      [standIn("2.1.345"), ["--version"]],
+      [standIn("unreadable"), ["--version"]],
+      [standIn("2.1.345", "title-normal"), ["--version"]],
+      [standIn("2.1.345"), ["auth", "status", "--json"]],
+      [standIn("2.1.345", "signed-out"), ["auth", "status", "--json"]],
+      [standIn("2.1.345", "unreadable"), ["auth", "status", "--json"]],
+      [standIn("2.1.345"), ["--unknown-extra", "--version"]],
+    ];
+    for (const [program, extra] of cases) {
+      const { fast, full } = runStandIn(program, extra);
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+    }
+  });
+
+  test("codex stand-in answers --version and login status identically", () => {
+    const cases: [ReturnType<typeof codexStandIn>, string[]][] = [
+      [codexStandIn("0.177.1"), ["--version"]],
+      [codexStandIn("unreadable"), ["--version"]],
+      [codexStandIn("0.177.1"), ["login", "status"]],
+      [codexStandIn("0.177.1", "signed-out"), ["login", "status"]],
+    ];
+    for (const [program, extra] of cases) {
+      const { fast, full } = runStandIn(program, extra);
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+    }
+  });
+
+  test("acp stand-in answers --version and login --status identically", () => {
+    const cases: [ReturnType<typeof acpStandIn>, string[]][] = [
+      [acpStandIn({ version: "1.2.3" }), ["--version"]],
+      [acpStandIn({ version: "unreadable" }), ["--version"]],
+      [acpStandIn({ version: "1.2.3" }), ["--acp", "--version"]],
+      [acpStandIn({ signInExit: 0 }), ["login", "--status"]],
+      [acpStandIn({ signInExit: 1 }), ["login", "--status"]],
+      [acpStandIn({ signInExit: 2 }), ["login", "--status"]],
+    ];
+    for (const [program, extra] of cases) {
+      const { fast, full } = runStandIn(program, extra);
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+    }
+  });
+
+  test("acp stand-in falls through when forget arguments include --version", () => {
+    const home = tempFolder("ws-acp-forget-");
+    const sessions = join(home, ".acp-stand-in");
+    mkdirSync(sessions, { recursive: true });
+    const sessionFile = join(sessions, "stand-in-session-1");
+    writeFileSync(sessionFile, "0");
+
+    for (const extra of [
+      ["forget", "stand-in-session-1", "--version"],
+      ["forget-stand-in-title", "stand-in-session-1", "--version"],
+      ["forget", "--version"],
+    ]) {
+      const { fast, full } = runStandIn(acpStandIn({ version: "1.2.3" }), extra, {
+        env: { HOME: home },
+      });
+      expect(fast.status).toBe(0);
+      expect(fast.stdout).toBe("1.2.3\n");
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+      expect(existsSync(sessionFile)).toBe(true);
+    }
+
+    const { fast, full } = (() => {
+      const program = acpStandIn({ version: "1.2.3" });
+      const baseEnv = { ...isolatedEnvironment(), HOME: home };
+      const fastRun = spawnSync(
+        program.command,
+        [...program.args, "forget", "stand-in-session-1"],
+        { env: baseEnv, encoding: "utf8" },
+      );
+      expect(existsSync(sessionFile)).toBe(false);
+      writeFileSync(sessionFile, "0");
+      const fullRun = spawnSync(
+        program.command,
+        [...program.args, "forget", "stand-in-session-1"],
+        { env: { ...baseEnv, WHALESHARK_NO_FAST_PATH: "1" }, encoding: "utf8" },
+      );
+      expect(existsSync(sessionFile)).toBe(false);
+      return { fast: fastRun, full: fullRun };
+    })();
+    expect(fast.status).toBe(full.status);
+    expect(fast.stdout).toBe(full.stdout);
+    expect(fast.stderr).toBe(full.stderr);
+  });
+
+  test("opencode stand-in answers --version identically", () => {
+    for (const version of ["2.5.1", "unreadable"]) {
+      const { fast, full } = runStandIn(openCodeStandIn("normal", version), ["--version"]);
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+    }
+  });
+
+  test("pi stand-in answers --version and auth check identically", () => {
+    const home = tempFolder("ws-pi-home-");
+    const other = tempFolder("ws-pi-other-");
+    const cases: [ReturnType<typeof piStandIn>, string[], string][] = [
+      [piStandIn("1.10.0"), ["--version"], home],
+      [piStandIn("1.10.0", 0), ["auth", "check", "--provider", "example"], home],
+      [piStandIn("1.10.0", 2), ["auth", "check", "--provider", "example"], home],
+      [piStandIn("1.10.0", 0), ["auth", "check", "--provider", "example"], other],
+    ];
+    for (const [program, extra, cwd] of cases) {
+      const { fast, full } = runStandIn(program, extra, { cwd, env: { HOME: home } });
+      expect(fast.status).toBe(full.status);
+      expect(fast.stdout).toBe(full.stdout);
+      expect(fast.stderr).toBe(full.stderr);
+    }
+  });
+});
+
+describe("fake agent pacing", () => {
+  async function runTurn(
+    paced: boolean,
+    script: string,
+  ): Promise<{ events: unknown[]; ms: number }> {
+    const folder = tempFolder("ws-fake-pace-");
+    const events: AdapterEvent[] = [];
+    let ended: () => void;
+    const done = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
+    const session = await fakeAdapterWith({ paced }).open({
+      sessionId: "pace-session",
+      folder,
+      mode: "full-access",
+      model: null,
+      thinkingLevel: null,
+      trusted: true,
+      reference: undefined,
+      report: (event) => {
+        events.push(event);
+        if (event.type === "turn-ended") ended();
+      },
+      drop: () => {},
+      rawLog: () => {},
+      log: () => {},
+      env: isolatedEnvironment() as Record<string, string>,
+      processes: new MemoryProcesses(),
+    });
+    try {
+      const start = performance.now();
+      await session.startTurn(script, []);
+      await done;
+      const ms = performance.now() - start;
+      const normalized = events.map((event) =>
+        "key" in event && typeof event.key === "string"
+          ? { ...event, key: event.key.replace(/^\d+-/u, "pid-") }
+          : event,
+      );
+      return { events: normalized, ms };
+    } finally {
+      await session.close();
+    }
+  }
+
+  test("unpaced and paced turns produce the exact same chunks in the same order", async () => {
+    const [unpaced, paced] = await Promise.all([
+      runTurn(false, "default"),
+      runTurn(true, "default"),
+    ]);
+    expect(unpaced.events).toEqual(paced.events);
+    expect(unpaced.ms).toBeLessThan(paced.ms);
+  });
+
+  async function runFakeProgram(lines: readonly Record<string, unknown>[]) {
+    const program = fileURLToPath(new URL("./fake-agent-program.ts", import.meta.url));
+    const child = spawn(
+      process.execPath,
+      ["--disable-sigusr1", program, "s1", "full-access", "trusted", "", ""],
+      {
+        env: { ...isolatedEnvironment(), WHALESHARK_FAKE_PACED: "1" },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    try {
+      const events: Record<string, unknown>[] = [];
+      let buffer = "";
+      const finished = new Promise<void>((resolveDone, rejectDone) => {
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          buffer += chunk;
+          for (let nl = buffer.indexOf("\n"); nl !== -1; nl = buffer.indexOf("\n")) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            if (!line) continue;
+            const parsed = JSON.parse(line) as Record<string, unknown>;
+            events.push(parsed);
+            if (parsed.type === "turn-ended") resolveDone();
+          }
+        });
+        child.once("exit", (code) => rejectDone(new Error(`Fake agent exited early (${code})`)));
+      });
+      child.stdin.write(lines.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+      await finished;
+      return events;
+    } finally {
+      child.stdin.end();
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+  }
+
+  test("fake agent preserves steers and interrupts arriving with a tools- turn", async () => {
+    const relayEvents = await runFakeProgram([
+      { type: "tools", url: "http://127.0.0.1:1", token: "t", servers: [] },
+      { type: "turn", text: "tools-relay" },
+      { type: "steer", key: "s1", text: "keep going" },
+    ]);
+    expect(relayEvents).toContainEqual({ type: "message-taken", key: "s1" });
+    expect(
+      relayEvents.some(
+        (event) =>
+          event.type === "item-added" &&
+          (event.content as { text?: string } | undefined)?.text === "Steered: keep going",
+      ),
+    ).toBe(true);
+    expect(relayEvents.at(-1)).toMatchObject({ type: "turn-ended", outcome: "done" });
+
+    const unknownEvents = await runFakeProgram([
+      { type: "turn", text: "tools-unknown" },
+      { type: "steer", key: "s2", text: "keep going" },
+    ]);
+    expect(unknownEvents).toContainEqual({ type: "message-taken", key: "s2" });
+    expect(unknownEvents.at(-1)).toMatchObject({ type: "turn-ended", outcome: "done" });
+
+    const interruptedEvents = await runFakeProgram([
+      { type: "tools", url: "http://127.0.0.1:1", token: "t", servers: [] },
+      { type: "turn", text: "tools-relay" },
+      { type: "interrupt" },
+    ]);
+    expect(interruptedEvents.at(-1)).toMatchObject({ type: "turn-ended", outcome: "interrupted" });
+  });
+});
+
+describe("scaledClock and default real-time clock seams", () => {
+  test("scaledClock fires limits in order and advances now consistently", async () => {
+    expect(() => scaledClock(0)).toThrow(RangeError);
+    expect(() => scaledClock(-1)).toThrow(RangeError);
+    expect(() => scaledClock(Number.NaN)).toThrow(RangeError);
+
+    const clock = scaledClock(50);
+    const start = clock.now();
+    const order: number[] = [];
+    await new Promise<void>((resolve) => {
+      for (const limit of [2000, 3500, 5000, 10_000]) {
+        clock.setTimeout(() => {
+          order.push(limit);
+          if (order.length === 4) resolve();
+        }, limit);
+      }
+    });
+    expect(order).toEqual([2000, 3500, 5000, 10_000]);
+    expect(clock.now() - start).toBeGreaterThanOrEqual(8_000);
+  });
+
+  test("finishWork uses real time by default and honours an injected clock", async () => {
+    const clock = new TestClock();
+    const stopped = vi.fn();
+    const pending = finishWork([() => new Promise<void>(() => {})], clock).then(stopped);
+    clock.advance(3499);
+    await Promise.resolve();
+    expect(stopped).not.toHaveBeenCalled();
+    clock.advance(1);
+    await pending;
+    expect(stopped).toHaveBeenCalledOnce();
+
+    vi.useFakeTimers();
+    try {
+      const defaultStopped = vi.fn();
+      const defaultPending = finishWork([() => new Promise<void>(() => {})]).then(defaultStopped);
+      await vi.advanceTimersByTimeAsync(3499);
+      expect(defaultStopped).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(defaultStopped).toHaveBeenCalledOnce();
+      await defaultPending;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("AgentProcess defaults to real time and honours a scaled clock for kill grace", async () => {
+    vi.useFakeTimers();
+    try {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout,
+        stderr,
+        pid: undefined,
+      });
+      new AgentProcess(child as unknown as import("node:child_process").ChildProcess, {
+        command: process.execPath,
+        args: [],
+        env: {},
+        folder: tempFolder("ws-agent-default-"),
+        sessionId: "s",
+        log: () => {},
+        rawLog: () => {},
+        processes: new MemoryProcesses(),
+        onOutput: () => {},
+        onExit: () => {},
+      });
+      child.emit("exit", 0, null);
+      await vi.advanceTimersByTimeAsync(killGraceMs - 1);
+      expect(stdout.destroyed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stdout.destroyed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const folder = tempFolder("ws-agent-scaled-");
+    const logs: string[] = [];
+    let ready!: () => void;
+    const isReady = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let exited!: (signal: string | null) => void;
+    const exitSignal = new Promise<string | null>((resolve) => {
+      exited = resolve;
+    });
+    const agent = await startAgentProcess({
+      command: process.execPath,
+      args: [
+        "-e",
+        "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setInterval(() => {}, 60000);",
+      ],
+      env: isolatedEnvironment() as Record<string, string>,
+      folder,
+      sessionId: "s",
+      log: (line) => logs.push(line),
+      rawLog: () => {},
+      processes: new MemoryProcesses(),
+      clock: scaledClock(20),
+      onOutput: (text) => {
+        if (text.includes("ready")) ready();
+      },
+      onExit: (exit) => exited(exit.signal),
+    });
+    await isReady;
+    const start = performance.now();
+    await agent.close();
+    const elapsed = performance.now() - start;
+    expect(await exitSignal).toBe("SIGKILL");
+    expect(elapsed).toBeLessThan(1000);
+    expect(logs.some((line) => line.includes("so it gets SIGKILL"))).toBe(true);
+  });
+
+  test("AgentProcess sends SIGKILL at the kill grace deadline and not before", async () => {
+    const realKill = process.kill.bind(process);
+
+    async function checkGrace(useInjectedClock: boolean): Promise<void> {
+      const fakePid = useInjectedClock ? 888_888 : 888_889;
+      let alive = true;
+      const signals: (NodeJS.Signals | number | undefined)[] = [];
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: fakePid,
+      });
+      const spy = vi.spyOn(process, "kill").mockImplementation(((
+        pid: number,
+        signal?: NodeJS.Signals | number,
+      ) => {
+        if (pid !== -fakePid) return realKill(pid, signal);
+        if (signal === 0) {
+          if (alive) return true;
+          throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+        }
+        signals.push(signal);
+        if (signal === "SIGKILL") {
+          alive = false;
+          child.emit("exit", null, "SIGKILL");
+          child.emit("close", null, "SIGKILL");
+        }
+        return true;
+      }) as typeof process.kill);
+
+      const clock = useInjectedClock ? new TestClock() : undefined;
+      if (!useInjectedClock) vi.useFakeTimers();
+      try {
+        const agent = new AgentProcess(
+          child as unknown as import("node:child_process").ChildProcess,
+          {
+            command: process.execPath,
+            args: [],
+            env: {},
+            folder: tempFolder("ws-agent-grace-"),
+            sessionId: "s",
+            log: () => {},
+            rawLog: () => {},
+            processes: new MemoryProcesses(),
+            clock,
+            onOutput: () => {},
+            onExit: () => {},
+          },
+        );
+        const closing = agent.close();
+        expect(signals).toEqual(["SIGTERM"]);
+        if (clock) {
+          clock.advance(killGraceMs - 1);
+          await Promise.resolve();
+        } else {
+          await vi.advanceTimersByTimeAsync(killGraceMs - 1);
+        }
+        expect(signals).toEqual(["SIGTERM"]);
+        if (clock) {
+          clock.advance(1);
+        } else {
+          await vi.advanceTimersByTimeAsync(1);
+        }
+        await closing;
+        expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+      } finally {
+        spy.mockRestore();
+        if (!useInjectedClock) vi.useRealTimers();
+      }
+    }
+
+    await checkGrace(true);
+    await checkGrace(false);
+  });
+
+  test("AgentProcess close yields to timers when the child closed before its process group", async () => {
+    const fakePid = 999_999;
+    const realKill = process.kill.bind(process);
+    let alive = true;
+    let groupChecks = 0;
+    const signals: (NodeJS.Signals | number | undefined)[] = [];
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      pid: fakePid,
+    });
+    const spy = vi.spyOn(process, "kill").mockImplementation(((
+      pid: number,
+      signal?: NodeJS.Signals | number,
+    ) => {
+      if (pid !== -fakePid) return realKill(pid, signal);
+      if (signal === 0) {
+        groupChecks++;
+        if (alive) return true;
+        throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      }
+      signals.push(signal);
+      if (signal === "SIGKILL") alive = false;
+      return true;
+    }) as typeof process.kill);
+
+    try {
+      const agent = new AgentProcess(
+        child as unknown as import("node:child_process").ChildProcess,
+        {
+          command: process.execPath,
+          args: [],
+          env: {},
+          folder: tempFolder("ws-agent-yield-"),
+          sessionId: "s",
+          log: () => {},
+          rawLog: () => {},
+          processes: new MemoryProcesses(),
+          onOutput: () => {},
+          onExit: () => {},
+        },
+      );
+      child.emit("exit", 0, null);
+      child.emit("close", 0, null);
+
+      const start = performance.now();
+      let timerDelay = Number.POSITIVE_INFINITY;
+      const probe = setTimeout(() => {
+        timerDelay = performance.now() - start;
+      }, 25);
+      const release = setTimeout(() => {
+        alive = false;
+      }, 150);
+      try {
+        await agent.close();
+      } finally {
+        clearTimeout(probe);
+        clearTimeout(release);
+      }
+      expect(timerDelay).toBeLessThan(1000);
+      expect(groupChecks).toBeLessThan(100);
+      expect(signals).toEqual(["SIGTERM"]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

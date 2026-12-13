@@ -131,6 +131,21 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
     onPullRequest: (id, summary) => source.setPullRequest(id, summary),
     repositories: sampleGitRepositories(sessions.map((s) => s.id)),
   });
+  const move = source.moveToWorktree;
+  source.moveToWorktree = async (id, branch) => {
+    const outcome = await move(id, branch);
+    if (outcome.ok && ids.has(id)) {
+      const details = await source.worktreeDetails(id);
+      if (details.ok)
+        git.edit(id, (repo) => {
+          repo.folder = repo.root = details.value.sessionFolder;
+          repo.branch = details.value.branch;
+          repo.upstream = null;
+          repo.pullRequest = null;
+        });
+    }
+    return outcome;
+  };
   const terminals = createMockTerminalSource(
     source,
     !ids.has("s01")

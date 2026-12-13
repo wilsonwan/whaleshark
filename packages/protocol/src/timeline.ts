@@ -10,8 +10,9 @@ import { maxPathLength } from "./paths.ts";
  * Kotlin parser reads the same bytes.
  */
 
-/** The most bytes an item takes, encoded as JSON: 1 MiB. */
-export const maxItemBytes = 1024 * 1024;
+import { maxItemBytes } from "./timeline-limits.ts";
+
+export { maxItemBytes };
 /** The longest item `id`, in characters. */
 export const maxItemIdLength = 100;
 
@@ -459,7 +460,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
     from: sessionAttributionSchema.optional(),
-    automatic: z.enum(["limit-reset", "schedule"]).optional(),
+    automatic: z.enum(["limit-reset", "schedule", "job-ended"]).optional(),
     automaticId: z
       .string()
       .regex(/^[A-Za-z0-9_-]{1,64}$/)

@@ -152,7 +152,7 @@ test("a new conversation retries a missing launcher shared with the previous one
   source.close();
 });
 
-test("a sender is distinct from the launcher, with attachments, ordinary and automatic messages unchanged", async () => {
+test("a sender is distinct from the launcher, the user and automatic continuation", async () => {
   const attachment = {
     name: "notes.txt",
     kind: "file",
@@ -183,10 +183,9 @@ test("a sender is distinct from the launcher, with attachments, ordinary and aut
   ).toEqual(["U+202E", "U+200B"]);
   expect(article.querySelector("strong, b")).toBeNull();
   expect(article.textContent).toContain("notes.txt");
-  expect(screen.getAllByRole("article", { name: "You" }).map((node) => node.textContent)).toEqual([
-    "Mine",
-    "Continue",
-  ]);
+  expect(screen.getByRole("article", { name: "You" }).textContent).toBe("Mine");
+  const label = "Sent by Whaleshark after the limit reset";
+  expect(screen.getByRole("article", { name: label }).textContent).toBe(label + "Continue");
   expect(screen.getByText(/This item needs a newer version/)).toBeTruthy();
   act(() => {
     source.write("a", { ...message, id: "taken", from: { session: "absent" } });

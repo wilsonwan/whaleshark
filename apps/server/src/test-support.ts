@@ -1,9 +1,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ClientConnection,
@@ -29,6 +38,39 @@ exit 1
 
 let isolated: { root: string; env: NodeJS.ProcessEnv } | undefined;
 
+function makeWritable(path: string): void {
+  try {
+    const stats = lstatSync(path);
+    if (stats.isSymbolicLink()) return;
+    if (stats.isDirectory()) {
+      chmodSync(path, 0o700);
+      for (const entry of readdirSync(path)) makeWritable(join(path, entry));
+    } else {
+      chmodSync(path, 0o600);
+    }
+  } catch {}
+}
+
+function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch {
+    makeWritable(path);
+    try {
+      rmSync(path, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function onTerminate(signal: NodeJS.Signals): void {
+  removeIsolatedEnvironment();
+  try {
+    process.kill(process.pid, signal);
+  } catch {
+    process.exit(1);
+  }
+}
+
 /**
  * The environment every process a test starts runs in: a temporary home and configuration folder,
  * no session variables, and fake service manager commands first on the PATH. The default data
@@ -43,15 +85,21 @@ export function isolatedEnvironment(): NodeJS.ProcessEnv {
       writeFileSync(join(bin, name), refusingProgram, { mode: 0o755 });
     }
     mkdirSync(join(root, "home"), { mode: 0o700 });
+    const sharedCache = process.env.WHALESHARK_COMPILE_CACHE;
+    const compileCache = sharedCache || join(root, "compile-cache");
+    if (!sharedCache) mkdirSync(compileCache);
     isolated = {
       root,
       env: {
-        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        PATH: `${bin}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`,
         HOME: join(root, "home"),
         XDG_CONFIG_HOME: join(root, "config"),
+        NODE_COMPILE_CACHE: compileCache,
       },
     };
     process.once("exit", removeIsolatedEnvironment);
+    process.once("SIGTERM", onTerminate);
+    process.once("SIGINT", onTerminate);
   }
   return { ...isolated.env };
 }
@@ -59,7 +107,10 @@ export function isolatedEnvironment(): NodeJS.ProcessEnv {
 /** Removes the temporary folder behind `isolatedEnvironment`. Call it after a file's tests. */
 export function removeIsolatedEnvironment(): void {
   if (!isolated) return;
-  rmSync(isolated.root, { recursive: true, force: true });
+  process.off("exit", removeIsolatedEnvironment);
+  process.off("SIGTERM", onTerminate);
+  process.off("SIGINT", onTerminate);
+  removeTree(isolated.root);
   isolated = undefined;
 }
 
@@ -367,6 +418,12 @@ export interface ProtocolClient {
   events: KnownEvent[];
   /** Waits until an event matches, and returns it. */
   waitForEvent(match: (event: KnownEvent) => boolean, timeoutMs?: number): Promise<KnownEvent>;
+  /** Waits until `check` returns a defined value, checking on each event and connection end. */
+  waitForChange<T>(
+    check: () => T | undefined,
+    timeoutMs?: number,
+    describe?: () => string,
+  ): Promise<T>;
   close(): void;
 }
 
@@ -396,32 +453,39 @@ export async function connectProtocolClient(path: string): Promise<ProtocolClien
   socket.on("drain", () => client.drained());
   client.open();
   await client.ready;
+  const waitForChange = <T>(
+    check: () => T | undefined,
+    timeoutMs = 5000,
+    describe?: () => string,
+  ): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const run = () => {
+        const value = check();
+        if (value !== undefined) finish(value);
+        else if (client.end) finish(undefined, new Error("The connection ended before the event"));
+      };
+      const finish = (value?: T, error?: Error) => {
+        clearTimeout(timer);
+        listeners.delete(run);
+        if (error) reject(error);
+        else resolve(value as T);
+      };
+      const timer = setTimeout(
+        () =>
+          finish(undefined, new Error(describe ? describe() : "Timed out waiting for an event")),
+        timeoutMs,
+      );
+      listeners.add(run);
+      run();
+    });
   return {
     client,
     socket,
     events,
     waitForEvent(match, timeoutMs = 5000) {
-      return new Promise((resolve, reject) => {
-        const check = () => {
-          const found = events.find(match);
-          if (found) finish(found);
-          else if (client.end)
-            finish(undefined, new Error("The connection ended before the event"));
-        };
-        const finish = (event?: KnownEvent, error?: Error) => {
-          clearTimeout(timer);
-          listeners.delete(check);
-          if (event) resolve(event);
-          else reject(error ?? new Error("No event"));
-        };
-        const timer = setTimeout(
-          () => finish(undefined, new Error("Timed out waiting for an event")),
-          timeoutMs,
-        );
-        listeners.add(check);
-        check();
-      });
+      return waitForChange(() => events.find(match), timeoutMs);
     },
+    waitForChange,
     close: () => {
       client.close();
       socket.destroy();

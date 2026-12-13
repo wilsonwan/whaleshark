@@ -7,6 +7,7 @@ import {
   type ToolOutcome,
   type ToolSessions,
 } from "./catalogue.ts";
+import type { ForgeTools } from "./forge-tools.ts";
 import type { Conversation } from "./session-tools.ts";
 import { callsPerMinute, maxRunningCalls, type Grant, type RunningCall } from "./tokens.ts";
 
@@ -58,6 +59,7 @@ export interface CallRequest {
   signal: AbortSignal;
   /** Resolves once the answer was written or the connection closed. */
   answered?: Promise<void>;
+  scrubGrant?: (text: string) => string;
   load: (names: readonly string[]) => void;
 }
 
@@ -66,6 +68,7 @@ export interface ToolCallsOptions {
   sessions: () => ToolSessions;
   terminals?: () => Terminals;
   conversation?: () => Conversation;
+  forge?: () => ForgeTools;
   clock: SessionClock;
   log: (line: string) => void;
 }
@@ -145,6 +148,8 @@ export class ToolCalls {
             sessions: sessions(),
             terminals: this.#options.terminals?.(),
             conversation: this.#options.conversation?.(),
+            forge: this.#options.forge?.(),
+            scrubGrant: request.scrubGrant,
             logDetail: (detail) => {
               logDetail = detail;
             },

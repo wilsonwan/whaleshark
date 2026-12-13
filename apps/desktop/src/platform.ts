@@ -49,6 +49,11 @@ export function platformFor(os: NodeJS.Platform, operations: Partial<Operations>
     isIdentityPath: windowsIdentityPath,
     directoryMode: undefined,
     fileMode: undefined,
+    async localInstall(path: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+      const drives = await (operations.localDrives?.(signal) ??
+        localDriveLetters(this, env, signal, 5000));
+      return drives?.has(path[0].toUpperCase()) === true;
+    },
     async search<T>(
       env: NodeJS.ProcessEnv,
       name: "ssh" | "tailscale",

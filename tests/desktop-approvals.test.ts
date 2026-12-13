@@ -52,6 +52,8 @@ describe("approvals and permissions through a real server", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
       allowPortForwardStreams: true,
     });
 
@@ -154,6 +156,8 @@ describe("approvals and permissions through a real server", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      continueAfterLimit: false,
+      snoozeUntilLimit: false,
       allowPortForwardStreams: true,
     });
   }, 60_000);

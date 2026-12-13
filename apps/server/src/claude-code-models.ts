@@ -16,6 +16,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import { UserMessages } from "./claude-code-input.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { cutString } from "./item-size.ts";
+import type { SessionClock } from "./timeline.ts";
 
 /** The value of the row Claude Code runs when no model is chosen. */
 export const defaultModelValue = "default";
@@ -67,6 +68,7 @@ export interface ListingOptions {
   signal: AbortSignal;
   processes: AgentProcessRecorder;
   parent?: string;
+  clock?: SessionClock;
 }
 
 /**
@@ -89,7 +91,12 @@ export async function isolatedQuery<T>(
   signal.throwIfAborted();
   const folder = await mkdtemp(join(options.parent ?? tmpdir(), "whaleshark-models-"));
   const input = new UserMessages();
-  const child = isolatedClaudeProcess(program, { env, folder, processes: options.processes });
+  const child = isolatedClaudeProcess(program, {
+    env,
+    folder,
+    processes: options.processes,
+    clock: options.clock,
+  });
   let stop: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     stop = () => reject(signal.reason);

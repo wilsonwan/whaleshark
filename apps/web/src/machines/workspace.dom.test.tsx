@@ -781,3 +781,72 @@ test("the sample keeps launchers, queued senders and question handlers on their 
   expect(sessions().some((s) => s.id === handled.machine + "/s02")).toBe(true);
   expect(handled.startedBy).toBe(handled.machine + "/s02");
 });
+
+test("a remote row previews and moves only its own checkout while the filter and open session differ", async () => {
+  const { a, b, local, remote, machines, user } = await desktopApp();
+  const name = "🐋".repeat(63) + "\u202e";
+  const path = "/" + "🐋".repeat(4094) + "\t";
+  act(() => {
+    machines.set([local, { ...remote, name }]);
+    b.changed(1, "e", 1, 2, [
+      sessionEntity(raw, 2, { title: "x".repeat(199) + "\u202eoverflow" }),
+      { kind: "project", id: "p1", seq: 2, data: { name: "Same", path } },
+    ]);
+  });
+  await user.click(row("local/" + raw)!);
+  await waitFor(() => expect(row(key)?.textContent).toContain("xxx"));
+  fireEvent.contextMenu(row(key)!);
+  await user.click(await screen.findByRole("menuitem", { name: "Move to worktree…" }));
+  const dialog = screen.getByRole("dialog", { name: "Move to worktree" });
+  expect(dialog.textContent).toContain("x".repeat(199) + "\u202e…");
+  expect(dialog.textContent).toContain(name);
+  expect(dialog.textContent).toContain(path.slice(0, -1) + "\\t");
+  expect(dialog.querySelectorAll('[data-hidden-character="U+202E"]')).toHaveLength(2);
+  expect(b.requests.find((r) => r.method === "git.status")?.params).toEqual({
+    target: { session: raw },
+  });
+  await act(async () =>
+    b.replyTo("git.status", { outcome: "error", code: "git_busy", message: "Busy" }),
+  );
+  await user.click(button("Move"));
+  expect(b.requests.find((r) => r.method === "sessions.moveToWorktree")).toMatchObject({
+    params: { session: raw },
+    options: { timeoutMs: 600000 },
+  });
+  act(() =>
+    machines.set([
+      { ...local, selection: 1 },
+      { ...remote, name },
+    ]),
+  );
+  await act(async () =>
+    b.replyTo("sessions.moveToWorktree", {
+      outcome: "error",
+      code: "session_busy",
+      message: "Another project is using this checkout.",
+    }),
+  );
+  expect(dialog.textContent).toContain("Another project is using this checkout.");
+  expect(a.waiting()).not.toContain("sessions.moveToWorktree");
+  act(() => machines.set([local]));
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(button("Cancel"));
+  expect(view()).toEqual({ kind: "session", id: "local/" + raw });
+});
+
+test("sample data moves an idle session and shows its branch and remaining paths", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await waitFor(() => expect(row("local/s10")).toBeTruthy());
+  fireEvent.contextMenu(row("local/s10")!);
+  await user.click(await screen.findByRole("menuitem", { name: "Move to worktree…" }));
+  await user.type(screen.getByRole("textbox", { name: "Branch" }), "sample-topic{Enter}");
+  await screen.findByText("Moved 3 paths into the worktree.");
+  expect(screen.getByText("vendor/theme")).toBeTruthy();
+  expect(screen.getByText("docs/guide.md")).toBeTruthy();
+  await waitFor(() => expect(row("local/s10")?.textContent).toContain("sample-topic"));
+  expect(await workspace.tools.get("local")!.git.status("local/s10")).toMatchObject({
+    ok: true,
+    value: { repository: { branch: "sample-topic" } },
+  });
+});

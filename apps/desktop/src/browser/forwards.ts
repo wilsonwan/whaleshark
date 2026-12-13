@@ -5,9 +5,10 @@ import type { Platform } from "../platform";
 import type { ServerConnection } from "../server-connection";
 import type { SshLinks } from "../ssh/link";
 import type { MachineRegistry } from "../ssh/machines";
+import { address } from "./address";
 import { appStream, sshStream, type Stream, type StreamStatus } from "./streams";
 
-interface Target {
+export interface Target {
   machine: string;
   route: number;
   session: string;
@@ -21,7 +22,7 @@ type Action = Target &
     | { action: "close"; id: number }
   );
 type Failure = "bind" | "update" | "forwarding_disabled";
-type Binding = { server: Server; connection: number; generation: number };
+type Binding = { port: number; server: Server; connection: number; generation: number };
 type State =
   | { state: "waiting" }
   | { state: "failed"; reason: Failure }
@@ -38,27 +39,32 @@ interface Options {
   registry: MachineRegistry;
   commands: SshLinks["commands"];
   platform: Platform;
-  open(url: string): Promise<void>;
+  open(target: Target, connection: number, text: string): void;
   log(line: string): void;
   changed(revision: number): void;
   server?: (options: ServerOpts) => Server;
 }
 
-function positive(value: unknown) {
+export function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export function targetValid(input: unknown): input is Target {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const { machine, route, session } = input as Target;
+  return (
+    typeof machine === "string" &&
+    /^(local|[a-f0-9]{12})$/.test(machine) &&
+    positive(route) &&
+    entityIdSchema.safeParse(session).success
+  );
 }
 
 function valid(input: unknown): input is Action {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const data = input as Record<string, unknown>;
-  const { machine, route, session, action, connection, remote, id, generation } = data;
-  if (
-    typeof machine !== "string" ||
-    !/^[a-f0-9]{12}$/.test(machine) ||
-    !positive(route) ||
-    !entityIdSchema.safeParse(session).success
-  )
-    return false;
+  const { action, connection, remote, id, generation } = data;
+  if (!targetValid(input) || input.machine === "local") return false;
   const count = Object.keys(data).length;
   switch (action) {
     case "list":
@@ -152,6 +158,61 @@ export class Forwards {
     );
   }
 
+  watch(scope: Target) {
+    const directory = this.#target(scope)?.connection.directory;
+    if (directory && !directory.watching) directory.watch();
+  }
+
+  select(scope: Target, connection: number, text: string) {
+    const target = this.#target(scope);
+    if (!target) return;
+    const local = scope.machine === "local";
+    if (local && !this.#options.platform.localServer) return;
+    const client = target.connection;
+    if (!client.directory.watching) client.directory.watch();
+    const bare = /^[0-9]{1,5}$/.test(text);
+    const parsed = bare ? undefined : address(text, true);
+    if (!bare && !parsed) return;
+    const port = parsed
+      ? Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80))
+      : Number(text);
+    if (!validPort(port)) return;
+    const record = local
+      ? undefined
+      : [...this.#records].find((r) => same(r, scope) && (bare ? r.remote : r.local) === port);
+    const bind = record?.status.state === "open" ? record.status.bind : undefined;
+    const actual = local ? port : record?.local;
+    if (!actual) return;
+    const current = () => {
+      if (
+        this.#closed ||
+        this.#target(scope)?.connection !== client ||
+        client.liveConnection !== connection ||
+        this.#reason(client, scope.session) ||
+        client.directory.interrupted(scope.session) === "retired"
+      )
+        return false;
+      if (local)
+        return ![...this.#records].some(
+          (r) => r.local === port || ("bind" in r.status && r.status.bind.port === port),
+        );
+      return (
+        !!record &&
+        !!bind &&
+        record.status.state === "open" &&
+        record.local === actual &&
+        bind.server.listening &&
+        this.#live(record, bind)
+      );
+    };
+    if (current())
+      return {
+        url: parsed ?? new URL("http://127.0.0.1:" + actual),
+        current,
+        signal: target.signal,
+      };
+  }
+
   async request(input: unknown) {
     if (this.#closed || !valid(input)) return;
     const target = this.#target(input);
@@ -219,7 +280,7 @@ export class Forwards {
       status.bind.server.listening
     ) {
       try {
-        await this.#options.open(`http://127.0.0.1:${record.local}/`);
+        this.#options.open(scope, status.bind.connection, String(record.remote));
       } catch {
         return;
       }
@@ -282,7 +343,7 @@ export class Forwards {
       allowHalfOpen: true,
       highWaterMark: this.#windows ? undefined : 0,
     });
-    const bind = { server, connection, generation: this.#next++ };
+    const bind = { port, server, connection, generation: this.#next++ };
     record.status = { state: "starting", bind };
     const failed = () => {
       server.close();

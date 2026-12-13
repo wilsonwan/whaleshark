@@ -16,9 +16,11 @@ import {
   type ConnectionStatus,
   type SessionSource,
 } from "../sessions/data";
-import type { Session } from "../sessions/model";
+import { folderOwner, type Session } from "../sessions/model";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
+import { useGitSource, type GitSource } from "../git/source";
+import { useMove } from "./Move";
 import { Details } from "./Details";
 import { Removal } from "./Removal";
 
@@ -36,6 +38,7 @@ interface Target {
 }
 
 const Actions = createContext<{
+  move: ReturnType<typeof useMove>;
   rows: ReturnType<typeof useRowActions>;
   open: (kind: DialogKind, session: Session, invoker: Invoker) => void;
 } | null>(null);
@@ -46,11 +49,21 @@ export function useSessionActions() {
   return actions;
 }
 
-export function WorktreeDialogs({ view, children }: { view?: string; children: ReactNode }) {
+export function WorktreeDialogs({
+  gitFor,
+  view,
+  children,
+}: {
+  gitFor?: (machine: string) => GitSource;
+  view?: string;
+  children: ReactNode;
+}) {
   const source = useSource();
   const connection = useConnection();
   const state = useSourceState();
   const rows = useRowActions();
+  const git = useGitSource();
+  const move = useMove(view, rows.busy, gitFor ?? (() => git));
   const [target, setTarget] = useState<Target>();
   const [left, setLeft] = useState<Target>();
   const owner = (session: Session) => source.forMachine?.(session.machine) ?? source;
@@ -83,8 +96,9 @@ export function WorktreeDialogs({ view, children }: { view?: string; children: R
   };
   const focus = () => target?.invoker() ?? composerOf(view ?? "") ?? true;
   return (
-    <Actions.Provider value={{ rows, open }}>
+    <Actions.Provider value={{ rows, open, move }}>
       {children}
+      {move.dialogs}
       {target && session && (
         <SourceProvider source={target.source}>
           {target.kind === "details" ? (
@@ -117,21 +131,39 @@ export function WorktreeDialogs({ view, children }: { view?: string; children: R
 function useActions(session: Session) {
   const { rows, open } = useSessionActions();
   const fallback = useConnection();
-  const connection =
-    useSourceState()?.machines.find((m) => m.id === session.machine)?.connection ?? fallback;
+  const state = useSourceState();
+  const connection = state?.machines.find((m) => m.id === session.machine)?.connection ?? fallback;
   const busy = rows.busy.has(session.id) || (connection.source === "server" && !connection.live);
   const working = agentRunning(session);
   return {
     open,
     busy,
+    worktree: folderOwner(session, state?.sessions).worktree,
     disabled: busy || working,
     reason: working ? "The session is working" : undefined,
   };
 }
 
 export function WorktreeItems({ session, invoker }: { session: Session; invoker: Invoker }) {
-  const { busy, disabled, reason, open } = useActions(session);
-  if (!session.worktree) return null;
+  const { busy, disabled, reason, open, worktree } = useActions(session);
+  const { move } = useSessionActions();
+  if (!session.worktree) {
+    if (session.archivedAt !== null || worktree) return null;
+    const why = move.reason(session);
+    return (
+      <>
+        <MenuItem
+          icon={<GitBranch />}
+          disabled={!!why}
+          aria-description={why}
+          onClick={() => move.open(session, invoker)}
+        >
+          Move to worktree…
+        </MenuItem>
+        {why && <p className="px-2 text-small text-muted">{why}</p>}
+      </>
+    );
+  }
   return (
     <>
       <MenuItem icon={<Info />} disabled={busy} onClick={() => open("details", session, invoker)}>
