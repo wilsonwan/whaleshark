@@ -272,9 +272,17 @@ export function sessionModels(log: readonly AcpLogged[]) {
       .filter((e) => e.direction === "to" && e.message.method === "session/prompt")
       .map((e) => e.session),
   );
-  return [...sessions].map((session, index) => {
-    const model = copilotSession(log.filter((entry) => entry.session === session)).promptModel;
-    return cut(`Session ${index + 1} model: ${model ?? "not reported"}`, maxTextLength);
+  return [...sessions].flatMap((session, index) => {
+    const { firstTurn } = copilotSession(log.filter((entry) => entry.session === session));
+    const model = firstTurn?.model ?? "unknown";
+    const lines = [
+      `Session ${index + 1} model: ${model}${firstTurn?.ended ? "" : " (turn did not end)"}`,
+    ];
+    if (firstTurn?.measured && firstTurn.changed)
+      lines.push(
+        `Serving model unverified: the session changed model during the turn (from ${firstTurn.initial} to ${model})`,
+      );
+    return lines;
   });
 }
 
@@ -315,7 +323,16 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
     tier ??= current;
   }
   let model: string | undefined;
-  let promptModel: string | undefined;
+  let firstTurn:
+    | {
+        request: Fields | undefined;
+        initial: string;
+        model: string;
+        ended: boolean;
+        measured: boolean;
+        changed: boolean;
+      }
+    | undefined;
   function observeModel(body: Fields) {
     const choices = Array.isArray(body.configOptions)
       ? body.configOptions.filter(
@@ -329,6 +346,7 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
           ? option.currentValue
           : fields(body.models).currentModelId,
       ).data;
+    if (firstTurn?.request && (model ?? "unknown") !== firstTurn.initial) firstTurn.changed = true;
   }
   let classification = "not reported";
   let capabilities = "not seen";
@@ -354,7 +372,17 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
           rpcId(id) && ![...pending.values()].some((request) => modeSelection(request.method));
       }
       if (method === "session/prompt") {
-        if (sessionId && params.sessionId === sessionId) promptModel = model;
+        if (!firstTurn && sessionId && params.sessionId === sessionId) {
+          const initial = model ?? "unknown";
+          firstTurn = {
+            request: message,
+            initial,
+            model: initial,
+            ended: false,
+            measured: false,
+            changed: false,
+          };
+        }
         safe &&= verified && !!sessionId && params.sessionId === sessionId;
         if (resumed) resumedPrompt = true;
         else prompted = true;
@@ -424,6 +452,14 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
       safe &&= reported;
     }
     const succeeded = message.error === undefined && isFields(message.result);
+    if (firstTurn?.request === request) {
+      firstTurn.request = undefined;
+      if (succeeded && body.stopReason === "end_turn") {
+        firstTurn.ended = true;
+        firstTurn.model = model ?? "unknown";
+        firstTurn.measured = isFields(body.usage);
+      }
+    }
     if (request.method === "initialize") {
       const facts = readInitialize(body)?.facts;
       initialized = succeeded && body.protocolVersion === 1;
@@ -474,7 +510,7 @@ function copilotSession(entries: readonly AcpLogged[], mode: PermissionMode = "a
   }
   return {
     sessionId,
-    promptModel,
+    firstTurn,
     tierCheck: judgement(
       "unchanged context tier",
       tierChanged

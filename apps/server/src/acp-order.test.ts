@@ -2039,21 +2039,149 @@ test("twenty unresolved receipts fill the session queue even when the link has a
   await run.session.close();
 });
 
+const pair = (model: string, level: string, mode?: string) => ({
+  configOptions: [
+    ...optionState(model, mode).configOptions,
+    {
+      category: "thought_level",
+      id: "level",
+      type: "select",
+      currentValue: level,
+      options: ["low", "medium", "high"].map((value) => ({ value })),
+    },
+  ],
+});
+const original = pair("one", "low");
+const changedModel = pair("two", "low");
+const changedLevel = pair("one", "high");
+const bothChanged = pair("two", "high");
+const reportPair = (state: object) => updateOf({ sessionUpdate: "config_option_update", ...state });
+
+test.each([
+  ["two earlier reports", [original, original], changedModel, [], ["two"], "switched"],
+  [
+    "an earlier report after a matching report",
+    [changedModel, original],
+    changedModel,
+    [],
+    ["two"],
+    "switched",
+  ],
+  ["no model options", [config("accept-edits")], changedModel, [], ["two"], "switched"],
+  ["an invalid model", [pair("unknown", "low")], changedModel, [], ["two", "one"], "refused"],
+  ["a third model", [pair("three", "low")], changedModel, [], ["two", "one"], "refused"],
+  ["a third level", [pair("one", "medium")], changedLevel, [], ["high", "low"], "refused"],
+  [
+    "a wrong result between matches",
+    [changedModel],
+    original,
+    [changedModel],
+    ["two", "one"],
+    "refused",
+  ],
+  ["a reversal after the result", [], changedModel, [original], ["two"], "refused"],
+  [
+    "a reversal followed by a match",
+    [],
+    changedModel,
+    [original, changedModel],
+    ["two", "one"],
+    "refused",
+  ],
+  ["a different level in an update", [bothChanged], changedModel, [], ["two", "one"], "refused"],
+  ["a different level in the result", [], bothChanged, [changedModel], ["two", "one"], "refused"],
+  ["a different model in an update", [bothChanged], changedLevel, [], ["high", "low"], "refused"],
+  ["a different model in the result", [], bothChanged, [changedLevel], ["high", "low"], "refused"],
+] as const)(
+  "a model or level request with %s",
+  async (_, before, result, after, expected, outcome) => {
+    const writes: unknown[] = [];
+    const run = await peer(
+      original,
+      ({ method, id, params }) => {
+        if (method !== "session/set_config_option") return "";
+        writes.push(params.value);
+        if (writes.length > 1) return response(id, original);
+        return (
+          before.map(reportPair).join("") + response(id, result) + after.map(reportPair).join("")
+        );
+      },
+      "session/new",
+      conversationHooks,
+    );
+    try {
+      await run.session.startTurn("work", []);
+      const level = expected[0] === "high";
+      const change = await run.session.setModel(level ? "one" : "two", level ? "high" : "low");
+      expect(change.outcome).toBe(outcome);
+      expect(writes).toEqual(expected);
+    } finally {
+      await run.session.close();
+    }
+  },
+);
+
+test("a level reversal after the result restores the model changed at the first step", async () => {
+  const writes: unknown[] = [];
+  const run = await peer(
+    original,
+    ({ method, id, params }) => {
+      if (method !== "session/set_config_option") return "";
+      writes.push(params.value);
+      if (params.value === "two") return response(id, changedModel);
+      if (params.value === "high") return response(id, bothChanged) + reportPair(changedModel);
+      return response(id, original);
+    },
+    "session/new",
+    conversationHooks,
+  );
+  try {
+    await run.session.startTurn("work", []);
+    expect((await run.session.setModel("two", "high")).outcome).toBe("refused");
+    expect(writes).toEqual(["two", "high", "one"]);
+  } finally {
+    await run.session.close();
+  }
+});
+
+test("an earlier model report leaves mode verification to the mode handler", async () => {
+  const run = await peer(
+    original,
+    ({ method, id }) =>
+      method === "session/set_config_option"
+        ? reportPair(pair("one", "low", "default")) + response(id, changedModel)
+        : "",
+    "session/new",
+    conversationHooks,
+  );
+  try {
+    await run.session.startTurn("work", []);
+    expect((await run.session.setModel("two", "low")).outcome).toBe("failed");
+    expect(run.count("session/set_config_option")).toBe(1);
+  } finally {
+    await run.session.close();
+  }
+});
+
+test("a matching model report cannot replace the reply at the deadline", async () => {
+  const run = await peer(original, () => "", "session/new", conversationHooks);
+  try {
+    await run.session.startTurn("work", []);
+    expect(await run.session.setModel("one", "low")).toEqual({ outcome: "switched" });
+    expect(run.count("session/set_config_option")).toBe(0);
+    const change = run.session.setModel("two", "low");
+    await vi.waitFor(() => expect(run.count("session/set_config_option")).toBe(1));
+    run.send(reportPair(changedModel));
+    run.clock.advance(9000);
+    expect((await change).outcome).toBe("failed");
+  } finally {
+    await run.session.close();
+  }
+});
+
 test.each(["model", "level"])(
   "a refused %s write waits for the following change before restoring",
   async (which) => {
-    const pair = (model: string, level: string) => ({
-      configOptions: [
-        ...optionState(model).configOptions,
-        {
-          category: "thought_level",
-          id: "level",
-          type: "select",
-          currentValue: level,
-          options: ["low", "high"].map((value) => ({ value })),
-        },
-      ],
-    });
     const initial = pair("one", "low");
     const writes: unknown[] = [];
     const run = await peer(
