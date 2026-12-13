@@ -2,7 +2,12 @@ import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
 import { isInside } from "./folders.ts";
-import { defaultSubagentSettings } from "./settings.ts";
+import {
+  defaultSubagentSettings,
+  SettingsError,
+  type SettingsAgent,
+  type SettingsCommit,
+} from "./settings.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -58,7 +63,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
-import { GivenSecrets, maxGivenSecrets } from "./given-secrets.ts";
+import { GivenSecrets, maxGivenSecrets, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -67,11 +72,13 @@ import {
   closingOf,
   maxOpenRequests,
   maxRequestKeyLength,
+  settingsRequest,
   tooManyRequestsText,
   unshownRequestText,
   type Closing,
   type OpenRequest,
   type SecretRequest,
+  type SettingsRequest,
   type TrustRequest,
 } from "./requests.ts";
 import {
@@ -218,6 +225,7 @@ export interface SessionsOptions {
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
   limitSettings?: () => LimitSettings;
+  answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
   db: DatabaseSync;
   directory: Directory;
@@ -572,7 +580,8 @@ export class Sessions implements ToolSessions {
         Array.from(this.#sessions, ([id, live]) => ({ id, data: this.#data(live) })).sort(
           (a, b) => b.data.lastActivity - a.data.lastActivity,
         ),
-      scrub: (id: string, text: string) => this.#find(id)?.secrets.scrub(text) ?? text,
+      scrub: (id: string, text: string, options?: ScrubOptions) =>
+        this.#find(id)?.secrets.scrub(text, options) ?? text,
       lastMessage: (id: string) => this.#store.lastAgentMessage(id),
       fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
       archived: (query: string, before: ArchivedPlace | undefined) =>
@@ -1671,7 +1680,7 @@ export class Sessions implements ToolSessions {
         throw new ActionError(errorCode.notAllowed, "Only a person can answer this question");
       if (live.record.id === source.session)
         throw new ActionError(errorCode.notAllowed, "You cannot answer your own question");
-      if (live.record.startedBy !== source.session)
+      if (live.record.startedBy !== source.session && this.#options.answerScope?.() !== "any")
         throw new ActionError(
           errorCode.notAllowed,
           "You may answer questions only from sessions you started",
@@ -1681,6 +1690,10 @@ export class Sessions implements ToolSessions {
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
     if ("trusted" in closing) {
       this.#answerTrust(live, closing.trusted);
+      return {};
+    }
+    if (request.kind === "approval" && "settle" in request && "choice" in closing) {
+      request.settle(closing);
       return {};
     }
     if (request.kind === "secret") {
@@ -1696,7 +1709,7 @@ export class Sessions implements ToolSessions {
       [request],
       source ? { ...closing, answeredBy: { session: source.session } } : closing,
     );
-    const key = request.kind === "trust" ? undefined : request.key;
+    const key = "key" in request ? request.key : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
       try {
@@ -1770,6 +1783,8 @@ export class Sessions implements ToolSessions {
     this.#clock.clearTimeout(this.#wakeTimer);
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
+      for (const request of live.turn?.requests.values() ?? [])
+        if (request.kind === "approval" && "settle" in request) request.settle();
       closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
       this.#guard(() => live.timeline.flushAll());
@@ -2992,9 +3007,7 @@ export class Sessions implements ToolSessions {
   #withdraw(live: Live, key: unknown): void {
     const turn = live.turn;
     if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
-    const request = [...turn.requests.values()].find(
-      (open) => open.kind !== "trust" && open.kind !== "secret" && open.key === key,
-    );
+    const request = [...turn.requests.values()].find((open) => "key" in open && open.key === key);
     if (request === undefined) {
       return this.#drop(
         live,
@@ -3011,12 +3024,16 @@ export class Sessions implements ToolSessions {
     turn: Turn,
     requests: readonly OpenRequest[],
     closing: Closing & { answeredBy?: { session: string } },
+    settings?: { write: () => void; notices: string[] },
   ): void {
     const now = this.#clock.now();
     const open = turn.requests.size - requests.length;
     const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : "working" };
     live.timeline.commit(() => {
+      settings?.write();
       for (const request of requests) this.#writeClosed(live, request, closing, now);
+      for (const text of settings?.notices ?? [])
+        live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -3026,6 +3043,8 @@ export class Sessions implements ToolSessions {
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, closing.outcome);
       if (request.kind === "trust") request.settle(undefined);
+      if (closing.outcome === "cancelled" && request.kind === "approval" && "settle" in request)
+        request.settle();
     }
   }
 
@@ -3368,6 +3387,7 @@ export class Sessions implements ToolSessions {
     this.#options.tools?.turnEnded(live.record.id, outcome.kind === "stopped");
     for (const request of requests) {
       this.#logClosed(live.record.id, request.id, request.kind, "cancelled");
+      if (request.kind === "approval" && "settle" in request) request.settle();
     }
     this.#logReturned(live.record.id, returned);
     for (const content of ended) this.#logEnded(live.record.id, content);
@@ -4139,6 +4159,83 @@ export class Sessions implements ToolSessions {
     this.#cancelIdle(live);
     this.#put(live);
     this.#options.log(`Held session ${sessionId} working until ${hold.until}`);
+  }
+
+  settingsScrub(from: SentBy) {
+    activeSender(from);
+    const { session } = from[sender];
+    const { secrets } = this.#get(session);
+    const { scrub } = this.conversation();
+    return (text: string) => {
+      const cleaned = scrub(session, text);
+      if (cleaned === text && secrets.contains(text))
+        throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
+      return cleaned;
+    };
+  }
+
+  settingsCaller(from: SentBy): SettingsAgent {
+    const { session, signal } = from[sender];
+    const live = this.#get(session);
+    const turn = live.turn;
+    if (!turn) throw new SettingsError("busy", needsTurnText);
+    const check = () => {
+      activeSender(from);
+      if (
+        this.#closed ||
+        this.#sessions.get(session) !== live ||
+        live.turn !== turn ||
+        turn.stop ||
+        this.#stopping.has(session)
+      )
+        throw new SettingsError("busy", "The calling turn is no longer running");
+    };
+    const commit =
+      (requests: SettingsRequest[], closing: Closing): SettingsCommit =>
+      (write, notices) =>
+        this.#closeRequests(live, turn, requests, closing, { write, notices });
+    return {
+      session,
+      check,
+      scrub: this.settingsScrub(from),
+      now: () => this.#clock.now(),
+      commit: commit([], { outcome: "cancelled" }),
+      confirm: (details, stale, apply) => {
+        if (turn.requests.size >= maxOpenRequests)
+          throw new SettingsError(errorCode.limitReached, tooManyOpenRequestsText);
+        const { next, ...base } = this.#writeRequest(live, details);
+        return new Promise((resolve, reject) => {
+          const withdraw = () => {
+            if (this.#closed || signal.reason === stoppingText) return;
+            if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
+            this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
+          };
+          const request = settingsRequest(base, details, (closing) => {
+            signal.removeEventListener("abort", withdraw);
+            stale.removeEventListener("abort", withdraw);
+            if (!closing) {
+              reject(new SettingsError("busy", "The settings proposal was cancelled"));
+              return;
+            }
+            if (!closing.choice.allows) {
+              this.#closeRequests(live, turn, [request], closing);
+              reject(new SettingsError(errorCode.notAllowed, "The person declined the change"));
+              return;
+            }
+            try {
+              resolve(apply(commit([request], closing)));
+            } catch (error) {
+              reject(error);
+              if (!(error instanceof MethodError)) throw error;
+              withdraw();
+            }
+          });
+          signal.addEventListener("abort", withdraw, { once: true });
+          stale.addEventListener("abort", withdraw, { once: true });
+          this.#registerRequest(live, turn, request, next);
+        });
+      },
+    };
   }
 
   turnRunning(sessionId: string): boolean {

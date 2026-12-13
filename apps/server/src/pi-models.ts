@@ -167,6 +167,7 @@ async function probe<T>(
       folder,
       env,
       sessionId: "the Pi model listing",
+      clock,
       processes: {
         add: (pid) => listings.set(folder, pid),
         remove: () => listings.set(folder, undefined),

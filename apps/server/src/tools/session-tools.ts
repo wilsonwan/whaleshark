@@ -34,6 +34,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { z } from "zod";
+import { SettingsError, type Settings, type SettingsResult } from "../settings.ts";
 import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
@@ -85,6 +86,11 @@ export interface ConversationMethods {
     params: ParsedParams<"sessions.send"> & SentBy,
   ): Result<"sessions.send"> | Promise<Result<"sessions.send">>;
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename">;
+  readSettings(from: SentBy, names?: string[]): ReturnType<Settings["read"]>;
+  updateSettings(
+    from: SentBy,
+    values: ParsedParams<"settings.update">,
+  ): SettingsResult | Promise<SettingsResult>;
 }
 
 export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
@@ -92,6 +98,7 @@ export type Conversation = ConversationMethods & ReturnType<Sessions["conversati
 function toolMessage(name: string, error: MethodError): string {
   if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
   if (
+    error instanceof SettingsError ||
     error instanceof ActionError ||
     error instanceof CopyError ||
     (error.code === "invalid_input" &&
@@ -143,12 +150,12 @@ function toolMessage(name: string, error: MethodError): string {
   }
 }
 
-function tool<Input, Output>(entry: {
+export function tool<Input, Output>(entry: {
   name: string;
   title: string;
   description: string;
   input: z.ZodType<Input>;
-  area?: "subagents";
+  area?: "subagents" | "settings";
   askFirst?: boolean;
   needsTurn?: boolean;
   run: (
@@ -169,6 +176,9 @@ function tool<Input, Output>(entry: {
     core: false,
     askFirst: entry.askFirst ?? false,
     needsTurn: entry.needsTurn ?? false,
+    ...(entry.area === "settings" && {
+      invalidInput: "invalid_input: The input does not fit this settings tool",
+    }),
     async run({ conversation: server, session, input, signal, logDetail, started }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       let target: string | undefined;
@@ -929,9 +939,9 @@ export const sessionTools = [
   }),
   tool({
     name: "session_answer",
-    title: "Answer a question from a session you started",
+    title: "Answer a session question",
     description:
-      "Answer ordinary questions in order with chosen option labels and optional written text, or dismiss with null. Only a person can answer approvals, secrets, trust and person-only questions.",
+      "By default you can answer only sessions you started directly. Answer ordinary questions in order with chosen option labels and optional written text, or dismiss with null. Only a person can answer approvals, secrets, trust and person-only questions.",
     askFirst: true,
     input: z.strictObject({
       session: id,

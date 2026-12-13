@@ -149,6 +149,7 @@ export async function isolatedAcp<T>(
       sessionId: title ? "the ACP title" : "the ACP model listing",
       log: () => {},
       rawLog: () => {},
+      clock,
       processes: title?.processes ?? {
         add: (id) => {
           pid = id;

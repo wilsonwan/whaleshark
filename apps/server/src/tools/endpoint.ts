@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import {
   createServer,
   type IncomingMessage,
@@ -60,6 +61,18 @@ const sessionNotFoundBody = jsonRpcError(-32001, "Session not found");
 const noSessionBody = jsonRpcError(-32000, "Bad Request: No valid session ID provided");
 const bodyDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const parseErrorBody = jsonRpcError(-32700, "Parse error: the body is not JSON");
+
+// The SDK's record parser drops __proto__. Keep the original keys for each tool's strict schema.
+const callParams = CallToolRequestSchema.shape.params;
+const strictToolRequestSchema = CallToolRequestSchema.extend({
+  params: callParams.extend({
+    arguments: z
+      .custom<Record<string, unknown>>(
+        (value) => callParams.shape.arguments.safeParse(value).success,
+      )
+      .optional(),
+  }),
+});
 
 export interface SessionTools {
   relay?: (options: RelayOptions) => void;
@@ -133,6 +146,7 @@ interface Served {
 
 /** The MCP library passes data of a request to its handlers only in `req.auth`, so these travel in its `extra`. */
 interface RequestEnds {
+  scrubGrant: (text: string) => string;
   closed: AbortSignal;
   answered: Promise<void>;
 }
@@ -216,6 +230,10 @@ export class ToolsEndpoint {
     });
     options.log(`Serving tools to agents at ${endpoint.url}`);
     return endpoint;
+  }
+
+  containsToken(text: string): boolean {
+    return this.#tokens.contains(text);
   }
 
   /** Serves a catalogue. Before this, no token is live, so every call is refused. */
@@ -402,7 +420,12 @@ export class ToolsEndpoint {
         resolve();
       });
     });
-    const ends: RequestEnds = { closed: closed.signal, answered };
+    const ends: RequestEnds = {
+      closed: closed.signal,
+      answered,
+      scrubGrant: (text) =>
+        text.replaceAll(req.headers.authorization!.slice("Bearer ".length), "[secret]"),
+    };
     const authed = Object.assign(req, {
       auth: { token: "", clientId: grant.session, scopes: [], extra: { ends } },
     });
@@ -455,7 +478,7 @@ export class ToolsEndpoint {
       ),
     }));
     server.setRequestHandler(
-      CallToolRequestSchema,
+      strictToolRequestSchema,
       async (request, extra): Promise<CallToolResult> => {
         const ends = extra.authInfo?.extra?.ends as RequestEnds | undefined;
         const signal =
@@ -464,7 +487,7 @@ export class ToolsEndpoint {
           name: request.params.name,
           args: request.params.arguments,
           signal,
-          ...(ends && { answered: ends.answered }),
+          ...(ends && { answered: ends.answered, scrubGrant: ends.scrubGrant }),
           load: (names) => {
             const listed = new Set([...catalogue.core.map((entry) => entry.name), ...loaded]);
             const added = names.filter((name) => !listed.has(name) && catalogue.entries.has(name));

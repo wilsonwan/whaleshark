@@ -63,6 +63,9 @@ export function useSessionServers(): void {
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const needsFakePacing = () =>
+  expect.getState().testPath?.endsWith("sessions-server.test.ts") === true;
+
 /**
  * Starts a server through the test entry with a setup, or through the production entry, and waits
  * until it listens. `env` is added to the server's environment.
@@ -72,7 +75,13 @@ export async function start(
   env: Record<string, string> = {},
 ): Promise<ServerProcess> {
   const args = ["run", "--data-dir", dataDir];
-  const options = { env: { HOME: home, ...env } };
+  const options = {
+    env: {
+      HOME: home,
+      ...(needsFakePacing() ? {} : { WHALESHARK_FAKE_PACED: "0" }),
+      ...env,
+    },
+  };
   const server =
     setup === "production" ? startServer(args, options) : startTestServer(setup, args, options);
   await server.waitForLog(/^Listening on /m);
@@ -166,15 +175,11 @@ export async function waitForState(
   from = 0,
   timeoutMs = 30_000,
 ): Promise<void> {
-  const start = Date.now();
-  while (!states(client, session, from).includes(state)) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        `Timed out waiting for ${state}: ${states(client, session, from).join(", ")}`,
-      );
-    }
-    await sleep(20);
-  }
+  await client.waitForChange(
+    () => (states(client, session, from).includes(state) ? true : undefined),
+    timeoutMs,
+    () => `Timed out waiting for ${state}: ${states(client, session, from).join(", ")}`,
+  );
 }
 
 /** Sends a message and waits until the turn has ended, in any state but `working`. */
@@ -185,14 +190,15 @@ export async function turn(
 ): Promise<SessionState> {
   const from = client.events.length;
   await client.client.call("sessions.send", { session, text });
-  const start = Date.now();
-  for (;;) {
-    const seen = states(client, session, from);
-    const last = seen.at(-1);
-    if (seen.length >= 2 && last !== "working") return last as SessionState;
-    if (Date.now() - start > 30_000) throw new Error(`The turn did not end: ${seen.join(", ")}`);
-    await sleep(20);
-  }
+  return client.waitForChange(
+    () => {
+      const seen = states(client, session, from);
+      const last = seen.at(-1);
+      return seen.length >= 2 && last !== "working" ? (last as SessionState) : undefined;
+    },
+    30_000,
+    () => `The turn did not end: ${states(client, session, from).join(", ")}`,
+  );
 }
 
 /** Every item of a session's timeline, read page by page. */
@@ -237,14 +243,53 @@ export async function waitUntilGone(pid: number, timeoutMs = 5000): Promise<void
   }
 }
 
-export async function waitForAgentItem(client: ProtocolClient, session: string): Promise<void> {
-  const start = Date.now();
-  while (
-    !kinds((await client.client.call("timeline.fetch", { session })).items).includes("agent")
-  ) {
-    if (Date.now() - start > 10_000) throw new Error("No agent message arrived");
-    await sleep(50);
+async function waitForTimeline<T>(
+  session: string,
+  read: () => Promise<T | undefined>,
+  timeoutMs: number,
+  describe: () => string,
+): Promise<T> {
+  const initial = await read();
+  if (initial !== undefined) return initial;
+  const watcher = await connectProtocolClient(socketPath);
+  try {
+    await watcher.client.call("timeline.subscribe", { session });
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      let seen = watcher.events.length;
+      const value = await read();
+      if (value !== undefined) return value;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(describe());
+      await watcher.waitForChange(
+        () => {
+          for (; seen < watcher.events.length; seen++) {
+            const event = watcher.events[seen];
+            if (event?.name === "timeline.changed" && event.data.session === session) {
+              return true;
+            }
+          }
+          return undefined;
+        },
+        remaining,
+        describe,
+      );
+    }
+  } finally {
+    watcher.close();
   }
+}
+
+export async function waitForAgentItem(client: ProtocolClient, session: string): Promise<void> {
+  await waitForTimeline(
+    session,
+    async () =>
+      kinds((await client.client.call("timeline.fetch", { session })).items).includes("agent")
+        ? true
+        : undefined,
+    10_000,
+    () => "No agent message arrived",
+  );
 }
 
 export type RequestItem = Extract<KnownItem, { kind: "request" }>;
@@ -255,17 +300,19 @@ export async function waitForOpenRequests(
   count = 1,
   timeoutMs = 30_000,
 ): Promise<RequestItem[]> {
-  const start = Date.now();
-  for (;;) {
-    const open = known(await timeline(client, session)).filter(
-      (item): item is RequestItem => item.kind === "request" && item.outcome === "open",
-    );
-    if (open.length >= count) return open;
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(`${open.length} of ${count} requests open in session ${session}`);
-    }
-    await sleep(20);
-  }
+  let latest = 0;
+  return waitForTimeline(
+    session,
+    async () => {
+      const open = known(await timeline(client, session)).filter(
+        (item): item is RequestItem => item.kind === "request" && item.outcome === "open",
+      );
+      latest = open.length;
+      return open.length >= count ? open : undefined;
+    },
+    timeoutMs,
+    () => `${latest} of ${count} requests open in session ${session}`,
+  );
 }
 
 interface EntityData {

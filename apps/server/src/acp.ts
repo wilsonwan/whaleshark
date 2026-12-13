@@ -740,6 +740,7 @@ class AcpSession implements AdapterSession {
         log: open.log,
         rawLog: (text) => link.stderr(text),
         processes: open.processes,
+        clock: this.#clock,
         onOutput: (text) => link.push(text),
         onOutputEnd: () => {
           this.#outputEnded = true;
