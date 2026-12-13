@@ -1620,7 +1620,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | Method             | Params                                                                                     | Result                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `terminals.list`   | `target`: optional, a project or a session, as in `git.status`. `watch`: optional boolean. | `terminals`: every terminal, or the target's, oldest first.                         |
-| `terminals.create` | `target`, `cols`, `rows`.                                                                  | `terminal`: the new one.                                                            |
+| `terminals.create` | `target`, `cols`, `rows`, optional `job`.                                                  | `terminal`: the new one.                                                            |
 | `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
 | `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
 | `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
@@ -1663,6 +1663,10 @@ While a connection holds more than 1 MiB of unsent output, the server sends it n
 | A snapshot               | 4 MiB                                |
 | Output in one data frame | 64 KiB                               |
 | Open transfers           | 16 per connection, 256 on the server |
+
+A session terminal may carry a `job` name of 1 to 60 Unicode code points without controls or lone surrogates. The name appears on creation, listing and changes. Up to four jobs count toward the eight terminals, including exited jobs until closed. A fifth gives `too_many_terminals`. A host without job support gives `terminals_unavailable` for jobs.
+
+Shell exit, manual close or loss sends the session a user item with `automatic: "job-ended"`, the terminal id as `automaticId` and no sender. During a turn it queues a follow-up. The report includes up to 50 lines (8 KiB) of screen and scrollback. On refusal or worktree closure the session gets a notice. Archive suppresses pending reports. The terminal tools retain the last 20 closed reports.
 
 A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.create` answers `too_many_terminals`, and over a limit of transfers, `terminals.attach` answers `too_many_attachments`. `exited` and `lost` terminals count until closed. The other codes are `terminals_unavailable`, `terminal_busy` and `terminal_exited`, in "Error codes". A message never carries a path, a command, an environment value or anything the shell printed.
 

@@ -158,3 +158,24 @@ test("the handover migration backs up existing sessions and indexes their first 
       .get("s")?.detail,
   ).toContain("first_user_message");
 });
+
+test("back up the preceding schema before retaining terminal jobs", async () => {
+  const folder = await temporaryFolder();
+  onTestFinished(folder.remove);
+  const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
+  const version = migrations.findIndex(
+    (m) => m.name === "retain terminal jobs and queued job reports",
+  );
+  const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
+  previous.db.close();
+  const { db, backupsFolder } = await openStorage({ ...options, migrations });
+  onTestFinished(() => db.close());
+  const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
+    readOnly: true,
+  });
+  onTestFinished(() => backup.close());
+  expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(version);
+  expect(backup.prepare("PRAGMA table_info(terminal_jobs)").all()).toHaveLength(0);
+  expect(db.prepare("SELECT * FROM terminal_jobs").all()).toEqual([]);
+  expect(db.prepare("SELECT job_id FROM queue_entries").all()).toEqual([]);
+});

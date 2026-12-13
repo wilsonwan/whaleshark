@@ -449,6 +449,31 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 25,
+    name: "retain terminal jobs and queued job reports",
+    run(db) {
+      db.exec(`
+        ALTER TABLE queue_entries ADD COLUMN job_id TEXT;
+        CREATE TABLE terminal_jobs (
+          id TEXT PRIMARY KEY,
+          session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created INTEGER NOT NULL,
+          state TEXT NOT NULL DEFAULT 'running',
+          ended INTEGER,
+          code INTEGER,
+          signal TEXT,
+          output TEXT,
+          removed INTEGER NOT NULL DEFAULT 0,
+          closed INTEGER NOT NULL DEFAULT 0,
+          suppressed INTEGER NOT NULL DEFAULT 0,
+          told INTEGER NOT NULL DEFAULT 0
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX session_jobs ON terminal_jobs(session, closed, ended, id);
+      `);
+    },
+  },
 ];
 
 /**

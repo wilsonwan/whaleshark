@@ -13,6 +13,7 @@ import {
   preamble,
   terminalIdSchema,
   terminalSchema,
+  jobNameSchema,
   terminalTargetSchema,
   type Terminal,
   type TerminalStartedBy,
@@ -30,7 +31,7 @@ export const maxReadLines = 1000;
 export const terminalsLogName = "terminals.log";
 
 /** A terminal as the host keeps it: the package's terminal, and the number its output frames carry. */
-export type HostTerminal = Terminal & { number: number };
+export type HostTerminal = Terminal & { number: number; exitedAt?: number };
 
 export type TerminalSize = { cols: number; rows: number };
 
@@ -39,6 +40,7 @@ export type HostRequest =
       op: "create";
       target: Terminal["target"];
       name: string;
+      job?: string;
       folder: string;
       shell: string;
       env: Record<string, string>;
@@ -82,7 +84,7 @@ export type ServerMessage =
 export type HostError = { code: string; message: string };
 
 export type HostMessage =
-  | { type: "hello"; hostProtocol: number; pid: number; terminals: HostTerminal[] }
+  | { type: "hello"; hostProtocol: number; pid: number; jobs?: boolean; terminals: HostTerminal[] }
   | { type: "reply"; id: number; result: unknown }
   | { type: "reply"; id: number; error: HostError }
   /** A terminal changed on its own: a new title, or the shell exited. */
@@ -186,7 +188,13 @@ function isEnvironment(value: unknown): value is Record<string, string> {
 export function parseHostTerminal(value: unknown): HostTerminal | undefined {
   if (!isRecord(value) || !isNumber(value.number)) return undefined;
   const parsed = terminalSchema.safeParse(value);
-  return parsed.success ? { ...parsed.data, number: value.number } : undefined;
+  return parsed.success
+    ? {
+        ...parsed.data,
+        number: value.number,
+        ...(isCount(value.exitedAt) && { exitedAt: value.exitedAt }),
+      }
+    : undefined;
 }
 
 function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
@@ -196,6 +204,8 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
       const { name, folder, shell, env, startedBy } = value;
       if (
         !target.success ||
+        (value.job !== undefined &&
+          (!target.data.session || !jobNameSchema.safeParse(value.job).success)) ||
         typeof name !== "string" ||
         typeof folder !== "string" ||
         typeof shell !== "string" ||
@@ -208,6 +218,7 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
       return {
         op: "create",
         target: target.data,
+        ...(typeof value.job === "string" && { job: value.job }),
         name,
         folder,
         shell,
@@ -287,6 +298,7 @@ export function parseHostMessage(value: Record<string, unknown>): HostMessage | 
         type: "hello",
         hostProtocol: version as number,
         pid,
+        ...(value.jobs === true && { jobs: true }),
         terminals: parsed as HostTerminal[],
       };
     }

@@ -57,7 +57,7 @@ class RequestError extends Error {
 
 /**
  * The terminal host: it owns every terminal of one data folder and serves them to one server at a
- * time on `terminals.sock`. It exits 60 seconds after its last running terminal ends.
+ * time on `terminals.sock`. It exits 60 seconds after its last running terminal ends and all jobs close.
  */
 export class TerminalHost {
   #options: HostOptions;
@@ -159,6 +159,7 @@ export class TerminalHost {
     socket.write(
       encodeHostMessage({
         type: "hello",
+        jobs: true,
         hostProtocol: this.#version,
         pid: process.pid,
         terminals: [...this.#terminals.values()].map(({ record }) => record),
@@ -288,6 +289,7 @@ export class TerminalHost {
       number,
       target: request.target,
       name: request.name,
+      job: request.job,
       title: null,
       folder: request.folder,
       startedBy: request.startedBy,
@@ -350,6 +352,7 @@ export class TerminalHost {
 
   #changed(terminal: HostedTerminal): void {
     if (terminal.record.state === "exited") {
+      terminal.record.exitedAt ??= this.#clock.now();
       const exit = terminal.record.exit;
       this.#options.log(
         `Terminal ${terminal.record.id} exited with ${exit?.signal === null ? `code ${exit.code}` : `signal ${exit?.signal}`}`,
@@ -360,7 +363,9 @@ export class TerminalHost {
   }
 
   #checkIdle(): void {
-    const running = [...this.#terminals.values()].some(({ record }) => record.state === "running");
+    const running = [...this.#terminals.values()].some(
+      ({ record }) => record.state === "running" || record.job !== undefined,
+    );
     if (running) {
       this.#clock.clearTimeout(this.#idleTimer);
       this.#idleTimer = undefined;

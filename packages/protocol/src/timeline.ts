@@ -459,7 +459,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user"),
     from: sessionAttributionSchema.optional(),
-    automatic: z.enum(["limit-reset", "schedule"]).optional(),
+    automatic: z.enum(["limit-reset", "schedule", "job-ended"]).optional(),
     automaticId: z
       .string()
       .regex(/^[A-Za-z0-9_-]{1,64}$/)

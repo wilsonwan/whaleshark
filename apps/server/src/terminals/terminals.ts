@@ -3,6 +3,7 @@ import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   errorCode,
+  jobNameSchema,
   maxConnectionAttachments,
   maxServerAttachments,
   maxTerminalFrameBytes,
@@ -39,6 +40,7 @@ import {
   type ReadResult,
   type TerminalSize,
 } from "./host-protocol.ts";
+import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
 
@@ -58,7 +60,10 @@ export type Target = Terminal["target"];
 /** Something that sends events to one connection: a `Call`'s `sendEvent`. */
 export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => void;
 
+export const unsupportedJobs = "This terminal host does not support jobs.";
+
 export interface TerminalsOptions {
+  checkCreate?: (session: string, job: boolean) => void;
   /** The data folder, by its real path. */
   dataDir: string;
   log: (line: string) => void;
@@ -73,6 +78,7 @@ export interface TerminalsOptions {
 
 interface Entry {
   terminal: Terminal;
+  exitedAt?: number;
   number: number | undefined;
   attachments: Set<Attachment>;
   lastChangeAt: number | undefined;
@@ -108,6 +114,13 @@ type HostState =
  * with the connections attached to each.
  */
 export class Terminals {
+  jobs?: TerminalJobs;
+  #supportsJobs = false;
+
+  exitedAt(id: string) {
+    return this.#entries.get(id)?.exitedAt;
+  }
+
   #options: TerminalsOptions;
   #socketPath: string;
   #host: HostState = { kind: "none" };
@@ -168,8 +181,9 @@ export class Terminals {
     size: TerminalSize,
     startedBy: TerminalStartedBy,
     signal?: AbortSignal,
+    job?: string,
   ): Promise<Terminal> {
-    const created = this.#creating.then(() => this.#create(target, size, startedBy, signal));
+    const created = this.#creating.then(() => this.#create(target, size, startedBy, signal, job));
     const done = created.catch(() => {});
     this.#creating = done;
     const { session } = target;
@@ -203,8 +217,10 @@ export class Terminals {
   }
 
   /** Hangs up a terminal's shell and removes it; an exited or lost one is only removed. */
-  async close(id: string): Promise<void> {
+  async close(id: string, removal = false): Promise<void> {
     const entry = this.#get(id);
+    if (entry.terminal.job && entry.terminal.state === "lost") await this.settled();
+    if (entry.terminal.job) await this.jobs?.beforeClose({ ...entry.terminal }, removal);
     if (entry.number !== undefined && this.#host.kind === "connected") {
       await this.#host.connection.request({ op: "close", terminal: id }).catch((error: unknown) => {
         if (!(error instanceof MethodError && error.code === errorCode.notFound)) throw error;
@@ -212,6 +228,7 @@ export class Terminals {
     }
     if (this.#entries.get(id) !== entry) return;
     this.#remove(entry);
+    if (entry.terminal.job) this.jobs?.closed(id);
     this.#options.log(`Closed terminal ${id} of ${targetText(entry.terminal.target)}`);
   }
 
@@ -350,17 +367,41 @@ export class Terminals {
     size: TerminalSize,
     startedBy: TerminalStartedBy,
     signal?: AbortSignal,
+    job?: string,
   ): Promise<Terminal> {
     signal?.throwIfAborted();
     await this.settled();
     if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
+    if (job !== undefined && (!target.session || !jobNameSchema.safeParse(job).success))
+      throw new MethodError(errorCode.invalidParams, "A job needs a session and a valid name.");
+    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined);
     const folder = await this.#options.folder(target);
     const env = { ...(await this.#options.environment()) };
     signal?.throwIfAborted();
     const connection = await this.#ensureHost();
     signal?.throwIfAborted();
+    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined);
     const entries = [...this.#entries.values()];
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
+    if (job !== undefined) {
+      if (!this.#supportsJobs) throw unavailable(unsupportedJobs);
+      if (ofTarget.filter((e) => e.terminal.job).length >= 4)
+        throw new MethodError(
+          errorCode.tooManyTerminals,
+          "A session can have at most 4 open job terminals. Close one first.",
+        );
+      job = this.jobs?.name(target.session!, job) ?? job;
+    }
+    if (startedBy === "agent" && ofTarget.length >= maxTerminalsPerTarget) {
+      const oldest = ofTarget.find(
+        ({ terminal }) => terminal.startedBy === "agent" && terminal.state === "exited",
+      );
+      if (oldest) {
+        await this.close(oldest.terminal.id);
+        signal?.throwIfAborted();
+        return this.#create(target, size, startedBy, signal, job);
+      }
+    }
     if (entries.length >= maxTerminals) {
       throw new MethodError(
         errorCode.tooManyTerminals,
@@ -386,15 +427,18 @@ export class Terminals {
         shell: this.#options.shell(),
         env,
         startedBy,
-        ...size,
+        cols: size.cols,
+        rows: size.rows,
+        job,
       },
       (result) => {
         const record = parseHostTerminal(result.terminal);
-        if (record !== undefined) entry = this.#add(record);
+        if (record !== undefined && record.job === job) entry = this.#add(record);
       },
     );
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (signal?.aborted) {
+      if (entry.terminal.job) this.jobs?.cancel(entry.terminal.id);
       await this.close(entry.terminal.id);
       throw signal.reason;
     }
@@ -404,14 +448,16 @@ export class Terminals {
   }
 
   #add(record: HostTerminal): Entry {
-    const { number, ...terminal } = record;
+    const { number, exitedAt, ...terminal } = record;
     const entry: Entry = {
       terminal,
+      exitedAt,
       number,
       attachments: new Set(),
       lastChangeAt: undefined,
       changeTimer: undefined,
     };
+    this.jobs?.track(terminal);
     this.#entries.set(terminal.id, entry);
     this.#byNumber.set(number, entry);
     this.#waits.track(terminal.id, terminal.offset);
@@ -423,7 +469,8 @@ export class Terminals {
       this.#detach(attachment);
       attachment.transfers.close(attachment.transfer);
     }
-    const { number, ...terminal } = record;
+    const { number, exitedAt, ...terminal } = record;
+    entry.exitedAt = exitedAt;
     entry.number = number;
     this.#byNumber.set(number, entry);
     if (terminal.exit === undefined) delete entry.terminal.exit;
@@ -448,7 +495,8 @@ export class Terminals {
 
   #update(entry: Entry, record: HostTerminal, now: boolean): void {
     if (this.#entries.get(record.id) !== entry) return;
-    const { number: _, offset: __, ...fields } = record;
+    const { number: _, offset: __, exitedAt, ...fields } = record;
+    entry.exitedAt = exitedAt;
     if (fields.exit === undefined) delete entry.terminal.exit;
     Object.assign(entry.terminal, fields);
     if (now) this.#broadcast(entry);
@@ -531,11 +579,13 @@ export class Terminals {
       return;
     }
     this.#host = { kind: "connected", connection, pid: hello.pid };
+    this.#supportsJobs = hello.jobs === true;
     for (const record of hello.terminals) {
       const known = this.#entries.get(record.id);
       if (known === undefined) this.#add(record);
       else if (known.number === undefined) this.#revive(known, record);
     }
+    if (this.jobs?.ready) this.jobs.reconcile();
     this.#options.log(
       how === "adopted"
         ? `Adopted the terminal host, pid ${hello.pid}, with ${hello.terminals.length} terminals`
@@ -842,6 +892,13 @@ export class Terminals {
     const held = [...this.#byNumber.values()];
     this.#byNumber.clear();
     this.#options.log(`The terminal host, pid ${host.pid}, ended; ${held.length} terminals lost`);
+    if (this.jobs && held.some((e) => e.terminal.job)) {
+      const ready = this.#adopt();
+      this.#host = { kind: "connecting", ready };
+      void ready.then((connection) => {
+        if (!connection) this.jobs?.reconcile();
+      });
+    }
     for (const entry of held) {
       entry.number = undefined;
       entry.terminal.state = "lost";
