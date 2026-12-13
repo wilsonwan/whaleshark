@@ -105,6 +105,7 @@ internal class ServerDialogs {
             SideEffect { move(null) }
             return
         }
+        CoverConversation()
         key(dialog.page == ServerPage.ANYWAY) {
             Dialog(
                 onDismissRequest = ::back,

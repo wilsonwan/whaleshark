@@ -14,7 +14,11 @@ const val MAX_ENTITIES = 10_000
 const val MAX_HELD_EVENTS = 10_000
 
 /** [cursor] is null until a reply was applied. [entities] is read-only. */
-data class DirectorySnapshot(val cursor: Cursor?, val entities: Map<EntityKey, Entity>)
+data class DirectorySnapshot(
+    val cursor: Cursor?,
+    val entities: Map<EntityKey, Entity>,
+    val unreadSince: Map<String, Long> = emptyMap(),
+)
 
 /** [revision] changes even when a busy or unknown interval ends before the next collection. */
 data class DirectoryActivity(
@@ -302,13 +306,23 @@ class DirectoryStore(private val scope: CoroutineScope) {
     }
 
     private fun apply(cursor: Cursor, entities: List<Entity>, reset: Boolean): OutsideLock? {
-        val next = if (reset) HashMap() else HashMap(snapshot.value.entities)
+        val old = snapshot.value
+        val next = if (reset) HashMap() else HashMap(old.entities)
+        val unreadSince = if (reset) HashMap() else HashMap(old.unreadSince)
         for (entity in entities) {
             if (next.size == MAX_ENTITIES && entity.key !in next) return tooManyEntities()
             if (entity.busy()) revision++
+            val session = entity.data as? EntityData.Session
+            if (session != null) {
+                val previous = next[entity.key]?.data as? EntityData.Session
+                // The wire only carries a boolean. Marking activity unread by hand publishes
+                // a new session version with the same visible fields.
+                if (!session.unread) unreadSince.remove(entity.id)
+                else if (previous?.unread != true || previous == session)
+                    unreadSince[entity.id] = entity.seq
+            }
             next[entity.key] = entity
         }
-        val old = snapshot.value
         fun lostWork(entity: Entity): Boolean {
             if (!entity.busy()) return false
             val replacement = next[entity.key] ?: return true
@@ -324,7 +338,12 @@ class DirectoryStore(private val scope: CoroutineScope) {
             return null
         }
         busy = next.values.any { it.busy() }
-        mutableSnapshot.value = DirectorySnapshot(cursor, Collections.unmodifiableMap(next))
+        mutableSnapshot.value =
+            DirectorySnapshot(
+                cursor,
+                Collections.unmodifiableMap(next),
+                Collections.unmodifiableMap(unreadSince),
+            )
         return null
     }
 }

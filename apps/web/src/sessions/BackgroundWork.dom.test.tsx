@@ -1,3 +1,4 @@
+import { placeNative } from "../shell/place-native";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands/registry";
@@ -198,4 +199,22 @@ test("Stop during a request confirms again after failure and is immediate after 
   await closed();
   await user.click(stop());
   expect(action).toHaveBeenCalledTimes(2);
+});
+
+test("the Stop confirmation hides native contents until cancellation", async () => {
+  const { user } = startApp({ sessions: [working()] });
+  await openSession();
+  const place = vi.fn();
+  const off = placeNative(document.body, place);
+  try {
+    expect(place.mock.calls.at(-1)?.[0]).toBeTruthy();
+    await user.click(stop());
+    const dialog = await confirm();
+    await waitFor(() => expect(place).toHaveBeenLastCalledWith(null));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await closed();
+    await waitFor(() => expect(place.mock.calls.at(-1)?.[0]).toBeTruthy());
+  } finally {
+    off();
+  }
 });

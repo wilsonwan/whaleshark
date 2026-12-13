@@ -718,6 +718,7 @@ export function ApprovalsPanel({
     <section
       ref={root}
       aria-labelledby={titleId}
+      data-request-panel=""
       onFocus={() => (hadFocus.current = true)}
       onBlur={(event) => {
         const next = event.relatedTarget;

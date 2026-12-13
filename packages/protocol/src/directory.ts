@@ -35,6 +35,7 @@ export const runOutcomeSchema = z.enum([
   "sent",
   "skipped",
   "missed",
+  "no-work",
   "failed",
   "interrupted",
 ]);

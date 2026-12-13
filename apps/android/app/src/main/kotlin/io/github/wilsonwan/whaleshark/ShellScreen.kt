@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
@@ -15,9 +16,12 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -56,6 +60,7 @@ internal fun Header(
             Box {
                 Action("Menu", "menu-$title") { open = true }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    CoverConversation()
                     for ((label, action) in menu) DropdownMenuItem(
                         text = { Text(label) },
                         onClick = {
@@ -72,6 +77,7 @@ internal fun Header(
 
 @Composable
 internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
         text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
@@ -82,6 +88,9 @@ internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confir
 
 @Composable
 internal fun ShellScreen(shell: Shell) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
+    val activity = LocalActivity.current as? MainActivity
+    val window = LocalWindowInfo.current
     val machines by shell.machines.collectAsState()
     val message by shell.message.collectAsState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -252,6 +261,20 @@ internal fun ShellScreen(shell: Shell) {
                                                 ) {
                                                     over = null
                                                     session = it
+                                                    current.sessions?.let { source ->
+                                                        source.selected.value = it
+                                                        source.reads.open(it) {
+                                                            source.page?.store?.session != it &&
+                                                                window.isWindowFocused &&
+                                                                lifecycle.value ==
+                                                                    Lifecycle.State.RESUMED &&
+                                                                activity?.covers == 0 &&
+                                                                machine?.sessions === source &&
+                                                                session == it &&
+                                                                over == null &&
+                                                                management == null
+                                                        }
+                                                    }
                                                 }
                                             }
                                             if (creating && current.sessions != null)

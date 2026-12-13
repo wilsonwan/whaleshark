@@ -35,6 +35,32 @@ class DirectoryTest {
     }
 
     @Test
+    fun listFieldsAreOptionalAndTimesAreNullableSafeCounts() {
+        val old = readSession()
+        assertEquals(false, old.unread)
+        assertEquals(
+            old,
+            readSession(
+                ""","unread":false,"snoozedUntil":null,"pinnedAt":null,"archivedAt":null"""
+            ),
+        )
+        assertEquals(
+            old.copy(unread = true, pinnedAt = 0, snoozedUntil = MAX_SAFE_INTEGER),
+            readSession(""","unread":true,"pinnedAt":0,"snoozedUntil":$MAX_SAFE_INTEGER"""),
+        )
+        assertEquals(
+            old.copy(archivedAt = 1),
+            readSession(""","pinnedAt":2,"snoozedUntil":3,"archivedAt":1"""),
+        )
+        for (field in listOf("pinnedAt", "snoozedUntil", "archivedAt")) {
+            for (bad in listOf("-1", "0.5", "9007199254740992", "\"1\"")) assertFails(
+                session(""","$field":$bad""")
+            )
+        }
+        for (bad in listOf("null", "1", "\"true\"")) assertFails(session(""","unread":$bad"""))
+    }
+
+    @Test
     fun readsEachKind() {
         val entities =
             read(
