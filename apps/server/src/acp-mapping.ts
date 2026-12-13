@@ -128,8 +128,12 @@ export class AcpMapping {
   #compactions: AcpCompactions;
   #usage?: AcpUsage;
 
-  startUsage(session: string, open: AdapterOpenOptions) {
-    this.#usage ??= new AcpUsage(session, open);
+  promptUsage(result: unknown) {
+    this.#usage?.prompt(result);
+  }
+
+  startUsage(session: string, open: AdapterOpenOptions, promptUsage?: AcpHooks["promptUsage"]) {
+    this.#usage ??= new AcpUsage(session, open, promptUsage);
     this.#usage.start(this.#modelId);
   }
 

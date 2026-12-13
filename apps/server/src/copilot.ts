@@ -1,3 +1,4 @@
+import { copilotUsage, copilotLimits } from "./copilot-usage.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
@@ -53,6 +54,9 @@ export const copilot: AcpHooks = {
     const report = isObject(meta) ? meta["github.com/copilot"] : undefined;
     return !isObject(report) || report.interactive !== false;
   },
+  promptUsage: copilotUsage,
+  limitsEnv: { CI: "true" },
+  readLimits: copilotLimits,
   commands: true,
   compactCommand: "compact",
   contextUsage: true,

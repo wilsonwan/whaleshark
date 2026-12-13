@@ -1097,6 +1097,15 @@ export const testSetups: Record<string, ServerSetup> = {
   grok: withAdapters([
     acpAdapter(grok, { locate: () => acpStandIn({ version: grokStandInVersion }) }),
   ]),
+  "copilot-usage": withAdapters([
+    acpAdapter(copilot, {
+      locate: () =>
+        acpStandIn({
+          version: copilotStandInVersion,
+          capabilities: ["load", "close", "conversation"],
+        }),
+    }),
+  ]),
   "copilot-conversation": onlyAcp({
     capabilities: ["resume", "close", "conversation", "image", "http", "delete"],
   }),

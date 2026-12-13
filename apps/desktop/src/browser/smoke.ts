@@ -9,12 +9,14 @@ import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createSecureServer } from "node:http2";
-import { createServer as createListener, type Server } from "node:net";
+import type { Server } from "node:net";
+import { createServer as createListener } from "node:https";
 import { join } from "node:path";
 import { isolatedView, restrictPageSession } from "../page-view";
 import { prepareResolver } from "../page-test-resolver";
 import { namesInLog, logLimit } from "../page-log";
 import { placeView } from "../view-placement";
+import { observeDnsQuery, checkDnsLog } from "./smoke-dns";
 import { destination } from "./address";
 import { pin, requests, sink, guard, keepDocument } from "./network";
 
@@ -60,11 +62,16 @@ async function dnsControl(
   name: string,
   log: string,
   resolver: number,
+  tls: ReturnType<typeof fixture>,
   load: () => Promise<void>,
 ) {
-  // Page load can finish before Chromium dispatches a speculative lookup.
-  // A separate resolver port keeps a previous hint's A and HTTPS queries apart.
-  const listener = createListener((socket) => socket.destroy());
+  // Changing the resolver also triggers Chromium's own DNS probes.
+  const listener = createListener(tls, (req, res) => {
+    if (req.method === "POST" && req.url === "/dns-query")
+      observeDnsQuery(req, name, () => listener.emit("matched"));
+    req.on("end", () => res.writeHead(404, { Connection: "close" }).end());
+    req.resume();
+  });
   const address = await listen(listener);
   const expected = "Expected DNS control lookup for " + source + " dns-prefetch";
   try {
@@ -72,7 +79,7 @@ async function dnsControl(
     await netLog.startLogging(log, { captureMode: "everything", maxFileSize: logLimit });
     try {
       const signal = AbortSignal.timeout(10_000);
-      const lookup = once(listener, "connection", { signal });
+      const lookup = once(listener, "matched", { signal });
       await Promise.all([load(), lookup]).catch((error: unknown) => {
         if (signal.aborted) throw new Error(expected, { cause: error });
         throw error;
@@ -80,7 +87,7 @@ async function dnsControl(
     } finally {
       await netLog.stopLogging();
     }
-    assert(namesInLog(log).includes(name), expected);
+    checkDnsLog(namesInLog(log), name, true, expected);
   } finally {
     prepareResolver(app, resolver);
     listener.close();
@@ -155,7 +162,7 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
           const url = secure + "/" + source + "/" + rel + "/" + host;
           if (guarded) names.push(name);
           else if (dns && named && source !== "early") {
-            await dnsControl(source, name, log, resolver, () => wc.loadURL(url));
+            await dnsControl(source, name, log, resolver, tls, () => wc.loadURL(url));
             continue;
           }
           // Electron delegates ordinary preconnect hints to the embedder. Only
@@ -435,7 +442,7 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   await netLog.stopLogging();
   await quietFailures(p, origin);
   const lookups = namesInLog(log);
-  for (const name of names) assert(!lookups.includes(name));
+  for (const name of names) checkDnsLog(lookups, name, false);
   for (const server of [target, source, hints]) server.close();
   proxy.close();
 }

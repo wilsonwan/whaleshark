@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { killGraceMs, killProcessGroup } from "./agent-process.ts";
+import { limitsExchange, type LimitsExchange } from "./limits-exchange.ts";
 
+const maxStdout = 256 * 1024;
 const failed = "Could not read the plan limits.";
 
 async function waitForGroup(pid: number) {
@@ -27,6 +29,7 @@ export async function limitsCommand(
   prefix: string,
   environment: (folder: string) => NodeJS.ProcessEnv,
   stderrEncoding: "utf-8" | "bytes",
+  exchange?: LimitsExchange,
 ) {
   signal.throwIfAborted();
   const folder = await mkdtemp(join(tmpdir(), prefix));
@@ -35,7 +38,7 @@ export async function limitsCommand(
     const child = spawn(command, args, {
       cwd: folder,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [exchange ? "pipe" : "ignore", "pipe", "pipe"],
       env: environment(folder),
     });
     const chunks: Buffer[] = [];
@@ -48,17 +51,38 @@ export async function limitsCommand(
     };
     const stop = () => {
       invalid = true;
+      child.stdin?.destroy();
       kill();
     };
     signal.addEventListener("abort", stop, { once: true });
     child.once("error", stop);
     child.once("exit", kill);
-    child.stdout.on("error", stop).on("data", (chunk: Buffer) => {
+    let conversation: ReturnType<typeof limitsExchange> | undefined;
+    if (exchange && child.stdin) {
+      child.stdin.on("error", stop);
+      try {
+        conversation = limitsExchange(exchange, child.stdin, maxStdout);
+      } catch {
+        stop();
+      }
+    }
+    if (conversation)
+      child.stdout!.once("end", () => {
+        if (!child.stdin?.writableEnded) stop();
+      });
+    child.stdout!.on("error", stop).on("data", (chunk: Buffer) => {
       stdout += chunk.length;
-      if (stdout > 256 * 1024) stop();
-      else chunks.push(chunk);
+      if (invalid) return;
+      if (stdout > maxStdout) stop();
+      else if (conversation) {
+        try {
+          conversation.receive(chunk);
+        } catch {
+          stop();
+        }
+      } else chunks.push(chunk);
     });
-    child.stderr.on("error", stop).on("data", (chunk: Buffer) => {
+    child.stderr!.on("error", stop).on("data", (chunk: Buffer) => {
       stderr += chunk.length;
       if (stderr > 64 * 1024) stop();
       else if (stderrEncoding === "utf-8") diagnostics.push(chunk);
@@ -69,7 +93,7 @@ export async function limitsCommand(
     if (signal.aborted || invalid || code !== 0) throw new Error(failed);
     const decoder = new TextDecoder("utf-8", { fatal: true });
     if (diagnostics.length) decoder.decode(Buffer.concat(diagnostics));
-    return decoder.decode(Buffer.concat(chunks));
+    return conversation ? conversation.finish() : decoder.decode(Buffer.concat(chunks));
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
