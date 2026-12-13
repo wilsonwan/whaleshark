@@ -150,6 +150,30 @@ internal fun ForgeDetailPane(
                 folded[thread.id] = !open
             }
             if (open) {
+                val pending by store.work.pending.collectAsState()
+                val here = store.place(view)
+                for (action in
+                    listOf(
+                        ForgeOperation.REPLY,
+                        ForgeOperation.RESOLVE,
+                        ForgeOperation.UNRESOLVE,
+                    )) if (selection.pull?.offers(action, thread.id) == true) {
+                    val focusReply = remember(thread.id, action) { FocusRequester() }
+                    val enabledAction =
+                        here != null && store.ready(view) && pending.none { it.conflicts(here) }
+                    Box(Modifier.focusRequester(focusReply)) {
+                        Action(action.label, "write-$action-${thread.id}", enabledAction) {
+                            store.begin(action, view, thread = thread.id)
+                        }
+                    }
+                    if (action == ForgeOperation.REPLY && view.restoreThread == thread.id)
+                        LaunchedEffect(view.visit) {
+                            withFrameNanos {}
+                            if (enabledAction && store.state.value.visit == view.visit)
+                                focusReply.requestFocus()
+                            store.restoredThread()
+                        }
+                }
                 for (note in thread.comments) Comment(note)
                 if (thread.commentsMore) Text("More comments on GitHub")
             }
@@ -253,7 +277,7 @@ internal fun ForgeDetailPane(
                         "forge-start",
                         interactive && Part.START !in view.busy,
                     ) {
-                        proposal.prepare()
+                        store.leaving { proposal.prepare() }
                     }
                     ForgeStatus(store, view, Part.START, enabled)
                     proposal.warning?.let { Revealed(it) }
@@ -307,7 +331,7 @@ internal fun ForgeDetailPane(
                         "forge-start",
                         enabled && Part.DETAIL !in view.busy && Part.START !in view.busy,
                     ) {
-                        proposal.prepare()
+                        store.leaving { proposal.prepare() }
                     }
                     ForgeStatus(store, view, Part.START, enabled)
                     proposal.warning?.let { Revealed(it) }

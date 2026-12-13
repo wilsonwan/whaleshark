@@ -21,7 +21,7 @@ import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 
 @Composable
-private fun Announcement(text: String) {
+internal fun Announcement(text: String) {
     Text(
         revealHidden(text.forgePlain()),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("forge-announcement"),
@@ -74,6 +74,16 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     val busy = place != null && pending.any { it.conflicts(place) }
     val enabled = store.ready(view) && !busy
     var returnTo by remember(store, place, view.version) { mutableStateOf<String?>(null) }
+    if (view.leaving)
+        AlertDialog(
+            onDismissRequest = { store.answerLeave(false) },
+            title = { Text("Discard pending review and leave?") },
+            text = { Text("Leaving will discard the review and its pending comments.") },
+            confirmButton = {
+                Action("Discard and leave", "discard-leave", !busy) { store.answerLeave(true) }
+            },
+            dismissButton = { Action("Stay", "stay") { store.answerLeave(false) } },
+        )
     val modal = view.form != null || view.question != null || view.full
     if (view.form == null && place != null && ForgeOperation.entries.any(view::offers)) {
         @Composable
@@ -94,6 +104,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (view.anchor != null) Control(ForgeOperation.LINE)
             for (action in ForgeOperation.entries.filter(view::offers)) {
                 if (action == ForgeOperation.REMOVE) {
                     for (child in view.detail?.subIssueItems.orEmpty()) Control(
@@ -133,7 +144,14 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 store::refresh,
             )
     }
-    if (view.form == null) Status()
+    if (view.form == null) {
+        view.anchor?.let {
+            Box(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
+                Announcement(it.label())
+            }
+        }
+        Status()
+    }
     if (view.full) {
         val forms by store.work.drafts.collectAsState()
         AlertDialog(
@@ -141,7 +159,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             title = { Text("All 32 draft slots are in use") },
             text = {
                 LazyColumn {
-                    itemsIndexed(forms.values.toList()) { i, form ->
+                    itemsIndexed(forms.values.filter { it.lines.isEmpty() }) { i, form ->
                         Revealed(
                             "${form.place.destination.project} · ${form.place.destination.label()} · ${form.action.label} ${form.place.item.orEmpty()}"
                                 .forgePlain()
@@ -158,7 +176,16 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     }
     view.form?.let { form ->
         key(form.key) {
-            val problem = form.problem(view.detail)
+            val problem = form.problem(view)
+            val submitFocus = remember { FocusRequester() }
+            var confirming by remember { mutableStateOf(false) }
+            if (view.question != null) SideEffect { confirming = true }
+            else if (confirming)
+                LaunchedEffect(view.visit) {
+                    confirming = false
+                    if (enabled && store.state.value.form === form && !busy)
+                        submitFocus.requestFocus()
+                }
             val submit =
                 when (form.action) {
                     ForgeOperation.EDIT -> "Save"
@@ -182,20 +209,33 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                                 .forgePlain()
                         )
                         Editor(store, view, form, enabled)
+                        if (form.action == ForgeOperation.LINE) {
+                            val drafts by store.work.drafts.collectAsState()
+                            val started = drafts[FormKey(form.place, ForgeOperation.REVIEW)] != null
+                            Action(
+                                if (started) "Add to review" else "Start a review",
+                                "pend-line",
+                                enabled && problem == null,
+                            ) {
+                                store.pend(form)
+                            }
+                        }
                         if (problem != null) Announcement(problem)
                         Action("Discard draft", "write-discard", !busy) { store.cancelForm(true) }
                     }
                     Row {
                         Action("Cancel", "write-dismiss") { store.cancelForm() }
-                        Action(
-                            submit,
-                            "write-submit",
-                            view.question == null &&
-                                enabled &&
-                                problem == null &&
-                                view.offers(form.action),
-                        ) {
-                            store.submit(form, view)
+                        Box(Modifier.focusRequester(submitFocus)) {
+                            Action(
+                                submit,
+                                "write-submit",
+                                view.question == null &&
+                                    enabled &&
+                                    problem == null &&
+                                    (form.place.tab == ForgeTab.PULLS || view.offers(form.action)),
+                            ) {
+                                store.submit(form, view)
+                            }
                         }
                     }
                 }
@@ -207,14 +247,32 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
         val run = view.selection.run?.summary
         val question =
             when (form.action) {
-                ForgeOperation.CLOSE ->
+                ForgeOperation.MERGE ->
                     buildString {
-                        appendLine("Close issue #${form.number}?")
-                        appendLine("Reason · ${form.reason}")
-                        if (form.reason == "duplicate") appendLine("Duplicate of #${form.related}")
-                        if (form.body.isNotEmpty())
-                            appendLine("The comment posts first.\n${form.body}")
+                        val pull = checkNotNull(view.selection.pull)
+                        appendLine("Merge pull request #${form.number}?")
+                        appendLine("Base · ${pull.summary.base}")
+                        appendLine("Method · ${form.method}")
+                        appendLine("Head · ${form.commit}")
+                        pull.commits.find { it.id == form.commit }?.let { appendLine(it.headline) }
+                        if (form.method != "rebase") {
+                            if (form.title.isNotEmpty())
+                                appendLine("Title · ${form.title.forgeTrim()}")
+                            if (form.body.isNotEmpty()) appendLine("Message · ${form.body}")
+                        }
                     }
+                ForgeOperation.CLOSE ->
+                    if (form.place.tab == ForgeTab.PULLS)
+                        "Close pull request #${form.number}? It will be closed without merging."
+                    else
+                        buildString {
+                            appendLine("Close issue #${form.number}?")
+                            appendLine("Reason · ${form.reason}")
+                            if (form.reason == "duplicate")
+                                appendLine("Duplicate of #${form.related}")
+                            if (form.body.isNotEmpty())
+                                appendLine("The comment posts first.\n${form.body}")
+                        }
                 ForgeOperation.REMOVE ->
                     "Remove #${form.related} from the sub-issues of #${form.number}? This removes the link and leaves #${form.related}'s state unchanged."
                 else ->
@@ -238,6 +296,10 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
 }
 
 private class FormInput(val store: ForgeStore, val key: FormKey, val visit: Long) {
+    fun readOnly(tag: String) =
+        store.state.value.form?.sent == true ||
+            tag.startsWith("pending-") && store.work.pending.value.any { it.conflicts(key.place) }
+
     fun apply(change: ForgeForm.() -> ForgeForm) {
         val current = store.state.value
         val form = current.form ?: return
@@ -265,6 +327,7 @@ private fun WriteField(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("write-$tag").semantics {
             contentDescription = label
         },
+        readOnly = input.readOnly(tag),
         inputTransformation = {
             val text = asCharSequence().toString()
             val error =
@@ -294,7 +357,7 @@ private fun WriteField(
     )
 
     val left = limit - value.codePointCount(0, value.length)
-    if (left <= 1000 && tag in setOf("title", "body"))
+    if (left <= 1000 && (tag in setOf("title", "body") || tag.startsWith("pending-")))
         Text(
             if (left >= 0) "$left characters remaining"
             else "The existing title is too long. Leave it unchanged or enter a shorter title."
@@ -306,26 +369,164 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
     val input = FormInput(store, form.key, view.visit)
     fun edit(next: ForgeForm) = store.update(form, next)
     val action = form.action
-    val comment = action == ForgeOperation.COMMENT || action == ForgeOperation.CLOSE
+    val pull = view.selection.pull?.takeIf { form.place.tab == ForgeTab.PULLS }
+    val head = pull?.summary?.headCommit
+    val merge = action == ForgeOperation.MERGE
+    val comment =
+        action in
+            setOf(
+                ForgeOperation.COMMENT,
+                ForgeOperation.CLOSE,
+                ForgeOperation.LINE,
+                ForgeOperation.REVIEW,
+                ForgeOperation.REPLY,
+            )
     val issue = view.detail
+    val latest = issue?.let(::Original) ?: pull?.let(::Original)
     if (
         action == ForgeOperation.EDIT &&
-            issue != null &&
-            (form.original != Original(issue) || form.conflict)
+            latest != null &&
+            (form.original != latest || form.conflict)
     ) {
-        Revealed("Current title · ${issue.title}".forgePlain())
-        Revealed("Current body · ${issue.body}".forgePlain())
-        if (issue.cut) Text("The current body is incomplete.")
+        Revealed("Current title · ${latest.title}".forgePlain())
+        Revealed("Current body · ${issue?.body ?: pull?.body}".forgePlain())
+        if (latest.cut) Text("The current body is incomplete.")
         Action(
             "Apply edits to this version",
             "write-compare",
-            enabled && !(issue.cut && form.body != form.original?.body.orEmpty()),
+            enabled && !(latest.cut && form.body != form.original?.body.orEmpty()),
         ) {
-            edit(form.compare(issue))
+            edit(form.compare(latest))
         }
     }
-    if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT)
-        WriteField(input, "Title", "title", form.title, 256) { copy(title = it) }
+    form.key.thread?.let { Revealed("Thread · $it") }
+    form.commit?.let { Revealed("Head · $it") }
+    form.anchor?.let { Announcement(it.label()) }
+    if (pull != null && form.commit != null) {
+        val moved = form.commit != head
+        if (moved) {
+            Revealed("Current head · $head")
+            if (action == ForgeOperation.REVIEW || action == ForgeOperation.LINE)
+                Text("Open the new diff and choose new lines before sending.")
+            if (action != ForgeOperation.LINE)
+                Action(
+                    "Use this head",
+                    "use-head",
+                    enabled && (action != ForgeOperation.REVIEW || view.inspected == head),
+                ) {
+                    edit(form.copy(commit = head, method = ""))
+                }
+        }
+        if (
+            action == ForgeOperation.LINE &&
+                view.anchor != null &&
+                (view.anchor != form.anchor || moved)
+        ) {
+            Revealed(checkNotNull(view.anchor).label().forgePlain())
+            Action("Use selected line", "use-line", enabled) {
+                edit(form.copy(anchor = view.anchor, commit = head))
+            }
+        }
+        if (merge || action == ForgeOperation.ENABLE) {
+            if (!merge) Text("GitHub may merge this pull request when its rules allow.")
+            for (method in pull.mergeMethods.distinct()) Action(
+                (if (form.method == method) "✓ " else "") +
+                    method.replaceFirstChar(Char::uppercase),
+                "method-$method",
+                !moved,
+            ) {
+                edit(form.copy(method = method))
+            }
+            if (!merge || form.method == "rebase") return
+        }
+        if (action == ForgeOperation.REVIEW) {
+            val events =
+                if (pull.viewer.canReview) listOf("approve", "request-changes", "comment")
+                else listOf("comment")
+            for (event in events) Action(
+                (if (form.event == event) "✓ " else "") +
+                    event.replace('-', ' ').replaceFirstChar(Char::uppercase),
+                "event-$event",
+            ) {
+                edit(form.copy(event = event))
+            }
+            Text("Pending comments · ${form.lines.size} of 50")
+            for ((i, pending) in form.lines.withIndex()) key(
+                i,
+                pending.commit,
+                pending.line.anchor,
+            ) {
+                Revealed(pending.line.anchor.label().forgePlain())
+                Revealed(pending.commit)
+                val tag = "pending-$i"
+                var preview by remember { mutableStateOf(false) }
+                Action(if (preview) "Write" else "Preview", "preview-$i") { preview = !preview }
+                if (preview)
+                    Markdown(
+                        MarkdownSource(
+                            tag,
+                            listOf("draft" to form.revision),
+                            pending.line.body,
+                            false,
+                            true,
+                        ),
+                        remember { MarkdownCache() },
+                    ) {}
+                else
+                    WriteField(
+                        input,
+                        "Pending comment ${i+1}",
+                        tag,
+                        pending.line.body,
+                        ProtocolLimits.MAX_FORGE_COMMENT_LENGTH,
+                        true,
+                    ) { text ->
+                        copy(
+                            lines =
+                                lines.mapIndexed { j, v ->
+                                    if (i == j) v.copy(line = v.line.copy(body = text)) else v
+                                }
+                        )
+                    }
+                if (view.anchor != null && !moved) {
+                    Revealed(checkNotNull(view.anchor).label().forgePlain())
+                    Action("Use selected line", "anchor-$i", enabled) {
+                        edit(
+                            form.copy(
+                                lines =
+                                    form.lines.mapIndexed { j, v ->
+                                        if (i == j)
+                                            PendingLine(
+                                                pull.summary.headCommit,
+                                                v.line.copy(anchor = checkNotNull(view.anchor)),
+                                            )
+                                        else v
+                                    }
+                            )
+                        )
+                    }
+                }
+                Action("Discard comment ${i+1}", "discard-line-$i", enabled) {
+                    edit(
+                        form.copy(
+                            lines = form.lines.filterIndexed { j, _ -> i != j },
+                            refusals = form.refusals.filterKeys { !it.startsWith("pending-") },
+                        )
+                    )
+                }
+            }
+        }
+    }
+    if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT || merge)
+        WriteField(
+            input,
+            if (merge) "Merge title (optional)" else "Title",
+            "title",
+            form.title,
+            256,
+        ) {
+            copy(title = it)
+        }
     if (action == ForgeOperation.CLOSE) {
         Text("The optional comment posts first.")
         for (reason in listOf("completed", "not-planned", "duplicate")) Action(
@@ -341,6 +542,8 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
     else if (
         action == ForgeOperation.CREATE ||
             action == ForgeOperation.EDIT ||
+            merge ||
+            pull != null && comment ||
             comment && (issue?.viewer?.canComment == true || form.body.isNotEmpty())
     ) {
         var preview by remember { mutableStateOf(false) }
@@ -362,7 +565,13 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         else
             WriteField(
                 input,
-                if (comment) "Comment" else "Body",
+                when {
+                    merge -> "Merge message (optional)"
+                    action == ForgeOperation.REVIEW -> "Review body"
+                    action == ForgeOperation.REPLY -> "Reply"
+                    comment -> "Comment"
+                    else -> "Body"
+                },
                 "body",
                 form.body,
                 if (comment) ProtocolLimits.MAX_FORGE_COMMENT_LENGTH else 65536,
@@ -503,3 +712,6 @@ private fun Choices(
         if (milestone) edit(form.copy(milestone = "")) else set(emptyList())
     }
 }
+
+internal fun Anchor.label() =
+    "$path · $side · " + (startLine?.let { "lines $it–$line" } ?: "line $line")

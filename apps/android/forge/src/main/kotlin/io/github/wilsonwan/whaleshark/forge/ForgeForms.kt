@@ -24,6 +24,17 @@ enum class ForgeOperation(
     ALL("Rerun all jobs", draft = false),
     FAILED("Rerun failed jobs", draft = false),
     CANCEL("Cancel run", true, false),
+    REVIEW("Review"),
+    LINE("Add single comment"),
+    REPLY("Reply"),
+    RESOLVE("Resolve", draft = false),
+    UNRESOLVE("Unresolve", draft = false),
+    READY("Ready for review", draft = false),
+    DRAFT("Convert to draft", draft = false),
+    UPDATE("Update branch", draft = false),
+    MERGE("Merge", true),
+    ENABLE("Enable automatic merging"),
+    DISABLE("Disable automatic merging", draft = false),
 }
 
 data class Place(
@@ -50,9 +61,18 @@ data class Place(
     }
 }
 
-data class FormKey(val place: Place, val action: ForgeOperation)
+data class FormKey(val place: Place, val action: ForgeOperation, val thread: String? = null)
 
 data class Original(val updatedAt: Long, val title: String, val body: String?, val cut: Boolean) {
+    constructor(
+        pull: PullDetail
+    ) : this(
+        pull.summary.updatedAt,
+        pull.summary.title,
+        pull.body.takeUnless { pull.cut },
+        pull.cut,
+    )
+
     constructor(
         issue: ForgeDetail
     ) : this(issue.updatedAt, issue.title, issue.body.takeUnless { issue.cut }, issue.cut)
@@ -74,7 +94,16 @@ data class ForgeForm(
     val refusals: Map<String, String> = emptyMap(),
     val searches: Map<String, String> = emptyMap(),
     val revision: Long = 0,
+    val commit: String? = null,
+    val anchor: Anchor? = null,
+    val method: String = "",
+    val event: String = "comment",
+    val lines: List<PendingLine> = emptyList(),
+    val sent: Boolean = false,
 ) {
+    val needsDraft
+        get() = action.draft && !(place.tab == ForgeTab.PULLS && action == ForgeOperation.CLOSE)
+
     val action
         get() = key.action
 
@@ -84,17 +113,19 @@ data class ForgeForm(
     val number
         get() = place.item?.toIntOrNull()
 
-    private val changedTitle
+    internal val changedTitle
         get() = title.takeIf { it != original?.title && it.forgeTrim() != original?.title }
 
-    private val changedBody
+    internal val changedBody
         get() = body.takeIf { original?.cut == false && it != original.body }
 
-    fun compare(issue: ForgeDetail): ForgeForm {
-        val next = Original(issue)
+    fun compare(issue: ForgeDetail) = compare(Original(issue))
+
+    fun compare(next: Original): ForgeForm {
+        if (next.cut && changedBody != null) return this
         return copy(
             original = next,
-            title = changedTitle ?: next.title,
+            title = if (title != original?.title) title else next.title,
             body = changedBody ?: next.body.orEmpty(),
             conflict = false,
         )
@@ -162,41 +193,45 @@ data class ForgeForm(
     }
 
     fun request(): SessionCall<out ForgeChange> =
-        with(place.destination) {
-            val n = number ?: 0
-            when (action) {
-                ForgeOperation.CREATE ->
-                    create(
-                        title,
-                        body,
-                        labels,
-                        assignees,
-                        milestone.toIntOrNull(),
-                        related.toIntOrNull(),
-                    )
-                ForgeOperation.EDIT ->
-                    edit(n, checkNotNull(original).updatedAt, changedTitle, changedBody)
-                ForgeOperation.COMMENT -> comment(n, body)
-                ForgeOperation.CLOSE ->
-                    state(
-                        n,
-                        true,
-                        reason,
-                        related.toIntOrNull().takeIf { reason == "duplicate" },
-                        body.ifEmpty { null },
-                    )
-                ForgeOperation.REOPEN -> state(n, false)
-                ForgeOperation.LABELS -> labels(n, labels)
-                ForgeOperation.ASSIGNEES -> assignees(n, assignees)
-                ForgeOperation.MILESTONE -> milestone(n, milestone.toIntOrNull())
-                ForgeOperation.ADD,
-                ForgeOperation.REMOVE -> child(n, related.toInt(), action == ForgeOperation.REMOVE)
-                ForgeOperation.ALL,
-                ForgeOperation.FAILED ->
-                    rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
-                ForgeOperation.CANCEL -> cancel(checkNotNull(place.item))
+        if (place.tab == ForgeTab.PULLS) pullRequest()
+        else
+            with(place.destination) {
+                val n = number ?: 0
+                when (action) {
+                    ForgeOperation.CREATE ->
+                        create(
+                            title,
+                            body,
+                            labels,
+                            assignees,
+                            milestone.toIntOrNull(),
+                            related.toIntOrNull(),
+                        )
+                    ForgeOperation.EDIT ->
+                        edit(n, checkNotNull(original).updatedAt, changedTitle, changedBody)
+                    ForgeOperation.COMMENT -> comment(n, body)
+                    ForgeOperation.CLOSE ->
+                        state(
+                            n,
+                            true,
+                            reason,
+                            related.toIntOrNull().takeIf { reason == "duplicate" },
+                            body.ifEmpty { null },
+                        )
+                    ForgeOperation.REOPEN -> state(n, false)
+                    ForgeOperation.LABELS -> labels(n, labels)
+                    ForgeOperation.ASSIGNEES -> assignees(n, assignees)
+                    ForgeOperation.MILESTONE -> milestone(n, milestone.toIntOrNull())
+                    ForgeOperation.ADD,
+                    ForgeOperation.REMOVE ->
+                        child(n, related.toInt(), action == ForgeOperation.REMOVE)
+                    ForgeOperation.ALL,
+                    ForgeOperation.FAILED ->
+                        rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
+                    ForgeOperation.CANCEL -> cancel(checkNotNull(place.item))
+                    else -> error("Not an issue or run action")
+                }
             }
-        }
 }
 
 private fun validNumber(value: String) =
@@ -211,6 +246,7 @@ internal constructor(
     internal val run: RunDetail?,
     internal val foreground: () -> Boolean,
     internal val visit: Long,
+    internal val pull: PullDetail? = null,
 )
 
 class ForgeWork {
@@ -224,8 +260,24 @@ class ForgeWork {
     val cooldown = cooling.asStateFlow()
     private var version = 0L
 
+    internal val mergeMethods = mutableMapOf<Place, String>()
+    val pendingReview
+        get() = entries.value.values.firstOrNull { it.lines.isNotEmpty() }
+
     internal fun save(form: ForgeForm): ForgeForm? {
-        if (form.key !in entries.value && entries.value.size >= 32) return null
+        if (
+            form.lines.isNotEmpty() &&
+                (form.action != ForgeOperation.REVIEW ||
+                    form.lines.size > 50 ||
+                    pendingReview?.key?.let { it != form.key } == true)
+        )
+            return null
+        if (
+            form.key !in entries.value &&
+                form.lines.isEmpty() &&
+                entries.value.values.count { it.lines.isEmpty() } >= 32
+        )
+            return null
         val next = form.copy(revision = ++version)
         entries.value = entries.value + (next.key to next)
         return next
@@ -248,6 +300,7 @@ class ForgeWork {
             entries.value.filterKeys {
                 it.place.machine !== machine || !removed && it.place.current()
             }
+        mergeMethods.keys.removeAll { it.machine === machine && (removed || !it.current()) }
         if (removed) {
             sending.value = sending.value.filterNot { it.machine === machine }.toSet()
             cooling.value -= machine
@@ -266,6 +319,8 @@ fun Browser.offers(action: ForgeOperation): Boolean {
             ForgeOperation.CANCEL -> run.canCancel
             else -> false
         }
+    if (tab == ForgeTab.PULLS)
+        return selection.pull?.offers(action) == true && action != ForgeOperation.LINE
     if (tab != ForgeTab.ISSUES) return false
     if (item == null) return action == ForgeOperation.CREATE && list.page != null
     if (issue == null) return false

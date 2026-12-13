@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.*
 import io.github.wilsonwan.whaleshark.protocol.*
 
@@ -99,10 +100,77 @@ internal fun DiffPane(
                 }
             }
         }
-        items(rows) { row ->
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
+        itemsIndexed(rows) { index, row ->
+            val sides =
+                listOfNotNull(row.old?.let { "old" to it }, row.new?.let { "new" to it }).filter {
+                    it.second in 1..Int.MAX_VALUE.toLong()
+                }
+            val start = view.anchor
+            val primary = sides.find { it.first == start?.side } ?: sides.lastOrNull()
+            val selectable = enabled && store.ready(view) && diff?.hidden == null && primary != null
+            fun selectLine() {
+                val (side, n) = primary ?: return
+                store.choose(
+                    view,
+                    side,
+                    n,
+                    start != null && start.side == side && n > (start.startLine ?: start.line),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("diff-line-$index")
+                    .combinedClickable(
+                        enabled = selectable,
+                        onClickLabel = "Select line or range end",
+                        onLongClickLabel = "Select line or range end",
+                        onLongClick = ::selectLine,
+                        onClick = ::selectLine,
+                    )
+                    .semantics {
+                        if (selectable)
+                            customActions = sides.flatMap { (side, n) ->
+                                buildList {
+                                    add(
+                                        CustomAccessibilityAction("Select $side line $n") {
+                                            store.choose(view, side, n)
+                                            true
+                                        }
+                                    )
+                                    if (
+                                        start != null &&
+                                            start.side == side &&
+                                            n > (start.startLine ?: start.line)
+                                    )
+                                        add(
+                                            CustomAccessibilityAction(
+                                                "End range at $side line $n"
+                                            ) {
+                                                store.choose(view, side, n, true)
+                                                true
+                                            }
+                                        )
+                                }
+                            }
+                    }
+                    .horizontalScroll(rememberScrollState())
+            ) {
                 DiffText(row.line, "${row.old?:" "}  ${row.new?:" "}  ")
             }
+            if (
+                start != null &&
+                    sides.any { it.first == start.side && it.second == start.line.toLong() }
+            )
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for ((side, n) in sides) Action(
+                        "Select $side line $n",
+                        "side-$side-$index",
+                        selectable,
+                    ) {
+                        store.choose(view, side, n)
+                    }
+                }
             for (t in row.threads) thread(t)
         }
     }

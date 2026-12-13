@@ -1216,4 +1216,253 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-title").assertTextContains("Changed")
         assertTrue(fake.params("forge.editIssue").isEmpty())
     }
+
+    private fun TestScope.pullScreen(fake: FakeMachine, canReview: Boolean = false) {
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        fake.forge.enqueue(
+            "pullRequest",
+            result.changed {
+                put(
+                    "pullRequest",
+                    pull.changed {
+                        put("state", "open")
+                        put("mergeable", "behind")
+                        put(
+                            "viewer",
+                            pull.getValue("viewer").jsonObject.changed {
+                                put("canReview", canReview)
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        tap("forge-row-42")
+        testScheduler.runCurrent()
+        awaitTag("write-REVIEW")
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullReviewRangeTouchAccessibilityRotationAndLeaving() = runTest {
+        val fake = browser()
+        pullScreen(fake, true)
+        val result = fake.forge.example("fileDiff")
+        fake.forge.enqueue(
+            "fileDiff",
+            result.changed {
+                put(
+                    "diff",
+                    result.getValue("diff").jsonObject.changed {
+                        put(
+                            "hunks",
+                            Json.parseToJsonElement(
+                                """[{"oldStart":4,"newStart":20,"lines":[{"kind":"context","text":"first"},{"kind":"context","text":"second"}]}]"""
+                            ),
+                        )
+                    },
+                )
+            },
+        )
+        detailTag("pull-Files")
+        testScheduler.runCurrent()
+        detailTag("file-0")
+        testScheduler.runCurrent()
+        awaitTag("diff-line-0")
+        tag("diff-line-0").performTouchInput { longClick() }
+        awaitTag("side-old-0")
+        tap("side-old-0")
+        tag("diff-line-1").performTouchInput { longClick() }
+        tag("forge-announcement").assertTextContains("lib/a · old · lines 4–5")
+        tag("diff-line-0")
+            .fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            .let { actions ->
+                assertTrue(actions.single { it.label == "Select new line 20" }.action())
+            }
+        tag("diff-line-1")
+            .fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+            .let { actions ->
+                assertTrue(actions.single { it.label == "End range at new line 21" }.action())
+            }
+        tag("forge-announcement").assertTextContains("lib/a · new · lines 20–21")
+        tap("write-LINE")
+        fill("body", "<script>bad</script> ![alt](https://example.invalid)")
+        tap("write-preview")
+        tap("write-text")
+        tap("pend-line")
+        assertTrue(fake.params("forge.lineComment").isEmpty())
+        tap("write-REVIEW")
+        tag("event-approve").assertExists()
+        tap("event-request-changes")
+        fill("pending-0", "Please fix")
+        fill("body", "See line")
+        compose.activityRule.scenario.recreate()
+        awaitTag("write-pending-0")
+        tag("write-pending-0").assertTextContains("Please fix")
+        tap("write-dismiss")
+        tap("back")
+        detailTag("pull-Conversation")
+        tap("back")
+        tap("stay")
+        tap("forge-choose")
+        tap("stay")
+        detailTag("forge-linked")
+        tap("stay")
+        detailTag("forge-start")
+        tap("stay")
+        assertTrue(fake.params("forge.startText").isEmpty())
+        tap("write-REVIEW")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        val review = fake.params("forge.review").single()
+        assertEquals(JsonPrimitive("request-changes"), review["event"])
+        assertEquals(JsonPrimitive("See line"), review["body"])
+        val line = review.getValue("comments").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(20), line["startLine"])
+        assertEquals(JsonPrimitive(21), line["line"])
+        assertEquals(JsonPrimitive("Please fix"), line["body"])
+        assertTrue(fake.params("forge.lineComment").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullMergeShowsExactTermsAndRefusalAndAutomaticMergingIsSeparate() = runTest {
+        val fake = browser()
+        pullScreen(fake)
+        tap("write-MERGE")
+        tag("write-submit").assertIsNotEnabled()
+        tap("method-rebase")
+        tag("write-title").assertDoesNotExist()
+        tag("write-body").assertDoesNotExist()
+        tap("method-squash")
+        fill("title", "  Title  ")
+        fill("body", "Details")
+        tap("write-submit")
+        val question = compose.onNodeWithText("Merge pull request #42?", substring = true)
+        for (text in
+            listOf(
+                "Base · main",
+                "Method · squash",
+                "a".repeat(40),
+                "Fix login",
+                "Title · Title",
+                "Message · Details",
+            )) question.assertTextContains(text, substring = true)
+        tap("cancel")
+        assertTrue(fake.params("forge.merge").isEmpty())
+        fake.failNext("forge.merge", "merge_refused", "[reason](https://example.invalid)\u202e")
+        tap("write-submit")
+        tap("confirm")
+        testScheduler.runCurrent()
+        tag("forge-announcement")
+            .assertTextContains(
+                revealHidden("[reason](https://example.invalid)\u202e").text,
+                substring = true,
+            )
+        assertTrue(fake.params("forge.setAutoMerge").isEmpty())
+        tap("write-dismiss")
+        tap("write-ENABLE")
+        tag("write-submit").assertIsNotEnabled()
+        tap("method-merge")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        tap("write-DISABLE")
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("forge.setAutoMerge").size)
+        tap("write-UPDATE")
+        testScheduler.runCurrent()
+        tag("forge-announcement").assertTextContains("Updating the branch on GitHub.")
+        tap("write-DRAFT")
+        testScheduler.runCurrent()
+        tap("write-READY")
+        testScheduler.runCurrent()
+        tap("write-CLOSE")
+        compose
+            .onNodeWithText("Close pull request #42? It will be closed without merging.")
+            .assertExists()
+        tap("cancel")
+        assertTrue(fake.params("forge.setPullRequestState").isEmpty())
+        tap("write-CLOSE")
+        tap("confirm")
+        testScheduler.runCurrent()
+        tap("write-REOPEN")
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("forge.setPullRequestState").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun pullConversationFormsAndPermissions() = runTest {
+        val fake = browser()
+        pullScreen(fake)
+        tap("write-REVIEW")
+        tag("event-approve").assertDoesNotExist()
+        tag("event-request-changes").assertDoesNotExist()
+        tag("event-comment").assertExists()
+        tag("write-body").assertContentDescriptionContains("Review body")
+        tap("write-discard")
+        tap("write-EDIT")
+        fill("title", "Renamed")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive("Renamed"),
+            fake.params("forge.editPullRequest").single()["title"],
+        )
+        tap("write-COMMENT")
+        fill("body", "A comment")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("forge.addComment").size)
+        detailTag("write-REPLY-thread-2")
+        tag("write-body").assertContentDescriptionContains("Reply")
+        fill("body", "Reply")
+        tap("write-preview")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("thread-2"), fake.params("forge.reply").single()["thread"])
+        detailTag("write-RESOLVE-thread-2")
+        testScheduler.runCurrent()
+        detailTag("thread-thread-2")
+        detailTag("write-UNRESOLVE-thread-2")
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("forge.resolveThread").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun heldEnterAndLockDuringMergeDoNotRepeatOrConfirm() = runTest {
+        val fake = browser()
+        pullScreen(fake)
+        tap("write-MERGE")
+        tap("method-merge")
+        tap("write-submit")
+        val guard =
+            org.robolectric.Shadows.shadowOf(
+                compose.activity.getSystemService(android.app.KeyguardManager::class.java)
+            )
+        guard.setIsDeviceLocked(true)
+        compose.activity.sendBroadcast(
+            android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF)
+        )
+        compose.waitForIdle()
+        tag("write-question").assertDoesNotExist()
+        guard.setIsDeviceLocked(false)
+        assertTrue(fake.params("forge.merge").isEmpty())
+        tap("write-dismiss")
+        val button = tag("write-UPDATE")
+        button
+            .performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        button.performKeyInput {
+            keyDown(androidx.compose.ui.input.key.Key.Enter)
+            advanceEventTime(1200)
+            keyUp(androidx.compose.ui.input.key.Key.Enter)
+        }
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("forge.updateBranch").size)
+    }
 }

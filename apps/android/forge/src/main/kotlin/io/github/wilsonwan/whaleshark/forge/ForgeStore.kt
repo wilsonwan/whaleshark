@@ -57,6 +57,10 @@ data class Browser(
     val stale: Boolean = false,
     val notice: String? = null,
     val visit: Long = 0,
+    val leaving: Boolean = false,
+    val anchor: Anchor? = null,
+    val inspected: String? = null,
+    val restoreThread: String? = null,
     val proposalRevision: Long = 0,
 ) {
     val list
@@ -127,6 +131,7 @@ class ForgeStore(
                 if (
                     q != null &&
                         (q.issue !== value.detail ||
+                            q.pull !== value.selection.pull ||
                             q.run !== value.selection.run ||
                             q.form.place != place(value))
                 )
@@ -188,6 +193,8 @@ class ForgeStore(
     }
 
     private fun invalidate(keepListError: Boolean = false) {
+        departure = null
+        view = view.copy(leaving = false, anchor = null)
         search?.cancel()
         search = null
         jobs.values.forEach { it.cancel() }
@@ -212,6 +219,7 @@ class ForgeStore(
     fun foreground(check: (() -> Boolean)?) {
         foreground = check
         dismissQuestion()
+        if (view.leaving) answerLeave(false)
     }
 
     fun place(browser: Browser = view): Place? {
@@ -262,58 +270,208 @@ class ForgeStore(
     }
 
     fun cancelForm(discard: Boolean = false) {
-        if (discard) view.form?.let(work::discard)
+        val form = view.form
+        if (discard && form != null) {
+            if (work.pending.value.any { it.conflicts(form.place) }) return
+            work.discard(form)
+        }
         leaveForm()
+        view = view.copy(restoreThread = form?.key?.thread)
     }
 
-    fun begin(action: ForgeOperation, shown: Browser, child: Int? = null) {
+    fun restoredThread() {
+        view = view.copy(restoreThread = null)
+    }
+
+    private var departure: (() -> Unit)? = null
+
+    private fun guardLeave(leave: () -> Unit): Boolean {
+        val review = work.pendingReview ?: return false
+        val there = review.place
+        if (
+            there.machine !== link ||
+                there.destination.project != project ||
+                view.tab != ForgeTab.PULLS ||
+                there.item != view.item ||
+                there.destination.repository != view.repository ||
+                there.destination.login != login
+        )
+            return false
+        if (departure == null) {
+            val version = view.version
+            departure = {
+                if (
+                    current() &&
+                        version == view.version &&
+                        work.pendingReview === review &&
+                        work.pending.value.none { it.conflicts(there) }
+                ) {
+                    work.discard(review)
+                    leave()
+                }
+            }
+            view = view.copy(leaving = true, question = null)
+        }
+        return true
+    }
+
+    fun leaving(leave: () -> Unit) {
+        if (!guardLeave(leave)) leave()
+    }
+
+    fun answerLeave(discard: Boolean) {
+        val action = departure
+        departure = null
+        view = view.copy(leaving = false)
+        if (discard) action?.invoke()
+    }
+
+    fun choose(shown: Browser, side: String, line: Long, extend: Boolean = false) {
+        if (
+            view !== shown ||
+                !ready() ||
+                shown.leaving ||
+                shown.form != null ||
+                line !in 1..Int.MAX_VALUE.toLong()
+        )
+            return
+        val patch = selected.diff ?: return
+        if (
+            patch.hidden != null ||
+                patch.diff.path != selected.path ||
+                Part.DIFF in view.busy ||
+                Part.DIFF in view.errors
+        )
+            return
+        if (patch.diff.rows(emptyList()).none { (if (side == "old") it.old else it.new) == line })
+            return
+        val start =
+            if (extend)
+                view.anchor
+                    ?.takeIf { it.side == side && it.path == selected.path }
+                    ?.let { it.startLine ?: it.line } ?: return
+            else null
+        val anchor = Anchor(patch.diff.path, side, line.toInt(), start)
+        if (anchor.valid) view = view.copy(anchor = anchor)
+    }
+
+    fun pend(form: ForgeForm) {
+        if (
+            view.form !== form ||
+                work.drafts.value[form.key] !== form ||
+                form.action != ForgeOperation.LINE ||
+                !ready() ||
+                form.place != place() ||
+                form.problem(view) != null ||
+                work.pending.value.any { it.conflicts(form.place) }
+        )
+            return
+        val key = FormKey(form.place, ForgeOperation.REVIEW)
+        val review = work.drafts.value[key] ?: ForgeForm(key, commit = form.commit)
+        val other = work.pendingReview
+        val warning =
+            when {
+                other != null && other.key != key ->
+                    "Return to the pending review in ${other.place.destination.project} · ${other.place.destination.repository.owner}/${other.place.destination.repository.name} #${other.number}."
+                review.sent -> "Check the previous review before starting another."
+                review.commit != form.commit -> "Compare the pending review with this head first."
+                review.lines.size >= 50 -> "A review takes up to 50 comments."
+                else -> null
+            }
+        if (warning != null) {
+            view = view.copy(notice = warning)
+            return
+        }
+        val line =
+            PendingLine(checkNotNull(form.commit), ReviewLine(checkNotNull(form.anchor), form.body))
+        work.save(review.copy(lines = review.lines + line)) ?: return
+        work.discard(form)
+        leaveForm("Added to the pending review.")
+        view = view.copy(anchor = null)
+    }
+
+    fun begin(action: ForgeOperation, shown: Browser, child: Int? = null, thread: String? = null) {
         val here = place() ?: return
         if (
             view !== shown ||
                 !ready() ||
-                !view.offers(action) ||
+                shown.leaving ||
+                (if (here.tab == ForgeTab.PULLS)
+                    selected.pull?.offers(action, thread) != true ||
+                        action == ForgeOperation.LINE && view.anchor == null
+                else !view.offers(action)) ||
                 work.pending.value.any { it.conflicts(here) } ||
                 view.question != null ||
                 view.form != null
         )
             return
-        val key = FormKey(here, action)
+        val key = FormKey(here, action, thread)
+        val pull = selected.pull?.takeIf { here.tab == ForgeTab.PULLS }
+        val head = pull?.summary?.headCommit
         val issue = view.detail
         val draft =
             work.drafts.value[key]
-                ?: when (action) {
-                    ForgeOperation.EDIT ->
-                        ForgeForm(
-                            key,
-                            Original(checkNotNull(issue)),
-                            issue.title,
-                            if (issue.cut) "" else issue.body,
-                        )
-                    ForgeOperation.LABELS ->
-                        ForgeForm(
-                            key,
-                            labels =
-                                if (checkNotNull(issue).labelsMore) emptyList()
-                                else issue.labels.map { it.name },
-                            complete = !issue.labelsMore,
-                        )
-                    ForgeOperation.ASSIGNEES ->
-                        ForgeForm(
-                            key,
-                            assignees =
-                                if (checkNotNull(issue).assigneesMore) emptyList()
-                                else issue.assignees.map { it.login },
-                            complete = !issue.assigneesMore,
-                        )
-                    ForgeOperation.MILESTONE ->
-                        ForgeForm(key, milestone = issue?.milestone?.number?.toString().orEmpty())
-                    ForgeOperation.REMOVE -> {
-                        if (issue?.subIssueItems?.none { it.number == child } != false) return
-                        ForgeForm(key, related = child.toString())
+                ?: if (pull != null)
+                    when (action) {
+                        ForgeOperation.EDIT ->
+                            ForgeForm(
+                                key,
+                                Original(pull),
+                                pull.summary.title,
+                                if (pull.cut) "" else pull.body,
+                            )
+                        ForgeOperation.LINE -> ForgeForm(key, commit = head, anchor = view.anchor)
+                        ForgeOperation.MERGE ->
+                            ForgeForm(
+                                key,
+                                commit = head,
+                                method =
+                                    work.mergeMethods[here.copy(item = null)]
+                                        ?.takeIf { it in pull.mergeMethods }
+                                        .orEmpty(),
+                            )
+                        ForgeOperation.REVIEW,
+                        ForgeOperation.UPDATE,
+                        ForgeOperation.ENABLE -> ForgeForm(key, commit = head)
+                        else -> ForgeForm(key)
                     }
-                    else -> ForgeForm(key)
-                }
-        if (!action.draft) {
+                else
+                    when (action) {
+                        ForgeOperation.EDIT ->
+                            ForgeForm(
+                                key,
+                                Original(checkNotNull(issue)),
+                                issue.title,
+                                if (issue.cut) "" else issue.body,
+                            )
+                        ForgeOperation.LABELS ->
+                            ForgeForm(
+                                key,
+                                labels =
+                                    if (checkNotNull(issue).labelsMore) emptyList()
+                                    else issue.labels.map { it.name },
+                                complete = !issue.labelsMore,
+                            )
+                        ForgeOperation.ASSIGNEES ->
+                            ForgeForm(
+                                key,
+                                assignees =
+                                    if (checkNotNull(issue).assigneesMore) emptyList()
+                                    else issue.assignees.map { it.login },
+                                complete = !issue.assigneesMore,
+                            )
+                        ForgeOperation.MILESTONE ->
+                            ForgeForm(
+                                key,
+                                milestone = issue?.milestone?.number?.toString().orEmpty(),
+                            )
+                        ForgeOperation.REMOVE -> {
+                            if (issue?.subIssueItems?.none { it.number == child } != false) return
+                            ForgeForm(key, related = child.toString())
+                        }
+                        else -> ForgeForm(key)
+                    }
+        if (!draft.needsDraft) {
             prepareWrite(draft)
             return
         }
@@ -338,7 +496,40 @@ class ForgeStore(
             cancel(Part.RELATED)
             view = view.copy(related = null)
         }
-        view = view.copy(form = work.save(value), question = null)
+        if (old.sent) return
+        if (old.place.tab == ForgeTab.PULLS) {
+            if (old.commit != value.commit) {
+                if (
+                    value.commit == null ||
+                        value.commit != selected.pull?.summary?.headCommit ||
+                        !ready()
+                )
+                    return
+                if (old.action == ForgeOperation.REVIEW && view.inspected != value.commit) return
+                if (old.action == ForgeOperation.LINE && value.anchor != view.anchor) return
+                if (
+                    old.action in setOf(ForgeOperation.MERGE, ForgeOperation.ENABLE) &&
+                        value.method.isNotEmpty()
+                )
+                    return
+            }
+            if (old.anchor != value.anchor && (value.anchor == null || value.anchor != view.anchor))
+                return
+            if (old.lines != value.lines && work.pending.value.any { it.conflicts(old.place) })
+                return
+            if (
+                value.lines.any { next ->
+                    old.lines.none {
+                        it.commit == next.commit && it.line.anchor == next.line.anchor
+                    } &&
+                        (next.line.anchor != view.anchor ||
+                            next.commit != selected.pull?.summary?.headCommit)
+                }
+            )
+                return
+        }
+        val saved = work.save(value) ?: return
+        view = view.copy(form = saved, question = null)
     }
 
     fun related(form: ForgeForm) {
@@ -371,7 +562,7 @@ class ForgeStore(
 
     fun submit(form: ForgeForm, shown: Browser = view) {
         if (shown !== view) return
-        if (!form.action.draft) return
+        if (!form.needsDraft) return
         prepareWrite(form)
     }
 
@@ -383,13 +574,22 @@ class ForgeStore(
             return
         }
         if (
-            form.action.draft && view.form !== form ||
+            form.needsDraft && view.form !== form ||
                 work.pending.value.any { it.conflicts(form.place) } ||
                 view.question != null
         )
             return
         val request =
-            Submission(form, captured, view.version, view.detail, selected.run, check, view.visit)
+            Submission(
+                form,
+                captured,
+                view.version,
+                view.detail,
+                selected.run,
+                check,
+                view.visit,
+                selected.pull,
+            )
         if (!eligible(request)) return
         if (form.action.question) view = view.copy(question = request) else dispatch(request)
     }
@@ -412,9 +612,13 @@ class ForgeStore(
             place(shown) == form.place &&
             request.issue === shown.detail &&
             request.run === shown.selection.run &&
-            shown.offers(form.action) &&
-            (!form.action.draft || shown.form === form && work.drafts.value[form.key] === form) &&
-            form.problem(shown.detail) == null
+            request.pull === shown.selection.pull &&
+            !shown.leaving &&
+            (if (form.place.tab == ForgeTab.PULLS)
+                shown.selection.pull?.offers(form.action, form.key.thread) == true
+            else shown.offers(form.action)) &&
+            (!form.needsDraft || shown.form === form && work.drafts.value[form.key] === form) &&
+            form.problem(shown) == null
     }
 
     private fun dispatch(request: Submission) {
@@ -469,6 +673,8 @@ class ForgeStore(
             else null
         val confirmed =
             change != null ||
+                form.action == ForgeOperation.LINE &&
+                    advice.startsWith("Posted the line comment. Load the pull request again.") ||
                 created != null ||
                 when (form.action) {
                     ForgeOperation.EDIT -> advice.startsWith("Edited the issue. Load it again.")
@@ -485,7 +691,9 @@ class ForgeStore(
                     else -> false
                 }
         val uncertain =
-            failure?.replyLost == true || advice.startsWith("The change may have happened.")
+            failure?.replyLost == true ||
+                advice.startsWith("The pull request may have merged.") ||
+                advice.startsWith("The change may have happened.")
         val visiting =
             current() &&
                 request.visit == view.visit &&
@@ -498,9 +706,21 @@ class ForgeStore(
                 request.connection === connection &&
                 request.run === selected.run &&
                 request.issue === view.detail &&
-                (!form.action.draft || view.form === form)
+                request.pull === selected.pull &&
+                (!form.needsDraft || view.form === form)
         val active = work.drafts.value[form.key]
-        if (confirmed) work.discard(form)
+        if (change is Merged && same) work.mergeMethods[here.copy(item = null)] = form.method
+        if (
+            here.tab == ForgeTab.PULLS &&
+                active != null &&
+                (uncertain &&
+                    (active === form || active.body == form.body || active.lines.isNotEmpty()) ||
+                    confirmed && active !== form && active.lines.isNotEmpty())
+        ) {
+            val next = work.save(active.copy(sent = true))
+            for (store in work.stores) if (store.view.form === active)
+                store.view = store.view.copy(form = next, question = null)
+        } else if (confirmed) work.discard(form)
         else if (
             active != null &&
                 (commented && active.body == form.body ||
@@ -557,6 +777,12 @@ class ForgeStore(
                 is AcceptedRun ->
                     if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
                     else "Rerun request accepted."
+                is Updating -> "Updating the branch on GitHub."
+                is Merged -> "Pull request merged." + (change.commit?.let { " $it" } ?: "")
+                is Automatic ->
+                    change.autoMerge.method?.let { "Automatic merging enabled · $it" }
+                        ?: "Automatic merging disabled."
+                is Reviewed -> "Review submitted · ${change.review.state}."
                 is Posted -> "Comment posted."
                 null ->
                     if (failure == null) "Nothing was sent."
@@ -728,6 +954,7 @@ class ForgeStore(
 
     fun select(tab: ForgeTab) {
         if (view.tab == tab && view.item == null || connection == null) return
+        if (guardLeave { select(tab) }) return
         leaveForm()
         invalidate()
         view =
@@ -756,6 +983,7 @@ class ForgeStore(
         )
             return
         if (value == view.list.filter && (typing || search == null)) return
+        if (guardLeave { filter(value, typing) }) return
         invalidate()
         leaveForm()
         val list = BrowserList(value, scrollRevision = revision)
@@ -868,6 +1096,7 @@ class ForgeStore(
         if (view.tab == ForgeTab.ISSUES) {
             if ((id.toIntOrNull() ?: 0) <= 0) return
         } else if (view.list.page?.items?.none { it.key == id } != false) return
+        if (guardLeave { open(id) }) return
         leaveForm()
         invalidate(keepListError = true)
         view =
@@ -883,6 +1112,10 @@ class ForgeStore(
     }
 
     fun back(): Boolean {
+        if (view.leaving) {
+            answerLeave(false)
+            return true
+        }
         if (view.question != null) {
             dismissQuestion()
             return true
@@ -900,6 +1133,7 @@ class ForgeStore(
                 return true
             }
             selected.path != null -> {
+                view = view.copy(anchor = null, visit = view.visit + 1)
                 cancel(Part.DIFF, Part.EXPAND)
                 selected = selected.copy(path = null, diff = null)
                 return true
@@ -911,6 +1145,7 @@ class ForgeStore(
                 return true
             }
         }
+        if (guardLeave { back() }) return true
         leaveForm()
         invalidate(keepListError = true)
         view =
@@ -1029,6 +1264,7 @@ class ForgeStore(
 
     fun switchKind() {
         val tab = view.wrongKind ?: return
+        if (guardLeave { switchKind() }) return
         leaveForm()
         invalidate()
         view =
@@ -1075,6 +1311,11 @@ class ForgeStore(
                     }
                     val old = selected
                     val same = old.pull?.summary?.headCommit == pull.summary.headCommit
+                    place()?.copy(item = null)?.let {
+                        if (work.mergeMethods[it] !in pull.mergeMethods)
+                            work.mergeMethods.remove(it)
+                    }
+                    view = view.copy(anchor = null, inspected = view.inspected.takeIf { same })
                     val check =
                         pull.checks.find {
                             same &&
@@ -1108,7 +1349,8 @@ class ForgeStore(
 
     fun section(tab: PullTab) {
         if (!canReadChild()) return
-        if (selected.pull == null) return
+        if (selected.pull == null || selected.section == tab) return
+        view = view.copy(visit = view.visit + 1, question = null)
         selected = selected.copy(section = tab)
         if (tab == PullTab.Files && selected.files == null && Part.FILES !in view.busy) files()
     }
@@ -1155,6 +1397,7 @@ class ForgeStore(
         if (!canReadChild()) return
         if (selected.files?.items?.none { it.path == path } != false) return
         retireProposal()
+        view = view.copy(anchor = null, visit = view.visit + 1)
         selected = selected.copy(path = path, diff = null)
         diff(path, false)
     }
@@ -1166,8 +1409,11 @@ class ForgeStore(
             forgeFileDiff(target, number, path, true.takeIf { refresh }),
             { diff(path, refresh) },
         ) { result ->
-            if (result.diff.path == path) selected = selected.copy(diff = result)
-            else problem(Part.DIFF, "The file changed.") { diff(path, true) }
+            if (result.diff.path == path) {
+                selected = selected.copy(diff = result)
+                if (result.hidden == null)
+                    view = view.copy(inspected = selected.pull?.summary?.headCommit)
+            } else problem(Part.DIFF, "The file changed.") { diff(path, true) }
         }
     }
 
@@ -1176,6 +1422,7 @@ class ForgeStore(
         val id = check.run ?: return
         if (check.job == null || selected.pull?.checks?.contains(check) != true) return
         retireProposal()
+        view = view.copy(visit = view.visit + 1, question = null)
         cancel(Part.RUN, Part.LOG, Part.MATCHES)
         selected = selected.copy(runId = id, requestedJob = check.job, run = null, log = null)
         run(id, false)

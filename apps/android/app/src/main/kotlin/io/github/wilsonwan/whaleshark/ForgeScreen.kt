@@ -102,8 +102,10 @@ internal fun ForgeScreen(
             val name = projects.find { it.id == store.project }?.name.orEmpty()
             Box(Modifier.weight(1f)) {
                 ForgeButton("$name · ${view.login.orEmpty()}", "forge-choose") {
-                    project = null
-                    nav.close()
+                    store.leaving {
+                        project = null
+                        nav.close()
+                    }
                 }
             }
             Action("Refresh", "forge-refresh", online && Part.ACCOUNT !in view.busy, store::refresh)
@@ -131,7 +133,7 @@ internal fun ForgeScreen(
                                 store.current() &&
                                 view.version == store.state.value.version
                         )
-                            linked(it)
+                            store.leaving { linked(it) }
                     }
                 }
             }
