@@ -118,7 +118,7 @@ const silentTypes = new Set([
 const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
 
 export class AcpMapping {
-  readonly #hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool">;
+  readonly #hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool" | "commandField">;
   readonly #sink: AcpMappingSink;
   #session: string | undefined;
   #turn = 0;
@@ -169,7 +169,10 @@ export class AcpMapping {
   #kept = 0;
   #capLogged = false;
 
-  constructor(hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool">, sink: AcpMappingSink) {
+  constructor(
+    hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool" | "commandField">,
+    sink: AcpMappingSink,
+  ) {
     this.#hooks = hooks;
     this.#sink = sink;
     this.#compactions = new AcpCompactions(sink);
@@ -220,7 +223,7 @@ export class AcpMapping {
         !this.#past.has(key) &&
         (!existing || (!existing.reviewed && sameAction(existing, stored))),
       meta: stored.meta,
-      subject: stored.obscured ? undefined : approvalSubject(call, tool),
+      subject: stored.obscured ? undefined : approvalSubject(call, tool, this.#hooks.commandField),
     };
   }
 
@@ -755,12 +758,23 @@ function quotedArgument(value: string) {
     : "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-function approvalSubject(call: AcpToolCall, tool: Tool): ApprovalSubject | undefined {
+function approvalSubject(
+  call: AcpToolCall,
+  tool: Tool,
+  commandField?: string,
+): ApprovalSubject | undefined {
   const raw: unknown = call.input.json === null ? null : JSON.parse(call.input.json);
   const fields = isObject(raw) ? raw : {};
   if (tool.kind === "command") {
     if (!tool.command.trim()) return;
-    if (call.input.json && !call.input.command && tool.command === call.title) return;
+    if (!call.input.command) {
+      if (
+        commandField
+          ? fields[commandField] !== tool.command
+          : call.input.json && tool.command === call.title
+      )
+        return;
+    }
     let command = tool.command;
     if (Array.isArray(fields.command)) {
       if (!fields.command.every((part) => typeof part === "string")) return;

@@ -184,6 +184,7 @@ export async function conversationChecks(
   readEntries: () => Promise<readonly AcpLogged[]>,
   models: AgentModel[],
   announce?: (step: string) => void,
+  pinned = false,
 ) {
   const results: Verdict[] = [];
   const tools = turnTools(client, view, session, person.timing, announce);
@@ -193,7 +194,7 @@ export async function conversationChecks(
     return view.itemsAfter(since);
   };
   const [, second] = models;
-  if (second) {
+  if (second && !pinned) {
     await client.call("sessions.setModel", {
       session,
       model: second.id,
@@ -202,7 +203,8 @@ export async function conversationChecks(
     const { since, seq } = await tools.begin("switched model", "Reply with just ok.");
     const items = await wait(since, seq);
     results.push(judgement("model switch", view.state === "done" && reportedModel(items, second)));
-  } else results.push(judgement("model switch", hooks.models ? "unverified" : "unsupported"));
+  } else if (!pinned)
+    results.push(judgement("model switch", hooks.models ? "unverified" : "unsupported"));
   const offered = await evidence();
   const advertised = acpCommands(hooks, offered.commands, () => {});
   if (hooks.commands) {

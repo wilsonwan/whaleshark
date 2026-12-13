@@ -168,6 +168,47 @@ const completed = (toolCallId = "write-1", sessionId = "agent") =>
   });
 const done = { project: "/a", state: "done", exists: true, items: [], entries: [] } as const;
 
+test.each([
+  ["auto command", "auto"],
+  ["full-access command", "full"],
+  ["approve command", "approved"],
+] as const)(
+  "Antigravity approval evidence for %s needs the matching wire decision and marker",
+  (step, file) => {
+    const command = "printf whaleshark > command-" + file + ".txt";
+    const tool = item({
+      kind: "tool",
+      tool: { kind: "command", command, output: null, outputTruncated: false, exitCode: 0 },
+      status: "done",
+      duration: null,
+    });
+    const items =
+      step === "approve command" ? [approval(true, { kind: "command", command }), tool] : [tool];
+    const granted = [
+      prompt(),
+      permission("", 1, { kind: "execute", rawInput: { CommandLine: command } }),
+      decision("yes"),
+      completed(),
+    ];
+    const auto = step === "auto command";
+    const observed = { ...done, items, entries: auto ? [] : granted };
+    expect(judge(step, observed).passed).toBe(true);
+    expect(judge(step, { ...observed, exists: false }).passed).toBe(false);
+    expect(judge(step, { ...observed, entries: auto ? granted : [] }).passed).toBe(false);
+    if (auto) expect(judge(step, observed).reason).toContain("without a request");
+  },
+);
+
+test("Antigravity approval evidence rejects an edit with a wire request", () => {
+  expect(
+    judge("accept-edits", {
+      ...done,
+      items: [edit("edited.txt")],
+      entries: [permission("edited.txt")],
+    }).passed,
+  ).toBe(false);
+});
+
 describe("judging the owner’s steps", () => {
   test.each(["approval", "denial"] as const)(
     "%s checks both the decision and its effects",
@@ -689,7 +730,7 @@ test.each(["all", "refused", "absent", "unavailable", "unrelated"] as const)(
     const results = await runApprovalChecks(
       { call } as unknown as Pick<ClientConnection, "call">,
       view,
-      antigravity,
+      { ...antigravity, modes: { ...antigravity.modes, ask: "default" } },
       {
         project,
         trustProject,

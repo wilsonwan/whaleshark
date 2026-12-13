@@ -260,6 +260,26 @@ test("hidden commands do not count towards the command limit", () => {
   expect(commands?.map((row) => row.name)).toEqual(rows.map((row) => row.name));
 });
 
+test("fixed model and command hooks are checked and copied at construction", () => {
+  for (const invalid of [
+    { reopenMode: true },
+    { sessionModelDefaults: 1 },
+    { commandField: 42 },
+    { commandField: "" },
+    { commandField: "bad\nname" },
+    { omitInputFields: "field" },
+    { omitInputFields: [false] },
+    { omitInputFields: [""] },
+    { omitInputFields: ["a".repeat(1025)] },
+    { omitInputFields: Array(65).fill("field") },
+  ])
+    expect(() => checkedHooks({ ...hooks, ...invalid } as typeof hooks)).toThrow(/Invalid/);
+  const fields = Array<string>(64).fill("a".repeat(60));
+  const fixed = checkedHooks({ ...hooks, omitInputFields: fields, commandField: "a".repeat(1024) });
+  fields[0] = "changed";
+  expect(fixed.omitInputFields?.[0]).toBe("a".repeat(60));
+});
+
 test("fixed command and removal hooks are bounded at construction", () => {
   expect(checkedHooks({ ...hooks, hiddenCommands: undefined }).hiddenCommands).toEqual([]);
   const names = Array<string>(64).fill("x".repeat(64));

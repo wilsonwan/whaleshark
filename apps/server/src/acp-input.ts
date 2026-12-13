@@ -65,6 +65,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     hooks.tools,
     hooks.relayedServers,
     hooks.models,
+    hooks.sessionModelDefaults,
     hooks.inspectLevels,
     hooks.commands,
     hooks.contextUsage,
@@ -72,7 +73,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     hooks.images,
   ])
     if (flag !== undefined && typeof flag !== "boolean") throw new Error("Invalid ACP capability");
-  for (const hook of [hooks.mcpTool, hooks.serverAvailable])
+  for (const hook of [hooks.mcpTool, hooks.serverAvailable, hooks.reopenMode])
     if (hook !== undefined && typeof hook !== "function") throw new Error("Invalid ACP tool hook");
   if (
     hooks.defaults !== undefined &&
@@ -80,6 +81,17 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
       typeof hooks.defaults.level !== "function")
   )
     throw new Error("Invalid ACP defaults");
+  const field = (value: unknown) =>
+    typeof value === "string" && !!readId(value) && !/[\s\p{Cc}]/u.test(value);
+  const { commandField, omitInputFields } = hooks;
+  if (
+    (commandField !== undefined && !field(commandField)) ||
+    (omitInputFields !== undefined &&
+      (!Array.isArray(omitInputFields) ||
+        omitInputFields.length > 64 ||
+        [...omitInputFields].some((name) => !field(name))))
+  )
+    throw new Error("Invalid ACP tool fields");
   if (compactCommand !== undefined && !commandNameSchema.safeParse(compactCommand).success)
     throw new Error("Invalid ACP compaction command");
   if (
@@ -111,6 +123,7 @@ export function checkedHooks(hooks: AcpHooks): AcpHooks {
     throw new Error("Invalid ACP steering hook");
   return {
     ...hooks,
+    ...(omitInputFields && { omitInputFields: [...omitInputFields] }),
     ...(hooks.toolArgs !== undefined && { toolArgs: checkedArguments(hooks.toolArgs) }),
     hiddenCommands: hiddenCommands.map((name) => name.toLowerCase()),
     ...(forget && { forget: { ...forget, args: [...forget.args] } }),

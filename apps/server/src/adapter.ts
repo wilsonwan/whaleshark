@@ -36,6 +36,9 @@ export interface AgentAdapter {
    * offered only with `enforcedBy` `agent`. The server refuses to start when an adapter breaks it.
    */
   readonly permissionModes: readonly OfferedMode[];
+  readonly reopenMode?: (
+    mode: PermissionMode,
+  ) => { mode: PermissionMode; text: string } | undefined;
   readonly capabilities: AgentCapabilities;
   /** One call to the cheapest model, without tools. Rejects with a message for people and ends its process on abort. */
   title?(options: TitleOptions): Promise<string>;

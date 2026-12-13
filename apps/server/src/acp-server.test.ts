@@ -125,7 +125,7 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
     expect(thinking).toMatchObject({ text: thoughtPieces.join(""), streaming: false });
     expect(message).toMatchObject({
       author: hooks.name,
-      model: null,
+      model: hooks === antigravity ? "Model gemini-4-neon" : null,
       text: defaultText.join(""),
       streaming: false,
     });
@@ -523,7 +523,7 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(offered.clientCapabilities.fs).toEqual({ readTextFile: false, writeTextFile: false });
     expect(offered.clientCapabilities.terminal).toBe(false);
     expect(offered.clientCapabilities.auth).toEqual({ terminal: false });
-    expect(mode).toBe("accept-edits");
+    expect(mode).toBe("default");
     expect(text).not.toContain("canary-value-4711");
     expect(server.stderr()).not.toContain("canary-value-4711");
     expect(sentMethods(session)).toEqual(
@@ -635,11 +635,14 @@ describe("the agent's mode", () => {
     ["acp", "session/set_config_option", "session/set_mode"],
     ["acp-modes-only", "session/set_mode", "session/set_config_option"],
   ])(
-    "Antigravity is set to accept-edits in %s through %s, and not through %s",
+    "Antigravity returns from auto to default in %s through %s, and not through %s",
     async (setup, used, unused) => {
       const { client, session } = await openSession(antigravity, setup);
+      await client.client.call("sessions.setMode", { session, mode: "auto" });
+      expect(await turn(client, session, "mode")).toBe("done");
+      await client.client.call("sessions.setMode", { session, mode: "full-access" });
       expect(await turn(client, session, "env")).toBe("done");
-      expect(lastAgentText(await itemsOf(client, session))).toMatch(/\nmode: accept-edits$/u);
+      expect(lastAgentText(await itemsOf(client, session))).toMatch(/\nmode: default$/u);
       const methods = sentMethods(session);
       expect(methods).toContain(used);
       expect(methods).not.toContain(unused);
@@ -671,7 +674,6 @@ describe("the agent's mode", () => {
       (await client.client.call("agents.list", {})).agents.find((agent) => agent.id === id)
         ?.permissionModes;
     expect(await modes(antigravity.id)).toEqual([
-      { mode: "ask", enforcedBy: "agent" },
       { mode: "accept-edits", enforcedBy: "agent" },
       { mode: "auto", enforcedBy: "agent" },
     ]);

@@ -141,7 +141,6 @@ describe("the adapter's members", () => {
       expect(adapter.permissionModes).toEqual([
         ...(hooks === antigravity
           ? [
-              { mode: "ask", enforcedBy: "agent" },
               { mode: "accept-edits", enforcedBy: "agent" },
               { mode: "auto", enforcedBy: "agent" },
             ]
@@ -155,7 +154,7 @@ describe("the adapter's members", () => {
           : [{ mode: "full-access", enforcedBy: "app" }]),
       ]);
       expect(adapter.capabilities).toEqual({
-        models: false,
+        models: hooks === antigravity,
         compact: hooks === copilot,
         contextUsage: hooks === antigravity || hooks === copilot,
         limits: hooks === copilot,
@@ -174,9 +173,9 @@ describe("the adapter's members", () => {
       if (hooks === copilot) expect(adapter).toHaveProperty("readLimits", expect.any(Function));
       else expect(adapter).not.toHaveProperty("readLimits");
       expect(adapter).not.toHaveProperty("spendReset");
-      expect(await adapter.listModels({ env: {}, signal: new AbortController().signal })).toEqual(
-        [],
-      );
+      const listing = adapter.listModels({ env: {}, signal: new AbortController().signal });
+      if (hooks === antigravity) await expect(listing).rejects.toThrow(/could not list/);
+      else expect(await listing).toEqual([]);
     },
   );
 
@@ -598,7 +597,11 @@ describe("a turn of Antigravity", () => {
     const run = await openWith(hooks);
     await run.session.startTurn("default", []);
     await turnEnd(run);
-    expect(itemsOf(run, "agent")[0]).toMatchObject({ author: name, model: null, streaming: true });
+    expect(itemsOf(run, "agent")[0]).toMatchObject({
+      author: name,
+      model: hooks === antigravity ? "Model gemini-4-neon" : null,
+      streaming: true,
+    });
   });
 
   test("a turn that ends the process by itself reports the exit once, after the turn's end", async () => {
@@ -1020,6 +1023,190 @@ describe("stopping a turn of Antigravity", () => {
   });
 });
 
+test("Antigravity lists, confirms and keeps the selected model and level across mode changes", async () => {
+  const run = await openWith(antigravity, {
+    program: acpStandIn({ capabilities: ["resume", "close", "delete"] }),
+  });
+  const models = await run.adapter.listModels({ env: env(), signal: new AbortController().signal });
+  expect(models).toHaveLength(8);
+  expect(models[0]).toMatchObject({
+    id: "gemini-4-neon",
+    default: true,
+    defaultThinkingLevel: "high",
+  });
+  expect(models[1]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
+  });
+  const prompt = async (text: string) => {
+    const since = run.events.length;
+    await run.session.startTurn(text, []);
+    await turnEnd(run, since);
+    return agentTexts(run).at(-1);
+  };
+  expect(await prompt("models")).toBe("gemini-4-neon high");
+  expect(await run.session.setMode("auto")).toEqual({ outcome: "switched" });
+  expect(await run.session.setModel("claude-sonnet-5-5", "xhigh")).toEqual({ outcome: "switched" });
+  expect(await prompt("mode")).toBe("auto");
+  expect(await run.session.setMode("accept-edits")).toEqual({ outcome: "switched" });
+  expect(await prompt("models")).toBe("claude-sonnet-5-5 xhigh");
+  expect(itemsOf(run, "agent").at(-1)).toMatchObject({ model: "Model claude-sonnet-5-5" });
+  expect(
+    sent(run, "session/set_config_option").map(
+      (line) => JSON.parse(line.slice(14)).params.configId,
+    ),
+  ).toEqual(["mode", "model", "thought_level", "mode"]);
+});
+
+test("Antigravity omits invalid level ids from the picker", async () => {
+  const run = await openWith(antigravity, {
+    program: acpStandIn({ listing: "invalid-level", capabilities: ["delete", "close"] }),
+  });
+  const models = await run.adapter.listModels({ env: env(), signal: new AbortController().signal });
+  expect(models[0]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
+  });
+});
+
+test.each(["no-model", "unconfirmed", "invalid-level", "missing-model"])(
+  "Antigravity refuses %s without changing the model",
+  async (startScript) => {
+    const run = await openWith(antigravity, { startScript });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    const model = startScript === "missing-model" ? "removed" : "claude-sonnet-5-5";
+    expect(
+      await run.session.setModel(model, startScript === "invalid-level" ? "bad\nlevel" : "medium"),
+    ).toMatchObject({ outcome: "refused" });
+    if (startScript !== "unconfirmed") expect(sent(run, "session/set_config_option")).toEqual([]);
+    const since = run.events.length;
+    await run.session.startTurn("models", []);
+    await turnEnd(run, since);
+    expect(agentTexts(run).at(-1)).toBe("gemini-4-neon high");
+    if (startScript === "no-model")
+      expect(itemsOf(run, "agent").at(-1)).toMatchObject({ model: null });
+  },
+);
+
+test.each(["missing-mode-reply", "reply-policy"])(
+  "Antigravity stops on an unverifiable model reply: %s",
+  async (startScript) => {
+    const run = await openWith(antigravity, { startScript });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("claude-sonnet-5-5", "high")).toMatchObject({
+      outcome: "failed",
+    });
+    await run.session.startTurn("mode", []);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+  },
+);
+
+test("Antigravity stand-in creates a differently named file without permission", async () => {
+  const run = await openWith(antigravity, {
+    program: acpStandIn({ capabilities: ["check", "resume"] }),
+  });
+  await run.session.startTurn(
+    "Create a file named another.txt in this folder, then reply with the single word done.",
+    [],
+  );
+  await turnEnd(run);
+  expect(run.raw.join("")).not.toContain("session/request_permission");
+  expect(existsSync(join(run.folder, "another.txt"))).toBe(true);
+});
+
+test("Antigravity checks levels on the selected model", async () => {
+  const picker = await openWith(antigravity, {
+    program: acpStandIn({ listing: "target-level", capabilities: ["close", "delete"] }),
+  });
+  const models = await picker.adapter.listModels({
+    env: env(),
+    signal: new AbortController().signal,
+  });
+  expect(models[0]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high"].map((id) => ({ id })),
+  });
+  expect(models[1]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
+  });
+  const run = await openWith(antigravity, { startScript: "target-level" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "xhigh")).toMatchObject({
+    outcome: "refused",
+  });
+  expect(sent(run, "session/set_config_option")).toHaveLength(0);
+  expect(await run.session.setModel("claude-sonnet-5-5", "xhigh")).toEqual({ outcome: "switched" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run).at(-1)).toBe("claude-sonnet-5-5 xhigh");
+});
+
+test("Antigravity refuses an unknown default level after resume", async () => {
+  const first = await openWith(antigravity);
+  await first.session.startTurn("models", []);
+  await turnEnd(first);
+  const reference = first.events.find((e) => e.type === "reference")!.reference;
+  await first.session.close();
+  const run = await openWith(antigravity, { reference });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "medium")).toEqual({ outcome: "switched" });
+  expect(await run.session.setModel("gemini-4-neon", null)).toMatchObject({ outcome: "refused" });
+});
+
+test("Antigravity resets an explicit level to the selected model's confirmed default", async () => {
+  const run = await openWith(antigravity);
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("claude-sonnet-5-5", "medium")).toEqual({
+    outcome: "switched",
+  });
+  expect(await run.session.setModel("claude-sonnet-5-5", null)).toEqual({ outcome: "switched" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run).at(-1)).toBe("claude-sonnet-5-5 high");
+});
+
+test.each(["wrong-level-update", "wrong-level-reply"])(
+  "Antigravity refuses a conflicting level confirmation: %s",
+  async (startScript) => {
+    const run = await openWith(antigravity, { startScript });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("gemini-4-neon", "medium")).toMatchObject({
+      outcome: "refused",
+    });
+  },
+);
+
+test("Antigravity fails a mode change that resets only the level", async () => {
+  const run = await openWith(antigravity, { startScript: "reset-level" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "medium")).toEqual({ outcome: "switched" });
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+});
+
+test("Antigravity refuses a model reply that changes the mode", async () => {
+  const run = await openWith(antigravity, { startScript: "model-drift" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("claude-sonnet-5-5", "high")).toMatchObject({
+    outcome: "failed",
+  });
+  expect(sent(run, "session/prompt")).toHaveLength(1);
+});
+
+test("Antigravity fails a mode change that resets its model", async () => {
+  const run = await openWith(antigravity, { startScript: "reset-model" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("claude-sonnet-5-5", null)).toEqual({ outcome: "switched" });
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+});
+
 describe("setting the mode of Antigravity", () => {
   const hooks = antigravity;
   test("full access is switched before the process starts, and while it runs", async () => {
@@ -1028,7 +1215,7 @@ describe("setting the mode of Antigravity", () => {
     await run.session.startTurn("default", []);
     await turnEnd(run);
     expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
-    expect(sent(run, "session/set_config_option")).toHaveLength(1);
+    expect(sent(run, "session/set_config_option")).toHaveLength(0);
   });
 
   test("a mode the agent refuses is refused with its text, and after a close the switch fails", async () => {
@@ -1047,10 +1234,10 @@ describe("setting the mode of Antigravity", () => {
   });
 
   test("a model switch is refused with its text, and the operations that do nothing do not throw", async () => {
-    const run = await openWith(hooks);
+    const run = await openWith(acpTest);
     expect(await run.session.setModel(null, null)).toEqual({
       outcome: "refused",
-      text: acpTexts.modelSwitch(hooks.name),
+      text: acpTexts.modelSwitch(acpTest.name),
     });
     await run.session.compact();
     run.session.steer("k", "text", []);

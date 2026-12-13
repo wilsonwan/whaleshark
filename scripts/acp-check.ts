@@ -16,6 +16,7 @@ import {
 } from "../apps/server/src/raw-log.ts";
 import type {
   Agent,
+  AgentModel,
   ClientConnection,
   SessionState,
   TimelineItem,
@@ -666,6 +667,7 @@ export function configurationNotes(before: Configuration, after: Configuration):
 }
 
 interface TurnOptions {
+  pinned?: AgentModel;
   timing?: Timing;
   announce?: (name: string) => void;
   person?: AnswerOptions;
@@ -786,7 +788,7 @@ export async function runTurns(
     results.push(
       judgement("model listing and cleanup", hooks.models ? models.length > 0 : "unsupported"),
     );
-  const [first] = models;
+  const first = options.pinned ?? models[0];
   const { session } = await client.call("sessions.start", {
     ...(first && { model: first.id, thinkingLevel: first.defaultThinkingLevel ?? undefined }),
     project: project.id,
@@ -824,12 +826,27 @@ export async function runTurns(
     } else results.push(judgement("title refinement", "unsupported"));
   }
   if (first) results.push(judgement("starting model", reportedModel(view.itemsAfter(0), first)));
-  const before = options.person ? 0 : (await readEntries()).length;
+  const before = options.person && hooks !== antigravity ? 0 : (await readEntries()).length;
   const command =
     hooks === copilot && options.person
       ? (await import("./copilot-check.ts")).commandPrompt
       : prompts.command;
-  results.push(await tools.plain("turn 2: a command", command, checkCommand));
+  const commandResult = await tools.plain("turn 2: a command", command, (items, state) => {
+    if (hooks === antigravity && items.some((item) => item.kind === "request"))
+      return result("turn 2: a command", ["unexpected request"], "");
+    return checkCommand(items, state);
+  });
+  if (hooks === antigravity && commandResult.passed) {
+    const { commandGranted } = await import("./acp-approvals-check.ts");
+    const entries = (await readEntries())
+      .slice(before)
+      .filter((entry) => entry.session === session.id);
+    results.push(
+      commandGranted(entries, "cat " + notesFileName)
+        ? commandResult
+        : result(commandResult.name, ["missing full-access command grant"], ""),
+    );
+  } else results.push(commandResult);
   const notes = options.person
     ? []
     : permissionNotes(permissionObservations((await readEntries()).slice(before)));
@@ -849,6 +866,7 @@ export async function runTurns(
         readEntries,
         models,
         options.announce,
+        !!options.pinned,
       )
     : undefined;
   results.push(...(extra?.results ?? []));
@@ -993,6 +1011,19 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (interrupted) return interruptedCode();
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
+    let pinned: AgentModel | undefined;
+    if (env.CHECK_MODEL !== undefined) {
+      if (checked.hooks.models) {
+        const { models } = await connection.client.call("agents.models", { agent: agentId });
+        pinned = models.find((row) => row.id === env.CHECK_MODEL);
+        if (!pinned) {
+          out("FAIL  CHECK_MODEL is not offered by the agent.");
+          return 1;
+        }
+        out("CHECK_MODEL " + oneLine(pinned.id));
+      } else if (checked.hooks !== grok || !env.CHECK_MODEL)
+        out("CHECK_MODEL is not applicable to this agent.");
+    }
     if (options.usage) {
       const { checkAcpUsage } = await import("./acp-usage-check.ts");
       const passed = await checkAcpUsage(
@@ -1005,6 +1036,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         controller.signal,
         out,
         options.env,
+        pinned?.id,
       );
       connection.close();
       connection = undefined;
@@ -1064,6 +1096,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       out("Grok Build " + (agent?.version ?? "unknown") + " · grok " + grok.args.join(" "));
     }
     const turns: TurnOptions = {
+      pinned,
       timing: options.timing,
       announce,
       person: {
@@ -1084,6 +1117,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         return entries;
       };
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {
+        model: pinned?.id,
         project,
         trustProject,
         readEntries: checkingGrok ? approvalEntries : readEntries,
@@ -1118,6 +1152,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           "full-access",
           timing,
           grok.id,
+          { model: pinned?.id },
         );
         fullSession = other;
         const stopped = await stopTurn(
@@ -1250,6 +1285,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
             mode,
             turns.person!.timing,
             copilot.id,
+            { model: pinned?.id },
           );
           const before = (await readEntries()).length;
           const reply = await checkedTurns(connection.client, view, id, turns).plain(

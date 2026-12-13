@@ -111,12 +111,17 @@ export class AcpModels {
   readonly #show: (id?: string, name?: string) => void;
   #state?: Options;
   #initial?: Pair;
+  #selectedDefault?: Pair;
   #expected?: { model: string; level?: string };
   #mismatch = false;
 
   constructor(hooks: AcpHooks, show: (id?: string, name?: string) => void) {
     this.#hooks = hooks;
     this.#show = show;
+  }
+
+  get selection() {
+    return effective(this.#state);
   }
 
   observe(answer: unknown, fresh = false) {
@@ -150,7 +155,17 @@ export class AcpModels {
     if (!prior || !target || !this.#state?.models.some((row) => row.id === target)) return refused;
     const desired =
       level ??
-      (this.#initial?.model === target ? this.#initial.level : this.#hooks.defaults?.level(target));
+      (this.#initial?.model === target
+        ? this.#initial.level
+        : this.#selectedDefault?.model === target
+          ? this.#selectedDefault.level
+          : this.#hooks.defaults?.level(target));
+    if (
+      this.#hooks.sessionModelDefaults &&
+      level !== null &&
+      !thinkingLevelIdSchema.safeParse(level).success
+    )
+      return refused;
     let wrote = false;
     let uncertain = false;
     const write = async (
@@ -201,7 +216,9 @@ export class AcpModels {
         return false;
       const next = this.#state;
       if (!next?.current || next.current.id !== id || next.ambiguous) return false;
-      if (thinking === undefined) return !next.levelId;
+      const selected = changed && this.#hooks.sessionModelDefaults === true;
+      if (selected) this.#selectedDefault = effective(next);
+      if (thinking === undefined) return !next.levelId || selected;
       if (next.current.defaultThinkingLevel === thinking) return true;
       if (
         !thinking ||
