@@ -77,6 +77,8 @@ export const grok: AcpHooks = {
       let started: string | undefined;
       let fingerprint: string | undefined;
       let opened: string | undefined;
+      let newSession = false;
+      let requiresLoad = false;
       return (input) => {
         if (input.type === "initialize") {
           const result = input.result;
@@ -109,6 +111,7 @@ export const grok: AcpHooks = {
           )
             return reject("mismatch");
           opened = input.sessionId;
+          newSession = "sessionId" in input.result;
         } else {
           if (input.method !== "_x.ai/hooks/event") return "ignored";
           const event = input.params;
@@ -133,13 +136,13 @@ export const grok: AcpHooks = {
           if (fingerprint && digest !== fingerprint) return reject("differing");
           fingerprint = digest;
           started = readId(sessionId);
-          if (
-            requested === "full-access"
-              ? policy !== "bypassPermissions"
-              : requested !== "auto" || (policy !== "default" && policy !== "auto")
-          )
+          if (requested === "full-access") {
+            requiresLoad = policy === "default" && event.source === "load";
+            if (!requiresLoad && policy !== "bypassPermissions") return reject("mode-other");
+          } else if (requested !== "auto" || (policy !== "default" && policy !== "auto"))
             return reject("mode-other");
         }
+        if (requiresLoad && newSession) return reject("mode-other");
         if (!opened || !started) return "waiting";
         if (started !== opened) return reject("mismatch");
         return "accepted";

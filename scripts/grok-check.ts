@@ -30,12 +30,13 @@ export function grokReport(
   const paths = new Map<string, string>();
   const failed = new Map<string, OpeningRefusal>();
   let policy = "no policy";
+  const launches: Verdict[] = [];
   let firstPolicy: string | undefined;
   let conversationMode: unknown;
   let selection: unknown;
   let failure: OpeningRefusal | undefined;
   let active: string | undefined;
-  let opening: { id: unknown; path: string; reply?: string } | undefined;
+  let opening: { id: unknown; path: string; reply?: string; source?: "load" } | undefined;
   let judge: ReturnType<OpeningHooks["evidence"]> | undefined;
   let confirmed = false;
   let initialized: ReturnType<typeof readInitialize>;
@@ -155,6 +156,8 @@ export function grokReport(
         params.update.sessionUpdate === "current_mode_update"
       )
         conversationMode = params.update.currentModeId;
+      if (opening && method === "_x.ai/hooks/event" && params.source === "load")
+        opening.source = params.source;
       const verdict = judge?.({ type: "notification", method, params, early: false });
       if (verdict === "refused" || (method === "_x.ai/hooks/event" && (!judge || id !== undefined)))
         valid = false;
@@ -190,6 +193,12 @@ export function grokReport(
           continue;
         }
         firstPolicy ??= policy;
+        if (opening.path !== "session/new" && opening.source)
+          launches.push({
+            name: "Launch",
+            passed: true,
+            reason: `arguments ${mode}, permissionMode ${policy}, source ${opening.source}, admitted`,
+          });
         active = opening.reply;
         conversation = active;
         paths.set(opening.path, "prompted");
@@ -220,6 +229,7 @@ export function grokReport(
         ? `arguments ${initialMode}, permissionMode ${firstPolicy}, admitted`
         : (failure ?? "missing or mismatched session start"),
     },
+    ...launches,
     ...(!passed
       ? [
           {

@@ -728,6 +728,7 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
         hookEventName: "session_start",
         sessionId: script === "start-session" ? "other" : sessionId,
         permissionMode: script === "start-malformed" ? null : permissionMode,
+        source: fresh || script === "start-default-new" ? "new" : "load",
       },
     });
   if (script === "start-auto-trust") {
@@ -760,7 +761,8 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
               ? "auto"
               : ["auto", "plan", "bypassPermissions", "default", "unknown"].includes(mode)
                 ? mode
-                : full
+                : full &&
+                    (fresh ? !capabilities.has("new-default") : capabilities.has("resume-bypass"))
                   ? "bypassPermissions"
                   : "default",
           ),

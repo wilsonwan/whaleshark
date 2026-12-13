@@ -33,6 +33,8 @@ test.each([
   [true, "neither"],
   [false, "neither"],
   [false, "default"],
+  [false, "resume-bypass"],
+  [true, "new-default"],
   [false, "pricing"],
   [false, "full-pricing"],
   [false, "auto-refused"],
@@ -113,6 +115,12 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       script === "no-auto"
         ? []
         : (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+    if (script === "new-default") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain("Launch: arguments full-access, permissionMode default, refused");
+      expect(report).toContain("session/new: failed (mode-other)");
+      return;
+    }
     if (script === "failed-edit") {
       expect(exit, report).toBe(1);
       expect(report).toContain("FAIL  turn 4: an edit");
@@ -204,7 +212,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(report.match(/FAIL  /gu)).toHaveLength(1);
       return;
     }
-    expect(exit, report).toBe(["default", "new-auto"].includes(script) ? 0 : 1);
+    expect(exit, report).toBe(["default", "new-auto", "resume-bypass"].includes(script) ? 0 : 1);
     const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
       expect(launches).toBe(2);
@@ -252,7 +260,14 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
         "agent --always-approve --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",
       ]);
+    }
+    if (script === "default" || script === "resume-bypass") {
+      const policy = script === "default" ? "default" : "bypassPermissions";
+      expect(report).toContain(
+        `Launch: arguments full-access, permissionMode ${policy}, source load, admitted`,
+      );
       expect(report).toContain("pass  switch auto to full access");
+      expect(report).toContain("pass  turn 5: resume after a restart");
     }
     expect(report).toContain(
       "arguments auto, permissionMode " +
