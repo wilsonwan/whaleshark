@@ -142,7 +142,8 @@ export function routed(
       if (target.retired.aborted) throw Error(appFailures.connection_lost);
       return target.translate.page(page);
     },
-    showReference: (whole) => subscribe(whole, (target, id) => target.source.showReference(id)),
+    showReference: (whole, ...settled) =>
+      subscribe(whole, (target, id) => target.source.showReference(id, ...settled)),
     subscribeTimeline(whole, listener) {
       return subscribe(whole, (target, id) =>
         target.source.subscribeTimeline(id, {
@@ -214,6 +215,7 @@ export function routed(
             })
           : reply;
       }),
+    usageReport: (machine, params) => call(machine, (s) => s.usageReport(params)),
     usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
     spendReset: (machine, params) => {
       const target = part(machine);
@@ -280,6 +282,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    usageReport: (params) => source.usageReport(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
     listAgents: (fresh) => source.listAgents(machine, fresh),

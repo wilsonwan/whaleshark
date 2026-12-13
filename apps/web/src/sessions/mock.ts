@@ -1,3 +1,4 @@
+import { sampleReport } from "../usage/sample-report";
 import { mockUsage } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
@@ -1443,9 +1444,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     loadArchived,
     searchArchived,
     retain: () => {},
-    showReference(id) {
+    showReference(id, settled) {
       const session = hidden.get(id);
       if (session) giveOut([session]);
+      settled?.();
       return () => {};
     },
     listCommands,
@@ -1555,6 +1557,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...trees.actions,
     updateSettings,
     ...mockUsage(agents),
+    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,

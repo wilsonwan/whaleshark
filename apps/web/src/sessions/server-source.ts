@@ -288,7 +288,7 @@ export function createServerSource(
     | undefined;
   let getQueue: string[] = [];
   let getting: { generation: number; batch: string[] } | undefined;
-  const references = new Map<string, { count: number }>();
+  const references = new Map<string, { count: number; listeners: Set<() => void> }>();
   const pendingReferences = new Set<string>();
   let getGeneration = 0;
   let epochAsked: string | undefined;
@@ -431,6 +431,7 @@ export function createServerSource(
           worktreeIdleDays,
           allowPortForwardStreams,
           worktreeSweep,
+          priceOverrides,
           continueAfterLimit,
           snoozeUntilLimit,
         } = entity.data;
@@ -442,6 +443,7 @@ export function createServerSource(
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
+          ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
         };
@@ -780,8 +782,9 @@ export function createServerSource(
     if (!subscribing) subscribe();
   }
 
-  function showReference(id: string) {
-    const entry = references.get(id) ?? { count: 0 };
+  function showReference(id: string, settled?: () => void) {
+    const entry = references.get(id) ?? { count: 0, listeners: new Set<() => void>() };
+    if (settled) entry.listeners.add(settled);
     entry.count++;
     references.set(id, entry);
     const inFlight = getting?.generation === getGeneration && getting.batch.includes(id);
@@ -790,10 +793,18 @@ export function createServerSource(
       pendingReferences.add(id);
     }
     return () => {
+      if (settled) entry.listeners.delete(settled);
       if (--entry.count || references.get(id) !== entry) return;
       references.delete(id);
       pendingReferences.delete(id);
     };
+  }
+
+  function finishReference(id: string) {
+    const listeners = references.get(id)?.listeners;
+    if (!listeners) return;
+    for (const listener of listeners) listener();
+    listeners.clear();
   }
 
   async function drainGets() {
@@ -806,6 +817,7 @@ export function createServerSource(
       if (batch.length === maxGetSessions) break;
       pendingReferences.delete(id);
       if (!sessions.has(id)) batch.push(id);
+      else finishReference(id);
     }
     if (!batch.length) return;
     getting = { generation, batch };
@@ -813,7 +825,10 @@ export function createServerSource(
     const outcome = await ask("sessions.get", { sessions: batch });
     getting = undefined;
     if (closed) return;
-    if (generation === getGeneration) settleGets(required, outcome, sentOn);
+    if (generation === getGeneration) {
+      settleGets(required, outcome, sentOn);
+      if (connection === on) for (const id of batch) finishReference(id);
+    }
     // A lost batch waits for the next subscription, unless that has replied already.
     if (!connectionGone(outcome) || connection !== on) void drainGets();
   }
@@ -1038,6 +1053,7 @@ export function createServerSource(
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
       : (method === "sessions.switchAgent" ||
+            method === "usage.report" ||
             method === "usage.limits" ||
             method === "usage.spendReset") &&
           outcome.outcome === "error"
@@ -1490,6 +1506,7 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    usageReport: (params) => call("usage.report", params, (result) => result),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     listAgents,
