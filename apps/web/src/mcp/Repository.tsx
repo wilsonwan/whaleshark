@@ -111,7 +111,9 @@ export function Repository({ project, machine }: { project: Project; machine: st
                             " from " +
                             file.file +
                             " in " +
-                            project.name
+                            project.name +
+                            " on " +
+                            machine
                           }
                           disabled={blocked}
                           onClick={(e) => open(row, file.file, e.currentTarget)}

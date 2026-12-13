@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { machineSave } from "./machine-save";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
   actionState,
   useConnection,
@@ -115,6 +116,7 @@ function Limit({ limit, value }: { limit: (typeof limits)[number]; value: number
 
 const access = [
   {
+    save: machineSave(),
     field: "agentSettingsAccess",
     off: "default",
     on: "widened",
@@ -123,6 +125,7 @@ const access = [
       "Agents may then read the default permission mode, default project trust and three subagent limits and propose changes. Every change needs your approval, even in full access. Changing a default never changes a live mode or an existing project’s trust.",
   },
   {
+    save: machineSave(),
     field: "agentAnswerScope",
     off: "started",
     on: "any",
@@ -138,34 +141,33 @@ function Access({ item }: { item: (typeof access)[number] }) {
   const { field, name, description, off, on } = item;
   const value = useSourceState()?.settings?.[field];
   const known = value === off || value === on;
-  const [pending, wait] = useState(false);
-  const [failure, report] = useState<string>();
-  const saving = useRef(false);
+  const save = item.save(source);
+  const state = useSyncExternalStore(save.subscribe, save.read);
+  const pending = state === "saving";
   const disabled = pending || !known || !ready(connection);
   async function change(checked: boolean) {
-    if (disabled || saving.current || actionState(source, connection)?.settings?.[field] !== value)
+    if (
+      disabled ||
+      save.read() === "saving" ||
+      actionState(source, connection)?.settings?.[field] !== value
+    )
       return;
-    saving.current = true;
-    wait(true);
-    report(undefined);
+    save.set("saving");
     try {
       const result = await source.updateSettings(
         item.field === "agentSettingsAccess"
           ? { agentSettingsAccess: checked ? item.on : item.off }
           : { agentAnswerScope: checked ? item.on : item.off },
       );
-      if (!result.ok) report("The machine refused this change.");
+      save.set(result.ok ? "idle" : "failed");
     } catch {
-      report("Could not save this setting.");
-    } finally {
-      saving.current = false;
-      wait(false);
+      save.set("failed");
     }
   }
   return (
     <SettingsRow
       name={name}
-      failure={failure}
+      failure={state === "failed" ? "The machine refused the change or did not confirm it." : null}
       description={
         <span className="whitespace-normal">
           {description} {!known && "Update this machine’s server to change this setting."}

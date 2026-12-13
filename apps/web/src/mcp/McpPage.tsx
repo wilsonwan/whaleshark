@@ -356,6 +356,12 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         </p>
       )}
       {store.pending.has("") && <p role="status">Adding server…</p>}
+      {store.unconfirmed && !waiting && (
+        <p role="status">
+          A previous change has an uncertain outcome. Check the refreshed list before trying again.{" "}
+          <Button onClick={() => store.dismiss()}>Dismiss</Button>
+        </p>
+      )}
       {(notice || waiting) && (
         <p role="status">
           <Text value={waiting ? uncertain : notice} />

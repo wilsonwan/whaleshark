@@ -5,14 +5,22 @@ function changes() {
   const pending = new Set<string>();
   const listeners = new Set<() => void>();
   let version = 0;
-  function set(key: string, busy: boolean) {
-    if (busy) pending.add(key);
-    else pending.delete(key);
+  function notify() {
     version++;
     for (const listener of listeners) listener();
   }
+  function set(key: string, busy: boolean) {
+    if (busy) pending.add(key);
+    else pending.delete(key);
+    notify();
+  }
   return {
     pending,
+    unconfirmed: false,
+    dismiss() {
+      this.unconfirmed = false;
+      notify();
+    },
     lost: new WeakSet<Directory>(),
     unsupported: new Map<Action["method"], number | "sample">(),
     set,
@@ -42,6 +50,7 @@ export function current(source: SessionSource, target: Target, project?: string)
   );
 }
 export function markLost(source: SessionSource, target: Target, store: ReturnType<typeof changes>) {
+  store.unconfirmed = true;
   const directory = source.getState()?.mcp;
   if (directory && source.getConnection() === target.connection) store.lost.add(directory);
 }

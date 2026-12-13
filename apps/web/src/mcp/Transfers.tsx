@@ -170,10 +170,11 @@ export function Transfers({
             failure = uncertain;
             return;
           }
-          const rows = new Map(result.value.servers.map((row) => [row.id, row]));
+          const rows = new Map<string, (typeof result.value.servers)[number] | null>();
+          for (const row of result.value.servers) rows.set(row.id, rows.has(row.id) ? null : row);
           for (const id of found) {
             const row = rows.get(id);
-            if (!row || result.value.servers.filter((r) => r.id === id).length !== 1) {
+            if (!row) {
               failure = uncertain;
               continue;
             }
@@ -191,7 +192,6 @@ export function Transfers({
           if (
             active.current !== open ||
             !directory ||
-            source.getConnection() !== target.connection ||
             !sameOrigin(origin) ||
             !current(source, { ...target, directory }) ||
             !source.getState()?.machines.some((m) => m.id === id && m.name === name)

@@ -6,6 +6,8 @@ import { SourceProvider, type SessionSource } from "../sessions/data";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { deferred } from "../test/agents";
+import { liveSource, onLocal, restart, result } from "../test/server";
+import { Repository } from "./Repository";
 import { project } from "../test/sessions";
 import { createWorkspace } from "../machines/workspace";
 import { ProjectsPage } from "../settings/ProjectsPage";
@@ -29,19 +31,23 @@ const command = {
   env: { TOKEN: "hidden-text" },
   secretEnv: [{ name: "KEY", set: true }],
 } as const;
-function entry(id: string) {
+function entry(id: string, args: string[] = [...command.args]) {
   return {
     id,
     name: "entry" + id,
     agent: "other",
     file: "sample.json",
-    transport: { ...command, args: [...command.args], secretEnv: [...command.secretEnv] },
+    transport: {
+      ...command,
+      args,
+      secretEnv: [...command.secretEnv],
+    },
   };
 }
 
 test("scan groups reasons, hides values, reviews a keyboard selection and matches mixed results by id", async () => {
   const source = sample();
-  const found = ["a", "b", "c", "d", "e", "f"].map(entry);
+  const found = ["a", "b", "c", "d", "e", "f"].map((id) => entry(id));
   const scan = vi
     .spyOn(source, "scanMcp")
     .mockResolvedValue(
@@ -163,7 +169,7 @@ test("repository files are read on demand and Add uses an independent off defini
   expect(read).toHaveBeenCalledOnce();
 });
 
-async function copying() {
+async function copying(count?: number) {
   const workspace = createWorkspace({});
   const stop = workspace.store.start();
   onTestFinished(() => {
@@ -173,6 +179,14 @@ async function copying() {
   await waitFor(() => expect(workspace.source.getState()?.machines.length).toBeGreaterThan(1));
   const local = workspace.source.forMachine!("local");
   const remote = workspace.source.forMachine!("000000000001");
+  if (count !== undefined) {
+    const directory = local.getState()!.mcp!;
+    directory.servers = Array.from({ length: count }, (_, i) => ({
+      ...directory.servers[0]!,
+      name: "saved" + i,
+      id: "s" + i,
+    }));
+  }
   const change = vi.spyOn(local, "changeMcp");
   const here = vi.spyOn(remote, "changeMcp");
   const view = mount(local);
@@ -228,15 +242,14 @@ test("copy sends one off definition at a time, strips status, set flags and swit
   expect(screen.getByRole("dialog").textContent).toMatch(/Copied.*Copy refused/);
   expect(document.body.textContent).not.toContain("private");
 });
-test.each(["local", "remote", "lost"])("copy stops between writes on %s", async (which) => {
-  const { local, remote, change } = await copying();
+test.each(["remote", "lost"])("copy stops between writes on %s", async (which) => {
+  const { remote, change } = await copying();
   const first = deferred<Outcome<void>>();
   change.mockReturnValueOnce(first.promise);
   click("Confirm copy");
   if (which !== "lost") {
-    const side = which === "local" ? local : remote;
-    const next = { ...side.getConnection() };
-    vi.spyOn(side, "getConnection").mockReturnValue(next);
+    const next = { ...remote.getConnection() };
+    vi.spyOn(remote, "getConnection").mockReturnValue(next);
   }
   await act(async () =>
     first.resolve(which === "lost" ? failed(uncertain, "uncertain") : ok(undefined)),
@@ -344,3 +357,148 @@ test("a new project machine discards an outstanding preview and does not read au
   expect(screen.queryByText("old preview")).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
+
+async function reviewImport(source: SessionSource) {
+  mount(source);
+  click("Import from agent");
+  fireEvent.click(await screen.findByRole("checkbox"));
+  click("Review selection");
+  return button("Confirm import");
+}
+
+test("a disconnected import reports uncertainty after the fresh directory arrives", async () => {
+  const entity = () => ({ kind: "mcp" as const, id: "machine", seq: 1, data: sampleDirectory() });
+  const { source, fake } = await liveSource({ entities: [entity()] });
+  mount(source);
+  click("Import from agent");
+  await act(async () => fake.replyTo("mcp.scanImports", result({ found: [entry("a")] })));
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("Review selection");
+  click("Confirm import");
+  await act(async () => {
+    fake.setState({ state: "connecting", ...onLocal });
+    fake.replyTo("mcp.importServers", { outcome: "failure", reason: "connection_lost" });
+  });
+  expect(screen.queryByText("Import from agent")).toBeNull();
+  await act(async () => restart(fake, [entity()]));
+  expect(screen.getByText(/uncertain/)).toBeTruthy();
+  click("Dismiss");
+  expect(screen.queryByText(/uncertain/)).toBeNull();
+  expect(button("Import from agent").disabled).toBe(false);
+  expect(fake.waiting()).not.toContain("mcp.importServers");
+  source.close();
+});
+
+test("review marks default-ignorable argument characters including supplementary code points", async () => {
+  const source = sample();
+  const row = entry("a", ["a\u00ad\u034f\u115f\u180e\u200b\u202e\ufe0f\u{e0100}b"]);
+  vi.spyOn(source, "scanMcp").mockResolvedValue(ok({ found: [row] }));
+  await reviewImport(source);
+  expect(
+    [...screen.getByRole("dialog").querySelectorAll("[data-hidden-character]")].map((el) =>
+      el.getAttribute("data-hidden-character"),
+    ),
+  ).toEqual(["U+00AD", "U+034F", "U+115F", "U+180E", "U+200B", "U+202E", "U+FE0F", "U+E0100"]);
+});
+
+test("repository Add distinguishes namesakes by machine", async () => {
+  const source = sample();
+  render(
+    <SourceProvider source={source}>
+      {["East", "West"].map((machine) => (
+        <Repository key={machine} machine={machine} project={project("p1")} />
+      ))}
+    </SourceProvider>,
+  );
+  for (const machine of ["East", "West"]) click(new RegExp("MCP file.*" + machine));
+  await screen.findAllByText("Add to my servers");
+  for (const machine of ["East", "West"])
+    expect(button("Add to my servers: repo-notes from .mcp.json in p1 on " + machine)).toBeTruthy();
+});
+
+test("a second confirmation before redraw cannot submit a pending import twice", async () => {
+  const source = sample();
+  const send = vi.spyOn(source, "importMcp");
+  const confirm = await reviewImport(source);
+  const reply = deferred<Outcome<Result<"mcp.importServers">>>();
+  send.mockReturnValue(reply.promise);
+  act(() => {
+    confirm.click();
+    confirm.click();
+  });
+  expect(send).toHaveBeenCalledOnce();
+  await act(async () => reply.resolve(ok({ servers: [{ id: "1", error: "conflict" }] })));
+});
+
+test("confirmation checks the reviewed connection before the next render", async () => {
+  const source = sample();
+  const send = vi.spyOn(source, "importMcp");
+  const confirm = await reviewImport(source);
+  vi.spyOn(source, "getConnection").mockReturnValue({ ...source.getConnection() });
+  fireEvent.click(confirm);
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByText(stale)).toBeTruthy();
+});
+
+test("duplicate import result ids leave the outcome uncertain", async () => {
+  const source = sample();
+  vi.spyOn(source, "importMcp").mockImplementation(async (_, found) => {
+    const id = found[0]!;
+    return ok({
+      servers: [
+        { id, error: "conflict" },
+        { id, server: sampleDirectory().servers[0]! },
+      ],
+    });
+  });
+  fireEvent.click(await reviewImport(source));
+  const dialog = await screen.findByRole("dialog", { name: "Results" });
+  expect(dialog.textContent).toContain(uncertain);
+  expect(dialog.textContent).not.toContain("Imported");
+  click("Done");
+  expect(button("Import from agent").disabled).toBe(true);
+});
+
+test("closing a copy while its first write is pending stops subsequent writes", async () => {
+  const { change } = await copying();
+  const first = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(first.promise);
+  click("Confirm copy");
+  expect(change).toHaveBeenCalledOnce();
+  click("Cancel");
+  await act(async () => first.resolve(ok(undefined)));
+  expect(change).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("copy checks destination connection identity again between writes", async () => {
+  const { local, change } = await copying();
+  const first = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(first.promise);
+  click("Confirm copy");
+  const replacement = { ...local.getConnection() };
+  vi.spyOn(local, "getConnection").mockReturnValue(replacement);
+  await act(async () => first.resolve(ok(undefined)));
+  expect(change).toHaveBeenCalledOnce();
+  expect(screen.getByRole("dialog").textContent).toContain(stale);
+});
+
+test.each(["unsynced", "external"])(
+  "copy stops at the last free slot with %s changes",
+  async (mode) => {
+    const { local, change } = await copying(mode === "unsynced" ? 49 : 48);
+    const first = deferred<Outcome<void>>();
+    change.mockReturnValueOnce(first.promise);
+    click("Confirm copy");
+    expect(change).toHaveBeenCalledOnce();
+    if (mode === "external") {
+      const list = local.getState()!.mcp!.servers;
+      for (const id of ["added", "external"]) list.push({ ...list[0]!, id, name: id });
+    }
+    await act(async () => first.resolve(ok(undefined)));
+    expect(change).toHaveBeenCalledOnce();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Copied");
+    expect(dialog.textContent).toContain(problems.limit_reached);
+  },
+);

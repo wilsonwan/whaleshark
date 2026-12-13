@@ -1,3 +1,4 @@
+import { readEvent, readOutcome } from "../desktop/server";
 import { startApp } from "../test/agents";
 import { liveSource, onLocal, result } from "../test/server";
 import { act, fireEvent, screen } from "@testing-library/react";
@@ -47,6 +48,11 @@ test("older servers show read-only defaults, then follow settings and report ref
   renderApp({ source });
   const fields = await open();
   expect(fields.every((i) => i.disabled && i.readOnly)).toBe(true);
+  expect(screen.getAllByText(/Update this machine/)).toHaveLength(2);
+  for (const control of screen.getAllByRole("switch")) {
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+  }
   expect(screen.getByText(/too old for these settings/)).toBeTruthy();
   act(() => source.put({ settings: { ...sampleSettings, subagentDepth: 1 } }));
   const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Maximum nesting depth" });
@@ -168,25 +174,80 @@ test("access follows the machine, sends one field and waits for reported values"
   expect(answer().getAttribute("aria-disabled")).toBe("true");
 });
 
-test("missing and unknown access values stay restrictive without writing defaults", async () => {
-  const source = createMockSource({ projects: [], sessions: [], settings: null });
-  const save = vi.spyOn(source, "updateSettings");
+test("unknown access values leave snapshots and changes readable without accepting invalid settings", async () => {
+  const settings = {
+    kind: "settings",
+    id: "machine",
+    seq: 1,
+    data: { ...sampleSettings, agentSettingsAccess: "future", agentAnswerScope: "any" },
+  };
+  const snapshot = (data: unknown) =>
+    readOutcome("directory.subscribe", {
+      outcome: "result",
+      connection: 1,
+      result: { epoch: "e1", seq: 1, reset: true, entities: [{ ...settings, data }] },
+    });
+  const event = (data: unknown) =>
+    readEvent({
+      connection: 1,
+      name: "directory.changed",
+      data: { epoch: "e1", previous: 1, seq: 2, entities: [{ ...settings, seq: 2, data }] },
+    });
+  const invalid = { ...settings.data, subagentDepth: 99 };
+  expect(snapshot(invalid).outcome).toBe("failure");
+  expect(event(invalid)?.kind).toBe("invalid");
+  const reply = snapshot(settings.data);
+  if (reply.outcome !== "result") throw Error("Unknown access broke the snapshot");
+  const { source, fake } = await liveSource({ entities: reply.result.entities });
   renderApp({ source });
   await open();
-  for (const settings of [
-    null,
-    {
-      ...sampleSettings,
-      agentSettingsAccess: "future" as never,
-      agentAnswerScope: "future" as never,
-    },
-  ]) {
-    if (settings) act(() => source.put({ settings }));
-    expect(screen.getAllByText(/Update this machine/)).toHaveLength(2);
-    for (const control of screen.getAllByRole("switch")) {
-      expect(control.getAttribute("aria-checked")).toBe("false");
-      fireEvent.click(control);
-    }
+  const access = () => screen.getByRole("switch", { name: /propose changes/ });
+  const answer = () => screen.getByRole("switch", { name: /answer ordinary/ });
+  function restrictive(control: HTMLElement) {
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText(/Update this machine/)).toBeTruthy();
+    fireEvent.click(control);
   }
-  expect(save).not.toHaveBeenCalled();
+  restrictive(access());
+  expect(answer().getAttribute("aria-checked")).toBe("true");
+  const changed = event({
+    ...settings.data,
+    agentSettingsAccess: "widened",
+    agentAnswerScope: "future",
+  });
+  if (changed?.kind !== "event" || changed.name !== "directory.changed")
+    throw Error("Unknown access broke the event");
+  act(() => fake.changed(1, "e1", 1, 2, changed.data.entities));
+  restrictive(answer());
+  expect(access().getAttribute("aria-checked")).toBe("true");
+  expect(fake.waiting()).not.toContain("settings.update");
+});
+
+test("pending access survives leaving Agent Tools and only blocks that field", async () => {
+  const { source, fake } = await liveSource({
+    entities: [
+      {
+        kind: "settings",
+        id: "machine",
+        seq: 1,
+        data: { ...sampleSettings, defaultPermissionMode: "auto" },
+      },
+    ],
+  });
+  renderApp({ source });
+  await open();
+  const access = () => screen.getByRole("switch", { name: /propose changes/ });
+  fireEvent.click(access());
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  expect(screen.queryByRole("switch", { name: /propose changes/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Agent Tools" }));
+  fireEvent.click(access());
+  expect(fake.waiting().filter((m) => m === "settings.update")).toHaveLength(1);
+  expect(access().getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(screen.getByRole("switch", { name: /answer ordinary/ }));
+  expect(fake.requests.at(-1)?.params).toEqual({ agentAnswerScope: "any" });
+  await act(async () => fake.replyTo("settings.update", result({})));
+  expect(access().getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => fake.replyTo("settings.update", result({})));
 });
