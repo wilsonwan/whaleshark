@@ -13,6 +13,34 @@ import org.robolectric.annotation.Config
 
 class NewSessionPaneTest : ShellFixture() {
     @Test
+    fun rotationKeepsOneUploadAndAnAttachmentOnlyStart() = runTest {
+        val fake = openList()
+        fake.capabilities("files")
+        tap("new-session")
+        testScheduler.runCurrent()
+        awaitTag("attach")
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        val gate = fake.hold("attachments.upload")
+        form.input.add(picked("photo"))
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled()
+        compose.activityRule.scenario.recreate()
+        awaitTag("new-session-pane")
+        compose.onNodeWithText("Waiting for uploads").assertExists()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Attachment ready").assertExists()
+        tag("start").assertIsEnabled().performClick()
+        testScheduler.runCurrent()
+        awaitTag("conversation")
+        assertEquals(1, fake.params("attachments.upload").size)
+        assertEquals(1, fake.params("sessions.start").size)
+        val sent = fake.params("sessions.send").single()
+        assertEquals(JsonPrimitive(""), sent["text"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("upload-1"))), sent["attachments"])
+    }
+
+    @Test
     @Config(qualifiers = "w599dp-h900dp")
     fun newSessionKeepsTheListAndFormAcrossWidthsAndBack() = runTest {
         val fake = openList(200)

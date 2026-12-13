@@ -78,6 +78,51 @@ class MachineCallsTest {
     }
 
     @Test
+    fun uploadsKeepTheirConnectionWhileWaitingForAFreeSlot() = phoneTest { phone ->
+        val machine = phone.machine()
+        val first = phone.connected(machine)
+        val started = mutableListOf<String>()
+        phone.server.answer = { null }
+        fun sent() = phone.server.requests.count { it.method == "attachments.upload" }
+        fun submit(name: String) =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching {
+                    machine.upload(
+                        first,
+                        Upload(name, 0, { byteArrayOf().inputStream() }) {
+                            started.add(name)
+                        },
+                    )
+                }
+            }
+        val a = submit("a")
+        val b = submit("b")
+        val c = submit("c")
+        val d = submit("d")
+        phone.settle()
+        assertEquals(2, sent())
+        assertEquals(listOf("a", "b"), started)
+        c.cancelAndJoin()
+        a.cancelAndJoin()
+        phone.settle()
+        assertEquals(3, sent())
+        assertEquals(listOf("a", "b", "d"), started)
+        val waiting = submit("waiting")
+        phone.links.last().stdout.close()
+        machine.reaches<MachineState.Reconnecting>()
+        phone.settle()
+        assertTrue(b.isCompleted && d.isCompleted && waiting.isCompleted)
+        assertTrue(b.await().isFailure)
+        assertTrue(d.await().isFailure)
+        assertTrue(waiting.await().isFailure)
+        phone.server.answer = phone.server::answerFromExamples
+        phone.connected(machine)
+        val stale = submit("stale")
+        assertTrue(stale.await().exceptionOrNull() is NotConnectedException)
+        assertEquals(listOf("a", "b", "d"), started)
+    }
+
+    @Test
     fun aCallWithoutAConnectionFailsAtOnceAndSendsNothing() = phoneTest { phone ->
         val machine = phone.machine()
         suspend fun notConnected() {
