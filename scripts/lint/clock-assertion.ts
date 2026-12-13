@@ -1,4 +1,4 @@
-import { defineRule } from "vite-plus/lint/plugins";
+import { defineRule, type ESTree } from "vite-plus/lint/plugins";
 import { readsClock } from "./clock.ts";
 export default defineRule({
   meta: {
@@ -12,8 +12,17 @@ export default defineRule({
     return {
       CallExpression(node) {
         const c = node.callee;
-        if (c.type !== "Identifier" || !["expect", "assert"].includes(c.name)) return;
-        if (readsClock(context.sourceCode, node.arguments[0]))
+        let target: ESTree.Node = c;
+        while (target.type === "MemberExpression") target = target.object;
+        const direct = c.type === "Identifier" && ["expect", "assert"].includes(c.name);
+        const matcher =
+          target.type === "CallExpression" &&
+          target.callee.type === "Identifier" &&
+          target.callee.name === "expect";
+        if (
+          (direct && readsClock(context.sourceCode, node.arguments[0])) ||
+          (matcher && node.arguments.some((arg) => readsClock(context.sourceCode, arg)))
+        )
           context.report({ node, messageId: "violation" });
       },
     };
