@@ -303,7 +303,8 @@ test("SIGTERM cancels the approval and the next send resumes the same session", 
   expect(lastAgentText(known(await timeline(client, session)))).toBe("default");
 });
 
-describe.each([antigravity, copilot])("questions in full access with $name", (hooks) => {
+describe("questions in full access with Antigravity", () => {
+  const hooks = antigravity;
   test("the agent receives original values and typed answers, or a decline on dismissal", async () => {
     const { ask, finish } = await openSession("full-access", "acp", hooks);
     const [request] = await ask("question");

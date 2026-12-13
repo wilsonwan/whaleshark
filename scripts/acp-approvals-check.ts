@@ -471,21 +471,21 @@ export function judge(
   }
 }
 
-const knownMethods = new Set([
-  permissionMethod,
-  "elicitation/create",
-  "fs/read_text_file",
-  "fs/write_text_file",
-  "terminal/create",
-  "terminal/output",
-  "terminal/release",
-  "terminal/wait_for_exit",
-  "terminal/kill",
-  "mcp/message",
-]);
 const optionKinds = new Set(["allow_once", "reject_once", "allow_always", "reject_always"]);
 
 export function approvalNotes(entries: readonly AcpLogged[], hooks: AcpHooks): string[] {
+  const knownMethods = new Set([
+    permissionMethod,
+    "elicitation/create",
+    "fs/read_text_file",
+    "fs/write_text_file",
+    "terminal/create",
+    "terminal/output",
+    "terminal/release",
+    "terminal/wait_for_exit",
+    "terminal/kill",
+    "mcp/message",
+  ]);
   const isCopilot = hooks.id === copilot.id;
   const knownModes = new Set(
     isCopilot

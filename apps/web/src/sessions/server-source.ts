@@ -1,8 +1,10 @@
+import { createSchedules } from "../schedules/source";
 import {
   signIn,
   stale,
   outcome as mcpOutcome,
   uncertain,
+  type Target,
   type Bridge,
   type Directory,
 } from "../mcp/source";
@@ -147,6 +149,7 @@ function sessionOf(
     project: data.project,
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
+    ...(data.schedule && { schedule: data.schedule }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -355,6 +358,7 @@ export function createServerSource(
     });
   }
 
+  const schedules = createSchedules(ask);
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
     (id) => sessions.has(id),
@@ -377,6 +381,7 @@ export function createServerSource(
 
   function notifyConnection() {
     const next = currentStatus();
+    schedules.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const listener of connectionListeners) listener();
@@ -421,6 +426,7 @@ export function createServerSource(
     entities: readonly Entity[],
     epoch: string,
   ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
+    schedules.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
@@ -454,6 +460,8 @@ export function createServerSource(
           branchPrefix,
           worktreeIdleDays,
           allowPortForwardStreams,
+          agentSettingsAccess,
+          agentAnswerScope,
           subagentDepth,
           subagentsRunning,
           subagentFailures,
@@ -469,6 +477,8 @@ export function createServerSource(
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(agentSettingsAccess !== undefined && { agentSettingsAccess }),
+          ...(agentAnswerScope !== undefined && { agentAnswerScope }),
           ...(subagentDepth !== undefined && { subagentDepth }),
           ...(subagentsRunning !== undefined && { subagentsRunning }),
           ...(subagentFailures !== undefined && { subagentFailures }),
@@ -787,6 +797,7 @@ export function createServerSource(
   }
 
   function reset(entities: readonly Entity[]) {
+    schedules.apply([], true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
     );
@@ -1318,15 +1329,66 @@ export function createServerSource(
       : { outcome: "not-sent", ...created, failure: sent.failure };
   }
 
+  function currentMcp(target: Target) {
+    return (
+      !closed &&
+      live &&
+      connection !== undefined &&
+      state.machine === owner &&
+      status === target.connection &&
+      target.directory === mcp
+    );
+  }
+
+  async function discover<M extends "mcp.scanImports" | "mcp.importServers" | "mcp.repoFiles">(
+    target: Target,
+    method: M,
+    params: Params<M>,
+  ): Promise<Outcome<Result<M>>> {
+    const on = connection;
+    if (
+      !currentMcp(target) ||
+      !methods[method].params.safeParse(params).success ||
+      ("project" in params && !projects.has(params.project))
+    )
+      return failed(stale);
+    const lost = () =>
+      method === "mcp.importServers"
+        ? failed<Result<M>>(uncertain, "uncertain")
+        : failed<Result<M>>("Could not read the preview. It may be too large or unavailable.");
+    try {
+      const reply = await ask(method, params, { connection: on });
+      if (
+        closed ||
+        connection !== on ||
+        status !== target.connection ||
+        reply.outcome === "failure"
+      )
+        return lost();
+      if (reply.outcome === "error") {
+        if (reply.code === "not_found") return failed("This project is no longer available.");
+        if (reply.code === "unknown_method") return failed("Update this machine’s server.");
+        return failed("Request refused. The entries may be too large.");
+      }
+      if (reply.connection !== on) return lost();
+      return ok(reply.result);
+    } catch {
+      return lost();
+    }
+  }
+
   return {
     get cursor() {
       return cursor;
     },
+    schedules,
     close() {
+      schedules.apply([], true);
       closed = true;
       connection = undefined;
       live = false;
       status = currentStatus();
+      schedules.sync(status);
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();
@@ -1558,21 +1620,17 @@ export function createServerSource(
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     listAgents,
+    currentMcp,
+    scanMcp: (target) => discover(target, "mcp.scanImports", {}),
+    importMcp: (target, found) => discover(target, "mcp.importServers", { found }),
+    repoMcp: (target, project) => discover(target, "mcp.repoFiles", { project }),
     canSignInMcp: !!bridge,
     reloadDirectory: () => {
       if (!closed && live && !subscribing) subscribe();
     },
     async changeMcp(target, action) {
       const on = connection;
-      if (
-        closed ||
-        !live ||
-        on === undefined ||
-        state.machine !== owner ||
-        status !== target.connection ||
-        target.directory !== mcp
-      )
-        return failed(stale);
+      if (!currentMcp(target)) return failed(stale);
       try {
         if (action.method === "signIn")
           return bridge

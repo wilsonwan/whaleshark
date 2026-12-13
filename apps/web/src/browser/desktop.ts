@@ -212,12 +212,13 @@ export interface View extends Target {
   back: boolean;
   forward: boolean;
   shortcut?: number | "escape";
+  actions?: true;
   sharing?: "starting" | "shared" | "stopped" | "failed";
 }
 type Control = "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
 interface Pane {
-  share(view: View, agent: string | null): void;
+  share(view: View, agent: string | null, actions?: boolean): void;
   watch(
     target: Target,
     bindings: unknown[] | undefined,
@@ -253,6 +254,7 @@ function isView(value: unknown, target: Target): value is View {
     typeof v.title === "string" &&
     v.title.length <= 240 &&
     Array.from(v.title).length <= 120 &&
+    (v.actions === undefined || v.actions === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
     typeof v.back === "boolean" &&
     typeof v.forward === "boolean" &&
@@ -286,7 +288,7 @@ function readPane(
   const subscribers = new Set<(value: unknown) => void>();
   let off: unknown;
   return {
-    share(v, agent) {
+    share(v, agent, actions) {
       const target = scope(v);
       if (
         !target ||
@@ -298,7 +300,9 @@ function readPane(
         ...target,
         view: v.view,
         load: v.load,
-        ...(agent === null ? { action: "unshare" } : { action: "share", agent }),
+        ...(agent === null
+          ? { action: "unshare" }
+          : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
     watch(target, bindings, listener) {
