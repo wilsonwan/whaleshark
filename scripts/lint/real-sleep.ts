@@ -1,6 +1,6 @@
 import { defineRule, type ESTree } from "vite-plus/lint/plugins";
 import { sleeps } from "./sleep.ts";
-import { property } from "./syntax.ts";
+import { property, runnerName } from "./syntax.ts";
 export default defineRule({
   meta: {
     docs: {
@@ -20,8 +20,7 @@ export default defineRule({
         if (
           c.type === "MemberExpression" &&
           property(c) === "useFakeTimers" &&
-          c.object.type === "Identifier" &&
-          ["vi", "vitest", "jest"].includes(c.object.name)
+          ["vi", "vitest", "jest"].includes(runnerName(context.sourceCode, c.object) ?? "")
         )
           fake = true;
         if (sleeps(node, context.sourceCode)) calls.push(node);

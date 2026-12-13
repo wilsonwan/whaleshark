@@ -1,5 +1,10 @@
 export default {
   valid: [
+    "import {vi as clock} from 'vite-plus/test';clock.useFakeTimers();sleep(2)",
+    "sleep(1-1)",
+    "sleep(0 as const)",
+    "const zero=1-1;delay(zero)",
+    "new Promise(r=>{function done(){log(1)}setTimeout(done,2)})",
     "sleep()",
     "const zero=0;sleep(zero)",
     "new Promise(r=>clock.setTimeout(r,20))",
@@ -13,6 +18,13 @@ export default {
     "import {setTimeout as wait} from 'other';wait(5)",
   ],
   invalid: [
+    "const vi={useFakeTimers(){}};vi.useFakeTimers();sleep(1)",
+    "require('node:timers/promises').setTimeout(2)",
+    "async function f(){(await import('node:timers/promises')).setTimeout(2)}",
+    "import timers from 'node:timers/promises';const {setTimeout:wait}=timers;wait(2)",
+    "import {setTimeout as later} from 'node:timers';new Promise(r=>later(r,3))",
+    "new Promise(r=>{function done(){r()}setTimeout(done,2)})",
+    "new Promise(r=>{const done=()=>r();setTimeout(done,2)})",
     "sleep(1)",
     "const {setTimeout:wait}=require('node:timers/promises');wait(2)",
     "async function f(){const timers=await import('node:timers/promises');timers.setTimeout(3)}",
