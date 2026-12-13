@@ -54,7 +54,7 @@ private class PanelChannel : SshCommand {
     override suspend fun probe() = Unit
 }
 
-private class PanelPeer : SshConnection {
+internal class PanelPeer : SshConnection {
     var old = false
     var installed = "1.0.0"
     val replies = ConcurrentLinkedQueue<String>()
@@ -66,7 +66,7 @@ private class PanelPeer : SshConnection {
 
     override fun abort() = Unit
 
-    override suspend fun run(command: String) =
+    override suspend fun run(command: String): SshCommand =
         PanelChannel().apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)

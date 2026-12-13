@@ -1,0 +1,296 @@
+package io.github.wilsonwan.whaleshark.protocol
+
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import java.net.IDN
+import java.net.URI
+import kotlinx.serialization.json.*
+
+data class AgentSetup(val install: InstallOffer?, val signIn: SignInOffer?)
+
+data class InstallOffer(val command: String?, val docs: String)
+
+data class SignInOffer(val command: String, val docs: String?, val provider: Boolean)
+
+enum class SetupAction(val wire: String) {
+    INSTALL("install"),
+    SIGN_IN("signIn"),
+}
+
+enum class SetupState {
+    RUNNING,
+    SUCCEEDED,
+    FAILED,
+    STOPPED,
+    TIMED_OUT,
+    UNKNOWN,
+}
+
+data class SetupRun(
+    val id: String,
+    val agent: String,
+    val action: SetupAction,
+    val state: SetupState,
+    val started: Long,
+    val ended: Long?,
+    val exitCode: Long?,
+    val check: AgentState?,
+    val text: String? = null,
+) {
+    val running
+        get() = state == SetupState.RUNNING
+}
+
+data class SetupOutputEvent(
+    val run: String,
+    val text: String,
+    val link: String?,
+    val replace: Boolean,
+    val hasLink: Boolean = link != null,
+)
+
+private val uuid =
+    Regex(
+        "(?i)(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)"
+    )
+private val providerName = Regex("[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
+
+fun validProvider(value: String) = providerName.matches(value)
+
+fun validSetupInput(value: String) =
+    value.codePointCount(0, value.length) in 1..4096 &&
+        value.none { it in "\r\n\u0085\u2028\u2029" }
+
+fun validSetupCommand(value: String) =
+    value.codePointCount(0, value.length) in 1..500 &&
+        value.none { it.isISOControl() || it in "\u2028\u2029" }
+
+private enum class AddressCheck {
+    VALID,
+    INVALID,
+    UNSUPPORTED,
+}
+
+private fun checkAddress(value: String, limit: Int): AddressCheck {
+    if (
+        value.codePointCount(0, value.length) !in 1..limit ||
+            !value.startsWith("https://", true) ||
+            value.any { (it.isWhitespace() && it !in '\u001c'..'\u001f') || it in "\\\"'<>\ufeff" }
+    )
+        return AddressCheck.INVALID
+    val authority = value.drop(8).takeWhile { it !in "/?#" }.substringAfterLast('@')
+    if (authority.isEmpty()) return AddressCheck.INVALID
+    if (value.any { it.isISOControl() }) return AddressCheck.UNSUPPORTED
+    if (authority.startsWith('[')) {
+        if ('%' in authority) return AddressCheck.INVALID
+        return try {
+            val parsed = URI("https://" + authority)
+            if (parsed.host != null && parsed.port in -1..65535) AddressCheck.VALID
+            else AddressCheck.INVALID
+        } catch (_: java.net.URISyntaxException) {
+            AddressCheck.INVALID
+        }
+    }
+    val host = authority.substringBefore(':')
+    val port = authority.substringAfter(':', "")
+    if (
+        host.isEmpty() ||
+            host.any { it in "[]^|" } ||
+            port.isNotEmpty() && (port.any { it !in '0'..'9' } || port.toIntOrNull() !in 0..65535)
+    )
+        return AddressCheck.INVALID
+    // URI requires an RFC server name and escapes in the path that URL.canParse does not.
+    // Check the host separately, preserving the original spelling for the browser.
+    if ('%' in host) return AddressCheck.UNSUPPORTED
+    return try {
+        val ascii = IDN.toASCII(host)
+        if (
+            ascii.isEmpty() ||
+                ascii.any { it in "/:?#@\\[]^|<>" || it.isWhitespace() || it.isISOControl() }
+        )
+            return AddressCheck.INVALID
+        val last = ascii.removeSuffix(".").substringAfterLast('.')
+        if (
+            last.all { it in '0'..'9' } ||
+                last.startsWith("0x", true) && last.drop(2).all { it.digitToIntOrNull(16) != null }
+        ) {
+            val parts = ascii.removeSuffix(".").split('.')
+            if (
+                parts.size != 4 ||
+                    parts.any {
+                        it.length > 1 && it.startsWith('0') ||
+                            it.any { c -> c !in '0'..'9' } ||
+                            it.toIntOrNull() !in 0..255
+                    }
+            )
+                return AddressCheck.UNSUPPORTED
+        }
+        AddressCheck.VALID
+    } catch (_: IllegalArgumentException) {
+        AddressCheck.UNSUPPORTED
+    }
+}
+
+fun validSetupAddress(value: String, limit: Int = Limits.MAX_SETUP_LINK_LENGTH) =
+    checkAddress(value, limit) == AddressCheck.VALID
+
+private fun command(v: JsonElement, path: String) =
+    readString(v, path).also {
+        if (!validSetupCommand(it)) invalid(path, "invalid setup command")
+    }
+
+private fun docs(v: JsonElement, path: String) =
+    readString(v, path).also {
+        if (!validSetupAddress(it, 300)) invalid(path, "invalid documentation address")
+    }
+
+internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
+    val f = Fields(readObject(value, path), path)
+    return AgentSetup(
+        f.orNull("install") { v, p ->
+            val offer = Fields(readObject(v, p), p)
+            InstallOffer(
+                offer.orNull("command", ::command),
+                docs(offer.required("docs"), offer.at("docs")),
+            )
+        },
+        f.orNull("signIn") { v, p ->
+            val offer = Fields(readObject(v, p), p)
+            SignInOffer(
+                command(offer.required("command"), offer.at("command")),
+                offer.orNull("docs", ::docs),
+                offer.boolean("provider"),
+            )
+        },
+    )
+}
+
+private fun Fields.runId(key: String) =
+    text(key, 36).also { if (!uuid.matches(it)) invalid(at(key), "invalid run id") }
+
+/** UTF-8 length as in TextEncoder, including three bytes per unpaired surrogate. */
+fun CharSequence.setupBytes(start: Int = 0, end: Int = length): Int {
+    var size = 0
+    var index = start
+    while (index < end) {
+        val c = this[index++]
+        size +=
+            when {
+                c.code < 128 -> 1
+                c.code < 2048 -> 2
+                c.isHighSurrogate() && index < end && this[index].isLowSurrogate() -> {
+                    index++
+                    4
+                }
+                else -> 3
+            }
+    }
+    return size
+}
+
+private fun Fields.output(max: Int) =
+    string("text").also {
+        if (it.length > max || it.setupBytes() > max) invalid(at("text"), "too much output")
+    }
+
+internal fun readSetupRun(f: Fields, listed: Boolean = false): SetupRun {
+    val agent = f.text("agent", Limits.MAX_AGENT_ID_LENGTH)
+    if (!agentId.matches(agent)) invalid(f.at("agent"), "invalid agent id")
+    val action = f.string("action")
+    val state = f.string("state")
+    val run =
+        SetupRun(
+            f.runId("id"),
+            agent,
+            SetupAction.entries.find { it.wire == action }
+                ?: invalid(f.at("action"), "invalid action"),
+            SetupState.entries.find { it.name.lowercase().replace('_', '-') == state }
+                ?: SetupState.UNKNOWN,
+            f.count("started"),
+            f.orNull("ended", ::readCount),
+            f.orNull("exitCode", ::readInteger),
+            f.orNull("check") { v, p ->
+                val check = readString(v, p)
+                AgentState.entries.find { it.wire == check } ?: AgentState.UNKNOWN
+            },
+            if (listed && "text" in f.json) f.output(Limits.MAX_SETUP_TEXT_BYTES) else null,
+        )
+    if (
+        run.running && (run.check != null || run.ended != null || run.exitCode != null) ||
+            !run.running && (run.ended == null || run.check == null) ||
+            run.text != null && (!run.running || run.action != SetupAction.INSTALL)
+    )
+        invalid(f.path, "inconsistent setup")
+    return run
+}
+
+internal fun readSetupRuns(f: Fields): List<SetupRun> {
+    val runs =
+        f.list("runs", max = Limits.MAX_ACTIVE_SETUPS + Limits.MAX_ENDED_SETUPS) {
+            readSetupRun(it, true)
+        }
+    val active = runs.filter { it.running }
+    if (
+        active.size > Limits.MAX_ACTIVE_SETUPS ||
+            runs.size - active.size > Limits.MAX_ENDED_SETUPS ||
+            active.count { it.action == SetupAction.INSTALL } > 1
+    )
+        invalid(f.at("runs"), "too many setups")
+    return runs
+}
+
+fun readSetupChange(data: JsonObject) = readSetupRun(Fields(data, "data").fields("run"))
+
+fun readSetupOutput(data: JsonObject): SetupOutputEvent {
+    val f = Fields(data, "data")
+    val replace = "replace" in data
+    if (replace && !f.boolean("replace")) invalid(f.at("replace"), "expected true")
+    return SetupOutputEvent(
+        f.runId("run"),
+        f.output(Limits.MAX_SETUP_OUTPUT_BYTES),
+        f.optional("link") { v, p ->
+            val address = readString(v, p)
+            when (checkAddress(address, Limits.MAX_SETUP_LINK_LENGTH)) {
+                AddressCheck.VALID -> address
+                AddressCheck.INVALID -> invalid(p, "invalid setup link")
+                AddressCheck.UNSUPPORTED -> null
+            }
+        },
+        replace,
+        "link" in data,
+    )
+}
+
+fun setupRuns() = SessionCall(SessionMethods.setupRuns, buildJsonObject {})
+
+fun setupStart(agent: String, action: SetupAction, provider: String?) =
+    SessionCall(
+        SessionMethods.setupStart,
+        buildJsonObject {
+            require(agent.length in 1..Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            put("agent", agent)
+            put("action", action.wire)
+            if (provider != null) {
+                require(action == SetupAction.SIGN_IN && validProvider(provider))
+                put("provider", provider)
+            }
+        },
+    )
+
+fun setupInput(run: String, text: String) =
+    SessionCall(
+        SessionMethods.setupInput,
+        buildJsonObject {
+            require(uuid.matches(run) && validSetupInput(text))
+            put("run", run)
+            put("text", text)
+        },
+    )
+
+fun setupStop(run: String) =
+    SessionCall(
+        SessionMethods.setupStop,
+        buildJsonObject {
+            require(uuid.matches(run))
+            put("run", run)
+        },
+    )
