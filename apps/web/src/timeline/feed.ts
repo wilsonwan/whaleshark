@@ -3,14 +3,12 @@ import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
 import { outcomeLabels, type TimelineItem } from "./model";
 
 /*
-  One open session's timeline, read through the data interface. It subscribes to the live
-  stream first and then fetches the newest page, so nothing written in between is lost.
-  Versions from the stream are merged at most once per animation frame.
+  It subscribes to the live stream first and then fetches the newest page, so nothing written in
+  between is lost. Versions from the stream are merged at most once per animation frame.
 */
 
 export interface FeedView {
   timeline: HeldTimeline;
-  /** Whether a page of older items is being fetched. */
   loadingOlder: boolean;
   reloads: number;
 }
@@ -37,7 +35,6 @@ function animationFrame(callback: () => void) {
   return () => cancelAnimationFrame(id);
 }
 
-/** What the live region says about versions from the stream, given the versions held before. */
 export function announcements(
   before: ReadonlyMap<string, TimelineItem>,
   received: readonly TimelineItem[],

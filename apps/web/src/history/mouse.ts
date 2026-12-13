@@ -18,7 +18,6 @@ export function handleMouseButton(event: MouseEvent) {
   runCommand(commandById(id));
 }
 
-/** Listens for the mouse's back and forward buttons while the component is mounted. */
 export function useMouseHistoryButtons() {
   useEffect(() => {
     for (const type of ["mousedown", "mouseup"] as const) {

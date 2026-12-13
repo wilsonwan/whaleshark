@@ -53,6 +53,19 @@ All changes in this repository are made by AI coding agents. This file is the ro
 - The web app runs in a plain browser. Anything that needs the desktop shell is reached through an interface the web app can run without.
 - The desktop renderer keeps context isolation on, Node integration off and the sandbox on. The built app keeps a content security policy that allows no inline scripts and no remote code.
 
+### Comments
+
+- Code explains itself through names, types and structure. Write a comment only when the code cannot carry what a reader needs.
+- A comment is allowed for exactly these:
+  - A licence header.
+  - Behaviour forced by something outside this repository, such as a platform, a dependency, a protocol or a file format, that the code cannot make obvious.
+  - The contract of something exported, where its name and types do not carry it: units, limits, ordering, what it does on failure.
+  - Where a constant's value comes from, when it was measured or is set by something outside this repository.
+  - The reason for a lint or type-check suppression, on the same line.
+- Every other comment is left out: one that says again what the code says, narrates steps, labels a section, tells the history of a change, explains a decision, or marks code as important or risky. Decisions go in the pull request.
+- When our own code needs a comment to be understood, change the code: rename, extract, or give it a type.
+- Code is never commented out. It is deleted.
+
 ### Tooling
 
 - Vite+ (`vite-plus`) builds, tests, lints, formats and type checks. Do not add another tool for any of these.

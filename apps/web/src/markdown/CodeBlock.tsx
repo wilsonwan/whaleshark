@@ -4,7 +4,6 @@ import { Revealed } from "../ui/Revealed";
 import { IconButton } from "../ui/IconButton";
 import { highlight, highlightedNow, languageName, type HighlightedCode } from "./highlight";
 
-/** How long "Copied" shows after copying. */
 export const copiedFor = 2000;
 
 interface Highlighted {
@@ -13,10 +12,6 @@ interface Highlighted {
   code: HighlightedCode | null;
 }
 
-/**
-  A code block. It is first drawn without colours and gains them when highlighting is done.
-  Font and size are the same in both, so nothing moves.
-*/
 export const CodeBlock = memo(function CodeBlock({
   lang,
   text,
@@ -59,12 +54,9 @@ export const CodeBlock = memo(function CodeBlock({
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), copiedFor);
     };
-    // Without a clipboard, or when the write is refused, nothing is copied and nothing says so.
     try {
       navigator.clipboard?.writeText(code).then(done, () => {});
-    } catch {
-      // The clipboard refused the write at once.
-    }
+    } catch {}
   };
 
   return (

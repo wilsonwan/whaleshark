@@ -1,13 +1,6 @@
-/*
-  The composer of the open session, so focus can be put in it: when a session opens from the
-  command palette, and when the approvals panel goes with focus inside it.
-*/
-
 let mounted: { session: string; element: HTMLTextAreaElement } | null = null;
-/** A session whose composer takes focus as soon as it is drawn. */
 let pending: string | null = null;
 
-/** Called by the composer as it is drawn and removed. */
 export function registerComposer(session: string, element: HTMLTextAreaElement | null) {
   if (element) {
     mounted = { session, element };

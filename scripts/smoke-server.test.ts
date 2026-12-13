@@ -44,7 +44,6 @@ test("runs the check against a listening server, stops it and removes the folder
     expect(readdirSync(project)).toEqual([]);
     expect(project.startsWith(`${dataDir}/`)).toBe(false);
     const client = await connectProtocolClient(join(dataDir, "server.sock"));
-    // The server's home is the temporary one, not the home of the environment it was given.
     const listed = await client.client.call("folders.list", {});
     expect(listed).toMatchObject({
       path: realpathSync(home),
@@ -88,7 +87,6 @@ test("passes on the check's failure, and still stops the server and removes the 
 
 test("fails and prints the log when the server does not exit with code 0", async () => {
   const code = await runSmoke(async ({ dataDir }) => {
-    // The socket file is replaced, which makes the server exit with code 1.
     rmSync(join(dataDir, "server.sock"));
     writeFileSync(join(dataDir, "server.sock"), "");
     await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -116,7 +114,6 @@ test("a stop signal during the check stops the server and removes the folders", 
   const code = await runSmoke(async ({ dataDir }) => {
     const client = await connectProtocolClient(join(dataDir, "server.sock"));
     signals.emit("SIGTERM", "SIGTERM");
-    // The server stops: it says so, and the connection ends.
     const end = await withTimeout(client.client.ended, 10_000, "the server to stop");
     expect(end).toMatchObject({ kind: "bye", bye: { reason: "stopping" } });
     return 0;

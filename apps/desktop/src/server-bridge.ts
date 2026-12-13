@@ -18,7 +18,6 @@ import {
 import type { MachineServers, Machines } from "./ssh/machines";
 import { fromOwnPage, type ControlledWindow } from "./window-controls";
 
-/** The parts of ipcMain the server bridge uses. */
 export interface ServerIpc {
   on(channel: string, listener: (event: IpcMainEvent, ...args: unknown[]) => void): unknown;
   handle(
@@ -27,7 +26,6 @@ export interface ServerIpc {
   ): unknown;
 }
 
-/** The parts of a window the server bridge uses. */
 export interface BridgedWindow {
   webContents: ControlledWindow["webContents"] & {
     on(event: "did-navigate", listener: () => void): unknown;
@@ -36,9 +34,8 @@ export interface BridgedWindow {
 }
 
 /**
-  Connects the window's page to the server connection: the `server` part of the desktop
-  interface. Every message is acted on only when it comes from the window's own page. An invoke
-  from anywhere else gets an empty answer.
+  Every message is acted on only when it comes from the window's own page. An invoke from
+  anywhere else gets an empty answer.
 */
 export function installServerBridge(
   ipc: ServerIpc,
@@ -85,7 +82,6 @@ export function installServerBridge(
     state: (state) => send(serverChannels.stateChanged, state),
     event: (event) => send(serverChannels.event, event),
   });
-  // A reloaded page holds none of the events sent to the page before it.
   window.webContents.on("did-navigate", () => connection.pageReset());
 }
 

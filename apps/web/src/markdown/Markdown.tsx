@@ -6,7 +6,6 @@ import { CodeBlock } from "./CodeBlock";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 
 /*
-  Draws Markdown from its syntax tree as React elements. No HTML string reaches the document.
   Links open outside the app: in a new tab with no opener and no referrer, or, in the desktop
   app, in the system browser through the main process.
 */
@@ -90,7 +89,6 @@ function plain(nodes: readonly Inline[]): string {
     .join("");
 }
 
-/** A task's box is named by the task's text. */
 function taskName(children: readonly Block[]) {
   const first = children[0];
   return first?.type === "paragraph" ? plain(first.children).trim() || undefined : undefined;
@@ -223,7 +221,6 @@ function blocks(nodes: readonly Block[], streaming: boolean, options: Options): 
   });
 }
 
-/** Markdown in the Prose role. Its text is parsed again only when it changes. */
 export const Markdown = memo(function Markdown({
   text,
   streaming = false,

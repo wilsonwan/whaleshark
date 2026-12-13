@@ -787,7 +787,6 @@ function matchesFile(path: string, expected?: Buffer) {
   }
 }
 
-// Sample at completion, before a later command can take credit for the change.
 export class AcpCheckView extends CheckView {
   #observe?: (items: readonly TimelineItem[]) => void;
   watchFile(path: string, expected?: Buffer) {

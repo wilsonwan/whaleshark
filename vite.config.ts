@@ -8,7 +8,6 @@ import {
   testFilePatterns,
 } from "./scripts/test-shards.ts";
 
-// Tests named *.dom.test.ts(x) need a DOM and run under jsdom. All others run in Node.
 const domTests = "apps/*/src/**/*.dom.test.{ts,tsx}";
 
 class DurationSequencer extends BaseSequencer {

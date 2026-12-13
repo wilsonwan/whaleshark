@@ -8,7 +8,6 @@ import { maxErrorTextLength, readServer, unreadableState, type ServerEventMessag
 
 const socket = "~/.whaleshark/server.sock";
 
-/** A raw `server` part, as the preload exposes it, that passes on whatever the test gives. */
 function rawServer() {
   let stateListener: (value: unknown) => void = () => {};
   let eventListener: (value: unknown) => void = () => {};

@@ -22,14 +22,12 @@ function start(sessions: Session[], options: Parameters<typeof renderApp>[0] = {
 const list = (name: string) => screen.getByRole("list", { name });
 const queryList = (name: string) => screen.queryByRole("list", { name });
 
-/** The rows of a list, by title. */
 function titles(name: string) {
   return within(list(name))
     .getAllByRole("button")
     .map((row) => row.getAttribute("aria-label")!.split(", ")[0]);
 }
 
-/** A session row, by the start of its accessible name. */
 function row(title: string) {
   return screen.getByRole("button", { name: new RegExp(`^${title},`) });
 }

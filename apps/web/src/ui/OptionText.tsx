@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-/** A control's label, with its description below when it has one. */
 export function OptionText({ label, description }: { label: ReactNode; description?: ReactNode }) {
   if (description === undefined) return <span className="min-w-0 truncate">{label}</span>;
   return (

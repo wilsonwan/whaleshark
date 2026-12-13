@@ -1,19 +1,11 @@
 import type { FileChange } from "../diff/model";
 
-/*
-  What an agent asks a person, and what the person answers. A session that needs the user holds
-  its open request, and the timeline holds a record of every request and how it closed. Nothing
-  here answers a request: only a person does, through the answer action.
-*/
-
 export const requestKinds = ["approval", "question", "secret", "trust"] as const;
 export type RequestKind = (typeof requestKinds)[number];
 
-/** One answer an approval offers. */
 export interface ApprovalChoice {
   id: string;
   label: string;
-  /** Whether choosing it lets the agent go ahead. */
   allows: boolean;
 }
 
@@ -31,7 +23,6 @@ type BothKinds<C extends readonly ApprovalChoice[]> = true extends C[number]["al
     : { error: "An approval needs a choice that denies" }
   : { error: "An approval needs a choice that allows" };
 
-/** Checks a list of choices: it must hold one that allows and one that denies. */
 export function approvalChoices<const C extends readonly ApprovalChoice[]>(
   choices: C & BothKinds<C>,
 ): ApprovalChoices {
@@ -41,7 +32,6 @@ export function approvalChoices<const C extends readonly ApprovalChoice[]>(
   return choices as unknown as ApprovalChoices;
 }
 
-/** What an approval is for. */
 export type ApprovalSubject =
   | { kind: "command"; command: string }
   | {
@@ -50,12 +40,10 @@ export type ApprovalSubject =
       /** How many changes after these the server dropped to keep the request within its limit. */
       changesOmitted?: number;
     }
-  /** Another tool, by the name the agent gave it, with its input as text. */
   | { kind: "tool"; name: string; input: string | null };
 
 export interface ApprovalDetails {
   kind: "approval";
-  /** Such as "Run a command". */
   title: string;
   reason: string | null;
   subject: ApprovalSubject;
@@ -70,9 +58,7 @@ export interface QuestionOption {
 /** A question with no options takes a written answer only. */
 export type Question = {
   text: string;
-  /** A short header, or null. */
   header: string | null;
-  /** Whether more than one option may be chosen. */
   multiple: boolean;
 } & (
   | { options: readonly [QuestionOption, ...QuestionOption[]]; written: boolean }
@@ -86,21 +72,18 @@ export interface QuestionDetails {
 
 export interface SecretDetails {
   kind: "secret";
-  /** What is asked for, such as "API key for the staging server". */
   what: string;
   why: string | null;
 }
 
 export interface TrustDetails {
   kind: "trust";
-  /** The folder to trust. */
   folder: string;
   why: string | null;
 }
 
 export type RequestDetails = ApprovalDetails | QuestionDetails | SecretDetails | TrustDetails;
 
-/** A request with its id, as an agent asks it. */
 export type Request = RequestDetails & { id: string };
 
 export type SummaryKind = RequestKind | "unknown";
@@ -156,10 +139,8 @@ export type RequestRecord =
   | { details: TrustDetails; outcome: "open" | "cancelled" }
   | { details: TrustDetails; outcome: "answered"; trusted: boolean };
 
-/** A closed request: how an answer left it. */
 export type ClosedRecord = Exclude<RequestRecord, { outcome: "open" | "cancelled" }>;
 
-/** The words for each kind, as its badge shows them. */
 export const requestLabels: Record<SummaryKind, string> = {
   approval: "Approval",
   question: "Question",
@@ -168,7 +149,6 @@ export const requestLabels: Record<SummaryKind, string> = {
   unknown: "Request",
 };
 
-/** What the live region says when a request of each kind arrives. */
 export const arrivalWords: Record<SummaryKind, string> = {
   approval: "Approval needed",
   question: "Question from the agent",
@@ -179,7 +159,6 @@ export const arrivalWords: Record<SummaryKind, string> = {
 
 export const requestClosedText = "This request was already answered or has ended.";
 
-/** A request's title, as the panel and the timeline show it. */
 export function requestTitle(details: RequestDetails): string {
   switch (details.kind) {
     case "approval":

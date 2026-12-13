@@ -58,7 +58,6 @@ function setup({ random = () => 0 }: { random?: () => number } = {}) {
   return { connection, sockets, states, events, log, last };
 }
 
-/** Lets promise callbacks run, without moving the clock. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {
@@ -104,7 +103,6 @@ describe("hello and states", () => {
       serverProtocol: protocolMajor + 1,
       appProtocol: protocolMajor,
     });
-    // The app said bye too, and closed its side.
     expect(last().received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
     expect(last().closed).toBe(true);
   });
@@ -214,7 +212,6 @@ describe("connect failures", () => {
 });
 
 describe("back-off", () => {
-  /** Fails every attempt for the given time, and returns the waits between attempts. */
   async function waitsWhileFailing(
     context: ReturnType<typeof setup>,
     ms: number,
@@ -249,7 +246,6 @@ describe("back-off", () => {
     }
   });
 
-  /** Fails the open attempt the given number of times, and waits for the next attempt. */
   async function failTimes(context: ReturnType<typeof setup>, times: number) {
     for (let failed = 0; failed < times; failed++) {
       const count = context.sockets.length;
@@ -276,7 +272,6 @@ describe("back-off", () => {
     await vi.advanceTimersByTimeAsync(stableMs - 1);
     const before = context.sockets.length;
     context.last().end();
-    // Four failures, then a fifth: the wait goes on doubling, to 4 seconds.
     await vi.advanceTimersByTimeAsync(4000 - 1);
     expect(context.sockets).toHaveLength(before);
     await vi.advanceTimersByTimeAsync(1);
@@ -331,7 +326,6 @@ describe("stopping", () => {
     const context = setup();
     context.last().hello();
     await settle();
-    // A connection shorter than 10 seconds, after failures, still retries at the shortest wait.
     context.last().send({ type: "bye", reason: "stopping", message: "The server is stopping" });
     expect(context.connection.state).toMatchObject({
       state: "not-running",
@@ -488,7 +482,6 @@ describe("requests", () => {
 
   test("past 100 requests that timed out and still wait, the connection closes and reconnects", async () => {
     const { connection, last, sockets } = await connected();
-    // Replies that come late free their place.
     const late = connection.request("ping", {});
     await vi.advanceTimersByTimeAsync(requestTimeoutMs);
     await late;
@@ -572,7 +565,6 @@ describe("a slow page", () => {
     expect(events).toHaveLength(maxUnackedEvents);
     expect(connection.unacknowledged.events).toBe(maxUnackedEvents);
     expect(last().closed).toBe(true);
-    // The page catches up, and the next connection forwards again.
     connection.acknowledge(maxUnackedEvents);
     expect(connection.unacknowledged).toEqual({ events: 0, bytes: 0 });
     await vi.advanceTimersByTimeAsync(firstWaitMs);

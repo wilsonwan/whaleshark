@@ -66,7 +66,6 @@ interface PendingRequest {
   resolve: (outcome: RequestOutcome) => void;
 }
 
-/** A `server` part as the web app sees it once read: the test drives states, events and replies. */
 export function fakeServer(
   initial: ServerState = { state: "connecting", ...onLocal },
   controlClones = false,
@@ -112,7 +111,6 @@ export function fakeServer(
     server,
     upload,
     requests,
-    /** Called on each "Try again". */
     retry,
     setState(next: ServerState) {
       state = next;
@@ -124,7 +122,6 @@ export function fakeServer(
     emit(event: ServerEventMessage) {
       for (const listener of eventListeners) listener(event);
     },
-    /** A `directory.changed` event. */
     changed(
       connection: number,
       epoch: string,

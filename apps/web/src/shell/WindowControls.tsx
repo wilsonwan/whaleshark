@@ -9,7 +9,6 @@ function useMaximised(window: DesktopWindow) {
   const [maximised, setMaximised] = useState(false);
   useEffect(() => {
     let live = true;
-    // A change reported while the first read is pending wins over that read.
     let changed = false;
     const unsubscribe = window.onMaximisedChange((next) => {
       changed = true;
@@ -57,7 +56,6 @@ function Control({
   );
 }
 
-/** Minimise, Maximise or Restore, and Close, drawn by the app in the desktop window. */
 export function WindowControls({ window }: { window: DesktopWindow }) {
   const maximised = useMaximised(window);
   return (

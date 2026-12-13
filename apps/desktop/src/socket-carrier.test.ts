@@ -16,7 +16,6 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-/** Opens a carrier and resolves with the first thing it reports. */
 function outcome(path: string) {
   return new Promise<{ kind: string; code?: string; message?: string }>((resolve) => {
     const events: CarrierEvents = {

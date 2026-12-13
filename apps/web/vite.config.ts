@@ -7,7 +7,6 @@ const productionPolicy =
 export default defineConfig({
   base: "./",
   build: {
-    // The policy allows no data: URLs, so no asset, such as a font, is inlined.
     assetsInlineLimit: 0,
     // Browsers with native light-dark(), so the build keeps it instead of lowering it.
     cssTarget: ["chrome123", "edge123", "firefox120", "safari17.5"],

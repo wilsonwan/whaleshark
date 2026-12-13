@@ -89,7 +89,6 @@ export const requestMissingText = "The details of this request could not be foun
 
 export const requestUnshowableText = "This request needs a newer version of the app.";
 
-/** The most fetches of a request's details at once. */
 export const maxDetailFetches = 4;
 
 /**
@@ -109,7 +108,6 @@ export const maxAwaitedStarts = 8;
 export const archivedChangedText = "The server's sessions changed while it answered. Try again.";
 
 export interface ServerSource extends SessionSource {
-  /** The cursor the source holds, if any. */
   readonly cursor: Cursor | undefined;
   /** Stops for good: nothing more is sent or reported, and every later call fails. */
   close(): void;
@@ -255,9 +253,7 @@ interface Follow {
   state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
   retryTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The newest cursor the user has seen the timeline at. */
   seen: Cursor | undefined;
-  /** The newest of those the server has taken as read. */
   marked: Cursor | undefined;
   marking: Promise<Outcome<void>> | undefined;
 }
@@ -276,17 +272,14 @@ export function createServerSource(
     ? { state: "connecting", socket: "", machine: owner }
     : noMachine;
   let machine: string | undefined;
-  /** The connection the source subscribed on, while the state is connected. */
   let connection: number | undefined;
   let cursor: Cursor | undefined;
   let machines = new Map<string, MachineEntity>();
   let projects = new Map<string, Project>();
   let sessions = new Map<string, Session>();
   const versions = new Map<string, { epoch: string; seq: number }>();
-  /** The sessions held, the one that arrived or was retained longest ago first. */
   const used = new Set<string>();
   let retained = new Set<string>();
-  /** The sessions the last search found, kept as the retained ones are. */
   let found = new Set<string>();
   let awaited: string[] = [];
   let settings: MachineSettings | null = null;
@@ -322,11 +315,9 @@ export function createServerSource(
   let data: SourceState | undefined;
   let live = false;
   let tooOld = false;
-  /** Counts subscriptions, so that the reply to an earlier one is ignored. */
   let subscription = 0;
   let subscribing = false;
   let syncFailed = false;
-  /** Events that arrived while a subscription was in flight. */
   let held: ServerEventMessage[] = [];
   let heldBytes = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -334,7 +325,6 @@ export function createServerSource(
   let stateSeen = false;
   const dataListeners = new Set<(change: SourceChange) => void>();
   const connectionListeners = new Set<() => void>();
-  /** Each ends one request whose reply has not come, as lost. */
   const unanswered = new Set<() => void>();
 
   function ask<M extends MethodName>(
@@ -437,7 +427,6 @@ export function createServerSource(
       else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
         const { name, path } = entity.data;
-        // Only the fields the UI knows are kept.
         if (typeof name !== "string" || typeof path !== "string") continue;
         const project = {
           machine: state.machine ?? "local",
@@ -781,12 +770,10 @@ export function createServerSource(
         void drainGets();
         for (const event of pending) {
           judge(event);
-          // Judging an event can start a new subscription, which covers the rest.
           if (subscribing) break;
         }
         if (generation === subscription) notifications.ready(on, result.epoch);
       } else if (outcome.outcome === "error" && outcome.code === "unknown_method") {
-        // A server too old for the directory: not asked again on this connection.
         tooOld = true;
         notifyConnection();
       } else if (!connectionGone(outcome)) {
@@ -887,7 +874,6 @@ export function createServerSource(
       settleGets(required, outcome, sentOn);
       if (connection === on) for (const id of batch) finishReference(id);
     }
-    // A lost batch waits for the next subscription, unless that has replied already.
     if (!connectionGone(outcome) || connection !== on) void drainGets();
   }
 
@@ -1046,7 +1032,6 @@ export function createServerSource(
     report({ ...noChange, sessions: renamed });
   }
 
-  /** Applies an event that follows on, ignores an old one, and subscribes again on a gap. */
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
@@ -1096,11 +1081,9 @@ export function createServerSource(
     applyState(next);
   });
   void server.getState().then((first) => {
-    // A change reported while the read was on its way is newer.
     if (!stateSeen) applyState(first);
   });
 
-  /** Calls a method, and turns its outcome into the action's. */
   async function call<M extends MethodName, T>(
     method: M,
     params: Params<M>,
@@ -1177,7 +1160,6 @@ export function createServerSource(
     return sendSeen(session, follow);
   }
 
-  /** Marks the session read up to what was seen, one call at a time, each with the newest cursor. */
   function sendSeen(session: string, follow: Follow): Promise<Outcome<void>> {
     if (follow.marking) return follow.marking;
     if (!follow.seen || sameCursor(follow.seen, follow.marked)) {

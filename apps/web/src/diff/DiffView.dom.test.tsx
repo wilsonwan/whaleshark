@@ -22,7 +22,6 @@ const sample = [
 ];
 
 const rows = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("[data-line]")];
-/** A row's number and sign, as drawn. */
 const gutter = (row: HTMLElement) => row.firstElementChild!.textContent;
 const text = (row: HTMLElement) => row.lastElementChild!.textContent;
 
@@ -101,7 +100,6 @@ describe("the diff view", () => {
 
   test("a file the highlighter does not know is drawn as plain text", async () => {
     const { container } = render(<DiffView path="fixtures/a.zorb" hunks={sample} />);
-    // The highlighter answers, in its own time, that it does not know the language.
     const sides = [
       ' async reconnect() {\n  const delay = "x";\n }\n getStatus() {\n  return 2;',
       " async reconnect() {\n  await sleep(2000);\n }\n getStatus() {\n  return 1;",
@@ -149,7 +147,6 @@ describe("the diff view", () => {
     const more = screen.getByRole("button", { name: "Show 132 more lines" });
     more.focus();
     await userEvent.keyboard("{Enter}");
-    // The button goes, and focus stays in the diff.
     expect(document.activeElement).toBe(screen.getByRole("region", { name: "Diff of a.zorb" }));
     expect(rows(container)).toHaveLength(152);
     expect(screen.queryByRole("button", { name: /more line/ })).toBeNull();
@@ -191,7 +188,6 @@ describe("the diff view", () => {
       expect(observed.length).toBe(3);
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(container.querySelector("[data-highlighted]")).toBeNull();
-      // The second part comes into view.
       const second = observed[1]!;
       second.callback(
         [{ isIntersecting: true, target: second.target } as IntersectionObserverEntry],

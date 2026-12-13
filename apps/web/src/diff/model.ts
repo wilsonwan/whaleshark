@@ -1,7 +1,3 @@
-/*
-  A change to one file, as structured hunks and lines. The UI never parses diff text.
-*/
-
 export type DiffLineKind = "context" | "added" | "removed";
 
 export interface DiffLine {
@@ -18,12 +14,10 @@ export interface Hunk {
   lines: readonly DiffLine[];
 }
 
-/** Where the file is: a rename alone has the path before. */
 type ChangePath =
   | { change: "added" | "modified" | "deleted"; path: string; oldPath?: never }
   | { change: "renamed"; path: string; oldPath: string };
 
-/** What changed in it: a binary file has no hunks. */
 type ChangeContent = { binary: false; hunks: readonly Hunk[] } | { binary: true; hunks?: never };
 
 export type FileChange = ChangePath &
@@ -34,7 +28,6 @@ export type FileChange = ChangePath &
 
 export type ChangeKind = FileChange["change"];
 
-/** The numbers of lines added and removed, counted from the hunks. */
 export function lineCounts(hunks: readonly Hunk[] | undefined): { added: number; removed: number } {
   let added = 0;
   let removed = 0;

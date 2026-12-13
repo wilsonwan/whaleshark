@@ -85,8 +85,8 @@ export function installAndroidSdk(install: SdkInstall): string[] {
 }
 
 /**
- * The package in a `--list_installed` line. The sdkmanager that ships as the Android CLI prints
- * `platforms/android-37.1   1.0.0 ...`, the older one `platforms;android-37.1 | 1 | ...`.
+ * The sdkmanager that ships as the Android CLI prints `platforms/android-37.1   1.0.0 ...`, the
+ * older one `platforms;android-37.1 | 1 | ...`.
  */
 function packageName(line: string) {
   return line.trim().split(/[\s|]/)[0]!.replaceAll("/", ";");

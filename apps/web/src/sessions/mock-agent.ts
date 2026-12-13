@@ -9,38 +9,24 @@ import type { Tool } from "../timeline/model";
 import type { ScriptStep } from "./mock";
 import { addedFile, hunk, runningTool } from "./sample-tools";
 
-/*
-  The mock source's scripted agent. It answers every message with a script, picked by a word in
-  the message, and follows every answer to a request with a short reply that depends on it. It
-  never answers a request itself.
-*/
-
-/** What a reply needs to know about the session it plays in. */
 export interface ReplyContext {
   /** Makes the ids of the reply's items unique in the session. */
   prefix: string;
-  /** Who writes the reply. */
   author: { author: string; model: string | null };
   /** The folder of the session's project. */
   folder: string;
 }
 
 export interface MockAgent {
-  /** The script that answers a message. */
   reply(text: string, context: ReplyContext): readonly ScriptStep[];
   /** The steps that follow an answer to a request the script did not follow itself. */
   followUp(record: ClosedRecord, context: ReplyContext): readonly ScriptStep[];
 }
 
-/** How long after the message the reply starts. */
 export const replyDelay = 500;
 
 const fence = "```";
 
-/**
-  An agent message that streams in a few words about every 40ms. It is added with its first
-  words, so a reply stopped before it starts leaves no empty message.
-*/
 function streamMessage(
   id: string,
   text: string,
@@ -70,7 +56,6 @@ function think(id: string, text: string, delay: number): ScriptStep[] {
   ];
 }
 
-/** An agent message that streams in and finishes. */
 function say(id: string, text: string, context: ReplyContext, delay = 0, steps?: number) {
   return [
     ...streamMessage(id, text, context, delay, steps),
@@ -78,7 +63,6 @@ function say(id: string, text: string, context: ReplyContext, delay = 0, steps?:
   ] satisfies ScriptStep[];
 }
 
-/** A tool call that runs, grows its output a line at a time, and is done. */
 function runTool(id: string, tool: Tool, output: readonly string[] = []): ScriptStep[] {
   return [
     { delay: 200, add: runningTool(id, tool) },
@@ -154,7 +138,6 @@ const twoFileEdit: readonly FileChange[] = [
   ]),
 ];
 
-/** The tool call an approval is for, once it runs or is declined. */
 function approvedTool(details: RequestDetails & { kind: "approval" }): Tool {
   const { subject } = details;
   switch (subject.kind) {
@@ -173,7 +156,6 @@ function approvedTool(details: RequestDetails & { kind: "approval" }): Tool {
   }
 }
 
-/** The short reply that follows an answer, and the session done. */
 export function followUp(record: ClosedRecord, context: ReplyContext): ScriptStep[] {
   const id = (name: string) => `${context.prefix}${name}`;
   const { details } = record;
@@ -269,7 +251,6 @@ export function followUp(record: ClosedRecord, context: ReplyContext): ScriptSte
   return [done];
 }
 
-/** A request the script asks, after a short message that leads up to it. */
 function asking(intro: string, request: Request, context: ReplyContext): ScriptStep[] {
   return [
     ...say(`${context.prefix}intro`, intro, context, replyDelay, 12),
@@ -358,7 +339,6 @@ export function longReply(): string {
   return parts.join("\n");
 }
 
-/** The scripts, by the word that picks each, in the order they are tried. */
 const scripts: ReadonlyArray<
   readonly [word: string, script: (context: ReplyContext) => ScriptStep[]]
 > = [
@@ -510,7 +490,6 @@ export function scriptWord(text: string): string | null {
   return null;
 }
 
-/** The scripted agent the mock source uses unless a test gives its own. */
 export const mockAgent: MockAgent = {
   reply(text, context) {
     const word = scriptWord(text);

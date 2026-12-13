@@ -22,7 +22,6 @@ const issueComponents = [
   "Scroll area",
 ];
 
-/** Finds what each component renders, inside its own section. */
 const rendered: Record<string, (section: HTMLElement) => Element[]> = {
   Button: (section) => within(section).getAllByRole("button", { name: "Commit" }),
   "Icon button": (section) => within(section).getAllByRole("button", { name: "Settings" }),

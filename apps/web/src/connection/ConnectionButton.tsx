@@ -7,10 +7,6 @@ import { cx } from "../ui/classes";
 import { Tooltip } from "../ui/Tooltip";
 import { connectionSummary, machineSummary, toneDot } from "./status";
 
-/**
-  The sidebar footer's Connections button. Its icon carries a dot in the colour of the state,
-  and its label and tooltip give the state in words. It opens the Connections page.
-*/
 export function ConnectionButton() {
   const connection = useConnection();
   const status = useMachinesStore()?.sample ? { source: "sample" as const } : connection;

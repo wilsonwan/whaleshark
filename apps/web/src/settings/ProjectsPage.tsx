@@ -19,7 +19,6 @@ function sessionCount(count: number) {
   return count === 1 ? "1 session" : `${count} sessions`;
 }
 
-/** Marks the Add project button, which takes focus when the dialog it opened closes. */
 export const addProjectButtonMark = "data-add-project";
 
 function AddProjectButton({ machine }: { machine?: { id: string; name: string } }) {
@@ -36,10 +35,6 @@ function AddProjectButton({ machine }: { machine?: { id: string; name: string } 
   );
 }
 
-/**
-  The projects, by name, with their folders and how many sessions are not archived. A project
-  can be renamed here, and a folder added.
-*/
 export function ProjectsPage() {
   const state = useSourceState();
   const source = useSource();
@@ -56,7 +51,6 @@ export function ProjectsPage() {
   const group = useRef<HTMLDivElement>(null);
   const shown = reveal !== null && projects.some((project) => project.id === reveal);
 
-  // The project the Add project dialog just added comes into view once the source reports it.
   useEffect(() => {
     if (obsolete) return revealed();
     if (!shown) return;
@@ -120,7 +114,6 @@ export function ProjectsPage() {
   );
 }
 
-/** One project: its name, which the Rename button turns into a field, its folder and sessions. */
 const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
 
 function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
@@ -130,7 +123,6 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
   const rename = useRef<HTMLButtonElement>(null);
-  /** Whether the Rename button takes focus back once the field is gone. */
   const refocus = useRef(false);
   useLayoutEffect(() => {
     if (renaming || !refocus.current) return;
@@ -229,31 +221,23 @@ function TrustSelect({
   );
 }
 
-/**
-  The field that renames a project. Enter or leaving it saves, and Escape cancels. Text that is
-  empty, or the same as before once trimmed, changes nothing. A failure keeps the field open.
-  When the field is done, focus goes back to the Rename button, unless the user moved it away.
-*/
 function NameField({
   project,
   onDone,
 }: {
   project: Project;
-  /** Called once the field is done. `focusBack` is false when the user moved focus away. */
   onDone: (focusBack: boolean) => void;
 }) {
   const source = useSource();
   const field = useRef<HTMLInputElement>(null);
   const failureId = useId();
   const [failure, setFailure] = useState<string | null>(null);
-  /** True while a rename is on its way, or once the field is done. */
   const busy = useRef(false);
   useLayoutEffect(() => {
     field.current?.focus();
     field.current?.select();
   }, []);
 
-  /** Whether focus is still in the field, or nowhere, so that it can go back to the button. */
   const focusStayed = () => {
     const active = document.activeElement;
     return active === null || active === document.body || active === field.current;
@@ -290,7 +274,6 @@ function NameField({
             event.preventDefault();
             void save(false);
           } else if (event.key === "Escape") {
-            // Escape leaves the field, not the settings window.
             event.preventDefault();
             event.stopPropagation();
             busy.current = true;

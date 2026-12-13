@@ -1,6 +1,5 @@
 /*
-  The times on session rows, and the times the Snooze items pick. Times are local, and clock
-  times use the 24-hour clock.
+  Times are local, and clock times use the 24-hour clock.
 */
 
 const minute = 60_000;

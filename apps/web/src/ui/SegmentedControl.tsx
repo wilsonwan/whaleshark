@@ -21,7 +21,6 @@ export interface SegmentedControlProps<Value extends string> {
   className?: string;
 }
 
-/** One value out of a few, picked from segments side by side. */
 export function SegmentedControl<Value extends string>({
   options,
   value,
@@ -62,7 +61,6 @@ export function SegmentedControl<Value extends string>({
             "not-data-disabled:hover:text-primary",
             "data-pressed:border-line data-pressed:bg-elevated data-pressed:text-primary",
             inlineIcon,
-            // A disabled group is dimmed once, as a whole.
             !disabled && disabledLook,
           )}
         >

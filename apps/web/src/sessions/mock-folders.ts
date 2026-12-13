@@ -8,14 +8,6 @@ import {
   type Outcome,
 } from "./project-actions";
 
-/*
-  A folder tree held in memory, for the mock source. It follows the server's rules for listing
-  folders and for checking a folder before it becomes a project: the same entries, marks,
-  sorting, limits and refusals, with the same error codes and the same kind of message. Paths are
-  resolved as the operating system resolves them, through links, `.` and `..`.
-*/
-
-/** An entry of a folder in the tree. */
 export type TreeEntry = TreeFolder | { kind: "file" } | { kind: "link"; to: string };
 
 export interface TreeFolder {
@@ -26,7 +18,6 @@ export interface TreeFolder {
 }
 
 export interface FolderTree {
-  /** The home folder's path, as the operating system gives it. */
   home: string;
   root: TreeFolder;
 }
@@ -35,7 +26,6 @@ export function folder(entries: Record<string, TreeEntry> = {}, locked = false):
   return locked ? { kind: "folder", entries, locked } : { kind: "folder", entries };
 }
 
-/** A folder that holds a `.git` folder, which marks it as a Git repository. */
 export function repo(entries: Record<string, TreeEntry> = {}): TreeFolder {
   return folder({ ".git": folder(), ...entries });
 }
@@ -49,12 +39,10 @@ export const link = (to: string): TreeEntry => ({ kind: "link", to });
 export const maxEntriesRead = 20_000;
 /** The most folders one listing returns, as on the server. */
 export const maxFoldersListed = 2000;
-/** The most projects the server holds. */
 export const maxProjects = 1000;
 /** The most links followed while one path is resolved, as Linux allows. */
 const maxLinks = 40;
 
-/** Why a path could not be resolved, by the error code the operating system gives. */
 type FsError = "ENOENT" | "ENOTDIR" | "EACCES" | "ELOOP";
 
 type Lookup = { node: TreeEntry; real: string } | { error: FsError };
@@ -65,10 +53,6 @@ function own(entries: Record<string, TreeEntry>, name: string): TreeEntry | unde
 
 const parts = (path: string) => path.split("/").filter((part) => part !== "");
 
-/**
-  Finds what is at an absolute path. Links on the way are followed, and so is a link at the end
-  when `follow` is true. `real` is the path with no link, `.` or `..` in it.
-*/
 function lookup(root: TreeFolder, path: string, follow: boolean): Lookup {
   let stack: { name: string; node: TreeEntry }[] = [];
   let pending = parts(path);
@@ -135,7 +119,6 @@ export function compareNames(a: string, b: string): number {
   return compareCodePoints(a.toLowerCase(), b.toLowerCase()) || compareCodePoints(a, b);
 }
 
-/** Whether a path holds a character from U+0000 to U+001F, or U+007F. */
 function holdsControlCharacter(path: string): boolean {
   for (let index = 0; index < path.length; index++) {
     const unit = path.charCodeAt(index);
@@ -161,14 +144,12 @@ export function projectNameFor(realPath: string): string {
   return name === "" ? "Project" : name;
 }
 
-/** The refusal for a path that could not be resolved. */
 function refusal<T>(error: FsError, path: string): Outcome<T> {
   return error === "EACCES"
     ? failed(`You cannot list the folder ${path}`, errorCode.permissionDenied)
     : failed(`The folder ${path} does not exist`, errorCode.notFound);
 }
 
-/** The folders of a tree, as the folder browser sees them through the server. */
 export interface MockFolders {
   occupied(path: string): boolean;
   checkout(parent: string, name: string): boolean;
@@ -182,7 +163,6 @@ export interface MockFolders {
 
 export function mockFolders(
   tree: FolderTree,
-  /** The id of the project whose path is a real path. */
   projectAt: (realPath: string) => string | undefined,
 ): MockFolders {
   const { root, home } = tree;

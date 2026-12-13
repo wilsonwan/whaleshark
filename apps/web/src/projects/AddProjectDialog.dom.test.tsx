@@ -59,7 +59,6 @@ interface Deferred {
   resolve: () => void;
 }
 
-/** A source whose listings wait until the test lets each one through. */
 function gatedSource(source: MockSource) {
   const waiting: Deferred[] = [];
   const gated: MockSource = {
@@ -82,7 +81,6 @@ const optionNames = () =>
     .queryAllByRole("option")
     .map((row) => row.getAttribute("aria-label"));
 
-/** Opens the dialog from the sidebar and waits for the home folder's listing. */
 async function openDialog(source: MockSource = testSource()) {
   const result = renderApp({ source });
   await result.user.click(screen.getByRole("button", { name: "Add project" }));
@@ -167,7 +165,6 @@ describe("opening", () => {
     expect(getOverlays().addProject).toBeNull();
     await user.click(screen.getByRole("button", { name: "Add project" }));
     await screen.findByRole("dialog", { name: "Add project" });
-    // Each opening starts afresh.
     expect(field().value).toBe("");
     await browsed("/home/u");
     const backdrop = document.querySelector<HTMLElement>(".bg-backdrop")!;
@@ -356,7 +353,6 @@ describe("browsing", () => {
     await waitFor(() => expect(waiting).toHaveLength(1));
     act(() => waiting.shift()!.resolve());
     await browsed("/home/u");
-    // The user opens a folder, then presses Up before its reply.
     await user.dblClick(option("beta"));
     await user.click(within(dialog()).getByRole("button", { name: "Up" }));
     await waitFor(() => expect(waiting).toHaveLength(2));
@@ -474,7 +470,6 @@ describe("adding", () => {
   });
 });
 
-/** Opens the dialog on a gated source, and lets the home folder's listing through. */
 async function openGated() {
   const { gated, waiting } = gatedSource(testSource());
   const result = renderApp({ source: gated });
@@ -623,7 +618,6 @@ describe("when the app is not connected", () => {
     const alert = await within(dialog()).findByRole("alert");
     await waitFor(() => expect(alert.textContent).toBe(appFailures.not_connected));
 
-    // The app connects again: the subscription, then the next listing, without closing the dialog.
     act(() => fake.setState(connectedState(1)));
     await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
     act(() => fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [] }));

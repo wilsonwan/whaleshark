@@ -1,13 +1,5 @@
 import { file, folder, link, repo, type FolderTree, type TreeEntry } from "./mock-folders";
 
-/*
-  The sample set's folder tree, which the folder browser lists in a plain browser. The home
-  folder holds the sample projects' folders. The tree also holds folders that are Git
-  repositories and folders that are not, hidden folders, links, a folder the user cannot list, a
-  folder with more folders than one listing shows, and folders nested several levels down.
-*/
-
-/** The sample tree's home folder. */
 export const sampleHome = "/home/dev";
 
 /** How many folders the scratch folder holds: more than one listing shows. */

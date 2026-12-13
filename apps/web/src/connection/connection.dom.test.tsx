@@ -11,7 +11,6 @@ import { project, session } from "../test/sessions";
 
 const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-/** Renders the app on a server source whose fake part is in the given state. */
 async function renderOnServer(state: ServerState) {
   const fake = fakeServer(state);
   const source = createServerSource(fake.server);
@@ -162,7 +161,6 @@ describe("the list area with no data", () => {
     });
     await flush();
     expect(within(listArea()).getByText("No sessions yet")).toBeTruthy();
-    // A lost connection keeps what the source holds.
     act(() => fake.setState(notRunning(true)));
     expect(within(listArea()).getByText("No sessions yet")).toBeTruthy();
     expect(within(listArea()).queryByRole("region", { name: "Connection" })).toBeNull();

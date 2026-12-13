@@ -6,7 +6,6 @@ const stylesheet = readFileSync(new URL("./tokens.css", import.meta.url), "utf8"
   "",
 );
 
-/** Every token in the issue, with its light and its dark value. */
 const colourTokens: Record<string, readonly [light: string, dark: string]> = {
   "--qr-light": ["#ffffff", "#ffffff"],
   "--qr-dark": ["#000000", "#000000"],
@@ -66,7 +65,6 @@ function declarations(name: string) {
   );
 }
 
-/** Splits the value at the commas that are not inside parentheses. */
 function splitArguments(value: string) {
   const parts: string[] = [];
   let depth = 0;
@@ -84,7 +82,6 @@ function splitArguments(value: string) {
   return parts;
 }
 
-/** Resolves a token's value in one mode by picking that side of its light-dark(). */
 function resolve(value: string, mode: "light" | "dark"): string | undefined {
   const start = value.indexOf("light-dark(");
   if (start === -1) return undefined;
@@ -130,7 +127,6 @@ describe("tokens", () => {
   });
 });
 
-/** A colour's sRGB channels, each from 0 to 1. */
 type Rgb = readonly [r: number, g: number, b: number];
 
 function hexChannels(hex: string): Rgb {
@@ -141,11 +137,6 @@ function hexChannels(hex: string): Rgb {
 
 const colourMix = /^color-mix\(in srgb,\s*var\((--[\w-]+)\)\s+([\d.]+)%,\s*var\((--[\w-]+)\)\)$/;
 
-/**
-  A colour token's colour in one mode. A token is either a light-dark() pair of hex colours or,
-  like the primary button's hover fill, a color-mix() in sRGB of two colour tokens, where the
-  second token takes the share the first leaves.
-*/
 function colour(name: string, mode: "light" | "dark"): Rgb {
   const [value] = declarations(name);
   if (value?.startsWith("color-mix(")) {
@@ -186,7 +177,6 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
     ["--bg-canvas", "--bg-surface"].map((surface) => [status, surface] as const),
   ),
   ["--diff-hunk-fg", "--diff-hunk-bg"],
-  // Diff lines: signs, highlighted code, plain text and comments on added and removed lines.
   ...[
     "--diff-add-fg",
     "--diff-del-fg",
@@ -199,10 +189,8 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
     "--text-muted",
   ].flatMap((text) => ["--diff-add-bg", "--diff-del-bg"].map((line) => [text, line] as const)),
   ...["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"].flatMap((syntax) =>
-    // Code blocks sit on --bg-surface, and a diff's context lines on --bg-elevated.
     ["--bg-canvas", "--bg-surface", "--bg-elevated"].map((surface) => [syntax, surface] as const),
   ),
-  // Subtle text: timestamps, key hints, placeholders and group labels, on every fill it can sit on.
   ...[
     "--bg-canvas",
     "--bg-surface",
@@ -216,7 +204,6 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
     "--diff-del-bg",
     "--diff-hunk-bg",
   ].map((background) => ["--text-subtle", background] as const),
-  // Text and icons on a solid accent or error fill, such as a checked control or the close button.
   ...["--accent", "--accent-hover", "--status-error"].map((fill) => ["--accent-fg", fill] as const),
   ["--btn-primary-fg", "--btn-primary-bg"],
   ["--btn-primary-fg", "--btn-primary-bg-hover"],
@@ -243,7 +230,6 @@ describe("contrast", () => {
   });
 
   test("the primary button's hover fill is mixed from its two tokens", () => {
-    // 86% of --btn-primary-bg and 14% of --text-primary, per channel, in bytes.
     const expected = {
       light: [0.86 * 0x1d + 0.14 * 0x11, 0.86 * 0x5b + 0.14 * 0x13, 0.86 * 0xd6 + 0.14 * 0x18],
       dark: [0.86 * 0x3b + 0.14 * 0xec, 0.86 * 0x82 + 0.14 * 0xef, 0.86 * 0xf6 + 0.14 * 0xf4],
@@ -256,7 +242,6 @@ describe("contrast", () => {
 
   test("primary, muted and subtle text read as three levels in both modes", () => {
     const levels = ["--text-primary", "--text-muted", "--text-subtle"];
-    // Each level is further from primary text, so lighter in light and darker in dark.
     const light = levels.map((name) => luminance(colour(name, "light")));
     const dark = levels.map((name) => luminance(colour(name, "dark")));
     expect(light).toEqual([...light].sort((a, b) => a - b));

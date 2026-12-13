@@ -78,7 +78,6 @@ function Example({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Narrow box that shows how a long label is cut. */
 function Narrow({ children }: { children: ReactNode }) {
   return <div className="flex w-48 max-w-full min-w-0">{children}</div>;
 }

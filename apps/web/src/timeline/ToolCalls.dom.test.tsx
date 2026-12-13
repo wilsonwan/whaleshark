@@ -128,13 +128,11 @@ function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHe
 }
 
 const articles = (region: HTMLElement) => within(region).queryAllByRole("article");
-/** The name of an item as a screen reader meets it: its label, its button's or its own words. */
 const itemName = (item: HTMLElement) =>
   item.getAttribute("aria-label") ??
   item.querySelector("button[aria-label]")?.getAttribute("aria-label") ??
   item.querySelector(".sr-only")?.textContent ??
   null;
-/** The tool line with a name, by its button or by the words only a screen reader reads. */
 const toolLine = (region: HTMLElement, name: string) =>
   articles(region).find((item) => itemName(item) === name)!;
 const entry = (region: HTMLElement, name: string) =>
@@ -219,7 +217,6 @@ describe("tool calls in the timeline", () => {
     setUp({ sessions: [session("a", { state: "working" })], scripts: [script] });
     const region = await open();
     await act(() => vi.advanceTimersByTimeAsync(116));
-    // With no output yet, there is nothing to open.
     expect(toolLine(region, "Running pnpm test, running")).toBeTruthy();
     expect(within(region).queryByRole("button", { name: /pnpm test/ })).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(100));
@@ -298,7 +295,6 @@ describe("tool calls in the timeline", () => {
       () =>
         void source.write("a", toolDraft("c1", command("pnpm build", "x\ny\n", 2), "failed", 900)),
     );
-    // Other tool calls that fail, and calls that finish, say nothing.
     act(
       () =>
         void source.write(
@@ -321,7 +317,6 @@ describe("tool calls in the timeline", () => {
     const button = () => within(region).getByRole("button", { name: /pnpm test/ });
     act(() => button().click());
     expect(button().getAttribute("aria-expanded")).toBe("true");
-    // A new version, a new item and an older page change nothing.
     act(
       () => void source.write("a", toolDraft("c1", command("pnpm test", "ok\nmore"), "done", 500)),
     );
@@ -347,7 +342,6 @@ describe("tool calls in the timeline", () => {
     fakeScroll(region, sizes);
     region.scrollTop = 500;
     const button = within(region).getByRole("button", { name: /pnpm test/ });
-    // Opening grows the content below the line.
     sizes.scrollHeight = 1300;
     act(() => button.click());
     expect(region.scrollTop).toBe(500);

@@ -23,7 +23,6 @@ import { initAppearance } from "../theme/appearance";
 
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 
-/** Sets the window's size, as the browser reports it, and tells listeners it changed. */
 export function setWindowSize(width: number, height = 900, notify = true) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
   Object.defineProperty(window, "innerHeight", {
@@ -34,7 +33,6 @@ export function setWindowSize(width: number, height = 900, notify = true) {
   if (notify) window.dispatchEvent(new Event("resize"));
 }
 
-/** Makes the system colour scheme dark or light, and returns a way to change it later. */
 export function stubSystemScheme(dark: boolean) {
   const listeners = new Set<() => void>();
   const query = {
@@ -53,7 +51,6 @@ export function stubSystemScheme(dark: boolean) {
   };
 }
 
-/** A desktop interface that records what the app asks of the window. */
 export function fakeDesktopWindow() {
   let maximised = false;
   const listeners = new Set<(maximised: boolean) => void>();
@@ -67,7 +64,6 @@ export function fakeDesktopWindow() {
       return () => listeners.delete(listener);
     }),
   } satisfies DesktopWindow;
-  /** Reports a change made by the window manager. */
   const report = (next: boolean) => {
     maximised = next;
     for (const listener of listeners) listener(next);
@@ -76,8 +72,7 @@ export function fakeDesktopWindow() {
 }
 
 /**
-  Starts the app as main.tsx does: appearance and layout first, then the first render. The
-  source is empty unless the test gives its own.
+  The source is empty unless the test gives its own.
 */
 export function renderApp({
   workspace,

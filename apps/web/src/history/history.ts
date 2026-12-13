@@ -1,11 +1,6 @@
 import type { ForgeView } from "../forge/navigation";
 import { useSyncExternalStore } from "react";
 
-/*
-  The app's own history of the views in the centre area. It is app state only: it uses
-  neither the browser's history nor the URL, and it is not kept across restarts.
-*/
-
 export type View =
   | ForgeView
   | { kind: "schedules"; machine: string; id?: string }
@@ -164,7 +159,6 @@ export function goForward() {
   publish(withForward);
 }
 
-/** Drops the views of sessions the source no longer has. */
 export function dropMissingViews(
   exists: (id: string) => boolean,
   keepForge?: (view: ForgeView) => boolean,

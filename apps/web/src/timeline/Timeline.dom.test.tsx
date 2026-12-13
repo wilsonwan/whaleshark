@@ -21,7 +21,6 @@ beforeEach(() => {
     toFake: ["Date", "setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
     now: T0,
   });
-  // Reduced motion, so jumping to the end is instant.
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("reduced-motion"),
     addEventListener: () => {},
@@ -90,7 +89,6 @@ function setUp({
   return { source, commits, ...result };
 }
 
-/** Opens a session and lets its first page arrive. */
 async function open(id = "a") {
   await act(async () => {
     showView({ kind: "session", id });
@@ -99,7 +97,6 @@ async function open(id = "a") {
   return screen.getByRole("region", { name: "Conversation" });
 }
 
-/** Runs the next animation frame. */
 const nextFrame = () => act(() => vi.advanceTimersByTimeAsync(16));
 
 /** Gives the conversation scroll sizes, since jsdom has no layout. */
@@ -180,7 +177,6 @@ describe("the conversation", () => {
     expect(time.getAttribute("datetime")).toBe(new Date(2026, 2, 18, 11, 39).toISOString());
     expect(time.getAttribute("title")).toBe("Wednesday 18 March 2026, 11:39:00");
     expect(withoutModel!.querySelector("header")?.textContent).toBe("Codex12 Mar 09:05");
-    // The same author again: no header, so the year form is checked through the time module.
     expect(articles(region)[3]!.querySelector("header")).toBeNull();
   });
 
@@ -712,7 +708,6 @@ describe("the resize observer", () => {
     const column = region.firstElementChild!;
     expect(observed).toContain(column);
 
-    // Growth that does not come with a new item, such as code gaining colours, keeps the end in view.
     const sizes = { scrollHeight: 1000, clientHeight: 400 };
     fakeScroll(region, sizes);
     sizes.scrollHeight = 1300;

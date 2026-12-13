@@ -18,7 +18,6 @@ import {
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
-/** Subscribes a page listener to a channel. A listener that is not a function is ignored. */
 function listen(channel: string, listener: unknown): () => void {
   if (typeof listener !== "function") return () => {};
   const forward = (_event: unknown, value: unknown) => listener(value);
@@ -33,10 +32,6 @@ ipcRenderer.on(promptChannels.changed, (_event, prompt: unknown) => {
   currentPrompt = prompt;
 });
 
-/*
-  Events go to every listener the page added, and are then acknowledged, so the main process
-  knows how many the page still has to work through.
-*/
 const eventListeners = new Set<(event: unknown) => void>();
 ipcRenderer.on(serverChannels.event, (_event, value: unknown) => {
   const { machine, connection } = value as { machine: string; connection: number };
@@ -57,10 +52,6 @@ const startup = argument
   ? (JSON.parse(argument.slice(startupSwitch.length)) as Startup)
   : undefined;
 
-/*
-  The desktop interface. The web app reads it from window.whaleshark. Only plain functions
-  cross the bridge: never ipcRenderer, an Electron object or a Node API.
-*/
 let updatePage: unknown;
 function updateAction(action: string) {
   return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
@@ -252,7 +243,6 @@ if (startup?.update) updatePage = ipcRenderer.sendSync(updates.attach);
 
 if (process.argv.includes("--smoke")) {
   if (startup?.localServer !== false) contextBridge.exposeInMainWorld("smokeMicrophone", true);
-  // Install the listener before the parser reaches the document's scripts.
   document.addEventListener("securitypolicyviolation", (event) => {
     ipcRenderer.send("csp-violation", event.effectiveDirective, event.blockedURI);
   });

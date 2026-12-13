@@ -12,7 +12,7 @@ import type { TimelineListener } from "../sessions/data";
 import { T0 } from "./sessions";
 
 /*
-  Timeline items for tests. Each takes its `seq`, and its `rev` defaults to the same.
+  Each takes its `seq`, and its `rev` defaults to the same.
 */
 
 export function userItem(seq: number, text = `Message ${seq}`, fields: Partial<UserMessage> = {}) {

@@ -235,7 +235,6 @@ function connect(overrides: Partial<MachineEntry> = {}, person = false) {
   return { connection, machine, links };
 }
 
-/** Runs a command through the control socket, as a later command of the app does. */
 function runThrough(control: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const second = spawn(

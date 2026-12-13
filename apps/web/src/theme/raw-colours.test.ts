@@ -8,7 +8,6 @@ const tokenStylesheet = join(source, "theme", "tokens.css");
 
 const colourLiteral = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
 
-/** Hex colours and colour functions in a piece of source. */
 function colourLiterals(text: string) {
   return [...text.matchAll(colourLiteral)].map((match) => match[0]);
 }

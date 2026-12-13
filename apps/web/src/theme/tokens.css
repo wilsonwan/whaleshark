@@ -1,10 +1,3 @@
-/*
-  The design tokens. This is the only file in the app that may hold colour literals.
-  Each colour token is defined once, with its light and its dark value, through light-dark().
-  The root's color-scheme picks the value: appearance.ts sets data-mode, and the rules
-  at the end of this file turn it into color-scheme.
-*/
-
 :root {
   --qr-light: light-dark(#ffffff, #ffffff);
   --qr-dark: light-dark(#000000, #000000);
@@ -60,17 +53,13 @@
   --shadow-float: 0 12px 36px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5));
   --backdrop: light-dark(rgb(17 19 24 / 0.2), rgb(0 0 0 / 0.5));
 
-  /* Derived from tokens: the primary button's hover fill. */
   --btn-primary-bg-hover: color-mix(in srgb, var(--btn-primary-bg) 86%, var(--text-primary));
 
-  /* Fonts. Each bundled family falls back to the System preset's stack for its role. */
   --font-sans: "Geist Variable", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
 
-  /* UI scale. It multiplies type, spacing, control and icon sizes. */
   --ui-scale: 1;
 
-  /* Motion. */
   --motion-fast: 140ms;
   --motion-panel: 190ms;
 

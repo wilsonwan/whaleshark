@@ -1,8 +1,3 @@
-/*
-  Highlighted code, once per language and text. The highlighter, with its list of languages,
-  loads with the first code block that needs it. Nothing from shiki is in the main chunk.
-*/
-
 /** A run of text and the class that colours it. An empty class keeps the text colour. */
 export interface CodeToken {
   content: string;
@@ -11,7 +6,6 @@ export interface CodeToken {
 
 export type HighlightedCode = CodeToken[][];
 
-/** Language display names, once the highlighter has loaded. */
 let names: ReadonlyMap<string, string> | null = null;
 
 /**
@@ -23,10 +17,6 @@ export function languageName(lang: string | null): string {
   return names?.get(lang.toLowerCase()) ?? lang;
 }
 
-/*
-  Results by language and text, so a block drawn again is not highlighted again. The oldest
-  are dropped past the limit.
-*/
 const cacheLimit = 500;
 const results = new Map<string, HighlightedCode | null>();
 const running = new Map<string, Promise<HighlightedCode | null>>();
