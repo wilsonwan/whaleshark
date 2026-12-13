@@ -70,6 +70,8 @@ class SessionExamplesTest {
             is ItemContent.Notice -> assertEquals(ItemContent.Notice(raw.str("text")), c)
             is ItemContent.User -> {
                 assertEquals("user", kind)
+                compareFields(raw["automatic"], c.automatic)
+                compareFields(raw["automaticId"], c.automaticId)
                 assertEquals(raw.str("text"), c.text)
                 compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }
@@ -125,6 +127,9 @@ class SessionExamplesTest {
                         val field = it.get(value)
                         val source =
                             when {
+                                value is PullReading && it.name == "supportsWatch" ->
+                                    JsonPrimitive("watch" in fields)
+                                value is FullWatch && it.name == "summary" -> fields
                                 field is ToolOutput ||
                                     field is ForgeTask ||
                                     it.name == "summary" &&
@@ -185,6 +190,14 @@ class SessionExamplesTest {
         fun session() = p.str("session")
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
+            "pullRequests.get" -> getPullRequest(session())
+            "pullRequests.watch" ->
+                watchPullRequest(
+                    session(),
+                    readForgeRepository(Fields(p.obj("repository"), "repository")),
+                    p.num("number"),
+                    p.flag("on"),
+                )
             "dictation.subscribe" -> subscribeDictation()
             "dictation.begin" ->
                 beginDictation(
@@ -369,6 +382,8 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "pullRequests.get",
+                "pullRequests.watch",
                 "forge.lineComment",
                 "forge.reply",
                 "forge.review",
@@ -454,6 +469,8 @@ class SessionExamplesTest {
             assertTrue(name, calls.isNotEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is PullReading,
+                    is WatchResult,
                     is ForgeChange,
                     is ForgeAccount,
                     is ForgePage,

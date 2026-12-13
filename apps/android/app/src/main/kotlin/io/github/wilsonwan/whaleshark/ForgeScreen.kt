@@ -130,6 +130,7 @@ internal fun ForgeScreen(
                         proposal.opened = create
                     }
                     ForgeDetailPane(
+                        sessions,
                         store,
                         view,
                         enabled,

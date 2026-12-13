@@ -13,8 +13,12 @@ import org.junit.Test
 private fun JsonObject.patch(block: JsonObjectBuilder.() -> Unit) =
     JsonObject(this + buildJsonObject(block))
 
-private class Fixture(val time: TestScope, val id: String = "a/b") {
-    val fake = FakeMachine(time.backgroundScope, listOf(FakeMachine.project(id)))
+private class Fixture(
+    val time: TestScope,
+    val id: String = "a/b",
+    rows: List<JsonObject> = emptyList(),
+) {
+    val fake = FakeMachine(time.backgroundScope, listOf(FakeMachine.project(id)) + rows)
     val script = fake.forge
     val actions =
         SessionActions(
@@ -42,6 +46,74 @@ private class Fixture(val time: TestScope, val id: String = "a/b") {
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ForgeStoreTest {
+    @Test
+    fun linkedBatchKeepsMissingSiblingAfterIndependentArrival() = runTest {
+        val ids = listOf("one", "two")
+        val rows = ids.map { id ->
+            val row = FakeMachine.session(id, "a/b")
+            row.patch {
+                put("data", row.getValue("data").jsonObject.patch { put("archivedAt", 1) })
+            }
+        }
+        with(Fixture(this, rows = rows)) {
+            script.linked = ids
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("sessions.get")
+            val batch = launch { store.lookupLinked(view) }
+            flush()
+            val first =
+                (actions.get(fake.state.value as Connected, listOf("one")) as SessionResult.Success)
+                    .value
+            val directory = fake.directory
+            assertTrue(
+                directory.mergeSessions(first.epoch, directory.snapshot.value.reset, first.sessions)
+            )
+            assertNotNull(directory.snapshot.value.session("one"))
+            assertNull(directory.snapshot.value.session("two"))
+            gate.complete(Unit)
+            batch.join()
+            assertNotNull(directory.snapshot.value.session("two"))
+        }
+    }
+
+    @Test
+    fun watchingRequiresTheDisplayedRepositoryLinkVisitAndForeground() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            assertFalse(store.watchGuard(view, "s")())
+            var unlocked = true
+            store.foreground { unlocked }
+            val eligible = store.watchGuard(view, "s")
+            assertTrue(eligible())
+            assertFalse(store.watchGuard(view, "another")())
+            assertFalse(
+                store.watchGuard(
+                    view.copy(repository = view.repository!!.copy(owner = "other")),
+                    "s",
+                )()
+            )
+            unlocked = false
+            assertFalse(eligible())
+            unlocked = true
+            store.foreground { true }
+            assertFalse(eligible())
+            val before = store.watchGuard(view, "s")
+            store.section(PullTab.Files)
+            store.section(PullTab.Conversation)
+            flush()
+            assertFalse(before())
+            val old = store.watchGuard(view, "s")
+            assertTrue(old())
+            store.refresh()
+            flush()
+            assertFalse(old())
+            val fresh = store.watchGuard(view, "s")
+            assertTrue(fresh())
+            fake.drop()
+            assertFalse(fresh())
+        }
+    }
+
     @Test
     fun tabsSearchAndNoPolling() = runTest {
         with(Fixture(this)) {

@@ -50,6 +50,7 @@ sealed interface EntityData {
         val pinnedAt: Long? = null,
         val snoozedUntil: Long? = null,
         val archivedAt: Long? = null,
+        val pullRequest: SessionPull? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -153,6 +154,8 @@ internal fun readSession(data: Fields): EntityData.Session {
     return EntityData.Session(
         unread = "unread" in data.json && data.boolean("unread"),
         archivedAt = archived,
+        pullRequest =
+            data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
         project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),

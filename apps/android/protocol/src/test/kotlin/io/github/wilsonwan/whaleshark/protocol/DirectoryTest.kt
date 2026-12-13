@@ -35,6 +35,23 @@ class DirectoryTest {
     }
 
     @Test
+    fun linkedPullIsNullableAndDistinguishesUnavailableWatchingFromOff() {
+        assertEquals(readSession(), readSession(""","pullRequest":null"""))
+        fun link(extra: String) =
+            readSession(
+                    ""","pullRequest":{"number":12,"state":"open","checks":"passed","failed":0,"pending":0$extra}"""
+                )
+                .pullRequest!!
+        assertEquals(false, link("").supportsWatch)
+        assertEquals(true, link(""","watch":null""").supportsWatch)
+        assertEquals(
+            WatchSummary("later", null, null, 5),
+            link(""","watch":{"state":"later","wakes":5,"future":true}""").watch,
+        )
+        assertFails(session(""","pullRequest":{}"""))
+    }
+
+    @Test
     fun listFieldsAreOptionalAndTimesAreNullableSafeCounts() {
         val old = readSession()
         assertEquals(false, old.unread)

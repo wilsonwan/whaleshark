@@ -37,10 +37,11 @@ internal fun RowMenu(
     CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(original.title, maxLines = 2) },
+        title = { Text(revealHidden(original.title), inlineContent = marks, maxLines = 2) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (target == null) Text("Not connected to $name.")
+                if (target == null) Revealed("Not connected to $name.")
+                if (step == null) MenuWatch(row, target, enabled)
                 when (step) {
                     RowAction.RENAME -> {
                         OutlinedTextField(
