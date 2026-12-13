@@ -1627,6 +1627,22 @@ export function createServerSource(
     importMcp: (target, found) => discover(target, "mcp.importServers", { found }),
     repoMcp: (target, project) => discover(target, "mcp.repoFiles", { project }),
     canSignInMcp: !!bridge,
+    async watch(params) {
+      const on = connection;
+      if (closed || !live || on === undefined)
+        return failed(appFailures.not_connected, "not_connected");
+      if (!methods["pullRequests.watch"].params.safeParse(params).success)
+        return failed("The request is invalid.", "invalid_params");
+      const reply = await ask("pullRequests.watch", params, { connection: on, timeoutMs: 45000 });
+      if (closed || on !== connection || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost, "uncertain");
+      if (reply.outcome === "failure")
+        return failed(
+          appFailures[reply.reason],
+          reply.reason === "not_connected" ? reply.reason : "uncertain",
+        );
+      return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
+    },
     reloadDirectory: () => {
       if (!closed && live && !subscribing) subscribe();
     },

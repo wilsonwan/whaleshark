@@ -1,3 +1,4 @@
+import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
@@ -322,6 +323,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
   repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
   currentMcp?: (target: Target, project?: string) => boolean;
+  watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;
   reloadDirectory?: () => void;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;
@@ -508,7 +510,11 @@ export function SourceProvider({
   source: SessionSource;
   children: ReactNode;
 }) {
-  return createElement(SourceContext.Provider, { value: source }, children);
+  return createElement(
+    SourceContext.Provider,
+    { value: source },
+    createElement(WatchProvider, null, children),
+  );
 }
 
 export function useSource(): SessionSource {

@@ -21,6 +21,7 @@ import {
 import { Place, PullFields } from "./PullFields";
 
 export const PullTools = createContext<{
+  disabled: boolean;
   select?: (anchor: LineSelection) => void;
   viewed: () => void;
   clear: () => void;
@@ -261,6 +262,7 @@ export function PullActions({
   return (
     <PullTools.Provider
       value={{
+        disabled,
         select: disabled ? undefined : select,
         thread,
         clear: () => select(undefined),

@@ -1,3 +1,5 @@
+import { ok } from "../sessions/project-actions";
+import { Watch } from "./Watch";
 import { showView } from "../history/history";
 import type { Session } from "../sessions/model";
 import { ArrowUp, CircleCheck, CircleDashed, CircleX, Clock, RefreshCw } from "lucide-react";
@@ -10,7 +12,7 @@ import { ActionButton } from "./ActionButton";
 import { pushAvailability, refreshAvailability, type Moment } from "./model";
 import { plainText } from "./paths";
 import { diagnostic, githubAddress, offerPublish, publishAvailability } from "./publish";
-import type { GitRepository, LinkedPullRequest } from "./source";
+import { useGitSource, type GitRepository, type LinkedPullRequest } from "./source";
 import type { GitSnapshot, GitStore } from "./store";
 
 export interface PullRequestProps {
@@ -98,6 +100,8 @@ export function PullRequestSection({
   repository,
   moment,
 }: PullRequestProps & { session: Session }) {
+  const git = useGitSource();
+  const connection = git.connection();
   const section = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const { reading, account, readError, form } = snapshot;
@@ -139,6 +143,32 @@ export function PullRequestSection({
             {plainText(link.head)} → {plainText(link.base)}
           </p>
           <Checks checks={link.checks} />
+          <Watch
+            session={session}
+            target={{
+              repository: reading.linkedRepository,
+              number: link.number,
+              state: link.state,
+              identity: store,
+              offline: !moment.connected,
+              stale: snapshot.readingConnection !== connection,
+              current: () => store.isAttached() && git.connection() === connection,
+              verify: async (id) => {
+                const result = await git.getPullRequest(id);
+                if (!result.ok) return result;
+                const { linkedRepository: repo, pullRequest: pull } = result.value;
+                return ok(
+                  !!repo &&
+                    repo.forge === reading.linkedRepository?.forge &&
+                    repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
+                    repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
+                    pull?.number === link.number &&
+                    (pull.state === "open" || pull.state === "draft"),
+                );
+              },
+              refresh: () => store.readPullRequest("force"),
+            }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               onClick={() =>

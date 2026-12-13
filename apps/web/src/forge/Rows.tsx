@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { PullTools } from "./PullActions";
+import { Watch, type WatchTarget } from "../git/Watch";
 import { useSessionReference } from "../sessions/data";
 import { openSession } from "../sessions/open";
 import { displayTitle } from "../sessions/title";
@@ -15,28 +18,34 @@ export function rowName(row: Row) {
     .filter(Boolean)
     .join(" · ");
 }
-function Linked({ id }: { id: string }) {
+function Linked({ id, target }: { id: string; target?: WatchTarget }) {
+  const tools = useContext(PullTools);
   const { state, source } = useSessionReference(id);
   const session = state?.sessions.find((s) => s.id === id);
   return (
-    <Button
-      disabled={!session}
-      onClick={() => {
-        if (source && session) openSession(source, session);
-      }}
-    >
-      Linked to a session
-      {session && (
-        <>
-          {" "}
-          · <Revealed controls text={displayTitle(session.title)} />
-        </>
+    <>
+      <Button
+        disabled={!session}
+        onClick={() => {
+          if (source && session) openSession(source, session);
+        }}
+      >
+        Linked to a session
+        {session && (
+          <>
+            {" "}
+            · <Revealed controls text={displayTitle(session.title)} />
+          </>
+        )}
+      </Button>
+      {session && target && (
+        <Watch session={session} target={{ ...target, stale: tools?.disabled }} />
       )}
-    </Button>
+    </>
   );
 }
 export const date = (time: number) => new Date(time).toLocaleString("en-GB");
-export function Summary({ row }: { row: Row }) {
+export function Summary({ row, target }: { row: Row; target?: WatchTarget }) {
   if ("workflow" in row)
     return (
       <Revealed
@@ -81,7 +90,9 @@ export function Summary({ row }: { row: Row }) {
           .join(" · ")}
       />
       {"sessions" in row &&
-        row.sessions.slice(0, "threads" in row ? 10 : 1).map((id) => <Linked key={id} id={id} />)}
+        row.sessions
+          .slice(0, "threads" in row ? 10 : 1)
+          .map((id) => <Linked key={id} id={id} target={target} />)}
     </div>
   );
 }

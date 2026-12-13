@@ -56,6 +56,7 @@ export interface MockRepositoryInit {
   head?: string | null;
   upstream?: MockUpstream | null;
   remote?: string | null;
+  linkedRepository?: PullRequestReading["repository"];
   destination?: PullRequestReading["repository"];
   suggestedBase?: string | null;
   pullRequest?: LinkedPullRequest | null;
@@ -72,6 +73,7 @@ export interface MockRepository {
   head: string | null;
   upstream: { name: string; ahead: number; behind: number; gone: boolean } | null;
   remote: string | null;
+  linkedRepository: PullRequestReading["repository"];
   destination: PullRequestReading["repository"];
   suggestedBase: string | null;
   pullRequest: LinkedPullRequest | null;
@@ -89,6 +91,10 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function createRepository(init: MockRepositoryInit): MockRepository {
   const root = init.root ?? sampleRoot;
   const upstream = init.upstream ?? null;
+  const destination =
+    init.destination === undefined
+      ? { forge: "github" as const, owner: "sample", name: "whaleshark" }
+      : init.destination;
   return {
     folder: init.folder ?? root,
     root,
@@ -101,10 +107,9 @@ export function createRepository(init: MockRepositoryInit): MockRepository {
       gone: upstream.gone ?? false,
     },
     remote: init.remote === undefined ? "origin" : init.remote,
-    destination:
-      init.destination === undefined
-        ? { forge: "github", owner: "sample", name: "whaleshark" }
-        : init.destination,
+    linkedRepository:
+      init.linkedRepository === undefined ? copy(destination) : init.linkedRepository,
+    destination,
     suggestedBase: init.suggestedBase ?? null,
     pullRequest: copy(init.pullRequest ?? null),
     unfetched: init.unfetched ?? 0,

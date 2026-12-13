@@ -128,7 +128,7 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
       listener();
     });
   const git = createMockGitSource({
-    onPullRequest: (id, summary) => source.setPullRequest(id, summary),
+    onPullRequest: source.setGitLink,
     repositories: sampleGitRepositories(sessions.map((s) => s.id)),
   });
   const move = source.moveToWorktree;

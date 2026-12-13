@@ -355,3 +355,92 @@ test.each(
     expect(localSend).not.toHaveBeenCalled();
   },
 );
+
+test("watch uses the raw id on the detail machine even when another machine is selected", async () => {
+  const { here, there, machines } = await start();
+  const id = "same/id";
+  const pullRequest = {
+    number: 100,
+    state: "open",
+    checks: "none",
+    pending: 0,
+    failed: 0,
+    watch: null,
+  } as const;
+  for (const part of [here, there])
+    part.source.put({ sessions: [session(id, { project: raw, title: "Shared", pullRequest })] });
+  const localWatch = vi.spyOn(here.source, "watch");
+  const reply = deferred<Awaited<ReturnType<typeof there.source.watch>>>();
+  const watch = vi.spyOn(there.source, "watch").mockReturnValueOnce(reply.promise);
+  const view = {
+    kind: "forge",
+    project: whole,
+    machine: forgeId,
+    tab: "pullRequests",
+    item: "100",
+  } as const;
+  await tick();
+  await act(async () => showView(view));
+  await act(async () =>
+    machines.set([
+      { ...local, selection: 1 },
+      { ...remote, selection: undefined },
+    ]),
+  );
+  await tick();
+  const control = () =>
+    within(region()).getByRole("switch", { name: "Watch pull request #100 for Shared" });
+  await click(control());
+  expect(watch).toHaveBeenCalledExactlyOnceWith({
+    session: id,
+    number: 100,
+    repository: { forge: "github", owner: "example", name: "same-project" },
+    on: true,
+  });
+  expect(localWatch).not.toHaveBeenCalled();
+  await act(async () => there.change(0));
+  await tick();
+  await act(async () => there.change(2));
+  await tick();
+  await act(async () => reply.resolve(failed("Lost on an earlier connection.")));
+  expect(control().getAttribute("aria-checked")).toBe("false");
+  expect(screen.queryByText(/Lost on an earlier/)).toBeNull();
+  expect(watch).toHaveBeenCalledTimes(1);
+  there.source.setPullRequest(id, { ...pullRequest, number: 101 });
+  await click(control());
+  expect(watch).toHaveBeenCalledTimes(1);
+  await tick();
+  expect(within(region()).queryByRole("switch")).toBeNull();
+});
+
+test("a disconnected detail keeps disabled watches for its own machine until reconnect", async () => {
+  const { there } = await start();
+  const pullRequest = {
+    number: 100,
+    state: "open",
+    checks: "none",
+    pending: 0,
+    failed: 0,
+    watch: null,
+  } as const;
+  there.source.put({
+    sessions: [session("same/id", { project: raw, title: "Remote", pullRequest })],
+  });
+  const send = vi.spyOn(there.source, "watch");
+  await tick();
+  await act(async () =>
+    showView({ kind: "forge", project: whole, machine: forgeId, tab: "pullRequests", item: "100" }),
+  );
+  const control = () =>
+    within(region()).getByRole("switch", { name: "Watch pull request #100 for Remote" });
+  expect(control().getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => there.change(0));
+  await tick();
+  expect(control().getAttribute("aria-disabled")).toBe("true");
+  expect(within(region()).getByText("Not connected to Build.")).toBeTruthy();
+  await click(control());
+  await act(async () => there.change(2));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(control().getAttribute("aria-disabled")).not.toBe("true");
+});

@@ -49,17 +49,26 @@ export const isLine = (item: TimelineItem | undefined) =>
 export const isTurnPart = (item: TimelineItem) =>
   item.kind === "tool" || item.kind === "request" || item.kind === "subagent";
 
+function watchLabel(id?: string) {
+  return id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1
+    ? "From watching #" + id
+    : "From watching a pull request";
+}
+
 function UserMessageView({ item }: { item: UserMessage }) {
   const sender = useOrigin(item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
-  const automatic = scheduled
-    ? schedule.label
-    : item.automatic === "job-ended"
-      ? "Sent when a job ended"
-      : item.automatic === "limit-reset"
-        ? "Sent by Whaleshark after the limit reset"
-        : null;
+  const automatic =
+    item.automatic === "watch"
+      ? watchLabel(item.automaticId)
+      : scheduled
+        ? schedule.label
+        : item.automatic === "job-ended"
+          ? "Sent when a job ended"
+          : item.automatic === "limit-reset"
+            ? "Sent by Whaleshark after the limit reset"
+            : null;
   return (
     <article
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
