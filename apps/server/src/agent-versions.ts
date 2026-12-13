@@ -63,8 +63,9 @@ export interface ProgramOutput {
  * the program cannot be started, or does not finish in time or before the signal is aborted, in
  * which case its process group gets `SIGKILL`. It never rejects.
  */
-export function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | undefined> {
-  return run(options, "pipe");
+export async function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | undefined> {
+  const result = await run(options, "stdout");
+  return result && { code: result.code, stdout: result.text };
 }
 
 /**
@@ -75,15 +76,28 @@ export async function readExitCode(options: ProgramRunOptions): Promise<number |
   return (await run(options, "ignore"))?.code ?? undefined;
 }
 
+export async function removedOrAbsent(options: ProgramRunOptions, notFound: string) {
+  const result = await run(options, "stderr");
+  return (
+    result?.code === 0 ||
+    (result?.code === 1 && (result.text === notFound || result.text === notFound + "\n"))
+  );
+}
+
+interface RunResult {
+  code: number | null;
+  text: string;
+}
+
 function run(
   options: ProgramRunOptions,
-  output: "pipe" | "ignore",
-): Promise<ProgramOutput | undefined> {
+  output: "stdout" | "ignore" | "stderr",
+): Promise<RunResult | undefined> {
   const { clock, timeoutMs = readLimitMs, signal } = options;
   return new Promise((resolve) => {
     let settled = false;
     let child: ReturnType<typeof spawn> | undefined;
-    const settle = (output: ProgramOutput | undefined) => {
+    const settle = (output: RunResult | undefined) => {
       if (settled) return;
       settled = true;
       clock.clearTimeout(timer);
@@ -106,25 +120,27 @@ function run(
         env: options.env,
         detached: true,
         shell: false,
-        stdio: ["ignore", output, output],
+        stdio: [
+          "ignore",
+          output === "stdout" ? "pipe" : "ignore",
+          output === "stderr" ? "pipe" : "ignore",
+        ],
       });
     } catch {
       settle(undefined);
       return;
     }
-    const chunks: Buffer[] = [];
+    let captured: Buffer | undefined;
     let bytes = 0;
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const part = chunk.subarray(0, maxOutputBytes - bytes);
-      bytes += part.length;
-      chunks.push(part);
+    (output === "stderr" ? child.stderr : child.stdout)?.on("data", (chunk: Buffer) => {
+      captured ??= Buffer.alloc(maxOutputBytes);
+      bytes += chunk.copy(captured, bytes);
     });
-    child.stderr?.resume();
     child.stdout?.on("error", () => {});
     child.stderr?.on("error", () => {});
     child.once("error", () => settle(undefined));
     child.once("close", (code) => {
-      settle({ code, stdout: Buffer.concat(chunks).toString("utf8") });
+      settle({ code, text: captured?.toString("utf8", 0, bytes) ?? "" });
     });
   });
 }

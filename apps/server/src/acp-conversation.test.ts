@@ -15,6 +15,7 @@ import { maxFileBytes, maxImageBytes, maxMessageAttachmentBytes } from "@whalesh
 import type { AdapterAttachment, AdapterEvent } from "./adapter.ts";
 import { acpAdapter } from "./acp.ts";
 import { acpCommands, acpInput, checkedHooks } from "./acp-input.ts";
+import { AcpLink } from "./acp-stream.ts";
 import { AcpMapping } from "./acp-mapping.ts";
 import { modelOptions } from "./acp-models.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
@@ -53,6 +54,31 @@ function listing(
     { locate: () => program, clock, versions: acpVersions },
   );
 }
+
+test.each(["ordinary", "private"])(
+  "session/delete takes precedence and session/list follows its advertisement for %s",
+  async (script) => {
+    const adapter = acpAdapter(
+      { ...hooks, authMethod: "silent", forget: { ...forget, afterExit: { notFound: () => "" } } },
+      {
+        locate: () =>
+          acpStandIn({ listing: script, capabilities: ["conversation", "close", "delete"] }),
+        versions: acpVersions,
+      },
+    );
+    const request = vi.spyOn(AcpLink.prototype, "request");
+    try {
+      await adapter.listModels({ env: env(), signal: new AbortController().signal });
+      expect(
+        request.mock.calls
+          .map(([method]) => method)
+          .filter((method) => method === "session/delete" || method === "session/list"),
+      ).toEqual(script === "private" ? ["session/delete", "session/list"] : ["session/delete"]);
+    } finally {
+      request.mockRestore();
+    }
+  },
+);
 
 test("model listing authenticates with the fixed metadata and removes the session", async () => {
   const adapter = acpAdapter(

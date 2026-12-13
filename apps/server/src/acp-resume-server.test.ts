@@ -78,6 +78,21 @@ describe.each(hookSets)("the next send resumes the conversation of $name", (hook
 describe("the next send resumes the conversation of Antigravity", () => {
   const hooks = antigravity;
 
+  test("late tool kinds keep their positions and contents after restart", async () => {
+    const { server, client, session } = await openSession(hooks);
+    expect(await turn(client, session, "late-tools")).toBe("done");
+    const before = await itemsOf(client, session);
+    expect(before.filter((i) => i.kind === "tool")).toMatchObject([
+      { status: "done", tool: { kind: "command", command: "ls", output: "out", exitCode: 0 } },
+      { status: "done", tool: { kind: "read", path: "notes.txt" } },
+      { status: "done", tool: { kind: "edit", changes: [{ path: "src/new.ts" }] } },
+      { status: "done", tool: { kind: "other", name: "unknown" } },
+    ]);
+    await stop(server);
+    await begin();
+    expect(await itemsOf(await connect(), session)).toEqual(before);
+  });
+
   test("after a server restart the agent resumes, and the timeline holds each earlier item once", async () => {
     const first = await begin();
     let client = await connect();

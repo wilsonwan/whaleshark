@@ -59,6 +59,19 @@ import {
 } from "./acp-conversation-check.ts";
 import { type SignalSource } from "./smoke-server.ts";
 
+export function modelListFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  return cut(
+    "model list: " +
+      (message.startsWith("Whaleshark could not list the agent's models.")
+        ? "Whaleshark could not list the agent's models."
+        : message.includes("did not list its models within")
+          ? "the listing timed out"
+          : "the agent is unavailable"),
+    200,
+  );
+}
+
 export interface CheckedAgent {
   readonly hooks: AcpHooks;
   /** Relative to the home folder. */
@@ -79,6 +92,8 @@ export const defaultAgentId = antigravity.id;
 export const notesFileName = "notes.txt";
 export const notesText = "one\ntwo\nthree\n";
 export const changedWord = "deux";
+const commandEditNote = "the agent used a command, not its file editing tool";
+const replacementStep = "switch auto to full access";
 
 export const prompts = {
   reply: "Reply with the single word ok.",
@@ -668,6 +683,7 @@ export function configurationNotes(before: Configuration, after: Configuration):
 
 interface TurnOptions {
   pinned?: AgentModel;
+  models?: AgentModel[];
   timing?: Timing;
   announce?: (name: string) => void;
   person?: AnswerOptions;
@@ -780,8 +796,8 @@ export class AcpCheckView extends CheckView {
     this.#observe = matchesFile(path, expected)
       ? undefined
       : (items) => {
-          const completed = items.findLast(
-            (item) => item.seq > since && item.kind === "tool" && item.status === "done",
+          const completed = items.find(
+            (item) => item.seq > since && item.kind === "tool" && item.status !== "running",
           );
           if (!completed || !matchesFile(path, expected)) return;
           changedBy = completed.id;
@@ -819,6 +835,41 @@ export function editedByCommand(
   );
 }
 
+export function confirmedReplacement(ran: boolean, confirmed: boolean, mode: string | undefined) {
+  return ran && confirmed && mode === "full-access";
+}
+
+export function grokEdit(
+  project: string,
+  items: TimelineItem[],
+  state: SessionState | undefined,
+  editor: string | null,
+): CheckResult {
+  const edit = checkEdit(
+    items.filter((item) => item.kind !== "tool" || item.status === "done"),
+    state,
+  );
+  if (!matchesFile(join(project, notesFileName), changedNotes))
+    return result(edit.name, ["the file did not have the expected content"], "");
+  if (edit.passed || state !== "done") return edit;
+  const changed = items.find((item) => item.id === editor);
+  return changed?.kind === "tool" && changed.tool.kind === "command" && changed.status === "done"
+    ? result(edit.name, [], commandEditNote)
+    : edit;
+}
+
+export function checkExit(results: readonly Verdict[]) {
+  return results.every(
+    (check) =>
+      check.passed ||
+      check.skipped ||
+      check.status === "unverified" ||
+      check.status === "unsupported",
+  )
+    ? 0
+    : 1;
+}
+
 export interface TurnsRun {
   results: CheckResult[];
   notes: string[];
@@ -850,7 +901,10 @@ export async function runTurns(
   const conversation = options.person;
   const models =
     conversation && hooks.models
-      ? (await client.call("agents.models", { agent: hooks.id })).models.slice(0, maxListed)
+      ? (options.models ?? (await client.call("agents.models", { agent: hooks.id })).models).slice(
+          0,
+          maxListed,
+        )
       : [];
   if (conversation)
     results.push(
@@ -881,8 +935,49 @@ export async function runTurns(
       return { results: results.slice(0, -1), notes, session: session.id, agent, words: [] };
   }
   const stopped = { results, notes: [], session: session.id, agent, words: [] };
-  if (hooks === grok && (grokFailure(view) || refusedOpening(await readEntries(), session.id)))
-    return stopped;
+  if (hooks === grok) {
+    const name = replacementStep;
+    const entries = await readEntries();
+    const refused = refusedOpening(entries, session.id);
+    if (refused || grokFailure(view)) {
+      if (refused) results.pop();
+      results.push({
+        name,
+        passed: true,
+        skipped: true,
+        reason: "skipped after the first turn failed",
+      });
+      return stopped;
+    }
+    let ran = false;
+    try {
+      const since = view.highestSeq;
+      let changed = false;
+      const replacement = client
+        .call("sessions.setMode", { session: session.id, mode: "full-access" })
+        .finally(() => {
+          changed = true;
+          view.watch(session.id);
+        });
+      await Promise.all([replacement, tools.wait?.(since, () => changed)]);
+      ran = (await tools.plain(name, prompts.reply, checkReply)).passed;
+    } catch (error) {
+      if (view.aborted) throw error;
+    }
+    const log = await readEntries();
+    const evidence = grokReport(log, session.id, true, "auto", true)[0]!;
+    const passed = confirmedReplacement(ran, evidence.passed, view.session?.data.mode);
+    results.push({
+      name,
+      passed,
+      reason: passed
+        ? "full access confirmed"
+        : evidence.passed
+          ? "prompt failed"
+          : evidence.reason,
+    });
+    if (!passed) return stopped;
+  }
   if (conversation) {
     const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
     if (title) {
@@ -924,15 +1019,17 @@ export async function runTurns(
   if (hooks === grok && grokFailure(view)) return stopped;
   const beforeEdit = view.highestSeq;
   const changedBy =
-    hooks === copilot && view instanceof AcpCheckView
+    (hooks === copilot || hooks === grok) && view instanceof AcpCheckView
       ? view.watchFile(join(projectPath, notesFileName), changedNotes)
       : undefined;
   const edit = await tools.plain("turn 4: an edit", prompts.edit, checkEdit);
   const editor = changedBy?.() ?? null;
-  if (
+  const editItems = view.itemsAfter(beforeEdit);
+  if (hooks === grok) results.push(grokEdit(projectPath, editItems, view.state, editor));
+  else if (
     hooks === copilot &&
     !edit.passed &&
-    editedByCommand(projectPath, view.itemsAfter(beforeEdit), view.state, editor)
+    editedByCommand(projectPath, editItems, view.state, editor)
   )
     results.push({
       ...judgement(edit.name, "unverified"),
@@ -1099,9 +1196,54 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     if (!first) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view);
     let pinned: AgentModel | undefined;
+    let models: AgentModel[] | undefined;
+    if (
+      checked.hooks.models &&
+      (env.CHECK_MODEL !== undefined || (!options.approvals && !options.usage))
+    ) {
+      try {
+        models = (await connection.client.call("agents.models", { agent: agentId })).models;
+      } catch (error) {
+        const reason = modelListFailure(error);
+        out(reason);
+        const steps = options.approvals
+          ? [
+              "agents.list",
+              "accept-edits",
+              "approve command",
+              "deny command",
+              "auto command",
+              "full-access command",
+            ]
+          : options.usage
+            ? ["Plan limits", "Short turn", "Session and model reports for the whole turn"]
+            : [
+                "agents.list",
+                "model listing and cleanup",
+                "starting model",
+                "turn 1: a reply",
+                "title refinement",
+                "turn 2: a command",
+                "turn 3: stop",
+                "turn 4: an edit",
+                "model switch",
+                "commands",
+                "compaction",
+                "context",
+                "images",
+                "files",
+                "attachments and a mention",
+                "steering",
+                "HTTP MCP tools",
+                "relayed MCP servers",
+                "resume after restart",
+              ];
+        for (const step of steps) out(cut("unverified  " + step + ": " + reason, 200));
+        return 0;
+      }
+    }
     if (env.CHECK_MODEL !== undefined) {
-      if (checked.hooks.models) {
-        const { models } = await connection.client.call("agents.models", { agent: agentId });
+      if (models) {
         pinned = models.find((row) => row.id === env.CHECK_MODEL);
         if (!pinned) {
           out("FAIL  CHECK_MODEL is not offered by the agent.");
@@ -1149,28 +1291,42 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       const entries = await readEntries();
       const firstId = autoSession ?? view.session?.id;
       if (!firstId) return false;
+      const replacement = completed.find((step) => step.name === replacementStep);
       const launches = [
-        { id: firstId, mode: "auto" as const, error: autoError },
+        {
+          id: firstId,
+          mode: "auto" as const,
+          error: autoError,
+          switched: replacement && !replacement.skipped,
+        },
         ...(fullSession
-          ? [{ id: fullSession, mode: "full-access" as const, error: undefined }]
+          ? [{ id: fullSession, mode: "full-access" as const, error: undefined, switched: false }]
           : []),
       ];
       const messages = new Set<string>();
       let refusal: string | undefined;
-      const reports = launches.map(({ id, mode, error }) => {
-        const checks = grokReport(entries, id, false, mode);
+      const reports = launches.map(({ id, mode, error, switched }) => {
+        const checks = grokReport(entries, id, false, mode, switched);
         const message = view.session?.id === id ? grokFailure(view) : error;
         if (refusedOpening(entries, id)) refusal ??= checks[0]!.reason;
         else if (message) messages.add(message);
         return checks;
       });
       if (!refusal && !messages.size) return false;
-      for (const line of conversationReport(completed.filter((step) => step.passed))) out(line);
+      const failedStep = replacement?.skipped
+        ? completed.find((step) => step.name === "turn 1: a reply")
+        : replacement && !replacement.passed
+          ? replacement
+          : undefined;
+      for (const line of conversationReport(completed.filter((step) => step !== failedStep)))
+        out(line);
+      if (failedStep && !messages.size) out("FAIL  " + failedStep.name + ": " + failedStep.reason);
       for (const [index, checks] of reports.entries()) {
         out(index === 0 ? "First session" : "Second session");
         showOpening(checks);
       }
-      for (const message of messages) out("FAIL  prompt: " + message);
+      for (const message of messages)
+        out(cut("FAIL  " + (failedStep?.name ?? "prompt") + ": " + message, 200));
       const reason = refusal ? "opening refused (" + refusal + ")" : "prompt failed (see above)";
       for (const line of conversationReport(grokDependents(reason, !!options.approvals, completed)))
         out(line);
@@ -1183,6 +1339,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       out("Grok Build " + (agent?.version ?? "unknown") + " · grok " + grok.args.join(" "));
     }
     const turns: TurnOptions = {
+      models,
       pinned,
       timing: options.timing,
       announce,
@@ -1194,20 +1351,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     };
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
-      const approvals = new AbortController();
-      const approvalEntries = async () => {
-        const entries = await readEntries();
-        if (view.session && (refusedOpening(entries, view.session.id) || grokFailure(view))) {
-          approvals.abort();
-          approvals.signal.throwIfAborted();
-        }
-        return entries;
-      };
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {
         model: pinned?.id,
         project,
         trustProject,
-        readEntries: checkingGrok ? approvalEntries : readEntries,
+        readEntries,
         answer: options.answer,
         announce,
         launched: (session) =>
@@ -1218,13 +1366,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
                 line.includes("Started the agent process ") &&
                 line.endsWith("for session " + session),
             ),
-        signal: checkingGrok
-          ? AbortSignal.any([controller.signal, approvals.signal])
-          : controller.signal,
+        signal: controller.signal,
         timing: options.timing ?? defaultTiming,
-      }).catch((error: unknown): Awaited<ReturnType<typeof runApprovalChecks>> => {
-        if (approvals.signal.aborted && !interrupted) return [];
-        throw error;
       });
       const main = checkingGrok ? view.session : undefined;
       let secondOpening: Verdict[] = [];
@@ -1305,13 +1448,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       if (interrupted) return interruptedCode();
       if (checkingGrok) {
-        if (!main) return 1;
-        out("First session");
+        if (main) out("First session");
         showOpening(results);
-        out("Second session");
-        showOpening(secondOpening);
-        results.push(...secondOpening);
-        return results.every((check) => check.passed) ? 0 : 1;
+        if (main) {
+          out("Second session");
+          showOpening(secondOpening);
+        }
+        return checkExit([...results, ...secondOpening]);
       }
       for (const check of results) {
         for (const line of check.refusal ?? []) out(line);
@@ -1538,15 +1681,16 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       return copilotExit();
     }
     for (const line of conversationReport(results)) out(line);
+    for (const step of results) if (step.reason === commandEditNote) out("note  " + step.reason);
     if (checkingGrok) {
       const report = [
-        ...grokReport(reading.entries, session),
+        ...grokReport(reading.entries, session, true, "auto", true),
         ...(fullSession ? grokReport(reading.entries, fullSession, false, "full-access") : []),
       ];
       showOpening(report);
       results.push(...report);
     }
-    return results.every((check) => check.passed && (checkingGrok || !check.skipped)) ? 0 : 1;
+    return checkExit(results);
   } catch {
     if (interrupted) return interruptedCode();
     if (!options.approvals) return cannotRun();

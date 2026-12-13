@@ -279,6 +279,7 @@ export class Timeline {
       content.kind !== current.kind ||
       (content.kind === "tool" &&
         current.kind === "tool" &&
+        current.tool.kind !== "other" &&
         content.tool.kind !== current.tool.kind)
     ) {
       return "a change to another kind of item";
