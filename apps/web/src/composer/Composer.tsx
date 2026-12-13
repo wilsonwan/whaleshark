@@ -1,3 +1,4 @@
+import { LimitStop } from "../usage/LimitStop";
 import type { Attachment } from "@whaleshark/protocol";
 import { Mic, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -263,6 +264,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
 
   return (
     <div className="flex flex-col gap-2">
+      {session.limitWait && <LimitStop {...session.limitWait} />}
       {session.hold ? (
         <StopDialog
           key={JSON.stringify([machine, id, session.hold.reason, session.hold.until])}

@@ -137,7 +137,7 @@ function sessionOf(
     machine,
     project: data.project,
     ...(data.parent !== undefined && { parent: data.parent }),
-    ...(data.limitWait !== undefined && { limitWait: data.limitWait }),
+    ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -197,6 +197,9 @@ function agentOf({
           commands: capabilities.commands,
           images: capabilities.images,
           files: capabilities.files,
+          limits: capabilities.limits ?? false,
+          limitStop: capabilities.limitStop ?? false,
+          spendReset: capabilities.spendReset ?? false,
           subagents: capabilities.subagents ?? false,
           stopSubagent: capabilities.stopSubagent ?? false,
         }
@@ -428,6 +431,8 @@ export function createServerSource(
           worktreeIdleDays,
           allowPortForwardStreams,
           worktreeSweep,
+          continueAfterLimit,
+          snoozeUntilLimit,
         } = entity.data;
         const next = {
           defaultPermissionMode,
@@ -437,6 +442,8 @@ export function createServerSource(
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
+          ...(continueAfterLimit !== undefined && { continueAfterLimit }),
+          ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
         settings = next;
@@ -1030,7 +1037,10 @@ export function createServerSource(
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : method === "sessions.switchAgent" && outcome.outcome === "error"
+      : (method === "sessions.switchAgent" ||
+            method === "usage.limits" ||
+            method === "usage.spendReset") &&
+          outcome.outcome === "error"
         ? failed(outcome.message, outcome.code)
         : { ok: false, failure: failureOf(outcome) };
   }
@@ -1480,6 +1490,8 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    usageLimits: (params) => call("usage.limits", params, (result) => result),
+    spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     listAgents,
     setupStart: (params) => connectionCall("agents.setupStart", params, ({ run }) => run),
     setupInput: (params) => connectionCall("agents.setupInput", params, done),

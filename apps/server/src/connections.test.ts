@@ -419,6 +419,51 @@ describe("the pool's total", () => {
     expect(pool.heldBytes).toBe(0);
   });
 
+  test("the pool holds one directory event per distinct schedule outcome sent to peers", async () => {
+    const { pool, directory, connect } = setupPool();
+    const sockets = await Promise.all([
+      connect(),
+      connect(),
+      connect(["schedule-checks"]),
+      connect(["schedule-checks"]),
+    ]);
+    const cursor = { epoch: directory.epoch, seq: directory.seq };
+    for (const socket of sockets)
+      socket.receive(
+        encodeMessage({
+          type: "request",
+          id: 1,
+          method: "directory.subscribe",
+          params: { cursor },
+        }),
+      );
+    await settle();
+    for (const socket of sockets) socket.send();
+    for (const outcome of ["no-work", "sent"] as const) {
+      directory.put({
+        kind: "schedule",
+        id: "s".repeat(22),
+        data: { enabled: true, nextDueAt: null, updatedAt: 1, lastRun: { outcome, at: 1 } },
+      });
+      await settle();
+      const sizes = new Map<string, number>();
+      for (const [index, socket] of sockets.entries()) {
+        const sent = outcome === "no-work" && index < 2 ? "skipped" : outcome;
+        const event = socket.received.at(-1)!;
+        expect(event).toMatchObject({
+          type: "event",
+          name: "directory.changed",
+          data: { entities: [{ data: { lastRun: { outcome: sent } } }] },
+        });
+        sizes.set(sent, encodeMessage(event).length);
+      }
+      expect(pool.heldBytes).toBe([...sizes.values()].reduce((sum, size) => sum + size, 0));
+      for (const socket of sockets) socket.send();
+      expect(pool.heldBytes).toBe(0);
+    }
+    pool.stop();
+  });
+
   test("past the limit the connection with the most unsent output is cut, not the one writing", async () => {
     const reply = encodeMessage({ type: "reply", id: 1000, result: {} }).length;
     const { pool, logs, connect } = setupPool(450 * reply);

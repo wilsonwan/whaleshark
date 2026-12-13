@@ -197,7 +197,25 @@ describe("AgentEnvironments", () => {
         const next = reads[Math.min(calls++, reads.length - 1)] as AgentEnvironment | Error;
         return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
       },
-      fallback: () => ({ OWN: "server", CLAUDECODE: "1", GONE: undefined }),
+      fallback: () => ({
+        OWN: "server",
+        CLAUDECODE: "1",
+        GONE: undefined,
+        INVOCATION_ID: "service",
+        TEST_TOKEN: "made-up",
+        WHALESHARK_SESSION: "session",
+        NOTIFY_SOCKET: "socket",
+        JOURNAL_STREAM: "stream",
+        LISTEN_PID: "1",
+        LISTEN_FDS: "1",
+        LISTEN_FDNAMES: "name",
+        TEST_SECRET: "made-up",
+        TEST_API_KEY: "made-up",
+        TEST_PASSWORD: "made-up",
+        TEST_PASSPHRASE: "made-up",
+        TEST_PASSWD: "made-up",
+        TEST_SESSION_ID: "made-up",
+      }),
       clock,
       log: (line) => logs.push(line),
     });

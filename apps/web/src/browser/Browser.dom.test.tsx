@@ -31,14 +31,14 @@ const snapshot: Snapshot = {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const forward = () => button("Forward a port");
 const input = () => screen.getByRole("textbox", { name: "Remote port" });
-async function start(browser?: unknown) {
+async function start(browser?: unknown, session = target.session) {
   const workspace = createWorkspace({});
   const app = renderApp({ desktop: readDesktop({ browser }), workspace });
   const command = commandById("browser.show");
   expect(command.shortcut).toBeUndefined();
   expect(command.available()).toBe(false);
   await waitFor(() => expect(workspace.source.getState()?.sessions.length).toBeGreaterThan(0));
-  act(() => showView({ kind: "session", id: target.machine + "/" + target.session }));
+  act(() => showView({ kind: "session", id: target.machine + "/" + session }));
   act(() => {
     expect(runCommand(command)).toBe(true);
   });
@@ -53,7 +53,7 @@ test("the palette opens this session’s sample forwards, with keyboard validati
   expect(screen.getByRole("dialog", { name: "Forward a port" }).textContent).toContain(
     "another account",
   );
-  expect(document.activeElement).toBe(input());
+  await waitFor(() => expect(document.activeElement).toBe(input()));
   for (const value of ["-1", "65536", "0", "１２", "1.2", " 80", "80 ", "1e3", "000001"]) {
     fireEvent.change(input(), { target: { value } });
     await user.keyboard("{Enter}");
@@ -243,3 +243,132 @@ test.each(["early", "late"])(
     await waitFor(() => expect(document.activeElement === button("Close port 87")).toBe(true));
   },
 );
+
+test("trusted toolbar keeps the committed address through edits, shortcuts and overlays", async () => {
+  const target = { machine: "000000000001", route: 1, session: "s05" };
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(
+    async (args: { action: string; bindings?: { key: string; ctrl: boolean }[] }) =>
+      args.action === "list" ? { ...snapshot, ...target } : args.action === "load",
+  );
+  const { user } = await start(
+    {
+      request,
+      onChange: () => {},
+      onView(fn: typeof emit) {
+        emit = fn;
+      },
+    },
+    target.session,
+  );
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Browser address" });
+  expect(button("Reload").disabled).toBe(true);
+  expect(button("Focus browser").disabled).toBe(true);
+  expect(button("Close browser").disabled).toBe(true);
+  await user.type(field, "80{Enter}");
+  expect(request).toHaveBeenCalledWith({ ...target, action: "load", connection: 1, text: "80" });
+  const address = "http://127.0.0.1:42368/a#b";
+  const current = {
+    ...target,
+    view: 2,
+    load: 3,
+    state: "loaded",
+    address,
+    title: "<b>hello</b>\u202e\x07",
+    back: true,
+    forward: true,
+  };
+  act(() => emit(current));
+  expect(field.value).toBe(address);
+  expect(document.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+  expect(document.querySelector('[data-hidden-character="U+0007"]')).toBeTruthy();
+  await user.clear(field);
+  await user.type(field, "test");
+  expect(screen.getByText(address)).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(field.value).toBe(address);
+  const cmd = (action: string) => ({ ...target, action, view: 2, load: 3 });
+  for (const [key, action] of [
+    ["{Alt>}{ArrowLeft}{/Alt}", "back"],
+    ["{Alt>}{ArrowRight}{/Alt}", "forward"],
+    ["{F5}", "reload"],
+    ["{Control>}r{/Control}", "reload"],
+  ] as const) {
+    request.mockClear();
+    await user.keyboard(key);
+    expect(request).toHaveBeenCalledWith(cmd(action));
+  }
+  request.mockClear();
+  fireEvent.keyDown(field, { key: "F5", repeat: true });
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
+  await user.click(button("Focus browser"));
+  expect(request).toHaveBeenCalledWith(cmd("focus"));
+  act(() => emit({ ...current, shortcut: "escape" }));
+  expect(document.activeElement).toBe(field);
+  await user.click(button("Reload"));
+  await user.keyboard("{Control>}l{/Control}");
+  expect(document.activeElement).toBe(field);
+  const long = "a".repeat(2049);
+  fireEvent.change(field, { target: { value: long } });
+  await user.keyboard("{Enter}");
+  expect(field.value).toBe(long);
+  expect(await screen.findByText("This pane opens only the selected dev server.")).toBeTruthy();
+  act(() => emit({ ...current, load: 1, title: "stale" }));
+  expect(screen.queryByText("stale")).toBeNull();
+  await user.keyboard("{Control>}k{/Control}");
+  await waitFor(() => expect(request).toHaveBeenCalledWith({ ...cmd("place"), rect: null }));
+  request.mockClear();
+  act(() => emit({ ...current, shortcut: 2 }));
+  fireEvent.keyDown(field, { key: "F5" });
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(button("Close browser"));
+  expect(request).toHaveBeenCalledWith(cmd("dismiss"));
+});
+
+test("view updates are scoped and bounded and hidden views cannot dispatch commands", async () => {
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async () => undefined);
+  const pane = readDesktop({
+    browser: {
+      request,
+      onChange: () => {},
+      onView(fn: typeof emit) {
+        emit = fn;
+      },
+    },
+  }).browser!.pane!;
+  const seen = vi.fn();
+  const off = pane.watch(target, [], seen);
+  const view = {
+    ...target,
+    view: 1,
+    load: 2,
+    state: "loaded",
+    address: "a".repeat(2048),
+    title: "🦈".repeat(120),
+    back: false,
+    forward: false,
+  };
+  for (const invalid of [
+    { view: 0 },
+    { machine: "local" },
+    { session: "other" },
+    { route: 4 },
+    { load: 1.2 },
+    { state: "toString" },
+    { address: view.address + "a" },
+    { title: view.title + "b" },
+    { title: "x".repeat(121) },
+    { shortcut: -1 },
+    { shortcut: "key" },
+    { forward: null },
+  ])
+    emit({ ...view, ...invalid });
+  expect(seen).not.toHaveBeenCalled();
+  emit(view);
+  off();
+  emit({ ...view, shortcut: 0 });
+  expect(seen).toHaveBeenCalledExactlyOnceWith(view);
+});

@@ -1,8 +1,28 @@
-import { expect, test, vi } from "vite-plus/test";
-import { type ParsedParams, type PermissionMode, maxSessionQueue } from "@whaleshark/protocol";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import {
+  directoryChangedSchema,
+  directorySubscribeResultSchema,
+  encodeMessage,
+  preamble,
+  type ParsedParams,
+  type PermissionMode,
+  maxSessionQueue,
+} from "@whaleshark/protocol";
+import { clientHello } from "../test-support.ts";
+import { Worktrees } from "../worktrees.ts";
+import { ScheduleStore } from "./store.ts";
 import { Directory } from "../directory.ts";
 import { Sessions } from "../sessions.ts";
-import { memoryDatabase, setupHandlers } from "../test-connection.ts";
+import {
+  memoryDatabase,
+  setupConnection,
+  setupHandlers,
+  type HandlerSetupOptions,
+} from "../test-connection.ts";
 import { fullAccessOnly, TestClock, testAdapter } from "../test-sessions.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
@@ -33,7 +53,10 @@ const self = (session: string) => ({ ...task, target: { kind: "self", session } 
 function setup(
   db = memoryDatabase(),
   clock = new TestClock(),
-  limits: { maxQueued?: number; maxSessions?: number } = {},
+  limits: Pick<
+    HandlerSetupOptions,
+    "maxQueued" | "maxSessions" | "environment" | "home" | "dataDir"
+  > = {},
 ) {
   if (!db.prepare("SELECT 1 FROM projects").get())
     db.exec(
@@ -49,8 +72,8 @@ function setup(
     db,
     directory,
     sessionClock: clock,
-    ...limits,
     environment: async () => ({}),
+    ...limits,
     adapters: [agent.adapter, high.adapter],
     log: (line) => logs.push(line),
     onTools: (tools) => {
@@ -87,6 +110,7 @@ function setup(
     });
   };
   return {
+    handlers,
     sessions,
     schedules,
     clock,
@@ -1211,4 +1235,937 @@ test("waiting for moves leaves all four schedule slots free and deletion drops a
   expect(items(session).filter((item) => item.kind === "user")).toHaveLength(1);
   expect(sessions.queue({ session }).entries).toHaveLength(2);
   expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toHaveLength(0);
+});
+
+const waitForGo = `
+  import {writeFileSync,watch} from "node:fs";
+  const watcher=watch(".",(_,name)=>{if(name==="go")watcher.close()});
+  writeFileSync("ready","");
+`;
+
+function checks(fallback = false) {
+  const home = mkdtempSync(join(tmpdir(), "schedule-"));
+  const folder = join(home, "project");
+  const dataDir = join(home, "data");
+  mkdirSync(folder);
+  mkdirSync(dataDir);
+  const db = memoryDatabase();
+  db.prepare("INSERT INTO projects(id,name,path,trust) VALUES('p','API',?,'trusted')").run(folder);
+  vi.stubEnv("SHELL", "/bin/sh");
+  vi.stubEnv("HOME", home);
+  const env = { HOME: home, PATH: folder, NODE: process.execPath };
+  const environment = vi.fn(async () => {
+    if (fallback) throw new Error("no profile");
+    return env;
+  });
+  const scene = setup(db, new TestClock(), { home, dataDir, environment });
+  onTestFinished(async () => {
+    await scene.sessions.close();
+    db.close();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+  function script(text: string) {
+    const file = join(home, "check");
+    writeFileSync(file, text);
+    return readFileSync(file, "utf8");
+  }
+  async function finished(id: string) {
+    return vi.waitFor(
+      () => {
+        const run = scene.latest(id);
+        expect(run.endedAt).not.toBeNull();
+        return run;
+      },
+      { timeout: 10000 },
+    );
+  }
+  async function run(id: string) {
+    scene.schedules.runNow(id);
+    return finished(id);
+  }
+  return { ...scene, home, folder, script, run, finished, env, environment };
+}
+
+test("approval is per script and schedule, and edits publish even in the same millisecond", async () => {
+  const { start, create, read, script, schedules, items, rows, clock, directory, folder, run } =
+    checks();
+  const session = start();
+  const text = script("echo ran > marker\nprintf report\n# 🐋\r\n");
+  const id = await create({ ...self(session), script: text }, session);
+  const sha256 = createHash("sha256").update(text).digest("hex");
+  expect(read(id).check).toEqual({ script: text, approved: false, sha256 });
+  expect(items(session)).toMatchObject([
+    {
+      kind: "notice",
+      text: 'The check script of the schedule "Morning review" waits for your approval in Schedules.',
+    },
+  ]);
+  expect(() => schedules.runNow(id)).toThrow(
+    expect.objectContaining({ code: "not_allowed", message: "its check script is not approved" }),
+  );
+  expect(rows(id)).toHaveLength(0);
+  clock.advance(15 * minute);
+  expect(rows(id)).toMatchObject([
+    { outcome: "skipped", reason: "its check script is not approved" },
+  ]);
+  const seq = directory.seq;
+  await schedules.update({ id, name: "Revised" });
+  await schedules.update({ id, script: text });
+  expect(read(id).check?.approved).toBe(false);
+  expect(existsSync(join(folder, "marker"))).toBe(false);
+  const approve = () => schedules.update({ id, approveScript: true, scriptSha256: sha256 });
+  await expect(
+    schedules.update({ id, approveScript: true, scriptSha256: "f".repeat(64) }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  await approve();
+  expect(directory.get("schedule", id)?.seq).toBe(seq + 3);
+  expect(read(id).check?.approved).toBe(true);
+  await approve();
+  expect(rows(id)).toMatchObject([{ outcome: "skipped" }]);
+  expect(await run(id)).toMatchObject({ outcome: "sent", output: "report" });
+  expect(existsSync(join(folder, "marker"))).toBe(true);
+  const other = await create({ ...self(session), script: text }, session);
+  expect(read(other).check?.approved).toBe(false);
+  const replacement = script(text.replace("\r\n", "\n"));
+  await schedules.update({ id, script: replacement });
+  expect(read(id).check?.approved).toBe(true);
+  expect(read(id).check?.sha256).not.toBe(sha256);
+  await expect(approve()).rejects.toMatchObject({ code: "conflict" });
+  await schedules.update({ id, script: null });
+  expect(read(id).check).toBeNull();
+  await expect(approve()).rejects.toMatchObject({ code: "conflict" });
+});
+
+test("the person's shell gets one script, no input, the shared environment and the due instant", async () => {
+  const { create, script, read, items, clock, folder, home, finished, logs, env, environment } =
+    checks();
+  const shell = join(home, "shell");
+  writeFileSync(
+    shell,
+    '#!/bin/sh\n[ "$#" = 2 ] && [ "$1" = -c ] || exit 99\nprintf "%s" "$2" > "$HOME/received"\nprintf wrapper; exec /bin/sh -c "$2"',
+    { mode: 0o700 },
+  );
+  vi.stubEnv("SHELL", shell);
+  writeFileSync(
+    join(folder, "inspect.ts"),
+    'process.stdout.write(Object.keys(process.env).filter(key=>key.startsWith("WHALESHARK_")||key.includes("TOKEN")).sort().join(","))',
+  );
+  const text = script(
+    '  if read -r line; then exit 2; fi\nprintf "%s" "$PWD $PATH $HOME $WHALESHARK_SCHEDULE $WHALESHARK_DUE_AT "\nexec "$NODE" inspect.ts\n  ',
+  );
+  const id = await create({ ...task, script: text });
+  expect(read(id).check?.approved).toBe(true);
+  const due = clock.now() + 15 * minute;
+  clock.jump(16 * minute);
+  clock.advance(minute);
+  const result = await finished(id);
+  expect(readFileSync(join(home, "received"), "utf8")).toBe(text);
+  const output = `wrapper${folder} ${folder} ${home} ${id} ${due} WHALESHARK_DUE_AT,WHALESHARK_SCHEDULE`;
+  expect(result).toMatchObject({
+    outcome: "started",
+    dueAt: due,
+    checkExit: 0,
+    checkMs: 0,
+    output,
+    outputCut: false,
+  });
+  expect(items(result.session!)[0]).toMatchObject({
+    automatic: "schedule",
+    automaticId: id,
+    text: task.prompt + "\n\nThe schedule's check script reported:\n```text\n" + output + "\n```",
+  });
+  expect(items(result.session!)[0]).not.toHaveProperty("from");
+  expect(environment).toHaveBeenCalledTimes(1);
+  expect(env).not.toHaveProperty("WHALESHARK_SCHEDULE");
+  expect(logs.filter((line) => line.includes(" check exit "))).toEqual([
+    `Schedule ${id} check exit 0 in 0 ms`,
+  ]);
+  for (const hidden of [text, output, task.prompt, "wrapper"])
+    expect(logs.join("\n")).not.toContain(hidden);
+});
+
+test("the server fallback still runs an empty positive check", async () => {
+  const { create, script, home, run, items } = checks(true);
+  vi.stubEnv("INVOCATION_ID", "service");
+  vi.stubEnv("TEST_TOKEN", "made-up");
+  const id = await create({
+    ...task,
+    enabled: false,
+    script: script(`[ "$HOME" = "${home}" ] && [ -z "$INVOCATION_ID$TEST_TOKEN" ] || exit 2`),
+  });
+  const result = await run(id);
+  expect(result).toMatchObject({ outcome: "started", output: "", outputCut: false });
+  expect(items(result.session!)[0]).toMatchObject({
+    text: task.prompt + "\n\nThe schedule's check script reported:\n```text\n\n```",
+  });
+});
+
+test.each([1, 2])(
+  "exit %i creates no worktree, turn or timeline item and keeps a pending reset",
+  async (code) => {
+    const { create, script, run, start, limit, items, db, agent, sessions, directory, logs } =
+      checks();
+    const text = script(`printf hidden; printf diagnostic >&2; exit ${code}`);
+    const id = await create({
+      ...task,
+      script: text,
+      target: { ...fresh, worktree: { base: { kind: "current" } } },
+    });
+    const outcome = code === 1 ? "no-work" : "failed";
+    const result = await run(id);
+    expect(result).toMatchObject({ outcome, checkExit: code, checkMs: 0, session: null });
+    expect(result).not.toHaveProperty("output");
+    if (code === 2)
+      expect(result).toMatchObject({ stage: "check", reason: "exit code 2: diagnostic" });
+    else expect(result.reason).toBeNull();
+    expect(directory.get("schedule", id)?.data).toMatchObject({ lastRun: { outcome } });
+    expect(sessions.size).toBe(0);
+    expect(agent.opened).toHaveLength(0);
+    expect(db.prepare("SELECT * FROM worktrees").get()).toBeUndefined();
+    const session = start();
+    await limit(session);
+    const before = items(session);
+    const reset = () => db.prepare("SELECT continue_at FROM sessions").get()?.continue_at;
+    const at = reset();
+    expect(at).toBeTypeOf("number");
+    expect((await run(await create({ ...self(session), script: text }))).outcome).toBe(outcome);
+    expect(reset()).toBe(at);
+    expect(items(session)).toEqual(before);
+    for (const hidden of ["hidden", "diagnostic", task.prompt])
+      expect(logs.join("\n")).not.toContain(hidden);
+  },
+);
+
+test("maximal reports keep the creator and schedule through immediate and queued sends", async () => {
+  const { create, script, start, schedules, read, run, items, sessions, agent, folder } = checks();
+  const session = start();
+  const prompt = "x".repeat(8000);
+  writeFileSync(
+    join(folder, "report.ts"),
+    "process.stdout.write(String.fromCharCode(96).repeat(16385))",
+  );
+  const id = await create(
+    { ...self(session), prompt, script: script('exec "$NODE" report.ts') },
+    session,
+  );
+  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
+  const fence = "`".repeat(16385);
+  const text =
+    prompt +
+    "\n\nThe schedule's check script reported:\n" +
+    fence +
+    "text\n" +
+    "`".repeat(16384) +
+    "\n" +
+    fence;
+  for (let i = 0; i < 2; i++) {
+    expect(await run(id)).toMatchObject({
+      outcome: "sent",
+      output: "`".repeat(2048),
+      outputCut: true,
+    });
+  }
+  const origin = { kind: "user", automatic: "schedule", automaticId: id, from: { session }, text };
+  expect(items(session)).toContainEqual(expect.objectContaining(origin));
+  expect(sessions.queue({ session }).entries).toMatchObject([{ from: { session }, text }]);
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(items(session).filter((item) => "automaticId" in item)).toMatchObject([origin, origin]);
+});
+
+test("four checks share places with launches while a limit reset and snapshot edits proceed", async () => {
+  const {
+    create,
+    script,
+    start,
+    schedules,
+    read,
+    items,
+    latest,
+    sessions,
+    clock,
+    limit,
+    folder,
+    finished,
+  } = checks();
+  const session = start();
+  await limit(session);
+  clock.advance(90_000);
+  writeFileSync(
+    join(folder, "hold.ts"),
+    'import {writeFileSync} from "node:fs"; writeFileSync(process.env.WHALESHARK_SCHEDULE,"ready");setInterval(()=>{},60000);',
+  );
+  const hold = script('exec "$NODE" hold.ts');
+  const active = await Promise.all(
+    Array.from({ length: 4 }, () => create({ ...task, script: hold })),
+  );
+  for (const id of active) schedules.runNow(id);
+  await vi.waitFor(() => expect(active.every((id) => existsSync(join(folder, id)))).toBe(true), {
+    timeout: 10000,
+  });
+  const next = await create({ ...task, script: script("printf original") });
+  const deleted = await create({ ...task, script: script("echo wrong > deleted") });
+  for (const id of [next, deleted]) schedules.runNow(id);
+  schedules.delete(deleted);
+  expect(() => schedules.runNow(next)).toThrow(expect.objectContaining({ code: "busy" }));
+  await schedules.update({ id: next, script: script("printf replacement"), prompt: "Replaced" });
+  clock.advance(30_000);
+  await tick();
+  expect(items(session)).toContainEqual(expect.objectContaining({ automatic: "limit-reset" }));
+  expect(latest(next).outcome).toBe("starting");
+  expect(sessions.size).toBe(1);
+  clock.advance(30_000);
+  const result = await finished(next);
+  expect(result).toMatchObject({ outcome: "started", checkMs: 0, output: "original" });
+  expect(items(result.session!)[0]).toMatchObject({ text: expect.stringContaining(task.prompt) });
+  expect(read(next).check?.script).toBe("printf replacement");
+  for (const id of active)
+    expect(latest(id)).toMatchObject({
+      outcome: "failed",
+      stage: "check",
+      checkMs: 60000,
+      reason: expect.stringContaining("timed out"),
+    });
+  expect(existsSync(join(folder, "deleted"))).toBe(false);
+});
+
+test("shutdown interrupts a claimed check without accepting its result", async () => {
+  const { db, create, script, schedules, sessions, clock, folder, latest } = checks();
+  writeFileSync(join(folder, "hang.ts"), "setInterval(()=>{},60000)");
+  const id = await create({ ...task, script: script('echo ready > ready; exec "$NODE" hang.ts') });
+  schedules.runNow(id);
+  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true));
+  await sessions.close();
+  expect(latest(id)).toMatchObject({ outcome: "starting", endedAt: null });
+  const recovered = setup(db, clock);
+  expect(recovered.latest(id)).toMatchObject({ outcome: "interrupted", session: null });
+  expect(recovered.sessions.size).toBe(0);
+  await recovered.sessions.close();
+});
+
+test("the creator's lower live mode wins after a check", async () => {
+  const { start, create, script, schedules, read, folder, sessions, directory, finished, items } =
+    checks();
+  const creator = start("full-access");
+  writeFileSync(join(folder, "ready.ts"), waitForGo);
+  const id = await create({ ...task, script: script('exec "$NODE" ready.ts') }, creator);
+  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
+  schedules.runNow(id);
+  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
+  await sessions.setMode({ session: creator, mode: "ask" });
+  writeFileSync(join(folder, "go"), "");
+  const result = await finished(id);
+  expect(result.outcome).toBe("started");
+  expect(directory.get("session", result.session!)?.data).toMatchObject({
+    mode: "ask",
+    startedBy: creator,
+  });
+  expect(items(result.session!)[0]).toMatchObject({ automaticId: id, from: { session: creator } });
+});
+
+test("missing folders, archived and deleted sessions cannot run checks", async () => {
+  const { start, create, script, db, sessions, read, run, folder } = checks();
+  const session = start();
+  const text = script("echo wrong > marker");
+  const id = await create({ ...self(session), script: text });
+  await sessions.archive({ session, archived: true });
+  expect(await run(id)).toMatchObject({ outcome: "skipped", reason: "the session is archived" });
+  db.prepare("DELETE FROM sessions WHERE id=?").run(session);
+  expect(await run(id)).toMatchObject({
+    outcome: "failed",
+    reason: "its session no longer exists",
+  });
+  expect(read(id).enabled).toBe(false);
+  expect(existsSync(join(folder, "marker"))).toBe(false);
+  rmSync(folder, { recursive: true });
+  expect(await run(await create({ ...task, script: text }))).toMatchObject({
+    outcome: "failed",
+    stage: "check",
+    reason: "its folder does not exist",
+  });
+});
+
+test("a self check uses its worktree, never the project, and rechecks removal at delivery", async () => {
+  const { create, script, sessions, db, folder, home, run, items, finished, schedules } = checks();
+  const tree = join(home, "tree");
+  mkdirSync(tree);
+  const record = join(folder, "worktrees", "tree");
+  mkdirSync(record, { recursive: true });
+  writeFileSync(join(tree, ".git"), "gitdir: " + record);
+  writeFileSync(join(record, "gitdir"), join(tree, ".git"));
+  writeFileSync(join(record, "whaleshark"), "tree");
+  db.prepare(
+    "INSERT INTO worktrees (id,project_id,repository,folder,session_folder,branch,base,base_commit,state,created) VALUES ('tree','p',?,?,?,'topic','{}','head','creating',0)",
+  ).run(folder, tree, tree);
+  const session = sessions.start(
+    { project, agent: "test" },
+    {
+      id: "tree",
+      branch: "topic",
+      state: "ready",
+      folder: tree,
+      sessionFolder: tree,
+      repository: folder,
+    },
+  ).session.id;
+  const id = await create({ ...self(session), script: script("pwd > here; exit 1") });
+  rmSync(join(record, "whaleshark"));
+  expect(await run(id)).toMatchObject({
+    outcome: "failed",
+    stage: "check",
+    reason: "worktree_missing",
+  });
+  expect(existsSync(join(tree, "here"))).toBe(false);
+  writeFileSync(join(record, "whaleshark"), "tree");
+  expect(await run(id)).toMatchObject({ outcome: "no-work" });
+  expect(readFileSync(join(tree, "here"), "utf8").trim()).toBe(tree);
+  writeFileSync(join(tree, "wait.ts"), waitForGo);
+  await schedules.update({ id, script: script('exec "$NODE" wait.ts') });
+  schedules.runNow(id);
+  await vi.waitFor(() => expect(existsSync(join(tree, "ready"))).toBe(true), { timeout: 10000 });
+  await sessions.removeWorktree(session, async () => ({ removed: true }), "preserve");
+  writeFileSync(join(tree, "go"), "");
+  expect(await finished(id)).toMatchObject({
+    outcome: "failed",
+    checkExit: 0,
+    reason: "worktree_removed",
+  });
+  await schedules.update({ id, script: script("echo wrong > marker") });
+  expect(await run(id)).toMatchObject({ outcome: "failed", reason: "worktree_removed" });
+  for (const path of [tree, folder]) expect(existsSync(join(path, "marker"))).toBe(false);
+  expect(items(session)).toHaveLength(0);
+});
+
+test("given secrets are scrubbed before history, queued text and diagnostics", async () => {
+  const { start, create, script, run, sessions, folder, logs, db } = checks();
+  const session = start();
+  sessions.send({ session, text: "Start" });
+  await tick();
+  const supplied = sessions.askForSecret(
+    session,
+    { label: "Test", reason: null },
+    new AbortController().signal,
+  );
+  const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
+  const value = "private-test-value";
+  sessions.answer({ session, request, answer: { kind: "secret", value } });
+  await supplied;
+  writeFileSync(join(folder, "value"), value + "\n");
+  const send = await create({
+    ...self(session),
+    script: script('read -r data < value; printf "%s" "$data"'),
+  });
+  expect(await run(send)).toMatchObject({ output: "[secret]" });
+  expect(sessions.queue({ session }).entries).toMatchObject([
+    { text: expect.stringContaining("[secret]") },
+  ]);
+  const fail = await create({
+    ...self(session),
+    script: script('read -r data < value; printf "%s" "$data" >&2; exit 2'),
+  });
+  expect(await run(fail)).toMatchObject({ reason: "exit code 2: [secret]" });
+  expect(
+    JSON.stringify([
+      logs,
+      db.prepare("SELECT * FROM schedule_runs").all(),
+      db.prepare("SELECT * FROM queue_entries").all(),
+    ]),
+  ).not.toContain(value);
+});
+
+test("deleting during environment lookup prevents a late spawn", async () => {
+  const { create, script, environment, env, schedules, folder, sessions, start } = checks();
+  const session = start();
+  const pending = pause();
+  environment.mockImplementationOnce(async () => {
+    await pending.promise;
+    return env;
+  });
+  const id = await create({ ...self(session), script: script("printf ran > marker") });
+  schedules.runNow(id);
+  expect(environment).toHaveBeenCalledTimes(1);
+  schedules.delete(id);
+  pending.resolve();
+  await vi.waitFor(() => expect(schedules.hasDelivery(session)).toBe(false));
+  expect(existsSync(join(folder, "marker"))).toBe(false);
+  expect(sessions.size).toBe(1);
+});
+
+test("archiving a target while the check runs prevents delivery", async () => {
+  const { create, script, start, folder, sessions, items, schedules, finished } = checks();
+  const session = start();
+  writeFileSync(join(folder, "wait.ts"), waitForGo);
+  const id = await create({ ...self(session), script: script('exec "$NODE" wait.ts') });
+  schedules.runNow(id);
+  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
+  await sessions.archive({ session, archived: true });
+  writeFileSync(join(folder, "go"), "");
+  expect(await finished(id)).toMatchObject({
+    outcome: "skipped",
+    reason: "the session is archived",
+    checkExit: 0,
+  });
+  expect(items(session)).toHaveLength(0);
+});
+
+test("peers negotiate no-work for live changes, resets, catch-up and history", async () => {
+  const { handlers, create, run, script, directory } = checks();
+  const id = await create({ ...task, script: script("exit 1") });
+  const cursor = { epoch: directory.epoch, seq: directory.seq };
+  function peer(features: string[]) {
+    const client = setupConnection({ handlers, directory });
+    client.connection.receive(
+      Buffer.concat([preamble, encodeMessage({ ...clientHello(), features })]),
+    );
+    client.request(1, "directory.subscribe", {});
+    return client;
+  }
+  const old = peer([]);
+  const current = peer(["schedule-checks"]);
+  expect(await run(id)).toMatchObject({ outcome: "no-work" });
+  for (const [client, outcome] of [
+    [old, "skipped"],
+    [current, "no-work"],
+  ] as const) {
+    const expected =
+      client === old
+        ? expect.stringMatching(/^(starting|started|sent|skipped|missed|failed|interrupted)$/)
+        : "no-work";
+    const entity = { kind: "schedule", id, data: { lastRun: { outcome: expected } } };
+    const event = client.sent.at(-1)!;
+    if (event.type !== "event" || event.name !== "directory.changed") throw new Error("No change");
+    const change = directoryChangedSchema.parse(event.data);
+    expect(change.entities).toMatchObject([entity]);
+    expect(change.entities[0]).toMatchObject({ data: { lastRun: { outcome } } });
+    for (const reset of [true, false]) {
+      client.request(2, "directory.subscribe", reset ? {} : { cursor });
+      const reply = client.sent.at(-1)!;
+      if (reply.type !== "reply") throw new Error("No directory");
+      const result = directorySubscribeResultSchema.parse(reply.result);
+      expect(result.reset).toBe(reset);
+      const entry = result.entities.find((entry) => entry.kind === "schedule");
+      expect(entry).toMatchObject(entity);
+      expect(entry).toMatchObject({ data: { lastRun: { outcome } } });
+    }
+    client.request(3, "schedules.runs", { id });
+    expect(client.sent.at(-1)).toMatchObject({ result: { runs: [{ outcome }] } });
+  }
+});
+
+function holdLookup(agent: ReturnType<typeof testAdapter>, clock: TestClock) {
+  const entered = pause();
+  const hold = pause();
+  agent.adapter.check = async () => {
+    entered.resolve();
+    await hold.promise;
+    return { state: "ready", version: null };
+  };
+  clock.jump(minute);
+  return { entered, hold };
+}
+
+test.each(["deletion", "folder removal", "creator archive"])(
+  "a checked launch revalidates after %s during agent lookup",
+  async (change) => {
+    const {
+      start,
+      create,
+      schedules,
+      script,
+      clock,
+      sessions,
+      agent,
+      folder,
+      logs,
+      finished,
+      items,
+    } = checks();
+    const creator = start();
+    const id = await create({ ...task, script: script("printf work") }, creator);
+    await schedules.update({
+      id,
+      approveScript: true,
+      scriptSha256: schedules.get(id).schedule.check!.sha256,
+    });
+    const { entered, hold } = holdLookup(agent, clock);
+    schedules.runNow(id);
+    try {
+      await entered.promise;
+      if (change === "deletion") schedules.delete(id);
+      if (change === "folder removal") rmSync(folder, { recursive: true });
+      if (change === "creator archive")
+        await sessions.archive({ session: creator, archived: true });
+    } finally {
+      hold.resolve();
+    }
+    if (change === "deletion") {
+      await vi.waitFor(() =>
+        expect(
+          logs.some((line) => line.startsWith(`Schedule ${id} `) && line.includes("due at")),
+        ).toBe(true),
+      );
+    } else {
+      expect(await finished(id)).toMatchObject({
+        checkExit: 0,
+        session: null,
+        ...(change === "folder removal"
+          ? { outcome: "failed", reason: "its folder does not exist" }
+          : { outcome: "skipped", reason: "the session is archived" }),
+      });
+    }
+    expect(sessions.size).toBe(change === "creator archive" ? 0 : 1);
+    expect(items(creator).some((item) => "automaticId" in item)).toBe(false);
+    expect(agent.opened).toHaveLength(0);
+  },
+);
+
+async function holding(value: string) {
+  const scene = checks();
+  const { start, sessions } = scene;
+  const session = start();
+  sessions.send({ session, text: "Begin" });
+  await tick();
+  await give(sessions, session, value);
+  return { ...scene, session };
+}
+
+async function give(sessions: Sessions, session: string, value: string) {
+  const supplied = sessions.askForSecret(
+    session,
+    { label: "Test", reason: null },
+    new AbortController().signal,
+  );
+  const request = sessions.read({ sessions: [session] }).sessions[0]!.data.request!.id;
+  sessions.answer({ session, request, answer: { kind: "secret", value } });
+  await supplied;
+}
+
+test("a report cut through a given value does not deliver its prefix", async () => {
+  const value = "sample-private-value";
+  const { session, run, script, create, folder, sessions } = await holding(value);
+  writeFileSync(join(folder, "data"), value + "\n");
+  const id = await create({
+    ...self(session),
+    script: script('read -r data < data; printf "%016370d%s" 0 "$data"'),
+  });
+  expect(await run(id)).toMatchObject({ outcome: "sent", outputCut: true });
+  const text = sessions.queue({ session }).entries[0]!.text;
+  expect(text.includes(value.slice(0, 14))).toBe(false);
+  expect(text).toContain("0".repeat(16370));
+});
+
+test("the stored diagnostic scrubs the final single line", async () => {
+  const value = "this is private";
+  const { session, run, script, create, folder } = await holding(value);
+  writeFileSync(join(folder, "data"), "  this\nis private\t\n");
+  const id = await create({
+    ...self(session),
+    script: script('while read -r data; do printf "%s\\n" "$data" >&2; done < data; exit 2'),
+  });
+  const result = await run(id);
+  expect(result.reason === "exit code 2: [secret]").toBe(true);
+});
+
+test("a checked message stays fenced after forwarding and queue drain", async () => {
+  const { session, create, sessions, items, run, script, agent, schedules, read } =
+    await holding("```text");
+  const id = await create({ ...self(session), script: script("printf work") }, session);
+  await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
+  expect(await run(id)).toMatchObject({ outcome: "sent" });
+  const text = sessions.queue({ session }).entries[0]!.text;
+  expect(text).toMatch(/\n(`{3,})[ ]+text\nwork\n\1$/);
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(items(session)).toContainEqual(expect.objectContaining({ automaticId: id, text }));
+  expect(agent.last().turns.at(-1)).toBe(text);
+});
+
+test("approval reads and writes together and only the first approval updates the time", async () => {
+  const { start, create, schedules, script, db, clock, read } = checks();
+  const session = start();
+  const id = await create({ ...self(session), script: script("exit 1") }, session);
+  const approve = { id, approveScript: true, scriptSha256: read(id).check!.sha256 } as const;
+  const store = new ScheduleStore(db);
+  const get = store.get.bind(store);
+  const save = store.save.bind(store);
+  const reading = vi.spyOn(ScheduleStore.prototype, "get").mockImplementationOnce((key) => {
+    expect(db.isTransaction).toBe(true);
+    return get(key);
+  });
+  const writing = vi.spyOn(ScheduleStore.prototype, "save").mockImplementation((schedule) => {
+    expect(db.isTransaction).toBe(true);
+    save(schedule);
+  });
+  onTestFinished(() => {
+    reading.mockRestore();
+    writing.mockRestore();
+  });
+  clock.advance(1);
+  const approvedAt = clock.now();
+  expect((await schedules.update(approve)).schedule.updatedAt).toBe(approvedAt);
+  expect(reading).toHaveBeenCalledWith(id);
+  clock.advance(1);
+  await schedules.update(approve);
+  expect(read(id).updatedAt).toBe(approvedAt);
+  expect(writing).toHaveBeenCalledTimes(1);
+});
+
+test("manual runs of disabled schedules still require approval of the exact bytes", async () => {
+  const { start, create, schedules, script, rows, read } = checks();
+  const session = start();
+  const original = script("exit 1\n# café");
+  const id = await create({ ...self(session), enabled: false, script: original }, session);
+  expect(() => schedules.runNow(id)).toThrow(expect.objectContaining({ code: "not_allowed" }));
+  expect(rows(id)).toEqual([]);
+  const replacement = script(original.normalize("NFD"));
+  const hash = read(id).check!.sha256;
+  await schedules.update({ id, script: replacement });
+  expect(read(id).check).toMatchObject({
+    script: replacement,
+    approved: true,
+    sha256: expect.not.stringMatching(hash),
+  });
+});
+
+test("a self check revalidates the folder before sending", async () => {
+  const { start, create, script, folder, run, items } = checks();
+  const session = start();
+  writeFileSync(
+    join(folder, "remove.ts"),
+    `import {rmdirSync,unlinkSync} from "node:fs";
+    unlinkSync("remove.ts"); process.chdir(".."); rmdirSync("project");`,
+  );
+  const id = await create({ ...self(session), script: script('exec "$NODE" remove.ts') });
+  expect(await run(id)).toMatchObject({
+    checkExit: 0,
+    outcome: "failed",
+    reason: "its folder does not exist",
+  });
+  expect(items(session)).toEqual([]);
+});
+
+test("a checked launch rolls back the worktree if its project folder disappears during creation", async () => {
+  const { create, script, run, folder, home, sessions, db } = checks();
+  const tree = join(home, "tree");
+  const creation = vi
+    .spyOn(Worktrees.prototype, "create")
+    .mockImplementation(async ({ id, planned }) => {
+      const plan = {
+        id,
+        branch: "topic",
+        repository: folder,
+        sessionFolder: tree,
+        folder: tree,
+        commit: "head",
+      };
+      await planned!(plan);
+      rmSync(folder, { recursive: true });
+      return { ...plan, copy: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null } };
+    });
+  const rollback = vi.spyOn(Worktrees.prototype, "rollBack").mockResolvedValue(undefined);
+  onTestFinished(() => {
+    creation.mockRestore();
+    rollback.mockRestore();
+  });
+  const id = await create({
+    ...task,
+    target: { ...fresh, worktree: { base: { kind: "current" } } },
+    script: script("exit 0"),
+  });
+  expect(await run(id)).toMatchObject({
+    checkExit: 0,
+    outcome: "failed",
+    session: null,
+    reason: "its folder does not exist",
+  });
+  expect(rollback).toHaveBeenCalledTimes(1);
+  expect(sessions.size).toBe(0);
+  expect(db.prepare("SELECT * FROM worktrees").get()).toBeUndefined();
+});
+
+test.each(["successful", "failed"])(
+  "a value given during a %s launch is scrubbed before the final report and history limits",
+  async (outcome) => {
+    const {
+      start,
+      sessions,
+      create,
+      schedules,
+      agent,
+      script,
+      read,
+      folder,
+      finished,
+      items,
+      clock,
+    } = checks();
+    const creator = start();
+    sessions.send({ session: creator, text: "Begin" });
+    await tick();
+    const value = "z!";
+    writeFileSync(join(folder, "data"), value.repeat(4096) + "\n");
+    const id = await create(
+      { ...task, script: script('read -r data < data; printf "%s" "$data"') },
+      creator,
+    );
+    await schedules.update({ id, approveScript: true, scriptSha256: read(id).check!.sha256 });
+    const { entered, hold } = holdLookup(agent, clock);
+    schedules.runNow(id);
+    try {
+      await entered.promise;
+      await give(sessions, creator, value);
+      if (outcome === "failed") rmSync(folder, { recursive: true });
+    } finally {
+      hold.resolve();
+    }
+    const run = await finished(id);
+    expect(run.output === "[secret]".repeat(256)).toBe(true);
+    expect(run.outputCut).toBe(true);
+    if (outcome === "failed") {
+      expect(run.outcome).toBe("failed");
+      expect(run.session).toBeNull();
+      return;
+    }
+    expect(items(run.session!)[0]).toMatchObject({
+      text: expect.stringContaining("\n" + "[secret]".repeat(2048) + "\n"),
+    });
+  },
+);
+
+test("a move holds only approved checks and runs the claimed script after release", async () => {
+  const { sessions, schedules, clock, create, start, script, db, folder, rows, finished } =
+    checks();
+  const session = start();
+  const original = script("printf ran >> marker; exit 1");
+  const pending = await create({ ...self(session), script: original }, session);
+  const approved = await create({ ...self(session), script: original });
+  const release = sessions.claimMove(session);
+  clock.advance(15 * minute);
+  await tick();
+  expect(rows(pending)).toMatchObject([
+    { outcome: "skipped", reason: "its check script is not approved" },
+  ]);
+  expect(rows(approved)).toMatchObject([{ outcome: "starting" }]);
+  expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
+    { run: rows(approved)[0]!.id },
+  ]);
+  expect(existsSync(join(folder, "marker"))).toBe(false);
+  await schedules.update({ id: approved, script: script("exit 2") });
+  release();
+  expect(await finished(approved)).toMatchObject({ outcome: "no-work", checkExit: 1 });
+  expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
+  expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
+});
+
+test.each(["release", "restart"])(
+  "a move after a positive check delivers its original report once on %s",
+  async (kind) => {
+    const scene = checks();
+    const { sessions, schedules, create, script, db, folder, clock, agent, home, environment } =
+      scene;
+    const id = await create({ ...task, script: script("printf ran >> marker; printf work") });
+    const { entered, hold } = holdLookup(agent, clock);
+    const { run } = schedules.runNow(id);
+    await entered.promise;
+    await sessions.protectSource(
+      folder,
+      async () => true,
+      async () => {
+        hold.resolve();
+        await vi.waitFor(() =>
+          expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
+            { run: run.id },
+          ]),
+        );
+        expect(sessions.size).toBe(0);
+        await schedules.update({ id, script: script("exit 2"), prompt: "changed" });
+        if (kind === "restart") await sessions.close();
+      },
+    );
+    const active =
+      kind === "restart"
+        ? setup(db, clock, { home, environment, dataDir: join(home, "data") })
+        : scene;
+    try {
+      await vi.waitFor(() => expect(active.latest(id).endedAt).not.toBeNull());
+      const result = active.latest(id);
+      expect(result).toMatchObject({
+        id: run.id,
+        outcome: "started",
+        checkExit: 0,
+        checkMs: 0,
+        output: "work",
+        outputCut: false,
+      });
+      expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
+      expect(active.items(result.session!)).toMatchObject([
+        {
+          automaticId: id,
+          text: expect.stringContaining(
+            task.prompt + "\n\nThe schedule's check script reported:\n```text\nwork\n```",
+          ),
+        },
+      ]);
+      expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([]);
+    } finally {
+      if (kind === "restart") await active.sessions.close();
+    }
+  },
+);
+
+test("shutdown interrupts a check that already started after a move", async () => {
+  const { sessions, schedules, create, script, db, folder, clock, start } = checks();
+  const session = start();
+  const id = await create({ ...self(session), script: script('exec "$NODE" wait.ts') });
+  writeFileSync(join(folder, "wait.ts"), waitForGo);
+  const release = sessions.claimMove(session);
+  schedules.runNow(id);
+  release();
+  await vi.waitFor(() => expect(existsSync(join(folder, "ready"))).toBe(true), { timeout: 10000 });
+  await sessions.close();
+  const next = setup(db, clock);
+  try {
+    expect(next.latest(id)).toMatchObject({ outcome: "interrupted" });
+  } finally {
+    await next.sessions.close();
+  }
+});
+
+test("a move during check preparation holds the script before it starts", async () => {
+  const { create, script, schedules, folder, sessions, finished, db, logs } = checks();
+  const id = await create({ ...task, script: script("printf ran >> marker; exit 1") });
+  const { run } = schedules.runNow(id);
+  await sessions.protectSource(
+    folder,
+    async () => true,
+    async () => {
+      await vi.waitFor(() =>
+        expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toEqual([
+          { run: run.id },
+        ]),
+      );
+      expect(existsSync(join(folder, "marker"))).toBe(false);
+    },
+  );
+  expect(await finished(id)).toMatchObject({ id: run.id, outcome: "no-work", checkExit: 1 });
+  expect(readFileSync(join(folder, "marker"), "utf8")).toBe("ran");
+  expect(logs.filter((line) => line.includes(" check exit "))).toHaveLength(1);
+});
+
+test("a held report survives at 16 KiB and rejects one extra byte on recovery", async () => {
+  const { start, create, sessions, schedules, db, read, script } = checks();
+  const session = start();
+  const id = await create({ ...self(session), script: script("exit 0") });
+  const release = sessions.claimMove(session);
+  const { run } = schedules.runNow(id);
+  const store = new ScheduleStore(db);
+  const schedule = read(id);
+  const report = { kind: "work", checkMs: 1, output: "🐋".repeat(4096), outputCut: true } as const;
+  store.holdForMove(run.id, schedule, report);
+  expect(store.heldForMoves()).toMatchObject([{ report }]);
+  store.holdForMove(run.id, schedule, { ...report, output: report.output + "x" });
+  expect(() => store.heldForMoves()).toThrow();
+  schedules.delete(id);
+  release();
 });
