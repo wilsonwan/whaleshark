@@ -18,6 +18,7 @@ import {
 } from "../test-session-server.ts";
 import { connectProtocolClient, type ProtocolClient } from "../test-support.ts";
 import { sinkVariable } from "../fake-tool-scripts.ts";
+import { callsPerMinute } from "../tools/tokens.ts";
 import { FakeSink } from "../tools/test-sink.ts";
 import { firstTools } from "../tools/first-tools.ts";
 
@@ -264,8 +265,10 @@ test("the fake calls every tool during a turn without starting setup", async () 
     expect(await turn(owner, session, "tools-all")).toBe("done");
     for (const name of ["find_tools", ...firstTools().map((tool) => tool.name)]) {
       expect(name).not.toMatch(/setup/i);
-      expect(sink.ended(name).length).toBeGreaterThan(0);
+      expect(sink.ended(name).length, name).toBeGreaterThan(0);
     }
+    const calls = sink.messages.filter((message) => message.type === "call-ended");
+    expect(calls.length).toBeLessThanOrEqual(callsPerMinute);
     expect(await owner.client.call("agents.setupRuns", {})).toEqual({ runs: [] });
     await stop(server);
   } finally {

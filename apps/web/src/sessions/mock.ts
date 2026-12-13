@@ -241,6 +241,7 @@ export const sampleSettings: MachineSettings = {
 export const sampleAgents: readonly Agent[] = [
   {
     id: "sample-ready",
+    tools: true,
     setup: sampleSetup,
     name: "Sample agent",
     state: "ready",
@@ -270,6 +271,7 @@ export const sampleAgents: readonly Agent[] = [
   },
   {
     id: "sample-careful",
+    tools: false,
     name: "Sample agent, no auto mode",
     state: "ready",
     version: "1.0.0",

@@ -732,6 +732,13 @@ describe("machines sharing one bridge", () => {
     expect(bound.install).toBeUndefined();
     expect(await machines.server("local").install!()).toEqual({ ok: true });
     expect(install).toHaveBeenCalledOnce();
+    expect(
+      await server.request("browser.announce", {
+        session: "s",
+        generation: "a".repeat(32),
+        shared: true,
+      }),
+    ).toMatchObject({ reason: "invalid" });
     expect(await server.request("pages.read", { page: "p", session: "s" })).toMatchObject({
       reason: "invalid",
     });

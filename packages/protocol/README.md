@@ -22,8 +22,8 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 | `type`    | Sent by                            | Fields                                                                                                                                                            |
 | --------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hello`   | Both sides, as their first message | `protocol`: the major version, an integer. `features`: at most 256 flag names of 1 to 64 characters. `app`: `name` and `version`, strings of 1 to 100 characters. |
-| `request` | The client                         | `id`: an integer from 0 to 2^53 - 1, chosen by the client. `method`: a method name. `params`: an object, optional, and an empty object when absent.               |
-| `reply`   | The server                         | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                  |
+| `request` | Either negotiated sender           | `id`: an integer from 0 to 2^53 - 1, chosen by the sender. `method`: a method name. `params`: an object, optional, and an empty object when absent.               |
+| `reply`   | The receiver of a request          | `id`: the request's `id`. Exactly one of `result`, an object, or `error`, an object with a string `code` and a string `message`.                                  |
 | `event`   | The server                         | `name`: an event name. `data`: an object.                                                                                                                         |
 | `bye`     | Both sides, as their last message  | `reason`: a string code. `message`: a string for people.                                                                                                          |
 
@@ -32,6 +32,15 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 - Method, event and feature names are ASCII words joined by dots. A word starts with a lowercase letter and may hold digits and capital letters, such as `ping`, `directory.subscribe` or `sessions.setMode`. A received name is only checked to be a string: a name that is not in a table is unknown, not invalid.
 - Replies come in any order. A client matches each reply to its request by `id`. A server may send events between replies.
 - A side sends nothing before its preamble and hello, and nothing after a `bye`.
+
+### Requests to a desktop
+
+A desktop with a browser reader and a carrier that reports unsent bytes offers `clientRequests` in its hello. When both peers offer it, the server may call methods from `clientMethods` on that connection. This is independent of `portForwardStreams`. The server chooses strictly increasing request ids from 0 through 2^53 − 1 and never wraps. Each direction matches replies independently. Ignore repeated or older requests and unsolicited or late replies.
+
+- A desktop calls `browser.announce` with `{ session, shared, generation }` and expects `{}`. The session is local to this server. A new consent uses 32 random lowercase hexadecimal digits. Only its connection and generation can withdraw it. Sharing ends on disconnect. A second desktop gets `conflict` and an unnegotiated announcement gets `unsupported`.
+- The server calls `browser.read` with `{ session, generation, part: "text", from }`. The reply holds `{ part, url, title, text, next, truncated }`. Offsets count original Unicode code points from zero through 1,048,576. Resume at `next` unless it is null. A truncated result with null means the reader skipped content that cannot be paged through. The address omits credentials, query and fragment. All page content is untrusted data.
+- Each connection supports four shares and four simultaneous reads, one per pane. Both peers enforce a 15-second deadline. The server cancels outstanding work with `browser.cancel` carrying `{ id }`. This event only affects the matching reverse call. A missing share gives `browser_not_shared`, an inaccessible view gives `browser_unavailable`, excess calls give `limit_reached` and expiry gives `timed_out`.
+- Each browser message fits in 16 KiB including framing. A read result fits in 8 KiB of JSON with at most 6,000 characters of text, 2,048 of URL and 120 of title. The reader examines at most 5,000 nodes and 1 MiB of UTF-8 text, including skipped offsets.
 
 ### Error codes
 
@@ -123,7 +132,7 @@ Each side validates every message it receives before anything else reads it.
 | A frame length out of bounds                                                        | Sends `bye` with `protocol_error` and closes.           |
 | A stream that does not start with the preamble                                      | Closes, without a `bye`.                                |
 
-The server also treats any message of a known type other than `hello` before the client's hello, and a second `hello`, as `protocol_error`. A message of an unknown type is ignored before the hello as well as after it, as the row above says. It ignores a `reply` or an `event` from a client, and a client ignores a `request` from the server, because a later version may define requests in that direction. A field such as `__proto__` or `constructor` is an ordinary unknown field.
+The server also treats any message of a known type other than `hello` before the client's hello, and a second `hello`, as `protocol_error`. A message of an unknown type is ignored before the hello as well as after it, as the row above says. The server ignores client events. Without `clientRequests`, the server also ignores replies and the client ignores requests. A field such as `__proto__` or `constructor` is an ordinary unknown field.
 
 ## The hello and compatibility
 

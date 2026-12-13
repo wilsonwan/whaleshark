@@ -187,6 +187,7 @@ function agentOf({
   message,
   permissionModes,
   setup,
+  tools,
   capabilities,
 }: ListedAgent): Agent {
   return {
@@ -196,6 +197,7 @@ function agentOf({
     version,
     message,
     ...(setup && { setup }),
+    ...(tools !== undefined && { tools }),
     modes: permissionModes ?? null,
     capabilities: capabilities
       ? {

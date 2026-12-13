@@ -238,6 +238,7 @@ export interface SetupSource<T extends Scope = []> {
 }
 
 export interface Agent {
+  tools?: boolean;
   setup?: ProtocolAgent["setup"];
   id: string;
   name: string;

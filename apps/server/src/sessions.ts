@@ -259,6 +259,7 @@ export interface SessionsOptions {
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   archived?: (id: string) => void;
+  agentChanged?: (id: string) => void;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
   /** Closes the terminals of a session. It never rejects. */
@@ -587,6 +588,7 @@ export class Sessions implements ToolSessions {
         ),
       scrub: (id: string, text: string, options?: ScrubOptions) =>
         this.#find(id)?.secrets.scrub(text, options) ?? text,
+      heldTail: (id: string, text: string) => this.#find(id)?.secrets.heldTail(text) ?? 0,
       lastMessage: (id: string) => this.#store.lastAgentMessage(id),
       fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
       archived: (query: string, before: ArchivedPlace | undefined) =>
@@ -2527,6 +2529,7 @@ export class Sessions implements ToolSessions {
         void this.#closeAgent(child, "its parent’s permission mode changed");
         this.#put(child);
       }
+      this.#options.agentChanged?.(session);
       this.#put(latest);
       this.#options.log(
         `Switched session ${session} from ${old} to ${agent}, kept ${kept} entries, left out ${leftOut}, ${characters(handover)} characters`,

@@ -1,4 +1,4 @@
-import { entityIdSchema, forwardingDisabledMessage } from "@whaleshark/protocol";
+import { agentIdSchema, entityIdSchema, forwardingDisabledMessage } from "@whaleshark/protocol";
 
 export const reasons = {
   offline: "Connect to this machine to forward a port.",
@@ -212,11 +212,17 @@ export interface View extends Target {
   back: boolean;
   forward: boolean;
   shortcut?: number | "escape";
+  sharing?: "starting" | "shared" | "stopped" | "failed";
 }
 type Control = "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
 interface Pane {
-  watch(target: Target, bindings: unknown[], listener: (view: View) => void): () => void;
+  share(view: View, agent: string | null): void;
+  watch(
+    target: Target,
+    bindings: unknown[] | undefined,
+    listener: (view: View) => void,
+  ): () => void;
   load(target: Target, connection: number, text: string): Promise<boolean>;
   control(view: View, action: Control): void;
   place(view: View, rect: Rect | null): void;
@@ -247,6 +253,7 @@ function isView(value: unknown, target: Target): value is View {
     typeof v.title === "string" &&
     v.title.length <= 240 &&
     Array.from(v.title).length <= 120 &&
+    (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
     typeof v.back === "boolean" &&
     typeof v.forward === "boolean" &&
     (v.shortcut === undefined ||
@@ -276,7 +283,24 @@ function readPane(
       ...(action === "place" && { rect }),
     });
   }
+  const subscribers = new Set<(value: unknown) => void>();
+  let off: unknown;
   return {
+    share(v, agent) {
+      const target = scope(v);
+      if (
+        !target ||
+        !isView(v, target) ||
+        (agent !== null && !agentIdSchema.safeParse(agent).success)
+      )
+        return;
+      void send({
+        ...target,
+        view: v.view,
+        load: v.load,
+        ...(agent === null ? { action: "unshare" } : { action: "share", agent }),
+      });
+    },
     watch(target, bindings, listener) {
       let active = true,
         latest = 0;
@@ -287,19 +311,23 @@ function readPane(
           listener(value);
         }
       };
-      let off: unknown;
       try {
-        off = listen(deliver);
+        if (!subscribers.size)
+          off = listen((value) => {
+            for (const subscriber of subscribers) subscriber(value);
+          });
+        subscribers.add(deliver);
       } catch {
         return () => {};
       }
-      void send({ action: "bindings", bindings });
-      void send({ ...scope(target), action: "status" }).then((value) => {
+      if (bindings) void send({ action: "bindings", bindings });
+      void send({ ...scope(target), action: bindings ? "status" : "peek" }).then((value) => {
         if (!latest) deliver(value);
       });
       return () => {
         active = false;
-        if (typeof off === "function") off();
+        subscribers.delete(deliver);
+        if (!subscribers.size && typeof off === "function") off();
       };
     },
     async load(target, connection, text) {

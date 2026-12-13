@@ -358,6 +358,7 @@ const storageOnlyHandlers = (parts: ServerParts): Handlers => {
     "terminals.resize": noProjects,
     "terminals.close": noProjects,
     "files.search": noProjects,
+    "browser.announce": noProjects,
     "pages.read": noSessions,
     "pages.list": noSessions,
     "usage.limits": noSessions,

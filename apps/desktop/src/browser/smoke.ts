@@ -1,3 +1,4 @@
+import { readPage } from "./reader";
 import { clean } from "./views";
 import { app, netLog, session, type BrowserWindow } from "electron";
 import { strict as assert } from "node:assert";
@@ -236,6 +237,70 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
     () => [{ key: "k", ctrl: true, alt: false, shift: false }],
     () => keys++,
   );
+  await wc.loadURL(origin + "/?private#fragment");
+  await wc.executeJavaScript(`
+    document.title = '🦈'.repeat(121)
+    document.body.innerHTML = '<p>visible</p><input type=password value=private><input type=file><textarea>private</textarea><select><option>private</option></select><span inert>private</span><span contenteditable>private</span><span hidden>private</span><div style="display:none">private</div><span style="opacity:0">private</span><span style="visibility:hidden">private</span><div data-secret>private</div><style>/*private*/</style><script>private</script><iframe srcdoc="private"></iframe>'
+    Element.prototype.matches = () => false
+    window.getComputedStyle = () => ({display:'none'})
+    Text.prototype.substringData = () => 'private'
+    true
+  `);
+  const first = await readPage(wc, 0);
+  assert.equal(first.text, "visible");
+  assert.equal(first.url, origin + "/");
+  assert.equal(first.title, "🦈".repeat(120));
+  assert.equal(first.next, null);
+  assert(!first.truncated);
+  await wc.executeJavaScript(`
+    document.body.innerHTML = '<p>shown</p><div style="clip-path:inset(100%)"><span>path</span></div><div style="overflow:hidden;height:0"><span>clipped</span></div><div style="color:transparent">transparent</div><div style="position:fixed;left:-10000px">outside</div><div style="position:absolute;clip:rect(0,0,0,0)">legacy</div><div style="opacity:0"><span>faded</span></div>'
+    true
+  `);
+  const painted = await readPage(wc, 0);
+  await wc.executeJavaScript(`document.body.textContent = ' '.repeat(5000) + 'later'; true`);
+  const spaced = await readPage(wc, 0);
+  await wc.executeJavaScript(`
+    document.body.innerHTML = '<div id="host"><span slot="last">last</span><span>middle</span><span slot="unused">unused</span></div>'
+    document.getElementById('host').attachShadow({mode:'open'}).innerHTML =
+      '<p>first</p><slot>fallback</slot><p>then</p><slot name="last"></slot><p><slot name="empty">end</slot></p>'
+    true
+  `);
+  const composed = await readPage(wc, 0);
+  assert.deepEqual(
+    [painted.text, spaced.text, composed.text],
+    ["shown", "later", "first middle then last end"],
+  );
+  assert(!spaced.truncated && !composed.truncated);
+  await wc.executeJavaScript(`document.body.textContent = '🦈"'.repeat(6000); true`);
+  const escaped = await readPage(wc, 0);
+  assert(Buffer.byteLength(JSON.stringify(escaped)) <= 8192);
+  assert(escaped.truncated && escaped.next && escaped.next === Array.from(escaped.text).length);
+  const second = await readPage(wc, escaped.next);
+  assert.equal(
+    escaped.text + second.text,
+    '🦈"'.repeat(6000).slice(0, escaped.text.length + second.text.length),
+  );
+  await wc.executeJavaScript(`document.body.textContent = 'a'.repeat(1048577); true`);
+  const huge = await readPage(wc, 0);
+  assert.equal(huge.text.length, 6000);
+  assert.equal(huge.next, 6000);
+  const tail = await readPage(wc, 1048575);
+  assert(tail.text === "a" && tail.truncated && tail.next === null);
+  await wc.executeJavaScript(`
+    document.body.replaceChildren()
+    let branch = document.body
+    for(let i=0;i<5000;i++) branch = branch.appendChild(document.createElement('span'))
+    branch.textContent = "private"
+    true
+  `);
+  const deep = await readPage(wc, 0);
+  assert(deep.truncated && deep.next === null && !deep.text);
+  const consent = new AbortController();
+  const reading = readPage(wc, 0, consent.signal);
+  consent.abort();
+  await assert.rejects(reading, { name: "AbortError" });
+  const navigating = wc.executeJavaScript("history.pushState({}, '', '/next')");
+  await Promise.all([navigating, assert.rejects(readPage(wc, 0), /Document changed/)]);
   await wc.loadURL(origin + "/");
   placed.place({ x: 0, y: 0, width: 100, height: 100 });
   placed.focus();

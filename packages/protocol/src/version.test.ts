@@ -29,7 +29,12 @@ describe("compatibility", () => {
   });
 
   test("a server announces dictation, forwarding and schedule checks", () => {
-    expect(serverFeatures).toEqual(["dictation", "portForwardStreams", "schedule-checks"]);
+    expect(serverFeatures).toEqual([
+      "dictation",
+      "portForwardStreams",
+      "schedule-checks",
+      "clientRequests",
+    ]);
   });
 
   test("equal majors can talk, whatever else differs", () => {

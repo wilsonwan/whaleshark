@@ -22,7 +22,8 @@ import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
-import type { Clock, Transfers } from "./connection.ts";
+import { BrowserShares } from "./browser-shares.ts";
+import type { ClientRequester, Clock, Transfers } from "./connection.ts";
 import { createDictationHandlers, type DictationHandlerOptions } from "./dictation/handlers.ts";
 import type { Directory } from "./directory.ts";
 import { Files } from "./files-methods.ts";
@@ -74,6 +75,7 @@ import { catalogueOf } from "./tools/find-tools.ts";
 
 /** What a handler can do on the connection its request came from. */
 export interface Call {
+  requester?: ClientRequester;
   features?: readonly string[];
   /** Sends an event to the client, as long as the connection is open. */
   sendEvent<N extends EventName>(name: N, data: EventData<N>): void;
@@ -97,7 +99,7 @@ export interface Call {
 /** A handler for each method in the protocol's method table, given its parsed params. */
 export type Handlers = {
   connected?: (
-    peer: Pick<Call, "transfers" | "sendEvent"> & {
+    peer: Pick<Call, "transfers" | "sendEvent" | "requester"> & {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
     },
   ) => () => void;
@@ -294,6 +296,7 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
+    browser: () => browser,
     forge: () => toolForge,
     conversation: () => ({
       ...sessions.conversation(),
@@ -354,7 +357,11 @@ function serverHandlers(
       readPage: (id, path, signal) => files.readPage(id, path, signal),
     },
     archivedCount: (count) => parts.machine.setArchivedSessions(count),
-    archived: (id) => forwards.cancel(id),
+    archived: (id) => {
+      browser.withdraw(id);
+      forwards.cancel(id);
+    },
+    agentChanged: (id) => browser.withdraw(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
     closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),
@@ -364,6 +371,7 @@ function serverHandlers(
       ...(options.presenceFiles ? { files: options.presenceFiles } : {}),
     }),
   });
+  const browser = new BrowserShares(sessions, sessionClock);
   const forwards = new PortForwards({
     sessions,
     clock: sessionClock,
@@ -576,6 +584,7 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   parts.onStop(async () => {
+    browser.close();
     forwards.cancel();
     const readers = limits.close();
     checks.close();
@@ -631,6 +640,7 @@ function serverHandlers(
       const disconnect = setups.connect(peer);
       peer.forwards?.((open, request) => forwards.open(open, request));
       return () => {
+        if (peer.requester) browser.disconnect(peer.requester);
         mcp.list.oauth.disconnect(peer.transfers);
         disconnect();
       };
@@ -736,6 +746,7 @@ function serverHandlers(
       projects.setWorktreeSettings(params);
       return {};
     },
+    "browser.announce": (params, call) => browser.announce(params, call.requester),
     "pages.list": (params) => sessions.pages.list(params),
     "pages.read": (params) => sessions.pages.read(params),
     "attachments.upload": (params, call) => attachments.upload(params, call.transfers),

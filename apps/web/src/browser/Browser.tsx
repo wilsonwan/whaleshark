@@ -1,6 +1,6 @@
 import { Pane } from "./Pane";
 import { List } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { useMachines, useMachinesStore } from "../machines/context";
 import { useConnection } from "../sessions/data";
@@ -21,6 +21,25 @@ import {
   type Target,
   type Action,
 } from "./desktop";
+
+export function BrowserLabel({ session }: { session: Session | null }) {
+  const desktop = useDesktop();
+  const sample = useMachinesStore()?.sampleBrowser;
+  const machine = useMachines().machines.find((m) => m.id === session?.machine);
+  const pane = (desktop.browser ?? sample)?.pane;
+  const route = machine?.route ?? (sample ? 1 : undefined);
+  const id = session?.id;
+  const [shared, setShared] = useState(false);
+  useLayoutEffect(() => {
+    setShared(false);
+    const parsed = id && splitId(id);
+    if (!parsed || !route || !machine?.active) return;
+    return pane?.watch({ machine: parsed.machine, session: parsed.id, route }, undefined, (view) =>
+      setShared(view.sharing === "shared"),
+    );
+  }, [pane, id, route, machine?.active]);
+  return shared ? <span className="text-accent">Browser · shared</span> : "Browser";
+}
 
 export function Browser({ session }: { session: Session | null }) {
   const desktop = useDesktop();
@@ -61,6 +80,12 @@ export function Browser({ session }: { session: Session | null }) {
     <Pane
       key={route}
       browser={browser}
+      agent={session.agent}
+      negotiated={
+        status.source === "server" &&
+        status.state.state === "connected" &&
+        status.state.features.includes("clientRequests")
+      }
       target={target}
       problem={problem}
       connection={connection}

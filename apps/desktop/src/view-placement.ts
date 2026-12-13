@@ -70,6 +70,7 @@ export function placeView(
   view: WebContentsView,
   bindings: () => Shortcut[],
   report: (shortcut: number | "escape") => void,
+  hidden?: () => void,
 ) {
   const wc = view.webContents;
   let rect: Rectangle | null = null;
@@ -96,7 +97,10 @@ export function placeView(
     const bounds = rect && clipped(rect, zoom, win.getContentSize());
     if (!bounds) {
       if (showing.get(win) === hide) showing.delete(win);
-      if (visible) release();
+      if (visible) {
+        release();
+        hidden?.();
+      }
       visible = false;
       view.setVisible(false);
       return;
@@ -124,6 +128,7 @@ export function placeView(
     report(action);
   });
   return {
+    visible: () => visible && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
     place(next: Rectangle | null) {
       rect = next;
       update();

@@ -20,6 +20,7 @@ export const serverFeatures: readonly string[] = [
   "dictation",
   "portForwardStreams",
   "schedule-checks",
+  "clientRequests",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */
