@@ -2445,13 +2445,20 @@ describe("Grok Build", () => {
     writeFileSync(join(run.folder, "stand-in-script"), "start-late");
     const changing = run.session.setMode("full-access");
     await waitForMethod(run, "session/resume", changing);
+    expect(run.session.closing).toBe(false);
+    expect(await run.session.setMode("full-access")).toMatchObject({ outcome: "failed" });
     const turn = run.session.startTurn("env", []);
     expect(sent(run).filter((m) => m === "session/prompt")).toHaveLength(1);
     writeFileSync(join(run.folder, "release"), "");
     expect(await changing).toEqual({ outcome: "switched" });
+    expect(run.session.closing).toBe(false);
     await turn;
     await turnEnd(run, since);
     expect(agentTexts(run).join("")).toContain("agent --always-approve --no-leader stdio");
+    expect(run.events.filter((event) => event.type === "exited")).toHaveLength(0);
+    await run.session.close();
+    expect(run.session.closing).toBe(true);
+    expect(run.events.filter((event) => event.type === "exited")).toHaveLength(1);
   });
   test("detailed prompt failures use the turn text bound and remove controls", async () => {
     const run = await open();
