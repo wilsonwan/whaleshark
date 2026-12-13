@@ -8,11 +8,14 @@ import {
 import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import type { SessionSource } from "../sessions/data";
+import { splitId } from "../sessions/whole-id";
+import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft } from "./drafts";
 
 interface Active {
   kind: "listening" | "transcribing";
   recording: Recording;
+  agent: string;
   model: string;
   machine: string;
   since: number;
@@ -24,7 +27,7 @@ interface Active {
 export type Bar =
   | Active
   | { kind: "downloading"; model: DictationModel; cancel: () => void; failure?: string }
-  | { kind: "error"; message: string; code?: SetupCode }
+  | { kind: "error"; message: string; code?: SetupCode; cleanUp?: string }
   | { kind: "ready"; message: string };
 
 export function activeRecording(draft: Draft) {
@@ -125,6 +128,11 @@ export function dictate(
   const local = chosen?.name ?? "Local model";
   const label = provider === "local" ? local : `${providerNames[provider]} (cloud)`;
   if (status.state.dictating) return error(draft, busyMessage(machine));
+  const session = sessions.getState()?.sessions.find((item) => item.id === id);
+  if (!session) return;
+  const { agent, project } = session;
+  const pieces = new Map<number, { text: string; revised: boolean }>();
+  let originalSpans = draft.read().spans;
   let insertion = {
     original: text,
     start: field.selectionStart,
@@ -148,6 +156,7 @@ export function dictate(
 
   const recording = record(source, {
     machine,
+    params: { agent, project: sessions.forMachine ? splitId(project)!.id : project },
     started: (id) => {
       const actual = cloudProviders.find((p) => id === `cloud.${p}`);
       update({
@@ -159,22 +168,45 @@ export function dictate(
     notice: (text) => update({ model: local, notice: text && dictationMessage(text) }),
     preview: (committed, tentative) =>
       update({ preview: committed || tentative ? { committed, tentative } : undefined }),
-    text: (textPiece) => {
-      const current = draft.read().text;
-      if (current !== expected) {
-        const at = current.length;
-        insertion = { original: current, start: at, end: at, caret: at, scroll: insertion.scroll };
+    text: (number, textPiece, revised) => {
+      const previous = pieces.get(number);
+      if (revised ? !previous || previous.revised : previous) return;
+      const current = draft.read();
+      if (current.text !== expected) {
+        if (revised) return;
+        const at = current.text.length;
+        insertion = {
+          original: current.text,
+          start: at,
+          end: at,
+          caret: at,
+          scroll: insertion.scroll,
+        };
+        originalSpans = current.spans;
+        pieces.clear();
       }
-      let before = current.slice(0, insertion.caret);
+      pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
+      let before = insertion.original.slice(0, insertion.start);
       const after = insertion.original.slice(insertion.end);
       const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
-      const piece = textPiece.replace(/\p{Cc}/gu, " ");
-      if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
-      before += piece;
+      const inserted: Span[] = [];
+      for (const { text: piece } of pieces.values()) {
+        if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
+        const start = before.length;
+        before += piece;
+        inserted.push({ start, end: before.length, original: piece });
+      }
       insertion = { ...insertion, caret: before.length };
       expected = before + space + after;
-      draft.update({ text: expected, insertion });
-      update({ preview: undefined });
+      const moved = moveSpans(
+        originalSpans,
+        insertion.start,
+        insertion.end,
+        before.length + space.length - insertion.start,
+        false,
+      );
+      draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
+      if (!revised) update({ preview: undefined });
     },
     transcribing: () => update({ kind: "transcribing" }),
     missing: (message) => {
@@ -187,18 +219,27 @@ export function dictate(
       if (!selected) return error(draft, unavailableLines.unreadable);
       download(draft, source, selected);
     },
-    ended: (reason, message, code) => {
+    ended: (reason, message, code, cleanUp) => {
       unsubscribe();
       const send = activeRecording(draft)?.send;
-      if (reason === "error") error(draft, message ?? "Dictation failed.", code);
+      if (reason === "error")
+        draft.update({
+          dictation: {
+            kind: "error",
+            message: dictationMessage(message ?? "Dictation failed."),
+            code,
+            cleanUp: cleanUp && dictationMessage(cleanUp),
+          },
+        });
       else {
-        draft.update({ dictation: undefined });
+        if (cleanUp) error(draft, cleanUp);
+        else draft.update({ dictation: undefined });
         if (reason === "finished" && draft.read().text.trim()) send?.();
       }
     },
   });
   draft.update({
-    dictation: { kind: "listening", recording, machine, model: label, since: Date.now() },
+    dictation: { kind: "listening", recording, agent, machine, model: label, since: Date.now() },
   });
 }
 

@@ -511,7 +511,9 @@ test("the user can tab to the key field, fallback and withdrawal and see a refus
   expect(screen.getByText("Key set")).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(button("Remove key")));
   await user.tab();
-  expect(document.activeElement).toBe(screen.getByRole("switch"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("switch", { name: "If the provider fails, use the local model" }),
+  );
   await user.tab();
   expect(document.activeElement).toBe(button("Withdraw"));
 });
@@ -538,12 +540,18 @@ test("the page follows withdrawal during recording and the saved fallback state 
   const listener = vi.fn();
   await act(async () => {
     await source.setKey({ provider: "openai", key: "dummy" });
-    await source.begin(listener);
+    await source.begin(listener, {});
   });
   source.failNext("Switch refused.");
-  await user.click(screen.getByRole("switch"));
+  await user.click(
+    screen.getByRole("switch", { name: "If the provider fails, use the local model" }),
+  );
   expect(screen.getByText("Switch refused.")).toBeTruthy();
-  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  expect(
+    screen
+      .getByRole("switch", { name: "If the provider fails, use the local model" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
   await user.click(button("Withdraw"));
   expect(listener).toHaveBeenCalledExactlyOnceWith({
     name: "dictation.ended",
@@ -766,7 +774,9 @@ test("an accepted key is gone before the request and stays out of the page and s
   await user.click(button("Set key…"));
   expect(input("API key").value).toBe("");
   await user.click(button("Cancel"));
-  await user.click(screen.getByRole("switch"));
+  await user.click(
+    screen.getByRole("switch", { name: "If the provider fails, use the local model" }),
+  );
   expect(fake.waiting()).toEqual(["dictation.configure"]);
   for (const value of [
     document.body.innerHTML,

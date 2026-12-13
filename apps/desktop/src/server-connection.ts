@@ -466,7 +466,8 @@ export class ServerConnection {
       };
       if (method === "dictation.begin") {
         const generation = this.#pageGeneration;
-        attempt.client.call("dictation.begin", {}).then(
+        const params = parsed.data as Params<"dictation.begin">;
+        attempt.client.call("dictation.begin", params).then(
           (result) => {
             const { dictation } = result;
             if (timedOut || generation !== this.#pageGeneration || attempt !== this.#attempt) {

@@ -13,7 +13,11 @@ import { agentRunning } from "../sessions/current";
 import { useConnection, useSource, type Delivery, type QueueEntry } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { IconButton } from "../ui/IconButton";
-import { machineOf, readyFiles, uploaded, useDraft } from "./drafts";
+import { splitId } from "../sessions/whole-id";
+import { learn } from "./learning";
+import { corrections, spanLimit, type Span } from "./spans";
+import { Suggestion } from "./Suggestion";
+import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./drafts";
 import { blockedBy } from "./attachments";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
@@ -79,10 +83,12 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       : tree === "removed"
         ? "The worktree was removed."
         : undefined;
-  const canSend = () => {
+  const canSend = (agent = session.agent) => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
       current &&
+      current.agent === agent &&
+      isCurrentDraft(machine, id, draft) &&
       machineOf(source.getConnection()) === machine &&
       (!current.worktree || current.worktree.state === "ready")
     );
@@ -128,7 +134,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     text: string,
     delivery: Delivery,
     files: readonly Attachment[],
-    fromQueue = false,
+    spans?: readonly Span[],
   ) => {
     onSent();
     const sent = files.length
@@ -140,8 +146,16 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         )
       : source.send(id, text, delivery);
     void sent.then((outcome) => {
-      if (fromQueue) draft.update({ taking: null });
-      if (outcome.ok) return;
+      if (!spans) draft.update({ taking: null });
+      if (outcome.ok) {
+        if (spans?.length) {
+          const project = source.forMachine ? splitId(session.project)!.id : session.project;
+          learn(voice, { machine, session: id, project }, corrections(text, spans), () =>
+            isCurrentDraft(machine, id, draft),
+          );
+        }
+        return;
+      }
       const current = draft.read();
       const recording = activeRecording(draft);
       const restore = !draft.occupied || recording || current.insertion;
@@ -149,6 +163,13 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
         ...(restore && {
           text: [text, current.text].filter(Boolean).join("\n"),
+          spans: [
+            ...(spans ?? []),
+            ...current.spans.map((span) => {
+              const shift = text ? text.length + 1 : 0;
+              return { ...span, start: span.start + shift, end: span.end + shift };
+            }),
+          ].slice(-spanLimit),
           chips: [...uploaded(files, outcome.failure), ...current.chips],
         }),
         failure: outcome.failure.message,
@@ -156,18 +177,32 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     });
   };
 
-  const send = (delivery: Delivery) => {
-    const { text, chips } = draft.read();
+  const send = (delivery: Delivery, agent: string) => {
+    const { text, chips, spans } = draft.read();
     const current = messageText(text);
-    if (!canSend() || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
+    if (!canSend(agent) || (!current && !chips.length) || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
     draft.update({ text: "", chips: [], failure: null });
     field.current?.focus();
-    deliver(current, delivery, files);
+    const trim = text.indexOf(current);
+    deliver(
+      current,
+      delivery,
+      files,
+      spans
+        .map((span) => ({
+          ...span,
+          start: Math.max(0, span.start - trim),
+          end: Math.min(current.length, span.end - trim),
+        }))
+        .filter((span) => span.start < span.end),
+    );
   };
 
   const submit = (delivery: Delivery) =>
-    !offline && !blocked && finishBeforeSend(draft, () => send(delivery));
+    !offline &&
+    !blocked &&
+    finishBeforeSend(draft, () => send(delivery, active?.agent ?? session.agent));
 
   const stop = () => {
     runCommand(commandById("session.stop"));
@@ -198,7 +233,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
           failure: outcome.failure.message,
         });
       } else if (action === "send" && here && canSend()) {
-        deliver(entry.text, "start", entry.attachments ?? [], true);
+        deliver(entry.text, "start", entry.attachments ?? []);
       } else if (action !== "remove") {
         caretAtEnd.current = true;
         const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
@@ -251,6 +286,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         </p>
       )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
+      <Suggestion key={JSON.stringify([machine, id])} session={id} machine={machine} />
       <MessageField
         key={machine}
         draft={draft}
