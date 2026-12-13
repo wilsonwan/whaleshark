@@ -1883,6 +1883,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "start-auto-differing",
   "start-wrong-reply",
   "start-default",
+  "start-default-new",
   "start-plan",
   "start-bypassPermissions",
   "start-session",
