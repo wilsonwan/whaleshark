@@ -136,6 +136,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     spans?: readonly Span[],
   ) => {
     onSent();
+    const sentAt = Date.now();
     const sent = files.length
       ? source.send(
           id,
@@ -149,8 +150,12 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       if (outcome.ok) {
         if (spans?.length) {
           const project = source.forMachine ? splitId(session.project)!.id : session.project;
-          learn(voice, { machine, session: id, project }, corrections(text, spans), () =>
-            isCurrentDraft(machine, id, draft),
+          learn(
+            voice,
+            { machine, session: id, project },
+            corrections(text, spans),
+            () => isCurrentDraft(machine, id, draft),
+            sentAt,
           );
         }
         return;
@@ -161,6 +166,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       draft.update({
         ...(recording?.send && { dictation: { ...recording, send: undefined } }),
         ...(restore && {
+          insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
           text: [text, current.text].filter(Boolean).join("\n"),
           spans: [
             ...(spans ?? []),

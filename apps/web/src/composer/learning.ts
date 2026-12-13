@@ -35,13 +35,13 @@ export function subscribeOffers(listener: () => void) {
 
 function publish() {
   clearTimeout(expiry);
+  const now = Date.now();
+  let earliest = Infinity;
   for (const [key, pair] of pairs) {
-    if (pair.last + lifetime <= Date.now()) pairs.delete(key);
-    else {
-      expiry = setTimeout(publish, pair.last + lifetime - Date.now());
-      break;
-    }
+    if (pair.last + lifetime <= now) pairs.delete(key);
+    else earliest = Math.min(earliest, pair.last + lifetime);
   }
+  if (earliest !== Infinity) expiry = setTimeout(publish, earliest - now);
   for (const listener of listeners) listener();
 }
 
@@ -92,7 +92,9 @@ export function countFixes(
   fixes: Fix[],
   personal: WordListTerm[],
   project: WordListTerm[],
+  sentAt = Date.now(),
 ) {
+  if (sentAt + lifetime <= Date.now()) return;
   const terms = new Set<string>();
   const aliases = new Set<string>();
   for (const entry of [...personal, ...project]) {
@@ -103,9 +105,9 @@ export function countFixes(
   }
   for (const fix of fixes) {
     const heard = fix.heard.toLowerCase();
-    const fixed = fix.fixed.toLowerCase();
+    const fixed = fix.fixed.normalize("NFC").replace(/\s+/gu, " ").toLowerCase();
     if (terms.has(heard) || aliases.has(JSON.stringify([fixed, heard]))) continue;
-    const pair: Pair = { ...target, ...fix, last: Date.now() };
+    const pair: Pair = { ...target, ...fix, last: sentAt };
     const key = keyOf(pair);
     const previous = pairs.get(key);
     if (previous && previous.last + lifetime > pair.last) {
@@ -118,7 +120,11 @@ export function countFixes(
     }
     pairs.delete(key);
     pairs.set(key, pair);
-    if (pairs.size > 100) pairs.delete(pairs.keys().next().value!);
+    if (pairs.size > 100) {
+      let oldest = pairs.values().next().value!;
+      for (const candidate of pairs.values()) if (candidate.last < oldest.last) oldest = candidate;
+      pairs.delete(keyOf(oldest));
+    }
   }
   publish();
 }
@@ -144,13 +150,14 @@ export function learn(
   target: Target,
   fixes: Fix[],
   current: () => boolean,
+  sentAt = Date.now(),
 ) {
   if (!fixes.length || !current()) return;
   const previous = pendingReads.get(source);
   const lists = Promise.all([read(source, null), read(source, target.project)]);
   // Keep successful sends in order even when the second project replies first.
   const completed = Promise.all([previous, lists]).then(([, [personal, project]]) => {
-    if (personal && project && current()) countFixes(target, fixes, personal, project);
+    if (personal && project && current()) countFixes(target, fixes, personal, project, sentAt);
   });
   pendingReads.set(source, completed);
 }

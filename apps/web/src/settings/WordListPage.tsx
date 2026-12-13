@@ -14,7 +14,7 @@ import { ScrollArea } from "../ui/ScrollArea";
 import { Select } from "../ui/Select";
 import { Tooltip } from "../ui/Tooltip";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-import { TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
+import { useTermWrite, TermDialog, type TermAction, fullList, updateServer } from "./TermDialog";
 
 export function WordListPage() {
   const status = useDictation();
@@ -90,11 +90,18 @@ function Terms({
   const source = useDictationSource();
   const list = useMemo(() => source.wordList(project), [source, project]);
   const result = useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
+  const { failure, finish } = useTermWrite(project);
   const [filter, setFilter] = useState("");
   const [action, setAction] = useState<TermAction | null>(null);
 
   return (
     <>
+      {!action && failure && (
+        <div role="alert" className="flex items-center gap-2 text-error wrap-anywhere">
+          <Revealed text={failure} />
+          <Button onClick={() => finish(project)}>Dismiss</Button>
+        </div>
+      )}
       {result === null ? (
         <p role="status">Loading word list…</p>
       ) : !result.ok ? (

@@ -1513,3 +1513,145 @@ test("a model change while Send finishes dictation still sends the transcript", 
   await tick();
   expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello world", "start");
 });
+
+test("undo restores typed text without teaching it", async () => {
+  const { tick, dictation } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  for (let i = 0; i < 2; i++) {
+    change("GitHub");
+    field().select();
+    await click("Dictate");
+    await click("Stop");
+    await tick();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("GitHub");
+    await enter();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(suggestion()).toBeNull();
+});
+
+test("undo restores the preceding dictated original after a revision", async () => {
+  const { tick, dictation } = await setup(["pie test"]);
+  await click("Dictate");
+  await click("Stop");
+  await tick();
+  change("pytest");
+  field().select();
+  await click("Dictate");
+  await tick();
+  act(() => dictation.emit(revised(0, "different", "sample-2")));
+  await click("Stop");
+  await tick();
+  fireEvent.keyDown(field(), { key: "z", metaKey: true });
+  expect(field().value).toBe("pytest");
+  expect(draftFor("a", "local").read().spans).toEqual([{ start: 0, end: 6, original: "pie test" }]);
+});
+
+test("deleting the dictated copy leaves its typed twin outside learning", async () => {
+  const { tick, dictation } = await setup(["Github"]);
+  const read = vi.spyOn(dictation, "wordList");
+  for (let i = 0; i < 2; i++) {
+    await click("Dictate");
+    await click("Stop");
+    await tick();
+    change("Github Github");
+    field().setSelectionRange(0, 7);
+    fireEvent.change(field(), { target: { value: "Github", selectionStart: 0, selectionEnd: 0 } });
+    change("GitHub");
+    await enter();
+  }
+  expect(read).not.toHaveBeenCalled();
+  expect(suggestion()).toBeNull();
+});
+
+test.each([true, false])(
+  "a failed earlier send preserves piece identities when revised before the next piece=%s",
+  async (early) => {
+    const { dictation, send, tick } = await setup();
+    const reply = deferred<Outcome<void>>();
+    send.mockReturnValueOnce(reply.promise);
+    change("Original");
+    await enter();
+    await click("Dictate");
+    await tick();
+    await act(async () => reply.resolve(failed("Try again")));
+    expect(field().value).toBe("Original\nHello");
+    if (early) act(() => dictation.emit(revised(0, "Welcome")));
+    await tick();
+    if (!early) act(() => dictation.emit(revised(0, "Welcome")));
+    expect(field().value).toBe("Original\nWelcome world");
+    act(() =>
+      dictation.emit({
+        name: "dictation.text",
+        data: { dictation: "sample-1", piece: 0, text: "Hello" },
+      }),
+    );
+    expect(field().value).toBe("Original\nWelcome world");
+    expect(draftFor("a", "local").read().spans).toEqual([
+      { start: 9, end: 16, original: "Welcome" },
+      { start: 17, end: 22, original: "world" },
+    ]);
+    expect(field().selectionStart).toBe(22);
+    await click("Stop");
+    await tick();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("Original");
+  },
+);
+
+test("replaying an old piece cannot duplicate it after a separate draft edit", async () => {
+  const { tick, dictation } = await setup();
+  await click("Dictate");
+  await tick();
+  act(() => setDraft("a", "keep this"));
+  await tick();
+  act(() => {
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: "sample-1", piece: 0, text: "Hello" },
+    });
+    dictation.emit(revised(0, "late"));
+  });
+  expect(field().value).toBe("keep this world");
+  await click("Cancel");
+});
+
+test("a failed send restores its dictated spans ahead of the next recording and undo", async () => {
+  const { send, tick, dictation } = await setup(["Github"]);
+  await correct(tick, "GitHub");
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  await enter();
+  change("new text");
+  field().setSelectionRange(4, 8);
+  await click("Dictate");
+  await tick();
+  await act(async () => reply.resolve(failed("Try again")));
+  act(() => dictation.emit(revised(0, "words", "sample-2")));
+  expect(field().value).toBe("GitHub\nnew words");
+  await click("Stop");
+  await tick();
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("GitHub\nnew text");
+  expect(draftFor("a", "local").read().spans).toEqual([{ start: 0, end: 6, original: "Github" }]);
+  expect([field().selectionStart, field().selectionEnd]).toEqual([11, 15]);
+});
+
+test("a slow Send response does not extend a suggestion's lifetime", async () => {
+  const { send, tick } = await setup(["Github and Github"]);
+  await correct(tick, "GitHub and GitHub");
+  vi.useFakeTimers();
+  const reply = deferred<Outcome<void>>();
+  send.mockReturnValueOnce(reply.promise);
+  await enter();
+  act(() => {
+    vi.advanceTimersByTime(5000);
+  });
+  await act(async () => reply.resolve(done()));
+  expect(suggestion()).toBeTruthy();
+  act(() => {
+    vi.advanceTimersByTime(86400000 - 5000);
+  });
+  expect(suggestion()).toBeNull();
+});

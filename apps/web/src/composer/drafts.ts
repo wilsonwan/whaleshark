@@ -36,11 +36,20 @@ export function readyFiles(chips: readonly Chip[]) {
   return chips.flatMap((chip) => (chip.state === "ready" ? [chip.file] : []));
 }
 
+export interface Insertion {
+  original: string;
+  originalSpans: readonly Span[];
+  start: number;
+  end: number;
+  caret: number;
+  scroll: number;
+}
+
 interface DraftState {
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
-  insertion?: { original: string; start: number; end: number; caret: number; scroll: number };
+  insertion?: Insertion;
   text: string;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];

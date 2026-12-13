@@ -5,9 +5,9 @@ import {
   type WordListTerm,
 } from "@whaleshark/protocol";
 import { X } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { dictationMessage } from "../dictation/display";
-import { useDictationSource } from "../dictation/source";
+import { useDictationSource, type DictationSource } from "../dictation/source";
 import type { Failure } from "../sessions/project-actions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
@@ -35,6 +35,58 @@ function failureMessage({ code, message }: Failure) {
     default:
       return dictationMessage(message);
   }
+}
+
+interface WriteState {
+  pending: boolean;
+  failure?: { project: string | null; message: string };
+}
+
+function writes() {
+  let state: WriteState = { pending: false };
+  const listeners = new Set<() => void>();
+  function publish(next: WriteState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+  return {
+    snapshot: () => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    begin: () => {
+      if (state.pending) return false;
+      publish({ pending: true });
+      return true;
+    },
+    finish: (project: string | null, failure?: Failure) => {
+      publish({
+        pending: false,
+        failure: failure && { project, message: failureMessage(failure) },
+      });
+    },
+  };
+}
+
+const bySource = new WeakMap<DictationSource, ReturnType<typeof writes>>();
+
+export function useTermWrite(project: string | null) {
+  const source = useDictationSource();
+  let store = bySource.get(source);
+  if (!store) {
+    store = writes();
+    bySource.set(source, store);
+  }
+  const { pending, failure } = useSyncExternalStore(store.subscribe, store.snapshot);
+  return {
+    pending,
+    failure: failure?.project === project ? failure.message : undefined,
+    begin: store.begin,
+    finish: store.finish,
+  };
 }
 
 const fieldMessages = new Map([
@@ -71,9 +123,10 @@ function Spelling({
           if (!/[\r\n]/u.test(pasted)) return;
           event.preventDefault();
           const { selectionStart, selectionEnd } = event.currentTarget;
+          // Single-line inputs strip CR and LF before validation. Keep a line separator the user can edit.
           change(
             value.slice(0, selectionStart ?? 0) +
-              pasted +
+              pasted.replace(/\r\n?|\n/gu, "\u2028") +
               value.slice(selectionEnd ?? value.length),
           );
         }}
@@ -106,8 +159,7 @@ export function TermDialog({
   const entry = action.kind === "add" ? undefined : action.entry;
   const [term, setTerm] = useState(entry?.term ?? "");
   const [heardAs, setHeardAs] = useState(entry?.heardAs ?? []);
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const { pending, failure, begin, finish } = useTermWrite(project);
   const [submitted, setSubmitted] = useState(false);
   const parsed = wordListEntrySchema.safeParse({ term, heardAs });
   const errors = (index?: number) => {
@@ -123,23 +175,17 @@ export function TermDialog({
     return messages;
   };
   async function save() {
-    if (pending) return;
     setSubmitted(true);
-    setFailure(undefined);
-    if (!parsed.success) return;
-    setPending(true);
+    if (!parsed.success || !begin()) return;
     const outcome =
       action.kind === "delete"
         ? await source.removeTerm({ id: action.entry.id })
         : action.kind === "edit"
           ? await source.updateTerm({ id: action.entry.id, ...parsed.data })
           : await source.addTerm({ project, ...parsed.data });
-    setPending(false);
+    finish(project, outcome.ok ? undefined : outcome.failure);
     if (outcome.ok) close();
-    else {
-      setFailure(failureMessage(outcome.failure));
-      if (outcome.failure.code === errorCode.notFound) refresh();
-    }
+    else if (outcome.failure.code === errorCode.notFound) refresh();
   }
   const deleting = action.kind === "delete";
   return (

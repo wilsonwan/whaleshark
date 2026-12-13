@@ -42,6 +42,19 @@ export function editSpans(spans: readonly Span[], before: string, after: string)
     oldEnd--;
     newEnd--;
   }
+  if (start === newEnd) {
+    // A deletion between identical copies can match more than one range.
+    let earliest = start;
+    while (earliest > 0 && before[oldEnd - start + earliest - 1] === after[earliest - 1])
+      earliest--;
+    if (earliest < start)
+      spans = spans.filter(
+        (span) =>
+          span.end <= earliest ||
+          span.start >= oldEnd ||
+          (span.start <= earliest && span.end >= oldEnd),
+      );
+  }
   if (start === oldEnd && /^[\p{L}\p{Nd}]+$/u.test(after.slice(start, newEnd))) {
     if (spans.some((span) => span.end === start) && /[\p{L}\p{Nd}]$/u.test(before.slice(0, start)))
       start--;
@@ -78,16 +91,31 @@ function close(heard: string, fixed: string) {
   return row[b.length]! * 2 <= Math.max(a.length, b.length);
 }
 
+// Word offsets are in NFC. Count decomposed units to recover the exact input at each boundary.
+function typedSpelling(text: string, normalized: string, start: number, length: number) {
+  const from = normalized.slice(0, start).normalize("NFD").length;
+  const to = from + normalized.slice(start, start + length).normalize("NFD").length;
+  let offset = 0,
+    typed = "";
+  for (const character of text) {
+    if (offset >= to) break;
+    if (offset >= from) typed += character;
+    offset += character.normalize("NFD").length;
+  }
+  return typed;
+}
+
 function compare(original: string, edited: string, fixes: Fix[]) {
-  const a = original.match(dictationWord) ?? [];
-  const b = Array.from(edited.matchAll(dictationWord));
+  const a = original.normalize("NFC").match(dictationWord) ?? [];
+  const normalized = edited.normalize("NFC");
+  const b = Array.from(normalized.matchAll(dictationWord));
   let i = 0,
     j = 0;
   while (i < a.length && a[i] === b[j]?.[0]) {
     i++;
     j++;
   }
-  while (a.length > i && a.at(-1) === b.at(-1)?.[0]) {
+  while (a.length > i && b.length > j && a.at(-1) === b.at(-1)?.[0]) {
     a.pop();
     b.pop();
   }
@@ -118,9 +146,9 @@ function compare(original: string, edited: string, fixes: Fix[]) {
       j = b.length;
     }
     if (i > left && i - left <= 3 && j > right && j - right <= 3) {
-      const heard = a.slice(left, i).join(" ").normalize("NFC");
+      const heard = a.slice(left, i).join(" ");
       const last = b[j - 1]!;
-      const fixed = edited.slice(b[right]!.index, last.index + last[0].length);
+      const fixed = normalized.slice(b[right]!.index, last.index + last[0].length);
       const result = wordListEntrySchema.safeParse({ term: fixed, heardAs: [] });
       if (
         result.success &&
@@ -129,7 +157,13 @@ function compare(original: string, edited: string, fixes: Fix[]) {
         wordListEntrySchema.safeParse({ term: heard, heardAs: [] }).success &&
         close(heard, result.data.term)
       )
-        fixes.push({ heard, fixed: result.data.term });
+        fixes.push({
+          heard,
+          fixed:
+            normalized === edited
+              ? fixed
+              : typedSpelling(edited, normalized, b[right]!.index, fixed.length),
+        });
     }
     i++;
     j++;

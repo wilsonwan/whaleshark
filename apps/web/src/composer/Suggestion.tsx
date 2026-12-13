@@ -39,7 +39,8 @@ function Question({ offer, added }: { offer: Offer; added: (list: string) => voi
     (item) => item.id === (source.forMachine ? offer.machine + "/" + offer.project : offer.project),
   );
   const selected = preferProject ? project : undefined;
-  const caseOnly = heard.toLowerCase() === fixed.toLowerCase();
+  const caseOnly =
+    heard.toLowerCase() === fixed.normalize("NFC").replace(/\s+/gu, " ").toLowerCase();
   async function accept() {
     const saving = updateOffer(offer, { pending: true });
     if (!saving) return;

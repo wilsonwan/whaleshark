@@ -10,11 +10,12 @@ import type { DictationSource } from "../dictation/source";
 import type { SessionSource } from "../sessions/data";
 import { splitId } from "../sessions/whole-id";
 import { moveSpans, spanLimit, type Span } from "./spans";
-import type { Draft } from "./drafts";
+import type { Draft, Insertion } from "./drafts";
 
 interface Active {
   kind: "listening" | "transcribing";
   recording: Recording;
+  prepend: (text: string, spans: readonly Span[]) => Insertion | undefined;
   model: string;
   machine: string;
   since: number;
@@ -130,15 +131,17 @@ export function dictate(
   const session = sessions.getState()?.sessions.find((item) => item.id === id);
   if (!session) return;
   const { agent, project } = session;
+  const detached = new Set<number>();
   const pieces = new Map<number, { text: string; revised: boolean }>();
-  let originalSpans = draft.read().spans;
   let insertion = {
     original: text,
+    originalSpans: draft.read().spans,
     start: field.selectionStart,
     end: field.selectionEnd,
     caret: field.selectionStart,
     scroll: field.scrollTop,
   };
+  let separator = "";
   let expected = text;
   let changedDuringSend = false;
   const unsubscribe = sessions.subscribe((change) => {
@@ -157,6 +160,25 @@ export function dictate(
     if (active?.recording === recording) draft.update({ dictation: { ...active, ...change } });
   }
 
+  function prepend(text: string, spans: readonly Span[]) {
+    if (draft.read().text !== expected || !pieces.size) return;
+    const prefix = insertion.original ? text + "\n" : text;
+    if (!insertion.original) separator = "\n";
+    const shift = prefix.length;
+    expected = text + "\n" + expected;
+    insertion = {
+      ...insertion,
+      original: prefix + insertion.original,
+      originalSpans: [...spans, ...moveSpans(insertion.originalSpans, 0, 0, shift, false)].slice(
+        -spanLimit,
+      ),
+      start: insertion.start + shift,
+      end: insertion.end + shift,
+      caret: insertion.caret + text.length + 1,
+    };
+    return insertion;
+  }
+
   const recording = record(source, {
     machine,
     params: { agent, project: sessions.forMachine ? splitId(project)!.id : project },
@@ -172,6 +194,7 @@ export function dictate(
     preview: (committed, tentative) =>
       update({ preview: committed || tentative ? { committed, tentative } : undefined }),
     text: (number, textPiece, revised) => {
+      if (detached.has(number)) return;
       const previous = pieces.get(number);
       if (revised ? !previous || previous.revised : previous) return;
       const current = draft.read();
@@ -180,16 +203,18 @@ export function dictate(
         const at = current.text.length;
         insertion = {
           original: current.text,
+          originalSpans: current.spans,
           start: at,
           end: at,
           caret: at,
           scroll: insertion.scroll,
         };
-        originalSpans = current.spans;
+        separator = "";
+        for (const piece of pieces.keys()) detached.add(piece);
         pieces.clear();
       }
       pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
-      let before = insertion.original.slice(0, insertion.start);
+      let before = insertion.original.slice(0, insertion.start) + separator;
       const after = insertion.original.slice(insertion.end);
       const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
       const inserted: Span[] = [];
@@ -202,7 +227,7 @@ export function dictate(
       insertion = { ...insertion, caret: before.length };
       expected = before + space + after;
       const moved = moveSpans(
-        originalSpans,
+        insertion.originalSpans,
         insertion.start,
         insertion.end,
         before.length + space.length - insertion.start,
@@ -248,7 +273,7 @@ export function dictate(
     },
   });
   draft.update({
-    dictation: { kind: "listening", recording, machine, model: label, since: Date.now() },
+    dictation: { kind: "listening", recording, prepend, machine, model: label, since: Date.now() },
   });
 }
 
