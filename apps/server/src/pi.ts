@@ -89,6 +89,7 @@ async function startPi(
   }
   const process = await startAgentProcess({
     ...open,
+    clock,
     command: program.command,
     args: [...program.args, ...piArguments(open), ...(extension ? ["--extension", extension] : [])],
     extraPipe: !!extension,

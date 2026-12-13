@@ -554,7 +554,7 @@ function serverHandlers(
     clock: sessionClock,
   });
   parts.directory.beforeSubscribe = mcp.refresh;
-  const dictation = createDictationHandlers(parts, options.dictation);
+  const dictation = createDictationHandlers(parts, { clock: sessionClock, ...options.dictation });
   dictation.useSessions(sessions);
   return {
     ...directoryHandlers(parts.directory),
