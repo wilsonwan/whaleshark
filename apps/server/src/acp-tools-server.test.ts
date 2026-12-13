@@ -21,6 +21,7 @@ import { acpStandIn, acpVersions, toolsHooks } from "./test-setups.ts";
 import {
   addProject,
   connect,
+  dataDir,
   entityData,
   folder,
   home,
@@ -397,6 +398,29 @@ test("the endpoint refuses an old grant both before and after resume", async () 
   } finally {
     await endpoint.stop();
   }
+});
+
+test("Copilot withholds escaped fragments across completed tool calls in the timeline, events, log and database", async () => {
+  const { server, client, session, items } = await open("copilot-tools");
+  expect(await turn(client, session, "mcp-completed")).toBe("done");
+  const rows = await items();
+  await stop(server);
+  const parts = /u00[0-9a-f]{2}[a-zA-Z0-9_-]{12}/u;
+  for (const [source, data] of Object.entries({
+    timeline: JSON.stringify(rows),
+    events: JSON.stringify(client.events),
+    log: rawEntries(session).join(""),
+    database: readFileSync(join(dataDir, "server.db"), "latin1"),
+  })) {
+    expect.soft(data.includes("completed part 2"), source).toBe(true);
+    expect.soft(parts.test(data), source).toBe(false);
+  }
+  checkFiles((data) => expect(parts.test(data)).toBe(false));
+  expect(
+    rows
+      .filter((row) => row.kind === "tool")
+      .map((row) => "output" in row.tool && row.tool.output === "[secret]"),
+  ).toEqual([true, true, true]);
 });
 
 test("no echoed token reaches the timeline, events, database or logs", async () => {

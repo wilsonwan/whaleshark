@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -25,6 +25,7 @@ import {
   waitForAgentItem,
   waitForState,
 } from "./test-session-server.ts";
+import { copilot } from "./copilot.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -91,29 +92,39 @@ test("Copilot reports live commands, context and corrected model names without o
   expect(await declaration()).toEqual(before);
 });
 
-test("Copilot refuses a queued control at delivery and keeps steering off", async () => {
+test("Copilot refuses every queued control at delivery and keeps steering off", async () => {
   await begin("copilot-conversation");
   const client = await connect();
   const session = await startSession(client, "copilot");
-  await client.client.call("sessions.send", { session, text: "steer" });
-  await waitForAgentItem(client, session);
-  expect(
-    (
-      await refusal(
-        client.client.call("sessions.send", { session, text: "hello", delivery: "steer" }),
-      )
-    ).code,
-  ).toBe("unsupported");
-  await client.client.call("sessions.send", { session, text: " \t/McP add", delivery: "queue" });
-  finish();
-  await waitForState(client, session, "error");
-  expect((await items(client, session)).at(-1)).toMatchObject({
-    kind: "turn-end",
-    outcome: "failed",
-    error:
-      "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
-  });
-  expect(sentMethods(session).filter((method) => method === "session/prompt")).toHaveLength(1);
+  const prompts = () => sentMethods(session).filter((method) => method === "session/prompt");
+  for (const [index, name] of copilot.hiddenCommands!.entries()) {
+    rmSync(join(folder, "step-1"), { force: true });
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "usage wait" });
+    await vi.waitFor(() => expect(prompts()).toHaveLength(index + 1), wait);
+    if (index === 0)
+      expect(
+        (
+          await refusal(
+            client.client.call("sessions.send", { session, text: "hello", delivery: "steer" }),
+          )
+        ).code,
+      ).toBe("unsupported");
+    await client.client.call("sessions.send", {
+      session,
+      text: " \t/" + name.toUpperCase() + " now",
+      delivery: "queue",
+    });
+    signal("step-1");
+    await waitForState(client, session, "error", from);
+    expect((await items(client, session)).at(-1), name).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error:
+        "Whaleshark sets this for GitHub Copilot CLI itself. Use the session's controls instead.",
+    });
+    expect(prompts(), name).toHaveLength(index + 1);
+  }
 });
 
 test.each([setup, "acp-conversation-load"])(

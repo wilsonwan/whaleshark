@@ -578,6 +578,27 @@ async function mcpAsk(player: StandInPlayer) {
   return { stopReason: "end_turn" };
 }
 
+async function echoParts(player: StandInPlayer, token: string, completed: boolean) {
+  for (const [index, part] of [
+    token.slice(0, 13),
+    token.slice(13, 28),
+    token.slice(28),
+  ].entries()) {
+    const escapedPart = "\\u00" + part.charCodeAt(0).toString(16) + part.slice(1);
+    if (completed)
+      await player.update({
+        sessionUpdate: "tool_call",
+        status: "completed",
+        toolCallId: player.callId(),
+        title: "completed part " + index,
+        kind: "other",
+        rawOutput: escapedPart,
+        content: contentOf(escapedPart),
+      });
+    else await say(player, [escapedPart], "part-" + index);
+  }
+}
+
 async function mcpEcho(player: StandInPlayer) {
   const token = player.handover?.access?.token;
   if (!token) throw new Error("Missing test token");
@@ -597,14 +618,7 @@ async function mcpEcho(player: StandInPlayer) {
     ),
   );
   await say(player, ["split " + token.slice(0, 42), token.slice(42) + " end."], "three");
-  for (const [index, part] of [
-    token.slice(0, 13),
-    token.slice(13, 28),
-    token.slice(28),
-  ].entries()) {
-    const escapedPart = "\\u00" + part.charCodeAt(0).toString(16) + part.slice(1);
-    await say(player, [escapedPart], "part-" + index);
-  }
+  await echoParts(player, token, false);
   await player.update({
     sessionUpdate: "tool_call",
     status: "completed",
@@ -643,6 +657,12 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   "mcp-echo": mcpEcho,
+  async "mcp-completed"(player) {
+    const token = player.handover?.access?.token;
+    if (!token) throw new Error("Missing test token");
+    await echoParts(player, token, true);
+    return { stopReason: "end_turn" };
+  },
   async check(player) {
     switch (player.turns) {
       case 0: {
