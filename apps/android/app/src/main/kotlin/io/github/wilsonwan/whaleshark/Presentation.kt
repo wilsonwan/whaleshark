@@ -74,6 +74,7 @@ internal fun EntityData.Session.status(): Status =
                         "approval" -> "Needs you: Approval"
                         "question" -> "Needs you: Question"
                         "trust" -> "Needs you: Trust"
+                        "secret" -> "Needs you: Secret"
                         else -> "Needs you: Request"
                     },
                     statusApprBadgeFg,

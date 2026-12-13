@@ -65,6 +65,9 @@ class AttachButtonTest : ActivityResultRegistryOwner {
 
     private fun show(images: Boolean = true, files: Boolean = true) {
         provider.install(app)
+        val authority = "${app.packageName}.captures"
+        val info = checkNotNull(app.packageManager.resolveContentProvider(authority, 0))
+        CaptureProvider().attachInfo(app, info)
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
@@ -93,6 +96,11 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         tap("attach-$source")
     }
 
+    private fun awaitEnabled() {
+        val buttons = compose.onAllNodes(hasTestTag("attach") and isEnabled())
+        compose.waitUntil(30_000) { buttons.fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun result(ok: Boolean, data: Intent? = null) {
         compose.runOnIdle {
             activityResultRegistry.dispatchResult(
@@ -101,7 +109,7 @@ class AttachButtonTest : ActivityResultRegistryOwner {
                 data,
             )
         }
-        compose.awaitNodes(hasTestTag("attach") and isEnabled())
+        awaitEnabled()
     }
 
     @Test
@@ -172,12 +180,12 @@ class AttachButtonTest : ActivityResultRegistryOwner {
             launches.single().action,
         )
         compose.runOnIdle { activityResultRegistry.dispatchResult(request, false) }
-        compose.awaitNodes(hasTestTag("attach") and isEnabled())
+        awaitEnabled()
         assertTrue(errors.single().contains("Allow camera"))
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
         unavailable = true
         choose("camera")
-        compose.awaitNodes(hasTestTag("attach") and isEnabled())
+        awaitEnabled()
         assertEquals("Could not open the camera.", errors.last())
         assertTrue(picked.isEmpty())
         assertTrue(runBlocking { app.captures.await() }.listFiles()!!.isEmpty())
@@ -191,7 +199,7 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         fun capture() = run {
             val count = launches.size
             choose("camera")
-            compose.mainClock.advanceTimeUntil(30_000) { launches.size > count }
+            compose.waitUntil(30_000) { launches.size > count }
             val intent = launches.last()
             assertEquals(MediaStore.ACTION_IMAGE_CAPTURE, intent.action)
             val clip = checkNotNull(intent.clipData)
