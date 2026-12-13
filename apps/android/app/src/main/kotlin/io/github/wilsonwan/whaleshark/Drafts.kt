@@ -57,6 +57,7 @@ internal class Draft(
 }
 
 internal class Drafts {
+    val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     val warnings = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()

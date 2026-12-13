@@ -1469,4 +1469,530 @@ class ForgeStoreTest {
             assertEquals(1, calls("startText").size)
         }
     }
+
+    private fun Fixture.form(
+        action: ForgeOperation,
+        change: ForgeForm.() -> ForgeForm = { this },
+    ): ForgeForm {
+        store.foreground { true }
+        store.begin(action, view)
+        val original = checkNotNull(view.form)
+        store.update(original, original.change())
+        return checkNotNull(view.form)
+    }
+
+    @Test
+    fun writesApplyToSyntheticIssuesAndReadBackOnce() = runTest {
+        with(Fixture(this)) {
+            open()
+            val create = form(ForgeOperation.CREATE) { copy(title = "  New  ", body = "raw") }
+            repeat(2) { store.submit(create) }
+            flush()
+            val sent = calls("createIssue").single()
+            assertEquals(JsonPrimitive("a/b"), sent["target"]!!.jsonObject["project"])
+            assertEquals(JsonPrimitive("octocat"), sent["login"])
+            assertEquals(script.example("issue")["repository"], sent["repository"])
+            for (key in listOf("labels", "assignees")) assertEquals(
+                JsonArray(emptyList()),
+                sent[key],
+            )
+            for (key in listOf("parent", "milestone")) assertEquals(JsonNull, sent[key])
+            assertEquals("100", view.item)
+            assertEquals("New", view.detail!!.title)
+            assertEquals("raw", view.detail!!.body)
+            assertEquals(1, calls("issue").size)
+            val version = view.detail!!.updatedAt
+            fun send(action: ForgeOperation, change: ForgeForm.() -> ForgeForm) {
+                val draft = form(action, change)
+                store.submit(draft)
+                flush()
+                assertNull(view.form)
+            }
+            send(ForgeOperation.EDIT) { copy(title = "Edit") }
+            assertFalse("body" in calls("editIssue").single())
+            assertEquals(JsonPrimitive(version), calls("editIssue").single()["expectedUpdatedAt"])
+            assertEquals("Edit", view.detail!!.title)
+            send(ForgeOperation.COMMENT) { copy(body = "note") }
+            assertTrue(view.commentPage!!.items.first().body.startsWith("note"))
+            send(ForgeOperation.LABELS) { copy(labels = listOf("x")) }
+            assertEquals("x", view.detail!!.labels.single().name)
+            send(ForgeOperation.ASSIGNEES) { copy(assignees = listOf("me")) }
+            assertEquals("me", view.detail!!.assignees.single().login)
+            send(ForgeOperation.MILESTONE) { copy(milestone = "8") }
+            assertEquals(8, view.detail!!.milestone!!.number)
+            send(ForgeOperation.ADD) { copy(related = "7") }
+            assertTrue(view.detail!!.subIssueItems.any { it.number == 7 })
+            store.begin(ForgeOperation.REMOVE, view, 7)
+            val remove = view.question!!
+            repeat(2) { store.confirm(remove) }
+            flush()
+            assertEquals(1, calls("removeSubIssue").size)
+            assertFalse(view.detail!!.subIssueItems.any { it.number == 7 })
+            val close =
+                form(ForgeOperation.CLOSE) {
+                    copy(body = "done", reason = "duplicate", related = "12")
+                }
+            store.submit(close)
+            assertTrue(calls("setIssueState").isEmpty())
+            store.confirm(view.question!!)
+            flush()
+            assertEquals("closed", view.detail!!.state)
+            assertEquals(JsonPrimitive(12), calls("setIssueState").single()["duplicateOf"])
+            assertEquals(1, calls("addComment").size)
+            val shown = view
+            repeat(2) {
+                store.begin(ForgeOperation.REOPEN, shown)
+                flush()
+            }
+            assertEquals("open", view.detail!!.state)
+            assertEquals(
+                setOf("number", "state", "repository", "target", "login"),
+                calls("setIssueState").last().keys,
+            )
+            assertEquals(2, calls("setIssueState").size)
+            assertTrue(store.work.drafts.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun heldCreationNeverStealsFocusAcrossFilterBackAndReopening() = runTest {
+        for (change in listOf("filter", "return", "reopen", "newer")) with(Fixture(this)) {
+            open()
+            val hold = fake.hold("forge.createIssue")
+            val draft = form(ForgeOperation.CREATE) { copy(title = "first") }
+            store.submit(draft)
+            flush()
+            assertTrue(store.work.pending.value.isNotEmpty())
+            store.submit(draft)
+            when (change) {
+                "filter" -> store.search("later", true)
+                "return" -> {
+                    store.cancelForm()
+                    store.select(ForgeTab.RUNS)
+                    store.select(ForgeTab.ISSUES)
+                }
+                "reopen" -> {
+                    val work = store.work
+                    store.close()
+                    store =
+                        ForgeStore(
+                            fake,
+                            actions,
+                            time.backgroundScope,
+                            id,
+                            ForgeTab.ISSUES,
+                            work = work,
+                        )
+                    store.foreground { true }
+                }
+                else -> store.update(draft, draft.copy(title = "newer"))
+            }
+            flush()
+            store.begin(ForgeOperation.CREATE, view)
+            hold.complete(Unit)
+            flush()
+            assertNull(view.item)
+            assertEquals(1, calls("createIssue").size)
+            if (change == "newer") assertEquals("newer", view.form!!.title)
+            assertTrue(view.stale)
+            store.refresh()
+            flush()
+            assertEquals(1, calls("createIssue").size)
+        }
+    }
+
+    @Test
+    fun workerRejectsChangedTermsBeforeDispatch() = runTest {
+        for (change in
+            listOf(
+                "item",
+                "return",
+                "machine",
+                "project",
+                "epoch",
+                "connection",
+                "background",
+                "edit",
+                "filter",
+                "account",
+                "repository",
+                "sign-out",
+            )) with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "first") }
+            store.submit(draft)
+            when (change) {
+                "item" -> store.open("42")
+                "return" -> {
+                    store.open("42")
+                    store.open("41")
+                }
+                "machine" -> store.close()
+                "project" -> fake.change(FakeMachine.project(id, "other"))
+                "epoch" -> fake.restart()
+                "connection" -> {
+                    fake.drop()
+                    fake.connect()
+                }
+                "background" -> {
+                    store.foreground(null)
+                    store.foreground { true }
+                }
+                "edit" -> store.update(draft, draft.copy(body = "changed"))
+                "filter" -> store.search("other", true)
+                "account" -> {
+                    script.enqueue(
+                        "account",
+                        script.example("account").patch { put("login", "another") },
+                    )
+                    store.refresh()
+                }
+                "repository" -> {
+                    val page = script.example("issues")
+                    script.enqueue(
+                        "issues",
+                        page.patch {
+                            put(
+                                "repository",
+                                page["repository"]!!.jsonObject.patch { put("owner", "other") },
+                            )
+                        },
+                    )
+                    store.refresh()
+                }
+                else -> {
+                    script.enqueue("account", script.example("account", 1))
+                    store.refresh()
+                }
+            }
+            flush()
+            assertTrue(change, calls("addComment").isEmpty())
+            assertTrue(store.work.pending.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun confirmationsRetireAndRunIdsAreOpaque() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.RUNS, "1001")
+            store.foreground { true }
+            store.begin(ForgeOperation.CANCEL, view)
+            val old = view.question!!
+            val run = script.example("run")
+            script.enqueue("run", run.patch { put("run", getRun(run).patch { put("attempt", 3) }) })
+            store.refresh()
+            flush()
+            store.confirm(old)
+            assertNull(view.question)
+            assertEquals(3L, view.selection.run!!.summary.attempt)
+            store.begin(ForgeOperation.CANCEL, view)
+            val locked = view.question!!
+            store.foreground(null)
+            store.confirm(locked)
+            flush()
+            assertTrue(calls("cancelRun").isEmpty())
+            store.foreground { true }
+            store.begin(ForgeOperation.CANCEL, view)
+            store.confirm(view.question!!)
+            flush()
+            assertEquals(JsonPrimitive("1001"), calls("cancelRun").single()["run"])
+            assertEquals("cancelled", view.selection.run!!.summary.result)
+        }
+        for (failed in listOf(false, true)) with(Fixture(this)) {
+            val run = script.example("run")
+            val before = run.patch {
+                put(
+                    "run",
+                    getRun(run).patch {
+                        put("canRerun", true)
+                        put("result", "failed")
+                    },
+                )
+            }
+            script.enqueue("run", before, before)
+            open(ForgeTab.RUNS, "1001")
+            store.foreground { true }
+            val shown = view
+            repeat(2) {
+                store.begin(if (failed) ForgeOperation.FAILED else ForgeOperation.ALL, shown)
+                flush()
+            }
+            assertEquals(JsonPrimitive(failed), calls("rerunRun").single()["failedOnly"])
+            assertEquals("failed", view.selection.run!!.summary.result)
+            assertTrue(view.notice!!.contains("accepted"))
+        }
+    }
+
+    @Test
+    fun conflictNeedsExplicitComparisonAndFailedRefreshKeepsDraft() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.EDIT) { copy(title = "changed") }
+            val old = draft.original!!.updatedAt
+            fake.failNext("forge.editIssue", "forge_conflict", "Changed elsewhere")
+            fake.failNext("forge.issue", "not_found", "missing")
+            store.submit(draft)
+            flush()
+            assertFalse(store.ready())
+            assertEquals(2, calls("account").size)
+            assertTrue(view.notice!!.contains("Changed elsewhere"))
+            assertTrue(view.form!!.conflict)
+            val issue = script.example("issue")
+            script.enqueue(
+                "issue",
+                issue.patch {
+                    put("issue", issue["issue"]!!.jsonObject.patch { put("updatedAt", old + 100) })
+                },
+            )
+            store.refresh()
+            flush()
+            val current = view.form!!
+            store.submit(current)
+            flush()
+            assertEquals(1, calls("editIssue").size)
+            assertEquals(old, current.original!!.updatedAt)
+            store.update(current, current.compare(view.detail!!))
+            store.submit(view.form!!)
+            flush()
+            assertEquals(JsonPrimitive(old + 100), calls("editIssue").last()["expectedUpdatedAt"])
+            assertEquals(2, calls("editIssue").size)
+        }
+    }
+
+    @Test
+    fun preserveWarningsFailureAdviceCooldownAndPartialClose() = runTest {
+        with(Fixture(this)) {
+            open()
+            script.enqueue("createIssue", script.example("createIssue", 1))
+            fake.failNext("forge.issue", "not_found", "not visible")
+            store.submit(form(ForgeOperation.CREATE) { copy(title = "Once") })
+            flush()
+            assertTrue(view.notice!!.contains("GitHub did not apply"))
+            assertTrue(view.notice!!.contains("GitHub refused"))
+            assertNotNull(view.errors[Part.DETAIL])
+            store.refresh()
+            flush()
+            val draft = form(ForgeOperation.CLOSE) { copy(body = "hello") }
+            val message = "Commented. " + "🐳".repeat(3950) + " Advice."
+            fake.failNext("forge.setIssueState", "forge_no_permission", message)
+            store.submit(draft)
+            store.confirm(view.question!!)
+            flush()
+            assertTrue(view.notice!!.endsWith(message))
+            assertEquals("", view.form!!.body)
+            fake.failNext("forge.setIssueState", "forge_rate_limited", "Wait")
+            store.submit(view.form!!)
+            store.confirm(view.question!!)
+            flush()
+            assertFalse("comment" in calls("setIssueState").last())
+            assertFalse(store.ready())
+            testScheduler.advanceTimeBy(59999)
+            assertFalse(store.ready())
+            testScheduler.advanceTimeBy(1)
+            flush()
+            assertTrue(store.ready())
+            assertEquals(2, calls("setIssueState").size)
+        }
+    }
+
+    @Test
+    fun timeoutAndMalformedResultsDoNotReplay() = runTest {
+        for (mode in
+            listOf("timeout", "malformed", "lost", "unknown_method", "forge_no_permission")) with(
+            Fixture(this)
+        ) {
+            open(item = "41")
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "message") }
+            val hold =
+                when (mode) {
+                    "timeout",
+                    "lost" -> fake.hold("forge.addComment")
+                    "malformed" -> {
+                        script.enqueue("addComment", buildJsonObject {})
+                        null
+                    }
+                    else -> {
+                        fake.failNext("forge.addComment", mode, "Check\u0001" + "🐳".repeat(4000))
+                        null
+                    }
+                }
+            store.submit(draft)
+            flush()
+            if (mode == "lost") fake.drop()
+            if (mode == "timeout") {
+                testScheduler.advanceTimeBy(44999)
+                assertTrue(store.work.pending.value.isNotEmpty())
+                testScheduler.advanceTimeBy(1)
+            }
+            flush()
+            assertEquals("message", view.form!!.body)
+            if (hold != null || mode == "malformed")
+                assertTrue(
+                    "$mode ${view.notice}",
+                    view.notice?.contains("may have happened") == true,
+                )
+            else {
+                assertTrue(view.notice!!.contains("Check?"))
+                assertTrue(view.notice!!.contains("…"))
+                if (mode == "unknown_method")
+                    assertTrue(view.notice!!.contains("Update the server"))
+            }
+            hold?.complete(Unit)
+            if (fake.state.value !is Connected) fake.connect()
+            store.refresh()
+            flush()
+            assertEquals(1, calls("addComment").size)
+        }
+    }
+
+    @Test
+    fun draftsAreBoundedAcrossMachinesAndRetiredOnReuse() = runTest {
+        val work = ForgeWork()
+        val fixtures = List(2) { Fixture(this) }
+        for (fixture in fixtures) with(fixture) {
+            fake.connect()
+            flush()
+            store =
+                ForgeStore(fake, actions, time.backgroundScope, id, ForgeTab.ISSUES, work = work)
+            flush()
+            for (i in 1..16) {
+                store.open("$i")
+                flush()
+                form(ForgeOperation.COMMENT) { copy(body = "message $i") }
+                store.cancelForm()
+            }
+        }
+        with(fixtures.last()) {
+            store.begin(ForgeOperation.EDIT, view)
+            assertTrue(view.full)
+            assertEquals(32, work.drafts.value.size)
+            store.cancelForm()
+            val resumed = form(ForgeOperation.COMMENT)
+            assertEquals("message 16", resumed.body)
+            store.cancelForm(true)
+            form(ForgeOperation.EDIT)
+            assertEquals(32, work.drafts.value.size)
+            fake.removeProject(id)
+            flush()
+            fake.change(FakeMachine.project(id))
+            flush()
+            assertTrue(view.retired)
+            assertEquals(16, work.drafts.value.size)
+        }
+    }
+
+    @Test
+    fun repeatedImmediateRerunNeedsAnotherGesture() = runTest {
+        with(Fixture(this)) {
+            val page = script.example("run")
+            val accepted = page.patch { put("run", getRun(page).patch { put("canRerun", true) }) }
+            script.enqueue("run", accepted, accepted, accepted)
+            open(ForgeTab.RUNS, "1001")
+            store.foreground { true }
+            assertFalse(view.offers(ForgeOperation.FAILED))
+            store.begin(ForgeOperation.ALL, view)
+            flush()
+            testScheduler.advanceTimeBy(399)
+            store.begin(ForgeOperation.ALL, view)
+            flush()
+            assertEquals(1, calls("rerunRun").size)
+            testScheduler.advanceTimeBy(1)
+            flush()
+            store.begin(ForgeOperation.ALL, view)
+            flush()
+            assertEquals(2, calls("rerunRun").size)
+        }
+    }
+
+    @Test
+    fun reconnectAndSignOutRequireFreshChecksAndNeverRetargetTheForm() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.CLOSE) { copy(body = "keep") }
+            store.submit(draft)
+            val old = view.question!!
+            fake.drop()
+            flush()
+            fake.connect()
+            flush()
+            assertNull(view.question)
+            store.confirm(old)
+            store.submit(draft)
+            assertNull(view.question)
+            val held = fake.hold("forge.issue")
+            store.refresh()
+            flush()
+            assertFalse(store.ready())
+            held.complete(Unit)
+            flush()
+            assertEquals(draft, view.form)
+            store.submit(draft)
+            val question = view.question!!
+            script.enqueue("account", script.example("account", 1))
+            store.refresh()
+            flush()
+            assertNull(view.question)
+            assertNull(view.form)
+            assertNull(view.login)
+            store.confirm(question)
+            script.enqueue("account", script.example("account").patch { put("login", "someone") })
+            store.refresh()
+            flush()
+            store.open("41")
+            flush()
+            assertEquals("", form(ForgeOperation.CLOSE).body)
+            assertEquals("keep", store.work.drafts.value[draft.key]!!.body)
+            assertTrue(calls("setIssueState").isEmpty())
+        }
+    }
+
+    @Test
+    fun pendingIssueSearchAndOldSelectionCannotChangeTheDestination() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft =
+                form(ForgeOperation.ADD) { copy(searches = mapOf("issue" to "q".repeat(256))) }
+            val held = fake.hold("forge.issues")
+            store.related(draft)
+            flush()
+            store.update(draft, draft.copy(searches = mapOf("issue" to "other")))
+            held.complete(Unit)
+            flush()
+            assertNull(view.related)
+            val page = script.example("issues")
+            script.enqueue(
+                "issues",
+                page.patch {
+                    put(
+                        "repository",
+                        page["repository"]!!.jsonObject.patch { put("name", "another") },
+                    )
+                },
+            )
+            store.related(view.form!!)
+            flush()
+            assertNull(view.related)
+            assertNotNull(view.errors[Part.RELATED])
+            assertEquals("widget", view.form!!.place.destination.repository.name)
+            assertTrue(calls("addSubIssue").isEmpty())
+        }
+    }
+
+    @Test
+    fun editsKeepRawBodiesAndNeverWriteThroughTheReadWorker() = runTest {
+        with(Fixture(this)) {
+            script.enqueue("issue", script.example("issue"))
+            open(item = "41")
+            val edit = form(ForgeOperation.EDIT) { copy(body = "") }
+            assertFalse("title" in edit.request().params)
+            val result = runCatching {
+                actions.forge(fake.state.value as Connected, edit.request()) { true }
+            }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(calls("editIssue").isEmpty())
+            store.submit(edit)
+            flush()
+            assertEquals("", view.detail!!.body)
+        }
+    }
 }

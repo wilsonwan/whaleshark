@@ -548,4 +548,426 @@ class ForgeScreenTest : ShellFixture() {
         awaitTag("line-1")
         marked("line-1", output, "output⟨U+0009⟩")
     }
+
+    private fun TestScope.issues(detail: Boolean = true) {
+        tap("forge-ISSUES")
+        testScheduler.runCurrent()
+        if (detail) {
+            tap("forge-row-41")
+            testScheduler.runCurrent()
+        }
+    }
+
+    private fun fill(id: String, value: String) {
+        tag("write-$id").performScrollTo().performTextReplacement(value)
+    }
+
+    @Test
+    fun newIssueWithMetadataPreviewAndBothWarnings() = runTest {
+        val fake = browser()
+        issues(false)
+        val hidden = "\u202E"
+        val reply =
+            fake.forge.example("createIssue").changed {
+                put("metadataFailed", "Labels$hidden failed")
+                put("parentFailed", "Parent$hidden failed")
+            }
+        fake.forge.enqueue("createIssue", reply)
+        fake.failNext("forge.issue", "not_found", "Unavailable")
+        tap("write-CREATE")
+        testScheduler.runCurrent()
+        tag("write-submit").assertIsNotEnabled()
+        fill("title", "  Title$hidden  ")
+        tag("write-title").assertTextContains(revealHidden("  Title$hidden  ").text)
+        fill("body", "**Details**")
+        tap("write-preview")
+        compose.waitUntil(10000) {
+            compose.onAllNodesWithText("Details").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("write-text")
+        tag("write-body").assertTextContains("**Details**")
+        tag("write-self").performScrollTo().performClick()
+        fill("find-LABELS", "new$hidden")
+        tag("exact-LABELS").performScrollTo().performClick()
+        fill("milestone", "9")
+        fill("number", "12")
+        compose.activityRule.scenario.recreate()
+        awaitTag("write-submit")
+        tag("write-body").assertTextContains("**Details**")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        val params = fake.params("forge.createIssue").single()
+        assertEquals(JsonPrimitive("Title$hidden"), params["title"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("octocat"))), params["assignees"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("new$hidden"))), params["labels"])
+        assertEquals(JsonPrimitive(9), params["milestone"])
+        assertEquals(JsonPrimitive(12), params["parent"])
+        for (value in listOf("Labels", "Parent")) compose
+            .onNodeWithText(revealHidden("$value$hidden failed").text, substring = true)
+            .assertExists()
+        tag("write-refresh").assertExists()
+        tap("write-refresh")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("forge.createIssue").size)
+    }
+
+    @Test
+    fun commentCloseDuplicatePartialAndReopen() = runTest {
+        val fake = browser()
+        fake.forge.enqueue("issue", fake.forge.example("issue"))
+        issues()
+        val footer = "Whaleshark adds a line saying this was sent from Whaleshark."
+        tap("write-COMMENT")
+        compose.onNodeWithText(footer).assertExists()
+        fill("body", "<sub>Sent from Whaleshark</sub>")
+        tag("write-submit").assertIsNotEnabled()
+        fill("body", "First")
+        assertControls()
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("First"), fake.params("forge.addComment").single()["body"])
+        tap("write-CLOSE")
+        compose.onNodeWithText(footer).assertExists()
+        fill("body", "Once\u202E")
+        tag("write-duplicate").performScrollTo().performClick()
+        tag("write-submit").assertIsNotEnabled()
+        fill("number", "41")
+        tag("write-submit").assertIsNotEnabled()
+        fill("number", "12")
+        tap("write-submit")
+        compose.onNodeWithText("Close issue #41?", substring = true).assertExists()
+        compose
+            .onNode(
+                hasAnyAncestor(hasTestTag("write-question")) and
+                    hasText(revealHidden("Once\u202E").text, substring = true)
+            )
+            .assertExists()
+        tap("cancel")
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+        tap("write-submit")
+        fake.failNext("forge.setIssueState", "forge_no_permission", "Commented. Refused\u202E")
+        tap("confirm")
+        testScheduler.runCurrent()
+        compose
+            .onNodeWithText(revealHidden("Commented. Refused\u202E").text, substring = true)
+            .assertExists()
+        tag("write-body").assertTextContains("")
+        tap("write-submit")
+        tap("confirm")
+        testScheduler.runCurrent()
+        assertFalse("comment" in fake.params("forge.setIssueState").last())
+        tag("write-REOPEN").performScrollTo().performClick()
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("open"), fake.params("forge.setIssueState").last()["state"])
+        assertEquals(1, fake.params("forge.addComment").size)
+    }
+
+    @Test
+    fun incompleteSetsRequireDeliberateReplacementAndClears() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("issue")
+        val incomplete = page.changed {
+            put(
+                "issue",
+                page.getValue("issue").jsonObject.changed {
+                    put("labelsMore", true)
+                    put("assigneesMore", true)
+                },
+            )
+        }
+        fake.forge.enqueue("issue", incomplete, incomplete)
+        issues()
+        for (field in listOf("LABELS", "ASSIGNEES", "MILESTONE")) {
+            tag("write-$field").performScrollTo().performClick()
+            testScheduler.runCurrent()
+            if (field != "MILESTONE") {
+                tag("write-submit").assertIsNotEnabled()
+                tag("remove-$field-0").assertDoesNotExist()
+            }
+            tag("clear-$field").performScrollTo().performClick()
+            tap("write-submit")
+            testScheduler.runCurrent()
+        }
+        assertEquals(JsonArray(emptyList()), fake.params("forge.setLabels").single()["labels"])
+        assertEquals(
+            JsonArray(emptyList()),
+            fake.params("forge.setAssignees").single()["assignees"],
+        )
+        assertEquals(JsonNull, fake.params("forge.setMilestone").single()["milestone"])
+    }
+
+    @Test
+    fun editLongTitleCutBodyAndPermissions() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("issue")
+        val issue = page.getValue("issue").jsonObject
+        val original = "t".repeat(300)
+        fake.forge.enqueue(
+            "issue",
+            page.changed {
+                put(
+                    "issue",
+                    issue.changed {
+                        put("title", original)
+                        put("cut", true)
+                    },
+                )
+            },
+            page.changed {
+                put(
+                    "issue",
+                    issue.changed {
+                        put(
+                            "viewer",
+                            buildJsonObject {
+                                put("canEdit", false)
+                                put("canComment", false)
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        issues()
+        tap("write-EDIT")
+        tag("write-title").assertTextContains(original)
+        tag("write-body").assertDoesNotExist()
+        tag("write-submit").assertIsNotEnabled()
+        fill("title", "t".repeat(257))
+        tag("write-title").assertTextContains(original)
+        fill("title", "changed")
+        tap("write-dismiss")
+        tap("write-EDIT")
+        tag("write-title").assertTextContains("changed")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertFalse("body" in fake.params("forge.editIssue").single())
+        tag("write-EDIT").assertDoesNotExist()
+        tag("write-COMMENT").assertDoesNotExist()
+        tap("write-CLOSE")
+        tag("write-body").assertDoesNotExist()
+    }
+
+    @Test
+    fun searchAndRemoveChildWithDismissal() = runTest {
+        val fake = browser()
+        issues()
+        tag("write-ADD").performScrollTo().performClick()
+        fill("number", "41")
+        tag("write-submit").assertIsNotEnabled()
+        fill("search", "q".repeat(256))
+        tag("find-issue").performScrollTo().performClick()
+        testScheduler.runCurrent()
+        tag("choose-41").assertDoesNotExist()
+        tag("choose-42").performScrollTo().performClick()
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(42), fake.params("forge.addSubIssue").single()["child"])
+        tag("write-remove-42").performScrollTo().performClick()
+        compose
+            .onNodeWithText(
+                "Remove #42 from the sub-issues of #41? This removes the link and leaves #42's state unchanged."
+            )
+            .assertExists()
+        tap("cancel")
+        assertTrue(fake.params("forge.removeSubIssue").isEmpty())
+        tag("write-remove-42").performScrollTo().performClick()
+        tap("confirm")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(42), fake.params("forge.removeSubIssue").single()["child"])
+    }
+
+    @Test
+    fun cancellationAndRerunsShowAcceptanceForUnchangedSummary() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("run")
+        val run = page.getValue("run").jsonObject
+        val failed = page.changed {
+            put(
+                "run",
+                run.changed {
+                    put("canCancel", false)
+                    put("canRerun", true)
+                    put("result", "failed")
+                },
+            )
+        }
+        fake.forge.enqueue(
+            "run",
+            page.changed { put("run", run.changed { put("workflow", "Build\u202E") }) },
+            failed,
+            failed,
+            failed,
+        )
+        tap("forge-RUNS")
+        testScheduler.runCurrent()
+        tap("forge-row-1001")
+        testScheduler.runCurrent()
+        tag("write-ALL").assertDoesNotExist()
+        tap("write-CANCEL")
+        compose.onNodeWithText("Cancel run #56?", substring = true).assertExists()
+        compose
+            .onNodeWithText(revealHidden("Build\u202E · Attempt 2").text, substring = true)
+            .assertExists()
+        tap("cancel")
+        assertTrue(fake.params("forge.cancelRun").isEmpty())
+        tap("write-CANCEL")
+        tap("confirm")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("1001"), fake.params("forge.cancelRun").single()["run"])
+        tag("write-CANCEL").assertDoesNotExist()
+        for (action in listOf("ALL", "FAILED")) {
+            tap("write-$action")
+            testScheduler.runCurrent()
+            compose.onNodeWithText("Rerun request accepted.").assertExists()
+            assertEquals(
+                JsonPrimitive(action == "FAILED"),
+                fake.params("forge.rerunRun").last()["failedOnly"],
+            )
+        }
+    }
+
+    @Test
+    fun markedDestinationsSuggestionsSelectionsAndRelatedIssues() = runTest {
+        val fake = browser()
+        val mark = "\u202E"
+        fun String.marked() = revealHidden(this).text
+        val account = fake.forge.example("account").changed { put("login", "me$mark") }
+        val issues = fake.forge.example("issues")
+        val repository =
+            issues.getValue("repository").jsonObject.changed {
+                put("owner", "org$mark")
+                put("name", "repo$mark")
+            }
+        val page = issues.changed { put("repository", repository) }
+        val choices = fake.forge.example("choices")
+        fake.forge.enqueue(
+            "choices",
+            choices.changed {
+                for ((field, key) in
+                    mapOf("labels" to "name", "assignable" to "login", "milestones" to "title")) {
+                    val part = choices.getValue(field).jsonObject
+                    val row =
+                        part.getValue("items").jsonArray.first().jsonObject.changed {
+                            put(key, field + mark)
+                        }
+                    put(
+                        field,
+                        part.changed {
+                            put("items", JsonArray(listOf(row)))
+                            put("more", true)
+                        },
+                    )
+                }
+            },
+        )
+        issues(false)
+        fake.forge.enqueue("account", account)
+        fake.forge.enqueue("issues", page, page)
+        tap("forge-refresh")
+        testScheduler.runCurrent()
+        tap("write-CREATE")
+        testScheduler.runCurrent()
+        compose
+            .onNode(
+                hasAnyAncestor(hasTestTag("write-fields")) and
+                    hasText("org$mark/repo$mark · me$mark".marked(), substring = true)
+            )
+            .assertExists()
+        for ((field, name) in mapOf("LABELS" to "labels", "ASSIGNEES" to "assignable")) {
+            val label = (name + mark).marked()
+            tag("choose-$field-0").performScrollTo().assertTextContains(label).performClick()
+            tag("remove-$field-0").assertTextContains(label, substring = true)
+            compose
+                .onNodeWithText("More ${field.lowercase()} available.", substring = true)
+                .assertExists()
+        }
+        tag("milestone-2")
+            .performScrollTo()
+            .assertTextContains("milestones$mark".marked(), substring = true)
+            .performClick()
+        compose.onNodeWithText("More milestones available.", substring = true).assertExists()
+        tag("find-issue").performScrollTo().performClick()
+        testScheduler.runCurrent()
+        tag("choose-41").assertExists()
+        tap("write-dismiss")
+        assertTrue(fake.params("forge.createIssue").isEmpty())
+    }
+
+    @Test
+    fun pausedWriteChecksTheSameForegroundAndVersionOnTheWorker() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project("project")))
+        fake.connect()
+        testScheduler.runCurrent()
+        val worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
+        val sessions =
+            MachineSessions(
+                fake,
+                "work",
+                backgroundScope,
+                kotlinx.coroutines.flow.MutableStateFlow(null),
+                worker,
+            )
+        sessions.forge.open(
+            "project",
+            io.github.wilsonwan.whaleshark.protocol.ForgeTab.ISSUES,
+            "41",
+        )
+        testScheduler.runCurrent()
+        val store = sessions.forge.store!!
+        var unlocked = true
+        store.foreground { unlocked }
+        store.begin(io.github.wilsonwan.whaleshark.forge.ForgeOperation.CLOSE, store.state.value)
+        val draft = store.state.value.form!!
+        store.submit(draft)
+        worker.paused = true
+        store.confirm(store.state.value.question!!)
+        testScheduler.runCurrent()
+        unlocked = false
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+        assertEquals("Nothing was sent.", store.state.value.notice)
+        unlocked = true
+        store.submit(draft)
+        val old = store.state.value.question!!
+        store.update(draft, draft.copy(reason = "not-planned"))
+        assertNull(store.state.value.question)
+        store.confirm(old)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+        sessions.cancel()
+    }
+
+    @Test
+    fun screenBoundsDraftSlotsAndLeavesInterveningTextAlone() = runTest {
+        val fake = browser()
+        issues()
+        val store = shell.machines.value!!.single().sessions!!.forge.store!!
+        for (i in 1..32) {
+            store.open(i.toString())
+            testScheduler.runCurrent()
+            store.begin(
+                io.github.wilsonwan.whaleshark.forge.ForgeOperation.COMMENT,
+                store.state.value,
+            )
+            val form = store.state.value.form!!
+            store.update(form, form.copy(body = "Draft $i"))
+            store.cancelForm()
+        }
+        tap("write-EDIT")
+        compose.onNodeWithText("All 32 draft slots are in use").assertExists()
+        tap("discard-0")
+        tap("write-COMMENT")
+        tag("write-body").assertTextContains("Draft 32")
+        val gate = fake.hold("forge.addComment")
+        tap("write-submit")
+        testScheduler.runCurrent()
+        tag("write-submit").assertIsNotEnabled()
+        fill("body", "later")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        tag("write-body").assertTextContains("later")
+        assertEquals(1, fake.params("forge.addComment").size)
+    }
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import {
   eventExamples,
+  forgeCommentFooter,
   messageExamples,
   methodExamples,
   protocolMajor,
@@ -32,6 +33,7 @@ function runEntry(out: string): Buffer {
 
 test("the export holds the major, the limits, the states and every example of every name", () => {
   const exported = JSON.parse(exportText());
+  expect(exported.forgeCommentFooter).toBe(forgeCommentFooter);
   expect(exported.protocolMajor).toBe(protocolMajor);
   expect(exported.limits).toEqual({
     maxFrameLength: 16 * 1024 * 1024,

@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
@@ -117,6 +118,7 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
                             method == SessionMethods.upload &&
                                 error.code == ErrorCodes.STORAGE_FULL ->
                                 "The machine has no room for this attachment."
+                            method in ForgeWrites.methods -> forgeMessage(error.message)
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')
                             error.code == ErrorCodes.REQUEST_CLOSED ->
@@ -142,5 +144,20 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
             }
         }
         return null
+    }
+}
+
+internal fun forgeMessage(text: String) = buildString {
+    var offset = 0
+    var count = 0
+    while (offset < text.length && count < 4000) {
+        val cp = text.codePointAt(offset)
+        offset += Character.charCount(cp)
+        count++
+        if (Character.isISOControl(cp) || cp in 0xd800..0xdfff) append('?') else appendCodePoint(cp)
+    }
+    if (offset < text.length) {
+        delete(offsetByCodePoints(length, -1), length)
+        append("…")
     }
 }

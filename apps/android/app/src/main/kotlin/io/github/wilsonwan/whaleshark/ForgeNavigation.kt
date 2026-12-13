@@ -29,7 +29,16 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
         )
             return
         last = project
-        store = ForgeStore(machine.link, machine.actions, machine.scope, project, tab, item)
+        store =
+            ForgeStore(
+                machine.link,
+                machine.actions,
+                machine.scope,
+                project,
+                tab,
+                item,
+                machine.drafts.forge,
+            )
     }
 
     fun back(): Boolean {

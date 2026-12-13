@@ -369,6 +369,17 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.createIssue",
+                "forge.editIssue",
+                "forge.setIssueState",
+                "forge.addComment",
+                "forge.setLabels",
+                "forge.setAssignees",
+                "forge.setMilestone",
+                "forge.addSubIssue",
+                "forge.removeSubIssue",
+                "forge.rerunRun",
+                "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
                 "forge.pullRequests",
@@ -433,6 +444,7 @@ class SessionExamplesTest {
             assertTrue(name, calls.isNotEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is ForgeChange,
                     is ForgeAccount,
                     is ForgePage,
                     is ForgeIssueResult,
@@ -591,6 +603,17 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.createIssue",
+                "forge.editIssue",
+                "forge.setIssueState",
+                "forge.addComment",
+                "forge.setLabels",
+                "forge.setAssignees",
+                "forge.setMilestone",
+                "forge.addSubIssue",
+                "forge.removeSubIssue",
+                "forge.rerunRun",
+                "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
                 "forge.pullRequests",
@@ -656,6 +679,56 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     fun number() = p.num("number").toInt()
     val cursor = p["cursor"]?.jsonPrimitive?.content
     return when (name) {
+        "forge.createIssue",
+        "forge.editIssue",
+        "forge.setIssueState",
+        "forge.addComment",
+        "forge.setLabels",
+        "forge.setAssignees",
+        "forge.setMilestone",
+        "forge.addSubIssue",
+        "forge.removeSubIssue",
+        "forge.rerunRun",
+        "forge.cancelRun" -> {
+            val r = p.obj("repository")
+            val d =
+                ForgeDestination(
+                    t.str("project"),
+                    ForgeRepository(r.str("forge"), r.str("owner"), r.str("name")),
+                    p.str("login"),
+                )
+            fun n(key: String) = p[key]?.jsonPrimitive?.longOrNull?.toInt()
+            fun names(key: String) = p.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+            fun value(key: String) = p[key]?.jsonPrimitive?.contentOrNull
+            when (name) {
+                "forge.createIssue" ->
+                    d.create(
+                        p.str("title"),
+                        p.str("body"),
+                        names("labels"),
+                        names("assignees"),
+                        n("milestone"),
+                        n("parent"),
+                    )
+                "forge.editIssue" ->
+                    d.edit(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.setIssueState" ->
+                    d.state(
+                        number(),
+                        p.str("state") == "closed",
+                        value("reason"),
+                        n("duplicateOf"),
+                        value("comment"),
+                    )
+                "forge.addComment" -> d.comment(number(), p.str("body"))
+                "forge.setLabels" -> d.labels(number(), names("labels"))
+                "forge.setAssignees" -> d.assignees(number(), names("assignees"))
+                "forge.setMilestone" -> d.milestone(number(), n("milestone"))
+                "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
+                "forge.cancelRun" -> d.cancel(p.str("run"))
+                else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
+            }
+        }
         "forge.choices" -> forgeChoices(target, refresh)
         "forge.issue" -> forgeIssue(target, number(), refresh)
         "forge.comments" -> forgeComments(target, number(), cursor)

@@ -1,0 +1,472 @@
+package io.github.wilsonwan.whaleshark
+
+import android.app.KeyguardManager
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.input.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.wilsonwan.whaleshark.forge.*
+import io.github.wilsonwan.whaleshark.protocol.*
+
+@Composable
+private fun Announcement(text: String) {
+    Text(
+        revealHidden(text.forgePlain()),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("forge-announcement"),
+        inlineContent = marks,
+    )
+}
+
+private fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
+
+@Composable
+internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolean) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val guard = LocalContext.current.getSystemService(KeyguardManager::class.java)
+    val current by rememberUpdatedState(active)
+    DisposableEffect(store, lifecycle) {
+        fun bind() {
+            if (lifecycle.currentState == Lifecycle.State.RESUMED)
+                store.foreground {
+                    current() &&
+                        lifecycle.currentStateFlow.value == Lifecycle.State.RESUMED &&
+                        !guard.isDeviceLocked &&
+                        !guard.isKeyguardLocked
+                }
+            else store.foreground(null)
+        }
+        val observer = LifecycleEventObserver { _, _ -> bind() }
+        lifecycle.addObserver(observer)
+        bind()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            store.foreground(null)
+        }
+    }
+    val pending by store.work.pending.collectAsState()
+    val cooling by store.work.cooldown.collectAsState()
+    val place = store.place(view)
+    val busy = place != null && pending.any { it.conflicts(place) }
+    val enabled = store.ready(view) && !busy
+    var returnTo by remember(store, place, view.version) { mutableStateOf<String?>(null) }
+    val modal = view.form != null || view.question != null || view.full
+    if (view.form == null && place != null && ForgeOperation.entries.any(view::offers)) {
+        @Composable
+        fun Control(action: ForgeOperation, child: Int? = null) {
+            val tag = if (child == null) "write-$action" else "write-remove-$child"
+            val focus = remember(tag) { FocusRequester() }
+            if (!modal && returnTo == tag)
+                LaunchedEffect(tag) {
+                    withFrameNanos {}
+                    if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
+                    returnTo = null
+                }
+            Box(Modifier.focusRequester(focus)) {
+                Action(if (child == null) action.label else "Remove #$child", tag, enabled) {
+                    store.begin(action, view, child)
+                    if (action.question || action.draft) returnTo = tag
+                }
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            for (action in ForgeOperation.entries.filter(view::offers)) {
+                if (action == ForgeOperation.REMOVE) {
+                    for (child in view.detail?.subIssueItems.orEmpty()) Control(
+                        action,
+                        child.number,
+                    )
+                } else Control(action)
+            }
+            Revealed(place.destination.label().forgePlain())
+        }
+    }
+    @Composable
+    fun Status() {
+        if (busy) Announcement("Sending…")
+        if (place != null && place.machine in cooling)
+            Announcement("Rate limited. Wait before trying again.")
+        view.notice?.let {
+            Box(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
+                Announcement(it)
+            }
+        }
+        if (
+            view.stale ||
+                view.form != null && view.login == null ||
+                view.notice != null && view.errors.isNotEmpty()
+        )
+            Action(
+                "Load again",
+                "write-refresh",
+                !busy && Part.ACCOUNT !in view.busy,
+                store::refresh,
+            )
+    }
+    if (view.form == null) Status()
+    if (view.full) {
+        val forms by store.work.drafts.collectAsState()
+        AlertDialog(
+            onDismissRequest = { store.cancelForm() },
+            title = { Text("All 32 draft slots are in use") },
+            text = {
+                LazyColumn {
+                    itemsIndexed(forms.values.toList()) { i, form ->
+                        Revealed(
+                            "${form.place.destination.project} · ${form.place.destination.label()} · ${form.action.label} ${form.place.item.orEmpty()}"
+                                .forgePlain()
+                        )
+                        Action("Discard draft", "discard-$i", form.place !in pending) {
+                            store.work.discard(form)
+                            store.cancelForm()
+                        }
+                    }
+                }
+            },
+            confirmButton = { Action("Back to drafts", "write-back") { store.cancelForm() } },
+        )
+    }
+    view.form?.let { form ->
+        key(form.key) {
+            val problem = form.problem(view.detail)
+            val submit =
+                when (form.action) {
+                    ForgeOperation.EDIT -> "Save"
+                    ForgeOperation.CREATE -> "Create issue"
+                    ForgeOperation.LABELS,
+                    ForgeOperation.ASSIGNEES,
+                    ForgeOperation.MILESTONE -> "Apply"
+                    else -> form.action.label
+                }
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxWidth().fillMaxHeight().padding(16.dp)) {
+                    Header(form.action.label)
+                    Status()
+                    Column(
+                        Modifier.weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("write-fields")
+                    ) {
+                        Revealed(
+                            "${form.place.destination.label()} ${form.place.item?.let{"#$it"}.orEmpty()}"
+                                .forgePlain()
+                        )
+                        Editor(store, view, form, enabled)
+                        if (problem != null) Announcement(problem)
+                        Action("Discard draft", "write-discard", !busy) { store.cancelForm(true) }
+                    }
+                    Row {
+                        Action("Cancel", "write-dismiss") { store.cancelForm() }
+                        Action(
+                            submit,
+                            "write-submit",
+                            view.question == null &&
+                                enabled &&
+                                problem == null &&
+                                view.offers(form.action),
+                        ) {
+                            store.submit(form, view)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    view.question?.let { request ->
+        val form = request.form
+        val run = view.selection.run?.summary
+        val question =
+            when (form.action) {
+                ForgeOperation.CLOSE ->
+                    buildString {
+                        appendLine("Close issue #${form.number}?")
+                        appendLine("Reason · ${form.reason}")
+                        if (form.reason == "duplicate") appendLine("Duplicate of #${form.related}")
+                        if (form.body.isNotEmpty())
+                            appendLine("The comment posts first.\n${form.body}")
+                    }
+                ForgeOperation.REMOVE ->
+                    "Remove #${form.related} from the sub-issues of #${form.number}? This removes the link and leaves #${form.related}'s state unchanged."
+                else ->
+                    "Cancel run #${run?.number}?\n${run?.workflow} · Attempt ${run?.attempt}\nCancellation requests a stop."
+            }
+        AlertDialog(
+            onDismissRequest = store::dismissQuestion,
+            title = { Text(form.action.label) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).testTag("write-question")) {
+                    Revealed(question.forgePlain())
+                    Revealed(form.place.destination.label().forgePlain())
+                }
+            },
+            confirmButton = {
+                Action(form.action.label, "confirm", enabled) { store.confirm(request) }
+            },
+            dismissButton = { Action("Cancel", "cancel", onClick = store::dismissQuestion) },
+        )
+    }
+}
+
+@Composable
+private fun WriteField(
+    form: ForgeForm,
+    edit: (ForgeForm) -> Unit,
+    label: String,
+    tag: String,
+    value: String,
+    limit: Int,
+    lines: Boolean = false,
+    change: (String) -> ForgeForm,
+) {
+
+    val state = remember { TextFieldState(value) }
+    LaunchedEffect(value) {
+        if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    OutlinedTextField(
+        state,
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("write-$tag").semantics {
+            contentDescription = label
+        },
+        inputTransformation = {
+            val text = asCharSequence().toString()
+            val error =
+                when {
+                    text.codePointCount(0, text.length) > limit ->
+                        "The edit exceeds $limit characters."
+                    '\u0000' in text -> "Remove NUL characters."
+                    !lines && text.any { it in "\r\n\u0085\u2028\u2029" } -> "Use one line."
+                    else -> null
+                }
+            if (error == null) edit(change(text).copy(refusals = form.refusals - tag))
+            else {
+                revertAllChanges()
+                edit(form.copy(refusals = form.refusals + (tag to error)))
+            }
+        },
+        outputTransformation = {
+            for (i in length - 1 downTo 0) {
+                val c = charAt(i)
+                if (c in hiddenCharacters) replace(i, i + 1, hiddenMark(c))
+            }
+        },
+        label = { Text(label) },
+        lineLimits =
+            if (lines) TextFieldLineLimits.MultiLine(maxHeightInLines = 10)
+            else TextFieldLineLimits.SingleLine,
+    )
+
+    val left = limit - value.codePointCount(0, value.length)
+    if (left <= 1000 && tag in setOf("title", "body"))
+        Text(
+            if (left >= 0) "$left characters remaining"
+            else "The existing title is too long. Leave it unchanged or enter a shorter title."
+        )
+}
+
+@Composable
+private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: Boolean) {
+    fun edit(next: ForgeForm) = store.update(form, next)
+    val action = form.action
+    val comment = action == ForgeOperation.COMMENT || action == ForgeOperation.CLOSE
+    val issue = view.detail
+    if (
+        action == ForgeOperation.EDIT &&
+            issue != null &&
+            (form.original != Original(issue) || form.conflict)
+    ) {
+        Revealed("Current title · ${issue.title}".forgePlain())
+        Revealed("Current body · ${issue.body}".forgePlain())
+        if (issue.cut) Text("The current body is incomplete.")
+        Action(
+            "Apply edits to this version",
+            "write-compare",
+            enabled && !(issue.cut && form.body != form.original?.body.orEmpty()),
+        ) {
+            edit(form.compare(issue))
+        }
+    }
+    if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT)
+        WriteField(form, ::edit, "Title", "title", form.title, 256) { form.copy(title = it) }
+    if (action == ForgeOperation.CLOSE) {
+        Text("The optional comment posts first.")
+        for (reason in listOf("completed", "not-planned", "duplicate")) Action(
+            (if (form.reason == reason) "✓ " else "") +
+                reason.replace('-', ' ').replaceFirstChar(Char::uppercase),
+            "write-$reason",
+        ) {
+            edit(form.copy(reason = reason))
+        }
+    }
+    if (action == ForgeOperation.EDIT && form.original?.cut == true)
+        Text("Only part of the body was read. You can edit the title.")
+    else if (
+        action == ForgeOperation.CREATE ||
+            action == ForgeOperation.EDIT ||
+            comment && (issue?.viewer?.canComment == true || form.body.isNotEmpty())
+    ) {
+        var preview by remember { mutableStateOf(false) }
+        Row {
+            Action("Write", "write-text") { preview = false }
+            Action("Preview", "write-preview") { preview = true }
+        }
+        if (preview)
+            Markdown(
+                MarkdownSource(
+                    "forge-preview",
+                    listOf("draft" to form.revision),
+                    form.body,
+                    false,
+                    true,
+                ),
+                remember { MarkdownCache() },
+            ) {}
+        else
+            WriteField(
+                form,
+                ::edit,
+                if (comment) "Comment" else "Body",
+                "body",
+                form.body,
+                if (comment) ProtocolLimits.MAX_FORGE_COMMENT_LENGTH else 65536,
+                true,
+            ) {
+                form.copy(body = it)
+            }
+        if (comment) Text("Whaleshark adds a line saying this was sent from Whaleshark.")
+    }
+    if (
+        action in
+            setOf(
+                ForgeOperation.CREATE,
+                ForgeOperation.LABELS,
+                ForgeOperation.ASSIGNEES,
+                ForgeOperation.MILESTONE,
+            )
+    ) {
+        ForgeStatus(store, view, Part.CHOICES, enabled)
+        if (action != ForgeOperation.CREATE)
+            Text("Apply replaces the entire field. Clear removes all values.")
+        if (!form.complete)
+            Text("Only part of the current set was read. Choose all values to keep or clear it.")
+        for (field in
+            listOf(ForgeOperation.LABELS, ForgeOperation.ASSIGNEES, ForgeOperation.MILESTONE)) if (
+            action == field || action == ForgeOperation.CREATE
+        )
+            key(field) { Choices(form, field, view.choices, ::edit) }
+    }
+    if (
+        action == ForgeOperation.CREATE ||
+            action == ForgeOperation.ADD ||
+            action == ForgeOperation.CLOSE && form.reason == "duplicate"
+    ) {
+        val label =
+            when (action) {
+                ForgeOperation.CREATE -> "Sub-issue of"
+                ForgeOperation.ADD -> "Child issue"
+                else -> "Duplicate of"
+            }
+        WriteField(form, ::edit, label, "number", form.related, 10) { form.copy(related = it) }
+        WriteField(form, ::edit, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
+            form.copy(searches = form.searches + ("issue" to it))
+        }
+        Action("Search issues", "find-issue", enabled) { store.related(form) }
+        ForgeStatus(store, view, Part.RELATED, enabled)
+        view.related?.let { page ->
+            for (row in page.items) ForgeButton("#${row.key} ${row.title}", "choose-${row.key}") {
+                edit(form.copy(related = row.key))
+            }
+            if (page.incomplete) Text("More issues may be available. Enter an issue number.")
+        }
+    }
+}
+
+@Composable
+private fun Choices(
+    form: ForgeForm,
+    field: ForgeOperation,
+    choices: ForgeChoices?,
+    edit: (ForgeForm) -> Unit,
+) {
+    val people = field == ForgeOperation.ASSIGNEES
+    val milestone = field == ForgeOperation.MILESTONE
+    val query = form.searches[field.name].orEmpty()
+    val selected = if (people) form.assignees else form.labels
+    val max =
+        when {
+            milestone -> 255
+            people -> 39
+            else -> 100
+        }
+    fun set(values: List<String>) {
+        val next = form.copy(complete = true, searches = form.searches - field.name)
+        edit(if (people) next.copy(assignees = values) else next.copy(labels = values))
+    }
+    WriteField(form, edit, "Find ${field.label.lowercase()}", "find-$field", query, max) {
+        form.copy(searches = form.searches + (field.name to it))
+    }
+    if (milestone) {
+        WriteField(form, edit, "Milestone number", "milestone", form.milestone, 10) {
+            form.copy(milestone = it)
+        }
+        LazyRow {
+            items(
+                choices?.milestones?.items.orEmpty().filter {
+                    it.title.lowercase().contains(query.lowercase())
+                }
+            ) { m ->
+                ForgeButton("#${m.number} ${m.title}", "milestone-${m.number}") {
+                    edit(form.copy(milestone = m.number.toString()))
+                }
+            }
+        }
+    } else {
+        val items =
+            if (people) choices?.assignable?.items.orEmpty().map { it.login }
+            else choices?.labels?.items.orEmpty().map { it.name }
+        fun valid(value: String) = validNames(selected + value, people)
+        LazyRow {
+            itemsIndexed(selected) { i, name ->
+                ForgeButton("Remove $name", "remove-$field-$i") { set(selected - name) }
+            }
+        }
+        LazyRow {
+            itemsIndexed(items.filter { it.lowercase().contains(query.lowercase()) }) { i, name ->
+                ForgeButton(name, "choose-$field-$i", valid(name)) { set(selected + name) }
+            }
+        }
+        Action(if (people) "Add exact login" else "Add exact label", "exact-$field", valid(query)) {
+            set(selected + query)
+        }
+        if (query.isNotEmpty() && !valid(query))
+            Text(
+                if (people) "Use at most 10 distinct logins without controls."
+                else "Use at most 50 distinct non-blank labels."
+            )
+        val login = form.place.destination.login
+        if (people) Action("Assign yourself", "write-self", valid(login)) { set(selected + login) }
+    }
+    if (
+        when {
+            people -> choices?.assignable?.more
+            milestone -> choices?.milestones?.more
+            else -> choices?.labels?.more
+        } == true
+    )
+        Text(
+            "More ${if(milestone)"milestones" else field.label.lowercase()} available. Enter an exact value."
+        )
+    Action("Clear ${field.label.lowercase()}", "clear-$field") {
+        if (milestone) edit(form.copy(milestone = "")) else set(emptyList())
+    }
+}
