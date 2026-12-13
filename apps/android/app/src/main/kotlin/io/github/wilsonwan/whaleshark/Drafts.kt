@@ -9,12 +9,17 @@ internal data class DraftKey(val machine: String, val session: String?)
 internal class Draft(
     val text: String = "",
     val attempted: Int? = null,
-    val attachments: List<Attachment> = emptyList(),
+    attachments: List<Attachment> = emptyList(),
+    val chips: List<UploadChip> = attachments.map(::UploadChip),
 ) {
+    val attachments
+        get() = chips.mapNotNull { it.ready }
+
+    fun withChips(next: List<UploadChip>) = Draft(text, attempted, chips = next)
+
     fun edit(value: String, limit: Int): Draft {
         val count = value.codePointCount(0, value.length)
-        return if (count > limit) Draft(text, count, attachments)
-        else Draft(value, attachments = attachments)
+        return if (count > limit) Draft(text, count, chips = chips) else Draft(value, chips = chips)
     }
 
     fun warning(subject: String, limit: Int) = attempted?.let {
@@ -28,26 +33,27 @@ internal class Draft(
     }
 
     val empty
-        get() = text.isEmpty() && attempted == null && attachments.isEmpty()
+        get() = text.isEmpty() && attempted == null && chips.isEmpty()
 
     val sendable
         get() =
             attempted == null &&
-                validMessage(text, attachments.isNotEmpty()) &&
+                chips.all { it.ready != null } &&
+                validMessage(text, chips.isNotEmpty()) &&
                 validAttachments(attachments)
 
     fun attachmentProblem(agent: Agent?): String? =
         when {
+            chips.any { it.state is ChipState.Waiting || it.state is ChipState.Uploading } ->
+                "Waiting for uploads"
+            chips.any { it.state is ChipState.Failed } -> "Remove the attachments that failed"
             !validAttachments(attachments) ->
                 "Check attachment sizes, duplicates and the 10 attachment limit."
-            attachments.any { it.kind == AttachmentKind.IMAGE } && agent?.images != true ->
-                "The agent does not offer images. Remove images to send."
-            attachments.any { it.kind == AttachmentKind.FILE } && agent?.files != true ->
-                "The agent does not offer files. Remove files to send."
+            chips.any { !agent.takes(it.kind) } -> INCOMPATIBLE
             else -> null
         }
 
-    fun without(ids: Set<String>) = Draft(text, attempted, attachments.filterNot { it.id in ids })
+    fun without(ids: Set<String>) = withChips(chips.filterNot { it.ready?.id in ids })
 }
 
 internal class Drafts {
@@ -108,10 +114,19 @@ internal class Drafts {
 
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
+    fun removeMachine(id: String) {
+        entries
+            .filterKeys { it.machine == id }
+            .values
+            .forEach { it.chips.forEach(UploadChip::discard) }
+        entries = entries.filterKeys { it.machine != id }
+        warnings.keys.removeAll { it.machine == id }
+    }
+
     operator fun set(key: DraftKey, draft: Draft) {
         if (reserved(key)) return
         val next = entries - key
-        entries =
+        val updated =
             when {
                 draft.empty -> next
                 next.size + reserved.size == 32 -> {
@@ -119,9 +134,12 @@ internal class Drafts {
                         next.keys.firstOrNull { candidate ->
                             !sending(candidate) && starts.none { it.protects(candidate) }
                         } ?: return
+                    next.getValue(oldest).chips.forEach(UploadChip::discard)
                     next - oldest + (key to draft)
                 }
                 else -> next + (key to draft)
             }
+        this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
+        entries = updated
     }
 }

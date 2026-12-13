@@ -34,6 +34,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
     val choices = form.choices(directory, list)
     val busy = form.pending != null
     val draft = choices.draft
+    val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val offline = if (connection == null) "Not connected to ${machine.entry.name}." else null
     val disabled =
@@ -49,6 +50,7 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                 connection?.let { sessions.models.offered(it, choices.agent.id) }
             ) -> "Waiting for the model list."
             warning != null -> warning
+            problem != null -> problem
             !draft.sendable -> "Enter a message."
             else -> null
         }
@@ -160,6 +162,8 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                 placeholder = "Describe a task or ask a question",
             )
             SuggestionList(form.input)
+            DraftAttachments(form.input, draft, busy)
+            problem?.let { MessageLine(it) }
             warning?.let { MessageLine(it) }
             form.failure?.let { MessageLine(it) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))

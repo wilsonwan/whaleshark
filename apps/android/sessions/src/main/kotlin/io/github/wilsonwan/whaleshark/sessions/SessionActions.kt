@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
@@ -27,7 +28,9 @@ import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +60,24 @@ class SessionActions(
     private val requests = RequestDetailsStore(client, owner, timelines)
     private val starting = AtomicBoolean()
     private val invalidText = Failure("Enter a message of 1 to 100,000 characters.")
+
+    suspend fun upload(
+        connection: Connected,
+        name: String,
+        size: Long,
+        open: () -> InputStream,
+        progress: (Long) -> Unit,
+    ): SessionResult<Attachment> =
+        withContext(dispatcher) {
+            if (client.online !== connection) return@withContext client.disconnected()
+            try {
+                client.upload(connection, Upload(name, size, open, progress))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Failure("Could not read the attachment. Attach the file again.")
+            }
+        }
 
     suspend fun open(session: String) = withContext(dispatcher) { timelines.open(session) }
 
@@ -96,11 +117,15 @@ class SessionActions(
         connection: Connected? = client.online,
         model: String? = null,
         thinkingLevel: String? = null,
+        attachments: List<Attachment> = emptyList(),
         onCreated: (String) -> Unit = {},
         eligible: () -> Boolean = { true },
     ): StartResult =
         withContext(dispatcher) {
-            if (!validMessage(text)) return@withContext StartResult.Refused(invalidText)
+            if (!validMessage(text, attachments.isNotEmpty()))
+                return@withContext StartResult.Refused(invalidText)
+            if (!validAttachments(attachments))
+                return@withContext StartResult.Refused(Failure("Check the message attachments."))
             if (!starting.compareAndSet(false, true))
                 return@withContext StartResult.Refused(Failure("A session is already starting."))
             try {
@@ -124,7 +149,8 @@ class SessionActions(
                         val id = result.value.id
                         onCreated(id)
                         val sent =
-                            if (connection === client.online) Writes(connection).send(id, text)
+                            if (connection === client.online)
+                                Writes(connection).send(id, text, attachments = attachments)
                             else client.disconnected()
                         StartResult.Started(id, sent as? Failure)
                     }

@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -12,27 +13,71 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
-internal fun Attachment.description() =
+private fun description(kind: AttachmentKind, name: String, size: Long) =
     "${if (kind == AttachmentKind.IMAGE) "Image" else "File"} · $name · $size bytes"
 
+internal fun Attachment.description() = description(kind, name, size)
+
 @Composable
-internal fun DraftAttachments(controls: ComposerState, draft: Draft, sending: Boolean) {
-    for (file in draft.attachments) {
+internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) {
+    val target = input.attachmentTarget()
+    if (target != null && !busy) {
+        AttachButton(target.agent.images, target.agent.files, target, { input.current(target) }) {
+            files,
+            errors ->
+            input.attach(target, files, errors)
+        }
+    }
+    for (error in input.attachmentErrors) MessageLine(revealHidden(error).text)
+    for ((index, chip) in draft.chips.withIndex()) key(chip) {
+        val state = chip.state
+        val status =
+            when (state) {
+                ChipState.Waiting -> "Waiting"
+                is ChipState.Uploading -> "Uploading ${state.bytes} of ${chip.size} bytes"
+                is ChipState.Failed -> "Failed"
+                is ChipState.Ready -> "Attachment ready"
+            }
+        val description = description(chip.kind, chip.name, chip.size)
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.secondaryContainer,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { Revealed(file.description()) }
-                TextButton(
-                    onClick = { controls.removeAttachment(draft, file) },
-                    enabled = !sending,
-                    modifier =
-                        Modifier.heightIn(min = 48.dp).semantics {
-                            contentDescription = "Remove ${revealHidden(file.name).text}"
+            Column(Modifier.padding(horizontal = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f).semantics(mergeDescendants = true) {
+                            if (state is ChipState.Ready) liveRegion = LiveRegionMode.Polite
+                        }
+                    ) {
+                        Revealed(description)
+                        Text(status, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(
+                        onClick = { input.remove(draft, chip) },
+                        enabled = !busy,
+                        modifier =
+                            Modifier.heightIn(min = 48.dp)
+                                .testTag("remove-attachment-$index")
+                                .semantics {
+                                    contentDescription = "Remove ${revealHidden(chip.name).text}"
+                                },
+                    ) {
+                        Text("Remove")
+                    }
+                }
+                if (state is ChipState.Failed) {
+                    MessageLine(revealHidden(state.message).text)
+                    TextButton(
+                        enabled = !busy && target != null,
+                        modifier =
+                            Modifier.heightIn(min = 48.dp).testTag("retry-attachment-$index"),
+                        onClick = {
+                            if (target != null) input.retry(target, chip)
                         },
-                ) {
-                    Text("Remove")
+                    ) {
+                        Text("Try again")
+                    }
                 }
             }
         }

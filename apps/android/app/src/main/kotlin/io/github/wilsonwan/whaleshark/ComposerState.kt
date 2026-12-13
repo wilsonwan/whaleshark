@@ -117,11 +117,6 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         }
     }
 
-    fun removeAttachment(shown: Draft, attachment: Attachment) {
-        if (busy(Operation.SEND) || draft !== shown) return
-        draft = shown.without(setOf(attachment.id))
-    }
-
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
         val operation = QueueOperation(this, connection, agent, entry, action)
         if (busy(Operation.UNQUEUE) || !operation.eligible()) return
@@ -216,7 +211,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         fun eligible() = live(connection)?.let(allowed) == true
         if (busy(operation) || !eligible()) return
         val dialog = contextFor
-        if (operation == Operation.SEND) machine.drafts.beginSend(key) else pending += operation
+        if (operation == Operation.SEND) {
+            input.invalidatePicker()
+            machine.drafts.beginSend(key)
+        } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
         failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {

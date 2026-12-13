@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -14,6 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -62,7 +65,18 @@ internal constructor(
     private val ended = CompletableDeferred<CarrierEnd>()
     private val lastErrors = TailBuffer(MAX_STDERR_BYTES)
     private val received = Channel<ByteArray>(Channel.RENDEZVOUS)
-    private val unsent = Channel<ByteArray>(Channel.UNLIMITED)
+
+    private class Write(
+        bytes: ByteArray,
+        val done: CompletableDeferred<Unit>? = null,
+        val started: (() -> Unit)? = null,
+    ) {
+        private val pending = AtomicReference(bytes)
+
+        fun take(): ByteArray? = pending.getAndSet(null)
+    }
+
+    private val unsent = Channel<Write>(Channel.UNLIMITED)
     private val unsentBytes = AtomicLong()
     private val errorReader: Job
 
@@ -90,13 +104,30 @@ internal constructor(
      * Queues [bytes] for the command's standard input and returns at once. Passing
      * [AttachLimits.unsentBytes] of bytes not yet sent ends the carrier.
      */
-    fun write(bytes: ByteArray) {
+    fun write(bytes: ByteArray) = enqueue(bytes, Write(bytes))
+
+    internal suspend fun writeFrame(bytes: ByteArray, started: (() -> Unit)?) {
+        val done = CompletableDeferred<Unit>(coroutineContext[Job])
+        val frame = Write(bytes, done, started)
+        enqueue(bytes, frame)
+        try {
+            select {
+                done.onAwait {}
+                ended.onAwait { throw ConnectionEndedException(it.message) }
+            }
+        } finally {
+            done.cancel()
+            frame.take()?.let { unsentBytes.addAndGet(-it.size.toLong()) }
+        }
+    }
+
+    private fun enqueue(bytes: ByteArray, write: Write) {
         if (ended.isCompleted) return
         if (unsentBytes.addAndGet(bytes.size.toLong()) > limits.unsentBytes) {
             end(CarrierEndReason.WriteQueueFull, "$name stopped reading what this app sends.")
             return
         }
-        unsent.trySend(bytes)
+        unsent.trySend(write)
     }
 
     fun close() {
@@ -153,9 +184,16 @@ internal constructor(
 
     private suspend fun send() {
         try {
-            for (bytes in unsent) {
+            for (write in unsent) {
+                val bytes = write.take() ?: continue
+                if (write.done?.isCancelled == true) {
+                    unsentBytes.addAndGet(-bytes.size.toLong())
+                    continue
+                }
+                write.started?.invoke()
                 command.write(bytes)
                 unsentBytes.addAndGet(-bytes.size.toLong())
+                write.done?.complete(Unit)
             }
         } catch (e: CancellationException) {
             throw e

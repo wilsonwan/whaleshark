@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.milliseconds
@@ -110,6 +111,74 @@ internal class MessageInput(
     val draft
         get() = machine.drafts[key]
 
+    private var revision by mutableIntStateOf(0)
+    var attachmentErrors by mutableStateOf(emptyList<String>())
+        private set
+
+    fun invalidatePicker() {
+        revision++
+        attachmentErrors = emptyList()
+    }
+
+    fun attachmentTarget(): AttachmentTarget? {
+        if (!machine.scope.isActive || !editable() || machine.drafts.sending(key)) return null
+        val connection = machine.connection ?: return null
+        val location = target(connection) ?: return null
+        val agent = machine.agents.agent(connection, location.agent ?: return null) ?: return null
+        if (!agent.files && !agent.images) return null
+        return AttachmentTarget(this, connection, location, agent, draft, revision)
+    }
+
+    fun current(shown: AttachmentTarget) =
+        machine.connection === shown.connection && shown == attachmentTarget()
+
+    fun attach(shown: AttachmentTarget, files: List<PickedFile>, errors: List<String>) {
+        if (!current(shown)) {
+            files.forEach { it.release() }
+            return
+        }
+        invalidatePicker()
+        val accepted = draft.chips.toMutableList()
+        val messages = errors.toMutableList()
+        for (file in files) {
+            val chip = UploadChip(file)
+            val reason = chip.rejection(accepted, shown.agent)
+            if (reason == null) accepted.add(chip)
+            else {
+                messages.add(cutMessage("$reason ${chip.name}"))
+                chip.discard()
+            }
+        }
+        val added = accepted.drop(draft.chips.size)
+        if (added.isNotEmpty()) {
+            dismiss()
+            val updated = draft.withChips(accepted)
+            machine.drafts[key] = updated
+            if (draft === updated) added.forEach { it.upload(machine, shown.connection) }
+            else {
+                added.forEach(UploadChip::discard)
+                messages.add("All draft slots are busy. Try again.")
+            }
+        }
+        attachmentErrors = messages
+    }
+
+    fun retry(shown: AttachmentTarget, chip: UploadChip) {
+        if (!current(shown) || chip !in draft.chips || chip.state !is ChipState.Failed) return
+        val problem = chip.rejection(draft.chips - chip, shown.agent)
+        attachmentErrors =
+            if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))
+        if (problem == null) chip.upload(machine, shown.connection)
+    }
+
+    fun remove(shown: Draft, chip: UploadChip) {
+        if (!editable() || machine.drafts.sending(key) || draft !== shown || chip !in shown.chips)
+            return
+        dismiss()
+        attachmentErrors = emptyList()
+        machine.drafts[key] = shown.withChips(shown.chips - chip)
+    }
+
     private var selection by mutableStateOf<TextRange?>(null)
     private var composition by mutableStateOf<TextRange?>(null)
     val value
@@ -179,7 +248,10 @@ internal class MessageInput(
     }
 
     fun edit(text: String) {
-        if (editable()) machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
+        if (editable()) {
+            invalidatePicker()
+            machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
+        }
     }
 
     fun change(next: TextFieldValue) {

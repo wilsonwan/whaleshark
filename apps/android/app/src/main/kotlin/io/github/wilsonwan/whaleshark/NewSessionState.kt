@@ -22,7 +22,10 @@ internal data class StartChoices(
     val draft: Draft,
     val choice: ModelChoice,
     val epoch: String?,
-)
+) {
+    val attachmentProblem
+        get() = draft.attachmentProblem(agent)
+}
 
 internal class NewSessionState(private val machine: MachineSessions) {
     private val key = DraftKey(machine.machineId, null)
@@ -74,6 +77,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
 
     fun open(filter: String?) {
         input.dismiss()
+        input.invalidatePicker()
         visit++
         opened = true
         destination = null
@@ -212,6 +216,8 @@ internal class NewSessionState(private val machine: MachineSessions) {
             val snapshot = directory
             val read = agents.current(connection) as? SessionResult.Success ?: return false
             return machine.connection === connection &&
+                sent.draft === machine.drafts[key] &&
+                sent.attachmentProblem == null &&
                 projectId == project &&
                 EntityKey("project", project) in snapshot.entities &&
                 agentId == agent.id &&
@@ -230,6 +236,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                 !eligible()
         )
             return
+        input.invalidatePicker()
         val origin = visit
         lastAgent = agent.id
         input.focus(false)
@@ -243,6 +250,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                         project = project,
                         agent = agent.id,
                         text = sent.draft.text,
+                        attachments = sent.draft.attachments,
                         mode = sent.mode,
                         connection = connection,
                         model = sent.choice.model,
@@ -291,7 +299,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             val message =
                 if (error.replyLost)
                     "The message may have arrived. Check the conversation before sending again."
-                else error.message
+                else if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
             if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
                 failure =
                     "$message The session already has a draft. Your first message is still in New session."
