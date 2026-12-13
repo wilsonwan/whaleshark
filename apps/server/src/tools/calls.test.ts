@@ -76,6 +76,17 @@ describe("the session token", () => {
     expect(one).not.toBe(two);
   });
 
+  test("finds only live grants at every position in a longer value", () => {
+    const store = new TokenStore();
+    const { token, grant } = store.issue("a", 0);
+    for (const text of [token, token + "x", "x" + token, "a/" + token + "/b", "x" + token + "x"])
+      expect(store.contains(text)).toBe(true);
+    expect(store.contains(token.slice(1))).toBe(false);
+    expect(store.contains("a".repeat(100))).toBe(false);
+    store.remove(grant);
+    expect(store.contains(token)).toBe(false);
+  });
+
   test("the store holds only the SHA-256 hashes of its tokens", () => {
     const tokens = new TokenStore();
     const issued = [tokens.issue("a", 0).token, tokens.issue("b", 0).token];
@@ -288,7 +299,7 @@ describe("find_tools", () => {
 
   test("names the catalogue's areas in its description", () => {
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
-      "The catalogue has tools for: secrets, messages, terminals, sessions, subagents, tests.",
+      "The catalogue has tools for: secrets, messages, terminals, sessions, subagents, settings, tests.",
     );
     expect(catalogueOf(testTools()).entries.get("find_tools")?.description).toContain(
       `Returns up to ${maxMatches} matches`,

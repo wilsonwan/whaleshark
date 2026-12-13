@@ -66,7 +66,7 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         }
 
     val input =
-        MessageInput(machine, key, { !reserved }) { connection ->
+        MessageInput(machine, key, { !reserved }, { session()?.agent }) { connection ->
             live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
         }
 
@@ -115,11 +115,6 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         write(connection, Operation.SEND, ::eligible, sent, agent, action) {
             send(id, sent.text, action.delivery, sent.attachments)
         }
-    }
-
-    fun removeAttachment(shown: Draft, attachment: Attachment) {
-        if (busy(Operation.SEND) || draft !== shown) return
-        draft = shown.without(setOf(attachment.id))
     }
 
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
@@ -216,7 +211,10 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
         fun eligible() = live(connection)?.let(allowed) == true
         if (busy(operation) || !eligible()) return
         val dialog = contextFor
-        if (operation == Operation.SEND) machine.drafts.beginSend(key) else pending += operation
+        if (operation == Operation.SEND) {
+            input.invalidatePicker()
+            machine.drafts.beginSend(key)
+        } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
         failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {

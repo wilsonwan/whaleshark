@@ -296,6 +296,84 @@ class NewSessionTest {
     }
 
     @Test
+    fun firstSendMovesTheSubmittedAttachmentsOnlyAfterCreation() = runTest {
+        for (occupied in listOf(true, false)) {
+            val fake = FakeMachine(backgroundScope)
+            fake.connect()
+            fake.capabilities("files")
+            val machine = owner(fake)
+            val input = machine.newSession.input
+            val upload = fake.hold("attachments.upload")
+            input.add(picked("first"), picked("second"))
+            machine.tap()
+            testScheduler.runCurrent()
+            assertTrue(fake.params("sessions.start").isEmpty())
+            upload.complete(Unit)
+            testScheduler.runCurrent()
+            val sent = input.draft
+            val gate = fake.hold("sessions.send")
+            fake.failNext("sessions.send", "not_found", "Attach again.")
+            repeat(2) { machine.tap() }
+            testScheduler.runCurrent()
+            val params = fake.params("sessions.start").single()
+            assertFalse("text" in params)
+            assertFalse("attachments" in params)
+            assertEquals(
+                sendMessage("s-3", "first", attachments = listOf("upload-1", "upload-2")).params,
+                fake.params("sessions.send").single(),
+            )
+            input.remove(sent, sent.chips.first())
+            input.edit("ignored")
+            assertSame(sent, input.draft)
+            val destination = DraftKey(machine.machineId, "s-3")
+            val other =
+                Draft(attachments = listOf(Attachment("old", AttachmentKind.FILE, "file", 1, null)))
+            if (occupied) machine.drafts[destination] = other
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            if (occupied) {
+                assertSame(sent, input.draft)
+                assertSame(other, machine.drafts[destination])
+                assertTrue(machine.newSession.failure!!.contains("still in New session"))
+            } else {
+                assertTrue(input.draft.empty)
+                assertSame(sent, machine.drafts[destination])
+            }
+        }
+    }
+
+    @Test
+    fun startRefusalAndLostReplyKeepChipsAndInvalidatePendingPicks() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val machine = owner(fake)
+        val input = machine.newSession.input
+        input.edit("")
+        input.add(picked("only"))
+        testScheduler.runCurrent()
+        val sent = input.draft
+        val target = input.attachmentTarget()!!
+        fake.failNext("sessions.start", "internal", "later")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertFalse(input.current(target))
+        assertSame(sent, input.draft)
+        val gate = fake.hold("sessions.start")
+        machine.tap()
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertSame(sent, input.draft)
+        assertEquals(2, fake.params("sessions.start").size)
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertEquals(1, fake.params("attachments.upload").size)
+    }
+
+    @Test
     fun lostSendKeepsBothDraftsWhenOccupiedAndNeverReplays() = runTest {
         val chips = listOf(Attachment("a", AttachmentKind.FILE, "log", 123, null))
         val cases =
@@ -594,5 +672,30 @@ class NewSessionTest {
         drafts[extra] = Draft("extra")
         assertEquals("", drafts[keys.last()].text)
         assertEquals("extra", drafts[extra].text)
+    }
+
+    @Test
+    fun firstSendRechecksCapabilitiesAfterCreation() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("images", "files")
+        val machine = owner(fake)
+        val input = machine.newSession.input
+        input.add(picked("report"))
+        testScheduler.runCurrent()
+        val submitted = input.draft
+        val gate = fake.hold("sessions.start")
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.start").size)
+        fake.capabilities("images")
+        machine.agents.refresh(machine.connection!!)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        val id = checkNotNull(machine.newSession.destination)
+        assertSame(submitted, machine.drafts[DraftKey(machine.machineId, id)])
+        assertTrue(input.draft.empty)
     }
 }

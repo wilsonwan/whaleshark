@@ -6,7 +6,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { projectTrusts, trustNames, type ProjectTrust } from "../permissions/modes";
 import { SourceProvider, useSource, useSourceState } from "../sessions/data";
 import type { Project } from "../sessions/model";
-import { openAddProject, revealed, useOverlays } from "../shell/overlays";
+import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
@@ -93,6 +93,7 @@ export function ProjectsPage() {
 const trustItems = projectTrusts.map((trust) => ({ value: trust, label: trustNames[trust] }));
 
 function ProjectRow({ project, sessions }: { project: Project; sessions: number }) {
+  const source = useSource();
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
   const [renaming, setRenaming] = useState(false);
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
@@ -136,6 +137,12 @@ function ProjectRow({ project, sessions }: { project: Project; sessions: number 
             onFailure={setTrustFailure}
           />
         )}
+        <Button
+          aria-describedby={renaming ? undefined : nameId}
+          onClick={() => openWordList(project.machine, project.id, source.routeKey)}
+        >
+          Word list
+        </Button>
         {renaming ? null : (
           <Button
             ref={rename}

@@ -416,6 +416,15 @@ test.each(["terminal", "wrong-content", "wrong-update", "level-change"] as const
   },
 );
 
+test("title authentication carries the fixed metadata", async () => {
+  const adapter = agent(
+    { authMethod: "silent", authMeta: { headless: true } },
+    { listing: "auth-meta" },
+  );
+  await expect(adapter.title?.(options())).resolves.toBe("Repair the pipeline");
+  expect(reports().find((row) => row.event === "new")).toMatchObject({ authenticated: true });
+});
+
 test("a title prompt preserves Unicode line and paragraph separators", async () => {
   const message = "one\u2028two\u2029three";
   const job = options(message, AbortSignal.timeout(wait.timeout));

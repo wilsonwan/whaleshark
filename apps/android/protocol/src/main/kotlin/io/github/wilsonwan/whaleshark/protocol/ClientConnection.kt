@@ -117,31 +117,34 @@ class ClientConnection(private val write: (ByteArray) -> Unit, appVersion: Strin
      * [MAX_WAITING_CALLS] calls already wait. Cancelling drops the waiting call; its reply is
      * ignored.
      */
-    suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonObject =
-        suspendCancellableCoroutine { continuation ->
-            val sent =
-                synchronized(lock) {
-                    check(opened) { "Open the connection before calling" }
-                    val end = (mutableState.value as? ConnectionState.Ended)?.end
-                    when {
-                        end != null -> CallFailure.Ended(end)
-                        waiting.size >= MAX_WAITING_CALLS -> CallFailure.TooManyWaiting
-                        else -> {
-                            val id = nextId++
-                            write(encodeMessage(Request(id, method, params)))
-                            waiting[id] = Pending(method, continuation)
-                            id
-                        }
+    suspend fun call(
+        method: String,
+        params: JsonObject = JsonObject(emptyMap()),
+        enqueue: (ByteArray) -> Unit = write,
+    ): JsonObject = suspendCancellableCoroutine { continuation ->
+        val sent =
+            synchronized(lock) {
+                check(opened) { "Open the connection before calling" }
+                val end = (mutableState.value as? ConnectionState.Ended)?.end
+                when {
+                    end != null -> CallFailure.Ended(end)
+                    waiting.size >= MAX_WAITING_CALLS -> CallFailure.TooManyWaiting
+                    else -> {
+                        val id = nextId++
+                        enqueue(encodeMessage(Request(id, method, params)))
+                        waiting[id] = Pending(method, continuation)
+                        id
                     }
                 }
-            when (sent) {
-                is CallFailure -> continuation.resumeWithException(CallException(sent))
-                is Long ->
-                    continuation.invokeOnCancellation {
-                        synchronized(lock) { waiting.remove(sent) }
-                    }
             }
+        when (sent) {
+            is CallFailure -> continuation.resumeWithException(CallException(sent))
+            is Long ->
+                continuation.invokeOnCancellation {
+                    synchronized(lock) { waiting.remove(sent) }
+                }
         }
+    }
 
     suspend fun ping() {
         call("ping")

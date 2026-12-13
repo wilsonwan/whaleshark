@@ -1,3 +1,4 @@
+import { UpdateSettings } from "../update/Updates";
 import { ForwardSetting } from "./ForwardSetting";
 import { appVersionLabel } from "./app-version";
 import { useDesktop } from "../connection/ServerSetup";
@@ -174,6 +175,7 @@ export function GeneralPage() {
       </SettingsGroup>
       <SecurityDefaults />
       <MachineWorktrees />
+      <UpdateSettings />
       {app && (
         <SettingsGroup title="About">
           <SettingsRow

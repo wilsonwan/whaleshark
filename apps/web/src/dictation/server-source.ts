@@ -1,4 +1,5 @@
 import type { MethodName, Params, Result } from "@whaleshark/protocol";
+import { wordListCache } from "./word-list-cache";
 import { browserMicrophone } from "./microphone";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
@@ -35,9 +36,13 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
   let stateSeen = false;
   const listeners = new Set<() => void>();
 
+  const lists = wordListCache((project) => request("dictation.wordList", { project }));
+
   function publish(next: DictationStatus) {
     if (JSON.stringify(next) === JSON.stringify(status)) return;
+    const reset = status.status !== next.status;
     status = next;
+    if (reset) lists.reset();
     for (const listener of listeners) listener();
   }
 
@@ -90,6 +95,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     if (
       event.name === "dictation.notice" ||
       event.name === "dictation.text" ||
+      event.name === "dictation.revised" ||
       event.name === "dictation.preview" ||
       event.name === "dictation.ended"
     ) {
@@ -102,6 +108,10 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       const { listener } = active;
       if (event.name === "dictation.ended") active = undefined;
       listener(event);
+      return;
+    }
+    if (event.name === "dictation.wordListChanged") {
+      lists.changed(event.data.project);
       return;
     }
     if (event.name !== "dictation.changed") return;
@@ -129,7 +139,9 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         method === "dictation.removeKey" ||
         method === "dictation.consent" ||
         (method === "dictation.configure" &&
-          Object.keys(params).some((field) => field !== "device" && field !== "model")))
+          Object.keys(params).some(
+            (field) => field !== "device" && field !== "model" && field !== "cleanUp",
+          )))
     )
       return failed("Cloud dictation is unavailable.");
     const on = connection;
@@ -156,10 +168,15 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
   }
 
   return {
-    async begin(listener) {
+    wordList: lists.wordList,
+    addTerm: (params) => request("dictation.addTerm", params),
+    updateTerm: (params) => request("dictation.updateTerm", params),
+    removeTerm: (params) => request("dictation.removeTerm", params),
+    addHeardAs: (params) => request("dictation.addHeardAs", params),
+    async begin(listener, params) {
       const pending: { ended?: Ending } = {};
       opening.add(pending);
-      const reply = await request("dictation.begin", {});
+      const reply = await request("dictation.begin", params);
       opening.delete(pending);
       if (reply.ok) {
         const id = reply.value.dictation;
