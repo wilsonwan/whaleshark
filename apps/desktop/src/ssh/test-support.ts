@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClientConnection } from "@whaleshark/protocol";
 import { vi } from "vite-plus/test";
-import type { ServerConnection } from "../server-connection";
+import { sshBackoff, type ServerConnection } from "../server-connection";
 import type { ConnectionState } from "../server-state";
 import type { MachineEntry } from "./entry";
 import type { Spawn } from "./run-limited";
@@ -132,6 +132,24 @@ export async function startServer(
       await exited;
     },
   };
+}
+
+export async function restartBeforeReconnect(
+  connection: ServerConnection,
+  server: ServerProcess,
+  dataDir: string,
+  home: string,
+): Promise<ServerProcess> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+  try {
+    await server.stop();
+    await untilState(connection, (state) => state.state === "not-running", "not-running");
+    const replacement = await startServer(dataDir, home);
+    vi.advanceTimersByTime(sshBackoff.firstWaitMs);
+    return replacement;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 const realSetTimeout = globalThis.setTimeout;
