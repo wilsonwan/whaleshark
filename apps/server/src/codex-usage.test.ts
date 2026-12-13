@@ -1,10 +1,11 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, UsageSoFar } from "./adapter.ts";
 import { CodexMapping } from "./codex-mapping.ts";
 import { standInModel } from "./codex-stand-in-scripts.ts";
+import { logsFolderName, rawLogFileName } from "./raw-log.ts";
 import { TestClock } from "./test-sessions.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import {
@@ -423,17 +424,29 @@ test("reports by session and model after calls, a live switch, reroute, compacti
   expect(await turn(peer, session, "usage")).toBe("done");
   expect((await entityData(peer, "session", session)).context).toEqual({ used: 50, limit: 4096 });
   const beforeSwitch = peer.events.length;
+  const agentLog = () => readFileSync(join(dataDir, logsFolderName, rawLogFileName), "utf8");
+  const offset = agentLog().length;
   await peer.client.call("sessions.send", { session, text: "usage-switch" });
   await vi.waitFor(
-    async () =>
-      expect(await timeline(peer, session)).toContainEqual(
-        expect.objectContaining({ text: "First call" }),
-      ),
+    () => {
+      const completed = agentLog()
+        .slice(offset)
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes(` ${session} {"method":"item/completed"`) &&
+            line.includes('"type":"agentMessage"'),
+        );
+      expect(completed).toBe(true);
+    },
     { timeout: 10000 },
   );
   await peer.client.call("sessions.setModel", { session, model: "large", thinkingLevel: "low" });
   writeFileSync(join(home, ".codex-stand-in", "release"), "");
   await waitForState(peer, session, "done", beforeSwitch);
+  expect(await timeline(peer, session)).toContainEqual(
+    expect.objectContaining({ text: "First call" }),
+  );
   await vi.waitFor(async () => expect((await report(peer, "session")).totals.turns).toBe(2), {
     timeout: 10000,
   });

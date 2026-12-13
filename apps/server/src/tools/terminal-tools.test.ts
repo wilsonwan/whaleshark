@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { terminalSchema, type EventData, type Terminal } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { terminalsSocketName } from "../terminals/host-protocol.ts";
+import { terminalsLogName, terminalsSocketName } from "../terminals/host-protocol.ts";
 import { Terminals } from "../terminals/terminals.ts";
 import { writeTestShell } from "../terminals/test-shell.ts";
 import { HostClient, startHost, until } from "../terminals/test-terminals.ts";
@@ -41,7 +41,13 @@ async function setup(clock = systemSessionClock) {
     await until(ended, "the test host to exit");
     rmSync(root, { recursive: true, force: true });
   });
-  await until(() => existsSync(join(dataDir, terminalsSocketName)), "the test host socket");
+  const log = join(dataDir, terminalsLogName);
+  await until(
+    () =>
+      existsSync(log) &&
+      readFileSync(log, "utf8").includes(`Started the terminal host, pid ${host.pid}`),
+    "the test host to listen",
+  );
   const terminals = new Terminals({
     dataDir,
     clock,
