@@ -43,6 +43,7 @@ interface SessionFields {
   id: string;
   parent?: string | null;
   limitWait?: SessionEntity["data"]["limitWait"];
+  schedule?: string;
   startedBy?: string | null;
   /** The id of its project. */
   project: string;

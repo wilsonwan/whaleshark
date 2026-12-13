@@ -1,3 +1,4 @@
+import { useScheduleLabel } from "../schedules/Links";
 import { LimitStop } from "../usage/LimitStop";
 import { OriginLine, useOrigin } from "../sessions/Origin";
 import type { SessionHold } from "@whaleshark/protocol";
@@ -50,15 +51,24 @@ export const isTurnPart = (item: TimelineItem) =>
 
 function UserMessageView({ item }: { item: UserMessage }) {
   const sender = useOrigin(item.from?.session);
-  const automatic =
-    item.automatic === "limit-reset" ? "Sent by Whaleshark after the limit reset" : null;
+  const scheduled = item.automatic === "schedule";
+  const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
+  const automatic = scheduled
+    ? schedule.label
+    : item.automatic === "job-ended"
+      ? "Sent when a job ended"
+      : item.automatic === "limit-reset"
+        ? "Sent by Whaleshark after the limit reset"
+        : null;
   return (
     <article
-      aria-label={sender ? `Message from ${sender.name}` : (automatic ?? "You")}
+      aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
       className="flex justify-end"
     >
       <div className="max-w-[85%] min-w-0 rounded-lg border border-user-msg-border bg-user-msg px-3.5 py-2.5">
-        {!sender && automatic && <p className="text-meta text-muted">{automatic}</p>}
+        {automatic && (
+          <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
+        )}
         {sender && <OriginLine label="From" origin={sender} />}
         {sender ? (
           <p className="whitespace-pre-wrap wrap-anywhere">

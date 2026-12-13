@@ -115,7 +115,10 @@ export function App({
   const view = currentView(useHistory());
   const target = state?.filter ?? "local";
   const newTarget = useNewMachine();
-  const open = (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
+  const open =
+    view.kind === "schedules"
+      ? view.machine
+      : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;
   const { wordList } = useOverlays();
   const settingsTarget = wordList?.machine ?? target;

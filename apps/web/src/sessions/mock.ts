@@ -1,3 +1,4 @@
+import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
@@ -1449,6 +1450,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   );
   return {
     ...clones,
+    schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
     changeMcp: mockMcp(
       () => state.mcp!,

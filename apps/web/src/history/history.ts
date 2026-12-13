@@ -5,7 +5,10 @@ import { useSyncExternalStore } from "react";
   neither the browser's history nor the URL, and it is not kept across restarts.
 */
 
-export type View = { kind: "new" } | { kind: "session"; id: string };
+export type View =
+  | { kind: "schedules"; machine: string; id?: string }
+  | { kind: "new" }
+  | { kind: "session"; id: string };
 
 export interface ViewHistory {
   views: readonly View[];
@@ -18,7 +21,10 @@ export const historyLimit = 50;
 const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
-  return a.kind === b.kind && (a.kind === "new" || a.id === (b as typeof a).id);
+  if (a.kind === "schedules")
+    return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
+  if (a.kind === "session") return b.kind === "session" && a.id === b.id;
+  return b.kind === "new";
 }
 
 export const initialHistory: ViewHistory = { views: [newView], index: 0 };
@@ -49,7 +55,7 @@ export function withForward(history: ViewHistory): ViewHistory {
   when its session is gone. Neighbouring views left the same are merged into one.
 */
 export function withoutMissing(history: ViewHistory, exists: (id: string) => boolean) {
-  const valid = (view: View) => view.kind === "new" || exists(view.id);
+  const valid = (view: View) => view.kind !== "session" || exists(view.id);
   if (history.views.every(valid)) return history;
   const views: View[] = [];
   let index = 0;

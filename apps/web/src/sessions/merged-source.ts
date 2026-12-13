@@ -365,6 +365,7 @@ export function mergedSource(
     }
     return {
       ...bind(scoped, id),
+      schedules: part?.source.schedules,
       canSignInMcp: part?.source.canSignInMcp,
       reloadDirectory: part?.source.reloadDirectory,
       async changeMcp(target, action) {

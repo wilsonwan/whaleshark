@@ -311,6 +311,7 @@ export type StartOutcome =
   | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
+  schedules?: import("../schedules/source").Schedules;
   changeMcp?: Dispatch;
   reloadDirectory?: () => void;
   canSignInMcp?: boolean;

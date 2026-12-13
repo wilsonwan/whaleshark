@@ -1,0 +1,228 @@
+import {
+  scheduleIdSchema,
+  type Entity,
+  type Params,
+  type Result,
+  type Schedule,
+  type ScheduleRun,
+  type scheduleMethods,
+} from "@whaleshark/protocol";
+import type { RequestOutcome } from "../desktop/server";
+import type { ConnectionStatus } from "../sessions/data";
+
+type Method = keyof typeof scheduleMethods;
+type Request = <M extends Method>(method: M, params: Params<M>) => Promise<RequestOutcome<M>>;
+type Summary = Extract<Entity, { kind: "schedule" }>;
+export type Row = Omit<Summary, "data"> & { data: Exclude<Summary["data"], { removed: true }> };
+export type Detail = Omit<Schedule, "check" | "prompt"> & { waiting: boolean };
+export const updateAdvice = "Update this machine’s server to use schedules.";
+export const uncertain =
+  "The connection was lost or timed out. The change may have gone through. Check before trying again.";
+export class ScheduleError extends Error {
+  readonly code: string;
+  constructor(message: string, code = "") {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function overview({ prompt: _prompt, check, ...rest }: Schedule): Detail {
+  return { ...rest, waiting: !!check && !check.approved };
+}
+
+export function createSchedules(request: Request, sample = false) {
+  let rows = new Map<string, Row>();
+  let connection: number | undefined;
+  let old = false;
+  let generation = 0;
+  const listeners = new Set<() => void>();
+  const pending = new Set<string>();
+  let notice = "";
+  const read = () => ({ rows, connection, old, generation, notice, pending: new Set(pending) });
+  let snapshot = read();
+  function publish() {
+    snapshot = read();
+    for (const listen of listeners) listen();
+  }
+  let active = 0;
+  const queue = new Set<() => void>();
+  const shared = new Map<
+    Row,
+    { read: Promise<Detail>; controller: AbortController; users: number }
+  >();
+  function invalidate() {
+    generation++;
+    for (const entry of shared.values()) entry.controller.abort();
+    shared.clear();
+    if (pending.size) notice = uncertain;
+    pending.clear();
+  }
+  function sync(status: ConnectionStatus) {
+    const next =
+      status.source === "sample"
+        ? 0
+        : status.live && status.state.state === "connected"
+          ? status.state.connection
+          : undefined;
+    if (next === connection) return;
+    invalidate();
+    connection = next;
+    rows = new Map([...rows].map(([id, row]) => [id, { ...row }]));
+    old =
+      status.source === "server" &&
+      status.state.state === "connected" &&
+      !status.state.features.includes("schedule-checks");
+    publish();
+  }
+  function apply(entities: readonly Entity[], reset = false) {
+    if (reset) {
+      invalidate();
+      rows = new Map();
+    }
+    let changed = reset;
+    for (const entity of entities) {
+      if (entity.kind !== "schedule" || !scheduleIdSchema.safeParse(entity.id).success) continue;
+      const before = rows.get(entity.id);
+      if (before && before.seq >= entity.seq) continue;
+      if (!changed) rows = new Map(rows);
+      changed = true;
+      if ("removed" in entity.data) rows.delete(entity.id);
+      else rows.set(entity.id, { ...entity, data: entity.data });
+    }
+    if (changed) {
+      if (rows.size > 100) rows = new Map([...rows].slice(-100));
+      publish();
+    }
+  }
+  async function call<M extends Method>(method: M, params: Params<M>): Promise<Result<M>> {
+    if (connection === undefined || old)
+      throw new ScheduleError(old ? updateAdvice : "Disconnected");
+    const on = connection;
+    const version = generation;
+    const reply = await request(method, params);
+    if (
+      version !== generation ||
+      reply.outcome === "failure" ||
+      (reply.outcome === "result" && on !== reply.connection)
+    )
+      throw new ScheduleError("No reply from the server.", "lost");
+    if (reply.outcome === "error") {
+      if (reply.code === "unknown_method") {
+        old = true;
+        publish();
+        throw new ScheduleError(updateAdvice);
+      }
+      throw new ScheduleError(reply.message, reply.code);
+    }
+    return reply.result;
+  }
+  async function limited<T>(row: Row, signal: AbortSignal, load: () => Promise<T>) {
+    const version = generation;
+    const valid = () => !signal.aborted && version === generation && rows.get(row.id) === row;
+    if (active >= 4)
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => {
+          queue.delete(start);
+          reject(new ScheduleError("Schedule changed."));
+        };
+        const start = () => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        };
+        if (signal.aborted) return cancel();
+        queue.add(start);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+    else active++;
+    try {
+      if (!valid()) throw new ScheduleError("Schedule changed.");
+      const value = await load();
+      if (!valid()) throw new ScheduleError("Schedule changed.");
+      return value;
+    } finally {
+      const next = queue.values().next().value;
+      if (next) {
+        queue.delete(next);
+        next();
+      } else active--;
+    }
+  }
+  function get(row: Row, signal: AbortSignal) {
+    return limited(row, signal, async () => {
+      const { schedule } = await call("schedules.get", { id: row.id });
+      if (schedule.id !== row.id) throw new ScheduleError("Unexpected schedule.");
+      return schedule;
+    });
+  }
+  function detail(row: Row, signal: AbortSignal) {
+    let entry = shared.get(row);
+    if (!entry) {
+      const controller = new AbortController();
+      entry = { controller, users: 0, read: get(row, controller.signal).then(overview) };
+      shared.set(row, entry);
+    }
+    const current = entry;
+    current.users++;
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (--current.users === 0) {
+          current.controller.abort();
+          if (shared.get(row) === current) shared.delete(row);
+        }
+      },
+      { once: true },
+    );
+    return current.read;
+  }
+  async function write<M extends Exclude<Method, "schedules.get" | "schedules.runs">>(
+    row: Row | undefined,
+    method: M,
+    params: Params<M>,
+  ) {
+    const key = row?.id ?? "";
+    if ((row && rows.get(key) !== row) || ("id" in params && params.id !== key) || pending.has(key))
+      throw new ScheduleError("Schedule changed or busy.");
+    const version = generation;
+    pending.add(key);
+    notice = "";
+    publish();
+    try {
+      return await call(method, params);
+    } catch (error) {
+      if (error instanceof ScheduleError && error.code === "lost") {
+        notice = uncertain;
+        throw new ScheduleError(uncertain);
+      }
+      throw error;
+    } finally {
+      if (version === generation) pending.delete(key);
+      publish();
+    }
+  }
+  return {
+    sample,
+    apply,
+    sync,
+    get,
+    detail,
+    write,
+    runs: (row: Row, signal: AbortSignal, before?: string) =>
+      limited(row, signal, () =>
+        call("schedules.runs", { id: row.id, limit: 50, ...(before && { before }) }),
+      ),
+    snapshot: () => snapshot,
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+export type Schedules = ReturnType<typeof createSchedules>;
+export function mergeRuns(previous: ScheduleRun[], incoming: ScheduleRun[]) {
+  return [...new Map([...previous, ...incoming].map((run) => [run.id, run])).values()]
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, 200);
+}

@@ -1,3 +1,4 @@
+import { ConversationSchedules, StartedBySchedule } from "../schedules/Links";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
@@ -67,9 +68,12 @@ function useMarkSeen(source: SessionSource, session: Session) {
   composer, in one column.
 */
 export function SessionView({ session }: { session: Session }) {
+  const source = useSource();
   return (
     <ConversationProject.Provider value={session.project}>
-      <Conversation session={session} />
+      <ConversationSchedules.Provider value={{ machine: session.machine, store: source.schedules }}>
+        <Conversation session={session} />
+      </ConversationSchedules.Provider>
     </ConversationProject.Provider>
   );
 }
@@ -132,6 +136,7 @@ function Conversation({ session }: { session: Session }) {
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   return (
     <div data-view="session" className="flex min-h-0 flex-1 flex-col [container-type:size]">
+      {session.schedule && <StartedBySchedule id={session.schedule} />}
       <Subagents key={`family-${session.id}`} session={session} />
       <Timeline key={session.id} session={session} handle={timeline} />
       {/* The timeline keeps room for its scrollbar on both sides; this keeps the same room, so
