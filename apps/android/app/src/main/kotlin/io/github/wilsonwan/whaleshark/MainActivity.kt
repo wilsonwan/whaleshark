@@ -29,10 +29,21 @@ class MainActivity : ComponentActivity() {
         intent.opening()?.let(watch::tap)
     }
 
+    internal var readNotifications = { notificationState() }
+    internal var launchSettings: (Intent) -> Unit = { startActivity(it) }
+    internal var notifications by
+        mutableStateOf(NotificationState(false, false, false, false, false))
+        private set
+
+    internal fun refreshNotifications() {
+        notifications = readNotifications()
+        watch.refresh()
+    }
+
     override fun onResume() {
         super.onResume()
         (application as WhalesharkApp).shell.refreshPermission()
-        watch.refresh()
+        refreshNotifications()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
