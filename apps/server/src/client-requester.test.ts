@@ -152,3 +152,36 @@ test("reverse ids stop at the last safe integer without wrapping", async () => {
     [0, 1],
   );
 });
+
+test("actions require both features, share the read slot and redact untrusted errors", async () => {
+  const signal = new AbortController().signal;
+  const action = {
+    session: params.session,
+    generation: params.generation,
+    input: { document: "d".repeat(32), action: "reload" as const },
+  };
+  for (const features of [[], ["clientRequests"], ["browserActions"]]) {
+    const { requester, sent } = setup(features);
+    await expect(requester.act!(action, signal)).rejects.toMatchObject({
+      code: "browser_unavailable",
+    });
+    await expect(requester.read({ ...params, part: "outline" }, signal)).rejects.toMatchObject({
+      code: "browser_unavailable",
+    });
+    expect(sent).toHaveLength(1);
+  }
+  const { requester, sent, read, reply, clock } = setup(["clientRequests", "browserActions"]);
+  const pending = requester.act!(action, signal);
+  expect(sent.at(-1)).toEqual({ type: "request", method: "browser.act", id: 0, params: action });
+  await expect(read()).rejects.toMatchObject({ code: "limit_reached" });
+  reply({ type: "reply", id: 0, error: { code: "not_found", message: "private" } });
+  await expect(pending).rejects.toMatchObject({
+    code: "not_found",
+    message: expect.not.stringContaining("private"),
+  });
+  const late = requester.act!(action, signal);
+  clock.advance(15_000);
+  await expect(late).rejects.toMatchObject({ code: "timed_out" });
+  reply({ type: "reply", id: 1, result: { url: result.url, title: "test", changed: false } });
+  expect(sent.filter((message) => message.type === "request")).toHaveLength(2);
+});

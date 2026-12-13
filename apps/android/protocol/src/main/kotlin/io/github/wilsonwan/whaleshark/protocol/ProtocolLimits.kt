@@ -6,6 +6,20 @@ package io.github.wilsonwan.whaleshark.protocol
  * bytes. Every other length is in Unicode code points.
  */
 object ProtocolLimits {
+    const val MAX_DICTATION_MODELS = 64
+    const val MAX_DICTATION_MODEL_ID_LENGTH = 64
+    const val MAX_DICTATION_MODEL_TEXT_LENGTH = 100
+    const val MAX_DOWNLOAD_MESSAGE_LENGTH = 300
+    const val MAX_ENGINE_MESSAGE_LENGTH = 500
+    const val MAX_DOWNLOAD_CODE_LENGTH = 64
+    const val DICTATION_SAMPLE_RATE = 16_000
+    const val MAX_AUDIO_CHUNK_SAMPLES = 16_000
+    const val MAX_DICTATION_RECORDING_SAMPLES = 9_600_000
+    const val MAX_PIECE_TEXT_LENGTH = 4_000
+    const val MAX_PREVIEW_TENTATIVE_LENGTH = 1_000
+    const val MAX_DICTATION_END_MESSAGE_LENGTH = 300
+    const val MAX_DICTATION_ID_LENGTH = 64
+    const val MAX_PCM_LENGTH = 42_668
     const val MAX_SETUP_TEXT_BYTES = 256 * 1024
     const val MAX_SETUP_OUTPUT_BYTES = 64 * 1024
     const val MAX_SETUP_LINK_LENGTH = 2048

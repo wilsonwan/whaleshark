@@ -21,6 +21,7 @@ export const serverFeatures: readonly string[] = [
   "portForwardStreams",
   "schedule-checks",
   "clientRequests",
+  "browserActions",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

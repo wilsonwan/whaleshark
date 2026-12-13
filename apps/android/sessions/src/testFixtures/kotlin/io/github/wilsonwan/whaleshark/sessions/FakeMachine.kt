@@ -157,6 +157,8 @@ class FakeMachine(
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
     private val scripts = ArrayDeque<Turn>()
     val calls = mutableListOf<Request>()
+    var features = emptyList<String>()
+    val dictation = FakeDictation()
     var setupRuns = emptyList<JsonObject>()
     var setupStart: JsonObject? = null
     var commands = buildJsonObject {
@@ -255,14 +257,15 @@ class FakeMachine(
                     }
                 },
                 "1",
+                features,
             )
         peer = client
         directory.follow(client)
         client.open()
         val app = AppInfo("Fake", "$generation")
-        client.receive(PREAMBLE + encodeMessage(Hello(1, emptyList(), app)))
+        client.receive(PREAMBLE + encodeMessage(Hello(1, features, app)))
         directory.subscribe()
-        mutableState.value = MachineState.Connected(app, emptyList(), emptyList(), nextConnection++)
+        mutableState.value = MachineState.Connected(app, features, emptyList(), nextConnection++)
     }
 
     fun drop() = disconnect(MachineState.Idle)
@@ -504,6 +507,13 @@ class FakeMachine(
         if (call.method.startsWith("forge.")) return ok(forge.answer(call.method, params))
         when (call.method) {
             "ping" -> return ok()
+            "dictation.subscribe" -> return ok(dictation.state)
+            "dictation.begin" -> return ok(dictation.begin)
+            "dictation.audio",
+            "dictation.finish",
+            "dictation.cancel",
+            "dictation.download",
+            "dictation.cancelDownload" -> return ok()
             "notifications.subscribe" ->
                 return ok(
                     buildJsonObject {

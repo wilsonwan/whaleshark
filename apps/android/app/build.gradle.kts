@@ -200,6 +200,7 @@ dependencies {
     implementation(project(":connection"))
     implementation(project(":sessions"))
     implementation(project(":forge"))
+    implementation(project(":dictation"))
     implementation(project(":watch"))
     implementation(project(":setup"))
     implementation(platform(libs.compose.bom))

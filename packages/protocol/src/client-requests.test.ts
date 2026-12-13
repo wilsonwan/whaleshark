@@ -12,9 +12,9 @@ import { encodeMessage, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
 
-function deferredPage() {
-  let resolve!: (value: BrowserReadResult) => void;
-  const promise = new Promise<BrowserReadResult>((accept) => {
+function deferredPage<T = BrowserReadResult>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => {
     resolve = accept;
   });
   return { promise, resolve };
@@ -96,10 +96,11 @@ test("client methods have their own examples and project bounded results", () =>
     { generation: "0".repeat(31) },
   ])
     expect(spec.params.safeParse({ ...params, ...patch }).success).toBe(false);
-  expect(
-    checkedBrowserResult({ ...page, text: "x".repeat(6000), title: "😀".repeat(120), extra: 1 }, 0)
-      ?.text,
-  ).toHaveLength(6000);
+  const full = checkedBrowserResult(
+    { ...page, text: "x".repeat(6000), title: "😀".repeat(120), extra: 1 },
+    0,
+  );
+  expect(full?.part === "text" && full.text).toHaveLength(6000);
   for (const patch of [
     { next: 3 },
     { next: 1 },
@@ -309,5 +310,195 @@ test("a cancelled read finishing on an open connection sends no reply", async ()
   await vi.advanceTimersByTimeAsync(0);
   expect(client.end).toBeUndefined();
   expect(messages).toHaveLength(1);
+  client.close();
+});
+
+const document = "d".repeat(32);
+const ref = "e".repeat(32);
+const actionParams = {
+  session: params.session,
+  generation: params.generation,
+  input: { document, action: "click", ref },
+};
+const actionRequest: Message = {
+  type: "request",
+  id: 0,
+  method: "browser.act",
+  params: actionParams,
+};
+const outlineRequest: Message = {
+  type: "request",
+  id: 1,
+  method: "browser.read",
+  params: { ...params, part: "outline" },
+};
+const actionResult = { url: page.url, title: page.title, changed: false };
+const outline = {
+  part: "outline" as const,
+  document,
+  url: page.url,
+  title: page.title,
+  items: [{ role: "button" as const, name: "Go", ref }],
+  next: 1,
+  truncated: true,
+};
+
+test("only peers with both features and both handlers can request control", async () => {
+  for (const features of [
+    [],
+    ["clientRequests"],
+    ["browserActions"],
+    ["clientRequests", "browserActions"],
+  ]) {
+    const browserRead = vi.fn(async () => outline);
+    const browserAct = vi.fn(async () => actionResult);
+    const { client, send, messages } = setup({ browserRead, browserAct }, false, features);
+    send(actionRequest, outlineRequest);
+    if (features.length === 2) {
+      await vi.waitFor(() =>
+        expect(messages.at(-1)).toMatchObject({ id: 0, result: actionResult }),
+      );
+      expect(messages[1]).toMatchObject({ id: 1, error: { code: "limit_reached" } });
+      send({ ...outlineRequest, id: 2 });
+      await vi.waitFor(() => expect(messages.at(-1)).toMatchObject({ id: 2, result: outline }));
+    } else {
+      expect(messages).toHaveLength(features.includes("clientRequests") ? 3 : 1);
+      expect(browserAct).not.toHaveBeenCalled();
+      expect(browserRead).not.toHaveBeenCalled();
+    }
+    client.close();
+  }
+  for (const options of [
+    { browserAct: async () => actionResult },
+    { browserRead: async () => page },
+    { browserRead: async () => page, browserAct: async () => actionResult, unsentBytes: undefined },
+  ]) {
+    const { client } = setup(options);
+    expect(client.hello.features).not.toContain("browserActions");
+    client.close();
+  }
+});
+
+test("each action requires exactly its own fields and bounded Unicode strings", () => {
+  const valid = (input: unknown) =>
+    clientMethods["browser.act"].params.safeParse({ ...actionParams, input }).success;
+  const url = page.url + "a".repeat(2048 - page.url.length);
+  for (const action of [
+    { action: "type", ref, text: "😀".repeat(2000) },
+    { action: "select", ref, text: "😀".repeat(200) },
+    { action: "navigate", url },
+    { action: "click", ref },
+    { action: "scroll", direction: "down" },
+    { action: "scroll", direction: "up" },
+    ...["back", "forward", "reload"].map((action) => ({ action })),
+    ...[
+      "Enter",
+      "Tab",
+      "Backspace",
+      "Delete",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Home",
+      "End",
+      "PageUp",
+      "PageDown",
+    ].map((key) => ({ action: "press", key })),
+  ]) {
+    const input = { document, ...action };
+    expect(valid(input)).toBe(true);
+    expect(valid(action)).toBe(false);
+    expect(valid({ ...input, approved: true })).toBe(false);
+    expect(valid({ ...input, document: document.toUpperCase() })).toBe(false);
+    for (const field of ["text", "ref", "url", "direction", "key"]) {
+      if (field in action) expect(valid({ ...input, [field]: undefined })).toBe(false);
+      else expect(valid({ ...input, [field]: ref })).toBe(false);
+    }
+  }
+  for (const invalid of [
+    { action: "type", ref, text: "a".repeat(2001) },
+    { action: "select", ref, text: "a".repeat(201) },
+    { action: "type", ref, text: "" },
+    { action: "type", ref, text: "\ud800" },
+    { action: "scroll", direction: "left" },
+    { action: "press", key: "Escape" },
+    { action: "click", ref: "short" },
+    ...[url + "x", "/", "file:///tmp", "https://a:b@example.test/"].map((url) => ({
+      action: "navigate",
+      url,
+    })),
+  ])
+    expect(valid({ ...invalid, document })).toBe(false);
+});
+
+test("outline paging counts only complete items and bounds names, offsets and encoded bytes", () => {
+  const valid = (from: number) =>
+    clientMethods["browser.read"].params.safeParse({ ...params, part: "outline", from }).success;
+  expect(valid(5000)).toBe(true);
+  expect(valid(5001)).toBe(false);
+  const item = outline.items[0]!;
+  const items = Array.from({ length: 64 }, (_, i) => ({
+    ...item,
+    ref: i.toString(16).padStart(32, "0"),
+  }));
+  expect(checkedBrowserResult({ ...outline, items, next: 5000 }, 4936)?.part).toBe("outline");
+  expect(
+    checkedBrowserResult({ ...outline, items: [...items, item], next: null }, 0),
+  ).toBeUndefined();
+  expect(
+    checkedBrowserResult(
+      { ...outline, items: items.map((i) => ({ ...i, name: "😀".repeat(100) })), next: null },
+      0,
+    ),
+  ).toBeUndefined();
+  expect(
+    checkedBrowserResult({ ...outline, items: [{ ...item, name: "😀".repeat(100) }] }, 0),
+  ).toBeDefined();
+  for (const patch of [
+    { name: "a".repeat(101) },
+    { name: "\u202e" },
+    { level: 1 },
+    { role: "input" },
+    { ref: "x" },
+  ])
+    expect(checkedBrowserResult({ ...outline, items: [{ ...item, ...patch }] }, 0)).toBeUndefined();
+  expect(checkedBrowserResult(outline, 1)).toBeUndefined();
+  expect(checkedBrowserResult({ ...outline, next: null }, 5000)).toBeUndefined();
+});
+
+test("a malformed or oversized action never arrives and a late answer cannot be replayed", async () => {
+  vi.useFakeTimers();
+  const gate = deferredPage<typeof actionResult>();
+  const browserAct = vi.fn((_input: unknown, _signal: AbortSignal) => gate.promise);
+  const { send, client, messages } = setup({ browserRead: async () => page, browserAct }, false, [
+    "clientRequests",
+    "browserActions",
+  ]);
+  const input = { ...actionParams.input, action: "type", text: "\u0000".repeat(2000) };
+  send(
+    { ...actionRequest, params: { ...actionParams, input: { ...input, script: "private" } } },
+    {
+      ...actionRequest,
+      id: 1,
+      params: { ...actionParams, input },
+      future: "x".repeat(5000),
+    } as Message,
+    { ...actionRequest, id: 2, params: { ...actionParams, input } },
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(messages.slice(1)).toMatchObject([
+    { id: 0, error: { code: "invalid_params" } },
+    { id: 1, error: { code: "invalid_params" } },
+  ]);
+  expect(browserAct).toHaveBeenCalledOnce();
+  expect(browserAct.mock.calls[0]![0]).toEqual({ ...actionParams, input });
+  send(cancel(2), { ...actionRequest, id: 2 });
+  expect(browserAct.mock.calls[0]![1].aborted).toBe(true);
+  gate.resolve(actionResult);
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(messages).toHaveLength(3);
+  expect(browserAct).toHaveBeenCalledOnce();
+  expect(JSON.stringify(messages)).not.toContain("private");
   client.close();
 });

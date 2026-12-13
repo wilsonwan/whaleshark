@@ -22,14 +22,17 @@ class ManifestTest {
     }
 
     @Test
-    fun onlyExpectedPermissionsAndOptionalCamera() {
-        val cameras =
-            manifest.elements().filter {
-                it.tagName == "uses-feature" &&
-                    it.getAttributeNS(ANDROID, "name").startsWith("android.hardware.camera")
-            }
-        assertTrue(cameras.any { it.getAttributeNS(ANDROID, "name") == "android.hardware.camera" })
-        assertTrue(cameras.all { it.getAttributeNS(ANDROID, "required") == "false" })
+    fun onlyExpectedPermissionsAndOptionalHardware() {
+        val features = manifest.elements().filter { it.tagName == "uses-feature" }
+        assertEquals(
+            setOf(
+                "android.hardware.camera",
+                "android.hardware.camera.any",
+                "android.hardware.microphone",
+            ),
+            features.map { it.getAttributeNS(ANDROID, "name") }.toSet(),
+        )
+        assertTrue(features.all { it.getAttributeNS(ANDROID, "required") == "false" })
         val asked = manifest.elements().filter { it.tagName.startsWith("uses-permission") }
         val addedByAndroidxCore =
             "io.github.wilsonwan.whaleshark.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
@@ -42,6 +45,7 @@ class ManifestTest {
                 "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
                 "android.permission.POST_NOTIFICATIONS",
                 "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
                 "android.permission.ACCESS_LOCAL_NETWORK",
             ),
             asked.map { it.getAttributeNS(ANDROID, "name") }.toSet() -

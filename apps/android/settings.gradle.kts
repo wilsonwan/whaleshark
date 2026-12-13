@@ -23,6 +23,8 @@ include(":protocol")
 
 include(":sessions")
 
+include(":dictation")
+
 include(":setup")
 
 include(":watch")

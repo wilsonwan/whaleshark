@@ -34,6 +34,8 @@ internal class MachineSessions(
 ) {
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
     val actions = SessionActions(link, name, scope, worker)
+    val dictation = ComposerDictation(this, name)
+    var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
     val selected = MutableStateFlow<String?>(null)
 
     val connection
@@ -121,6 +123,7 @@ internal class MachineSessions(
                 if (controls != null && controls.contextFor != row?.agent)
                     controls.showContext(null)
                 composer = controls
+                dictation.observe()
                 controls?.input?.validate()
                 newSession.input.validate()
                 queue.observe()
@@ -169,6 +172,7 @@ internal class MachineSessions(
     }
 
     fun cancel() {
+        dictation.shutdown()
         setups.leave()
         closePage()
         scope.cancel()

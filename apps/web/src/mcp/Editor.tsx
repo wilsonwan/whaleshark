@@ -10,15 +10,17 @@ import { Review, headerRules } from "./Review";
 import type { Change } from "./source";
 
 export function Editor({
+  initial,
   old,
   send,
   busy,
 }: {
+  initial?: Draft;
   old?: McpServer;
   send: (action: Change) => void;
   busy: boolean;
 }) {
-  const [d, set] = useState(() => draft(old));
+  const [d, set] = useState(() => initial ?? draft(old));
   const [errors, show] = useState<Record<string, string>>({});
   const [review, preview] = useState<ReturnType<typeof check>["review"]>();
   const back = useRef<HTMLButtonElement>(null);
@@ -127,11 +129,13 @@ export function Editor({
         names here and set their values after saving.
       </p>
       {field("name", "Server name", d.name, (name) => ({ name }))}
-      <Switch
-        label="Offer by default"
-        checked={d.enabled}
-        onCheckedChange={(enabled) => edit({ enabled })}
-      />
+      {!initial && (
+        <Switch
+          label="Offer by default"
+          checked={d.enabled}
+          onCheckedChange={(enabled) => edit({ enabled })}
+        />
+      )}
       <SegmentedControl
         aria-label="Transport"
         options={[
