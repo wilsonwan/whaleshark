@@ -259,6 +259,11 @@ describe("git.status and git.diff on the server", () => {
     for (let index = 0; index < 200; index++) write(folder, `many/u${index}.txt`, "x\n");
     const running = join(root, "running");
     const counts = join(root, "counts");
+    const recordedCounts = () =>
+      readFileSync(counts, "utf8")
+        .split("\n")
+        .filter((line) => line !== "")
+        .map(Number);
     const gate = join(root, "gate");
     const bin = join(root, "bin");
     writeGitWrapper(
@@ -291,7 +296,13 @@ exit $code`,
     );
     try {
       await vi.waitFor(() => expect(busy).toHaveLength(100 - 8 - 64), { timeout: 20_000 });
-      await vi.waitFor(() => expect(readdirSync(running)).toHaveLength(8), { timeout: 20_000 });
+      await vi.waitFor(
+        () => {
+          expect(readdirSync(running)).toHaveLength(8);
+          expect(recordedCounts()).toHaveLength(8);
+        },
+        { timeout: 20_000 },
+      );
       const startedAt = Date.now();
       await withTimeout(bystander.client.call("ping", {}), 2000, "the bystander's ping");
       expect(Date.now() - startedAt).toBeLessThan(2000);
@@ -308,11 +319,7 @@ exit $code`,
       if ("result" in outcome) expect(outcome.result.repository?.counts.untracked).toBe(201);
     }
     expect(outcomes.filter((outcome) => "result" in outcome)).toHaveLength(72);
-    const started = readFileSync(counts, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .map(Number);
-    expect(Math.max(...started)).toBe(8);
+    expect(Math.max(...recordedCounts())).toBe(8);
   });
 });
 
