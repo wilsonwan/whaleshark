@@ -40,19 +40,28 @@ function HiddenMark({ character }: { character: string }) {
 export function Revealed({
   text,
   controls = false,
+  ignorables = false,
 }: {
   text: string;
   controls?: boolean;
+  ignorables?: boolean;
 }): ReactNode {
   const parts: ReactNode[] = [];
   let start = 0;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
+  let index = 0;
+  for (const character of text) {
+    const code = character.codePointAt(0)!;
     const markControl = controls && code !== 10 && (code < 32 || (code >= 127 && code <= 159));
-    if (!markControl && !isHidden(code)) continue;
-    if (index > start) parts.push(text.slice(start, index));
-    parts.push(<HiddenMark key={index} character={text[index]!} />);
-    start = index + 1;
+    if (
+      markControl ||
+      isHidden(code) ||
+      (ignorables && /\p{Default_Ignorable_Code_Point}/u.test(character))
+    ) {
+      if (index > start) parts.push(text.slice(start, index));
+      parts.push(<HiddenMark key={index} character={character} />);
+      start = index + character.length;
+    }
+    index += character.length;
   }
   if (start === 0) return text;
   if (start < text.length) parts.push(text.slice(start));
