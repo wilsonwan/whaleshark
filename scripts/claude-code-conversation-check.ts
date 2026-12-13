@@ -577,57 +577,60 @@ export async function runConversationChecks(
 
   const picked = pickModels(models);
   const cheap: ModelChoice = picked.cheap === undefined ? {} : { model: picked.cheap.id };
-  notes.push(
-    picked.cheap === undefined
-      ? "no listed model matches haiku: the steps start on Claude Code's default model"
-      : `the cheapest model: ${picked.cheap.id}${picked.level === undefined ? "" : ` at ${picked.level}`}`,
-  );
-
-  await step(names.switch, async () => {
-    if (picked.other === undefined) {
-      results.push({
-        name: names.switch,
-        passed: false,
-        reason: "no other model is listed to switch to",
-      });
-      return;
-    }
-    const startedWith: StoredChoice = {
-      model: picked.cheap?.id ?? null,
-      thinkingLevel: picked.level ?? null,
-    };
-    const switchedTo: StoredChoice = { model: picked.other.id, thinkingLevel: null };
-    const { sessionId, tools } = await open({
-      ...cheap,
-      ...(picked.level === undefined ? {} : { thinkingLevel: picked.level }),
-    });
-    const storedAtStart = storedChoice(view);
-    const first = await tools.observed(`${names.switch}, first reply`, prompts.reply);
-    if ("failure" in first) return void results.push(first.failure);
-    await client.call("sessions.setModel", {
-      session: sessionId,
-      model: switchedTo.model,
-      thinkingLevel: switchedTo.thinkingLevel,
-    });
-    await view
-      .waitFor("the switch in the directory", timing.stopMs, () =>
-        sameChoice(storedChoice(view), switchedTo),
-      )
-      .catch(rethrowAbort);
-    const second = await tools.observed(`${names.switch}, second reply`, prompts.reply);
-    if ("failure" in second) return void results.push(second.failure);
-    results.push(
-      checkModelSwitch({
-        startedWith,
-        switchedTo,
-        storedAtStart,
-        storedAfterSwitch: storedChoice(view),
-        first,
-        second,
-      }),
+  if (view.model) notes.push(names.switch + " skipped: one model chosen");
+  else
+    notes.push(
+      picked.cheap === undefined
+        ? "no listed model matches haiku: the steps start on Claude Code's default model"
+        : `the cheapest model: ${picked.cheap.id}${picked.level === undefined ? "" : ` at ${picked.level}`}`,
     );
-    notes.push(...modelNameLines(first, second));
-  });
+
+  if (!view.model)
+    await step(names.switch, async () => {
+      if (picked.other === undefined) {
+        results.push({
+          name: names.switch,
+          passed: false,
+          reason: "no other model is listed to switch to",
+        });
+        return;
+      }
+      const startedWith: StoredChoice = {
+        model: picked.cheap?.id ?? null,
+        thinkingLevel: picked.level ?? null,
+      };
+      const switchedTo: StoredChoice = { model: picked.other.id, thinkingLevel: null };
+      const { sessionId, tools } = await open({
+        ...cheap,
+        ...(picked.level === undefined ? {} : { thinkingLevel: picked.level }),
+      });
+      const storedAtStart = storedChoice(view);
+      const first = await tools.observed(`${names.switch}, first reply`, prompts.reply);
+      if ("failure" in first) return void results.push(first.failure);
+      await client.call("sessions.setModel", {
+        session: sessionId,
+        model: switchedTo.model,
+        thinkingLevel: switchedTo.thinkingLevel,
+      });
+      await view
+        .waitFor("the switch in the directory", timing.stopMs, () =>
+          sameChoice(storedChoice(view), switchedTo),
+        )
+        .catch(rethrowAbort);
+      const second = await tools.observed(`${names.switch}, second reply`, prompts.reply);
+      if ("failure" in second) return void results.push(second.failure);
+      results.push(
+        checkModelSwitch({
+          startedWith,
+          switchedTo,
+          storedAtStart,
+          storedAfterSwitch: storedChoice(view),
+          first,
+          second,
+        }),
+      );
+      notes.push(...modelNameLines(first, second));
+    });
 
   let steered: Opened | undefined;
   await step(names.steer, async () => {

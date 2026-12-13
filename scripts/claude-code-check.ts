@@ -13,6 +13,7 @@ import {
   rotatedRawLogFileName,
 } from "../apps/server/src/raw-log.ts";
 import {
+  modelIdSchema,
   ClientConnection,
   type Answer,
   type Entity,
@@ -809,8 +810,34 @@ export function trustProjectFiles(hookFile: string, mcpFile: string): Record<str
   };
 }
 
+export function checkModel(env: NodeJS.ProcessEnv, out: (line: string) => void = console.log) {
+  const model = env.CHECK_MODEL;
+  if (model === undefined) return undefined;
+  if (!modelIdSchema.safeParse(model).success) {
+    out("Invalid CHECK_MODEL. Supply a model id.");
+    return false;
+  }
+  out("CHECK_MODEL " + model);
+  return model;
+}
+
+export async function requireModel(
+  client: Pick<ClientConnection, "call">,
+  agent: string,
+  model: string | undefined,
+) {
+  if (model && !(await client.call("agents.models", { agent })).models.some((m) => m.id === model))
+    throw new UnknownModel("Unknown CHECK_MODEL for " + agent + ": " + model);
+}
+export class UnknownModel extends Error {}
+
 /** What the client knows of the directory and of one session's timeline, from replies and events. */
 export class CheckView {
+  readonly model?: string;
+  constructor(model?: string) {
+    this.model = model;
+  }
+
   readonly items = new Map<string, TimelineItem>();
   #sessions = new Map<string, Extract<Entity, { kind: "session" }>>();
   #watched: string | undefined;
@@ -1016,6 +1043,23 @@ export interface ModelChoice {
   thinkingLevel?: string;
 }
 
+export async function startCheckSession(
+  client: Pick<ClientConnection, "call">,
+  agent: string,
+  project: string,
+  mode: PermissionMode,
+  choice: ModelChoice,
+) {
+  const { session } = await client.call("sessions.start", {
+    project,
+    agent,
+    mode,
+    ...(choice.model === undefined ? {} : { model: choice.model }),
+    ...(choice.thinkingLevel === undefined ? {} : { thinkingLevel: choice.thinkingLevel }),
+  });
+  return session;
+}
+
 export async function openSession(
   client: Pick<ClientConnection, "call">,
   view: CheckView,
@@ -1025,13 +1069,8 @@ export async function openSession(
   agent: string = claudeCodeAgent,
   choice: ModelChoice = {},
 ): Promise<string> {
-  const { session } = await client.call("sessions.start", {
-    project,
-    agent,
-    mode,
-    ...(choice.model === undefined ? {} : { model: choice.model }),
-    ...(choice.thinkingLevel === undefined ? {} : { thinkingLevel: choice.thinkingLevel }),
-  });
+  if (view.model) choice = { model: view.model };
+  const session = await startCheckSession(client, agent, project, mode, choice);
   view.watch(session.id);
   const timeline = await client.call("timeline.subscribe", { session: session.id });
   view.applyItems(timeline.items);
@@ -1426,14 +1465,18 @@ export function startServer(
   dataDir: string,
   env: NodeJS.ProcessEnv,
   log: ServerLog,
+  observer?: { module: URL; receive: (value: unknown) => void },
 ): RunningServer {
-  const child = spawn(process.execPath, serverArgs(["run", "--data-dir", dataDir]), {
+  const args = serverArgs(["run", "--data-dir", dataDir]);
+  if (observer) args.unshift("--import", observer.module.href);
+  const child = spawn(process.execPath, args, {
     env,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", observer ? "ipc" : "ignore"],
   });
+  if (observer) child.on("message", observer.receive);
   let running = true;
   for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding("utf8").on("data", (chunk: string) => log.push(chunk));
+    stream?.setEncoding("utf8").on("data", (chunk: string) => log.push(chunk));
   }
   const exited = new Promise<ServerExit>((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
@@ -1501,7 +1544,9 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
   const out = options.out ?? ((line) => console.log(line));
   const signals = options.signals ?? process;
   const env = options.env ?? process.env;
-  let view = new CheckView();
+  const model = checkModel(env, out);
+  if (model === false) return 1;
+  let view = new CheckView(model);
   let log = new ServerLog();
   let claudeCodeVersion: string | undefined;
   let interrupted: NodeJS.Signals | undefined;
@@ -1570,6 +1615,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     const results: CheckResult[] = [];
     let session: string;
     try {
+      await requireModel(connection.client, claudeCodeAgent, model);
       const run = await runChecks(connection.client, view, project, {
         usageOnly: options.usageOnly,
         subagentsOnly: options.subagentsOnly,
@@ -1630,7 +1676,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     claudeCodeVersion = log.claudeCodeVersion;
     addCounts(settingSources, log.settingSources);
 
-    view = new CheckView();
+    view = new CheckView(model);
     log = new ServerLog();
     const second = await startListening(dataDir);
     if (interrupted) return interruptedCode();

@@ -606,7 +606,9 @@ test("early, malformed and late events cannot settle a different turn or spoil t
   expect(log).toContain(`OpenCode event over 16 MiB (${17 * 1024 * 1024} bytes)`);
   expect(log).toContain("unexpected OpenCode reply");
   expect(log.match(/OpenCode sent events after the turn ended/g)).toHaveLength(1);
-  expect(readFileSync(join(dataDir, "logs", "agents.log"), "utf8")).toContain("Too late");
+  const raw = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+  expect(raw).toContain("OpenCode session.execution.failed type=late");
+  expect(raw).not.toContain("Too late");
   expect(await turn(client, session, "idle-only")).toBe("done");
 });
 

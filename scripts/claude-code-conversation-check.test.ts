@@ -730,8 +730,8 @@ interface Scenario {
   uploadFails?: (name: string) => boolean;
 }
 
-function conversationServer(scenario: Scenario = {}) {
-  const view = new CheckView();
+function conversationServer(scenario: Scenario = {}, model?: string) {
+  const view = new CheckView(model);
   const calls: Call[] = [];
   const uploads: { name: string; size: number }[] = [];
   const sessions = new Map<
@@ -1193,4 +1193,16 @@ describe("the report", () => {
     ];
     expect([...tallyDropped(messages).dropped]).toEqual([["mystery", 1]]);
   });
+});
+
+test("choosing one model covers every Claude Code conversation without attempting a switch", async () => {
+  const fake = conversationServer({}, "sonnet");
+  const run = await runConversationChecks(fake.client, fake.view, fixture, probes(), {
+    timing: fast,
+  });
+  expect(run.notes.join(" ")).toContain("skipped: one model chosen");
+  expect(fake.calls.some((c) => c.method === "sessions.setModel")).toBe(false);
+  expect(
+    fake.calls.filter((c) => c.method === "sessions.start").map((c) => c.params.model),
+  ).toEqual(["sonnet", "sonnet", "sonnet"]);
 });

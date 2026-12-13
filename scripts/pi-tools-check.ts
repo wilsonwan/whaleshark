@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { mkdir, open, opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { hash } from "node:crypto";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
 import { agentRecordsFolder, parseProcessStat } from "../apps/server/src/agent-records.ts";
@@ -59,14 +60,47 @@ async function config(path: string) {
   }
 }
 
-const possibleToken = /(?<![\w-])[\w-]{43}(?![\w-])/u;
 export class PiCheckLog extends ServerLog {
   #tail = "";
+  #issued = new Set<string>();
+  readonly observer = {
+    module: new URL("./pi-check-observer.ts", import.meta.url),
+    receive: (value: unknown) => {
+      if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) this.#issued.add(value);
+    },
+  };
   dummy = "";
   leaked = false;
+
+  match(text: string) {
+    for (const run of text.matchAll(/[\w-]{43,}/g)) {
+      for (let i = 0; i <= run[0].length - 43; i++) {
+        if (this.#issued.has(hash("sha256", run[0].slice(i, i + 43)))) return run.index + i;
+      }
+    }
+    return -1;
+  }
+
+  inspect(path: string, text: string) {
+    const index = this.match(text);
+    if (index < 0) return;
+    const prefix = text.slice(Math.max(0, index - 4096), index);
+    const field = /"([a-zA-Z_]\w{0,63})"\s*:\s*"[^"]*$/u.exec(prefix)?.[1] ?? "contents";
+    const name = basename(path);
+    const safe = (label: string) =>
+      this.match(label) < 0 && !label.includes(this.dummy || "\0")
+        ? label.slice(0, 100).replace(/\p{Cc}/gu, " ")
+        : "[hidden]";
+    throw new CheckFailure("Issued tool token in " + safe(name) + ", field " + safe(field) + ".");
+  }
+
+  get count() {
+    return this.#issued.size;
+  }
+
   override push(chunk: string) {
     const text = this.#tail + chunk;
-    if (possibleToken.test(text) || (this.dummy && text.includes(this.dummy))) this.leaked = true;
+    if (this.match(text) >= 0 || (this.dummy && text.includes(this.dummy))) this.leaked = true;
     this.#tail = text.slice(-128);
     super.push(chunk);
   }
@@ -82,7 +116,7 @@ async function files(root: string) {
   return paths;
 }
 
-async function processes(data: string) {
+async function processes(data: string, log: PiCheckLog) {
   let count = 0;
   for (const path of await files(join(data, agentRecordsFolder))) {
     const record: unknown = JSON.parse((await read(path, 4096)).toString());
@@ -99,8 +133,8 @@ async function processes(data: string) {
     for (const part of ["cmdline", "environ"]) {
       const text = (await read(join(proc, part), 4 * 1024 * 1024)).toString("latin1");
       check(
-        text && !possibleToken.test(text),
-        "Unreadable process or possible token in arguments or environment.",
+        text && log.match(text) < 0,
+        "Unreadable process or issued token in arguments or environment.",
       );
     }
     count++;
@@ -263,20 +297,18 @@ export async function exercisePiTools(
     );
   });
   check(Date.now() <= deadline, "The title arrived late.");
-  out(
-    "The token search in files, storage and logs uses a heuristic for standalone 43-character values.",
-  );
-  await processes(data);
+  check(log.count >= 2, "Missing issued token hashes for the two sessions.");
+  await processes(data, log);
   out("Passed title and session process checks");
   return async () => {
     const history = await files(store);
     check(history.length === 2, "Expected one Pi file per conversation and none for titles.");
     for (const path of [...history, ...(await files(data))]) {
       const bytes = await read(path, 32 * 1024 * 1024);
-      check(!possibleToken.test(bytes.toString("latin1")), "Possible tool token in storage.");
+      log.inspect(path, bytes.toString("latin1"));
       check(history.includes(path) || !bytes.includes(value), "Dummy value in Whaleshark storage.");
     }
-    check(!log.leaked, "Possible tool token or dummy value in the log.");
+    check(!log.leaked, "Issued tool token or dummy value in server output.");
     check(
       before.bytes.equals((await config(settings)).bytes) &&
         servers.bytes.equals((await config(mcp)).bytes),
