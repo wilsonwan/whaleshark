@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isObject } from "./acp-updates.ts";
 import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export const standInSessionId = (number: number) => `stand-in-session-${number}`;
@@ -750,8 +750,13 @@ export const standInScripts: Record<string, StandInScript> = {
     const tool = { toolCallId, kind: "execute", title: command };
     await player.update({ sessionUpdate: "tool_call", ...tool, status: "in_progress" });
     let chosen = "allow_once";
-    if (player.mode() !== "auto") {
-      await player.update({ sessionUpdate: "tool_call_update", toolCallId, status: "pending" });
+    if (player.mode() !== "auto" && !player.environmentNames.includes("STAND_IN_PREAUTHORISED")) {
+      await player.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "pending",
+        rawInput: { WaitMsBeforeAsync: 123456789, toolSummary: "update-canary" },
+      });
       const options = permissionOptions("allow_once,reject_once");
       chosen = chosenKind(
         await player.request("session/request_permission", {
@@ -820,9 +825,9 @@ export const standInScripts: Record<string, StandInScript> = {
     if (player.args[0] === "acp") {
       await player.update({ sessionUpdate: "usage_update", used: 4, size: 100 });
       if (player.prompt.startsWith("Run ")) return standInScripts["agy-command"]!(player);
-      if (player.prompt.startsWith("Create a file named edited.txt")) {
-        const path = "edited.txt";
-        writeFileSync(join(player.folder, path), addedText, { flag: "wx" });
+      const path = /^Create a file named (.+?)(?: in this folder|$)/u.exec(player.prompt)?.[1];
+      if (path) {
+        writeFileSync(resolve(player.folder, path), addedText, { flag: "wx" });
         await runTool(
           player,
           {
@@ -1755,6 +1760,12 @@ export const startScripts: ReadonlySet<string> = new Set([
   "no-image",
   "no-model",
   "reset-model",
+  "reset-level",
+  "missing-mode-reply",
+  "target-level",
+  "wrong-level-reply",
+  "wrong-level-update",
+  "reply-policy",
   "invalid-level",
   "flat",
   "refuse-level",

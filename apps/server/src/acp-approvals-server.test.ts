@@ -90,6 +90,7 @@ test("a saved ask session reopens in accept-edits with one notice", async () => 
   expect(await refusal(startSession(client, antigravity.id, project, "ask"))).toMatchObject({
     code: "mode_unavailable",
   });
+  const other = await startSession(client, copilot.id, project, "ask");
   expect(await turn(client, session, "mode")).toBe("done");
   await stop(server);
   const db = new DatabaseSync(join(dataDir, "server.db"));
@@ -98,6 +99,8 @@ test("a saved ask session reopens in accept-edits with one notice", async () => 
   for (let i = 0; i < 2; i++) {
     const next = await begin();
     const peer = await connect();
+    expect((await entityData(peer, "session", other)).mode).toBe("ask");
+    expect(known(await timeline(peer, other))).toEqual([]);
     expect((await entityData(peer, "session", session)).mode).toBe("accept-edits");
     expect(
       known(await timeline(peer, session)).filter((item) => item.kind === "notice"),
@@ -118,7 +121,7 @@ test.each([true, false])("Antigravity command allowed %s", async (allow) => {
     status: allow ? "done" : "declined",
   });
   expect(JSON.stringify([items, rawEntries(session), server.stderr()])).not.toMatch(
-    /toolSummary|WaitMsBeforeAsync|summary-canary|987654321/,
+    /toolSummary|WaitMsBeforeAsync|summary-canary|987654321|update-canary|123456789/,
   );
 });
 

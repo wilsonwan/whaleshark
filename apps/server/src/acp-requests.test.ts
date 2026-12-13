@@ -167,6 +167,19 @@ test.each([undefined, {}, { CommandLine: 42 }, { CommandLine: "" }, { CommandLin
   },
 );
 
+test("generic approvals reject a title with unrelated structured input", async () => {
+  const { requests } = harness(acpTest);
+  expect(
+    await requests.permission(
+      1,
+      ask({ kind: "execute", title: "pwd", rawInput: { other: "pwd" } }),
+      false,
+      false,
+      true,
+    ),
+  ).toEqual(cancelled);
+});
+
 test("command details use the hook and preserve the whole command or cancel", async () => {
   const { requests, update, approval, events } = harness(antigravity);
   update({ kind: "execute", rawInput: { CommandLine: "echo hello" } });

@@ -212,7 +212,9 @@ function modelState() {
               "low",
               "medium",
               "high",
-              ...(agy ? ["xhigh"] : []),
+              ...(agy && (startScript !== "target-level" || selected === "claude-sonnet-5-5")
+                ? ["xhigh"]
+                : []),
               ...(startScript === "invalid-level" ? ["bad\nlevel"] : []),
             ].map((value) => ({ value, name: value })),
           },
@@ -239,7 +241,9 @@ function signalFile(file: string, signal: AbortSignal, folder = process.cwd()) {
 const modes = [
   { id: "default", name: "Default" },
   { id: "accept-edits", name: "Accept edits" },
-  ...(startScript === "modes-without-auto" ? [] : [{ id: "auto", name: "Auto" }]),
+  ...(startScript === "modes-without-auto" || capabilities.has("no-auto")
+    ? []
+    : [{ id: "auto", name: "Auto" }]),
   { id: "plan", name: "Plan" },
 ];
 
@@ -1004,9 +1008,23 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         level = value;
       else return fail(id, -32602, "Unavailable");
       if (startScript === "model-drift") modeSet = copilot ? modeUri("plan") : "plan";
-      const { configOptions } = modeState();
-      await notify(sessionId, { sessionUpdate: "config_option_update", configOptions });
-      await respond(id, { configOptions });
+      if (startScript === "missing-mode-reply") modeSet = "auto";
+      const configOptions = (modeState().configOptions as Record<string, unknown>[]).filter(
+        (row) => startScript !== "missing-mode-reply" || row.id !== "mode",
+      );
+      const wrongLevel = () =>
+        configOptions.map((row) =>
+          row.id === "thought_level" ? { ...row, currentValue: "high" } : row,
+        );
+      await notify(sessionId, {
+        sessionUpdate: "config_option_update",
+        configOptions: startScript === "wrong-level-update" ? wrongLevel() : configOptions,
+      });
+      if (startScript === "reply-policy")
+        configOptions.push({ id: "toolPermission", currentValue: "strict" });
+      await respond(id, {
+        configOptions: startScript === "wrong-level-reply" ? wrongLevel() : configOptions,
+      });
       return;
     }
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
@@ -1014,6 +1032,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (copilot && params?.configId === "allow_all") {
       if (confirmationScript !== "unconfirmed") allowAll = String(params.value);
     } else modeSet = String(params?.modeId ?? params?.value);
+    if (startScript === "reset-level") level = "high";
     if (startScript === "reset-model") selected = "gemini-4-neon";
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });

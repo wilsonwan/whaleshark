@@ -108,6 +108,7 @@ export const copilotStandInVersion = formatVersion(minimumVersions.copilot);
 export const acpOldStandInVersion = "0.9.0";
 
 export type AcpStandInCapability =
+  | "check"
   | "resume"
   | "load"
   | "close"

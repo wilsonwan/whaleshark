@@ -17,6 +17,13 @@ export const antigravity: AcpHooks = {
   images: true,
   models: true,
   inspectLevels: true,
+  reopenMode: (mode) =>
+    mode === "ask"
+      ? {
+          mode: "accept-edits",
+          text: "Antigravity does not offer ask. This session now uses accept-edits.",
+        }
+      : undefined,
   sessionModelDefaults: true,
   commandField,
   omitInputFields: ["WaitMsBeforeAsync", "toolSummary"],
@@ -45,7 +52,7 @@ export const antigravity: AcpHooks = {
     )
       return;
     const input: unknown = JSON.parse(call.input.json);
-    if (isObject(input) && typeof input[commandField] === "string" && input[commandField].trim()) {
+    if (isObject(input) && typeof input[commandField] === "string") {
       return {
         kind: "command",
         command: input[commandField],

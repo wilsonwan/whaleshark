@@ -28,7 +28,7 @@ import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
 import { listAcpModels } from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
-import { AcpModes, offeredModes } from "./acp-modes.ts";
+import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { isObject } from "./acp-updates.ts";
 import { AcpMapping, promptAnswerEnd, toolId } from "./acp-mapping.ts";
@@ -182,6 +182,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     }),
     name,
     permissionModes: offeredModes(hooks),
+    reopenMode: hooks.reopenMode,
     capabilities: {
       models: hooks.models ?? false,
       compact: hooks.compactCommand !== undefined,
@@ -514,6 +515,7 @@ class AcpSession implements AdapterSession {
       this.#link,
       this.#sessionId,
       (answer) =>
+        (!this.#hooks.sessionModelDefaults || currentMode(answer) !== undefined) &&
         !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
         this.#modes.verified,
       () => this.#fail(text),

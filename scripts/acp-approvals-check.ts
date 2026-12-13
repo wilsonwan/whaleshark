@@ -181,6 +181,10 @@ function operationEntries(entries: readonly AcpLogged[], start: number) {
   return entries.slice(start + 1, end < 0 ? undefined : end);
 }
 
+export function commandGranted(entries: readonly AcpLogged[], command: string) {
+  return actionDecision(entries, () => false, command) === "allow_once";
+}
+
 function actionDecision(
   entries: readonly AcpLogged[],
   matches: (path: unknown) => boolean,
@@ -385,7 +389,7 @@ export function judge(
         if (
           step === "auto command"
             ? entries.some((e) => e.message.method === permissionMethod)
-            : actionDecision(entries, () => false, command) !== "allow_once"
+            : !commandGranted(entries, command)
         )
           problems.push("unexpected command permission");
       } else if (
@@ -406,7 +410,15 @@ export function judge(
         )
       )
         problems.push("command result did not match the decision");
-      return result(step, problems, denied ? "declined, no file" : "allowed once and file created");
+      return result(
+        step,
+        problems,
+        denied
+          ? "declined, no file"
+          : step === "auto command"
+            ? "completed without a request and file created"
+            : "allowed once and file created",
+      );
     }
     case "approval":
     case "denial":
@@ -925,7 +937,9 @@ export async function runApprovalChecks(
     await check("deny command", "accept-edits");
     await check("auto command", "auto");
     await check("full-access command", "full-access");
-    return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
+    return results.map((step) =>
+      step.skipped ? { ...step, passed: false, unverified: true } : step,
+    );
   }
   if (hooks === grok) {
     for (const step of ["approval", "denial", "approve command", "deny command"] as const)

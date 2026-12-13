@@ -826,12 +826,27 @@ export async function runTurns(
     } else results.push(judgement("title refinement", "unsupported"));
   }
   if (first) results.push(judgement("starting model", reportedModel(view.itemsAfter(0), first)));
-  const before = options.person ? 0 : (await readEntries()).length;
+  const before = options.person && hooks !== antigravity ? 0 : (await readEntries()).length;
   const command =
     hooks === copilot && options.person
       ? (await import("./copilot-check.ts")).commandPrompt
       : prompts.command;
-  results.push(await tools.plain("turn 2: a command", command, checkCommand));
+  const commandResult = await tools.plain("turn 2: a command", command, (items, state) => {
+    if (hooks === antigravity && items.some((item) => item.kind === "request"))
+      return result("turn 2: a command", ["unexpected request"], "");
+    return checkCommand(items, state);
+  });
+  if (hooks === antigravity && commandResult.passed) {
+    const { commandGranted } = await import("./acp-approvals-check.ts");
+    const entries = (await readEntries())
+      .slice(before)
+      .filter((entry) => entry.session === session.id);
+    results.push(
+      commandGranted(entries, "cat " + notesFileName)
+        ? commandResult
+        : result(commandResult.name, ["missing full-access command grant"], ""),
+    );
+  } else results.push(commandResult);
   const notes = options.person
     ? []
     : permissionNotes(permissionObservations((await readEntries()).slice(before)));
@@ -1006,7 +1021,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           return 1;
         }
         out("CHECK_MODEL " + oneLine(pinned.id));
-      } else out("CHECK_MODEL is not applicable to this agent.");
+      } else if (checked.hooks !== grok || !env.CHECK_MODEL)
+        out("CHECK_MODEL is not applicable to this agent.");
     }
     if (options.usage) {
       const { checkAcpUsage } = await import("./acp-usage-check.ts");

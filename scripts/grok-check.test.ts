@@ -145,6 +145,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     }
     if (script === "default") {
       expect(lines[0]).toContain("test-model");
+      expect(report).not.toContain("CHECK_MODEL is not applicable");
       expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
         "agent --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",

@@ -1087,6 +1087,108 @@ test.each(["no-model", "unconfirmed", "invalid-level", "missing-model"])(
   },
 );
 
+test.each(["missing-mode-reply", "reply-policy"])(
+  "Antigravity stops on an unverifiable model reply: %s",
+  async (startScript) => {
+    const run = await openWith(antigravity, { startScript });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("claude-sonnet-5-5", "high")).toMatchObject({
+      outcome: "failed",
+    });
+    await run.session.startTurn("mode", []);
+    expect(sent(run, "session/prompt")).toHaveLength(1);
+  },
+);
+
+test("Antigravity stand-in creates a differently named file without permission", async () => {
+  const run = await openWith(antigravity, {
+    program: acpStandIn({ capabilities: ["check", "resume"] }),
+  });
+  await run.session.startTurn(
+    "Create a file named another.txt in this folder, then reply with the single word done.",
+    [],
+  );
+  await turnEnd(run);
+  expect(run.raw.join("")).not.toContain("session/request_permission");
+  expect(existsSync(join(run.folder, "another.txt"))).toBe(true);
+});
+
+test("Antigravity checks levels on the selected model", async () => {
+  const picker = await openWith(antigravity, {
+    program: acpStandIn({ listing: "target-level", capabilities: ["close", "delete"] }),
+  });
+  const models = await picker.adapter.listModels({
+    env: env(),
+    signal: new AbortController().signal,
+  });
+  expect(models[0]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high"].map((id) => ({ id })),
+  });
+  expect(models[1]).toMatchObject({
+    thinkingLevels: ["low", "medium", "high", "xhigh"].map((id) => ({ id })),
+  });
+  const run = await openWith(antigravity, { startScript: "target-level" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "xhigh")).toMatchObject({
+    outcome: "refused",
+  });
+  expect(sent(run, "session/set_config_option")).toHaveLength(0);
+  expect(await run.session.setModel("claude-sonnet-5-5", "xhigh")).toEqual({ outcome: "switched" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run).at(-1)).toBe("claude-sonnet-5-5 xhigh");
+});
+
+test("Antigravity refuses an unknown default level after resume", async () => {
+  const first = await openWith(antigravity);
+  await first.session.startTurn("models", []);
+  await turnEnd(first);
+  const reference = first.events.find((e) => e.type === "reference")!.reference;
+  await first.session.close();
+  const run = await openWith(antigravity, { reference });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "medium")).toEqual({ outcome: "switched" });
+  expect(await run.session.setModel("gemini-4-neon", null)).toMatchObject({ outcome: "refused" });
+});
+
+test("Antigravity resets an explicit level to the selected model's confirmed default", async () => {
+  const run = await openWith(antigravity);
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("claude-sonnet-5-5", "medium")).toEqual({
+    outcome: "switched",
+  });
+  expect(await run.session.setModel("claude-sonnet-5-5", null)).toEqual({ outcome: "switched" });
+  const since = run.events.length;
+  await run.session.startTurn("models", []);
+  await turnEnd(run, since);
+  expect(agentTexts(run).at(-1)).toBe("claude-sonnet-5-5 high");
+});
+
+test.each(["wrong-level-update", "wrong-level-reply"])(
+  "Antigravity refuses a conflicting level confirmation: %s",
+  async (startScript) => {
+    const run = await openWith(antigravity, { startScript });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(await run.session.setModel("gemini-4-neon", "medium")).toMatchObject({
+      outcome: "refused",
+    });
+  },
+);
+
+test("Antigravity fails a mode change that resets only the level", async () => {
+  const run = await openWith(antigravity, { startScript: "reset-level" });
+  await run.session.startTurn("models", []);
+  await turnEnd(run);
+  expect(await run.session.setModel("gemini-4-neon", "medium")).toEqual({ outcome: "switched" });
+  expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+});
+
 test("Antigravity refuses a model reply that changes the mode", async () => {
   const run = await openWith(antigravity, { startScript: "model-drift" });
   await run.session.startTurn("models", []);

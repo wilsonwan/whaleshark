@@ -939,7 +939,7 @@ describe("the tools and titles check", () => {
   });
 });
 
-test.each(["base", "pinned", "approvals", "unknown", "usage"])(
+test.each(["base", "pinned", "approvals", "unknown", "usage", "no-auto", "no-grant"])(
   "Antigravity check with the stand-in: %s",
   async (scenario) => {
     const home = mkdtempSync(join(tmpdir(), "a-"));
@@ -951,14 +951,14 @@ test.each(["base", "pinned", "approvals", "unknown", "usage"])(
       executable(join(home, "env"), 'exec /usr/bin/env "$@"');
       executable(
         join(home, "agy"),
-        `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,delete,record-model "$@"`,
+        `${scenario === "no-grant" ? "export STAND_IN_PREAUTHORISED=1\n" : ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,delete,record-model${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
       const exit = await runAcpCheck({
         agent: "antigravity",
         root: home,
-        approvals: scenario === "approvals",
+        approvals: scenario === "approvals" || scenario === "no-auto",
         usage: scenario === "usage",
         env: {
           HOME: home,
@@ -990,6 +990,18 @@ test.each(["base", "pinned", "approvals", "unknown", "usage"])(
         expect(lines[0]).toContain(selected);
         expect(new Set(ids)).toEqual(new Set([selected]));
         expect(report).not.toContain("model switch");
+      }
+      if (scenario === "no-grant") {
+        expect(exit, report).toBe(1);
+        expect(report).toContain("FAIL  turn 2: a command");
+        return;
+      }
+      if (scenario === "no-auto") {
+        expect(exit, report).toBe(1);
+        expect(report).toContain("unverified  auto command: auto was refused at launch");
+        expect(report).not.toContain("FAIL  auto command");
+        expect(ids).toHaveLength(4);
+        return;
       }
       expect(exit, report).toBe(0);
       if (scenario === "approvals") {
