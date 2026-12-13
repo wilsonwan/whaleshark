@@ -132,9 +132,9 @@ export function App({
   const target = state?.filter ?? "local";
   const newTarget = useNewMachine();
   const open =
-    (view.kind === "forge" && view.machine) ||
-    (view.kind === "session" && splitId(view.id)?.machine) ||
-    newTarget;
+    view.kind === "schedules" || (view.kind === "forge" && view.machine)
+      ? view.machine
+      : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;
   const { wordList } = useOverlays();
   const settingsTarget = wordList?.machine ?? target;

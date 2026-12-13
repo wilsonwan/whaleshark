@@ -316,6 +316,7 @@ export type StartOutcome =
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").ForgeSource;
+  schedules?: import("../schedules/source").Schedules;
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;

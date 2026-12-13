@@ -1,4 +1,5 @@
 import { createForgeServerSource } from "../forge/server-source";
+import { createSchedules } from "../schedules/source";
 import {
   signIn,
   stale,
@@ -149,6 +150,7 @@ function sessionOf(
     project: data.project,
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
+    ...(data.schedule && { schedule: data.schedule }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
     agentName,
@@ -357,6 +359,7 @@ export function createServerSource(
     });
   }
 
+  const schedules = createSchedules(ask);
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
     (id) => sessions.has(id),
@@ -379,6 +382,7 @@ export function createServerSource(
 
   function notifyConnection() {
     const next = currentStatus();
+    schedules.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
     for (const listener of connectionListeners) listener();
@@ -423,6 +427,7 @@ export function createServerSource(
     entities: readonly Entity[],
     epoch: string,
   ): Pick<SourceChange, "projects" | "sessions" | "settings" | "mcp"> {
+    schedules.apply(entities);
     const previousMcp = mcp;
     const changedProjects: Project[] = [];
     const changedSessions: Session[] = [];
@@ -793,6 +798,7 @@ export function createServerSource(
   }
 
   function reset(entities: readonly Entity[]) {
+    schedules.apply([], true);
     const given = new Set(
       entities.flatMap((entity) => (entity.kind === "session" ? entity.id : [])),
     );
@@ -1377,11 +1383,14 @@ export function createServerSource(
     get cursor() {
       return cursor;
     },
+    schedules,
     close() {
+      schedules.apply([], true);
       closed = true;
       connection = undefined;
       live = false;
       status = currentStatus();
+      schedules.sync(status);
       for (const lose of unanswered) lose();
       unanswered.clear();
       setupListeners.clear();

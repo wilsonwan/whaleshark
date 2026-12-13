@@ -1,4 +1,5 @@
 import { openForge, forgeActions, forgeFocus, tabs, type Tab } from "../forge/navigation";
+import { scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab } from "../shell/tools-tab";
@@ -128,6 +129,12 @@ export const commands: readonly Command[] = [
     words: ["new", "folder", "open", "workspace", "browse"],
     available: always,
     run: () => openAddProject(),
+  },
+  {
+    id: "schedules.open",
+    title: "Open schedules",
+    available: always,
+    run: () => showView({ kind: "schedules", machine: scheduleMachine() }),
   },
   {
     id: "session.new",

@@ -1,4 +1,5 @@
 import { createMockForgeSource } from "../forge/mock-source";
+import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
@@ -1454,6 +1455,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     forge: (project) =>
       createMockForgeSource(project, state.sessions.find((s) => s.project === project)?.id),
     ...clones,
+    schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,

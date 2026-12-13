@@ -17,6 +17,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "user",
         text: item.text,
         ...(item.from && { from: item.from }),
+        ...(item.automaticId && { automaticId: item.automaticId }),
         ...(item.automatic && { automatic: item.automatic }),
         ...(item.attachments && { attachments: item.attachments }),
       };

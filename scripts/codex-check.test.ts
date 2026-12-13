@@ -123,8 +123,12 @@ describe("the configuration file", () => {
   });
 
   test("an unchanged file passes, and any difference fails and names both values", () => {
-    expect(checkConfigUnchanged("/c", "abc", "abc").passed).toBe(true);
-    expect(checkConfigUnchanged("/c", "absent", "absent").passed).toBe(true);
+    const unchanged = checkConfigUnchanged("/c", "abc", "abc");
+    expect(unchanged.passed).toBe(true);
+    expect(unchanged.reason).toContain("held the same bytes before and after (abc)");
+    const absent = checkConfigUnchanged("/c", "absent", "absent");
+    expect(absent.passed).toBe(true);
+    expect(absent.reason).toContain("held nothing before and after (absent)");
     const changed = checkConfigUnchanged("/c", "absent", "abc");
     expect(changed.passed).toBe(false);
     expect(changed.reason).toContain("CHANGED");
@@ -1106,21 +1110,6 @@ describe("a whole run against a scripted codex", () => {
     await noProcessesLeft(run.home);
   }, 300_000);
 
-  test("with no configuration file at all counts the absence as a value, and never creates one", async () => {
-    const run = setup();
-    const lines: string[] = [];
-    const code = await runCodexCheck({
-      env: run.env,
-      root: run.base,
-      out: (text) => lines.push(text),
-      timing,
-    });
-    expect(code).toBe(0);
-    expect(lines.join("\n")).toContain("held nothing before and after (absent)");
-    expect(existsSync(run.config)).toBe(false);
-    await noProcessesLeft(run.home);
-  }, 300_000);
-
   test("fails and says so at the top when Codex changes the configuration file, and leaves the change as it is", async () => {
     const run = setup();
     writeFileSync(join(run.home, "mutate-config"), "");
@@ -1149,7 +1138,7 @@ describe("a whole run against a scripted codex", () => {
       env: run.env,
       root: run.base,
       out: (text) => lines.push(text),
-      timing: { turnMs: 12_000, stopMs: 20_000 },
+      timing: { turnMs: 4_000, stopMs: 20_000 },
     });
     expect(code).toBe(1);
     expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(

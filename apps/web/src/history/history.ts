@@ -6,7 +6,11 @@ import { useSyncExternalStore } from "react";
   neither the browser's history nor the URL, and it is not kept across restarts.
 */
 
-export type View = ForgeView | { kind: "new" } | { kind: "session"; id: string };
+export type View =
+  | ForgeView
+  | { kind: "schedules"; machine: string; id?: string }
+  | { kind: "new" }
+  | { kind: "session"; id: string };
 
 export interface ViewHistory {
   views: readonly View[];
@@ -27,7 +31,10 @@ export function sameView(a: View, b: View) {
       a.tab === b.tab &&
       a.item === b.item
     );
-  return a.kind === b.kind && (a.kind === "new" || a.id === (b as typeof a).id);
+  if (a.kind === "schedules")
+    return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
+  if (a.kind === "session") return b.kind === "session" && a.id === b.id;
+  return b.kind === "new";
 }
 
 export const initialHistory: ViewHistory = { views: [newView], index: 0 };
@@ -63,7 +70,7 @@ export function withoutMissing(
   keepForge: (view: ForgeView) => boolean = () => true,
 ) {
   const valid = (view: View) =>
-    view.kind === "forge" ? keepForge(view) : view.kind === "new" || exists(view.id);
+    view.kind === "forge" ? keepForge(view) : view.kind !== "session" || exists(view.id);
   if (history.views.every(valid)) return history;
   const views: View[] = [];
   let index = 0;
