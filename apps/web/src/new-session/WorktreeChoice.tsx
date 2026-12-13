@@ -10,7 +10,7 @@ import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Ba
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
 
-function offered(bases: Bases, base: Base) {
+export function offered(bases: Bases, base: Base) {
   if (base.kind === "current") return bases.current.commit !== null;
   const fallback = bases.default;
   if (base.kind === "local")
