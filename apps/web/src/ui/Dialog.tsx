@@ -78,6 +78,7 @@ export interface DialogProps {
   /** The control that opens the dialog. It must spread the props it receives onto its element. */
   trigger?: ReactElement;
   title: ReactNode;
+  showClose?: boolean;
   description?: ReactNode;
   children?: ReactNode;
   /** Actions shown at the bottom, such as buttons. */
@@ -99,6 +100,7 @@ const tabbable =
 export function Dialog({
   trigger,
   title,
+  showClose = true,
   description,
   children,
   footer,
@@ -132,7 +134,7 @@ export function Dialog({
     >
       <div className="flex items-center gap-3 border-b border-line py-2.5 pr-2.5 pl-5">
         <DialogTitle className="min-w-0 flex-1 truncate text-title">{title}</DialogTitle>
-        <DialogCloseButton />
+        {showClose && <DialogCloseButton />}
       </div>
       <div ref={body} className="flex min-h-0 flex-col gap-3 overflow-y-auto p-5 text-ui">
         {description ? (
