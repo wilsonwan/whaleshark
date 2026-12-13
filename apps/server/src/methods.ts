@@ -2,6 +2,7 @@ import { PortForwards, type ForwardSocketFactory } from "./port-forwards.ts";
 import {
   errorCode,
   maxTimelineSubscriptions,
+  type DirectoryChanged,
   type Entity,
   type ForwardCarrier,
   type EventData,
@@ -760,15 +761,23 @@ function legacyOutcome(entity: Entity): Entity {
 export function directoryHandlers(
   directory: Directory,
 ): Pick<Handlers, "ping" | "directory.subscribe"> {
+  const legacyEvents = new WeakMap<DirectoryChanged, DirectoryChanged>();
+  function legacyEvent(change: DirectoryChanged) {
+    const cached = legacyEvents.get(change);
+    if (cached) return cached;
+    const entities = change.entities.map(legacyOutcome);
+    const event = entities.every((entity, index) => entity === change.entities[index])
+      ? change
+      : { ...change, entities };
+    legacyEvents.set(change, event);
+    return event;
+  }
   return {
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
       const checks = call.features?.includes("schedule-checks");
       const subscription = directory.subscribe(params.cursor, (change) =>
-        call.sendEvent(
-          "directory.changed",
-          checks ? change : { ...change, entities: change.entities.map(legacyOutcome) },
-        ),
+        call.sendEvent("directory.changed", checks ? change : legacyEvent(change)),
       );
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
