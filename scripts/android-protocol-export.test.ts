@@ -72,6 +72,11 @@ test("the export holds the major, the limits, the states and every example of ev
     maxOptionDescriptionLength: 4000,
     maxWrittenLength: 10000,
     maxAgents: 64,
+    maxSetupTextBytes: 256 * 1024,
+    maxSetupOutputBytes: 64 * 1024,
+    maxSetupLinkLength: 2048,
+    maxActiveSetups: 4,
+    maxEndedSetups: 8,
     maxAgentTextLength: 1024,
     maxOfferedModes: 64,
     maxModels: 100,
@@ -114,6 +119,7 @@ test("the export holds the major, the limits, the states and every example of ev
     maxPageHtmlBytes: 4 * 1024 * 1024,
     maxPageTitleLength: 120,
     maxPagesPerSession: 50,
+    maxStandingNotifications: 100,
     maxRequestIdLength: 64,
     maxForgeCommentLength: 65_503,
     maxStreamControlBody: 2048,
@@ -129,6 +135,11 @@ test("the export holds the major, the limits, the states and every example of ev
   expect(exported.messages).toEqual(JSON.parse(JSON.stringify(messageExamples)));
   expect(exported.methods).toEqual(JSON.parse(JSON.stringify(methodExamples)));
   expect(exported.events).toEqual(JSON.parse(JSON.stringify(eventExamples)));
+  expect(exported.setupLinks).toEqual([
+    { address: "https://[fe80::1%25eth0]/", valid: false },
+    { address: "https://sso_host.example/login", valid: true },
+    { address: "https://example.test/?scope=a|b", valid: true },
+  ]);
   expect(exported.items.length).toBeGreaterThan(0);
   expect(exported.unknownItems.length).toBeGreaterThan(0);
 });

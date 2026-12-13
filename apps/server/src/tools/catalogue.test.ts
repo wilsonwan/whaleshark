@@ -53,8 +53,11 @@ function coreListingOfBytes(count: number, bytes: number): ToolEntry[] {
 
 describe("the catalogue check", () => {
   test("the production catalogue passes, with find_tools, show_message and keep_working as its core", () => {
-    expect(catalogueProblem([...catalogueOf(firstTools()).entries.values()])).toBeUndefined();
-    expect(catalogueOf(firstTools()).core.map((each) => each.name)).toEqual([
+    const catalogue = catalogueOf(firstTools());
+    expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
+    expect(catalogue.entries.has("browser_read")).toBe(true);
+    expect(catalogue.entries.has("pull_request_watch")).toBe(true);
+    expect(catalogue.core.map((each) => each.name)).toEqual([
       "find_tools",
       "show_message",
       "keep_working",
@@ -68,7 +71,7 @@ describe("the catalogue check", () => {
       "show_message",
       "keep_working",
     ]);
-    expect(catalogue.entries.size).toBe(54);
+    expect(catalogue.entries.size).toBe(56);
   });
 
   test("a name is 1 to 40 lowercase ASCII letters, digits and underscores, starting with a letter", () => {

@@ -20,6 +20,7 @@ import {
   MessageReader,
   preamble,
   protocolMajor,
+  type ClientOptions,
   type Hello,
   type KnownEvent,
   type Message,
@@ -428,12 +429,16 @@ export interface ProtocolClient {
 }
 
 /** Connects the package's client connection to a socket and waits for the server's hello. */
-export async function connectProtocolClient(path: string): Promise<ProtocolClient> {
+export async function connectProtocolClient(
+  path: string,
+  browserRead?: ClientOptions["browserRead"],
+): Promise<ProtocolClient> {
   const socket = await connectClient(path);
   socket.on("error", () => {});
   const events: KnownEvent[] = [];
   const listeners = new Set<() => void>();
   const client = new ClientConnection({
+    browserRead,
     app: { name: "test-client", version: "1.0.0" },
     write: (bytes) => {
       if (!socket.destroyed) socket.write(bytes);

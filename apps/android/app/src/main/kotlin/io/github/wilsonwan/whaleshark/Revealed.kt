@@ -32,11 +32,15 @@ internal val hiddenCharacters =
         ('\u2066'..'\u2069') +
         '\ufeff'
 
+internal fun hiddenMark(character: Char): String {
+    val code = character.code.toString(16).uppercase().padStart(4, '0')
+    return "hidden character U+$code"
+}
+
 internal fun revealHidden(text: String) = buildAnnotatedString {
     for (character in text) {
         if (character in hiddenCharacters) {
-            val code = character.code.toString(16).uppercase().padStart(4, '0')
-            appendInlineContent("hidden", "hidden character U+$code")
+            appendInlineContent("hidden", hiddenMark(character))
         } else append(character)
     }
 }

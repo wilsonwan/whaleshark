@@ -43,12 +43,21 @@ export const runOutcomeSchema = z.enum([
 /** An entity's `id`: 1 to 200 characters, opaque to clients. */
 export const entityIdSchema = boundedText(maxEntityIdLength);
 
+const watchWord = z.string().regex(/^[a-z-]{1,16}$/);
+export const watchSummarySchema = z.object({
+  state: watchWord,
+  reason: watchWord.nullable().optional(),
+  until: safeCount().nullable().optional(),
+  wakes: safeCount().max(5),
+});
+
 export const pullRequestSummarySchema = z.object({
   number: safeCount().positive(),
   state: z.enum(["open", "draft", "merged", "closed"]),
   checks: z.enum(["none", "pending", "passed", "failed"]),
   failed: safeCount().max(99_999),
   pending: safeCount().max(99_999),
+  watch: watchSummarySchema.nullable().optional(),
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
@@ -228,61 +237,67 @@ export const entityKinds = {
   },
   /** A session: one agent at work in one project. None is removed in this version. */
   session: {
-    data: z.object({
-      /** The id of the project it belongs to. */
-      project: entityIdSchema,
-      startedBy: entityIdSchema.nullable().optional(),
-      schedule: scheduleIdSchema.optional(),
-      parent: entityIdSchema.nullable().optional(),
-      /** The id of its agent. */
-      agent: agentIdSchema,
-      /** Its title, for people. Empty in this version. */
-      title: z.string(),
-      /** Where its last turn stands. */
-      state: sessionStateSchema,
-      /** When it started, in milliseconds since the epoch. */
-      created: safeCount(),
-      /** When the user last sent it a message, or when it started. */
-      lastActivity: safeCount(),
-      /** Its oldest open request while it is `needs-you`, otherwise null. Absent from older servers. */
-      request: sessionRequestSchema.nullable().optional(),
-      /** Its permission mode: an open string. Absent from older servers. */
-      mode: boundedText(maxModeIdLength).optional(),
-      /** The chosen model, or null for the agent's default. Absent from older servers. */
-      model: modelIdSchema.nullable().optional(),
-      /** The chosen level, or null for the model's default. Absent from older servers. */
-      thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
-      /** As the agent last reported it, or null before its first report. Absent from older servers. */
-      context: sessionContextSchema.nullable().optional(),
-      /** Absent from older servers. */
-      queue: sessionQueueSchema.optional(),
-      /**
-       * While a tool holds the session working: what runs and when the hold ends, in milliseconds
-       * since the epoch. Otherwise null. Absent from older servers.
-       */
-      hold: sessionHoldSchema.nullable().optional(),
-      /** Whether there is something the user has not seen. Absent from older servers: read as false. */
-      unread: z.boolean().optional(),
-      /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
-      pinnedAt: safeCount().nullable().optional(),
-      limitWait: z
-        .object({
-          resetsAt: safeCount().nullable(),
-          action: z.enum(["continue", "snooze", "none"]),
-        })
-        .nullable()
-        .optional(),
-      /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
-      snoozedUntil: safeCount().nullable().optional(),
-      /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
-      archivedAt: safeCount().nullable().optional(),
-      /**
-       * The session's own worktree, or null when it uses its project's folder or inherits its
-       * parent's folder. Read an absent field from an older server as null.
-       */
-      worktree: sessionWorktreeSchema.nullable().optional(),
-      pullRequest: pullRequestSummarySchema.nullable().optional(),
-    }),
+    data: z
+      .object({
+        /** The id of the project it belongs to. */
+        project: entityIdSchema,
+        startedBy: entityIdSchema.nullable().optional(),
+        schedule: scheduleIdSchema.optional(),
+        parent: entityIdSchema.nullable().optional(),
+        /** The id of its agent. */
+        agent: agentIdSchema,
+        /** Its title, for people. Empty in this version. */
+        title: z.string(),
+        /** Where its last turn stands. */
+        state: sessionStateSchema,
+        /** When it started, in milliseconds since the epoch. */
+        created: safeCount(),
+        /** When the user last sent it a message, or when it started. */
+        lastActivity: safeCount(),
+        /** Its oldest open request while it is `needs-you`, otherwise null. Absent from older servers. */
+        request: sessionRequestSchema.nullable().optional(),
+        /** Its permission mode: an open string. Absent from older servers. */
+        mode: boundedText(maxModeIdLength).optional(),
+        /** The chosen model, or null for the agent's default. Absent from older servers. */
+        model: modelIdSchema.nullable().optional(),
+        /** The chosen level, or null for the model's default. Absent from older servers. */
+        thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
+        /** As the agent last reported it, or null before its first report. Absent from older servers. */
+        context: sessionContextSchema.nullable().optional(),
+        /** Absent from older servers. */
+        queue: sessionQueueSchema.optional(),
+        /**
+         * While a tool holds the session working: what runs and when the hold ends, in milliseconds
+         * since the epoch. Otherwise null. Absent from older servers.
+         */
+        hold: sessionHoldSchema.nullable().optional(),
+        /** Whether there is something the user has not seen. Absent from older servers: read as false. */
+        unread: z.boolean().optional(),
+        /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
+        pinnedAt: safeCount().nullable().optional(),
+        limitWait: z
+          .object({
+            resetsAt: safeCount().nullable(),
+            action: z.enum(["continue", "snooze", "none"]),
+          })
+          .nullable()
+          .optional(),
+        /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
+        snoozedUntil: safeCount().nullable().optional(),
+        /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
+        archivedAt: safeCount().nullable().optional(),
+        /**
+         * The session's own worktree, or null when it uses its project's folder or inherits its
+         * parent's folder. Read an absent field from an older server as null.
+         */
+        worktree: sessionWorktreeSchema.nullable().optional(),
+        pullRequest: pullRequestSummarySchema.nullable().optional(),
+      })
+      .transform((data) =>
+        data.pullRequest?.watch === undefined
+          ? data
+          : { parent: null, limitWait: null, archivedAt: null, ...data },
+      ),
   },
   /** The machine's default settings. There is exactly one, with the id `machine`. */
   settings: {

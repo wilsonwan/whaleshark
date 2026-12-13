@@ -1,4 +1,11 @@
 import {
+  agentIdSchema,
+  BrowserReadError,
+  browserDeadlineMs,
+  type BrowserReadResult,
+} from "@whaleshark/protocol";
+import { readPage } from "./reader";
+import {
   session,
   type BrowserWindow,
   type WebContents,
@@ -45,6 +52,9 @@ interface View {
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
   placement?: ReturnType<typeof placeView>;
+  sharing?: "starting" | "shared" | "stopped" | "failed";
+  withdraw?: () => void;
+  reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
 }
 function key(t: Target) {
@@ -100,6 +110,7 @@ export function browsers(
       view: row.view,
       load: row.load,
       state: row.state,
+      sharing: row.sharing,
       address: row.address,
       title: row.title,
       back: active && history(row, -1),
@@ -110,10 +121,80 @@ export function browsers(
     if (!win.isDestroyed() && !win.webContents.isDestroyed())
       win.webContents.send(browserChannels.view, { ...snapshot(row), shortcut });
   }
+  function readable(row: View) {
+    return (
+      row.state === "loaded" &&
+      row.placement?.visible() &&
+      row.wc &&
+      !row.wc.isDestroyed() &&
+      row.wc.getURL() === row.address &&
+      allowed(row, row.address)
+    );
+  }
+  function read(row: View, from: number, signal: AbortSignal) {
+    return new Promise<BrowserReadResult>((resolve, reject) => {
+      if (row.sharing !== "shared") throw new BrowserReadError("browser_not_shared");
+      if (signal.aborted || !row.wc || !readable(row)) throw new BrowserReadError();
+      if (row.reading) throw new BrowserReadError("limit_reached");
+      const document = new AbortController();
+      const cancel = () => {
+        document.abort();
+        signal.removeEventListener("abort", cancel);
+        reject(
+          new BrowserReadError(
+            row.sharing === "shared" ? "browser_unavailable" : "browser_not_shared",
+          ),
+        );
+      };
+      const timer = setTimeout(() => {
+        reject(new BrowserReadError("timed_out"));
+        end(row, "timeout");
+      }, browserDeadlineMs);
+      row.reading = { cancel, timer };
+      signal.addEventListener("abort", cancel, { once: true });
+      const finish = () => {
+        signal.removeEventListener("abort", cancel);
+        clearTimeout(timer);
+        row.reading = undefined;
+      };
+      void readPage(row.wc, from, document.signal).then(
+        (page) => {
+          finish();
+          if (!signal.aborted && row.sharing === "shared" && readable(row)) resolve(page);
+          else cancel();
+        },
+        () => {
+          finish();
+          cancel();
+        },
+      );
+    });
+  }
+  function share(row: View, agent: string) {
+    if (row.withdraw || !readable(row)) return;
+    row.sharing = "starting";
+    row.withdraw = row.choice.browser?.(
+      row.target.session,
+      agent,
+      ({ from }, signal) => read(row, from, signal),
+      (state) => {
+        row.sharing = state;
+        if (state !== "shared") {
+          row.withdraw = undefined;
+          row.reading?.cancel();
+        }
+        if (current(row)) send(row);
+      },
+    );
+    if (!row.withdraw) row.sharing = "failed";
+    send(row);
+  }
   function end(row: View, state: State) {
     const id = key(row.target);
     if (live.get(id) !== row) return;
     live.delete(id);
+    row.withdraw?.();
+    clearTimeout(row.reading?.timer);
     row.choice.signal.removeEventListener("abort", row.retire);
     clearTimeout(row.timer);
     row.state = state;
@@ -149,6 +230,7 @@ export function browsers(
     for (const row of live.values()) if (!current(row)) end(row, "offline");
   }
   function start(row: View, url: string) {
+    row.reading?.cancel();
     row.placement?.place(null);
     row.pending = url;
     clearTimeout(row.timer);
@@ -161,6 +243,7 @@ export function browsers(
   }
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
+    row.reading?.cancel();
     if (state === "blocked") {
       clearTimeout(row.timer);
       row.pending = undefined;
@@ -205,6 +288,7 @@ export function browsers(
       (shortcut) => {
         if (current(row)) send(row, shortcut);
       },
+      () => row.reading?.cancel(),
     );
     wc.on("render-process-gone", () => end(row, "failed"));
     wc.on("destroyed", () => end(row, "failed"));
@@ -237,6 +321,7 @@ export function browsers(
     });
     wc.on("did-navigate-in-page", (_e, url, main) => {
       if (!main || !current(row) || wc.getURL() !== url) return;
+      row.reading?.cancel();
       if (row.pending === url) {
         row.pending = undefined;
         clearTimeout(row.timer);
@@ -374,12 +459,22 @@ export function browsers(
     const id = key(target);
     sync();
     const row = live.get(id);
-    if (action === "status" && count === 4) {
-      forwards.watch(target);
+    if ((action === "status" || action === "peek") && count === 4) {
+      if (action === "status") forwards.watch(target);
       return row ? snapshot(row) : ended.get(id);
     }
     if (action === "load" && count === 6 && positive(connection) && bounded(text))
       return open(target, connection, text);
+    if (action === "share" || action === "unshare") {
+      if (!row || row.view !== view || !positive(load)) return;
+      if (action === "unshare") {
+        if (count === 6) row.withdraw?.();
+        return;
+      }
+      const agent = agentIdSchema.safeParse(data.agent);
+      if (row.load === load && count === 7 && agent.success) share(row, agent.data);
+      return;
+    }
     if (typeof action !== "string") return;
     if (!["place", "focus", "back", "forward", "reload", "dismiss"].includes(action))
       return forwards.request(input);
@@ -427,6 +522,11 @@ export function browsers(
   });
   win.webContents.on("render-process-gone", clear);
   win.webContents.on("destroyed", clear);
+  function hide() {
+    for (const row of live.values()) row.reading?.cancel();
+  }
+  win.on("hide", hide);
+  win.on("minimize", hide);
   win.on("closed", close);
   return { open, sync, request, close };
 }

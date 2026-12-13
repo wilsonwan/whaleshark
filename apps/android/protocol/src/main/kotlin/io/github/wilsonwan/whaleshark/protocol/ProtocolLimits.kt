@@ -6,6 +6,11 @@ package io.github.wilsonwan.whaleshark.protocol
  * bytes. Every other length is in Unicode code points.
  */
 object ProtocolLimits {
+    const val MAX_SETUP_TEXT_BYTES = 256 * 1024
+    const val MAX_SETUP_OUTPUT_BYTES = 64 * 1024
+    const val MAX_SETUP_LINK_LENGTH = 2048
+    const val MAX_ACTIVE_SETUPS = 4
+    const val MAX_ENDED_SETUPS = 8
     const val MAX_STREAM_CONTROL_BODY = 2048
     const val MAX_STREAM_DATA_BODY = 4 + 16384
     const val MAX_FRAME_LENGTH = 16 * 1024 * 1024
@@ -22,6 +27,7 @@ object ProtocolLimits {
     const val MAX_MODE_ID_LENGTH = 64
     const val MAX_AGENT_ID_LENGTH = 64
     const val MAX_REQUEST_KIND_LENGTH = 64
+    const val MAX_STANDING_NOTIFICATIONS = 100
     const val MAX_REQUEST_ID_LENGTH = 64
     const val MAX_FORGE_COMMENT_LENGTH = 65_503
     const val MAX_FORGE_LOG_BYTES = 1024 * 1024

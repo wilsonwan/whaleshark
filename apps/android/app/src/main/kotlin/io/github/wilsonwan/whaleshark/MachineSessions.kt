@@ -44,6 +44,7 @@ internal class MachineSessions(
     val rowActions = RowActions(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
+    val setups = AgentSetups(this)
     val projects = MachineProjects(this)
     val models = ModelLists(this)
     val queue = OpenQueue(this)
@@ -167,6 +168,7 @@ internal class MachineSessions(
     }
 
     fun cancel() {
+        setups.leave()
         closePage()
         scope.cancel()
     }
@@ -211,15 +213,22 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         }
     }
 
-    fun refresh(connection: Connected) {
-        if (connection !== machine.connection || (source === connection && result == null)) return
+    private var revision = 0L
+
+    fun refresh(connection: Connected, fresh: Boolean = false) {
+        if (
+            connection !== machine.connection || (!fresh && source === connection && result == null)
+        )
+            return
+        val readRevision = ++revision
+        machine.setups.invalidateReview()
         source = connection
         result = null
         machine.composer?.input?.validate()
         machine.scope.launch {
             if (machine.connection !== connection) return@launch
             val read = machine.actions.agents(connection)
-            if (machine.connection === connection) {
+            if (machine.connection === connection && readRevision == revision) {
                 if (read is SessionResult.Success) {
                     cached = read.value
                     machine.newSession.updateAgents(read.value)

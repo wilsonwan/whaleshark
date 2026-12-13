@@ -38,6 +38,7 @@ class Machines(
     val phoneKeys by lazy { PhoneKeys(folder, sealer, Build.MODEL) }
     val knownHosts by lazy { KnownHosts(folder) }
     private var visible = false
+    internal var onVisibility: (Boolean) -> Unit = {}
     private val engine = lazy {
         MachineConnections(
                 scope,
@@ -50,6 +51,7 @@ class Machines(
                     log = androidLog,
                     appVersion = BuildConfig.VERSION_NAME,
                 ),
+                android.os.SystemClock::elapsedRealtime,
             )
             .also { if (visible) it.appVisible() }
     }
@@ -67,6 +69,7 @@ class Machines(
         if (engine.isInitialized()) {
             if (value) connections.appVisible() else connections.appHidden()
         }
+        onVisibility(value)
     }
 
     override fun close() {

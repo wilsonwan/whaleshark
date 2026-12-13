@@ -57,6 +57,7 @@ export function installServerBridge(
   ipc.handle(serverChannels.request, (event, method, params, options, machine, number, selection) =>
     own(event) &&
     method !== "pages.read" &&
+    method !== "browser.announce" &&
     method !== "mcp.signInStart" &&
     method !== "mcp.signInFinish" &&
     method !== "mcp.signInCancel"

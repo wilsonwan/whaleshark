@@ -122,6 +122,13 @@ type WriteInput<
 export type LogSink = (chunk: Buffer) => Promise<void>;
 
 export interface Forge {
+  restoreRateLimit(until: number): void;
+  watchState(
+    repository: ForgeRepository,
+    number: number,
+    since: import("./watch-state.ts").Cursor | null,
+    request: ForgeRequest,
+  ): Promise<import("./watch-state.ts").Reading>;
   /** A null sink checks access to the finished job without requesting the log. */
   downloadLog(
     repository: ForgeRepository,

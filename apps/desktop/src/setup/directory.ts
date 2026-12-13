@@ -8,6 +8,7 @@ interface View {
   seq: number;
   busy: Set<string>;
   sessions: Map<string, boolean>;
+  agents: Map<string, string>;
   allowed?: boolean;
 }
 
@@ -50,6 +51,8 @@ function apply(view: View, entities: Entity[]) {
     const archived = entity.data.archivedAt != null;
     changed ||= view.sessions.get(entity.id) !== archived;
     view.sessions.set(entity.id, archived);
+    changed ||= view.agents.get(entity.id) !== entity.data.agent;
+    view.agents.set(entity.id, entity.data.agent);
     if (entity.data.state === "working" || entity.data.state === "needs-you")
       view.busy.add(entity.id);
     else view.busy.delete(entity.id);
@@ -83,6 +86,9 @@ export class Directory {
     if (!this.#view || this.#activity === "unknown") return "unknown";
     const archived = this.#view.sessions.get(id);
     return archived === undefined ? "missing" : archived ? "archived" : "present";
+  }
+  agent(id: string) {
+    return this.session(id) === "present" ? this.#view?.agents.get(id) : undefined;
   }
   interrupted(session: string) {
     if (this.#replay?.retired.has(session)) return "retired";
@@ -192,7 +198,7 @@ export class Directory {
           const stale = previous?.epoch === epoch && startedAt !== undefined && seq < startedAt;
           if (stale) this.#publish("unknown");
           else {
-            this.#view = { epoch, seq, busy: new Set(), sessions: new Map() };
+            this.#view = { epoch, seq, busy: new Set(), sessions: new Map(), agents: new Map() };
             apply(this.#view, entities);
           }
           const view = this.#view!;

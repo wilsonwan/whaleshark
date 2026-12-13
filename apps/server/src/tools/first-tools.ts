@@ -2,9 +2,11 @@ import { scheduleTools } from "./schedule-tools.ts";
 import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
+import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { defineTool, textInput, type ToolEntry } from "./catalogue.ts";
 import { forgeWriteTools } from "./forge-write-tools.ts";
+import { watchTool } from "./watch-tool.ts";
 import { forgeTools } from "./forge-tools.ts";
 import { sessionTools, subagentTools } from "./session-tools.ts";
 import { settingsTools } from "./settings-tools.ts";
@@ -90,6 +92,7 @@ export function firstTools(): ToolEntry[] {
     keepWorking,
     askForSecret,
     showPage(),
+    browserRead,
     ...terminalTools,
     ...sessionTools,
     ...scheduleTools,
@@ -97,5 +100,6 @@ export function firstTools(): ToolEntry[] {
     ...settingsTools,
     ...forgeTools,
     ...forgeWriteTools,
+    watchTool,
   ];
 }

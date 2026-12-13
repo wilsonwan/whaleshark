@@ -1,6 +1,30 @@
 import type { MessageType } from "./messages.ts";
 import type { EventName, MethodName } from "./methods.ts";
 
+const share = { session: "s1", generation: "0123456789abcdef0123456789abcdef" };
+const announce = {
+  params: [
+    { ...share, shared: true },
+    { ...share, shared: false },
+  ],
+  result: [{}, {}],
+};
+const cancel = [{ id: 2 }];
+export const clientMethodExamples = {
+  "browser.read": {
+    params: [{ ...share, part: "text", from: 0 }],
+    result: [
+      {
+        part: "text",
+        url: "http://127.0.0.1/",
+        title: "Demo",
+        text: "Example",
+        next: null,
+        truncated: false,
+      },
+    ],
+  },
+};
 const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
 const machine = (seq: number, name: string) => ({
   kind: "machine",
@@ -277,7 +301,7 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest", unknown>>,
+  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest" | "parent", unknown>>,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -541,7 +565,15 @@ const directoryChanged = [
         "done",
         {
           pinnedAt: 1765451200000,
-          pullRequest: { number: 42, state: "draft", checks: "pending", failed: 0, pending: 1 },
+          parent: null,
+          pullRequest: {
+            number: 42,
+            state: "draft",
+            checks: "pending",
+            failed: 0,
+            pending: 1,
+            watch: { state: "on", wakes: 1 },
+          },
         },
         "Fix the build",
       ),
@@ -2358,6 +2390,21 @@ const timelineChanged = [
       },
     ],
   },
+  {
+    session: sessionId,
+    epoch,
+    previous: 78,
+    seq: 79,
+    items: [
+      {
+        ...envelope(79),
+        kind: "user",
+        automatic: "watch",
+        automaticId: "12",
+        text: "Pull request #12 needs attention (watching is on; wake 1 of 5).",
+      },
+    ],
+  },
 ];
 
 const reading = {
@@ -3406,7 +3453,37 @@ const linkedPull = {
     truncated: false,
   },
 };
+const watchRepository = { forge: "github", owner: "acme", name: "widget" };
+const activeWatch = {
+  state: "on",
+  wakes: 1,
+  on: true,
+  by: "person",
+  since: 100,
+  lastWakeAt: 200,
+  pending: 0,
+};
+const pullWatch = {
+  params: [true, false].map((on) => ({
+    session: sessionId,
+    repository: watchRepository,
+    number: 12,
+    on,
+  })),
+  result: [
+    { watch: activeWatch },
+    { watch: null },
+    ...["rate-limited", "signed-out", "unavailable"].map((reason) => ({
+      watch: { ...activeWatch, by: "agent", state: "paused", reason, until: 300 },
+    })),
+    ...["five-wakes", "merged", "closed"].map((reason) => ({
+      watch: { ...activeWatch, on: false, state: "stopped", reason, wakes: 5 },
+    })),
+  ],
+};
 const pullReading = {
+  linkedRepository: watchRepository,
+  watch: activeWatch,
   branch: "topic",
   upstream: true,
   suggestedBase: "main",
@@ -3417,7 +3494,15 @@ const pullGet = {
   params: [{ session: sessionId }],
   result: [
     pullReading,
-    { branch: null, upstream: false, repository: null, suggestedBase: null, pullRequest: null },
+    {
+      branch: null,
+      upstream: false,
+      repository: null,
+      suggestedBase: null,
+      pullRequest: null,
+      linkedRepository: null,
+      watch: null,
+    },
   ],
 };
 const pullRefresh = {
@@ -3995,6 +4080,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
+      features: ["clientRequests"],
+      app: { name: "desktop", version: "1" },
+    },
+    {
+      type: "hello",
+      protocol: 1,
       features: [],
       app: { name: "whaleshark-server", version: "0.0.0" },
     },
@@ -4012,6 +4103,13 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     },
   ],
   request: [
+    ...requests("browser.announce", 3400, announce.params),
+    {
+      type: "request",
+      method: "browser.read",
+      id: 1,
+      params: clientMethodExamples["browser.read"].params[0],
+    },
     ...Object.entries(mcpExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 1500 + index * 10, examples.params),
     ),
@@ -4083,6 +4181,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
     ...requests("pullRequests.generate", 1840, pullGenerate.params),
@@ -4122,6 +4221,10 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("settings.update", 3280, [agentAccess]),
   ],
   reply: [
+    ...replies(3400, announce.result),
+    ...replies(1, clientMethodExamples["browser.read"].result),
+    refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
+    refusal(3, "browser_unavailable", "The browser is unavailable."),
     ...Object.values(mcpExamples).flatMap((examples, index) =>
       replies(1500 + index * 10, examples.result),
     ),
@@ -4192,6 +4295,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(3930, pullWatch.result),
+    refusal(
+      3939,
+      "pull_request_closed",
+      "This pull request is merged or closed, so it cannot be watched.",
+    ),
     ...replies(1810, pullGet.result),
     ...replies(1820, pullRefresh.result),
     ...replies(1840, pullGenerate.result),
@@ -4333,6 +4442,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3280, settingsUpdate.result),
   ],
   event: [
+    ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
@@ -5118,6 +5228,7 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,
   "pullRequests.refresh": pullRefresh,
   "pullRequests.generate": pullGenerate,
@@ -5163,6 +5274,7 @@ export const methodExamples: Record<
   "attachments.upload": attachmentsUpload,
   "pages.list": pagesList,
   "pages.read": pagesRead,
+  "browser.announce": announce,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
@@ -5176,6 +5288,7 @@ export const methodExamples: Record<
 
 /** Example data of each event in the event table. */
 export const eventExamples: Record<EventName, readonly unknown[]> = {
+  "browser.cancel": cancel,
   "directory.changed": [
     ...directoryChanged,
     ...childDirectory,

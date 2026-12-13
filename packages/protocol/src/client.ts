@@ -1,3 +1,16 @@
+import {
+  browserAnnounce,
+  browserCancel,
+  browserDeadlineMs,
+  browserFailure,
+  BrowserReadError,
+  checkedBrowserResult,
+  clientMethods,
+  maxBrowserCalls,
+  maxBrowserMessageBytes,
+  type BrowserReadParams,
+  type BrowserReadResult,
+} from "./client-methods.ts";
 import { ForwardStreams, type ForwardEndpoint, type ForwardHandle } from "./forward-streams.ts";
 import { encodeDataFrame, maxDataBytes, preamble } from "./frame.ts";
 import {
@@ -8,6 +21,8 @@ import {
   type Bye,
   type Hello,
   type Message,
+  type Request,
+  type Reply,
 } from "./messages.ts";
 import {
   eventDataSchema,
@@ -83,6 +98,7 @@ export type KnownEvent = {
 }[EventName];
 
 export interface ClientOptions {
+  browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** Writes bytes to the carrier, in order. */
   write(bytes: Uint8Array): void;
   /** Closes the carrier. Called once, after the last write. */
@@ -131,7 +147,7 @@ interface PendingCall {
 
 /**
  * The client side of a connection, on any byte carrier. It writes through the function it is
- * given and is fed the bytes that arrive. It holds no timers and no socket: a caller that wants a
+ * given and is fed the bytes that arrive. It holds no socket: a caller that wants a
  * time limit sets one, and closes the connection when it runs out.
  *
  * `open` sends the preamble and the hello at once. `ready` resolves with the server's hello once
@@ -185,6 +201,7 @@ export class ClientConnection {
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
+    if (options.browserRead && unsentBytes) this.hello.features.push("clientRequests");
     this.ready = new Promise<Hello>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -261,7 +278,13 @@ export class ClientConnection {
         release = () => signal.removeEventListener("abort", onAbort);
       }
       try {
-        this.#send({ type: "request", id, method, params });
+        if (method === "browser.announce") {
+          const parsed = browserAnnounce.params.safeParse(params);
+          if (!parsed.success) throw new BrowserReadError();
+          const bytes = encodeMessage({ type: "request", id, method, params: parsed.data });
+          if (bytes.length > maxBrowserMessageBytes) throw new BrowserReadError();
+          this.#write(bytes);
+        } else this.#send({ type: "request", id, method, params });
       } catch (error) {
         this.#pending.delete(id);
         release();
@@ -393,13 +416,28 @@ export class ClientConnection {
       case "hello":
         return this.#protocolError("the server sent a second hello");
       case "request":
-        // A later version may define requests from the server, which a newer client answers.
-        return;
+        return this.#reverse(message);
       case "reply": {
         const call = this.#pending.get(message.id);
         // A reply to no waiting call is ignored.
         if (!call) return;
         this.#pending.delete(message.id);
+        if (
+          call.method === "browser.announce" &&
+          (this.#reader.lastMessageBytes > maxBrowserMessageBytes || message.error)
+        ) {
+          call.reject(
+            new CallError({
+              kind: "error",
+              ...browserFailure(
+                this.#reader.lastMessageBytes > maxBrowserMessageBytes
+                  ? undefined
+                  : message.error?.code,
+              ),
+            }),
+          );
+          return;
+        }
         if (call.method === "mcp.signInStart" && this.#reader.lastMessageBytes > 32 * 1024) {
           const problem = "The MCP sign-in reply exceeds 32 KiB";
           call.reject(
@@ -428,6 +466,16 @@ export class ClientConnection {
         return;
       }
       case "event": {
+        if (message.name === "browser.cancel") {
+          if (
+            !this.#features.includes("clientRequests") ||
+            this.#reader.lastMessageBytes > maxBrowserMessageBytes
+          )
+            return;
+          const parsed = browserCancel.data.safeParse(message.data);
+          if (parsed.success) this.#reads.get(parsed.data.id)?.cancel();
+          return;
+        }
         const schema = eventDataSchema(message.name);
         if (!schema) return;
         const parsed = schema.safeParse(message.data);
@@ -439,6 +487,77 @@ export class ClientConnection {
         this.#options.onEvent?.({ name: message.name, data: parsed.data } as KnownEvent);
         return;
       }
+    }
+  }
+
+  #lastRequest = -1;
+  #reads = new Map<number, { session: string; cancel(reason?: BrowserReadError): void }>();
+
+  #reverse(request: Request): void {
+    const { id, method, params } = request;
+    if (!this.#features.includes("clientRequests") || id <= this.#lastRequest) return;
+    this.#lastRequest = id;
+    const fail = (code?: string) =>
+      this.#respond({ type: "reply", id, error: browserFailure(code) });
+    if (this.#reader.lastMessageBytes > maxBrowserMessageBytes)
+      return fail(errorCode.invalidParams);
+    if (method !== "browser.read") return fail(errorCode.unknownMethod);
+    const parsed = clientMethods[method].params.safeParse(params);
+    if (!parsed.success) return fail(errorCode.invalidParams);
+    const read = this.#options.browserRead?.bind(this.#options);
+    if (!read) return fail();
+    const { session, from } = parsed.data;
+    if (
+      this.#reads.size >= maxBrowserCalls ||
+      [...this.#reads.values()].some((call) => call.session === session)
+    )
+      return fail(errorCode.limitReached);
+    const controller = new AbortController();
+    const release = () => {
+      clearTimeout(timer);
+      return this.#reads.delete(id);
+    };
+    const cancel = (reason?: BrowserReadError) => {
+      if (release()) controller.abort(reason);
+    };
+    const timer = setTimeout(() => {
+      cancel(new BrowserReadError("timed_out"));
+      fail(errorCode.timedOut);
+    }, browserDeadlineMs);
+    this.#reads.set(id, { session, cancel });
+    void Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return read(parsed.data, controller.signal);
+      })
+      .then(
+        (value) => {
+          if (!release()) return;
+          const result = checkedBrowserResult(value, from);
+          if (!result) return fail();
+          this.#respond({ type: "reply", id, result });
+        },
+        (error: unknown) => {
+          if (release()) fail(error instanceof BrowserReadError ? error.code : undefined);
+        },
+      );
+  }
+
+  #respond(reply: Reply): void {
+    if (this.#end) return;
+    try {
+      const bytes = encodeMessage(reply);
+      const held = this.#options.unsentBytes?.bind(this.#options);
+      if (
+        !held ||
+        bytes.length > maxBrowserMessageBytes ||
+        held() + bytes.length > maxUploadUnsentBytes
+      )
+        return this.close();
+      this.#write(bytes);
+      if (held() > maxUploadUnsentBytes) this.close();
+    } catch {
+      this.close();
     }
   }
 
@@ -467,6 +586,7 @@ export class ClientConnection {
   #finish(end: ConnectionEnd, closeCarrier = true): void {
     if (this.#end) return;
     this.#end = end;
+    for (const read of this.#reads.values()) read.cancel();
     this.#streams?.close();
     if (closeCarrier) this.#options.close();
     const error = new CallError({ kind: "ended", end });

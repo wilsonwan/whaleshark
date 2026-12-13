@@ -22,7 +22,7 @@ class ManifestTest {
     }
 
     @Test
-    fun itAsksOnlyForTheNetworkAndOptionalCamera() {
+    fun onlyExpectedPermissionsAndOptionalCamera() {
         val cameras =
             manifest.elements().filter {
                 it.tagName == "uses-feature" &&
@@ -38,12 +38,41 @@ class ManifestTest {
             setOf(
                 "android.permission.INTERNET",
                 "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+                "android.permission.POST_NOTIFICATIONS",
                 "android.permission.CAMERA",
                 "android.permission.ACCESS_LOCAL_NETWORK",
             ),
             asked.map { it.getAttributeNS(ANDROID, "name") }.toSet() -
                 addedByAndroidxCore -
                 addedByTestLibraries,
+        )
+    }
+
+    @Test
+    fun onlyTheAppCanStartWatchingOrRouteTaps() {
+        fun component(name: String) =
+            application
+                .elements()
+                .single { it.getAttributeNS(ANDROID, "name").endsWith(".$name") }
+                .also {
+                    assertEquals("false", it.getAttributeNS(ANDROID, "exported"))
+                }
+        assertEquals("activity-alias", component("NoticeTap").tagName)
+        assertEquals("receiver", component("NoticeDismissed").tagName)
+        val service = component("WatchService")
+        assertEquals("service", service.tagName)
+        assertEquals("specialUse", service.getAttributeNS(ANDROID, "foregroundServiceType"))
+        val property =
+            service.elements().single {
+                it.tagName == "property" &&
+                    it.getAttributeNS(ANDROID, "name") ==
+                        "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            }
+        assertEquals(
+            "Keeps the SSH connections to the user's own machines open while an agent session runs there, to notify the user when it needs them or finishes.",
+            property.getAttributeNS(ANDROID, "value"),
         )
     }
 

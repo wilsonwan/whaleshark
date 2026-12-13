@@ -107,7 +107,7 @@ describe("hello and ping", () => {
     const hello = {
       type: "hello",
       protocol: 1,
-      features: ["dictation", "portForwardStreams", "schedule-checks"],
+      features: ["dictation", "portForwardStreams", "schedule-checks", "clientRequests"],
       app: { name: "whaleshark-server", version },
     };
     const expected = concatBytes(preamble, encodeMessage(hello as Message));

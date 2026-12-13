@@ -1,3 +1,4 @@
+import { BrowserShares } from "./browser/shares";
 import { Directory } from "./setup/directory";
 import { isArrayBuffer } from "node:util/types";
 import {
@@ -16,6 +17,7 @@ import {
   type MethodName,
   type MethodSpec,
   type Params,
+  type Result,
 } from "@whaleshark/protocol";
 import {
   connectFailureState,
@@ -164,6 +166,7 @@ export interface ServerConnectionOptions {
 type Timer = ReturnType<typeof setTimeout>;
 
 interface Attempt {
+  browser: BrowserShares;
   client: ClientConnection;
   carrier?: Carrier;
   /** Set once hellos are exchanged. */
@@ -268,6 +271,24 @@ export class ServerConnection {
     const attempt = this.#attempt;
     if (attempt?.client.end || attempt?.carrier?.live === false) return;
     return attempt?.connection;
+  }
+
+  get browser() {
+    const attempt = this.#attempt;
+    if (
+      !attempt ||
+      this.liveConnection === undefined ||
+      !attempt.client.features.includes("clientRequests")
+    )
+      return;
+    return (
+      session: string,
+      ...args: [
+        agent: string,
+        read: BrowserShares["read"],
+        update: (state: "shared" | "failed" | "stopped") => void,
+      ]
+    ) => attempt.browser.offer(attempt.client, this.directory, session, ...args);
   }
 
   get forwardClient() {
@@ -393,6 +414,12 @@ export class ServerConnection {
       const parsed = methods[method].params.safeParse(params === undefined ? {} : params);
       if (parsed.success && (this.directory.watching || !parsed.data.cursor))
         return this.directory.page();
+    }
+    if (method === "agents.list" && this.#attempt) {
+      const listed = this.#attempt.browser.listing();
+      const outcome = await this.#request(method, params, options);
+      if (outcome.outcome === "result") listed((outcome.result as Result<"agents.list">).agents);
+      return outcome;
     }
     return this.#request(method, params, options);
   }
@@ -606,12 +633,15 @@ export class ServerConnection {
 
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
+    const browser = new BrowserShares();
     const attempt: Attempt = {
+      browser,
       transfers: new Map(),
       timedOut: false,
       timedOutRequests: 0,
       client: new ClientConnection({
         app: this.#options.app,
+        browserRead: browser.read,
         portForwardStreams: this.#options.portForwardStreams
           ? { schedule: (work) => setImmediate(work) }
           : undefined,

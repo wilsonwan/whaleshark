@@ -418,6 +418,16 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-forge-watch"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_watch" });
+    await tools.call("pull_request_watch", { on: true });
+    await player.emit(done);
+  },
+  async "tools-forge-unwatch"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_watch" });
+    await tools.call("pull_request_watch", { on: false });
+    await player.emit(done);
+  },
   async "tools-forge-merge"(player, tools) {
     await tools.call("find_tools", { query: "pull_request_merge" });
     await tools.call("pull_request_merge", { number: 42, method: "squash" });
@@ -492,24 +502,32 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-browser"(player, tools) {
+    await tools.call("find_tools", { query: "browser_read" });
+    const read = await tools.call("browser_read", {}, { redacted: true });
+    await say(player, describeOutcome(read));
+    await player.emit(done);
+  },
+
   async "tools-all"(player, tools) {
-    await tools.call("show_message", { text: "Hello" });
-    await tools.call("keep_working", { reason: holdReason, minutes: 0 });
-    await tools.call("find_tools", { query: "show_page" });
-    await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
-    await tools.call("find_tools", { query: secretFindQuery });
-    await tools.call(secretTool, {});
     for (const query of [
-      "agent_list project_list",
+      "browser_read show_page ask_for_secret settings_read settings_update",
+      "agent_list project_list worktree_list session_move_to_worktree",
       "session_list session_search session_read session_wait session_start",
       "session_send session_stop session_update session_set_model",
       "session_queue session_unqueue session_answer",
-      "session_move_to_worktree worktree_list",
-      "subagent_start subagent_read subagent_send subagent_stop",
-      "settings_read settings_update",
-      "schedule_create schedule_list schedule_delete schedule_run_now",
+      "subagent schedule",
+      "pull_request",
+      "issue ci",
+      "terminal",
     ])
       await tools.call("find_tools", { query });
+
+    await tools.call("browser_read");
+    await tools.call("show_message", { text: "Hello" });
+    await tools.call("keep_working", { reason: holdReason, minutes: 0 });
+    await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
+    await tools.call(secretTool, {});
     for (const name of await tools.names()) {
       if (
         name === "agent_list" ||
@@ -521,16 +539,13 @@ export const toolScripts: Record<string, ToolScript> = {
         name.startsWith("subagent_")
       )
         await tools.call(name, {});
-    }
-    for (const query of ["forge", "pull_request", "issue", "ci_rerun"])
-      await tools.call("find_tools", { query });
-    for (const name of await tools.names()) {
-      if (name.startsWith("pull_request_") || name.startsWith("issue_") || name.startsWith("ci_"))
+      else if (
+        name.startsWith("pull_request_") ||
+        name.startsWith("issue_") ||
+        name.startsWith("ci_")
+      )
         await tools.call(name, { number: 0 });
-    }
-    await tools.call("find_tools", { query: "terminal" });
-    for (const name of await tools.names()) {
-      if (name.startsWith("terminal_"))
+      else if (name.startsWith("terminal_"))
         await tools.call(name, name === "terminal_create" ? { cols: 0 } : {});
     }
     await player.emit(done);

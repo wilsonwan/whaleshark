@@ -1,3 +1,4 @@
+import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
 import { forgeMethods } from "./forge.ts";
@@ -196,6 +197,7 @@ export interface MethodSpec {
  * entry here and a handler in the server. Objects drop the fields they do not know.
  */
 export const methods = {
+  "browser.announce": browserAnnounce,
   ...mcpMethods,
   /** Checks that the connection is alive and that the server answers. */
   ping: { params: z.object({}), result: z.object({}) },
@@ -474,6 +476,7 @@ export interface EventSpec {
  * entry.
  */
 export const events = {
+  "browser.cancel": browserCancel,
   ...setupEvents,
   ...cloneEvents,
   /** One or more changes to the directory, sent to a connection that subscribed to it. */

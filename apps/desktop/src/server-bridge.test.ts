@@ -103,6 +103,20 @@ describe("the server bridge", () => {
       3,
     );
   });
+  test("a renderer request cannot announce a share", () => {
+    const { connection, send, own } = setup();
+    expect(
+      send(
+        serverChannels.request,
+        own,
+        "browser.announce",
+        { session: "s", generation: "a".repeat(32), shared: true },
+        undefined,
+        "local",
+      ),
+    ).toBeUndefined();
+    expect(connection.request).not.toHaveBeenCalled();
+  });
   test("never sends page HTML through the renderer request bridge", () => {
     const { connection, send, own } = setup();
     expect(
