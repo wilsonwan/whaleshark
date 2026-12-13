@@ -143,6 +143,10 @@ test("audio and text stay on the selected machine when dictation is interrupted 
   write("before");
   await user.click(screen.getByRole("button", { name: "Dictate" }));
   await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+  expect(begin.mock.calls[0]?.[1]).toEqual({
+    agent: "sample-ready",
+    project: picker("Project").textContent!.split(" · ")[0],
+  });
   expect(send().disabled).toBe(true);
   await local();
   await waitFor(() => expect(cancel).toHaveBeenCalledOnce());

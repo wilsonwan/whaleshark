@@ -246,6 +246,8 @@ export function NewSessionView() {
                     field={field}
                     draft={inputs}
                     machine={target.name}
+                    project={project}
+                    agent={agent}
                     disabled={!live || starting}
                   />
                 )}
@@ -350,11 +352,15 @@ function NewDictation({
   field,
   draft,
   machine,
+  project,
+  agent,
   disabled,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   draft: Draft;
   machine: string;
+  project: string | null;
+  agent: string | null;
   disabled: boolean;
 }) {
   const voice = useDictationSource();
@@ -368,13 +374,13 @@ function NewDictation({
       () => {
         if (!field.current || !ready(source.getConnection())) return;
         field.current.focus();
-        dictate(draft, voice, source, newSessionKey, machine, field.current);
+        dictate(draft, voice, source, newSessionKey, machine, field.current, { project, agent });
       },
       () => draft.read().dictation?.kind === "listening",
       () => activeRecording(draft)?.recording.finish(),
       () => activeRecording(draft)?.recording.cancel(),
     );
-  }, [draft, voice, source, machine, disabled, field]);
+  }, [draft, voice, source, machine, disabled, field, project, agent]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;

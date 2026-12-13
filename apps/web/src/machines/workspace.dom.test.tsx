@@ -147,7 +147,7 @@ test("a link loss keeps a disabled conversation and retirement prunes its histor
     machines.set([local, { ...remote, state: lost }]);
   });
   await screen.findByText("Forge is not connected");
-  expect(row(key)?.textContent).toContain("Reconnecting, last known");
+  await waitFor(() => expect(row(key)?.textContent).toContain("Reconnecting, last known"));
   expect(screen.getByPlaceholderText("Send a message").hasAttribute("readonly")).toBe(true);
   expect(view()).toEqual({ kind: "session", id: key });
   act(() => machines.set([local, { ...remote, name: "Renamed", state: lost }]));
