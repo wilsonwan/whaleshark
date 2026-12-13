@@ -690,7 +690,9 @@ async function playMcp(player: StandInPlayer, script: string) {
   const { FakeTools } = await import("./fake-tool-scripts.ts");
   const tools = new FakeTools(access);
   const client = await tools.client();
+  let names: string[];
   async function call(tool: string, args: Fields) {
+    if (!names.includes(tool)) throw new Error("Tool missing from initial list");
     const id = player.itemId();
     const fields = { server: "whaleshark", tool, arguments: args };
     await item(player, "started", { ...mcpCall(id, "inProgress", null, null), ...fields });
@@ -710,18 +712,27 @@ async function playMcp(player: StandInPlayer, script: string) {
   }
   try {
     let answer: string | undefined;
-    if (script === "mcp-message") answer = await call("show_message", { text: "tools check" });
+    names = await tools.names();
+    const mode = process.env.STAND_IN_TOOLS;
+    if (mode === "direct" && player.threadRequest.params.model !== "small")
+      throw new Error("Expected the selected model");
+    if (script === "mcp-discovery") {
+      if (mode !== "direct") await call("find_tools", { query: "session_list" });
+      if (mode !== "miss") answer = await call("session_list", { startedByMe: true });
+    } else if (script === "mcp-length" && mode === "no-secret") answer = "No request";
+    else if (script === "mcp-message") answer = await call("show_message", { text: "tools check" });
     else if (script === "mcp-hold" || script === "mcp-clear")
       answer = await call("keep_working", {
         reason: "check",
         minutes: script === "mcp-hold" ? 1 : 0,
       });
     else {
-      const changed = tools.listChanged();
-      if ((await call("find_tools", { query: "ask_for_secret" })) === undefined)
+      if (
+        script === "mcp-find-secret" &&
+        (await call("find_tools", { query: "ask_for_secret" })) === undefined
+      )
         throw new Error("Search failed");
-      await changed;
-      if (!(await tools.names()).includes("ask_for_secret")) throw new Error("Missing secret tool");
+
       const value = await call("ask_for_secret", { label: "check" });
       if (value !== undefined)
         answer =
@@ -821,6 +832,7 @@ export const standInScripts: Record<string, StandInScript> = {
   },
   "mcp-message": (player) => playMcp(player, "mcp-message"),
   "mcp-find-secret": (player) => playMcp(player, "mcp-find-secret"),
+  "mcp-discovery": (player) => playMcp(player, "mcp-discovery"),
   "mcp-length": (player) => playMcp(player, "mcp-length"),
   "mcp-hold": (player) => playMcp(player, "mcp-hold"),
   "mcp-clear": (player) => playMcp(player, "mcp-clear"),
@@ -832,9 +844,8 @@ export const standInScripts: Record<string, StandInScript> = {
     const tools = new FakeTools(access);
     const client = await tools.client();
     try {
-      const changed = tools.listChanged();
+      if (!(await tools.names()).includes("session_read")) throw new Error("Missing session_read");
       await tools.call("find_tools", { query: "session_read" });
-      await changed;
       const session = describeInput(player.params).split(" ")[1];
       const result = await tools.call("session_read", { session }, { redacted: true });
       const withheld =
@@ -1636,7 +1647,8 @@ export function standInScriptName(text: string): string {
   if (text.startsWith("Spawn one subagent with the one-line task")) return "subagent-check";
   if (text === "Reply with just OK. Do not use tools.") return "usage-check";
   if (text.startsWith("Call Whaleshark show_message")) return "mcp-message";
-  if (text.startsWith("Call Whaleshark find_tools")) return "mcp-length";
+  if (text.startsWith("Call Whaleshark session_list")) return "mcp-discovery";
+  if (text.startsWith("Call Whaleshark ask_for_secret")) return "mcp-length";
   if (text.startsWith("Call Whaleshark keep_working with minutes 1")) return "mcp-hold";
   if (text.startsWith("Call Whaleshark keep_working with minutes 0")) return "mcp-clear";
   const [first = ""] = text.trim().split(/\s+/u);

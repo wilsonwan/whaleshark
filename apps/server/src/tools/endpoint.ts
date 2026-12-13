@@ -18,7 +18,8 @@ import {
 import { ExitError, exitCode, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import type { AdapterTools } from "../adapter.ts";
-import type { Catalogue } from "./catalogue.ts";
+import { encodedBytes, type Catalogue, type ListedTool } from "./catalogue.ts";
+import { searchOnlyDescription } from "./find-tools.ts";
 import {
   agentClosedText,
   endCalls,
@@ -142,6 +143,7 @@ function isJson(contentType: string | undefined): boolean {
 interface Served {
   catalogue: Catalogue;
   calls: ToolCalls;
+  fullList: ListedTool[];
 }
 
 /** The MCP library passes data of a request to its handlers only in `req.auth`, so these travel in its `extra`. */
@@ -239,7 +241,13 @@ export class ToolsEndpoint {
   /** Serves a catalogue. Before this, no token is live, so every call is refused. */
   serve(options: Omit<ToolCallsOptions, "log">): SessionTools {
     const calls = new ToolCalls({ ...options, log: this.#options.log });
-    this.#served = { catalogue: options.catalogue, calls };
+    const { catalogue } = options;
+    const fullList = [...catalogue.entries.keys()].map((name) => {
+      const tool = catalogue.listing(name)!;
+      return name === "find_tools" ? { ...tool, description: searchOnlyDescription } : tool;
+    });
+    const listBytes = encodedBytes({ tools: fullList });
+    this.#served = { catalogue, calls, fullList };
     return {
       relay: (options) => {
         this.#relay = new CommandRelay(options);
@@ -254,7 +262,20 @@ export class ToolsEndpoint {
           tools: {
             url: this.url,
             token,
-            preAllowed: options.catalogue.preAllowed,
+            listToolsOnce: () => {
+              if (grant.listsOnce === false)
+                throw new Error(
+                  "The first tools connection already started with on-demand loading.",
+                );
+              if (listBytes > maxBodyBytes) {
+                revoke();
+                throw new Error(
+                  `Cannot start tools. The full tool list needs ${listBytes} bytes, over the limit of ${maxBodyBytes}.`,
+                );
+              }
+              grant.listsOnce = true;
+            },
+            preAllowed: catalogue.preAllowed,
             servers: [],
             ...(context && this.#relay?.offer(grant, context, this.url)),
             release: revoke,
@@ -443,9 +464,10 @@ export class ToolsEndpoint {
     const served = this.#served;
     if (served === undefined) return undefined;
     const { catalogue, calls } = served;
+    const listsOnce = (grant.listsOnce ??= false);
     const server = new Server(
       { name: serverName, version: this.#options.version },
-      { capabilities: { tools: { listChanged: true } } },
+      { capabilities: { tools: { listChanged: !listsOnce } } },
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
@@ -462,7 +484,7 @@ export class ToolsEndpoint {
         grant.links.set(id, link);
       },
     });
-    const loaded: string[] = [];
+    const loaded = listsOnce ? undefined : new Set(catalogue.core.map((entry) => entry.name));
     const link: McpLink = {
       handle: (req, res, body) => transport.handleRequest(req, res, body),
       initialised: () => transport.sessionId !== undefined,
@@ -473,9 +495,7 @@ export class ToolsEndpoint {
       if (id !== undefined && grant.links.get(id) === link) grant.links.delete(id);
     };
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: [...catalogue.core.map((entry) => entry.name), ...loaded].flatMap(
-        (name) => catalogue.listing(name) ?? [],
-      ),
+      tools: loaded ? [...loaded].map((name) => catalogue.listing(name)!) : served.fullList,
     }));
     server.setRequestHandler(
       strictToolRequestSchema,
@@ -489,10 +509,10 @@ export class ToolsEndpoint {
           signal,
           ...(ends && { answered: ends.answered, scrubGrant: ends.scrubGrant }),
           load: (names) => {
-            const listed = new Set([...catalogue.core.map((entry) => entry.name), ...loaded]);
-            const added = names.filter((name) => !listed.has(name) && catalogue.entries.has(name));
-            if (added.length === 0) return;
-            loaded.push(...added);
+            if (!loaded) return;
+            const previous = loaded.size;
+            for (const name of names) if (catalogue.entries.has(name)) loaded.add(name);
+            if (loaded.size === previous) return;
             void extra.sendNotification({ method: "notifications/tools/list_changed" });
           },
         });

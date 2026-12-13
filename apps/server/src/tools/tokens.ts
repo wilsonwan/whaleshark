@@ -46,6 +46,7 @@ export interface McpLink {
 }
 
 export interface Grant {
+  listsOnce?: boolean;
   readonly session: string;
   readonly hash: Buffer;
   revoked: boolean;

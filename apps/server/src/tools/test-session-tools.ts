@@ -121,6 +121,7 @@ export function setup(
   peer.hello();
   return {
     peer,
+    optionsForTools,
     browser: optionsForTools.browser!(),
     high,
     db,
