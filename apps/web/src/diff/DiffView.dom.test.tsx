@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { highlight } from "../markdown/highlight";
@@ -205,5 +205,113 @@ describe("the diff view", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("line selection", () => {
+  const path = 'renamed/😀"x.zorb';
+  const hunks = [hunk(9, 20, [" first", "-old", "+new", " last"]), hunk(41, 50, [" end"])];
+  const button = (coordinate: string) =>
+    screen.getByRole("button", { name: "Select " + coordinate });
+
+  test("selects displayed old and new coordinates with the current path by pointer and keyboard", async () => {
+    const onSelectLine = vi.fn();
+    render(<DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />);
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Select old line 9",
+      "Select new line 20",
+      "Select old line 10",
+      "Select new line 21",
+      "Select old line 11",
+      "Select new line 22",
+      "Select old line 41",
+      "Select new line 50",
+    ]);
+    await userEvent.click(button("old line 9"));
+    fireEvent.click(button("old line 10"), { shiftKey: true });
+    button("new line 22").focus();
+    await userEvent.keyboard("{Enter}");
+    button("new line 21").focus();
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(onSelectLine.mock.calls).toEqual([
+      [{ path, side: "old", line: 9 }],
+      [{ path, side: "old", startLine: 9, line: 10 }],
+      [{ path, side: "new", line: 22 }],
+      [{ path, side: "new", startLine: 21, line: 22 }],
+    ]);
+  });
+
+  test("never extends through omitted lines, across sides, to the same line or from an earlier file or diff", () => {
+    const onSelectLine = vi.fn();
+    const { rerender } = render(<DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />);
+    const extend = (coordinate: string) => fireEvent.click(button(coordinate), { shiftKey: true });
+    extend("old line 10");
+    fireEvent.click(button("old line 9"));
+    extend("old line 9");
+    extend("new line 21");
+    extend("old line 41");
+    rerender(<DiffView path="b" hunks={hunks} onSelectLine={onSelectLine} />);
+    extend("old line 10");
+    fireEvent.click(button("old line 9"));
+    rerender(<DiffView path="b" hunks={[...hunks]} onSelectLine={onSelectLine} />);
+    extend("old line 10");
+    expect(onSelectLine.mock.calls).toEqual([
+      [{ path, side: "old", line: 9 }],
+      [{ path: "b", side: "old", line: 9 }],
+    ]);
+  });
+
+  test("withdrawing selection clears the previous anchor even if the same diff returns", () => {
+    const onSelectLine = vi.fn();
+    const diff = <DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />;
+    const { rerender } = render(diff);
+    fireEvent.click(button("old line 9"));
+    rerender(<DiffView path={path} hunks={hunks} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(diff);
+    fireEvent.click(button("old line 10"), { shiftKey: true });
+    expect(onSelectLine).toHaveBeenCalledTimes(1);
+  });
+
+  test("ignores held keys, composition and second clicks, and allows Space", async () => {
+    const onSelectLine = vi.fn();
+    render(<DiffView path={path} hunks={hunks} onSelectLine={onSelectLine} />);
+    const line = button("new line 20");
+    fireEvent.keyDown(line, { key: "Enter", repeat: true });
+    fireEvent.keyDown(line, { key: " ", isComposing: true });
+    fireEvent.keyDown(line, { key: "x" });
+    fireEvent.click(line, { detail: 2 });
+    expect(onSelectLine).not.toHaveBeenCalled();
+    line.focus();
+    await userEvent.keyboard(" ");
+    expect(onSelectLine.mock.calls).toEqual([[{ path, side: "new", line: 20 }]]);
+  });
+
+  test("offers only file coordinates in range on a valid path within 4096 UTF-8 bytes", () => {
+    const limit = "😀".repeat(1024);
+    const props = {
+      hunks: [hunk(0, 2147483647, [" a", " b"]), hunk(1.5, 0, ["-x"])],
+      onSelectLine: vi.fn(),
+    };
+    const { rerender } = render(<DiffView path={limit} {...props} />);
+    expect(screen.getAllByRole("button")).toEqual([
+      button("new line 2147483647"),
+      button("old line 1"),
+    ]);
+    for (const invalid of [limit + "x", "../x", "a\0b"]) {
+      rerender(<DiffView path={invalid} {...props} />);
+      expect(screen.queryByRole("button")).toBeNull();
+    }
+  });
+
+  test("selects across rendering blocks only after the lines are displayed", async () => {
+    const onSelectLine = vi.fn();
+    render(<DiffView path={path} hunks={many(21)} linesOmitted={1} onSelectLine={onSelectLine} />);
+    fireEvent.click(button("new line 1"));
+    expect(screen.queryByRole("button", { name: "Select new line 21" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show 1 more line" }));
+    fireEvent.click(button("new line 21"), { shiftKey: true });
+    expect(onSelectLine).toHaveBeenLastCalledWith({ path, side: "new", startLine: 1, line: 21 });
+    expect(screen.queryByRole("button", { name: "Select new line 22" })).toBeNull();
   });
 });

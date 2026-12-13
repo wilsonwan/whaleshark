@@ -1,0 +1,372 @@
+import { methods, type ForgePullRequest, type ForgeThread } from "@whaleshark/protocol";
+import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { LineSelection } from "../diff/DiffView";
+import { splitId } from "../sessions/whole-id";
+import { Button } from "../ui/Button";
+import { registerWrites, repositoryKey } from "./navigation";
+import { useForge } from "./reads";
+import { remember, type Work } from "./work";
+import type { Action } from "./Writes";
+import { formKey } from "./keys";
+import type { Request } from "./source";
+import { canStage, newPullEdit, pullRequestFor, type PullEdit, type PullForm } from "./pull-draft";
+import { Place, PullFields } from "./PullFields";
+
+export const PullTools = createContext<{
+  select?: (anchor: LineSelection) => void;
+  viewed: () => void;
+  clear: () => void;
+  thread: (thread: ForgeThread) => ReactNode;
+} | null>(null);
+
+const labels = {
+  pullComment: ["Post comment", "Comment posted."],
+  editPullRequest: ["Save", "Pull request saved."],
+  review: ["Submit review", "Review submitted."],
+  lineComment: ["Add single comment", "Line comment posted."],
+  merge: ["Merge pull request", "Pull request merged."],
+  setAutoMerge: ["Enable automatic merging", "Automatic merging enabled."],
+  reply: ["Post reply", "Reply posted."],
+} as const;
+
+export function PullActions({
+  pull: p,
+  checks,
+  entry,
+  workKey,
+  frame,
+  disabled,
+  asking,
+  send,
+  ask,
+  update,
+  setFull,
+  children,
+}: {
+  pull: ForgePullRequest;
+  checks: Pick<Request<"review">, "repository" | "login">;
+  entry: Work;
+  workKey: string;
+  frame: (controls: ReactNode) => ReactNode;
+  disabled: boolean;
+  asking: boolean;
+  send: (action: Action) => void;
+  ask: (action?: Action) => void;
+  update: () => void;
+  setFull: (full: boolean) => void;
+  children: ReactNode;
+}) {
+  const { work, forge, view, current } = useForge();
+  const [form, choose] = useState<PullForm>();
+  const [selection, select] = useState<LineSelection>();
+  const [seen, viewed] = useState(false);
+  const selected = useRef<PullForm>(undefined);
+  const trigger = useRef<HTMLElement | null>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const project = splitId(view.project)?.id ?? view.project;
+  const repo = repositoryKey(checks.repository);
+  const destination = { ...checks, number: p.number };
+  const target = { project };
+  const open = p.state === "open";
+  const active = open || p.state === "draft";
+  const merge = open && p.viewer.canMerge && p.mergeMethods.length > 0;
+  const saved = form && entry.drafts.get(form);
+  const edit = saved && "pull" in saved ? saved : undefined;
+  const review = entry.drafts.get("review");
+  const pending = review && "pull" in review ? review : undefined;
+  const request = edit && pullRequestFor(edit, p, destination, project);
+  const [primary, success] =
+    edit && edit.form in labels ? labels[edit.form as keyof typeof labels] : labels.reply;
+  useLayoutEffect(() => {
+    choose(undefined);
+  }, [workKey]);
+  useLayoutEffect(() => {
+    select(undefined);
+    viewed(false);
+  }, [workKey, p.headCommit]);
+  useLayoutEffect(() => {
+    const used = work!.methods;
+    const method = used.get(repo);
+    if (method && !p.mergeMethods.includes(method)) used.delete(repo);
+  }, [work, repo, p]);
+  useLayoutEffect(() => {
+    selected.current = form;
+    if (form)
+      (
+        editor.current?.querySelector<HTMLElement>("[role=combobox],textarea,input") ??
+        editor.current?.querySelector("button")
+      )?.focus();
+  }, [form]);
+  useLayoutEffect(() => {
+    if (form && !edit) choose(undefined);
+  }, [form, edit]);
+  function save(next: PullEdit) {
+    ask(undefined);
+    entry.drafts.set(next.form, next);
+    update();
+  }
+  function start(next: PullForm) {
+    if (disabled || entry.pending || !current() || asking) return;
+    const method = next === "merge" ? work!.methods.get(repo) : undefined;
+    if (
+      !entry.drafts.has(next) &&
+      !remember(
+        work!,
+        workKey,
+        newPullEdit(next, p, method, next === "lineComment" ? selection : undefined),
+      )
+    ) {
+      setFull(true);
+      return;
+    }
+    setFull(false);
+    trigger.current = document.activeElement as HTMLElement;
+    choose(next);
+  }
+  function dismiss(discard = false) {
+    ask(undefined);
+    if (discard && form) entry.drafts.delete(form);
+    choose(undefined);
+    trigger.current?.focus();
+  }
+  useLayoutEffect(() =>
+    registerWrites(
+      disabled || asking
+        ? {}
+        : {
+            comment: () => start("pullComment"),
+            review: () => start("review"),
+            merge: merge ? () => start("merge") : undefined,
+          },
+    ),
+  );
+  function submit() {
+    if (!request || !edit || disabled || asking) return;
+    const action: Action = {
+      edit,
+      active: () => selected.current === form,
+      success,
+      send: () => {
+        if (request.kind === "merge") {
+          work!.methods.set(repo, request.params.method);
+        }
+        return request.send(forge);
+      },
+    };
+    if (request.kind !== "merge") return send(action);
+    const { method, title, message, expectedHead } = request.params;
+    const headline = p.commits.find((c) => c.id === expectedHead)?.headline;
+    ask({
+      ...action,
+      question: `Merge pull request #${p.number}?`,
+      explanation: [
+        checks.repository.owner + "/" + checks.repository.name + " · @" + checks.login,
+        "Base " + p.base,
+        "Method " + method,
+        expectedHead,
+        headline,
+        title,
+        message,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    });
+  }
+  function stage() {
+    if (
+      !edit ||
+      !request ||
+      request.kind !== "lineComment" ||
+      disabled ||
+      entry.pending ||
+      !current()
+    )
+      return;
+    const next = pending ?? newPullEdit("review", p);
+    if (!canStage(next, p.headCommit)) return;
+    const { path, side, line, startLine, body, commit } = request.params;
+    const comment = { path, side, line, ...(startLine && { startLine }), body, commit };
+    entry.drafts.delete("lineComment");
+    save({ ...next, draft: { ...next.draft, comments: [...next.draft.comments, comment] } });
+    select(undefined);
+    choose("review");
+  }
+  function thread(t: ForgeThread) {
+    const params = { ...destination, thread: t.id, resolved: !t.resolved };
+    if (!methods["forge.resolveThread"].params.safeParse({ ...params, target }).success)
+      return null;
+    return (
+      <>
+        {t.canReply && (
+          <Button disabled={disabled} onClick={() => start(`reply:${t.id}`)}>
+            Reply
+          </Button>
+        )}
+        {t.canResolve && (
+          <Button
+            disabled={disabled}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
+            }}
+            onClick={(e) =>
+              e.detail <= 1 &&
+              send({
+                success: t.resolved ? "Thread unresolved." : "Thread resolved.",
+                send: () => forge.resolveThread(params),
+              })
+            }
+          >
+            {t.resolved ? "Unresolve" : "Resolve"}
+          </Button>
+        )}
+      </>
+    );
+  }
+  const close = () =>
+    ask({
+      question: `Close pull request #${p.number}? It will be closed without merging.`,
+      success: "Pull request closed.",
+      send: () => forge.setPullRequestState({ ...destination, state: "closed" }),
+    });
+  return (
+    <PullTools.Provider
+      value={{
+        select: disabled ? undefined : select,
+        thread,
+        clear: () => select(undefined),
+        viewed: () => viewed(true),
+      }}
+    >
+      {frame(
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={disabled} onClick={() => start("pullComment")}>
+              Comment
+            </Button>
+            {p.viewer.canEdit && (
+              <Button disabled={disabled} onClick={() => start("editPullRequest")}>
+                Edit
+              </Button>
+            )}
+            <Button disabled={disabled} onClick={() => start("review")}>
+              Review
+            </Button>
+            {active && (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  send({
+                    success: open ? "Converted to draft." : "Ready for review.",
+                    send: () => forge.setDraft({ ...destination, draft: open }),
+                  })
+                }
+              >
+                {open ? "Convert to draft" : "Ready for review"}
+              </Button>
+            )}
+            {open && p.mergeable === "behind" && (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  send({
+                    success: "Updating the branch on GitHub.",
+                    send: () => forge.updateBranch({ ...destination, expectedHead: p.headCommit }),
+                  })
+                }
+              >
+                Update branch
+              </Button>
+            )}
+            {merge && (
+              <Button disabled={disabled} onClick={() => start("merge")}>
+                Merge
+              </Button>
+            )}
+            {p.autoMerge ? (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  send({
+                    success: "Automatic merging disabled.",
+                    send: () => forge.setAutoMerge({ ...destination, enabled: false }),
+                  })
+                }
+              >
+                Disable automatic merging
+              </Button>
+            ) : (
+              merge &&
+              p.mergeable !== "clean" && (
+                <Button disabled={disabled} onClick={() => start("setAutoMerge")}>
+                  Set automatic merging
+                </Button>
+              )
+            )}
+            {active && (
+              <Button disabled={disabled} onClick={close}>
+                Close
+              </Button>
+            )}
+            {p.state === "closed" && (
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  send({
+                    success: "Pull request reopened.",
+                    send: () => forge.setPullRequestState({ ...destination, state: "open" }),
+                  })
+                }
+              >
+                Reopen
+              </Button>
+            )}
+          </div>
+          {selection && (
+            <p role="status">
+              Selected <Place anchor={selection} />{" "}
+              <Button disabled={disabled} onClick={() => start("lineComment")}>
+                Comment on selected lines
+              </Button>
+            </p>
+          )}
+          {edit && (
+            <div
+              ref={editor}
+              key={edit.form}
+              data-forge-form=""
+              className="flex flex-col gap-2"
+              onKeyDown={(e) => formKey(e, submit, dismiss)}
+            >
+              <PullFields
+                edit={edit}
+                p={p}
+                selection={selection}
+                seen={seen}
+                save={save}
+                disabled={disabled}
+              />
+              <div className="flex gap-2">
+                <Button disabled={disabled || !request} onClick={submit}>
+                  {primary}
+                </Button>
+                {form === "lineComment" && (
+                  <Button
+                    disabled={disabled || !request || !canStage(pending, p.headCommit)}
+                    onClick={stage}
+                  >
+                    {pending ? "Add to review" : "Start a review"}
+                  </Button>
+                )}
+                <Button onClick={() => dismiss()}>Cancel</Button>
+                <Button disabled={!!entry.pending} onClick={() => dismiss(true)}>
+                  Discard draft
+                </Button>
+              </div>
+            </div>
+          )}
+        </>,
+      )}
+      {children}
+    </PullTools.Provider>
+  );
+}

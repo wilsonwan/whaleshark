@@ -104,7 +104,7 @@ function Related({
 
 export function Fields(props: FieldProps) {
   const { form, draft, change, issue } = props;
-  const [preview, setPreview] = useState(false);
+
   const create = form === "createIssue";
   const edit = form === "editIssue";
   const close = form === "setIssueState";
@@ -114,18 +114,7 @@ export function Fields(props: FieldProps) {
   return (
     <>
       {(create || edit) && (
-        <>
-          <label>
-            Title
-            <Input
-              aria-label="Title"
-              value={draft.title}
-              onChange={(e) => change({ ...draft, title: e.currentTarget.value })}
-            />
-          </label>
-          <Marks value={draft.title} />
-          <Remaining text={draft.title} limit={256} />
-        </>
+        <TitleField title={draft.title} change={(title) => change({ ...draft, title })} />
       )}
       {close && (
         <>
@@ -152,44 +141,84 @@ export function Fields(props: FieldProps) {
           )}
         </>
       )}
-      {comment && <p>Whaleshark adds a line saying this was sent from Whaleshark.</p>}
       {(create || edit || comment) && (
-        <>
-          <div className="flex gap-1">
-            <Button aria-pressed={!preview} onClick={() => setPreview(false)}>
-              Write
-            </Button>
-            <Button aria-pressed={preview} onClick={() => setPreview(true)}>
-              Preview
-            </Button>
-          </div>
-          {cut && <p>The body was cut short. Only the title can be edited.</p>}
-          {preview ? (
-            <Markdown text={draft.body} reveal />
-          ) : (
-            <>
-              <label>
-                {comment ? "Comment" : "Body"}
-                <textarea
-                  className="w-full rounded-md border border-line bg-elevated p-2"
-                  rows={5}
-                  aria-label={comment ? "Comment" : "Body"}
-                  readOnly={cut || (comment && !canComment)}
-                  value={draft.body}
-                  onChange={(e) => change({ ...draft, body: e.currentTarget.value })}
-                />
-              </label>
-              <Marks value={draft.body} />
-            </>
-          )}
-          <Remaining text={draft.body} limit={comment ? maxForgeCommentLength : 65536} />
-        </>
+        <BodyField
+          body={draft.body}
+          comment={comment}
+          cut={cut}
+          readOnly={cut || (comment && !canComment)}
+          change={(body) => change({ ...draft, body })}
+        />
       )}
       {(create || form === "setLabels" || form === "setAssignees" || form === "setMilestone") && (
         <Metadata {...props} />
       )}
       {create && <Related {...props} label="Sub-issue of" />}
       {form === "addSubIssue" && <Related {...props} label="Child issue" />}
+    </>
+  );
+}
+
+export function BodyField({
+  body,
+  comment,
+  cut,
+  readOnly,
+  label = comment ? "Comment" : "Body",
+  change,
+}: {
+  body: string;
+  comment: boolean;
+  cut?: boolean;
+  readOnly?: boolean;
+  label?: string;
+  change: (body: string) => void;
+}) {
+  const [preview, setPreview] = useState(false);
+  return (
+    <>
+      {comment && <p>Whaleshark adds a line saying this was sent from Whaleshark.</p>}
+      <div className="flex gap-1">
+        <Button aria-pressed={!preview} onClick={() => setPreview(false)}>
+          Write
+        </Button>
+        <Button aria-pressed={preview} onClick={() => setPreview(true)}>
+          Preview
+        </Button>
+      </div>
+      {cut && <p>The body was cut short. Only the title can be edited.</p>}
+      {preview ? (
+        <Markdown text={body} reveal />
+      ) : (
+        <>
+          <label>
+            {label}
+            <textarea
+              className="w-full rounded-md border border-line bg-elevated p-2"
+              rows={5}
+              aria-label={label}
+              readOnly={readOnly}
+              value={body}
+              onChange={(e) => change(e.currentTarget.value)}
+            />
+          </label>
+          <Marks value={body} />
+        </>
+      )}
+      <Remaining text={body} limit={comment ? maxForgeCommentLength : 65536} />
+    </>
+  );
+}
+
+export function TitleField({ title, change }: { title: string; change: (title: string) => void }) {
+  return (
+    <>
+      <label>
+        Title
+        <Input aria-label="Title" value={title} onChange={(e) => change(e.currentTarget.value)} />
+      </label>
+      <Marks value={title} />
+      <Remaining text={title} limit={256} />
     </>
   );
 }

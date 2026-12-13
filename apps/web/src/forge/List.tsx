@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Writes, blockedKey } from "./Writes";
+import { Writes } from "./Writes";
+import { blockedKey } from "./keys";
 import { showView } from "../history/history";
 
 import { Button } from "../ui/Button";

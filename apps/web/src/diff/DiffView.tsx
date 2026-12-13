@@ -1,5 +1,16 @@
+import { forgeFilePathSchema } from "@whaleshark/protocol";
+import { Button } from "../ui/Button";
 import { plainText } from "../git/paths";
-import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   highlight,
   highlightedNow,
@@ -28,6 +39,41 @@ const blockSize = 20;
 /** How far outside the view a part starts to be highlighted. */
 const ahead = "400px";
 
+export interface LineSelection {
+  path: string;
+  side: "old" | "new";
+  line: number;
+  startLine?: number;
+}
+
+type SelectLine = (
+  hunk: number,
+  side: LineSelection["side"],
+  line: number,
+  extend: boolean,
+) => void;
+
+function lineButton(select: SelectLine, hunk: number, side: LineSelection["side"], line?: number) {
+  if (line === undefined || !Number.isInteger(line) || line < 1 || line > 2147483647) return null;
+  return (
+    <Button
+      aria-label={`Select ${side} line ${line}`}
+      className="px-1 py-0"
+      onClick={(event) => {
+        if (event.detail <= 1) select(hunk, side, line, event.shiftKey);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (!event.repeat && !event.nativeEvent.isComposing)
+          select(hunk, side, line, event.shiftKey);
+      }}
+    >
+      {side} {line}
+    </Button>
+  );
+}
+
 type Annotations = (oldLine: number | undefined, newLine: number | undefined) => ReactNode;
 interface Row {
   oldLine?: number;
@@ -39,6 +85,7 @@ interface Row {
 }
 
 interface Block {
+  hunkIndex: number;
   key: string;
   /** The hunk's header, on the first block of each hunk. */
   header: string | null;
@@ -66,6 +113,7 @@ export function diffBlocks(hunks: readonly Hunk[], limit: number) {
     }
     for (let start = 0; start < rows.length; start += blockSize) {
       blocks.push({
+        hunkIndex,
         key: `${hunkIndex}:${start}`,
         header: start === 0 ? hunkHeader(hunk) : null,
         rows: rows.slice(start, start + blockSize),
@@ -199,9 +247,11 @@ const DiffBlock = memo(function DiffBlock({
   block,
   lang,
   gutter,
+  select,
   annotations,
 }: {
   annotations?: Annotations;
+  select?: SelectLine;
   block: Block;
   lang: string | null;
   gutter: string;
@@ -225,9 +275,16 @@ const DiffBlock = memo(function DiffBlock({
               <span
                 className={cx("sticky left-0 flex shrink-0 select-none", rowBackground[row.kind])}
               >
-                <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
-                  {row.number}
-                </span>
+                {select ? (
+                  <>
+                    {lineButton(select, block.hunkIndex, "old", row.oldLine)}
+                    {lineButton(select, block.hunkIndex, "new", row.newLine)}
+                  </>
+                ) : (
+                  <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>
+                    {row.number}
+                  </span>
+                )}
                 <span aria-hidden className={cx("w-[2ch] shrink-0", signs[row.kind].className)}>
                   {signs[row.kind].sign}
                 </span>
@@ -255,9 +312,11 @@ export const DiffView = memo(function DiffView({
   hunks,
   linesOmitted = 0,
   full = false,
+  onSelectLine,
   annotations,
 }: {
   annotations?: Annotations;
+  onSelectLine?: (selection: LineSelection) => void;
   /** The file's path, which gives its language. */
   path: string;
   hunks: readonly Hunk[];
@@ -265,6 +324,26 @@ export const DiffView = memo(function DiffView({
   /** Shows every line up to the limit from the start, with no "Show more". */
   full?: boolean;
 }) {
+  const anchor = useRef<{ hunk: number; side: LineSelection["side"]; line: number }>(undefined);
+  const selectable = !!onSelectLine && forgeFilePathSchema.safeParse(path).success;
+  useLayoutEffect(() => {
+    anchor.current = undefined;
+  }, [path, hunks, selectable]);
+  const select: SelectLine = (hunk, side, line, extend) => {
+    if (!extend) {
+      anchor.current = { hunk, side, line };
+      onSelectLine?.({ path, side, line });
+      return;
+    }
+    const start = anchor.current;
+    if (!start || start.hunk !== hunk || start.side !== side || start.line === line) return;
+    onSelectLine?.({
+      path,
+      side,
+      startLine: Math.min(start.line, line),
+      line: Math.max(start.line, line),
+    });
+  };
   const keepInPlace = useKeepInPlace();
   const [expanded, setExpanded] = useState(full);
   const scroller = useRef<HTMLDivElement>(null);
@@ -297,6 +376,7 @@ export const DiffView = memo(function DiffView({
               block={block}
               lang={lang}
               gutter={gutter}
+              select={selectable ? select : undefined}
               annotations={annotations}
             />
           ))}

@@ -1,5 +1,14 @@
+import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
 import { useLayoutEffect, useMemo, useState, useRef } from "react";
-import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
+import {
+  blockViewChange,
+  currentView,
+  getHistory,
+  replaceView,
+  showView,
+  viewVisit,
+} from "../history/history";
 import { connectionSummary } from "../connection/status";
 import { useConnection, useSource, useSourceState, type ConnectionStatus } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
@@ -25,6 +34,27 @@ let nextRoute = 0;
 export function Forge({ view, navigation }: { view: ForgeView; navigation: ForgeNavigation }) {
   const state = useSourceState();
   const visit = viewVisit();
+  const [leave, setLeave] = useState<() => void>();
+  useLayoutEffect(() => {
+    setLeave(undefined);
+    if (view.tab !== "pullRequests" || !view.item) return;
+    return blockViewChange((proceed) => {
+      const work = navigation.projectMemory(view.project).work;
+      for (const entry of work.values()) {
+        const draft = entry.drafts.get("review");
+        if (
+          draft &&
+          "pull" in draft &&
+          String(draft.pull.number) === view.item &&
+          draft.draft.comments.length
+        ) {
+          setLeave(() => proceed);
+          return;
+        }
+      }
+      proceed();
+    });
+  }, [view, navigation]);
   const skipFocus = useRef<ForgeView>(undefined);
   function redirect(next: ForgeView) {
     if (!document.activeElement?.closest("[data-forge]")) skipFocus.current = next;
@@ -55,6 +85,21 @@ export function Forge({ view, navigation }: { view: ForgeView; navigation: Forge
       aria-label="Forge"
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 wrap-anywhere"
     >
+      <Dialog
+        title="Leave with pending review comments?"
+        open={!!leave}
+        onOpenChange={(open) => {
+          if (!open) setLeave(undefined);
+        }}
+        footer={
+          <>
+            <Button onClick={() => setLeave(undefined)}>Stay</Button>
+            <Button onClick={leave}>Leave</Button>
+          </>
+        }
+      >
+        Unsubmitted comments will stay in this window.
+      </Dialog>
       <div className="flex items-center gap-2">
         Project
         <Select

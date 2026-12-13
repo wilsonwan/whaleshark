@@ -144,7 +144,7 @@ export function Item() {
         {startable && proposal.controls}
       </div>
       {load.status}
-      {detail && !("pullRequest" in detail.source) && (
+      {detail && (
         <Writes
           target={detail.source}
           stale={load.stale}
@@ -155,42 +155,47 @@ export function Item() {
                 latest && {
                   ...latest,
                   source,
-                  row: "run" in source ? source.run : source.issue,
+                  row:
+                    "run" in source
+                      ? source.run
+                      : "pullRequest" in source
+                        ? source.pullRequest
+                        : source.issue,
                   verify: verifyItem(forge, source),
                   revision: latest.revision + 1,
                 },
             );
           }}
-        />
+        >
+          {row && <Summary row={row} />}
+
+          <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
+            {"jobs" in detail.row ? (
+              <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
+            ) : (
+              <Conversation
+                key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
+                revision={detail.revision}
+              >
+                {"threads" in detail.row ? (
+                  <PullRequest
+                    pull={detail.row}
+                    restart={refresh}
+                    repository={detail.repository}
+                    revision={detail.revision}
+                  />
+                ) : (
+                  <Issue issue={detail.row} restart={refresh} />
+                )}
+              </Conversation>
+            )}
+          </ForgeContext.Provider>
+        </Writes>
       )}
       {mismatch && (
         <p role="alert">
           Could not match this item to its original repository. The link has not changed.
         </p>
-      )}
-      {row && <Summary row={row} />}
-      {detail && (
-        <ForgeContext.Provider value={{ ...access, verify: detail.verify }}>
-          {"jobs" in detail.row ? (
-            <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
-          ) : (
-            <Conversation
-              key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
-              revision={detail.revision}
-            >
-              {"threads" in detail.row ? (
-                <PullRequest
-                  pull={detail.row}
-                  restart={refresh}
-                  repository={detail.repository}
-                  revision={detail.revision}
-                />
-              ) : (
-                <Issue issue={detail.row} restart={refresh} />
-              )}
-            </Conversation>
-          )}
-        </ForgeContext.Provider>
       )}
     </>
   );

@@ -1,3 +1,4 @@
+import type { Method, PullEdit } from "./pull-draft";
 import type { ForgeIssue } from "@whaleshark/protocol";
 import type { Failure } from "../sessions/project-actions";
 import type { Draft, Form } from "./draft";
@@ -11,19 +12,20 @@ export interface Editing {
   retired?: boolean;
 }
 
+export type Edit = Editing | PullEdit;
 export interface Work {
-  drafts: Map<Form, Editing>;
+  drafts: Map<Edit["form"], Edit>;
   pending?: Promise<void>;
   notice?: string;
   stale?: boolean;
 }
 
 export function projectWork() {
-  return new Map<string, Work>();
+  return Object.assign(new Map<string, Work>(), { methods: new Map<string, Method>() });
 }
 export const createdNotices = new WeakMap<ForgeView, string>();
 
-export function remember(work: ReturnType<typeof projectWork>, key: string, edit: Editing) {
+export function remember(work: ReturnType<typeof projectWork>, key: string, edit: Edit) {
   const target = work.get(key)!;
   if (!target.drafts.has(edit.form)) {
     let count = 0;
@@ -54,6 +56,7 @@ export function classifyFailure({ code, message }: Failure) {
   const confirmed =
     /^Created issue #[1-9][0-9]*\./.test(outcome) ||
     [
+      "Posted the line comment.",
       "Edited the issue.",
       "Changed the issue state.",
       "GitHub accepted the request.",
@@ -61,10 +64,14 @@ export function classifyFailure({ code, message }: Failure) {
       "GitHub accepted the rerun.",
     ].some((prefix) => outcome.startsWith(prefix));
   const uncertain =
-    !confirmed && (code === "uncertain" || outcome.startsWith("The change may have happened."));
+    !confirmed &&
+    (code === "uncertain" ||
+      outcome.startsWith("The pull request may have merged.") ||
+      outcome.startsWith("The change may have happened."));
   const blocked =
     confirmed ||
     uncertain ||
+    message.startsWith("The repository or sign-in changed.") ||
     code === "forge_rate_limited" ||
     code === "forge_signed_out" ||
     code === "forge_unavailable";

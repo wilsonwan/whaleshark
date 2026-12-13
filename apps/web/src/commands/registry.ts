@@ -508,6 +508,26 @@ export const commands: readonly Command[] = [
     focusAfter: () => document.querySelector<HTMLElement>("[data-forge-form] textarea"),
   },
   {
+    id: "forge.review",
+    title: "Forge: Review",
+    available: () => !!writeActions()?.review,
+    run: () => writeActions()?.review?.(),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>(
+        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+      ),
+  },
+  {
+    id: "forge.merge",
+    title: "Forge: Merge",
+    available: () => !!writeActions()?.merge,
+    run: () => writeActions()?.merge?.(),
+    focusAfter: () =>
+      document.querySelector<HTMLElement>(
+        "[data-forge-form] textarea, [data-forge-form] [role=combobox]",
+      ),
+  },
+  {
     id: "forge.rerunFailed",
     title: "Forge: Rerun failed jobs",
     available: () => !!writeActions()?.rerunFailed,

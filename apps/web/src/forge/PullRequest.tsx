@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { PullTools } from "./PullActions";
 import type { ForgePullRequest, ForgeThread } from "@whaleshark/protocol";
 import { githubAddress } from "../git/publish";
 import { PathText } from "../git/PathText";
@@ -15,6 +17,7 @@ import { listFor, type ForgeView } from "./navigation";
 import { useForge } from "./reads";
 
 function Thread({ thread: t }: { thread: ForgeThread }) {
+  const tools = useContext(PullTools);
   const place =
     t.line === null ? "" : " line " + (t.startLine === null ? "" : t.startLine + "–") + t.line;
   return (
@@ -29,6 +32,7 @@ function Thread({ thread: t }: { thread: ForgeThread }) {
       {t.comments.map((item) => (
         <Comment key={item.id} item={item} />
       ))}
+      {tools?.thread(t)}
       {t.commentsMore && <p>More comments are available in this thread.</p>}
     </div>
   );

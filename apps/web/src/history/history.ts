@@ -92,9 +92,10 @@ export const viewVisit = () => visit;
 let history: ViewHistory = initialHistory;
 const listeners = new Set<() => void>();
 
-let onLeave: (() => void) | undefined;
+type LeaveGuard = (proceed: () => void) => void;
+let onLeave: LeaveGuard | undefined;
 
-export function blockViewChange(ask: () => void) {
+export function blockViewChange(ask: LeaveGuard) {
   onLeave = ask;
   return () => {
     if (onLeave === ask) onLeave = undefined;
@@ -103,7 +104,15 @@ export function blockViewChange(ask: () => void) {
 
 function publish(next: ViewHistory) {
   if (next === history) return;
-  if (onLeave && !sameView(currentView(history), currentView(next))) return onLeave();
+  if (onLeave && !sameView(currentView(history), currentView(next))) {
+    const before = history;
+    const guard = onLeave;
+    return guard(() => {
+      if (history !== before || guard !== onLeave) return;
+      onLeave = undefined;
+      publish(next);
+    });
+  }
   if (currentView(history) !== currentView(next)) visit++;
   history = next;
   for (const listener of listeners) listener();

@@ -55,7 +55,12 @@ export function posted(draft: Draft): Draft {
   return { ...draft, body: "" };
 }
 
-export function rebase(draft: Draft, before: ForgeIssue, after: ForgeIssue): Draft {
+type TextVersion = Pick<ForgeIssue, "title" | "body" | "cut">;
+export function rebase<T extends Pick<Draft, "title" | "body" | "editedBeforeCut">>(
+  draft: T,
+  before: TextVersion,
+  after: TextVersion,
+): T {
   const edited = before.cut ? draft.editedBeforeCut : draft.body !== before.body;
   return {
     ...draft,

@@ -1,6 +1,7 @@
+import { PullTools } from "./PullActions";
 import { failed } from "../sessions/project-actions";
 import type { ForgeThread } from "@whaleshark/protocol";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { DiffView } from "../diff/DiffView";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
@@ -38,6 +39,7 @@ export function Files({
   threads: ForgeThread[];
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
+  const tools = useContext(PullTools);
   const refresh = revision > 1;
   const load = useRead();
   const diff = useRead();
@@ -69,6 +71,7 @@ export function Files({
   }
   function clearSelection() {
     diff.cancel();
+    tools?.clear();
     select(undefined);
     setFile(undefined);
   }
@@ -81,6 +84,7 @@ export function Files({
   }, [page, path]);
   function open(next: string) {
     if (next === path && diff.pending()) return;
+    tools?.clear();
     select(next);
     if (next !== path) setFile(undefined);
     diff.read(async (forge) => {
@@ -94,6 +98,9 @@ export function Files({
         : response;
     }, setFile);
   }
+  useLayoutEffect(() => {
+    if (file?.shown === true) tools?.viewed();
+  }, [file]);
   const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
   return (
     <>
@@ -130,6 +137,7 @@ export function Files({
           {file.shown === true ? (
             <DiffView
               key={path}
+              onSelectLine={diff.stale || load.stale ? undefined : tools?.select}
               path={file.diff.path}
               hunks={file.diff.hunks ?? []}
               full
