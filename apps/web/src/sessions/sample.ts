@@ -87,6 +87,7 @@ const drafts: readonly Draft[] = [
   },
   {
     id: "s04",
+    worktree: { branch: "ws/migration", state: "ready" },
     project: "api-gateway",
     title: "Run the vendored migration scripts",
     state: "needs-you",

@@ -927,3 +927,56 @@ test("matching child ids route Stop, archive and limits only to the captured mac
   expect(remoteArchive).toHaveBeenCalledOnce();
   expect(update).toHaveBeenCalledOnce();
 });
+
+test("move binds the whole id to one machine across a filter change and rejects a retired route", async () => {
+  const { source, parts, machines } = await mock();
+  const id = "/" + "🐋".repeat(199);
+  const whole = forgeId + "/" + id;
+  const home = parts[0]!,
+    away = parts[1]!;
+  for (const part of parts) part.put({ sessions: [session(id, { parent: raw, startedBy: raw })] });
+  await tick();
+  const localMove = vi.spyOn(home, "moveToWorktree");
+  const move = vi.spyOn(away, "moveToWorktree");
+  const scoped = source.forMachine(forgeId);
+  expect(await scoped.moveToWorktree("local/" + id)).toMatchObject({ ok: false });
+  expect(await scoped.moveToWorktree(whole + "x")).toMatchObject({ ok: false });
+  const pending = scoped.moveToWorktree(whole, "topic");
+  machines.set([{ ...local, selection: 1 }, remote]);
+  expect(await pending).toMatchObject({
+    ok: true,
+    value: {
+      session: {
+        id: whole,
+        project: forgeId + "/p1",
+        machine: forgeId,
+        parent: key,
+        startedBy: key,
+      },
+    },
+  });
+  expect(move).toHaveBeenCalledExactlyOnceWith(id, "topic");
+  expect(localMove).not.toHaveBeenCalled();
+  const late = scoped.moveToWorktree(key);
+  machines.set([local]);
+  expect(await late).toMatchObject({ ok: false, failure: { code: "connection_lost" } });
+  expect(await scoped.moveToWorktree(key)).toMatchObject({
+    ok: false,
+    failure: { code: "not_connected" },
+  });
+  expect(move).toHaveBeenCalledTimes(2);
+});
+
+test("a worktree or reconnect already received before the next merged frame prevents dispatch", async () => {
+  const { source, parts } = await mock();
+  const remoteSource = parts[1]!;
+  const move = vi.spyOn(remoteSource, "moveToWorktree");
+  remoteSource.put({
+    sessions: [session(raw, { worktree: { branch: "elsewhere", state: "ready" } })],
+  });
+  expect((await source.moveToWorktree(key)).ok).toBe(false);
+  remoteSource.put({ sessions: [session(raw)] });
+  vi.spyOn(remoteSource, "getConnection").mockReturnValue({ source: "sample" });
+  expect((await source.moveToWorktree(key)).ok).toBe(false);
+  expect(move).not.toHaveBeenCalled();
+});

@@ -132,17 +132,30 @@ describe("row menu", () => {
       session("x", { title: "Gone", archivedAt: T0 }),
     ]);
     await openMenu("Asking");
-    expect(menuItems()).toEqual(["Pin", "Rename", "Mark as unread"]);
+    expect(menuItems()).toEqual(["Pin", "Rename", "Mark as unread", "Move to worktree…"]);
     await closeMenu(user);
     await openMenu("Listed");
-    expect(menuItems()).toEqual(["Pin", "Rename", "Mark as read", "Snooze", "Archive"]);
+    expect(menuItems()).toEqual([
+      "Pin",
+      "Rename",
+      "Mark as read",
+      "Move to worktree…",
+      "Snooze",
+      "Archive",
+    ]);
     await closeMenu(user);
     await openMenu("Held");
     expect(menuItems()[0]).toBe("Unpin");
     await closeMenu(user);
     await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
     await openMenu("Asleep");
-    expect(menuItems()).toEqual(["Rename", "Mark as unread", "Wake now", "Archive"]);
+    expect(menuItems()).toEqual([
+      "Rename",
+      "Mark as unread",
+      "Move to worktree…",
+      "Wake now",
+      "Archive",
+    ]);
     await closeMenu(user);
     await user.click(screen.getByRole("button", { name: /^Archived/ }));
     await openMenu("Gone");

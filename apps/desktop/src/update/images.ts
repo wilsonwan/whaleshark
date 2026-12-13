@@ -118,13 +118,13 @@ export async function recover(
   return "interrupted";
 }
 
-interface Handoff {
+export interface Handoff {
   receive: (receive: Receive) => Promise<void>;
   progress: (received: number, total?: number) => void;
   quiet: () => Promise<void>;
   verifying: () => void;
   guard: () => boolean;
-  restart: (path: string) => void;
+  restart: (path: string, token?: string) => void;
 }
 
 export async function applyImage(
