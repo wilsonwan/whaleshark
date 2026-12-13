@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterTools } from "./adapter.ts";
-import { AcpModes } from "./acp-modes.ts";
+import { AcpModes, permissionChoice } from "./acp-modes.ts";
 import { acpAdapter, requestMs } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { agentMode, copilot, copilotPolicy } from "./copilot.ts";
+import { grok } from "./grok.ts";
 import { antigravity } from "./antigravity.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -1058,6 +1059,72 @@ test("Copilot accepts a legacy mode confirmed after an empty reply", async () =>
 const selections = (run: Awaited<ReturnType<typeof peer>>) =>
   run.sent.filter((m) => m.method === "session/set_config_option");
 
+test.each(["session/new", "session/load", "session/resume"])(
+  "Copilot holds opening trust during selection on %s",
+  async (method) => {
+    for (const choice of ["0", "1"]) {
+      const run = await peer(copilotSettings("on"), () => "", method, copilot);
+      const opening = run.session.startTurn("work", []);
+      await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+      run.send(
+        grant("trust", {
+          ...(choice === "1" && { requestId: selections(run)[0]!.id }),
+          toolCall: { toolCallId: "trust", kind: "other", title: "Trust this folder?" },
+        }),
+      );
+      await vi.waitFor(() => expect(run.events.some((e) => e.type === "request")).toBe(true));
+      run.session.answer(run.events.find((e) => e.type === "request")!.key, {
+        kind: "approval",
+        choice,
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(run.sent.filter((m) => m.result)).toEqual([]);
+      run.send(response(selections(run)[0]!.id, {}) + policyChange(copilotSettings("on")));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(run.sent.filter((m) => m.result)).toEqual([]);
+      run.send(policyChange(copilotSettings("off")));
+      await opening;
+      await vi.waitFor(() =>
+        expect(run.sent.filter((m) => m.result).map((m) => m.result)).toEqual([
+          { outcome: { outcome: "selected", optionId: choice === "0" ? "yes" : "no" } },
+        ]),
+      );
+      await run.session.close();
+    }
+  },
+);
+
+test("permission selectors require one select even without a policy hook", () => {
+  const hooks = { ...copilot, modeAllowed: undefined };
+  for (const bad of ["duplicate", "not-select"])
+    expect(permissionChoice(hooks, "ask", copilotSettings(bad))).toBeUndefined();
+});
+
+test("an opening hook requires explicit confirmation even when the mode is allowed", () => {
+  const modes = new AcpModes({ ...grok, modeAllowed: () => true }, "auto", new TestClock());
+  expect(modes.open(modeState("auto"))?.outcome).toBe("refused");
+});
+
+test("selection logs never include a peer's mode selector id", async () => {
+  const state = (mode: string) => {
+    const answer = ordinary(mode);
+    answer.configOptions[0]!.id = "private-selector";
+    return answer;
+  };
+  const run = await peer(
+    state("plan"),
+    ({ id, method }) =>
+      method === "session/set_config_option" ? response(id, state(agentMode)) : "",
+    "session/new",
+    copilot,
+  );
+  await run.session.startTurn("work", []);
+  expect(run.logs.filter((line) => line.startsWith("Selection"))).toEqual([
+    "Selection mode confirmed=true superseded=0",
+  ]);
+  await run.session.close();
+});
+
 describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (option) => {
   const setting = option === "allow_all";
   const initial = setting ? copilotSettings("on") : ordinary("plan");
@@ -1090,6 +1157,10 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
         ["new then old", match + stale, next, "", false, 0],
         ["old then reply", stale, next, "", true, 1],
         ["late correction", stale, {}, match, true, 1],
+        ["reversal before an empty reply", match + stale, {}, match, true, 1],
+        ["drift immediately after confirmation", "", next, stale, true, 0],
+        ["drift corrected before restoration", "", next, stale + match, true, 0],
+        ["drift after update confirmation", stale, {}, match + stale, true, 1],
         ["contradictory reply", match, previous, "", false, 0],
       ] as const)("%s", async (_, before, answer, after, accepted, count) => {
         const run = await peer(
@@ -1132,12 +1203,31 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
         await new Promise((resolve) => setImmediate(resolve));
         expect(run.count("session/prompt")).toBe(live || restoring ? 1 : 0);
         expect(JSON.stringify(run.sent)).not.toContain('"selected"');
-        run.send(response(request.id, answer) + after);
+        run.send(response(request.id, answer));
+        if (after.startsWith(match)) {
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(run.logs.some((line) => line.startsWith("Selection"))).toBe(false);
+          expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+        }
+        if (after) run.send(after);
         await vi.waitFor(() =>
           expect(run.logs).toContain(
             `Selection ${option} confirmed=${accepted} superseded=${count}`,
           ),
         );
+        if (after.includes(stale)) {
+          await vi.waitFor(() => expect(selections(run)).toHaveLength(2));
+          expect(run.logs.join(" ")).toContain("restoring the session");
+          expect(run.count("session/prompt")).toBe(live || restoring ? 1 : 0);
+          expect(JSON.stringify(run.sent)).not.toContain('"selected"');
+          run.send(response(selections(run)[1]!.id, next));
+          await vi.waitFor(() =>
+            expect(run.logs.filter((line) => line.startsWith("Selection"))).toEqual([
+              `Selection ${option} confirmed=true superseded=${count}`,
+              `Selection ${option} confirmed=true superseded=0`,
+            ]),
+          );
+        }
         if (live && !accepted && answer === next) {
           await vi.waitFor(() => expect(selections(run)).toHaveLength(2));
           run.send(response(selections(run)[1]!.id, previous));
@@ -1153,6 +1243,19 @@ describe.each(["mode", "allow_all"])("Copilot confirms %s independently", (optio
     },
   );
 
+  test("a match before the reply cannot survive the deadline", async () => {
+    const run = await peer(initial, () => "", "session/new", copilot);
+    const opening = expect(run.session.startTurn("never", [])).rejects.toThrow();
+    await vi.waitFor(() => expect(selections(run)).toHaveLength(1));
+    run.send(policyChange(selected));
+    await new Promise((resolve) => setImmediate(resolve));
+    run.clock.advance(requestMs);
+    run.send(response(selections(run)[0]!.id, selected));
+    await opening;
+    expect(run.logs).toContain(`Selection ${option} confirmed=false superseded=0`);
+    expect(run.count("session/prompt")).toBe(0);
+    await run.session.close();
+  });
   test.each([true, false])("updates do not extend the deadline with reply=%s", async (replied) => {
     const run = await peer(initial, () => "", "session/new", copilot);
     const opening = expect(run.session.startTurn("never", [])).rejects.toThrow();

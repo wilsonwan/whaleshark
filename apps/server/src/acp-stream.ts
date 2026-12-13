@@ -140,6 +140,7 @@ export class AcpLink {
   #writing = new Set<RpcId>();
   #queued = 0;
   #nextId = 0;
+  readonly #onResult = new Map<RpcId, (result: unknown) => void>();
 
   get nextId() {
     return this.#nextId;
@@ -351,7 +352,12 @@ export class AcpLink {
    * `limitMs` (no limit when undefined), with `TooManyRequests` when the agent holds
    * `maxOwnRequests` unanswered requests, and with an `Error` when the connection closes.
    */
-  async request(method: string, params: unknown, limitMs?: number): Promise<unknown> {
+  async request(
+    method: string,
+    params: unknown,
+    limitMs?: number,
+    onResult?: (result: unknown) => void,
+  ): Promise<unknown> {
     if (this.full) {
       throw new TooManyRequests();
     }
@@ -362,7 +368,8 @@ export class AcpLink {
       throw new RequestError(-32602, "The message contains private session data.");
     if (method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string")
       this.#output?.begin(params.sessionId, this.#options.onUpdate);
-    this.#nextId++;
+    const id = this.#nextId++;
+    if (onResult) this.#onResult.set(id, onResult);
     this.#queued++;
     const controller = new AbortController();
     let timer: unknown;
@@ -380,6 +387,7 @@ export class AcpLink {
       });
       return await Promise.race([answer, timedOut]);
     } finally {
+      this.#onResult.delete(id);
       if (timer !== undefined) this.#options.clock.clearTimeout(timer);
     }
   }
@@ -579,6 +587,9 @@ export class AcpLink {
       this.#options.drop("a response to a request that was not sent or is answered already");
     } else {
       this.writeRaw(logged);
+      // Updates are synchronous. Observe the result in wire order before the SDK resolves its promise.
+      if (message.kind === "response" && isRecord(parsed) && "result" in parsed && !parsed.error)
+        this.#onResult.get(message.id)?.(parsed.result);
       if (message.kind === "request") {
         if (this.#received.has(message.id) || this.#writing.has(message.id)) {
           this.#options.drop("a duplicate request from the agent");

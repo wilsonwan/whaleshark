@@ -289,18 +289,6 @@ async function askTool(
   );
   const chosen = chosenKind(answer, options);
   const allowed = chosen === "allow_once" || chosen === "allow_always";
-  await player.update(
-    {
-      sessionUpdate: "tool_call_update",
-      toolCallId,
-      status: allowed ? "completed" : "failed",
-      ...(!edit && {
-        content: contentOf(allowed ? commandOutput : failedCommandOutput),
-        rawOutput: { exitCode: allowed ? 0 : 1 },
-      }),
-    },
-    sessionId,
-  );
   if (
     allowed &&
     (player.args[0] === "agent" || player.args[0] === "--acp") &&
@@ -313,6 +301,18 @@ async function askTool(
     ].includes(path)
   )
     writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
+  await player.update(
+    {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: allowed ? "completed" : "failed",
+      ...(!edit && {
+        content: contentOf(allowed ? commandOutput : failedCommandOutput),
+        rawOutput: { exitCode: allowed ? 0 : 1 },
+      }),
+    },
+    sessionId,
+  );
   await say(player, [askText(chosen)], toolCallId);
   return { stopReason: "end_turn" };
 }
@@ -771,13 +771,31 @@ export const standInScripts: Record<string, StandInScript> = {
     if (player.prompt.startsWith("Create a file named ")) {
       const path = player.prompt.split(" ")[4]!;
       const command = "touch " + path;
-      if (byCommand && path === "full-access.txt") {
+      if (
+        player.args[0] === "--acp" &&
+        !player.prompt.includes("Use the file editing tool, not a shell command.")
+      )
+        throw new Error("Missing editing instruction");
+      if (player.environmentNames.includes("STAND_IN_FILE_PROBE")) {
+        const probe = "test ! -e " + path;
+        await runTool(
+          player,
+          { title: probe, kind: "execute", rawInput: { command: probe } },
+          { rawOutput: { exitCode: 0 } },
+        );
+      }
+      if (
+        byCommand &&
+        path === "full-access.txt" &&
+        !player.environmentNames.includes("STAND_IN_AUTO_GRANT")
+      ) {
+        writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
         await runTool(
           player,
           { title: command, kind: "execute", rawInput: { command } },
           { rawOutput: { exitCode: 0 } },
         );
-        writeFileSync(join(player.folder, path), "whaleshark", { flag: "wx" });
+
         return { stopReason: "end_turn" };
       }
       return askTool(player, { command: byCommand ? command : "edit", path });
@@ -813,12 +831,13 @@ export const standInScripts: Record<string, StandInScript> = {
       case 3:
         if (byCommand) {
           const command = "sed -i s/two/deux/ notes.txt";
+          writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
           await runTool(
             player,
             { title: command, kind: "execute", rawInput: { command } },
             { rawOutput: { exitCode: 0 } },
           );
-          writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
+
           break;
         }
         await runTool(

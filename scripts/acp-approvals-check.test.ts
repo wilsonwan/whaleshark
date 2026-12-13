@@ -1076,6 +1076,14 @@ test.each(["approval", "denial", "full-access"] as const)(
       entries: [prompt(), begin, ...(full ? [] : exchange), finish],
     };
     expect(judge(step, observed).passed).toBe(true);
+    if (full)
+      expect(
+        judge(step, { ...observed, entries: [prompt(), begin, ...exchange, finish] }).passed,
+      ).toBe(true);
+    else
+      expect(judge(step, { ...observed, items: [approval(denied, subject), tool] }).passed).toBe(
+        false,
+      );
     for (const change of [
       { exists: denied },
       { items: [...observed.items, request] },

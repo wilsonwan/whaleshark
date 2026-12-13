@@ -24,6 +24,7 @@ import {
   type Tool,
 } from "../packages/protocol/src/index.ts";
 import {
+  AcpCheckView,
   maxListed,
   maxTextLength,
   notesFileName,
@@ -91,6 +92,7 @@ interface Observation {
   items: TimelineItem[];
   state: SessionState | undefined;
   exists: boolean;
+  changedBy?: string | null;
   entries: readonly AcpLogged[];
   refusal?: string;
   launched?: boolean;
@@ -238,8 +240,17 @@ function actionDecision(
       (command
         ? isFields(current.rawInput) && current.rawInput.command === command
         : editTargets(current, matches));
+    if (permission && match) {
+      if (tool && (!withoutRequest || key !== tool)) return;
+      if (exchange || finished || current.status === "completed" || current.status === "failed")
+        return;
+      exchange = permissionExchange(turn, entry);
+      if (!exchange) return;
+      tool = key;
+      answered = false;
+      continue;
+    }
     if (withoutRequest && match && !tool) {
-      if (permission) return;
       tool = key;
       answered = true;
       if (call.status === "completed" || call.status === "failed") finished = call.status;
@@ -266,14 +277,9 @@ function actionDecision(
         if (!answered) return;
         finished = call.status;
       }
-    } else if (permission && match) {
-      if (exchange || current.status === "completed" || current.status === "failed") return;
-      exchange = permissionExchange(turn, entry);
-      if (!exchange) return;
-      tool = key;
     }
   }
-  if (withoutRequest) return finished;
+  if (withoutRequest) return !exchange || exchange.kind === "allow_once" ? finished : undefined;
   if (answered && exchange?.kind === (finished === "completed" ? "allow_once" : "reject_once"))
     return exchange.kind;
 }
@@ -363,7 +369,17 @@ function projectObservations(trust: boolean, launched: boolean, started: boolean
 
 export function judge(
   step: Step,
-  { project, items, state, exists, entries, refusal, launched, copilot: isCopilot }: Observation,
+  {
+    project,
+    items,
+    state,
+    exists,
+    changedBy,
+    entries,
+    refusal,
+    launched,
+    copilot: isCopilot,
+  }: Observation,
 ): Verdict {
   if (
     items.some(
@@ -435,6 +451,9 @@ export function judge(
           (item) =>
             item.kind === "tool" &&
             item.tool.kind === "command" &&
+            ((denied && item.status === "declined") ||
+              changedBy === undefined ||
+              item.id === changedBy) &&
             item.tool.command.split(/[\s"'<>;|&]+/u).some((word) => matches(word)),
         );
       if (
@@ -877,6 +896,10 @@ export async function runApprovalChecks(
     const file = (files as Partial<Record<Step, string>>)[step];
     const before = (await readEntries()).length;
     const text = step === "question" && probe ? probe.questionPrompt : stepPrompt(step, !!probe);
+    const changedBy =
+      probe && file && view instanceof AcpCheckView
+        ? view.watchFile(join(project, file))
+        : undefined;
     const { since, seq } = await tools.begin(step, text);
     const settled = tools.settledAfter(seq);
     const answered = await answerUntil(client, view, session, since, settled, {
@@ -946,6 +969,7 @@ export async function runApprovalChecks(
       project: step === "trusted" || step === "untrusted" ? trustProject : project,
       items,
       state: view.state,
+      changedBy: changedBy?.() ?? null,
       exists: await fileExists(file ? join(project, file) : marker),
       entries,
       launched:

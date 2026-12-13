@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { constants as flags } from "node:fs";
+import { constants as flags, openSync, closeSync, fstatSync, readSync } from "node:fs";
 import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { constants, homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { grok } from "../apps/server/src/grok.ts";
 import { grokDependents, grokFailure, grokReport, refusedOpening } from "./grok-check.ts";
@@ -749,34 +749,72 @@ async function stopTurn(
   return checkStop(view.itemsAfter(since), view.state, streamed, elapsedMs);
 }
 
-export async function editedByCommand(
+const changedNotes = Buffer.from(notesText.replace("two", changedWord));
+
+function matchesFile(path: string, expected?: Buffer) {
+  let file;
+  try {
+    file = openSync(path, flags.O_RDONLY | flags.O_NONBLOCK | flags.O_NOFOLLOW);
+    if (!fstatSync(file).isFile()) return false;
+    if (!expected) return true;
+    const bytes = Buffer.alloc(expected.length + 1);
+    return (
+      readSync(file, bytes) === expected.length &&
+      bytes.subarray(0, expected.length).equals(expected)
+    );
+  } catch {
+    return false;
+  } finally {
+    if (file !== undefined) closeSync(file);
+  }
+}
+
+// Sample at completion, before a later command can take credit for the change.
+export class AcpCheckView extends CheckView {
+  #observe?: (items: readonly TimelineItem[]) => void;
+  watchFile(path: string, expected?: Buffer) {
+    const since = this.highestSeq;
+    let changedBy: string | null = null;
+    this.#observe = matchesFile(path, expected)
+      ? undefined
+      : (items) => {
+          const completed = items.findLast(
+            (item) => item.seq > since && item.kind === "tool" && item.status === "done",
+          );
+          if (!completed || !matchesFile(path, expected)) return;
+          changedBy = completed.id;
+          this.#observe = undefined;
+        };
+    return () => {
+      this.#observe = undefined;
+      return changedBy;
+    };
+  }
+  override applyItems(items: readonly TimelineItem[]) {
+    super.applyItems(items);
+    this.#observe?.(items);
+  }
+}
+
+export function editedByCommand(
   project: string,
   items: readonly TimelineItem[],
   state: SessionState | undefined,
+  changedBy?: string | null,
 ) {
-  if (
-    state !== "done" ||
-    !items.some(
-      (item) => item.kind === "tool" && item.status === "done" && item.tool.kind === "command",
-    )
-  )
-    return false;
-  const expected = Buffer.from(notesText.replace("two", changedWord));
-  const file = await open(
-    join(project, notesFileName),
-    flags.O_RDONLY | flags.O_NONBLOCK | flags.O_NOFOLLOW,
-  ).catch(() => undefined);
-  if (!file) return false;
-  try {
-    const bytes = Buffer.alloc(expected.length + 1);
-    return (
-      (await file.stat()).isFile() &&
-      (await file.read(bytes)).bytesRead === expected.length &&
-      bytes.subarray(0, expected.length).equals(expected)
-    );
-  } finally {
-    await file.close();
-  }
+  const path = join(project, notesFileName);
+  return (
+    state === "done" &&
+    items.some(
+      (item) =>
+        item.kind === "tool" &&
+        item.status === "done" &&
+        item.tool.kind === "command" &&
+        (changedBy === undefined || item.id === changedBy) &&
+        item.tool.command.split(/[\s"'<>;|&]+/u).some((word) => resolve(project, word) === path),
+    ) &&
+    matchesFile(path, changedNotes)
+  );
 }
 
 export interface TurnsRun {
@@ -868,11 +906,16 @@ export async function runTurns(
   results.push(await stopTurn(client, view, session.id, timing, tools));
   if (hooks === grok && grokFailure(view)) return stopped;
   const beforeEdit = view.highestSeq;
+  const changedBy =
+    hooks === copilot && view instanceof AcpCheckView
+      ? view.watchFile(join(projectPath, notesFileName), changedNotes)
+      : undefined;
   const edit = await tools.plain("turn 4: an edit", prompts.edit, checkEdit);
+  const editor = changedBy?.() ?? null;
   if (
     hooks === copilot &&
     !edit.passed &&
-    (await editedByCommand(projectPath, view.itemsAfter(beforeEdit), view.state))
+    editedByCommand(projectPath, view.itemsAfter(beforeEdit), view.state, editor)
   )
     results.push({
       ...judgement(edit.name, "unverified"),
@@ -979,7 +1022,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
   }
   const home = env.HOME ?? homedir();
   const configPaths = checked.configFiles.map((file) => join(home, file));
-  let view = new CheckView();
+  let view = new AcpCheckView();
   let log = new ServerLog();
   let interrupted: NodeJS.Signals | undefined;
   const current: { server?: RunningServer } = {};
@@ -1201,7 +1244,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       connection = undefined;
       results.push(await stopServer(first, "server shutdown"));
       if (main && !interrupted) {
-        view = new CheckView();
+        view = new AcpCheckView();
         log = new ServerLog();
         const second = await startListening(dataDir);
         if (!second) return 1;
@@ -1361,7 +1404,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     results.push(await stopServer(first, "the server stops on SIGTERM"));
     if (interrupted) return interruptedCode();
 
-    view = new CheckView();
+    view = new AcpCheckView();
     log = new ServerLog();
     const second = await startListening(dataDir);
     if (interrupted) return interruptedCode();

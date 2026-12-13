@@ -143,7 +143,7 @@ interface Sink {
   overflow(): void;
   onceOnly?: boolean;
   verifyDenials?: boolean;
-  verified(): boolean;
+  verified(opening: boolean): boolean;
   preAllowed?(call: Fields): boolean;
 }
 
@@ -331,7 +331,7 @@ export class AcpRequests {
           return;
         }
         if (!allows && !pending.trust && !pending.childSession) this.#mapping.deny(pending.tool);
-        if ((allows || this.#sink.verifyDenials) && !pending.opening && !this.#sink.verified()) {
+        if ((allows || this.#sink.verifyDenials) && !this.#sink.verified(pending.opening)) {
           pending.decision = index;
           return;
         }
