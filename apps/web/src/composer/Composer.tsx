@@ -42,12 +42,13 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const connection = useConnection();
   const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
   const name = connection.source === "server" ? (connection.machine ?? fallback.name) : machine;
+  const offline = !!source.forMachine && connection.source === "server" && !connection.live;
   const archived = session.archivedAt !== null;
   const active = activeRecording(draft);
   const sending = !!active?.send;
   const held = useRef<HeldShortcut | undefined>(undefined);
   useLayoutEffect(() => {
-    if (archived) return;
+    if (archived || offline) return;
     return registerDictation(
       held,
       () => {
@@ -60,7 +61,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
       () => activeRecording(draft)?.recording.finish(),
       () => activeRecording(draft)?.recording.cancel(),
     );
-  }, [draft, voice, source, id, name, archived]);
+  }, [draft, voice, source, id, name, archived, offline]);
   useLayoutEffect(
     () => () => {
       held.current = undefined;
@@ -81,12 +82,14 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
-      current &&
+      current?.agent === session.agent &&
       machineOf(source.getConnection()) === machine &&
       (!current.worktree || current.worktree.state === "ready")
     );
   };
-  const reason = blocked ?? blockedBy(chips, capabilities);
+  const reason = offline
+    ? fallback.name + " is not connected"
+    : (blocked ?? blockedBy(chips, capabilities));
   const { entries, failure: queueFailure } = useQueue(session);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -163,7 +166,8 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     deliver(current, delivery, files);
   };
 
-  const submit = (delivery: Delivery) => !blocked && finishBeforeSend(draft, () => send(delivery));
+  const submit = (delivery: Delivery) =>
+    !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
     runCommand(commandById("session.stop"));
@@ -241,11 +245,17 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onSendNow={(entry) => take(entry, "send")}
         onRemove={(entry) => take(entry, "remove")}
       />
+      {offline && (
+        <p role="status" className="text-muted">
+          {fallback.name} is not connected
+        </p>
+      )}
       <DictationBar bar={dictation} dismiss={() => draft.update({ dictation: undefined })} />
       <MessageField
         key={machine}
         draft={draft}
         target={{ session: id }}
+        agent={session.agent}
         capabilities={capabilities}
         focusKey={id}
         fieldRef={field}
@@ -254,7 +264,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         onSend={(queue) => submit(queue ? "queue" : enterDelivery)}
         onAltArrowUp={editNewest}
         placeholder="Send a message"
-        readOnly={taking === "send" || !!active}
+        readOnly={offline || taking === "send" || !!active}
         action={
           <>
             <IconButton
@@ -263,6 +273,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
               icon={<Mic />}
               pressed={dictation?.kind === "listening"}
               disabled={
+                offline ||
                 archived ||
                 !!taking ||
                 dictation?.kind === "transcribing" ||

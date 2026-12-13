@@ -75,7 +75,9 @@ export function useAgentList(source: SessionSource): { list: AgentList; reload: 
 export function useListAgentsWhenShown(source: SessionSource, shown: string) {
   const connection = useConnection();
   const connected =
-    connection.source === "server" && connection.state.state === "connected"
+    connection.source === "server" &&
+    connection.state.state === "connected" &&
+    (!source.forMachine || connection.live)
       ? connection.state.connection
       : null;
   const machine = connection.source === "server" ? connection.state.machine : "";

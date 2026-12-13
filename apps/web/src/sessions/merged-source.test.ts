@@ -1,0 +1,892 @@
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { deferred } from "../test/agents";
+import { createMachinesStore } from "../machines/store";
+import {
+  fakeMachines,
+  forgeId,
+  anvilId,
+  localSummary,
+  sshSummary,
+  sshState,
+} from "../test/machines";
+import {
+  agent,
+  archivedEntity,
+  connectedState,
+  fakeServer,
+  result,
+  sessionEntity,
+  type FakeServer,
+} from "../test/server";
+import { project, session } from "../test/sessions";
+import { mergedSource } from "./merged-source";
+import { createMockSource } from "./mock";
+import { arrange, type Session } from "./model";
+import { failed, ok, appFailures, type Outcome } from "./project-actions";
+import { missingMachine, splitId } from "./whole-id";
+
+const raw = "same/id",
+  key = forgeId + "/" + raw;
+const local = localSummary(),
+  remote = sshSummary(forgeId, "Forge");
+const tick = () => vi.advanceTimersByTimeAsync(1);
+const clean: Array<() => void> = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  for (const stop of clean.splice(0)) stop();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function summaries(count: number) {
+  return [
+    local,
+    ...Array.from({ length: count - 1 }, (_, i) =>
+      sshSummary(i === 0 ? forgeId : i.toString(16).padStart(12, "0"), "Build " + i),
+    ),
+  ];
+}
+
+async function mock(count = 2, size = 1) {
+  const rows = summaries(count);
+  const machines = fakeMachines(rows);
+  const store = createMachinesStore(machines.part);
+  const parts = rows.map(() =>
+    createMockSource({
+      projects: [project("p1")],
+      sessions: Array.from({ length: size }, (_, i) => session(i ? String(i) : raw)),
+    }),
+  );
+  const source = mergedSource(store, (row) => parts[rows.indexOf(row)]!);
+  clean.push(store.start(), source.close);
+  await tick();
+  return { source, parts, rows, machines };
+}
+
+test("whole ids allow opaque suffixes, reject malformed and mixed targets and never use the filter to guess", async () => {
+  const { source, parts } = await mock();
+  expect(splitId("zzzzzzzzzzzz/s")).toBeUndefined();
+  expect(splitId("other/s")).toBeUndefined();
+  expect(await source.forMachine("local").pin(key)).toEqual(failed(missingMachine));
+  const suffix = "/" + "🐋".repeat(199);
+  expect(splitId(forgeId + "/" + suffix)).toEqual({ machine: forgeId, id: suffix });
+  const pin = vi.spyOn(parts[1]!, "pin");
+  for (const id of [
+    raw,
+    forgeId + "/",
+    forgeId.toUpperCase() + "/s",
+    "locals/1",
+    forgeId + "/" + suffix + "!",
+    anvilId + "/s",
+  ]) {
+    expect(await source.pin(id)).toEqual(failed(missingMachine));
+    await expect(source.fetchTimeline(id)).rejects.toThrow(missingMachine);
+    source.subscribeTimeline(id, { item: vi.fn(), reload: vi.fn() })();
+  }
+  expect(pin).not.toHaveBeenCalled();
+  await source.pin(forgeId + "/" + suffix);
+  expect(pin).toHaveBeenCalledWith(suffix);
+  expect(await source.findFiles({ session: key, project: "local/p1" } as never, "q")).toEqual(
+    failed(missingMachine),
+  );
+  expect(await source.listAgents(anvilId)).toEqual(failed(missingMachine));
+  const a = vi.spyOn(parts[0]!, "retain"),
+    b = vi.spyOn(parts[1]!, "retain");
+  source.retain([key, anvilId + "/s", "broken", "local/1"]);
+  expect(a).toHaveBeenCalledWith(["1"]);
+  expect(b).toHaveBeenCalledWith([raw]);
+  source.retain([]);
+  expect(b).toHaveBeenLastCalledWith([]);
+});
+
+test("all session and project calls strip only the owning prefix", async () => {
+  const { source, parts } = await mock();
+  const methods = {
+    pin: [],
+    unpin: [],
+    rename: ["title"],
+    snooze: [999],
+    wake: [],
+    archive: [],
+    unarchive: [],
+    markRead: [],
+    markUnread: [],
+    markSeen: [],
+    switchAgent: ["another"],
+    listCommands: [],
+    listBases: [],
+    setWorktreeSettings: [{}],
+    worktreeDetails: [],
+    checkWorktree: [],
+    removeWorktree: ["snapshot", true],
+    send: ["hello", "queue", ["file"]],
+    queue: [],
+    unqueue: ["entry"],
+    setModel: ["model", null],
+    compact: [],
+    stop: [],
+    answer: ["request", { kind: "secret", value: "test-only" }],
+    requestDetails: ["request"],
+    setMode: ["default"],
+    listPages: [],
+    renameProject: ["project"],
+    setProjectTrust: ["ask"],
+  };
+  for (const name of Object.keys(methods) as (keyof typeof methods)[]) {
+    const localCall = vi.spyOn(parts[0]!, name);
+    const remoteCall = vi
+      .spyOn(parts[1]!, name)
+      .mockResolvedValue({ ok: false, failure: { message: name } });
+    const invoke = source[name] as (key: string, ...args: unknown[]) => Promise<unknown>;
+    expect(await invoke(key, ...methods[name])).toEqual(failed(name));
+    expect(remoteCall).toHaveBeenCalledExactlyOnceWith(raw, ...methods[name]);
+    expect(localCall).not.toHaveBeenCalled();
+  }
+  const target = parts[1]!;
+  const find = vi.spyOn(target, "findFiles");
+  await source.findFiles({ session: key }, "q");
+  await source.findFiles({ project: key }, "p");
+  expect(find.mock.calls).toEqual([
+    [{ session: raw }, "q"],
+    [{ project: raw }, "p"],
+  ]);
+  const copied = { files: 2, bytes: 1, limit: null, skipped: [], skippedCount: 0 };
+  const start = vi.spyOn(target, "startSession");
+  const request = {
+    project: key,
+    agent: "fake",
+    mode: null,
+    model: null,
+    thinkingLevel: null,
+    text: "go",
+    attachments: ["file"],
+  };
+  for (const outcome of ["started", "not-sent"] as const) {
+    const response = { outcome, session: raw, copied, failure: { message: "Stopped" } };
+    start.mockResolvedValueOnce(response);
+    expect(await source.startSession(request)).toEqual({ ...response, session: key });
+    expect(start).toHaveBeenLastCalledWith({ ...request, project: raw });
+  }
+  expect(await source.startSession({ ...request, project: raw })).toEqual({
+    outcome: "not-started",
+    failure: { message: missingMachine },
+  });
+  vi.spyOn(target, "addProject").mockResolvedValue(ok(project(raw)));
+  expect(await source.addProject(forgeId, "/a")).toMatchObject({
+    value: { machine: forgeId, id: key },
+  });
+});
+
+test("one visible frame publishes a burst and reuses all unchanged rows across 8,000 sessions", async () => {
+  const { source, parts } = await mock(4, 2000);
+  const before = source.getState()!;
+  expect(before.sessions).toHaveLength(8000);
+  expect(before.sessions[2000]).toMatchObject({
+    id: key,
+    project: forgeId + "/p1",
+    machine: forgeId,
+  });
+  const paint = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint.mockReturnValue(1));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const changed = vi.fn();
+  source.subscribe(changed);
+  for (const part of parts.slice(0, 3)) part.put({ sessions: [session(raw, { title: "edited" })] });
+  expect(source.getState()).toBe(before);
+  expect(paint).toHaveBeenCalledTimes(1);
+  paint.mock.calls[0]![0]();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed.mock.calls[0]![0].sessions).toHaveLength(3);
+  const after = source.getState()!;
+  expect(after.sessions.filter((s, i) => s !== before.sessions[i])).toHaveLength(3);
+  expect(after.projects[1]).toBe(before.projects[1]);
+  expect(after.sessions[6000]).toBe(before.sessions[6000]);
+});
+
+test("33 directories share a deterministic tie order and progress without painting", async () => {
+  const { source, rows, parts } = await mock(33);
+  const ids = arrange(source.getState()!.sessions, 0).sessions.map((s) => s.id);
+  expect(ids).toEqual(rows.map((row) => row.id + "/" + raw).sort());
+  expect(source.getState()!.machines.map((m) => m.id)).toEqual(rows.map((r) => r.id));
+  const paint = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint);
+  vi.stubGlobal("document", { hidden: true });
+  parts[0]!.put({ sessions: [session(raw, { title: "hidden" })] });
+  await tick();
+  expect(paint).not.toHaveBeenCalled();
+  expect(source.getState()!.sessions[0]!.title).toBe("hidden");
+});
+
+const connected = (id: string, n = 1) => connectedState(n, "1", [], id);
+function directory(fake: FakeServer, epoch: string, connection = 1, id = raw, count?: number) {
+  fake.subscribed(connection, {
+    reset: true,
+    epoch,
+    seq: 1,
+    entities: [
+      {
+        kind: "machine",
+        id: "same-server",
+        seq: 1,
+        data: { name: "server", archivedSessions: count },
+      },
+      sessionEntity(id, 1),
+    ],
+  });
+  fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }, connection));
+}
+async function live(rows = [local, remote]) {
+  const machines = fakeMachines(rows);
+  const store = createMachinesStore(machines.part);
+  const fakes = rows.map((row) => fakeServer(connected(row.id)));
+  const server = vi.fn((id: string) => fakes[rows.findIndex((row) => row.id === id)]!.server);
+  machines.part.server = server;
+  const source = mergedSource(store);
+  clean.push(store.start(), source.close);
+  await tick();
+  fakes.forEach((fake, i) => {
+    if (rows[i]!.active) directory(fake, "e" + i, 1, raw, i + 1);
+  });
+  await tick();
+  return { source, machines, server, fakes, a: fakes[0]!, b: fakes[1]! };
+}
+
+test("each directory resumes its own cursor, resyncs gaps, and keeps stale rows on a drop or old server", async () => {
+  const { source, a, b } = await live();
+  const state = () => source.getState()!;
+  const first = state().sessions[0];
+  b.changed(1, "e1", 1, 2, [sessionEntity(raw, 2, { title: "new" })]);
+  b.changed(1, "e1", 1, 2, [sessionEntity(raw, 2, { title: "repeat" })]);
+  b.changed(1, "e1", 3, 4);
+  expect(b.requests[0]?.params).toEqual({ cursor: { epoch: "e1", seq: 2 } });
+  expect(a.requests).toHaveLength(0);
+  b.subscribed(1, { reset: false, seq: 4, epoch: "e1", entities: [] });
+  await tick();
+  const stale = state().sessions[1];
+  expect(stale?.title).toBe("new");
+  const pending = source.pin(key);
+  b.setState(sshState(forgeId, { state: "unavailable", connectedBefore: true }));
+  expect(await pending).toEqual(failed(appFailures.connection_lost));
+  expect(await source.markRead(key)).toEqual(failed(appFailures.not_connected));
+  expect(b.waiting()).toEqual(["sessions.pin"]);
+  await tick();
+  expect(state().sessions[1]).toBe(stale);
+  b.setState(connected(forgeId, 2));
+  expect(b.requests.find((r) => r.method === "directory.subscribe")?.params).toEqual({
+    cursor: { epoch: "e1", seq: 4 },
+  });
+  b.replyTo("directory.subscribe", { outcome: "error", code: "unknown_method", message: "Old" });
+  await tick();
+  expect(state().machines[1]?.connection).toMatchObject({ tooOld: true, live: false });
+  expect(state().sessions[1]).toBe(stale);
+  b.setState(connected(forgeId, 3));
+  directory(b, "restart", 3, "replacement");
+  await tick();
+  expect(state().sessions[0]).toBe(first);
+  expect(state().sessions[1]?.id).toBe(forgeId + "/replacement");
+  expect(state().archivedCount).toBeNull();
+});
+
+test("a rename keeps the source, a route edit immediately discards it and its outstanding replies", async () => {
+  const { source, b, machines, server, fakes } = await live();
+  const bound = source.forMachine(forgeId);
+  const old = source.getState()!.sessions[1];
+  const renamed = { ...remote, name: "Renamed" };
+  machines.set([local, renamed]);
+  expect(source.forMachine(forgeId)).toBe(bound);
+  expect(source.getState()?.machines[1]?.name).toBe("Renamed");
+  expect(source.getState()?.sessions[1]).toBe(old);
+  const pending = bound.rename(key, "new");
+  fakes[1] = fakeServer(connected(forgeId, 2));
+  machines.set([local, { ...renamed, route: 2 }]);
+  expect(source.getState()?.sessions).toHaveLength(1);
+  expect(source.forMachine(forgeId)).not.toBe(bound);
+  b.replyTo("sessions.rename", result({}));
+  expect(await pending).toEqual(failed(appFailures.connection_lost));
+  await tick();
+  directory(fakes[1], "other", 2);
+  await tick();
+  expect(await bound.pin(key)).toEqual(failed(appFailures.not_connected));
+  expect(fakes[1].waiting()).toEqual([]);
+  machines.set([local, { ...renamed, route: 2, active: false }]);
+  expect(source.getState()?.sessions).toHaveLength(1);
+  expect(source.getState()?.machines[1]).toMatchObject({ active: false, archivedCount: null });
+  expect(server).toHaveBeenCalledTimes(3);
+});
+
+test("eight reconnecting machines keep unanswered follows in their slots until settlement or expiry", async () => {
+  const rows = summaries(8);
+  const { source, fakes } = await live(rows);
+  const pending = () =>
+    fakes.flatMap((f) => f.requests.filter((r) => r.method === "timeline.subscribe"));
+  expect(pending()).toHaveLength(0);
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  const stops = rows.map((row) => source.subscribeTimeline(row.id + "/" + raw, listener));
+  const second = source.subscribeTimeline("local/" + raw, { ...listener });
+  expect(pending()).toHaveLength(4);
+  expect(pending().map((r) => r.params)).toEqual(Array(4).fill({ session: raw }));
+  fakes.forEach((f, i) => f.setState(sshState(rows[i]!.id, { state: "unavailable" })));
+  for (const request of pending()) request.resolve(result({}));
+  await tick();
+  for (const fake of fakes) fake.requests.splice(0);
+  fakes.forEach((f, i) => f.setState(connected(rows[i]!.id, 2)));
+  expect(pending()).toHaveLength(4);
+  stops[0]!();
+  expect(fakes[4]!.waiting()).not.toContain("timeline.subscribe");
+  stops[5]!();
+  second();
+  expect(pending()).toHaveLength(4);
+  expect(fakes[4]!.waiting()).not.toContain("timeline.subscribe");
+  const page = result({ epoch: "t", seq: 1, reset: true, items: [], older: false }, 2);
+  fakes[0]!.replyTo("timeline.subscribe", page);
+  await tick();
+  expect(listener.reload).not.toHaveBeenCalled();
+  expect(fakes[4]!.waiting()).toContain("timeline.subscribe");
+  expect(pending()).toHaveLength(4);
+  fakes[1]!.replyTo("timeline.subscribe", page);
+  await tick();
+  expect(fakes[5]!.waiting()).not.toContain("timeline.subscribe");
+  expect(fakes[6]!.waiting()).toContain("timeline.subscribe");
+  expect(fakes[7]!.waiting()).not.toContain("timeline.subscribe");
+  expect(listener.reload).toHaveBeenCalledTimes(1);
+  stops[2]!();
+  expect(pending()).toHaveLength(4);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(fakes[7]!.waiting()).not.toContain("timeline.subscribe");
+  await tick();
+  expect(fakes[7]!.waiting()).toContain("timeline.subscribe");
+});
+
+async function page(fake: FakeServer, epoch: string, values: number[], next: number | null = null) {
+  fake.replyTo(
+    "sessions.archived",
+    result({
+      epoch,
+      sessions: values.map((at) => archivedEntity("s/" + at, 1, at)),
+      next: next === null ? null : { at: next, id: "s/" + next },
+    }),
+  );
+  await tick();
+}
+test("drawer serializes machines, honors whole-id ties at the frontier, and advances through empty pages", async () => {
+  const { a, b, source, machines } = await live();
+  const ids = () => source.getState()!.archived.sessions.map((s) => s.id);
+  expect(source.getState()?.archivedCount).toBe(3);
+  source.loadArchived();
+  source.loadArchived();
+  await tick();
+  expect(a.waiting()).toEqual(["sessions.archived"]);
+  expect(b.waiting()).toEqual([]);
+  await page(a, "e0", [12, 8], 8);
+  expect(ids()).toEqual([]);
+  await page(b, "e1", [10, 8, 6], 6);
+  expect(ids()).toEqual(["local/s/12", forgeId + "/s/10", "local/s/8"]);
+  source.loadArchived();
+  await tick();
+  expect(a.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+  for (const i of [7, 6, 5, 4, 3, 2]) await page(a, "e0", [], i);
+  expect(ids().slice(-2)).toEqual([forgeId + "/s/8", forgeId + "/s/6"]);
+  source.loadArchived();
+  await tick();
+  expect(b.requests[0]?.params).toEqual({ before: { id: "s/6", at: 6 } });
+  await page(b, "e1", [4, 1]);
+  expect(ids().at(-1)).toBe(forgeId + "/s/4");
+  source.loadArchived();
+  await tick();
+  expect(a.requests[0]?.params).toEqual({ before: { id: "s/2", at: 2 } });
+  await page(a, "e0", []);
+  expect(ids().at(-1)).toBe(forgeId + "/s/1");
+  machines.set([local, { ...remote, selection: 1 }]);
+  expect(source.getState()?.archivedCount).toBe(2);
+  expect(ids().every((id) => id.startsWith(forgeId))).toBe(true);
+  b.setState(sshState(forgeId, { state: "unavailable" }));
+  await tick();
+  expect(source.getState()?.archived.incomplete).toEqual(["Forge"]);
+  expect(ids()).toHaveLength(5);
+  b.setState(connected(forgeId, 2));
+  directory(b, "reset", 2);
+  await tick();
+  expect(ids()).toEqual([]);
+  expect(source.getState()?.archived.loaded).toBe(false);
+});
+
+test("failure is partial and retryable, and a full frontier stops paging", async () => {
+  const { a, b, source } = await live();
+  source.loadArchived();
+  await tick();
+  a.replyTo("sessions.archived", { outcome: "error", code: "error", message: "Oops" });
+  await tick();
+  await page(b, "e1", [3]);
+  const list = () => source.getState()!.archived;
+  expect(list().failure?.message).toContain("This computer: Oops");
+  expect(list().sessions[0]?.id).toBe(forgeId + "/s/3");
+  source.loadArchived(true);
+  await tick();
+  for (let at = 1000; at > 50; at -= 50) {
+    await page(
+      a,
+      "e0",
+      Array.from({ length: 50 }, (_, i) => at - i),
+      at - 49,
+    );
+    source.loadArchived();
+    await tick();
+  }
+  await page(a, "e0", [50], 50);
+  expect(list()).toMatchObject({ failure: null, full: true });
+  expect(list().sessions).toHaveLength(951);
+  source.loadArchived();
+  await tick();
+  expect(a.waiting()).toEqual([]);
+});
+
+test("search waits for loads, limits by code point, returns the ten newest and ignores superseded replies", async () => {
+  const { a, b, source, machines } = await live();
+  source.loadArchived();
+  const search = source.searchArchived("🐋".repeat(201));
+  await tick();
+  expect(a.waiting()).toEqual(["sessions.archived"]);
+  await page(a, "e0", []);
+  expect(a.waiting()).toHaveLength(0);
+  await page(b, "e1", []);
+  expect(a.requests[0]?.params).toEqual({ query: "🐋".repeat(200) });
+  expect(b.waiting()).toHaveLength(0);
+  await page(a, "e0", [12, 10, 8, 6, 4, 2]);
+  await page(b, "e1", [11, 9, 7, 5, 3, 1]);
+  const answer = await search;
+  expect(answer?.ok && answer.value.map((s) => s.archivedAt)).toEqual([
+    12, 11, 10, 9, 8, 7, 6, 5, 4, 3,
+  ]);
+  expect(answer?.ok && answer.value[0]).toBe(
+    source.getState()!.sessions.find((s) => s.id === "local/s/12"),
+  );
+  const old = source.searchArchived("old");
+  await tick();
+  const next = source.searchArchived("next");
+  await page(a, "e0", [20]);
+  expect(await old).toBeNull();
+  expect(a.requests[0]?.params).toEqual({ query: "next" });
+  machines.set([local, { ...remote, selection: 1 }]);
+  await page(a, "e0", []);
+  expect(await next).toBeNull();
+  expect(b.waiting()).toEqual([]);
+});
+
+test("translate timeline references but keep the server's item ids and unknown items", async () => {
+  const { source, b, a } = await live();
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  const leave = source.subscribeTimeline(key, listener);
+  const reading = source.fetchTimeline(key, 4);
+  const user = {
+    id: "i",
+    kind: "user",
+    text: "hi",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    from: { session: "source/1" },
+  };
+  const items = [user, { id: "j", kind: "subagent", seq: 2, rev: 2, time: 2 }];
+  expect(b.requests.find((r) => r.method === "timeline.fetch")?.params).toEqual({
+    session: raw,
+    before: 4,
+  });
+  b.replyTo("timeline.fetch", result({ items, older: true }));
+  b.replyTo("timeline.subscribe", result({ epoch: "e", seq: 2, reset: true, items, older: true }));
+  const page = await reading;
+  expect(page.items).toMatchObject([
+    { id: "i", from: { session: forgeId + "/source/1" } },
+    { id: "j", kind: "unknown" },
+  ]);
+  await tick();
+  expect(listener.reload).toHaveBeenCalledWith(page);
+  leave();
+  expect(b.requests[0]?.params).toEqual({ session: raw });
+  expect(a.requests).toEqual([]);
+});
+
+test("a missing awaited start is reported even when it never reached the merged array", async () => {
+  const { source, b } = await live();
+  const start = source.startSession({
+    project: forgeId + "/p1",
+    agent: "fake",
+    mode: null,
+    model: null,
+    thinkingLevel: null,
+    text: "go",
+  });
+  b.replyTo("sessions.start", result({ session: sessionEntity("lost", 2) }));
+  await tick();
+  b.replyTo("sessions.send", result({}));
+  expect(await start).toEqual({ outcome: "started", session: forgeId + "/lost" });
+  const changes = vi.fn();
+  source.subscribe(changes);
+  b.setState(connected(forgeId, 2));
+  directory(b, "restart", 2);
+  await tick();
+  expect(b.requests.find((r) => r.method === "sessions.get")?.params).toEqual({
+    sessions: ["lost"],
+  });
+  b.replyTo("sessions.get", result({ epoch: "restart", sessions: [], missing: ["lost"] }, 2));
+  await tick();
+  expect(changes.mock.calls.at(-1)?.[0].removedSessions).toEqual([forgeId + "/lost"]);
+});
+
+test("the same run id and settings on different machines stay with their bound sources", async () => {
+  const { source, a, b, machines } = await live();
+  const here = source.forMachine("local"),
+    there = source.forMachine(forgeId);
+  const one = vi.fn(),
+    two = vi.fn();
+  const off = here.subscribeSetup(one);
+  const leave = there.subscribeSetup(two);
+  const params = { agent: "fake", action: "install" } as const;
+  const start = source.setupStart(forgeId, params);
+  const run = {
+    ...params,
+    id: crypto.randomUUID(),
+    started: 0,
+    state: "running",
+    ended: null,
+    exitCode: null,
+    check: null,
+  };
+  b.replyTo("agents.setupStart", result({ run }));
+  expect(await start).toEqual(ok(run));
+  for (const [fake, text] of [
+    [a, "here"],
+    [b, "there"],
+  ] as const) {
+    fake.emit({
+      kind: "event",
+      connection: 1,
+      name: "agents.setupOutput",
+      data: { run: run.id, text },
+    });
+  }
+  expect(one.mock.calls.map(([event]) => event.data.text)).toEqual(["here"]);
+  expect(two.mock.calls.map(([event]) => event.data.text)).toEqual(["there"]);
+  const runs = there.setupRuns();
+  b.replyTo("agents.setupRuns", result({ runs: [run] }));
+  expect(await runs).toEqual(ok([run]));
+  machines.set([local, { ...remote, selection: 1 }]);
+  expect(source.forMachine(forgeId)).toBe(there);
+  a.changed(1, "e0", 1, 2, [
+    {
+      kind: "settings",
+      id: "machine",
+      seq: 2,
+      data: {
+        defaultPermissionMode: "default",
+        defaultProjectTrust: "ask",
+        branchPrefix: "local/",
+      },
+    },
+  ]);
+  b.changed(1, "e1", 1, 2, [
+    {
+      kind: "settings",
+      id: "machine",
+      seq: 2,
+      data: {
+        defaultPermissionMode: "default",
+        defaultProjectTrust: "ask",
+        branchPrefix: "remote/",
+      },
+    },
+  ]);
+  await tick();
+  expect(there.getState()?.settings?.branchPrefix).toBe("remote/");
+  expect(here.getState()?.settings?.branchPrefix).toBe("local/");
+  expect(source.getState()?.settings).toBe(there.getState()?.settings);
+  const write = there.updateSettings({ branchPrefix: "remote/" });
+  b.replyTo("settings.update", result({}));
+  expect(await write).toEqual(ok(undefined));
+  expect(a.waiting()).toEqual([]);
+  off();
+  leave();
+});
+
+test("the visible frame fallback fires at 100 ms and teardown cancels both callbacks and the follow", async () => {
+  const { source, parts } = await mock();
+  const paint = vi.fn().mockReturnValue(5),
+    cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", paint);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const part = parts[1]!;
+  const stop = vi.fn();
+  const sub = vi.spyOn(part, "subscribeTimeline").mockReturnValue(stop);
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  const leave = source.subscribeTimeline(key, listener);
+  const changed = vi.fn();
+  source.subscribe(changed);
+  part.put({ sessions: [session(raw, { title: "one" })] });
+  await vi.advanceTimersByTimeAsync(99);
+  expect(changed).not.toHaveBeenCalled();
+  await tick();
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(cancel).toHaveBeenCalledWith(5);
+  const timers = vi.getTimerCount();
+  part.put({ sessions: [session(raw, { title: "two" })] });
+  expect(vi.getTimerCount()).toBe(timers + 1);
+  source.close();
+  expect(vi.getTimerCount()).toBe(timers);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(1);
+  sub.mock.calls[0]![1].reload({ items: [], hasOlder: false });
+  expect(listener.reload).not.toHaveBeenCalled();
+  leave();
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test("answering sessions keep their machine on fetch, reload and pushed items", async () => {
+  const { source, b } = await live();
+  const listener = { item: vi.fn(), reload: vi.fn() };
+  source.subscribeTimeline(key, listener);
+  const reading = source.fetchTimeline(key);
+  const question = {
+    id: "q",
+    kind: "request" as const,
+    request: "r",
+    seq: 1,
+    rev: 1,
+    time: 1,
+    details: { kind: "question" as const, questions: [] },
+    outcome: "answered" as const,
+    answeredBy: { session: "answer/s" },
+  };
+  const items = [question];
+  b.replyTo("timeline.fetch", result({ items, older: false }));
+  b.replyTo("timeline.subscribe", result({ epoch: "e", seq: 1, reset: true, items, older: false }));
+  const fetched = await reading;
+  await tick();
+  b.emit({
+    kind: "event",
+    name: "timeline.changed",
+    connection: 1,
+    data: {
+      session: raw,
+      epoch: "e",
+      previous: 1,
+      seq: 2,
+      items: [{ ...question, id: "q2", seq: 2, rev: 2 }],
+    },
+  });
+  await tick();
+  const expected = { answeredBy: { session: forgeId + "/answer/s" } };
+  expect(fetched.items[0]).toMatchObject(expected);
+  expect(listener.reload.mock.calls[0]![0].items[0]).toMatchObject(expected);
+  expect(listener.item.mock.calls[0]![0]).toMatchObject(expected);
+});
+
+test("a failing archive can retry independently while healthy pages advance", async () => {
+  const { a, b, source } = await live();
+  const fail = async () => {
+    a.replyTo("sessions.archived", { outcome: "error", code: "error", message: "Oops" });
+    await tick();
+  };
+  source.loadArchived();
+  await tick();
+  await fail();
+  await page(b, "e1", [8], 8);
+  source.loadArchived();
+  await tick();
+  expect(b.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+  await page(b, "e1", [7], 7);
+  source.loadArchived(true);
+  await tick();
+  await fail();
+  source.loadArchived();
+  await tick();
+  await page(b, "e1", [6]);
+  expect(source.getState()?.archived).toMatchObject({
+    more: false,
+    incomplete: ["This computer"],
+    failure: { message: "This computer: Oops" },
+  });
+  expect(source.getState()?.archived.sessions.map((s) => s.archivedAt)).toEqual([8, 7, 6]);
+});
+
+test("an offline frontier stops hiding healthy rows and taking their next page", async () => {
+  const { a, b, source } = await live();
+  source.loadArchived();
+  await tick();
+  await page(a, "e0", [12], 12);
+  await page(b, "e1", [8], 8);
+  expect(source.getState()?.archived.sessions).toHaveLength(1);
+  a.setState(sshState("local", { state: "unavailable" }));
+  await tick();
+  expect(source.getState()?.archived.sessions).toHaveLength(2);
+  source.loadArchived();
+  await tick();
+  expect(b.requests[0]?.params).toEqual({ before: { id: "s/8", at: 8 } });
+});
+
+test("a local archive search survives removal of an excluded machine", async () => {
+  const { a, source, machines } = await live();
+  const selected = { ...local, selection: 1 };
+  machines.set([selected, remote]);
+  const pending = source.searchArchived("needle");
+  await tick();
+  machines.set([selected]);
+  await page(a, "e0", [7]);
+  expect(await pending).toMatchObject({ ok: true, value: [{ id: "local/s/7" }] });
+});
+
+test("the merged search sends 200 code points and discards late answers even if the part ignores cancellation", async () => {
+  const { source, parts, rows, machines } = await mock();
+  const held = deferred<Outcome<readonly Session[]>>();
+  const search = vi.spyOn(parts[0]!, "searchArchived").mockReturnValueOnce(held.promise);
+  const pending = source.searchArchived("🐋".repeat(201));
+  await tick();
+  expect(search).toHaveBeenCalledWith("🐋".repeat(200));
+  machines.set([rows[0]!, { ...rows[1]!, selection: 1 }]);
+  held.resolve(ok([session(raw)]));
+  expect(await pending).toBeNull();
+});
+
+test("a filter change drops the rest of an earlier archive load", async () => {
+  const { source, machines, a, b } = await live();
+  source.loadArchived();
+  await tick();
+  machines.set([{ ...local, selection: 1 }, remote]);
+  await page(a, "e0", [9]);
+  expect(b.waiting()).toEqual([]);
+  expect(source.getState()?.archived.loading).toBe(false);
+});
+
+test("a late archive completion cannot clear a new filter's loading state", async () => {
+  const { source, machines, a, b } = await live();
+  source.loadArchived();
+  await tick();
+  machines.set([local, { ...remote, selection: 1 }]);
+  source.loadArchived();
+  await page(a, "e0", [10]);
+  expect(source.getState()?.archived.loading).toBe(true);
+  await page(b, "e1", [5]);
+  expect(source.getState()?.archived.loading).toBe(false);
+});
+
+test("retiring a machine releases its pending archive page without an answer", async () => {
+  const { source, machines, parts, rows } = await mock();
+  const first = parts[0]!;
+  const state = first.getState()!;
+  vi.spyOn(first, "loadArchived").mockImplementation(() => {
+    vi.spyOn(first, "getState").mockReturnValue({
+      ...state,
+      archived: { ...state.archived, loading: true },
+    });
+  });
+  source.loadArchived();
+  await tick();
+  expect(source.getState()?.archived.loading).toBe(true);
+  machines.set([rows[1]!]);
+  const search = vi.spyOn(parts[1]!, "searchArchived");
+  void source.searchArchived("remaining");
+  await tick();
+  expect(search).toHaveBeenCalledWith("remaining");
+});
+
+test("cancelling four unanswered subscriptions keeps the other four queued and closing clears expiry timers", async () => {
+  const rows = summaries(8);
+  const { source, fakes } = await live(rows);
+  const before = vi.getTimerCount();
+  const stops = rows.map((row) =>
+    source.subscribeTimeline(row.id + "/" + raw, { item: vi.fn(), reload: vi.fn() }),
+  );
+  for (const stop of stops.slice(0, 4)) stop();
+  await tick();
+  expect(
+    fakes.flatMap((f) => f.waiting().filter((method) => method === "timeline.subscribe")),
+  ).toHaveLength(4);
+  source.close();
+  expect(vi.getTimerCount()).toBe(before);
+});
+
+test("launchers and queued senders keep opaque suffixes and are qualified only on their machine", async () => {
+  const { source, a, b } = await live();
+  const sender = "x/" + "🐋".repeat(198);
+  const whole = forgeId + "/" + sender;
+  a.changed(1, "e0", 1, 2, [sessionEntity(raw, 2, { startedBy: null })]);
+  b.changed(1, "e1", 1, 2, [sessionEntity(raw, 2, { startedBy: sender })]);
+  await tick();
+  const sessions = source.getState()!.sessions;
+  expect(sessions.find((s) => s.id === key)?.startedBy).toBe(whole);
+  expect(sessions.find((s) => s.id === "local/" + raw)?.startedBy).toBeNull();
+  const read = source.forMachine(forgeId).queue(key);
+  expect(b.requests[0]?.params).toEqual({ session: raw });
+  const entry = { id: "entry/1", kind: "steer", text: "work", at: 1 };
+  b.replyTo(
+    "sessions.queue",
+    result({
+      entries: [
+        { ...entry, from: { session: sender } },
+        { ...entry, id: "person" },
+      ],
+    }),
+  );
+  expect(await read).toStrictEqual(
+    ok([
+      { ...entry, from: { session: whole } },
+      { ...entry, id: "person" },
+    ]),
+  );
+  expect(a.waiting()).toEqual([]);
+});
+
+test("displayed references reject foreign ids and stop once when their source retires", async () => {
+  const { source, parts, machines, rows } = await mock();
+  const stop = vi.fn();
+  const show = vi.spyOn(parts[1]!, "showReference").mockReturnValue(stop);
+  const localShow = vi.spyOn(parts[0]!, "showReference");
+  const remote = source.forMachine(forgeId);
+  source.showReference(raw)();
+  source.showReference(anvilId + "/" + raw)();
+  source.forMachine("local").showReference(key)();
+  expect(localShow).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
+  const leave = remote.showReference(key);
+  expect(show).toHaveBeenCalledExactlyOnceWith(raw);
+  machines.set([rows[0]!]);
+  expect(stop).toHaveBeenCalledOnce();
+  leave();
+  remote.showReference(key)();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledOnce();
+});
+
+test("a scoped switch uses the selected session's machine for its parent, agent list and action", async () => {
+  const { source, parts } = await mock();
+  const remote = parts[1]!;
+  remote.put({
+    sessions: [
+      session(raw, { parent: "parent", mode: "auto" }),
+      session("parent", { mode: "ask" }),
+    ],
+  });
+  await tick();
+  const localList = vi.spyOn(parts[0]!, "listAgents");
+  const remoteList = vi.spyOn(remote, "listAgents");
+  const scope = source.forMachine(forgeId);
+  await scope.listAgents();
+  expect(remoteList).toHaveBeenCalledOnce();
+  expect(localList).not.toHaveBeenCalled();
+  expect(await scope.switchAgent(key, "sample-careful")).toEqual(ok(undefined));
+  await tick();
+  const rows = scope.getState()!.sessions;
+  expect(rows.find((s) => s.id === key)).toMatchObject({
+    parent: forgeId + "/parent",
+    mode: "ask",
+    agent: "sample-careful",
+  });
+  expect(rows.find((s) => s.id === "local/" + raw)?.agent).toBe("sample-ready");
+  expect((await scope.fetchTimeline(key)).items[0]).toMatchObject({
+    kind: "agent-switch",
+    to: { id: "sample-careful" },
+  });
+  expect(await source.forMachine("local").switchAgent(key, "sample-ready")).toEqual(
+    failed(missingMachine),
+  );
+});

@@ -56,24 +56,49 @@ export const bundledFonts = ["Geist Variable", "Geist Mono Variable"] as const;
 /** A session row from the web app's sample set, which the desktop app must not show. */
 export const sampleRowTitle = "Release checklist v0.0.1";
 
-function until(condition: () => boolean, what: string | (() => string), timeoutMs = 10_000) {
+function until(
+  condition: (remainingMs: number) => boolean,
+  what: string | (() => string),
+  timeoutMs = 10_000,
+) {
   return new Promise<void>((resolve, reject) => {
-    const started = performance.now();
+    const deadline = performance.now() + timeoutMs;
     function poll() {
       let met: boolean;
       try {
-        met = condition();
+        met = condition(deadline - performance.now());
       } catch (error) {
         reject(error);
         return;
       }
       if (met) resolve();
-      else if (performance.now() - started > timeoutMs)
+      else if (performance.now() > deadline)
         reject(new Error(`Timed out: ${typeof what === "string" ? what : what()}`));
       else setTimeout(poll, 10);
     }
     poll();
   });
+}
+
+export function waitForEmptyDownloads(read: () => string[]) {
+  let entries: string[] = [];
+  const failure = () => `Unexpected downloads: ${entries.join(", ")}`;
+  return until(
+    (remainingMs) => {
+      if (remainingMs < 0) return false;
+      entries = read();
+      if (entries.length === 0) return true;
+      if (
+        remainingMs === 0 ||
+        entries.length !== 1 ||
+        !/^\.org\.chromium\.Chromium\.[A-Za-z0-9]+$/.test(entries[0]!)
+      )
+        throw new Error(failure());
+      return false;
+    },
+    failure,
+    5000,
+  );
 }
 
 /** The shell's parts the smoke check waits for. */
@@ -523,6 +548,25 @@ async function checkCleanup() {
 }
 
 async function checkMachines(packaged: boolean) {
+  function copies(...names: string[]) {
+    const rows = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        'aside[aria-label="Sidebar"] button[data-row-id]',
+      ),
+    ].filter((row) => sessionRowLabel.test(row.getAttribute("aria-label") ?? ""));
+    if (packaged) return sessionRowCount(document) === 0;
+    return (
+      rows.length === names.length &&
+      new Set(rows.map((row) => row.dataset.rowId)).size === names.length &&
+      names.every((name) =>
+        rows.some((row) =>
+          document
+            .getElementById(row.getAttribute("aria-describedby") ?? "")
+            ?.textContent?.includes("On " + name + ", Connected"),
+        ),
+      )
+    );
+  }
   const directoryShown = () =>
     connectedToMachine(document) &&
     (packaged ? sessionRowCount(document) === 0 : onlySmokeSessionShown(document));
@@ -554,7 +598,10 @@ async function checkMachines(packaged: boolean) {
     () => `the picker to show ${smokeMachineName} connected, not "${chosenMachine(document)}"`,
     turnTimeoutMs,
   );
-  await until(() => directoryShown(), "the directory of the machine reached over SSH");
+  await until(
+    () => directoryShown() && copies(smokeMachineName),
+    "the directory of the machine reached over SSH",
+  );
   dialogTitled(document, "Connections")!
     .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     .click();
@@ -567,9 +614,21 @@ async function checkMachines(packaged: boolean) {
     () => listedMachines(document).join() === both.join(),
     () => `the picker to list both machines, not "${listedMachines(document).join()}"`,
   );
+  menuItem(document, "All machines")!.click();
+  await until(
+    () =>
+      copies("This computer", smokeMachineName) &&
+      !!document.querySelector('[aria-label="Machines: all, 2 connected of 2"]'),
+    "both copies under All machines",
+  );
+  await until(() => !machineItem(document, "This computer"), "the picker to close");
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
+  );
+  await until(() => !!machineItem(document, "This computer"), "the local filter");
   machineItem(document, "This computer")!.click();
   await until(
-    () => chosenMachine(document) === both[0] && directoryShown(),
+    () => chosenMachine(document) === both[0] && directoryShown() && copies("This computer"),
     () => `this computer's directory again, not that of "${chosenMachine(document)}"`,
   );
 }
@@ -1138,7 +1197,7 @@ export function completedWorktreeRow(root: ParentNode) {
 async function checkWorktree() {
   newSessionButton(document)!.click();
   await until(() => pickerText(document, "Project") !== null, "the project picker");
-  if (pickerText(document, "Project") !== smokeSessionName)
+  if (!pickerText(document, "Project")?.includes(smokeSessionName))
     await choosePicker("new-session", "Project", smokeSessionName);
   await until(
     () => pickerText(document, "Agent")?.includes(smokeAgentName) === true,

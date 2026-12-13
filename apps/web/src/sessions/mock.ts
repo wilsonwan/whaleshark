@@ -1,3 +1,5 @@
+import { canRun } from "../new-session/choose";
+import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
@@ -7,6 +9,7 @@ import {
   errorCode,
   filesFindParamsSchema,
   maxFindPaths,
+  maxHandoverLength,
   maxMessageAttachments,
   maxPagesPerSession,
   maxSnoozeMs,
@@ -376,6 +379,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
   const shownAtFirst = sample.sessions.filter((session) => !hidden.has(session.id)).map(named);
   let state: SourceState = {
+    machines: [],
     projects: [...sample.projects],
     sessions: shownAtFirst,
     settings: sample.settings === undefined ? sampleSettings : sample.settings,
@@ -448,6 +452,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.size + sessions.filter((session) => session.archivedAt !== null).length;
     const archived = keepIdentity(state.archived, {
       sessions: drawerSessions(sessions, end),
+      next: end,
       loaded: end !== undefined,
       more: end !== null,
       full: false,
@@ -460,6 +465,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ...(archived !== state.archived && { archived }),
     };
     state = {
+      machines: [],
       projects: replace(state.projects, full.projects, full.removedProjects),
       sessions,
       settings: full.settings === undefined ? state.settings : full.settings,
@@ -735,12 +741,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   /** Who writes a reply in a session, a fresh prefix for its ids, and its project's folder. */
   function replyContext(session: string): ReplyContext {
     const items = timelines.get(session)?.items ?? [];
-    const last = items.findLast((item) => item.kind === "agent");
+    const last = items.findLast((item) => item.kind === "agent" || item.kind === "agent-switch");
     const entry = find(session);
     const folder = state.projects.find((project) => project.id === entry?.project)?.path ?? "/";
     return {
       prefix: freshPrefix(session),
-      author: last?.kind === "agent" ? { author: last.author, model: last.model } : defaultAuthor,
+      author:
+        last?.kind === "agent-switch"
+          ? { author: last.to.name, model: entry?.model ?? null }
+          : last?.kind === "agent"
+            ? { author: last.author, model: last.model }
+            : defaultAuthor,
       folder,
     };
   }
@@ -786,7 +797,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const entry = findAny(session);
     if (!entry) return noSuchSession(session);
     if (!capabilitiesOf(entry).commands) return failed(unsupportedText, errorCode.unsupported);
-    const known = entry.state !== "idle";
+    const last = timelines
+      .get(session)
+      ?.items.findLast((item) => item.kind === "user" || item.kind === "agent-switch");
+    const known = entry.state !== "idle" && last?.kind !== "agent-switch";
     return ok({ known, commands: known ? sampleCommands : [] });
   };
 
@@ -1073,6 +1087,55 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(ok(models[agentId] ?? []));
   }
 
+  function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
+    const entry = findAny(session);
+    if (!entry) return noSuchSession(session);
+    if (entry.agent === agent) return done;
+    const block = switchBlock(entry);
+    if (block) return refusal(block.message, block.code);
+    const chosen = agents.find((candidate) => candidate.id === agent);
+    if (!chosen || !canRun(chosen))
+      return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
+    const mode = switchMode(entry, chosen, findAny);
+    if (mode === null) return refusal(chosen.name + noSwitchMode, errorCode.modeUnavailable);
+
+    const messages = timeline(session).items.filter(
+      (item) => item.kind === "user" || item.kind === "agent",
+    );
+    const lines: string[] = [];
+    let remaining = maxHandoverLength;
+    for (const message of messages.reverse()) {
+      const line = (message.kind === "user" ? "You" : message.author) + ": " + message.text;
+      remaining -= Array.from(line).length + (lines.length ? 1 : 0);
+      if (remaining < 0) break;
+      lines.push(line);
+    }
+    write(session, {
+      id: freshPrefix(session) + "switch",
+      time: Date.now(),
+      kind: "agent-switch",
+      from: { id: entry.agent, name: entry.agentName },
+      to: { id: agent, name: chosen.name },
+      handover: lines.reverse().join("\n") || "No messages in this sample record.",
+      leftOut: messages.length - lines.length,
+    });
+    publish({
+      sessions: [
+        {
+          ...entry,
+          agent,
+          agentName: chosen.name,
+          mode: mode ?? entry.mode,
+          model: null,
+          thinkingLevel: null,
+          context: null,
+          limitWait: null,
+        },
+      ],
+    });
+    return done;
+  }
+
   function setModel(
     session: string,
     model: string | null,
@@ -1154,6 +1217,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     publish({
       sessions: [
         {
+          machine: "local",
           id,
           project,
           agent: agentId,
@@ -1328,6 +1392,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   );
   return {
     ...clones,
+    close() {
+      for (const player of players.values()) player.stop();
+      for (const id of holdTimers.keys()) cancelExpiry(id);
+      listeners.clear();
+    },
     startClone(input) {
       return clone(input, this.addProject);
     },
@@ -1367,6 +1436,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     queue: readQueue,
     unqueue,
     listModels,
+    switchAgent,
     setModel,
     compact,
     stop,
@@ -1427,6 +1497,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       do id = `added-${++added}`;
       while (state.projects.some((project) => project.id === id));
       const project: Project = {
+        machine: "local",
         id,
         name: projectNameFor(real),
         path: real,

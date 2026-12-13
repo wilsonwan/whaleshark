@@ -1,3 +1,5 @@
+import { useAgentPickerAvailable } from "../agent-line/picker";
+import { machineDescription } from "../connection/status";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches } from "../files/finder";
 import { openFile, viewerTarget } from "../files/context";
@@ -52,6 +54,7 @@ function Hint({ keys, children }: { keys: string; children: ReactNode }) {
 }
 
 function ItemContent({ item }: { item: PaletteItem }) {
+  const state = useSourceState();
   if (item.kind === "file") {
     const { name, folder } = splitPath(item.path);
     return (
@@ -73,8 +76,10 @@ function ItemContent({ item }: { item: PaletteItem }) {
       </>
     );
   }
+  const machine = state?.machines.find((m) => m.id === item.session.machine);
   return (
     <>
+      {machine && <span className="truncate text-muted">{machineDescription(machine)}</span>}
       <span className={cx("min-w-0 shrink truncate", !item.session.title && "text-muted")}>
         <TitleText title={item.session.title} />
       </span>
@@ -86,10 +91,20 @@ function ItemContent({ item }: { item: PaletteItem }) {
 }
 
 /** Makes the source hold the archived sessions that match. They arrive in its state. */
-function useArchivedSearch(source: SessionSource, open: boolean, query: string) {
+function useArchivedSearch(
+  source: SessionSource,
+  open: boolean,
+  query: string,
+  searchRevision?: number,
+) {
   useEffect(() => {
-    if (open && query.trim()) void source.searchArchived(query);
-  }, [source, open, query]);
+    if (!open || !query.trim()) return;
+    void source.searchArchived(query);
+    if (source.forMachine)
+      return () => {
+        void source.searchArchived("");
+      };
+  }, [source, open, query, searchRevision]);
 }
 
 interface Highlight {
@@ -129,7 +144,7 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  useArchivedSearch(source, palette && !fileMode, query);
+  useArchivedSearch(source, palette && !fileMode, query, state?.archived.searchRevision);
   const files = useFileMatches(palette, fileMode, query);
   useLayoutEffect(() => {
     if (palette && fileMode) input.current?.focus();
@@ -138,11 +153,11 @@ export function CommandPalette() {
   // The commands are taken when the palette opens, and kept while it closes.
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
-  const [available, setAvailable] = useState<Command[]>([]);
+  const [available, setAvailable] = useState<Set<Command>>(() => new Set());
   if (mode !== openedFor) {
     setOpenedFor(mode);
     if (palette) {
-      setAvailable(commands.filter((command) => command.available()));
+      setAvailable(new Set(commands.filter((command) => command.available())));
       setQuery("");
     }
   }
@@ -155,7 +170,12 @@ export function CommandPalette() {
       items: sessions.map((match) => ({ kind: "session", ...match })),
     });
   }
-  const matched = available.filter((command) => commandMatches(command, query));
+  const canSwitch = useAgentPickerAvailable();
+  const matched = commands.filter((command) => {
+    const shown =
+      palette && command.id === "session.switchAgent" ? canSwitch : available.has(command);
+    return shown && commandMatches(command, query);
+  });
   if (!fileMode && matched.length > 0) {
     groups.push({
       value: "Commands",
@@ -219,6 +239,20 @@ export function CommandPalette() {
           <KeyHint>Esc</KeyHint>
         </div>
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+          {!fileMode && query.trim() && state?.filter !== undefined && (
+            <>
+              {!!state.archived.incomplete?.length && (
+                <p className="px-2.5 text-muted">
+                  Partial results. Incomplete on {state.archived.incomplete.join(", ")}.
+                </p>
+              )}
+              {state.archived.searchFailure && (
+                <p role="status" className="px-2.5 text-muted">
+                  {state.archived.searchFailure}
+                </p>
+              )}
+            </>
+          )}
           {!files ? (
             <Autocomplete.Empty className="px-2.5 py-6 text-center text-muted empty:hidden">
               No matches

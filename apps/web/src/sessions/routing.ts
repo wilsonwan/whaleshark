@@ -1,0 +1,259 @@
+import type { ArchivePart } from "./merged-archive";
+import { cloneStore, type CloneSnapshot } from "./clones";
+import type { SessionSource } from "./data";
+import { appFailures, failed, ok, type Outcome } from "./project-actions";
+import { missingMachine, splitId } from "./whole-id";
+
+type Explicit = SessionSource<[machine: string]>;
+type Directory = Pick<
+  Explicit,
+  | "subscribe"
+  | "getState"
+  | "subscribeConnection"
+  | "getConnection"
+  | "subscribeNotifications"
+  | "retain"
+  | "searchArchived"
+  | "loadArchived"
+>;
+const noop = () => {};
+const empty = cloneStore(async () => failed(missingMachine)).actions.getClones();
+const clones = new WeakMap<CloneSnapshot, CloneSnapshot>();
+
+export function routed(
+  directory: Directory,
+  part: (machine: string) => ArchivePart | undefined,
+  known: (id: string) => boolean,
+): Explicit {
+  function problem(machine: string) {
+    return known(machine) ? appFailures.not_connected : missingMachine;
+  }
+  async function call<T>(
+    machine: string,
+    run: (source: SessionSource, target: ArchivePart) => Promise<Outcome<T>>,
+  ): Promise<Outcome<T>> {
+    const target = part(machine);
+    if (!target?.ready()) return failed(problem(machine));
+    const outcome = await run(target.source, target);
+    return target.retired.aborted ? failed(appFailures.connection_lost) : outcome;
+  }
+  function entity<T>(
+    whole: string,
+    run: (source: SessionSource, id: string, target: ArchivePart) => Promise<Outcome<T>>,
+  ) {
+    const parsed = splitId(whole);
+    if (!parsed) return Promise.resolve(failed<T>(missingMachine));
+    return call(parsed.machine, (source, target) => run(source, parsed.id, target));
+  }
+  function subscribe(whole: string, start: (target: ArchivePart, id: string) => () => void) {
+    const parsed = splitId(whole);
+    const target = parsed && part(parsed.machine);
+    if (!parsed || !target || target.retired.aborted) return noop;
+    const stop = start(target, parsed.id);
+    target.retired.addEventListener("abort", stop, { once: true });
+    return () => {
+      target.retired.removeEventListener("abort", stop);
+      if (!target.retired.aborted) stop();
+    };
+  }
+  return {
+    ...directory,
+    pin: (id) => entity(id, (s, key) => s.pin(key)),
+    unpin: (id) => entity(id, (s, key) => s.unpin(key)),
+    rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),
+    snooze: (id, until) => entity(id, (s, key) => s.snooze(key, until)),
+    wake: (id) => entity(id, (s, key) => s.wake(key)),
+    archive: (id) => entity(id, (s, key) => s.archive(key)),
+    unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
+    markRead: (id) => entity(id, (s, key) => s.markRead(key)),
+    markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
+    markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
+    switchAgent: (id, agent) => entity(id, (s, key) => s.switchAgent(key, agent)),
+    listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
+    listBases: (id) => entity(id, (s, key) => s.listBases(key)),
+    setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
+    worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
+    checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
+    removeWorktree: (id, fingerprint, remove) =>
+      entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
+    findFiles: (target, query) => {
+      if ((target.session !== undefined) === (target.project !== undefined))
+        return Promise.resolve(failed(missingMachine));
+      return target.session !== undefined
+        ? entity(target.session, (s, session) => s.findFiles({ session }, query))
+        : entity(target.project!, (s, project) => s.findFiles({ project }, query));
+    },
+    send: (id, ...args) => entity(id, (s, key) => s.send(key, ...args)),
+    queue: (id) =>
+      entity(id, async (s, key, { translate }) => {
+        const entries = await s.queue(key);
+        return entries.ok ? ok(entries.value.map(translate.sender)) : entries;
+      }),
+    unqueue: (id, entry) => entity(id, (s, key) => s.unqueue(key, entry)),
+    setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
+    compact: (id) => entity(id, (s, key) => s.compact(key)),
+    stop: (id) => entity(id, (s, key) => s.stop(key)),
+    answer: (id, ...args) => entity(id, (s, key) => s.answer(key, ...args)),
+    requestDetails: (id, request) => entity(id, (s, key) => s.requestDetails(key, request)),
+    setMode: (id, mode) => entity(id, (s, key) => s.setMode(key, mode)),
+    listPages: (id) => entity(id, (s, key) => s.listPages(key)),
+    renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
+    setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
+    async fetchTimeline(whole, before) {
+      const parsed = splitId(whole);
+      const target = parsed && part(parsed.machine);
+      if (!parsed || !target?.ready()) throw Error(problem(parsed?.machine ?? ""));
+      const page = await target.source.fetchTimeline(parsed.id, before);
+      if (target.retired.aborted) throw Error(appFailures.connection_lost);
+      return target.translate.page(page);
+    },
+    showReference: (whole) => subscribe(whole, (target, id) => target.source.showReference(id)),
+    subscribeTimeline(whole, listener) {
+      return subscribe(whole, (target, id) =>
+        target.source.subscribeTimeline(id, {
+          item: (item) => {
+            if (!target.retired.aborted) listener.item(target.translate.item(item));
+          },
+          reload: (page) => {
+            if (!target.retired.aborted) listener.reload(target.translate.page(page));
+          },
+        }),
+      );
+    },
+    async startSession(request) {
+      const parsed = splitId(request.project);
+      const target = parsed && part(parsed.machine);
+      if (!parsed || !target?.ready())
+        return { outcome: "not-started", failure: { message: problem(parsed?.machine ?? "") } };
+      const result = await target.source.startSession({ ...request, project: parsed.id });
+      if (target.retired.aborted)
+        return { outcome: "not-started", failure: { message: appFailures.connection_lost } };
+      return result.outcome === "not-started"
+        ? result
+        : { ...result, session: target.translate.key(result.session) };
+    },
+    cleanupPlan: (machine, signal) =>
+      call(machine, async (s, { translate }) => {
+        const reply = await s.cleanupPlan(signal);
+        if (!reply.ok) return reply;
+        const { proposed, skipped, names } = reply.value;
+        const qualify = <T extends { session: string }>(item: T) => ({
+          ...item,
+          session: translate.key(item.session),
+        });
+        return ok({
+          ...reply.value,
+          proposed: proposed.map(qualify),
+          skipped: skipped.map(qualify),
+          names:
+            names &&
+            new Map(
+              [...names].map(([id, row]) => [
+                translate.key(id),
+                { ...row, project: translate.key(row.project) },
+              ]),
+            ),
+        });
+      }),
+    cleanUp: (machine, selection) =>
+      call(machine, async (s, { translate }) => {
+        const ids = (items: string[]) =>
+          items.flatMap((item) => {
+            const key = splitId(item);
+            return key?.machine === machine ? [key.id] : [];
+          });
+        const remove = ids(selection.remove);
+        const deleteBranches = ids(selection.deleteBranches);
+        if (
+          remove.length !== selection.remove.length ||
+          deleteBranches.length !== selection.deleteBranches.length
+        )
+          return failed(missingMachine);
+        const reply = await s.cleanUp({ plan: selection.plan, remove, deleteBranches });
+        return reply.ok
+          ? ok({
+              results: reply.value.results.map((item) => ({
+                ...item,
+                session: translate.key(item.session),
+              })),
+            })
+          : reply;
+      }),
+    listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
+    listModels: (machine, agent) => call(machine, (s) => s.listModels(agent)),
+    upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
+    listFolder: (machine, params) =>
+      call(machine, async (s, target) => {
+        const reply = await s.listFolder(params);
+        if (!reply.ok) return reply;
+        const qualify = <T extends { project?: string }>(entry: T) =>
+          entry.project === undefined
+            ? entry
+            : { ...entry, project: target.translate.key(entry.project) };
+        return ok({ ...qualify(reply.value), entries: reply.value.entries.map(qualify) });
+      }),
+    updateSettings: (machine, change) => call(machine, (s) => s.updateSettings(change)),
+    addProject: (machine, path) =>
+      call(machine, async (s, target) => {
+        const result = await s.addProject(path);
+        return result.ok ? ok(target.translate.project(result.value)) : result;
+      }),
+    retryConnection: (machine) => part(machine)?.source.retryConnection(),
+    setupStart: (machine, params) => call(machine, (s) => s.setupStart(params)),
+    setupStop: (machine, params) => call(machine, (s) => s.setupStop(params)),
+    setupInput: (machine, params) => call(machine, (s) => s.setupInput(params)),
+    setupRuns: (machine, receive) =>
+      call(machine, (s, target) =>
+        s.setupRuns((runs) => {
+          if (!target.retired.aborted) receive?.(runs);
+        }),
+      ),
+    subscribeSetup: (machine, listener) => part(machine)?.source.subscribeSetup(listener) ?? noop,
+    startClone: (machine, input) => call(machine, (s) => s.startClone(input)),
+    cancelClone: (machine, id) => call(machine, (s) => s.cancelClone(id)),
+    dismissClone: (machine, id) => part(machine)?.source.dismissClone(id),
+    retryClones: (machine) => part(machine)?.source.retryClones(),
+    subscribeClones: (machine, listener) => part(machine)?.source.subscribeClones(listener) ?? noop,
+    getClones(machine) {
+      const target = part(machine);
+      if (!target) return empty;
+      const snapshot = target.source.getClones();
+      const held = clones.get(snapshot);
+      if (held) return held;
+      const next = {
+        ...snapshot,
+        clones: snapshot.clones.map((job) =>
+          job.state === "done" ? { ...job, project: target.translate.key(job.project) } : job,
+        ),
+      };
+      clones.set(snapshot, next);
+      return next;
+    },
+  };
+}
+
+export function bind(source: Explicit, machine: string): SessionSource {
+  return {
+    ...source,
+    cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
+    cleanUp: (selection) => source.cleanUp(machine, selection),
+    listAgents: (fresh) => source.listAgents(machine, fresh),
+    listModels: (agent) => source.listModels(machine, agent),
+    upload: (...args) => source.upload(machine, ...args),
+    listFolder: (params) => source.listFolder(machine, params),
+    addProject: (path) => source.addProject(machine, path),
+    updateSettings: (change) => source.updateSettings(machine, change),
+    retryConnection: () => source.retryConnection(machine),
+    setupStart: (params) => source.setupStart(machine, params),
+    setupStop: (params) => source.setupStop(machine, params),
+    setupInput: (params) => source.setupInput(machine, params),
+    setupRuns: (receive) => source.setupRuns(machine, receive),
+    subscribeSetup: (listener) => source.subscribeSetup(machine, listener),
+    getClones: () => source.getClones(machine),
+    subscribeClones: (listener) => source.subscribeClones(machine, listener),
+    retryClones: () => source.retryClones(machine),
+    startClone: (input) => source.startClone(machine, input),
+    cancelClone: (id) => source.cancelClone(machine, id),
+    dismissClone: (id) => source.dismissClone(machine, id),
+  };
+}

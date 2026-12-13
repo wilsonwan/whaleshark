@@ -1,6 +1,7 @@
 import { placeView } from "./view-placement";
 import { prepareResolver } from "./page-test-resolver";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, netLog, session, type WebContents } from "electron";
 import { strict as assert } from "node:assert";
@@ -10,6 +11,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { logLimit, namesInLog } from "./page-log";
+import { waitForEmptyDownloads } from "./smoke-page";
 import {
   pageResponse,
   pageView,
@@ -235,7 +237,7 @@ async function run() {
     await capabilities(win, guards[mode], mode, pathToFileURL(file).href);
   }
   await responsiveness(win, profiles.all);
-  assert.deepEqual(await readdir(join(home, "downloads")), []);
+  await waitForEmptyDownloads(() => readdirSync(join(home, "downloads")));
   for (const { mode, probe, ports, host } of checks) {
     const { wc, close } = testView(guards[mode], mode, win);
     const target = "http://" + host + ":" + ports.tcp + "/";

@@ -20,7 +20,7 @@ export function useFakeClock(now = T0) {
 }
 
 export function project(id: string, name = id, path = `/code/${id}`): Project {
-  return { id, name, path, trust: "ask" };
+  return { machine: "local", id, name, path, trust: "ask" };
 }
 
 type Fields = Partial<Omit<Session, "state" | "request">>;
@@ -30,6 +30,7 @@ export function session(
   fields: Fields & { state?: Exclude<SessionState, "needs-you"> } = {},
 ): Session {
   return {
+    machine: "local",
     id,
     project: "p1",
     agent: "sample-ready",

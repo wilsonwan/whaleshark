@@ -147,6 +147,14 @@ class FakeMachine(
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
     private val scripts = ArrayDeque<Turn>()
     val calls = mutableListOf<Request>()
+    var commands = buildJsonObject {
+        put("commands", JsonArray(emptyList()))
+        put("known", false)
+    }
+    var foundFiles = buildJsonObject {
+        put("paths", JsonArray(emptyList()))
+        put("complete", true)
+    }
     val models = mutableMapOf<String, JsonObject>()
     private val queues = mutableMapOf<String, List<JsonObject>>()
     private val pendingFiles = mutableMapOf<String, JsonObject>()
@@ -375,6 +383,12 @@ class FakeMachine(
                     }
                 )
             "agents.list" -> return ok(agents)
+            "files.find" -> {
+                val (kind, value) = params.getValue("target").jsonObject.entries.single()
+                if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
+                    return refused("not_found")
+                return ok(foundFiles)
+            }
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")
             "sessions.start" -> {
@@ -411,6 +425,7 @@ class FakeMachine(
         }
         if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
         when (call.method) {
+            "sessions.commands" -> return ok(commands)
             "pages.list" -> return ok(buildJsonObject { put("pages", JsonArray(records(id))) })
             "pages.read" -> {
                 val key = nextPageRead ?: params.string("page")

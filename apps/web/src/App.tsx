@@ -1,7 +1,10 @@
+import type { Workspace } from "./machines/workspace";
+import { DictationProvider } from "./dictation/source";
+import { splitId } from "./sessions/whole-id";
 import { TerminalProvider } from "./terminals/context";
 import type { TerminalSource } from "./terminals/source";
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { dropMissingDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection/ServerSetup";
@@ -10,7 +13,13 @@ import { dropMissingCommitDrafts } from "./git/drafts";
 import { FilesProvider } from "./files/context";
 import type { FilesSource } from "./files/source";
 import { GitProvider, type GitSource } from "./git/source";
-import { dropMissingViews, getHistory, subscribeHistory } from "./history/history";
+import {
+  currentView,
+  dropMissingViews,
+  getHistory,
+  subscribeHistory,
+  useHistory,
+} from "./history/history";
 import { useMouseHistoryButtons } from "./history/mouse";
 import { setCommandMachines } from "./machines/current";
 import { PromptDialog } from "./machines/PromptDialog";
@@ -22,19 +31,34 @@ import { CommandPalette } from "./palette/CommandPalette";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
-import { SourceProvider, type SessionSource } from "./sessions/data";
+import { SourceProvider, type SessionSource, type SourceChange } from "./sessions/data";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
 function useDropMissing(source: SessionSource) {
+  const [notice, setNotice] = useState<string>();
   useEffect(() => {
+    let before = source.getState();
     const sessionsOf = new Map<string, ReadonlySet<string>>();
-    const drop = () => {
+    const drop = (change?: SourceChange) => {
       const state = source.getState();
       const ids = new Set(state?.sessions.map((session) => session.id));
+      const view = currentView(getHistory());
+      if (source.forMachine && view.kind === "session" && !ids.has(view.id)) {
+        const id = splitId(view.id)?.machine;
+        const machine = before?.machines.find((m) => m.id === id);
+        if (machine && change?.retired?.includes(machine.id))
+          setNotice(machine.name + " was disconnected");
+      }
+      before = state;
       dropMissingViews((id) => ids.has(id));
+      if (source.forMachine) {
+        for (const row of state?.machines ?? []) dropMissingDrafts(row.id, ids);
+        dropMissingCommitDrafts((id) => ids.has(id));
+        return;
+      }
       if (!state) return;
       const status = source.getConnection();
       if (status.source === "server" && status.state.machine === null) return;
@@ -46,6 +70,14 @@ function useDropMissing(source: SessionSource) {
     drop();
     return source.subscribe(drop);
   }, [source]);
+  return notice ? (
+    <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
+      {notice}{" "}
+      <button type="button" onClick={() => setNotice(undefined)}>
+        Dismiss
+      </button>
+    </div>
+  ) : null;
 }
 
 function useRetainHistory(source: SessionSource) {
@@ -65,7 +97,9 @@ export function App({
   git,
   files,
   terminals,
+  workspace,
 }: {
+  workspace?: Workspace;
   desktop?: Desktop;
   source: SessionSource;
   git: GitSource;
@@ -74,12 +108,24 @@ export function App({
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
-  useDropMissing(source);
+  const notice = useDropMissing(source);
+  const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
+  const view = currentView(useHistory());
+  const target = state?.filter ?? "local";
+  const open = (view.kind === "session" && splitId(view.id)?.machine) || target;
+  const sessionSource = source.forMachine?.(open) ?? source;
+  const settingsSource = source.forMachine?.(target) ?? source;
+  const active = workspace?.tools.get(open) ?? workspace?.fallback;
+  const settings = workspace?.tools.get(target) ?? workspace?.fallback;
   useRetainHistory(source);
   useEffect(() => keepConversations(source), [source]);
   const part = desktop.server ? desktop.machines : undefined;
-  const machines = useMemo(() => (part ? createMachinesStore(part) : null), [part]);
+  const machines = useMemo(
+    () => workspace?.store ?? (part ? createMachinesStore(part) : null),
+    [part, workspace],
+  );
   useEffect(() => machines?.start(), [machines]);
+  useEffect(() => () => workspace?.close(), [workspace]);
   useLayoutEffect(() => {
     setCommandSource(source);
     setCommandMachines(machines);
@@ -93,19 +139,32 @@ export function App({
     <CSPProvider disableStyleElements>
       <SourceProvider source={source}>
         <MachinesProvider store={machines}>
-          <GitProvider source={git}>
+          <GitProvider source={active?.git ?? git}>
             <TooltipProvider>
               <SetupProvider desktop={desktop}>
-                <FilesProvider source={files}>
-                  <TerminalProvider source={terminals}>
-                    <Shell desktopWindow={desktop.window} pages={desktop.pages} />
-                  </TerminalProvider>
-                </FilesProvider>
+                <SourceProvider source={sessionSource}>
+                  <FilesProvider source={active?.files ?? files}>
+                    <TerminalProvider source={active?.terminals ?? terminals}>
+                      <Voice source={active?.dictation}>
+                        <Shell
+                          directory={source}
+                          desktopWindow={desktop.window}
+                          pages={desktop.pages}
+                        />
+                      </Voice>
+                    </TerminalProvider>
+                  </FilesProvider>
+                </SourceProvider>
                 <CommandPalette />
-                <CleanupOverlay />
-                <SettingsWindow />
+                <SourceProvider source={settingsSource}>
+                  <CleanupOverlay />
+                  <Voice source={settings?.dictation}>
+                    <SettingsWindow />
+                  </Voice>
+                  <AddProjectDialog />
+                </SourceProvider>
               </SetupProvider>
-              <AddProjectDialog />
+              {notice}
               {desktop.notifications && (
                 <Notifications desktop={desktop.notifications} machines={machines} />
               )}
@@ -116,4 +175,14 @@ export function App({
       </SourceProvider>
     </CSPProvider>
   );
+}
+
+function Voice({
+  source,
+  children,
+}: {
+  source?: import("./dictation/source").DictationSource;
+  children: React.ReactNode;
+}) {
+  return source ? <DictationProvider source={source}>{children}</DictationProvider> : children;
 }

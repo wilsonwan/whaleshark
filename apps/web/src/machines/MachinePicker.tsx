@@ -2,8 +2,8 @@ import { Fragment } from "react";
 import { useSetupRows, useUpdateControl } from "../connection/ServerSetup";
 import { Button } from "@base-ui/react/button";
 import { Check, ChevronDown, Plus, Settings2 } from "lucide-react";
-import { machineSummary, type Summary } from "../connection/status";
-import { useConnection } from "../sessions/data";
+import { allSummary, directorySummary, machineSummary, type Summary } from "../connection/status";
+import { useConnection, useSourceState } from "../sessions/data";
 import { openSettings } from "../shell/overlays";
 import { cx } from "../ui/classes";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -26,10 +26,18 @@ export function MachinePicker({ className }: { className?: string }) {
   const { machines } = useMachines();
   const status = useConnection();
   const open = usePickerOpen();
+  const state = useSourceState();
   if (!store || status.source !== "server") return null;
-  const chosenId = status.state.machine;
+  const merged = state?.filter !== undefined;
+  const chosenId = merged ? state.filter : status.state.machine;
+  const summaryFor = (row: MachineSummary) => {
+    const machine = state?.machines.find((m) => m.id === row.id);
+    return machine ? directorySummary(machine) : pickerSummary(row);
+  };
+  const count = state?.machines.filter((m) => directorySummary(m).tone === "connected").length ?? 0;
+  const all = merged && !chosenId && machines.length > 0;
   const chosen = machines.find((machine) => machine.id === chosenId);
-  const summary = chosen && pickerSummary(chosen);
+  const summary = chosen ? summaryFor(chosen) : all ? allSummary(state.machines) : undefined;
   return (
     <Menu
       open={open}
@@ -37,7 +45,11 @@ export function MachinePicker({ className }: { className?: string }) {
       trigger={
         <Button
           aria-label={
-            chosen && summary ? `Machine: ${chosen.name}, ${summary.text}` : "Choose a machine"
+            chosen && summary
+              ? `Machine: ${chosen.name}, ${summary.text}`
+              : all
+                ? `Machines: all, ${count} connected of ${machines.length}`
+                : "Choose a machine"
           }
           data-machine-picker=""
           className={cx(
@@ -47,13 +59,23 @@ export function MachinePicker({ className }: { className?: string }) {
           )}
         >
           {summary && <StateDot tone={summary.tone} />}
-          <span className="min-w-0 truncate">{chosen?.name ?? "Machines"}</span>
+          <span className="min-w-0 truncate">
+            {chosen?.name ?? (all ? "All machines" : "Machines")}
+          </span>
           <ChevronDown aria-hidden className="size-3 shrink-0" />
         </Button>
       }
     >
+      {merged && machines.length > 0 && (
+        <MenuItem
+          aria-current={all ? "true" : undefined}
+          onClick={() => store.desktop.choose(null)}
+        >
+          All machines
+        </MenuItem>
+      )}
       {machines.map((machine) => {
-        const summary = pickerSummary(machine);
+        const summary = summaryFor(machine);
         const current = machine.id === chosenId;
         const waiting = rows[machine.id]?.progress?.waiting;
         return (
@@ -82,7 +104,10 @@ export function MachinePicker({ className }: { className?: string }) {
                 <MenuItem
                   aria-label={`Update now on ${machine.name}`}
                   disabled={
-                    machine.activity !== "idle" || (current && (!status.live || status.tooOld))
+                    machine.activity !== "idle" ||
+                    (merged
+                      ? summary.tone !== "connected"
+                      : current && (!status.live || status.tooOld))
                   }
                   onClick={() => control(machine.id, "now")}
                 >
@@ -93,19 +118,23 @@ export function MachinePicker({ className }: { className?: string }) {
           </Fragment>
         );
       })}
-      {machines.length > 0 && <MenuSeparator />}
-      <MenuItem
-        icon={<Plus />}
-        onClick={() => {
-          requestAddConnection();
-          openSettings("connections");
-        }}
-      >
-        Add a connection…
-      </MenuItem>
-      <MenuItem icon={<Settings2 />} onClick={() => openSettings("connections")}>
-        Manage connections…
-      </MenuItem>
+      {!store.sample && (
+        <>
+          {machines.length > 0 && <MenuSeparator />}
+          <MenuItem
+            icon={<Plus />}
+            onClick={() => {
+              requestAddConnection();
+              openSettings("connections");
+            }}
+          >
+            Add a connection…
+          </MenuItem>
+          <MenuItem icon={<Settings2 />} onClick={() => openSettings("connections")}>
+            Manage connections…
+          </MenuItem>
+        </>
+      )}
     </Menu>
   );
 }
