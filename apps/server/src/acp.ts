@@ -106,6 +106,12 @@ export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgra
 
 export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdapter {
   hooks = checkedHooks(hooks);
+  const option = hooks.permissionOption;
+  if (
+    option &&
+    (!readId(option.id) || offeredModes(hooks).some(({ mode }) => !readId(option.values?.[mode])))
+  )
+    throw new Error("Invalid ACP permission option");
   if (hooks.clientMeta !== undefined) {
     const encoded = JSON.stringify(hooks.clientMeta);
     const clientMeta: unknown =
@@ -159,7 +165,13 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
   );
   return {
     ...(title && { title }),
-    ...(hooks.readLimits && { readLimits: acpLimits(hooks.readLimits, locate) }),
+    ...(hooks.readLimits && {
+      readLimits: acpLimits(hooks.readLimits, async (options) => {
+        if (!hooks.limitsEnv) return { program: locate(options.env), env: options.env };
+        const env = { ...options.env, ...hooks.limitsEnv };
+        return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
+      }),
+    }),
     ...(hooks.tools && { tools: "http" }),
     id: hooks.id,
     ...(hooks.setup && {
@@ -340,9 +352,13 @@ class AcpSession implements AdapterSession {
         log: (line) => open.log(`${hooks.id} ${line} in session ${open.sessionId}`),
         overflow: () => this.#fail(acpTexts.overflow(hooks.name)),
         onceOnly: !!hooks.opening,
+        verifyDenials: !!hooks.permissionOption,
         verified: () => this.#modes.verified,
         preAllowed: (call) =>
-          !hooks.opening && this.#modes.mode !== "full-access" && this.#tools.allows(call),
+          !hooks.opening &&
+          this.#modes.verified &&
+          this.#modes.mode !== "full-access" &&
+          this.#tools.allows(call),
       },
       this.#mapping,
     );
@@ -735,7 +751,14 @@ class AcpSession implements AdapterSession {
       if (this.#opened) this.#fail(acpTexts.unconfirmed(this.#hooks.name));
       else this.#link?.close();
     };
+    let pendingReference = this.#hooks.referenceOnPrompt && open.reference === undefined;
     const link = new AcpLink({
+      onPromptWritten: () => {
+        if (pendingReference && this.#sessionId && !this.#ended() && !this.#outputEnded) {
+          pendingReference = false;
+          open.report({ type: "reference", reference: this.#sessionId });
+        }
+      },
       ...(evidence && {
         onInvalidLine: refuse,
         onNotification: (method: string, params: unknown, early: boolean) => {
@@ -752,7 +775,7 @@ class AcpSession implements AdapterSession {
       token: open.tools?.token,
       write: (text, written) => {
         if (evidence?.canWrite === false || this.#outputEnded || this.#exit || !this.#agent)
-          written();
+          written("skipped");
         else this.#agent.write(text, written);
       },
       pauseOutput: () => this.#agent?.pauseOutput(),
@@ -861,7 +884,8 @@ class AcpSession implements AdapterSession {
       }
       this.#sessionId = sessionId;
       this.#mapping.setSession(sessionId);
-      if (!this.#evidence) this.#open.report({ type: "reference", reference: sessionId });
+      if (!this.#evidence && !this.#hooks.referenceOnPrompt)
+        this.#open.report({ type: "reference", reference: sessionId });
       return answered.result;
     }
     if (!readId(reference)) throw new AcpFailure(acpTexts.unreadableAnswer(name));
@@ -899,6 +923,7 @@ class AcpSession implements AdapterSession {
           const text = acpTexts.modeChanged(this.#hooks.name);
           this.#open.log(`${text} in session ${this.#open.sessionId}`);
           if (this.#phase.type === "prompting") this.#mapping.notice(text);
+          if (this.#modes.selectingSettings) return;
           this.#restoring = this.#restore().finally(() => {
             this.#restoring = undefined;
           });
@@ -951,7 +976,8 @@ class AcpSession implements AdapterSession {
     const sessionId = this.#sessionId;
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
-    if (this.#hooks.reportsCost) this.#mapping.startUsage(sessionId, this.#open);
+    if (this.#hooks.reportsCost || this.#hooks.promptUsage)
+      this.#mapping.startUsage(sessionId, this.#open, this.#hooks.promptUsage);
     this.#prompted = true;
     this.#answered = false;
     this.#steering =
@@ -959,8 +985,13 @@ class AcpSession implements AdapterSession {
     link
       .request("session/prompt", params)
       .then(
-        (result) =>
-          this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined }),
+        (result) => {
+          if (this.#phase.type !== "prompting") return;
+          this.#mapping.promptUsage(result);
+          const tokens = !this.#phase.cancelSent && this.#hooks.promptTokens?.(result, sessionId);
+          if (tokens) this.#open.report({ type: "usage", ...tokens, cost: null });
+          this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined });
+        },
         (error: unknown) => this.#promptFailed(error),
       )
       .catch((error: unknown) => {
@@ -1061,13 +1092,15 @@ class AcpSession implements AdapterSession {
     const request =
       params.requestId ?? (isObject(params._meta) ? params._meta.requestId : undefined);
     const scope = this.#scope(params.sessionId, request);
-    if (!scope || (scope !== "opening" && !this.#modes.verified)) return cancel;
+    const changingSettings = this.#modes.selectingSettings && this.#switching !== undefined;
+    if (!scope || (scope !== "opening" && !this.#modes.verified && !changingSettings))
+      return cancel;
     return this.#requests.permission(
       id,
       params,
       scope === "child",
       scope === "opening",
-      this.#modes.canAdvance(scope === "child"),
+      !changingSettings && this.#modes.canAdvance(scope === "child"),
     );
   }
 

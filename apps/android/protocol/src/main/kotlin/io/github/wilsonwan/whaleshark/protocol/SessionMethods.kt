@@ -179,6 +179,12 @@ object SessionMethods {
                 Forge.comments,
                 Forge.comment,
                 Forge.choices,
+                Forge.pullRequest,
+                Forge.changedFiles,
+                Forge.fileDiff,
+                Forge.run,
+                Forge.log,
+                Forge.logSearch,
                 Forge.startText,
                 dictationSubscribe,
                 dictationBegin,
@@ -343,6 +349,30 @@ fun setMode(session: String, mode: PermissionMode) =
         buildJsonObject {
             put("session", entityId(session))
             put("mode", mode.wire)
+        },
+    )
+
+fun validSecret(value: String) =
+    value.length <= Limits.MAX_SECRET_BYTES &&
+        '\u0000' !in value &&
+        value.codePointCount(0, value.length) >= Limits.MIN_SECRET_LENGTH &&
+        value.setupBytes() <= Limits.MAX_SECRET_BYTES
+
+fun answerSecret(session: String, request: String, details: RequestDetails, value: String?) =
+    SessionCall(
+        SessionMethods.answer,
+        buildJsonObject {
+            require(details is RequestDetails.Secret && requestId.matches(request))
+            require(value == null || validSecret(value))
+            put("session", entityId(session))
+            put("request", request)
+            put(
+                "answer",
+                buildJsonObject {
+                    put("kind", "secret")
+                    put("value", value)
+                },
+            )
         },
     )
 

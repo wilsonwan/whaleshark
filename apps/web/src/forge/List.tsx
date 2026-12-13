@@ -1,0 +1,212 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { showView } from "../history/history";
+import { useConnection } from "../sessions/data";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Revealed } from "../ui/Revealed";
+import { Filters, filterFor } from "./Filters";
+import {
+  anchors,
+  type Tab,
+  registerActions,
+  rowId,
+  summaries,
+  tabs,
+  type Fields,
+  type Row,
+} from "./navigation";
+import { useForge, useRead } from "./reads";
+import { rowName, Summary } from "./Rows";
+import type { Reply } from "./source";
+
+type Page = Omit<Reply<"issues">, "items"> & { items: Row[]; pages: number };
+export function accumulate(page: Reply<"runs" | "issues" | "pullRequests">, previous?: Page): Page {
+  const unreadable = (previous?.unreadable ?? 0) + page.unreadable;
+  const items = [...(previous?.items ?? []), ...page.items].slice(
+    0,
+    Math.max(0, 1000 - unreadable),
+  );
+  return {
+    ...page,
+    items,
+    unreadable,
+    pages: (previous?.pages ?? 0) + 1,
+    next: items.length + unreadable >= 1000 ? null : page.next,
+  };
+}
+
+export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
+  const { forge, view, current } = useForge();
+  const connection = useConnection();
+  const { tab } = view;
+  const [fields, setFields] = useState<Fields>(
+    () => memory[tab] ?? (tab === "runs" ? {} : { state: "open", sort: "updated" }),
+  );
+  const [page, setPage] = useState<Page & { fields: Fields }>();
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const load = useRead();
+  const restore = useRef(anchors.get(view));
+  const valid = filterFor(tab, fields);
+  function fetchPage(values: Fields, previous?: Page, refresh = false) {
+    clearTimeout(timer.current);
+    const filter = filterFor(tab, values);
+    if (!filter) return;
+    const params = {
+      limit: 30,
+      ...(previous?.next && { cursor: previous.next }),
+      ...(refresh && { refresh: true }),
+    };
+    load.read<Reply<"issues" | "runs" | "pullRequests">>(
+      () =>
+        filter.tab === "runs"
+          ? forge.runs({ ...params, filter: filter.value })
+          : filter.tab === "issues"
+            ? forge.issues({ ...params, filter: filter.value })
+            : forge.pullRequests({ ...params, filter: filter.value }),
+      (value) => {
+        if (
+          previous &&
+          (previous.repository.owner !== value.repository.owner ||
+            previous.repository.name !== value.repository.name)
+        ) {
+          restore.current = undefined;
+          fetchPage(values);
+          return;
+        }
+        const next = accumulate(value, previous);
+        setPage({ ...next, fields: values });
+        const anchor = restore.current;
+        if (
+          anchor &&
+          next.next &&
+          next.pages < anchor.pages &&
+          !next.items.some((r) => rowId(r) === anchor.id)
+        )
+          fetchPage(values, next);
+      },
+      (failure) => {
+        if (!previous || failure.code !== "invalid_params") return false;
+        restore.current = undefined;
+        fetchPage(values);
+        return true;
+      },
+    );
+  }
+  function change(next: Fields, delay = false) {
+    clearTimeout(timer.current);
+    load.cancel();
+    restore.current = undefined;
+    anchors.delete(view);
+    memory[tab] = next;
+    setFields(next);
+    if (delay) timer.current = setTimeout(() => fetchPage(next), 400);
+    else fetchPage(next);
+  }
+  function refresh() {
+    restore.current = undefined;
+    fetchPage(fields, undefined, true);
+  }
+  useLayoutEffect(() => {
+    fetchPage(fields);
+    return () => clearTimeout(timer.current);
+  }, []);
+  useLayoutEffect(() =>
+    registerActions({ refresh, search: tab === "runs" ? undefined : () => search.current }),
+  );
+  useLayoutEffect(() => {
+    const anchor = restore.current;
+    if (!anchor || !page) return;
+    const button = Array.from(list.current?.querySelectorAll("button[data-row]") ?? []).find(
+      (b) => b.getAttribute("data-row") === anchor.id,
+    );
+    if (button instanceof HTMLElement && current() && document.activeElement === list.current)
+      button.focus();
+    if (button || !page.next || page.pages >= anchor.pages) restore.current = undefined;
+  }, [page, current]);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {tab !== "runs" && (
+          <Input
+            ref={search}
+            className="max-w-80"
+            aria-label="Search"
+            placeholder="Search"
+            value={fields.query ?? ""}
+            onChange={(e) =>
+              change(
+                {
+                  ...fields,
+                  query: Array.from(e.currentTarget.value.replace(/[\r\n\u0085\u2028\u2029]/gu, ""))
+                    .slice(0, 256)
+                    .join(""),
+                },
+                true,
+              )
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.repeat && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                fetchPage(fields);
+              }
+            }}
+          />
+        )}
+        <Button disabled={!valid} onClick={refresh}>
+          Refresh
+        </Button>
+        <Filters fields={fields} change={change} />
+      </div>
+      {!valid && (
+        <p role="alert">
+          {fields.branch && fields.pullRequest
+            ? "Choose a branch or a pull request, not both."
+            : "Check the filter values and their lengths."}
+        </p>
+      )}
+      <ul
+        data-focus=""
+        tabIndex={-1}
+        ref={list}
+        aria-label={tabs[tab] + " (" + (page?.items.length ?? 0) + ")"}
+        className="divide-y divide-line"
+      >
+        {page?.items.map((row) => (
+          <li key={rowId(row)} className="py-2">
+            <button
+              type="button"
+              data-row={rowId(row)}
+              className="block w-full text-left font-semibold hover:text-accent"
+              onClick={() => {
+                const item = { ...view, item: rowId(row) };
+                anchors.set(view, { id: item.item, pages: page.pages });
+                if (tab !== "issues") summaries.set(item, { row, connection });
+                showView(item);
+              }}
+            >
+              <Revealed controls text={rowName(row)} />
+            </button>
+            <Summary row={row} />
+          </li>
+        ))}
+      </ul>
+      {page && (
+        <>
+          {!page.items.length && <p>No matching items.</p>}
+          {page.unreadable > 0 && <p>{page.unreadable} unreadable</p>}
+          {page.capped && (
+            <p>Only the first 1,000 results are available. Narrow the search to see others.</p>
+          )}
+          {page.next && page.fields === fields && (
+            <Button disabled={load.busy} onClick={() => fetchPage(page.fields, page)}>
+              Load more
+            </Button>
+          )}
+        </>
+      )}
+      {load.status}
+    </>
+  );
+}

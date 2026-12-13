@@ -10,6 +10,7 @@ export interface ArchivePart {
   translate: ReturnType<typeof translated>;
   name: string;
   ready(): boolean;
+  projectIdentity?(id: string): object | undefined;
   retired: AbortSignal;
 }
 

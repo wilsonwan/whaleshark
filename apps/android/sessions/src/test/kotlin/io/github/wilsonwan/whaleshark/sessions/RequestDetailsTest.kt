@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.sessions
 
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
@@ -102,6 +103,74 @@ class RequestDetailsTest {
         assertTrue(actions.answer("s", request, Answer.Approval("allow")) is Failure)
     }
 
+    @Test
+    fun onlyTheMatchingOpenSecretAcceptsTheDedicatedWrite() = runTest {
+        for (turn in listOf(Turn.APPROVAL, Turn.TRUST, Turn.QUESTION, Turn.SECRET)) {
+            val machine = fake()
+            machine.play("s", turn)
+            val actions = testActions(machine)
+            val request = machine.summary()
+            val details = actions.requestDetails("s", request).success()
+            val connection = machine.state.value as MachineState.Connected
+            suspend fun attempt(
+                value: String?,
+                seq: Long = request.seq,
+                target: RequestDetails = details,
+            ) = actions.write(connection) { secret("s", request.copy(seq = seq), target, value) }
+            for (value in listOf(null, "test")) {
+                assertTrue(attempt(value, request.seq + 1) is Failure)
+                if (turn != Turn.SECRET) assertTrue(attempt(value) is Failure)
+                assertTrue(attempt(value, target = RequestDetails.Secret("Other", null)) is Failure)
+            }
+            if (turn == Turn.SECRET) {
+                assertTrue(attempt("abc") is Failure)
+                for (answer in
+                    listOf(
+                        Answer.Dismiss,
+                        Answer.Trust(true),
+                        Answer.Questions(emptyList()),
+                        Answer.Approval("allow"),
+                    )) assertTrue(actions.answer("s", request, answer) is Failure)
+                actions.stop("s").success()
+                assertTrue(attempt("test") is Failure)
+                assertTrue(attempt(null) is Failure)
+            }
+            assertTrue(machine.calls("sessions.answer").isEmpty())
+        }
+    }
+
+    @Test
+    fun aFreshConnectionMustReadAgainAndTheFakeKeepsOnlyTheOutcome() = runTest {
+        for (value in listOf(null, " 🐋a ")) {
+            val machine = fake()
+            machine.play("s", Turn.SECRET)
+            val actions = testActions(machine)
+            val request = machine.summary()
+            val details = actions.requestDetails("s", request).success()
+            assertEquals(RequestDetails.Secret("Registry token", "Read a package"), details)
+            machine.drop()
+            machine.connect()
+            val connection = machine.state.value as MachineState.Connected
+            suspend fun answer() =
+                actions.write(connection) { secret("s", request, details, value) }
+            assertTrue(answer() is Failure)
+            assertEquals(details, actions.requestDetails("s", request).success())
+            assertEquals(2, machine.calls("timeline.fetch").size)
+            var observed = false
+            machine.inspectSecret = { observed = it == JsonPrimitive(value) }
+            checkNotNull(answer()).success()
+            assertTrue(observed)
+            val store = actions.open("s")
+            settle()
+            val record = store.snapshot.value.items.single().content as ItemContent.Request
+            assertEquals(if (value == null) "DISMISSED" else "ANSWERED", record.outcome.name)
+            if (value != null) {
+                assertTrue(value !in machine.calls("sessions.answer").toString())
+                assertTrue(value !in record.toString())
+            }
+        }
+    }
+
     private fun entity(seq: Long, kind: String = "trust") =
         FakeMachine.session("s").let { entity ->
             entity.with(
@@ -163,7 +232,7 @@ class RequestDetailsTest {
         suspend fun read() = actions.requestDetails("s", machine.summary())
         machine.change(entity(MAX_SAFE_INTEGER))
         assertEquals(missing, read())
-        machine.change(entity(1, "secret"))
+        machine.change(entity(1, "future"))
         assertEquals(newer, read())
         assertTrue(machine.calls("timeline.fetch").isEmpty())
         machine.change(entity(2))
@@ -206,5 +275,30 @@ class RequestDetailsTest {
             (choices() as MutableList<*>)::clear,
         )
         assertEquals(2, (request.details as RequestDetails.Approval).choices.size)
+    }
+
+    @Test
+    fun aSecretSummaryOutsideNeedsYouCannotBeReadOrAnswered() = runTest {
+        val machine = fake()
+        machine.play("s", Turn.SECRET)
+        val actions = testActions(machine)
+        val summary = machine.summary()
+        val details = actions.requestDetails("s", summary).success()
+        val row = entity(summary.seq, "secret")
+        val data = row.getValue("data").jsonObject
+        val same =
+            data
+                .getValue("request")
+                .jsonObject
+                .with("id", JsonPrimitive(summary.id))
+                .with("at", JsonPrimitive(summary.at))
+        machine.change(
+            row.with("data", data.with("request", same).with("state", JsonPrimitive("working")))
+        )
+        assertEquals(summary, machine.summary())
+        assertEquals(missing, actions.requestDetails("s", summary))
+        val connection = machine.state.value as MachineState.Connected
+        assertTrue(actions.write(connection) { secret("s", summary, details, null) } is Failure)
+        assertTrue(machine.calls("sessions.answer").isEmpty())
     }
 }

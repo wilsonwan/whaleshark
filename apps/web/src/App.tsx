@@ -1,3 +1,8 @@
+import {
+  createForgeNavigation,
+  setForgeNavigation,
+  type ForgeNavigation,
+} from "./forge/navigation";
 import type { Workspace } from "./machines/workspace";
 import { DictationProvider } from "./dictation/source";
 import { splitId } from "./sessions/whole-id";
@@ -39,7 +44,7 @@ import { useOverlays } from "./shell/overlays";
 import { Shell } from "./shell/Shell";
 import { TooltipProvider } from "./ui/Tooltip";
 
-function useDropMissing(source: SessionSource) {
+function useDropMissing(source: SessionSource, forge: ForgeNavigation) {
   const [notice, setNotice] = useState<string>();
   useEffect(() => {
     let before = source.getState();
@@ -55,7 +60,15 @@ function useDropMissing(source: SessionSource) {
           setNotice(machine.name + " was disconnected");
       }
       before = state;
-      dropMissingViews((id) => ids.has(id));
+      const projects = new Set(
+        state?.projects.filter((p) => !change?.retired?.includes(p.machine)).map((p) => p.id),
+      );
+      for (const id of change?.removedProjects ?? []) projects.delete(id);
+      forge.prune((id) => projects.has(id));
+      dropMissingViews(
+        (id) => ids.has(id),
+        (view) => !view.project || projects.has(view.project),
+      );
       if (source.forMachine) {
         for (const row of state?.machines ?? []) dropMissingDrafts(row.id, ids);
         dropMissingCommitDrafts((id) => ids.has(id));
@@ -71,7 +84,7 @@ function useDropMissing(source: SessionSource) {
     };
     drop();
     return source.subscribe(drop);
-  }, [source]);
+  }, [source, forge]);
   return notice ? (
     <div role="alert" className="fixed bottom-3 left-3 z-50 rounded-lg bg-surface-2 p-3">
       {notice}{" "}
@@ -82,15 +95,16 @@ function useDropMissing(source: SessionSource) {
   ) : null;
 }
 
-function useRetainHistory(source: SessionSource) {
+function useRetainHistory(source: SessionSource, forge: ForgeNavigation) {
   useEffect(() => {
     const retain = () => {
+      forge.record();
       const ids = getHistory().views.flatMap((view) => (view.kind === "session" ? [view.id] : []));
       source.retain([...new Set(ids)]);
     };
     retain();
     return subscribeHistory(retain);
-  }, [source]);
+  }, [source, forge]);
 }
 
 export function App({
@@ -100,8 +114,10 @@ export function App({
   files,
   terminals,
   workspace,
+  forge: provided,
 }: {
   workspace?: Workspace;
+  forge?: ForgeNavigation;
   desktop?: Desktop;
   source: SessionSource;
   git: GitSource;
@@ -110,13 +126,14 @@ export function App({
 }) {
   useGlobalShortcuts();
   useMouseHistoryButtons();
-  const notice = useDropMissing(source);
+  const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
+  const notice = useDropMissing(source, forge);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
   const view = currentView(useHistory());
   const target = state?.filter ?? "local";
   const newTarget = useNewMachine();
   const open =
-    view.kind === "schedules"
+    view.kind === "schedules" || (view.kind === "forge" && view.machine)
       ? view.machine
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;
@@ -125,7 +142,7 @@ export function App({
   const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
-  useRetainHistory(source);
+  useRetainHistory(source, forge);
   useEffect(() => keepConversations(source), [source]);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
@@ -135,14 +152,16 @@ export function App({
   useEffect(() => machines?.start(), [machines]);
   useEffect(() => () => workspace?.close(), [workspace]);
   useLayoutEffect(() => {
+    setForgeNavigation(forge);
     setCommandSource(source);
     setCommandMachines(machines);
     return () => {
+      setForgeNavigation(null);
       setCommandSource(null);
       setCommandMachines(null);
       abandonStart();
     };
-  }, [source, machines]);
+  }, [source, machines, forge]);
   return (
     <CSPProvider disableStyleElements>
       <SourceProvider source={source}>
@@ -160,6 +179,7 @@ export function App({
                               ? (workspace.tools.get(machine) ?? workspace.fallback).git
                               : git
                           }
+                          forge={forge}
                           directory={source}
                           desktopWindow={desktop.window}
                           pages={desktop.pages}

@@ -42,7 +42,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("secret", "subagent", "agent-switch")
+    private val deferred = setOf("subagent", "agent-switch")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -123,7 +123,24 @@ class SessionExamplesTest {
                     .forEach {
                         it.isAccessible = true
                         val field = it.get(value)
-                        compareFields(if (field is ToolOutput) fields else fields[it.name], field)
+                        val source =
+                            when {
+                                field is ToolOutput ||
+                                    field is ForgeTask ||
+                                    it.name == "summary" &&
+                                        (value is PullDetail || value is RunDetail) -> fields
+                                value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is PullDetail && it.name == "checks" ->
+                                    fields.obj("checks")["items"]
+                                value is PullDetail && it.name == "truncated" ->
+                                    fields.obj("checks")["truncated"]
+                                value is ForgeDiff && it.name == "hidden" ->
+                                    fields["shown"]?.takeUnless { shown ->
+                                        shown == JsonPrimitive(true)
+                                    }
+                                else -> fields[it.name]
+                            }
+                        compareFields(source, field)
                     }
             }
         }
@@ -278,10 +295,22 @@ class SessionExamplesTest {
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
             "sessions.answer" -> {
+                val request = p.str("request")
+                val open =
+                    itemExamples
+                        .map { it.item().content }
+                        .filterIsInstance<ItemContent.Request>()
+                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
                 val a = p.obj("answer")
                 val answer =
                     when (a.str("kind")) {
-                        "secret" -> return null
+                        "secret" ->
+                            return answerSecret(
+                                session(),
+                                request,
+                                open.details,
+                                a.getValue("value").jsonPrimitive.contentOrNull,
+                            )
                         "approval" -> Answer.Approval(a.str("choice"))
                         "trust" -> Answer.Trust(a.flag("trusted"))
                         "question" ->
@@ -294,12 +323,6 @@ class SessionExamplesTest {
                                 )
                         else -> error("missing answer")
                     }
-                val request = p.str("request")
-                val open =
-                    itemExamples
-                        .map { it.item().content }
-                        .filterIsInstance<ItemContent.Request>()
-                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
                 answerRequest(session(), request, open.details, answer)
             }
             "timeline.subscribe" ->
@@ -354,6 +377,12 @@ class SessionExamplesTest {
                 "forge.choices",
                 "forge.comments",
                 "forge.comment",
+                "forge.pullRequest",
+                "forge.changedFiles",
+                "forge.fileDiff",
+                "forge.run",
+                "forge.log",
+                "forge.logSearch",
                 "forge.startText",
                 "notifications.subscribe",
                 "agents.list",
@@ -410,6 +439,12 @@ class SessionExamplesTest {
                     is ForgeComments,
                     is ForgeCommentResult,
                     is ForgeChoices,
+                    is PullResult,
+                    is RunResult,
+                    is ChangedFiles,
+                    is ForgeDiff,
+                    is LogPage,
+                    is LogMatches,
                     is ForgeStartText -> compareFields(raw, result)
                     is DictationBegin -> compareFields(raw, result)
                     is DictationState -> {
@@ -564,6 +599,12 @@ class SessionExamplesTest {
                 "forge.choices",
                 "forge.comments",
                 "forge.comment",
+                "forge.pullRequest",
+                "forge.changedFiles",
+                "forge.fileDiff",
+                "forge.run",
+                "forge.log",
+                "forge.logSearch",
                 "forge.startText",
                 "notifications.subscribe",
                 "agents.list",
@@ -619,6 +660,13 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.issue" -> forgeIssue(target, number(), refresh)
         "forge.comments" -> forgeComments(target, number(), cursor)
         "forge.comment" -> forgeComment(target, p.str("id"))
+        "forge.pullRequest" -> forgePullRequest(target, number(), refresh)
+        "forge.changedFiles" -> forgeChangedFiles(target, number(), cursor, refresh)
+        "forge.fileDiff" -> forgeFileDiff(target, number(), p.str("path"), refresh)
+        "forge.run" -> forgeRun(target, p.str("run"), refresh)
+        "forge.log" ->
+            forgeLog(target, p.str("job"), p.num("from"), p.num("count").toInt(), refresh)
+        "forge.logSearch" -> forgeLogSearch(target, p.str("job"), p.str("text"))
         "forge.startText" -> forgeStartText(target, number(), p.str("kind"))
         else -> {
             val filter =

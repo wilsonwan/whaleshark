@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import { Interface } from "node:readline/promises";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { acpTexts } from "../apps/server/src/acp-texts.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
@@ -16,7 +17,13 @@ import {
   type SessionState,
   type TimelineItem,
 } from "../packages/protocol/src/index.ts";
-import { approvalNotes, askPerson, judge, runApprovalChecks } from "./acp-approvals-check.ts";
+import {
+  answerUsageTrust,
+  approvalNotes,
+  askPerson,
+  judge,
+  runApprovalChecks,
+} from "./acp-approvals-check.ts";
 import {
   configuration,
   configurationNotes,
@@ -96,6 +103,27 @@ const question: RequestItem = {
   },
   answers: [{ chosen: ["Blue"], written: null }],
 };
+test("the usage trust prompt honours the decision only for the temporary project", async () => {
+  const ask = vi
+    .spyOn(Interface.prototype, "question")
+    .mockResolvedValueOnce("no")
+    .mockResolvedValueOnce("Y")
+    .mockResolvedValueOnce("");
+  onTestFinished(() => ask.mockRestore());
+  const trust = (path: string) =>
+    approval(false, { kind: "tool", name: "trust", input: JSON.stringify({ path }) });
+  const decide = (request: RequestItem) =>
+    answerUsageTrust(request, "/temporary", new AbortController().signal);
+  const child = trust(".");
+  if (child.details.kind === "approval") child.details.reason = "From a subagent.";
+  for (const item of [child, question, approval(false), trust("../other"), trust("/elsewhere")])
+    await expect(decide(item)).rejects.toThrow();
+  expect(ask).not.toHaveBeenCalled();
+  expect(await decide(trust("."))).toEqual({ kind: "approval", choice: "no" });
+  expect(await decide(trust("/temporary"))).toEqual({ kind: "approval", choice: "yes" });
+  await expect(decide(trust("."))).rejects.toThrow();
+});
+
 const from = (message: Record<string, unknown>): AcpLogged => ({
   session: "s",
   direction: "from",
@@ -807,13 +835,19 @@ test("Copilot reports recognised values and bounds unknown policy data without p
     from({
       result: {
         modes: {
-          currentModeId: "interactive",
-          availableModes: [{ id: "autopilot" }, { id: hidden }],
+          currentModeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
+          availableModes: [
+            { id: "https://agentclientprotocol.com/protocol/session-modes#autopilot" },
+            { id: hidden },
+          ],
         },
         configOptions: [
           { id: "sandbox", currentValue: "on" },
           { id: "allow_all", currentValue: hidden },
-          { category: "mode", currentValue: "plan" },
+          {
+            category: "mode",
+            currentValue: "https://agentclientprotocol.com/protocol/session-modes#plan",
+          },
           { category: "permissions", currentValue: "manual" },
           { category: "permissions", currentValue: hidden },
         ],
@@ -843,7 +877,7 @@ test("Copilot reports recognised values and bounds unknown policy data without p
   const lines = approvalNotes(entries, copilot);
   expect(lines).toHaveLength(50);
   expect(lines.at(-1)).toHaveLength(600);
-  expect(lines[0]).toContain("interactive, autopilot, unknown, plan");
+  expect(lines[0]).toContain("Agent, Autopilot, unknown, Plan");
   expect(lines[2]).toContain("sandbox on, allow_all unknown, manual, unknown, assisted");
   expect(lines.join("")).not.toContain(hidden);
 });

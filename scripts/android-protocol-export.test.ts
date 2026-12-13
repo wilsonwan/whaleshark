@@ -59,6 +59,10 @@ test("the export holds the major, the limits, the states and every example of ev
     maxSnoozeMs: 366 * 24 * 60 * 60 * 1000,
     maxRequestTitleLength: 200,
     maxRequestReasonLength: 4000,
+    maxSecretLabelLength: 100,
+    maxSecretReasonLength: 1000,
+    minSecretLength: 4,
+    maxSecretBytes: 8192,
     minChoices: 2,
     maxChoices: 8,
     maxChoiceIdLength: 64,
@@ -140,6 +144,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxStreamControlBody: 2048,
     maxStreamDataBody: 16388,
     maxForgeLogBytes: 1024 * 1024,
+    maxGitDiffLines: 20_000,
+    maxGitDiffLineLength: 10_000,
   });
   expect(exported.streamFrames.map((bytes: number[]) => bytes[4])).toEqual([3, 4]);
   expect(exported.streamFrames[1]).toEqual([0, 0, 0, 7, 4, 0, 0, 0, 1, 0, 255]);

@@ -351,6 +351,8 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
       process.exit(1);
     return { name, url: entry.url, digest: createHash("sha256").update(token).digest("hex") };
   });
+  if (existsSync(join(stateFolder, "check-models")))
+    appendFileSync(join(stateFolder, "check-models"), String(params.model) + "\n");
   threadRequest = {
     method,
     fields: Object.keys(params).sort(),

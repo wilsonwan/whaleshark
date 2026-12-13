@@ -13,6 +13,14 @@ export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event);
   if (!command) return;
   if (
+    command.id.startsWith("forge.") &&
+    (!(event.target instanceof HTMLElement) ||
+      !event.target.closest("[data-forge]") ||
+      !command.available() ||
+      document.querySelector('[role="dialog"]:not([data-ending-style])'))
+  )
+    return;
+  if (
     (command.id === "history.back" || command.id === "history.forward") &&
     event.target instanceof HTMLElement &&
     event.target.closest("[data-browser-pane]")

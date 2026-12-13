@@ -172,4 +172,13 @@ class NoticePreviewTest {
         )
         assertEquals(both, preview(command, "Allow once", "Do not allow").ids())
     }
+
+    @Test
+    fun secretNotificationsShowOnlyTheGenericWordsWithoutActions() {
+        val details = RequestDetails.Secret("Test label", "Test reason")
+        assertEquals(
+            NoticePreview("Needs you: Secret", "Needs you: Secret", emptyList()),
+            details.noticePreview(),
+        )
+    }
 }

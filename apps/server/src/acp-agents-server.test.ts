@@ -82,13 +82,19 @@ function listing(
             { mode: "auto", enforcedBy: "agent" },
           ]
         : []),
-      { mode: "full-access", enforcedBy: "app" },
+      ...(hooks === copilot
+        ? [
+            { mode: "ask", enforcedBy: "agent" },
+            { mode: "auto", enforcedBy: "agent" },
+            { mode: "full-access", enforcedBy: "agent" },
+          ]
+        : [{ mode: "full-access", enforcedBy: "app" }]),
     ],
     capabilities:
       hooks === antigravity
         ? { ...noCapabilities, images: true, contextUsage: true }
         : hooks === copilot
-          ? { ...noCapabilities, commands: true, compact: true, contextUsage: true }
+          ? { ...noCapabilities, limits: true, commands: true, compact: true, contextUsage: true }
           : noCapabilities,
     state,
     version,

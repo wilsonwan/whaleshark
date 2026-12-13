@@ -1,0 +1,85 @@
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import type { Failure, Outcome } from "../sessions/project-actions";
+import { Button } from "../ui/Button";
+import { Revealed } from "../ui/Revealed";
+import type { ForgeSource } from "./source";
+import type { ForgeView } from "./navigation";
+
+export interface Access {
+  view: ForgeView;
+  redirect: (next: ForgeView) => void;
+  forge: ForgeSource;
+  current: () => boolean;
+  unavailable: (message: string) => void;
+}
+export const ForgeContext = createContext<Access | null>(null);
+export const useForge = () => useContext(ForgeContext)!;
+
+export function useRead() {
+  const { current, forge, unavailable } = useForge();
+  const serial = useRef(0);
+  const pending = useRef(false);
+  const [busy, showBusy] = useState(false);
+  function setBusy(next: boolean) {
+    pending.current = next;
+    showBusy(next);
+  }
+  const [error, setError] = useState<{ message: string; retry: () => void }>();
+  useLayoutEffect(
+    () => () => {
+      pending.current = false;
+      serial.current++;
+    },
+    [],
+  );
+  function cancel() {
+    serial.current++;
+    setBusy(false);
+    setError(undefined);
+  }
+  function read<T>(
+    request: () => Promise<Outcome<T>>,
+    accept: (value: T) => void,
+    recover?: (failure: Failure) => boolean,
+  ) {
+    async function attempt(account = false) {
+      if (!current()) return;
+      const id = ++serial.current;
+      const active = () => serial.current === id && current();
+      setBusy(true);
+      setError(undefined);
+      function problem(message: string, auth: boolean) {
+        setBusy(false);
+        setError({ message, retry: () => void attempt(auth) });
+      }
+      if (account) {
+        const checked = await forge.account({ refresh: true });
+        if (!active()) return;
+        if (!checked.ok) return problem(checked.failure.message, true);
+        if (checked.value.state !== "signed-in") return problem(checked.value.message, true);
+      }
+      const result = await request();
+      if (!active()) return;
+      setBusy(false);
+      if (result.ok) return accept(result.value);
+      const { code, message } = result.failure;
+      if (code === "not_on_forge") return unavailable(message);
+      if (!recover?.(result.failure))
+        problem(message, code === "forge_signed_out" || code === "forge_unavailable");
+    }
+    void attempt();
+  }
+  return {
+    read,
+    pending: () => pending.current,
+    busy,
+    cancel,
+    status: busy ? (
+      <p role="status">Loading…</p>
+    ) : error ? (
+      <div role="alert">
+        <Revealed controls text={error.message} /> <Button onClick={error.retry}>Try again</Button>
+      </div>
+    ) : null,
+  };
+}

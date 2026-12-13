@@ -23,6 +23,11 @@ enum class Part {
     EXPAND,
     CHOICES,
     START,
+    FILES,
+    DIFF,
+    RUN,
+    LOG,
+    MATCHES,
 }
 
 val ForgePage.incomplete
@@ -34,6 +39,7 @@ data class Browser(
     val repository: ForgeRepository? = null,
     val lists: Map<ForgeTab, BrowserList> = emptyMap(),
     val item: String? = null,
+    val selection: Selection = Selection(),
     val detail: ForgeDetail? = null,
     val staleSummary: ForgeRow? = null,
     val expanded: ForgeComment? = null,
@@ -43,6 +49,7 @@ data class Browser(
     val errors: Map<Part, Failure> = emptyMap(),
     val retired: Boolean = false,
     val version: Long = 0,
+    val proposalRevision: Long = 0,
 ) {
     val list
         get() = lists[tab] ?: BrowserList()
@@ -50,8 +57,24 @@ data class Browser(
     val row
         get() = list.page?.items?.find { it.key == item } ?: staleSummary
 
+    val commentPage
+        get() = detail?.commentPage ?: selection.pull?.commentPage
+
+    val wrongKind
+        get() =
+            if (selection.redirected || errors[Part.DETAIL]?.code != "not_found") null
+            else
+                when {
+                    tab == ForgeTab.ISSUES &&
+                        errors[Part.DETAIL]?.message == "#$item is a pull request." ->
+                        ForgeTab.PULLS
+                    tab == ForgeTab.PULLS &&
+                        errors[Part.DETAIL]?.message == "#$item is an issue." -> ForgeTab.ISSUES
+                    else -> null
+                }
+
     val moreComments
-        get() = detail?.commentPage?.let { it.next != null && it.items.size < 200 } == true
+        get() = commentPage?.let { it.next != null && it.items.size < 200 } == true
 }
 
 class ForgeStore(
@@ -92,6 +115,12 @@ class ForgeStore(
             mutable.value = value
         }
 
+    private var selected: Selection
+        get() = view.selection
+        set(value) {
+            view = view.copy(selection = value)
+        }
+
     private var search: Job? = null
     private val jobs = mutableMapOf<Part, Job>()
     private val retries = mutableMapOf<Part, () -> Unit>()
@@ -122,6 +151,7 @@ class ForgeStore(
             epoch != null &&
             snapshot.cursor?.epoch == epoch &&
             entity != null &&
+            project.codePointCount(0, project.length) in 1..200 &&
             snapshot.entities[key] == entity &&
             '\u0000' !in project
     }
@@ -149,7 +179,6 @@ class ForgeStore(
         if (!current() || source !== captured) return
         jobs.remove(part)?.cancel()
         retries.remove(part)
-        view = view.copy(busy = view.busy + part, errors = view.errors - part)
         val pending =
             scope.launch(start = CoroutineStart.LAZY) {
                 fun eligible() =
@@ -159,17 +188,18 @@ class ForgeStore(
                         version == state.value.version
                 val result = actions.forge(captured, call, ::eligible)
                 if (!eligible()) return@launch
-                jobs.remove(part)
                 view = view.copy(busy = view.busy - part)
                 if (!eligible()) return@launch
+                jobs.remove(part)
                 when (result) {
                     is SessionResult.Success -> accept(result.value)
                     is Failure -> {
                         if (result.code == "invalid_params" && "cursor" in call.params) {
                             if (part == Part.LIST) page()
+                            else if (part == Part.FILES) files(refresh = true)
                             else {
                                 invalidate(keepListError = true)
-                                issue(checkNotNull(view.detail).number, true)
+                                loadItem(true)
                             }
                             return@launch
                         }
@@ -179,6 +209,7 @@ class ForgeStore(
                 }
             }
         jobs[part] = pending
+        view = view.copy(busy = view.busy + part, errors = view.errors - part)
         pending.start()
     }
 
@@ -187,12 +218,18 @@ class ForgeStore(
             ->
             val next = account.login
             if (next == null) {
-                retries[Part.ACCOUNT] = { account(true, then) }
+                invalidate()
+                retries[Part.ACCOUNT] = ::refresh
                 val message =
                     cutMessage(serverText(checkNotNull(account.message))).replace('\n', ' ')
                 view =
                     view.copy(
                         login = null,
+                        detail = null,
+                        expanded = null,
+                        overflow = false,
+                        selection =
+                            Selection(redirected = selected.redirected, section = selected.section),
                         errors = view.errors + (Part.ACCOUNT to Failure(message)),
                     )
             } else {
@@ -214,19 +251,29 @@ class ForgeStore(
         val failure = view.errors[part] ?: return
         val repeat = retries[part] ?: return
         if (part != Part.ACCOUNT && failure.code in setOf("forge_unavailable", "forge_signed_out"))
-            account(true, repeat)
+            account(true) { if (retries[part] === repeat) repeat() }
         else repeat()
     }
+
+    private fun canReadChild() =
+        current() &&
+            connection != null &&
+            connection === source &&
+            view.login != null &&
+            listOf(Part.ACCOUNT, Part.DETAIL, Part.RUN).none {
+                it in view.busy || it in view.errors
+            }
 
     fun refresh() {
         if (connection == null) return
         invalidate()
+        selected.log?.let { selected = selected.copy(log = JobLog(it.job)) }
         account(true) { reload(true) }
     }
 
     private fun reload(refresh: Boolean) {
         if (refresh || view.list.page == null) page(refresh = refresh)
-        if (view.tab == ForgeTab.ISSUES) view.item?.toIntOrNull()?.let { issue(it, refresh) }
+        loadItem(refresh)
         if (refresh && view.choices != null) choices(true)
     }
 
@@ -237,6 +284,7 @@ class ForgeStore(
             view.copy(
                 tab = tab,
                 item = null,
+                selection = Selection(),
                 detail = null,
                 expanded = null,
                 overflow = false,
@@ -263,6 +311,7 @@ class ForgeStore(
             view.copy(
                 lists = view.lists + (view.tab to list),
                 item = null,
+                selection = Selection(),
                 detail = null,
                 expanded = null,
                 overflow = false,
@@ -361,20 +410,39 @@ class ForgeStore(
         view =
             view.copy(
                 item = id,
+                selection = Selection(),
                 detail = null,
                 expanded = null,
                 overflow = false,
                 staleSummary = null,
             )
-        if (view.tab == ForgeTab.ISSUES) issue(id.toInt(), false)
+        loadItem(false)
     }
 
     fun back(): Boolean {
         if (view.item == null) return false
+        when {
+            selected.log != null -> {
+                cancel(Part.LOG, Part.MATCHES)
+                selected = selected.copy(log = null)
+                return true
+            }
+            selected.path != null -> {
+                cancel(Part.DIFF, Part.EXPAND)
+                selected = selected.copy(path = null, diff = null)
+                return true
+            }
+            selected.runId != null && view.tab == ForgeTab.PULLS -> {
+                cancel(Part.RUN)
+                selected = selected.copy(runId = null, run = null, requestedJob = null)
+                return true
+            }
+        }
         invalidate(keepListError = true)
         view =
             view.copy(
                 item = null,
+                selection = Selection(),
                 detail = null,
                 expanded = null,
                 overflow = false,
@@ -419,22 +487,27 @@ class ForgeStore(
     }
 
     fun comments() {
-        val detail = view.detail ?: return
-        val first = detail.commentPage
+        val first = view.commentPage ?: return
+        val number = view.item?.toIntOrNull() ?: return
         if (!view.moreComments || Part.COMMENTS in view.busy || Part.DETAIL in view.busy) return
-        read(Part.COMMENTS, forgeComments(target, detail.number, first.next), ::comments) { result
-            ->
+        read(Part.COMMENTS, forgeComments(target, number, first.next), ::comments) { result ->
             val items = first.items + result.items
             val combined = ForgeComments(items.take(200), result.next)
             view =
-                view.copy(detail = detail.copy(commentPage = combined), overflow = items.size > 200)
+                view.copy(
+                    detail = view.detail?.copy(commentPage = combined),
+                    selection = selected.copy(pull = selected.pull?.copy(commentPage = combined)),
+                    overflow = items.size > 200,
+                )
         }
     }
 
     fun expand(id: String) {
         if (
             Part.DETAIL in view.busy ||
-                view.detail?.commentPage?.items?.none { it.id == id && it.cut } != false
+                (view.commentPage?.items.orEmpty() +
+                        selected.pull?.threads.orEmpty().flatMap { it.comments })
+                    .none { it.id == id && it.cut }
         )
             return
         read(Part.EXPAND, forgeComment(target, id), { expand(id) }) { result ->
@@ -450,10 +523,339 @@ class ForgeStore(
     }
 
     fun prepare(ready: (String) -> Unit) {
-        val number = view.detail?.number ?: return
-        if (Part.DETAIL in view.busy || Part.START in view.busy || view.login == null) return
-        read(Part.START, forgeStartText(target, number, "issue"), { prepare(ready) }) {
+        val number = view.detail?.number ?: selected.pull?.summary?.number ?: return
+        if (
+            !canReadChild() ||
+                Part.START in view.busy ||
+                selected.path != null ||
+                selected.runId != null
+        )
+            return
+        read(
+            Part.START,
+            forgeStartText(target, number, if (selected.pull != null) "pullRequest" else "issue"),
+            { prepare(ready) },
+        ) {
             ready(it.text)
         }
+    }
+
+    private fun cancel(vararg parts: Part) {
+        for (part in parts) {
+            jobs.remove(part)?.cancel()
+            retries.remove(part)
+        }
+        view = view.copy(errors = view.errors - parts.toSet(), busy = view.busy - parts.toSet())
+    }
+
+    private fun problem(part: Part, message: String, again: () -> Unit) {
+        retries[part] = again
+        view = view.copy(errors = view.errors + (part to Failure(message)))
+    }
+
+    fun switchKind() {
+        val tab = view.wrongKind ?: return
+        invalidate()
+        view =
+            view.copy(
+                tab = tab,
+                selection = Selection(redirected = true),
+                detail = null,
+                expanded = null,
+                overflow = false,
+                staleSummary = null,
+            )
+        reload(false)
+    }
+
+    private fun loadItem(refresh: Boolean) {
+        val id = view.item ?: return
+        when (view.tab) {
+            ForgeTab.ISSUES -> issue(id.toInt(), refresh)
+            ForgeTab.RUNS -> run(id, refresh)
+            ForgeTab.PULLS -> {
+                cancel(
+                    Part.COMMENTS,
+                    Part.EXPAND,
+                    Part.START,
+                    Part.FILES,
+                    Part.DIFF,
+                    Part.RUN,
+                    Part.LOG,
+                    Part.MATCHES,
+                )
+                read(
+                    Part.DETAIL,
+                    forgePullRequest(target, id.toInt(), true.takeIf { refresh }),
+                    { loadItem(refresh) },
+                ) { result ->
+                    if (repository(result.repository)) {
+                        page()
+                        return@read
+                    }
+                    val pull = result.pull
+                    if (pull.summary.key != id) {
+                        problem(Part.DETAIL, "The pull request number changed.") { loadItem(true) }
+                        return@read
+                    }
+                    val old = selected
+                    val same = old.pull?.summary?.headCommit == pull.summary.headCommit
+                    val check =
+                        pull.checks.find {
+                            same &&
+                                it.run != null &&
+                                it.run == old.runId &&
+                                it.job == old.requestedJob
+                        }
+                    view =
+                        view.copy(
+                            selection =
+                                Selection(
+                                    redirected = old.redirected,
+                                    pull = pull,
+                                    section = old.section,
+                                    path = old.path.takeIf { same },
+                                    runId = check?.run,
+                                    requestedJob = check?.job,
+                                    log = old.log.takeIf { same && check != null },
+                                ),
+                            expanded = null,
+                            overflow = false,
+                            staleSummary = null,
+                        )
+                    if (selected.section == PullTab.Files) files(refresh = refresh)
+                    selected.path?.let { diff(it, true) }
+                    selected.runId?.let { run(it, refresh) }
+                }
+            }
+        }
+    }
+
+    fun section(tab: PullTab) {
+        if (!canReadChild()) return
+        if (selected.pull == null) return
+        selected = selected.copy(section = tab)
+        if (tab == PullTab.Files && selected.files == null && Part.FILES !in view.busy) files()
+    }
+
+    fun moreFiles() {
+        if (!canReadChild()) return
+        if (Part.FILES !in view.busy) selected.files?.next?.let { files(it) }
+    }
+
+    private fun files(cursor: String? = null, refresh: Boolean = false) {
+        val number = selected.pull?.summary?.number ?: return
+        val old = selected.files.takeIf { cursor != null }
+        read(
+            Part.FILES,
+            forgeChangedFiles(target, number, cursor, true.takeIf { refresh }),
+            { files(cursor, refresh) },
+        ) { page ->
+            val remaining = 3000 - (old?.items?.size ?: 0) - (old?.unreadable ?: 0).toInt()
+            val items = old?.items.orEmpty() + page.items.take(remaining)
+            val skipped =
+                (old?.unreadable ?: 0) +
+                    minOf(page.unreadable, (remaining - page.items.size).coerceAtLeast(0).toLong())
+            selected =
+                selected.copy(
+                    files =
+                        ChangedFiles(
+                            items,
+                            page.next.takeIf {
+                                items.size + skipped < 3000
+                            },
+                            page.filesCapped || old?.filesCapped == true,
+                            skipped,
+                        )
+                )
+        }
+    }
+
+    private fun retireProposal() {
+        cancel(Part.START)
+        view = view.copy(proposalRevision = view.proposalRevision + 1)
+    }
+
+    fun openFile(path: String) {
+        if (!canReadChild()) return
+        if (selected.files?.items?.none { it.path == path } != false) return
+        retireProposal()
+        selected = selected.copy(path = path, diff = null)
+        diff(path, false)
+    }
+
+    private fun diff(path: String, refresh: Boolean) {
+        val number = selected.pull?.summary?.number ?: return
+        read(
+            Part.DIFF,
+            forgeFileDiff(target, number, path, true.takeIf { refresh }),
+            { diff(path, refresh) },
+        ) { result ->
+            if (result.diff.path == path) selected = selected.copy(diff = result)
+            else problem(Part.DIFF, "The file changed.") { diff(path, true) }
+        }
+    }
+
+    fun check(check: ForgeCheck) {
+        if (!canReadChild() || selected.runId != null) return
+        val id = check.run ?: return
+        if (check.job == null || selected.pull?.checks?.contains(check) != true) return
+        retireProposal()
+        cancel(Part.RUN, Part.LOG, Part.MATCHES)
+        selected = selected.copy(runId = id, requestedJob = check.job, run = null, log = null)
+        run(id, false)
+    }
+
+    private fun run(id: String, refresh: Boolean) {
+        if (!forgeReadId(id)) {
+            problem(Part.RUN, "This run identifier is unavailable.") { run(id, true) }
+            return
+        }
+        selected = selected.copy(runId = id)
+        read(Part.RUN, forgeRun(target, id, true.takeIf { refresh }), { run(id, refresh) }) { result
+            ->
+            if (repository(result.repository)) {
+                page()
+                return@read
+            }
+            if (result.run.summary.id != id) {
+                problem(Part.RUN, "The run changed.") { run(id, true) }
+                return@read
+            }
+            val job = selected.log?.job
+            selected = selected.copy(run = result.run, log = null)
+            if (
+                job != null &&
+                    (selected.requestedJob == job || result.run.jobs.any { it.id == job })
+            )
+                openLog(job, true)
+        }
+    }
+
+    fun openLog(job: String, refresh: Boolean = false) {
+        if (!canReadChild()) return
+        if (
+            selected.run == null ||
+                (job != selected.requestedJob && selected.run?.jobs?.none { it.id == job } != false)
+        )
+            return
+        cancel(Part.LOG, Part.MATCHES)
+        selected = selected.copy(log = JobLog(job))
+        if (!forgeReadId(job)) {
+            problem(Part.LOG, "This job identifier is unavailable.") { openLog(job, true) }
+            return
+        }
+        range(-200, 200, refresh)
+    }
+
+    private fun updateLog(change: (JobLog) -> JobLog) {
+        selected = selected.copy(log = selected.log?.let(change))
+    }
+
+    fun earlier() {
+        if (!canReadChild()) return
+        val first = selected.log?.page?.lines?.firstOrNull()?.line ?: return
+        if (first <= 1 || Part.LOG in view.busy) return
+        val start = maxOf(1, first - 1000)
+        range(start, (first - start).toInt(), before = first)
+    }
+
+    fun later() {
+        if (!canReadChild()) return
+        val page = selected.log?.page ?: return
+        val last = page.lines.lastOrNull()?.line ?: return
+        if (last >= page.total || Part.LOG in view.busy) return
+        range(last + 1, minOf(1000, page.total - last).toInt(), append = true)
+    }
+
+    private companion object {
+        const val WINDOW = 5000
+    }
+
+    private fun range(
+        from: Long,
+        count: Int,
+        refresh: Boolean = false,
+        before: Long? = null,
+        prefix: List<LogLine> = emptyList(),
+        append: Boolean = false,
+        hit: Int? = null,
+    ) {
+        val log = selected.log ?: return
+        val job = log.job
+        if (!forgeReadId(job)) return
+        val retry: () -> Unit =
+            if (before != null) ::earlier
+            else {
+                { range(from, count, refresh, append = append, hit = hit) }
+            }
+        read(Part.LOG, forgeLog(target, job, from, count, true.takeIf { refresh }), retry) { page ->
+            val start = if (from < 0) page.total - page.lines.size + 1 else from
+            if (
+                !page.contiguous(start, count) ||
+                    (page.lines.isEmpty() && (from > 0 || page.total > 0)) ||
+                    ((before != null || append) && page.total != log.page?.total)
+            ) {
+                problem(Part.LOG, "The log range did not advance. Refresh the log.", retry)
+                return@read
+            }
+            val lines =
+                when {
+                    before != null -> {
+                        val received = prefix + page.lines
+                        val next = from + page.lines.size
+                        val held = checkNotNull(log.page)
+                        val remaining = held.lines.take(WINDOW - received.size)
+                        if (next < before) {
+                            updateLog { it.copy(page = held.copy(lines = remaining)) }
+                            range(next, (before - next).toInt(), before = before, prefix = received)
+                            return@read
+                        }
+                        received + remaining
+                    }
+                    append -> log.page!!.lines.takeLast(WINDOW - page.lines.size) + page.lines
+                    else -> page.lines
+                }
+            updateLog {
+                it.copy(
+                    page = page.copy(lines = lines),
+                    index = hit ?: it.index,
+                    focus = if (hit != null) from else null,
+                    jump = it.jump + 1,
+                )
+            }
+        }
+    }
+
+    fun query(value: String) {
+        if (!canReadChild()) return
+        val log = selected.log ?: return
+        if (value == log.query || value.codePointCount(0, value.length) > 200 || '\u0000' in value)
+            return
+        cancel(Part.MATCHES)
+        if (log.page != null) cancel(Part.LOG)
+        updateLog { it.copy(query = value, hits = null, index = -1, focus = null) }
+    }
+
+    fun find() {
+        if (!canReadChild()) return
+        val log = selected.log ?: return
+        if (log.query.isEmpty() || !forgeReadId(log.job) || log.page == null) return
+        cancel(Part.LOG)
+        updateLog { it.copy(hits = null, index = -1, focus = null) }
+        read(Part.MATCHES, forgeLogSearch(target, log.job, log.query), ::find) { matches ->
+            updateLog { it.copy(hits = matches) }
+        }
+    }
+
+    fun jump(index: Int) {
+        if (!canReadChild()) return
+        val log = selected.log ?: return
+        val line = log.hits?.matches?.getOrNull(index) ?: return
+        cancel(Part.LOG)
+        updateLog { it.copy(focus = null) }
+        if (log.page?.lines?.any { it.line == line } == true)
+            updateLog { it.copy(index = index, focus = line, jump = it.jump + 1) }
+        else range(line, 200, hit = index)
     }
 }

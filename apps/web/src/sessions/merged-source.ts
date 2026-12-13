@@ -76,6 +76,7 @@ export function mergedSource(
   const connections = new Set<() => void>();
   const notifications = new Set<Receive>();
   let pending: { part: Part; item: Notification; first: boolean }[] = [];
+  const removedProjects = new Set<string>();
   const removed = new Set<string>();
   const retired = new Set<string>();
   let frame: number | undefined;
@@ -157,6 +158,7 @@ export function mergedSource(
         removed.delete(session.id);
       }
     }
+    for (const key of oldProjects.keys()) removedProjects.add(key);
     for (const key of oldSessions.keys()) removed.add(key);
     const settings = machines.find((m) => m.id === (filter ?? "local"))?.settings ?? null;
     const archived = archive.snapshot();
@@ -177,12 +179,13 @@ export function mergedSource(
       ...(before?.mcp !== mcp && { mcp: mcp ?? null }),
       projects: changedProjects,
       sessions: changedSessions,
-      removedProjects: [...oldProjects.keys()],
+      removedProjects: [...removedProjects],
       removedSessions: [...removed],
       ...(settings !== before?.settings && { settings }),
       ...(archivedCount !== before?.archivedCount && { archivedCount }),
       archived,
     };
+    removedProjects.clear();
     removed.clear();
     retired.clear();
     for (const listener of listeners) listener(change);
@@ -210,7 +213,12 @@ export function mergedSource(
     const source = create(row, slots);
     const controller = new AbortController();
     const translate = translated(row.id);
+    const identities = new Map<string, object>();
     const off = source.subscribe((change) => {
+      for (const id of change.removedProjects) {
+        identities.delete(id);
+        removedProjects.add(translate.key(id));
+      }
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();
     });
@@ -224,6 +232,15 @@ export function mergedSource(
     const part: Part = {
       source,
       translate,
+      projectIdentity(id) {
+        if (removedProjects.has(translate.key(id))) return;
+        let identity = identities.get(id);
+        if (!identity) {
+          identity = {};
+          identities.set(id, identity);
+        }
+        return identity;
+      },
       name: row.name,
       retired: controller.signal,
       ready: () => !controller.signal.aborted && ready(source.getConnection()),

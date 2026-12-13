@@ -64,6 +64,12 @@ if (
   process.exit(0);
 }
 
+if (hookArgs[0] === "--headless") {
+  const { playQuota } = await import("./acp-stand-in-quota.ts");
+  await playQuota(hookArgs);
+  process.exit(process.exitCode ?? 0);
+}
+
 if (hookArgs[0] === "usage") {
   const folder = process.cwd();
   if (
@@ -158,10 +164,17 @@ const title = hookArgs.includes("--isolated-title")
   : undefined;
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
-let selected = "one";
+let selected = startScript === "priced" ? "gpt-5.6-sol" : "one";
 let level = "low";
 let authenticated = false;
-const ids = ["one", "two", "three", "four", ...(copilot ? ["auto"] : [])];
+const ids = [
+  ...(startScript === "priced" ? [selected] : []),
+  "one",
+  "two",
+  "three",
+  "four",
+  ...(copilot ? ["auto"] : []),
+];
 function modelState() {
   const choices = ids.map((value) => ({
     value,
@@ -224,52 +237,69 @@ const modes = [
 
 function modeState(): Record<string, unknown> {
   if (copilot) {
-    const currentModeId = modeSet ?? "interactive";
-    const availableModes = [
-      "interactive",
-      "plan",
-      "autopilot",
-      ...(capabilities.has("judge") && startScript !== "modes-without-auto" ? ["assisted"] : []),
-    ]
-      .filter((id) => id !== "interactive" || startScript !== "autopilot")
-      .map((id) => ({ id, name: id }));
+    const currentModeId = modeSet ?? agentId;
+    const availableModes = ["Agent", "Plan", "Autopilot"]
+      .map((name) => ({ name, id: modeUri(name.toLowerCase()) }))
+      .filter(({ id }) => id !== agentId || startScript !== "autopilot");
     const modes = { currentModeId, availableModes };
     if (startScript === "no-config") return { modes };
-    const policy = ["sandbox", "allow_all"].map((id) => ({
-      id,
-      name: id,
-      type: "select",
+    const permissions = {
+      id: "allow_all",
+      name: "Permissions",
       category: "permissions",
-      options: ["off", "on"].map((value) => ({ value, name: value })),
-      currentValue:
-        id === "sandbox" &&
-        (startScript === "sandbox" ||
-          (startScript === "sandbox-selected" && currentModeId === "interactive"))
-          ? "on"
-          : "off",
-    }));
-    if (
-      startScript === "unknown-sandbox" ||
-      (startScript === "missing-selected" && currentModeId === "interactive")
-    )
-      policy.shift();
+      type: startScript === "not-select" ? "boolean" : "select",
+      currentValue: allowAll,
+      options: [
+        { value: "off", name: "Manual" },
+        { value: "auto", name: "Assisted" },
+        { value: "on", name: "Allow All" },
+      ].filter(
+        ({ value }) =>
+          !(startScript === "modes-without-auto" && value === "auto") &&
+          !(startScript === "no-on" && value === "on") &&
+          !(startScript === "no-off" && value === "off"),
+      ),
+    };
+    const policy =
+      startScript === "missing" || (startScript === "missing-selected" && currentModeId === agentId)
+        ? []
+        : startScript === "duplicate"
+          ? [permissions, permissions]
+          : [permissions];
     if (startScript === "no-mode") return { configOptions: policy };
     const selector = {
       id: "mode",
       name: "Mode",
       category: "mode",
       type: "select",
-      currentValue: startScript === "mismatch" ? "plan" : currentModeId,
+      currentValue: startScript === "mismatch" ? modeUri("plan") : currentModeId,
       options: availableModes.map(({ id, name }) => ({ value: id, name })),
     };
     return {
       modes,
       configOptions: [
         ...(capabilities.has("modes-only") ? [] : [selector]),
+        ...modelState().map((option, index) =>
+          conversation
+            ? option
+            : {
+                ...option,
+                id: index ? "reasoning_effort" : "model",
+                currentValue: index ? "medium" : corrected ? "two" : "unlisted",
+              },
+        ),
         ...policy,
-        ...(conversation
+        ...(["sandbox", "sandbox-off"].includes(startScript ?? "")
           ? [
-              ...modelState(),
+              {
+                ...permissions,
+                id: "sandbox",
+                currentValue: startScript === "sandbox" ? "on" : "off",
+              },
+            ]
+          : []),
+        ...(corrected || conversation
+          ? [
               {
                 id: "contextTier",
                 category: "other",
@@ -310,7 +340,7 @@ function createSession(): string {
   for (let number = readdirSync(sessionsFolder).length + 1; ; number++) {
     const id = standInSessionId(number);
     try {
-      writeFileSync(join(sessionsFolder, id), "0", { flag: "wx" });
+      writeFileSync(join(sessionsFolder, id), copilot ? "" : "0", { flag: "wx" });
       return id;
     } catch {
       continue;
@@ -344,14 +374,22 @@ interface Running {
 
 let running: Running | undefined;
 let prompted = false;
+const modeUri = (name: string) => "https://agentclientprotocol.com/protocol/session-modes#" + name;
+const agentId = modeUri("agent");
+let corrected = false;
+const confirmationScript = startScript?.replace(/^on-/u, "");
+let allowAll =
+  startScript === "start-auto"
+    ? "auto"
+    : startScript === "start-on" || startScript?.startsWith("on-")
+      ? "on"
+      : "off";
 let modeSet = copilot
-  ? startScript === "autopilot"
-    ? "autopilot"
-    : startScript === "plan" ||
-        startScript === "sandbox-selected" ||
-        startScript === "missing-selected"
-      ? "plan"
-      : "interactive"
+  ? startScript?.startsWith("autopilot")
+    ? modeUri("autopilot")
+    : startScript === "plan" || startScript === "missing-selected"
+      ? modeUri("plan")
+      : agentId
   : undefined;
 let interactive = !copilot;
 let initializeParams: unknown;
@@ -416,12 +454,15 @@ async function play(
             ? "commands"
             : conversation && !message
               ? "look"
-              : standInScriptName(message);
+              : grok && capabilities.has("usage")
+                ? "grok-usage"
+                : standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };
   running = turn;
   const turns = turnsOf(sessionId) ?? 0;
+  if (copilot && turns === 0) writeFileSync(join(sessionsFolder, sessionId), "0");
   const signal = deaf ? undefined : cancel.signal;
   const after: (() => Promise<void>)[] = [];
   let calls = 0;
@@ -433,7 +474,9 @@ async function play(
     blocks,
     model: () => selected + " " + (selected === "four" ? "none" : level),
     advance: (step) => signalFile("step-" + step, cancel.signal),
+    permission: () => allowAll,
     async reroute() {
+      corrected = true;
       selected = "three";
       level = "low";
       await player.update({
@@ -449,11 +492,11 @@ async function play(
     initialize: initializeParams,
     projectConfig,
     async changeMode(mode) {
-      modeSet = mode;
+      modeSet = copilot ? modeUri(mode) : mode;
       const confirmed = new Promise<void>((resolve) => {
         turn.restored = resolve;
       });
-      await player.update({ sessionUpdate: "current_mode_update", currentModeId: mode });
+      await player.update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
       await confirmed;
     },
     mode: () => modeSet,
@@ -496,13 +539,21 @@ async function play(
     if (!(error instanceof Cancelled)) throw error;
     outcome = { stopReason: "cancelled" };
   }
-  if (cancel.signal.aborted) outcome = { stopReason: "cancelled" };
+  if (cancel.signal.aborted && message !== "grok-usage after-cancel")
+    outcome = { stopReason: "cancelled", ...("usage" in outcome && { usage: outcome.usage }) };
   if (name === "steer-keep" && cancel.signal.aborted && kept) await sayKept(sessionId);
   running = undefined;
   writeFileSync(join(sessionsFolder, sessionId), String(turns + 1));
   await ("error" in outcome
     ? write({ jsonrpc: "2.0", id, error: outcome.error })
     : respond(id, outcome));
+  if (copilot && !turns && !corrected && !capabilities.has("modes-only") && !conversation) {
+    corrected = true;
+    await notify(sessionId, {
+      sessionUpdate: "config_option_update",
+      configOptions: modeState().configOptions,
+    });
+  }
   for (const run of after) await run();
 }
 
@@ -823,8 +874,16 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         requestedSchema: { type: "object", properties: { note: { type: "string" } } },
       });
     if (startScript === "trust-ask" || check || title === "early-permission") {
+      const trust = trustPermission(sessionId, process.cwd());
+      if (process.env.STAND_IN_USAGE) {
+        Object.assign(trust.toolCall.rawInput, {
+          login: "made-up-login",
+          padding: "x".repeat(700),
+        });
+        for (const option of trust.options) option.name = "private-option";
+      }
       const answer = await ask("session/request_permission", {
-        ...trustPermission(sessionId, process.cwd()),
+        ...trust,
         _meta: { requestId: id },
       });
       reportTitle("permission", { answer });
@@ -864,6 +923,8 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const sessionId = knownSession(params);
     if (startScript === "auth") return fail(id, -32000, authErrorText);
     if (sessionId === undefined) return sessionNotFound(id);
+    if (copilot && method === "session/load" && !statSync(join(sessionsFolder, sessionId)).size)
+      return sessionNotFound(id);
     if (check)
       await ask("session/request_permission", {
         ...trustPermission(sessionId, process.cwd()),
@@ -875,7 +936,12 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
-    if (conversation && params?.configId !== "mode" && method === "session/set_config_option") {
+    if (
+      conversation &&
+      params?.configId !== "allow_all" &&
+      params?.configId !== "mode" &&
+      method === "session/set_config_option"
+    ) {
       if (listing === "trust-ask") writeFileSync(join(sessionsFolder, "inspected"), "");
       if (listing === "inspect-wait") {
         writeFileSync(join(sessionsFolder, "inspecting"), "");
@@ -900,7 +966,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       )
         level = value;
       else return fail(id, -32602, "Unavailable");
-      if (startScript === "model-drift") modeSet = "plan";
+      if (startScript === "model-drift") modeSet = copilot ? modeUri("plan") : "plan";
       const { configOptions } = modeState();
       await notify(sessionId, { sessionUpdate: "config_option_update", configOptions });
       await respond(id, { configOptions });
@@ -908,7 +974,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     if (startScript === "mode-refused") return fail(id, -32602, modeRefusedText);
     if (startScript === "held-switch") await untilReleased();
-    modeSet = String(params?.modeId ?? params?.value);
+    if (copilot && params?.configId === "allow_all") {
+      if (confirmationScript !== "unconfirmed") allowAll = String(params.value);
+    } else modeSet = String(params?.modeId ?? params?.value);
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
     if (method === "session/set_mode") {
@@ -916,8 +984,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       await update({ sessionUpdate: "current_mode_update", currentModeId: modeSet });
     } else {
       const { configOptions } = modeState();
-      await update({ sessionUpdate: "config_option_update", configOptions });
-      if (startScript === "mode-error" && modeSet === "assisted")
+      if (confirmationScript === "update-only" || confirmationScript === "unconfirmed") {
+        await respond(id, {});
+        return update({ sessionUpdate: "config_option_update", configOptions });
+      }
+      if (confirmationScript !== "reply-only")
+        await update({ sessionUpdate: "config_option_update", configOptions });
+      if (copilot && startScript === "mode-error" && allowAll === "auto")
         return fail(id, -32603, startupErrorText);
       await respond(id, { configOptions });
     }

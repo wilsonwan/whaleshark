@@ -3,7 +3,7 @@ import { checkUsage } from "./codex-usage-check.ts";
 import { checkTools, CodexToolsLog } from "./codex-tools-check.ts";
 import { checkApprovals } from "./codex-approvals-check.ts";
 import { supportedRequests } from "../apps/server/src/codex-rpc.ts";
-import { checkConversation } from "./codex-conversation-check.ts";
+import { CheckFailure, checkConversation, checkModels } from "./codex-conversation-check.ts";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants as flags } from "node:fs";
@@ -12,7 +12,7 @@ import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { killProcessGroup } from "../apps/server/src/agent-process.ts";
 import { installedCodex } from "../apps/server/src/codex.ts";
-import { CodexMapping } from "../apps/server/src/codex-mapping.ts";
+
 import { maxSocketPathBytes, socketPathFor } from "../apps/server/src/paths.ts";
 import {
   logsFolderName,
@@ -69,7 +69,7 @@ export const defaultProbeMs = 30_000;
 
 const unreadablePrefix = "unreadable: ";
 const maxPages = 50;
-const maxReasonLength = 300;
+
 const codexModes = ["ask", "accept-edits", "auto", "full-access"].map((mode) => ({
   mode,
   enforcedBy: "agent",
@@ -164,14 +164,6 @@ export function checkAgentsList(agents: readonly ListedAgent[]): CheckResult {
     : { name, passed: false, reason: problems.join("; ") };
 }
 
-function describeFailure(items: readonly TimelineItem[], state: SessionState | undefined): string {
-  const failure = items.find((item) => item.kind === "turn-end" && item.outcome === "failed");
-  const base = `the state was ${state ?? "unknown"}`;
-  return failure?.kind === "turn-end" && failure.error !== undefined
-    ? `${base}; the turn failed: ${oneLine(failure.error)}`
-    : base;
-}
-
 export function checkCommand(
   items: readonly TimelineItem[],
   state: SessionState | undefined,
@@ -195,7 +187,7 @@ export function checkCommand(
         : "no command item that is done with exit code 0",
     );
   }
-  if (state !== "done") problems.push(describeFailure(items, state));
+  if (state !== "done") problems.push(`the state was ${state ?? "unknown"}, expected done`);
   return problems.length === 0
     ? { name, passed: true, reason: "a command item, done, with exit code 0" }
     : { name, passed: false, reason: problems.join("; ") };
@@ -245,7 +237,7 @@ export function checkResumeAfterRestart(
   const earlier = counted(before);
   const replayed = [...counted(replies)].filter(([key]) => earlier.has(key)).length;
   if (replayed > 0) problems.push(`${replayed} earlier item content(s) appear again`);
-  if (state !== "done") problems.push(describeFailure(after, state));
+  if (state !== "done") problems.push(`the state was ${state ?? "unknown"}, expected done`);
   return problems.length === 0
     ? {
         name,
@@ -279,6 +271,7 @@ export interface ProbeOptions {
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
   signal?: AbortSignal;
+  model?: string;
 }
 
 export type ProbeOutcome =
@@ -313,9 +306,7 @@ export function runProbe(options: ProbeOptions): Promise<ProbeOutcome> {
     if (options.signal?.aborted) abort();
     const send = (message: Fields) => child.stdin.write(`${JSON.stringify(message)}\n`);
     child.stdin.on("error", () => {});
-    child.once("error", (error) =>
-      finish({ kind: "failed", reason: `it could not be started: ${String(error)}` }),
-    );
+    child.once("error", () => finish({ kind: "failed", reason: "the probe could not start" }));
     child.once("close", () => {
       ended = true;
       finish({ kind: "failed", reason: "the process ended before it answered" });
@@ -342,6 +333,7 @@ export function runProbe(options: ProbeOptions): Promise<ProbeOutcome> {
             method: "thread/resume",
             params: {
               threadId: randomUUID(),
+              model: options.model,
               approvalPolicy: "never",
               sandbox: "danger-full-access",
               excludeTurns: true,
@@ -382,7 +374,7 @@ export function judgeProbe(outcome: ProbeOutcome): CheckResult {
   return {
     name,
     passed: begins,
-    reason: `error code ${JSON.stringify(outcome.code)}, message ${JSON.stringify(cut(outcome.message, maxReasonLength))}; begins with "${unknownThreadText}": ${begins ? "yes" : "no"}`,
+    reason: `error code ${typeof outcome.code === "number" ? outcome.code : "unknown"}; begins with "${unknownThreadText}": ${begins ? "yes" : "no"}`,
   };
 }
 
@@ -459,12 +451,10 @@ function named(value: unknown): string {
   return typeof value === "string" ? cut(value, 60) : "(none)";
 }
 
-function itemTypeOf(params: unknown): string {
-  const item = isFields(params) ? params.item : undefined;
-  return isFields(item) && typeof item.type === "string" ? cut(item.type, 60) : "(no type)";
-}
-
-export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally {
+export function tallyCodexDropped(
+  entries: readonly CodexLogEntry[],
+  counts: readonly string[] = [],
+): CodexTally {
   const tally: CodexTally = {
     droppedMethods: new Map(),
     droppedItemTypes: new Map(),
@@ -474,53 +464,29 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
     answers: [],
     threads: [],
   };
+  for (const line of counts) {
+    const match = /^Codex check count (\d+) (method|item|unreadable) (.+)$/u.exec(line);
+    if (!match) continue;
+    const map =
+      match[2] === "method"
+        ? tally.droppedMethods
+        : match[2] === "item"
+          ? tally.droppedItemTypes
+          : tally.unreadable;
+    const key = match[3]!;
+    map.set(key, (map.get(key) ?? 0) + Number(match[1]));
+  }
   const sessions = new Map<
     string,
-    {
-      mapping: CodexMapping;
-      reports: { count: number };
-      pending: Map<unknown, string>;
-      incoming: Map<unknown, string>;
-      beforeTurnId: Fields[] | undefined;
-      thread?: string;
-      compacting?: boolean;
-      steers: Set<string>;
-    }
+    { pending: Map<unknown, string>; incoming: Map<unknown, string> }
   >();
-  const note = (mapping: CodexMapping, reports: { count: number }, message: Fields) => {
-    const before = reports.count;
-    const method = String(message.method);
-    mapping.notification(method, message.params);
-    if (reports.count > before) return;
-    if (method === "item/completed" && itemTypeOf(message.params) === "contextCompaction") return;
-    bump(tally.droppedMethods, method);
-    if (method === "item/started" || method === "item/completed") {
-      bump(tally.droppedItemTypes, itemTypeOf(message.params));
-    }
-  };
   for (const { session, fromAdapter, message } of entries) {
     let held = sessions.get(session);
     if (!held) {
-      const reports = { count: 0 };
-      const steers = new Set<string>();
-      const mapping = new CodexMapping({
-        receipt: (id) => {
-          if (steers.delete(id)) reports.count++;
-        },
-        report: () => reports.count++,
-        drop: (reason) => bump(tally.unreadable, reason),
-      });
-      held = {
-        mapping,
-        reports,
-        steers,
-        pending: new Map(),
-        incoming: new Map(),
-        beforeTurnId: undefined,
-      };
+      held = { pending: new Map(), incoming: new Map() };
       sessions.set(session, held);
     }
-    const { mapping, reports, pending } = held;
+    const { pending } = held;
     const { id, method } = message;
     if (fromAdapter) {
       if (typeof method !== "string" || id === undefined) {
@@ -538,38 +504,9 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
       )
         continue;
       pending.set(id, method);
-      if (
-        method === "turn/steer" &&
-        isFields(message.params) &&
-        typeof message.params.clientUserMessageId === "string"
-      ) {
-        held.steers.add(message.params.clientUserMessageId);
-      }
-      if (method === "thread/compact/start") {
-        held.compacting = true;
-        mapping.turnStarting(true);
-      }
-      if (method === "turn/start") {
-        held.steers.clear();
-        mapping.turnStarting();
-        held.beforeTurnId = [];
-      }
       continue;
     }
     if (typeof method === "string") {
-      if (
-        method === "turn/started" &&
-        held.compacting &&
-        isFields(message.params) &&
-        message.params.threadId === held.thread &&
-        isFields(message.params.turn) &&
-        typeof message.params.turn.id === "string"
-      ) {
-        mapping.turnStarted(message.params.turn.id);
-        held.compacting = false;
-        continue;
-      }
-      if (method === "skills/changed") continue;
       if (id !== undefined) {
         if (supportedRequests.has(method)) held.incoming.set(id, method);
         else bump(tally.requests, method);
@@ -577,29 +514,17 @@ export function tallyCodexDropped(entries: readonly CodexLogEntry[]): CodexTally
         const name = held.incoming.get(message.params.requestId);
         if (name) bump(tally.handled, name);
         held.incoming.delete(message.params.requestId);
-      } else if (held.beforeTurnId !== undefined) held.beforeTurnId.push(message);
-      else note(mapping, reports, message);
+      }
       continue;
     }
     const answered = pending.get(id);
     pending.delete(id);
     const result = isFields(message.result) ? message.result : undefined;
-    if (answered === "thread/compact/start" && result) mapping.compactAcknowledged();
-    if (answered === "turn/start") {
-      const turn = isFields(result?.turn) ? result.turn : {};
-      if (typeof turn.id === "string") mapping.turnStarted(turn.id);
-      else mapping.turnRefused();
-      const early = held.beforeTurnId ?? [];
-      held.beforeTurnId = undefined;
-      for (const each of early) note(mapping, reports, each);
-      continue;
-    }
     if (result === undefined) continue;
     if (answered === "thread/start" || answered === "thread/resume") {
       const thread = isFields(result.thread) ? result.thread : {};
       if (typeof thread.id !== "string") continue;
-      held.thread = thread.id;
-      mapping.threadOpened(thread.id, result.model);
+
       tally.answers.push({
         session,
         method: answered,
@@ -660,7 +585,7 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`timed out after ${ms / 1000} seconds waiting for ${what}`)),
+      () => reject(new CheckFailure(`timed out after ${ms / 1000} seconds waiting for ${what}`)),
       ms,
     );
   });
@@ -674,6 +599,7 @@ async function within<T>(ms: number, what: string, work: Promise<T>): Promise<T>
 export interface CodexRunOptions {
   timing?: Timing;
   announce?: (name: string) => void;
+  model?: string;
 }
 
 export interface CodexChecksRun {
@@ -695,7 +621,9 @@ export async function runCodexChecks(
   view.applyEntities(directory.entities);
   const { project } = await client.call("projects.add", { path: projectPath });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const sessionId = await openSession(client, view, project.id, "full-access", timing, codexAgent);
+  const sessionId = await openSession(client, view, project.id, "full-access", timing, codexAgent, {
+    model: options.model,
+  });
   const { settledAfter, begin, recover, failed, plain } = turnTools(
     client,
     view,
@@ -704,13 +632,33 @@ export async function runCodexChecks(
     options.announce,
   );
   const results: CheckResult[] = [];
-  results.push(await plain("turn 1: a reply", prompts.reply, checkReply));
-  const { agents } = await client.call("agents.list", {});
-  results.push(checkAgentsList(agents));
-  const version = agents.find((agent) => agent.id === codexAgent)?.version ?? undefined;
-  results.push(await plain("turn 2: a command", prompts.command, checkCommand));
-  results.push(await stopTurn());
-  results.push(await plain("turn 4: an edit", prompts.edit, checkEdit));
+  async function step(name: string, work: () => Promise<CheckResult>) {
+    try {
+      results.push(await work());
+    } catch (error) {
+      if (view.aborted) throw error;
+      results.push({ name, passed: false, reason: "the request did not finish" });
+    }
+  }
+  const safeItems = (items: TimelineItem[]) =>
+    items.map((i) => (i.kind === "turn-end" ? { ...i, error: undefined } : i));
+  const reply = "turn 1: a reply";
+  await step(reply, () =>
+    plain(reply, prompts.reply, (items, state) => checkReply(safeItems(items), state)),
+  );
+  let version: string | undefined;
+  await step("turn 1: agents.list shows Codex", async () => {
+    const { agents } = await client.call("agents.list", {});
+    version = agents.find((agent) => agent.id === codexAgent)?.version ?? undefined;
+    return checkAgentsList(agents);
+  });
+  const command = "turn 2: a command";
+  await step(command, () => plain(command, prompts.command, checkCommand));
+  await step("turn 3: stop", stopTurn);
+  const edit = "turn 4: an edit";
+  await step(edit, () =>
+    plain(edit, prompts.edit, (items, state) => checkEdit(safeItems(items), state)),
+  );
   return {
     results,
     session: sessionId,
@@ -747,9 +695,14 @@ export async function runCodexChecks(
     } catch (error) {
       if (view.aborted) throw error;
       await recover(seq);
-      return failed(name, error);
+      return failed(
+        name,
+        error instanceof CheckFailure
+          ? error
+          : new CheckFailure("expected the stop to be answered and the turn stopped"),
+      );
     }
-    return checkStop(view.itemsAfter(since), view.state, streamed, elapsedMs);
+    return checkStop(safeItems(view.itemsAfter(since)), view.state, streamed, elapsedMs);
   }
 }
 
@@ -831,7 +784,13 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
   const out = (line: string) => print(privateCheck ? privateCheckLine(line) : line);
   const signals = options.signals ?? process;
   const env = options.env ?? process.env;
-  const serverEnv = { ...env, WHALESHARK_TERMINAL_HOST: "detached" };
+  const counts: string[] = [];
+  const diagnostics: Promise<void>[] = [];
+  const serverEnv = {
+    ...env,
+    WHALESHARK_CODEX_CHECK: options.tools ? "0" : "1",
+    WHALESHARK_TERMINAL_HOST: "detached",
+  };
   const configPath = codexConfigPath(env);
   const configBefore = await hashConfig(configPath, privateCheck);
   let view = new CheckView();
@@ -853,12 +812,19 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
   let connection: { client: ClientConnection; close: () => void } | undefined;
   const startListening = async (dataDir: string): Promise<RunningServer | undefined> => {
     const started = startServer(dataDir, serverEnv, log);
+    const stderr = started.child.stderr;
+    if (stderr) diagnostics.push(new Promise((resolve) => stderr.once("close", () => resolve())));
+    let partial = "";
+    started.child.stderr?.on("data", (chunk: string) => {
+      const lines = (partial + chunk).split("\n");
+      partial = cut(lines.pop() ?? "", 500);
+      for (const line of lines) if (line.startsWith("Codex check count ")) counts.push(line);
+    });
     current.server = started;
     const listening = await waitUntilListening(started, log, () => interrupted !== undefined);
     if (listening) return started;
     if (!interrupted && !privateCheck) {
-      out("The server did not start listening. The end of its log:");
-      for (const line of log.tail()) out(`  ${line}`);
+      out("The server did not start listening.");
     }
     return undefined;
   };
@@ -876,7 +842,9 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       );
       return 1;
     }
-    out(`The check could not run: ${error instanceof Error ? oneLine(error.message) : "unknown"}`);
+    out(
+      `The check could not run: ${error instanceof CheckFailure ? error.message : "the operation did not finish"}`,
+    );
     return 1;
   };
   try {
@@ -926,7 +894,13 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       };
       try {
         if (options.subagents)
-          await checkSubagents({ ...(await connect()), project, out, timing: options.timing });
+          await checkSubagents({
+            ...(await connect()),
+            project,
+            out,
+            timing: options.timing,
+            chosen: env.CHECK_MODEL,
+          });
         else if (options.usage)
           await checkUsage({
             ...(await connect()),
@@ -952,6 +926,8 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
           });
         else if (options.approvals)
           await checkApprovals({
+            chosen: env.CHECK_MODEL,
+            ask: options.ask,
             ...(await connect()),
             project,
             read,
@@ -961,6 +937,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
           });
         else
           await checkConversation({
+            chosen: env.CHECK_MODEL,
             ...(await connect()),
             project,
             read,
@@ -982,11 +959,8 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
                   ? "approvals"
                   : "conversation",
           passed: false,
-          reason: privateCheck
-            ? "a step failed or was interrupted"
-            : error instanceof Error
-              ? oneLine(error.message)
-              : "unknown error",
+          reason:
+            error instanceof CheckFailure ? error.message : "a step failed or was interrupted",
         });
       } finally {
         await finish();
@@ -1011,12 +985,11 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       else results.push({ ...same, reason: same.passed ? "same bytes" : "changed or unreadable" });
       reported = true;
       for (const result of results)
-        out(
-          `${result.passed ? "Pass" : "FAIL"} ${result.name}, ${summaryOnly && !result.passed ? "check failed" : result.reason}`,
-        );
+        out(`${result.passed ? "Pass" : "FAIL"} ${result.name}, ${result.reason}`);
       if (summaryOnly)
         return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
-      const tally = tallyCodexDropped(await read());
+      await Promise.all(diagnostics);
+      const tally = tallyCodexDropped(await read(), counts);
       if (options.approvals) {
         for (const line of [
           ...countLines("Handled requests", tally.handled),
@@ -1024,10 +997,20 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
         ])
           out(line);
       } else
-        for (const line of countLines("Dropped methods", tally.droppedMethods).slice(0, 50))
+        for (const line of [
+          ...countLines("Dropped methods", tally.droppedMethods),
+          ...countLines("Unreadable messages", tally.unreadable),
+        ])
           out(oneLine(line, 200));
       return interrupted ? interruptedCode() : results.every((result) => result.passed) ? 0 : 1;
     }
+    const first = await startListening(dataDir);
+    if (interrupted) return interruptedCode();
+    if (!first) return 1;
+    connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
+    const [choice] = await checkModels(connection.client, env.CHECK_MODEL, (line) =>
+      out("Running " + line),
+    );
     out("Running probe: resuming an unknown thread");
     const program = installedCodex(env as Record<string, string>);
     results.push(
@@ -1044,18 +1027,16 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
               env,
               timeoutMs: options.probeMs ?? defaultProbeMs,
               signal: stop.signal,
+              model: choice.model,
             }),
           ),
     );
     if (interrupted) return interruptedCode();
 
-    const first = await startListening(dataDir);
-    if (interrupted) return interruptedCode();
-    if (!first) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
     let run: CodexChecksRun;
     try {
       run = await runCodexChecks(connection.client, view, project, {
+        model: choice.model,
         timing: options.timing,
         announce: (name) => out(`Running ${name}`),
       });
@@ -1074,16 +1055,22 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     if (interrupted) return interruptedCode();
     if (!second) return 1;
     connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
-    try {
-      results.push(
-        await runCodexResumeCheck(connection.client, view, run.session, run.timeline, {
-          timing: options.timing,
-          announce: (name) => out(`Running ${name}`),
-        }),
-      );
-    } catch (error) {
-      return couldNotRun(error);
-    }
+    if (!run.results.at(-1)?.passed) out("Turn 5 resume unverified: the edit did not pass");
+    else
+      try {
+        results.push(
+          await runCodexResumeCheck(connection.client, view, run.session, run.timeline, {
+            timing: options.timing,
+            announce: (name) => out(`Running ${name}`),
+          }),
+        );
+      } catch {
+        results.push({
+          name: "turn 5: resume after a restart",
+          passed: false,
+          reason: "the resume request did not finish",
+        });
+      }
     connection.close();
     connection = undefined;
     results.push(await stopServer(second, "the server stops on SIGTERM after the restart"));
@@ -1091,6 +1078,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
 
     const configAfter = await hashConfig(configPath, privateCheck);
     results.push(checkConfigUnchanged(configPath, configBefore, configAfter));
+    await Promise.all(diagnostics);
     const reading = readCodexRawLog(await rawLogFiles());
     reported = true;
     for (const line of formatCodexReport({
@@ -1100,7 +1088,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       configBefore,
       configAfter,
       reading,
-      tally: tallyCodexDropped(reading.entries),
+      tally: tallyCodexDropped(reading.entries, counts),
     })) {
       out(line);
     }
