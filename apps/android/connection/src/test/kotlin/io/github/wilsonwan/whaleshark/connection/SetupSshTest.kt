@@ -336,6 +336,7 @@ class SetupSshTest {
                 assertEquals(CommandResult.Exited(0), it.step())
                 server.cutConnections()
                 server.awaitNoSessions()
+                ClientThreads.awaitNone()
                 assertEquals(CommandResult.CouldNotStart, it.step())
                 it.step()
             }
