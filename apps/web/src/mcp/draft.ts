@@ -1,4 +1,4 @@
-import { mcpDefinitionSchema, type McpServer } from "@whaleshark/protocol";
+import { mcpDefinitionSchema, type McpDefinition, type McpServer } from "@whaleshark/protocol";
 import { definition, fits, save } from "./definition";
 
 export interface Field {
@@ -17,7 +17,11 @@ export interface Draft {
 }
 
 export function draft(server?: McpServer): Draft {
-  const t = server && definition(server).transport;
+  return definitionDraft(server && definition(server));
+}
+
+export function definitionDraft(server?: McpDefinition): Draft {
+  const t = server?.transport;
   const http = t?.kind === "http";
   return {
     name: server?.name ?? "",

@@ -7,6 +7,8 @@ import {
   type SettingsChange,
 } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
+import { Revealed } from "../ui/Revealed";
+import { Switch } from "../ui/Switch";
 import { Input } from "../ui/Input";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 
@@ -111,6 +113,77 @@ function Limit({ limit, value }: { limit: (typeof limits)[number]; value: number
   );
 }
 
+const access = [
+  {
+    field: "agentSettingsAccess",
+    off: "default",
+    on: "widened",
+    name: "Let agents propose changes to protected settings",
+    description:
+      "Agents may then read the default permission mode, default project trust and three subagent limits and propose changes. Every change needs your approval, even in full access. Changing a default never changes a live mode or an existing project’s trust.",
+  },
+  {
+    field: "agentAnswerScope",
+    off: "started",
+    on: "any",
+    name: "Let agents answer ordinary questions from other sessions",
+    description:
+      "When off, agents can only answer sessions they launched directly. When on, they can also answer other sessions on this machine. Agents cannot answer themselves, act above their mode, or answer or dismiss approvals, secret requests, trust questions or person-only requests.",
+  },
+] as const;
+
+function Access({ item }: { item: (typeof access)[number] }) {
+  const source = useSource();
+  const connection = useConnection();
+  const { field, name, description, off, on } = item;
+  const value = useSourceState()?.settings?.[field];
+  const known = value === off || value === on;
+  const [pending, wait] = useState(false);
+  const [failure, report] = useState<string>();
+  const saving = useRef(false);
+  const disabled = pending || !known || !ready(connection);
+  async function change(checked: boolean) {
+    if (disabled || saving.current || actionState(source, connection)?.settings?.[field] !== value)
+      return;
+    saving.current = true;
+    wait(true);
+    report(undefined);
+    try {
+      const result = await source.updateSettings(
+        item.field === "agentSettingsAccess"
+          ? { agentSettingsAccess: checked ? item.on : item.off }
+          : { agentAnswerScope: checked ? item.on : item.off },
+      );
+      if (!result.ok) report("The machine refused this change.");
+    } catch {
+      report("Could not save this setting.");
+    } finally {
+      saving.current = false;
+      wait(false);
+    }
+  }
+  return (
+    <SettingsRow
+      name={name}
+      failure={failure}
+      description={
+        <span className="whitespace-normal">
+          {description} {!known && "Update this machine’s server to change this setting."}
+          {pending && <span role="status">Saving…</span>}
+        </span>
+      }
+      control={(id) => (
+        <Switch
+          aria-labelledby={id}
+          checked={value === on}
+          disabled={disabled}
+          onCheckedChange={(checked) => void change(checked)}
+        />
+      )}
+    />
+  );
+}
+
 export function AgentTools() {
   const settings = useSourceState()?.settings;
   const source = useSource();
@@ -120,6 +193,14 @@ export function AgentTools() {
     setTarget({ source, connection, key: target.key + 1 });
   return (
     <SettingsPageBody>
+      <p>
+        Machine{" "}
+        {connection.source === "server" ? (
+          <Revealed controls text={connection.machine ?? source.machineId ?? "Unavailable"} />
+        ) : (
+          "This computer"
+        )}
+      </p>
       <SettingsGroup title="Subagent limits">
         {limits.map((limit) => (
           <Limit
@@ -136,6 +217,17 @@ export function AgentTools() {
       {limits.some((limit) => settings?.[limit.field] === undefined) && (
         <p>This machine’s server is too old for these settings</p>
       )}
+      <SettingsGroup title="Agent access">
+        {access.map((item) => (
+          <Access key={target.key + item.field} item={item} />
+        ))}
+      </SettingsGroup>
+      <p className="text-small text-muted">
+        Even with both switches on, agent tools cannot read or change either switch, grant
+        themselves authority, manage MCP servers or their switches (including their own), import
+        servers, sign in or retrieve credentials. These rules apply to agent tools. A program
+        running as your user may still access your files.
+      </p>
     </SettingsPageBody>
   );
 }

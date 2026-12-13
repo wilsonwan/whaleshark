@@ -110,3 +110,83 @@ test("a new connection discards an edited limit even if blur precedes redraw", a
   });
   expect(update).not.toHaveBeenCalled();
 });
+
+test("access follows the machine, sends one field and waits for reported values", async () => {
+  const settings = {
+    kind: "settings",
+    id: "machine",
+    seq: 1,
+    data: { ...sampleSettings, defaultPermissionMode: "auto" },
+  } as const;
+  const { source, fake } = await liveSource({ entities: [settings] });
+  renderApp({ source });
+  await open();
+  const access = () => screen.getByRole("switch", { name: /propose changes/ });
+  const answer = () => screen.getByRole("switch", { name: /answer ordinary/ });
+  expect(screen.getByText(/Every change needs your approval, even in full access/)).toBeTruthy();
+  expect(screen.getByText(/cannot answer themselves/)).toBeTruthy();
+  expect(screen.getByText(/retrieve credentials/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain("personOnly");
+  expect(fake.waiting()).not.toContain("settings.update");
+  expect(access().getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(access());
+  fireEvent.click(access());
+  expect(access().getAttribute("aria-disabled")).toBe("true");
+  expect(access().getAttribute("aria-checked")).toBe("false");
+  expect(fake.requests.filter((r) => r.method === "settings.update").map((r) => r.params)).toEqual([
+    { agentSettingsAccess: "widened" },
+  ]);
+  await act(async () =>
+    fake.replyTo("settings.update", {
+      outcome: "error",
+      code: "invalid_params",
+      message: "refused",
+    }),
+  );
+  expect(screen.getByRole("alert").textContent).toMatch(/refused/);
+  fireEvent.click(answer());
+  expect(fake.requests.at(-1)?.params).toEqual({ agentAnswerScope: "any" });
+  await act(async () => fake.replyTo("settings.update", result({})));
+  expect(answer().getAttribute("aria-checked")).toBe("false");
+  act(() =>
+    fake.changed(1, "e1", 1, 2, [
+      {
+        ...settings,
+        seq: 2,
+        data: { ...settings.data, agentSettingsAccess: "widened", agentAnswerScope: "any" },
+      },
+    ]),
+  );
+  for (const el of [access(), answer()]) expect(el.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(access());
+  fireEvent.click(answer());
+  expect(fake.requests.filter((r) => r.method === "settings.update").map((r) => r.params)).toEqual([
+    { agentSettingsAccess: "default" },
+    { agentAnswerScope: "started" },
+  ]);
+  act(() => fake.setState({ state: "connecting", ...onLocal }));
+  expect(answer().getAttribute("aria-disabled")).toBe("true");
+});
+
+test("missing and unknown access values stay restrictive without writing defaults", async () => {
+  const source = createMockSource({ projects: [], sessions: [], settings: null });
+  const save = vi.spyOn(source, "updateSettings");
+  renderApp({ source });
+  await open();
+  for (const settings of [
+    null,
+    {
+      ...sampleSettings,
+      agentSettingsAccess: "future" as never,
+      agentAnswerScope: "future" as never,
+    },
+  ]) {
+    if (settings) act(() => source.put({ settings }));
+    expect(screen.getAllByText(/Update this machine/)).toHaveLength(2);
+    for (const control of screen.getAllByRole("switch")) {
+      expect(control.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(control);
+    }
+  }
+  expect(save).not.toHaveBeenCalled();
+});

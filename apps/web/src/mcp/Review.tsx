@@ -50,7 +50,10 @@ export function Review({ value }: { value: McpDefinition }) {
               </>
             )}
           </p>
-          <p>HTTP servers have no extra project trust check.</p>
+          <p>
+            Whaleshark may send data to this HTTP destination. HTTP servers have no extra project
+            trust check.
+          </p>
         </>
       )}
       {Object.entries(command ? t.env : t.headers).map(([key, value]) => (

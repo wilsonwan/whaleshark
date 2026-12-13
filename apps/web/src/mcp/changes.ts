@@ -1,0 +1,47 @@
+import { useSyncExternalStore } from "react";
+import { useSource, type SessionSource } from "../sessions/data";
+import type { Action, Directory, Target } from "./source";
+function changes() {
+  const pending = new Set<string>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  function set(key: string, busy: boolean) {
+    if (busy) pending.add(key);
+    else pending.delete(key);
+    version++;
+    for (const listener of listeners) listener();
+  }
+  return {
+    pending,
+    lost: new WeakSet<Directory>(),
+    unsupported: new Map<Action["method"], number | "sample">(),
+    set,
+    read: () => version,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+const stores = new WeakMap<SessionSource, ReturnType<typeof changes>>();
+
+export function useChanges() {
+  const source = useSource();
+  const store = stores.get(source) ?? changes();
+  stores.set(source, store);
+  useSyncExternalStore(store.subscribe, store.read, store.read);
+  return store;
+}
+export function current(source: SessionSource, target: Target, project?: string) {
+  return (
+    source.getConnection() === target.connection &&
+    source.getState()?.mcp === target.directory &&
+    (source.currentMcp?.(target, project) ?? true)
+  );
+}
+export function markLost(source: SessionSource, target: Target, store: ReturnType<typeof changes>) {
+  const directory = source.getState()?.mcp;
+  if (directory && source.getConnection() === target.connection) store.lost.add(directory);
+}
