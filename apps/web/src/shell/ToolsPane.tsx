@@ -27,7 +27,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     label: "Git",
     panel: (session) =>
       session ? (
-        <GitView key={session.id} session={session} />
+        <GitView key={JSON.stringify([session.id, session.worktree?.branch])} session={session} />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
           Open a session to see its Git status
@@ -39,7 +39,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     label: "Files",
     panel: (session) =>
       session ? (
-        <FilesView key={session.id} session={session} />
+        <FilesView key={JSON.stringify([session.id, session.worktree?.branch])} session={session} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
       ),

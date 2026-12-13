@@ -18,14 +18,13 @@ export function connectionId(status: ConnectionStatus) {
 
 function storesFor(source: FilesSource) {
   const transfers = new Transfers();
-  const stores = new Map<string, FilesStore>();
-  return (machine: string, id: string) => {
+  const stores = new Map<string, { branch?: string; store: FilesStore }>();
+  return (machine: string, id: string, branch?: string) => {
     const key = JSON.stringify([machine, id]);
-    let store = stores.get(key);
-    if (!store) {
-      store = new FilesStore(source, id, transfers);
-      stores.set(key, store);
-    }
+    const saved = stores.get(key);
+    if (saved && saved.branch === branch) return saved.store;
+    const store = new FilesStore(source, id, transfers);
+    stores.set(key, { branch, store });
     return store;
   };
 }
@@ -44,14 +43,21 @@ export function FilesProvider({ source, children }: { source?: FilesSource; chil
   }, [stores]);
   return <FilesContext.Provider value={stores}>{children}</FilesContext.Provider>;
 }
-export function useFiles(id: string) {
+export function useFiles(id: string, branch?: string) {
   const status = useConnection();
   const stores = useContext(FilesContext)!;
-  return { store: stores(machineOf(status), id), connection: connectionId(status) };
+  return { store: stores(machineOf(status), id, branch), connection: connectionId(status) };
 }
 function opened() {
   const session = openedSession();
-  return session && current?.(machineOf(session.source.getConnection()), session.session.id);
+  return (
+    session &&
+    current?.(
+      machineOf(session.source.getConnection()),
+      session.session.id,
+      session.session.worktree?.branch,
+    )
+  );
 }
 export const treeTarget = () =>
   document.querySelector<HTMLElement>('[data-files-tree] [tabindex="0"]') ??

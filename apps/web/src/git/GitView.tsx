@@ -241,7 +241,10 @@ function Body({
 export function GitView({ session }: { session: Session }) {
   const source = useGitSource();
   const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
-  const store = useMemo(() => gitStoreFor(source, session.id), [source, machine, session.id]);
+  const store = useMemo(
+    () => gitStoreFor(source, session.id, session.worktree?.branch),
+    [source, machine, session.id, session.worktree?.branch],
+  );
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
   const agent = agentRunning(session);

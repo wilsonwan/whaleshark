@@ -336,10 +336,12 @@ function useFocusRescue(
 }
 
 export function Shell({
+  gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
   desktopWindow?: DesktopWindow;
   pages?: DesktopPages;
@@ -461,7 +463,9 @@ export function Shell({
   );
   return (
     <PageProvider desktop={pages} session={shown?.session ?? null}>
-      <WorktreeDialogs view={shown?.session.id}>{layout}</WorktreeDialogs>
+      <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
+        {layout}
+      </WorktreeDialogs>
     </PageProvider>
   );
 }

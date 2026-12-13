@@ -108,6 +108,10 @@ export function focusWhenUncovered(element: HTMLElement) {
   else if (!document.querySelector('[role="dialog"]')) element.focus();
 }
 
+export function paletteInvoker() {
+  return current.palette ? returnFocus : focused();
+}
+
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();

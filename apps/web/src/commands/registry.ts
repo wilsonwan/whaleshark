@@ -1,3 +1,4 @@
+import { moveAvailable, moveOpened } from "../worktrees/move";
 import { showToolsTab } from "../shell/tools-tab";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files/context";
 import { dictationShortcut } from "../dictation/display";
@@ -219,6 +220,13 @@ export const commands: readonly Command[] = [
     words: ["theme", "mode", "color", "appearance", "automatic"],
     available: () => getAppearance().mode !== "system",
     run: () => setAppearance({ mode: "system" }),
+  },
+  {
+    id: "session.moveToWorktree",
+    title: "Move to worktree…",
+    available: moveAvailable,
+    run: moveOpened,
+    focusAfter: () => null,
   },
   {
     id: "session.stop",
