@@ -1196,3 +1196,149 @@ test.each(["approval", "denial", "full-access"] as const)(
       expect(judge(step, { ...observed, ...change }).passed).toBe(false);
   },
 );
+
+test("the approval subject, wire edit and timeline must each name just the expected file", () => {
+  const path = "/a/approved.txt";
+  const check = (input: object, call: object, tool = edit(path)) =>
+    judge("approval", {
+      ...done,
+      copilot: true,
+      items: [
+        approval(true, { kind: "tool", name: "Create file", input: JSON.stringify(input) }),
+        tool,
+      ],
+      entries: [
+        prompt(),
+        permission("", 1, { kind: "edit", ...call }),
+        decision("yes"),
+        completed(),
+      ],
+    }).passed;
+  const rawInput = { fileName: path };
+  const locations = [{ path }];
+  expect(check(rawInput, { rawInput })).toBe(true);
+  expect(check({ path }, { locations })).toBe(true);
+  for (const bad of [
+    { path, fileName: "/other" },
+    { fileName: "approved.txt" },
+    { fileName: "/elsewhere/approved.txt" },
+  ]) {
+    expect(check(bad, { rawInput: { path } })).toBe(false);
+    expect(check({ path }, { rawInput: bad, locations })).toBe(false);
+  }
+  expect(check({ path }, { rawInput: { path }, locations: [{ path: "other" }] })).toBe(false);
+  expect(
+    check({ path }, { rawInput: { path }, locations: [...locations, { path: "other" }] }),
+  ).toBe(false);
+  expect(check({ path }, { locations: [...locations, ...locations] })).toBe(false);
+  const generic = (input: object) =>
+    item({
+      kind: "tool",
+      status: "done",
+      duration: null,
+      tool: {
+        kind: "other",
+        name: "Create file",
+        input: JSON.stringify(input),
+        summary: null,
+        output: null,
+        outputTruncated: false,
+      },
+    });
+  expect(check(rawInput, { rawInput }, generic(rawInput))).toBe(true);
+  expect(check(rawInput, { rawInput }, generic({ path, fileName: "/other" }))).toBe(false);
+  const multiple = edit(path);
+  if (multiple.kind !== "tool" || multiple.tool.kind !== "edit") throw new Error();
+  multiple.tool.changes.push({ ...multiple.tool.changes[0]!, path: "other" });
+  expect(check({ path }, { rawInput: { path } }, multiple)).toBe(false);
+});
+
+test("only previously absent content can appear after the request, with every diff on target", () => {
+  const diff = { type: "diff", path: "/a/approved.txt", newText: "a" };
+  const check = (before: object, content: object[]) =>
+    judge("approval", {
+      ...done,
+      items: [approval(true), edit(diff.path)],
+      entries: [
+        prompt(),
+        permission("", 1, { kind: "edit", rawInput: { path: diff.path }, ...before }),
+        decision("yes"),
+        editUpdate({ content, status: "completed" }),
+      ],
+    }).passed;
+  expect(check({}, [{ ...diff, path: "/a/./approved.txt/" }])).toBe(true);
+  expect(check({}, [{ type: "content" }])).toBe(true);
+  expect(check({}, [diff, { ...diff, path: "elsewhere" }])).toBe(false);
+  expect(check({ content: [diff] }, [{ ...diff, newText: "b" }])).toBe(false);
+});
+
+test.each(["full-access", "switch"] as const)(
+  "Copilot %s requires a completed edit and honours every request",
+  (step) => {
+    const path = step === "switch" ? "switched.txt" : "full-access.txt";
+    const check = (events: AcpLogged[], exists = true) =>
+      judge(step, {
+        ...done,
+        exists,
+        copilot: true,
+        items: [edit(path)],
+        entries: [prompt(), ...events],
+      });
+    const start = editUpdate({
+      sessionUpdate: "tool_call",
+      kind: "edit",
+      rawInput: "patch",
+      status: "pending",
+    });
+    const end = editUpdate({ status: "completed", content: [{ type: "diff", path }] });
+    const request = permission(path);
+    const grant = decision("yes");
+    expect(check([start, end])).toMatchObject({
+      passed: true,
+      reason: "file created and edit done (no request)",
+    });
+    expect(check([start, request, grant, end])).toMatchObject({
+      passed: true,
+      reason: "file created and edit done (granted once)",
+    });
+    expect(check([start, end], false)).toMatchObject({
+      passed: false,
+      reason: "the file is missing",
+    });
+    for (const events of [
+      [start, request, end],
+      [start, permission("", 1, { kind: "edit" }), end],
+      [start, request, grant, permission(path), grant, end],
+      [start, request, end, grant],
+      [start, request, decision("no"), end],
+      [start, request, grant, permission(path, 3), decision("yes", 3), end],
+      [start, editUpdate({ kind: "edit", rawInput: { path }, status: "failed" })],
+      [start],
+      [
+        start,
+        editUpdate({
+          status: "completed",
+          content: [
+            { type: "diff", path },
+            { type: "diff", path: "other" },
+          ],
+        }),
+      ],
+    ])
+      expect(check(events).passed).toBe(false);
+    const failed = editUpdate({ kind: "edit", rawInput: { path }, status: "failed" });
+    expect(check([start, failed], false).reason).toContain("the file is missing");
+  },
+);
+
+test("a request-free edit cannot pass denial", () => {
+  const path = "denied.txt";
+  const verdict = judge("denial", {
+    ...done,
+    copilot: true,
+    items: [edit(path)],
+    entries: [prompt(), editUpdate({ kind: "edit", rawInput: { path }, status: "completed" })],
+  });
+  expect(verdict.passed).toBe(false);
+  expect(verdict.reason).toContain("the file was created");
+});

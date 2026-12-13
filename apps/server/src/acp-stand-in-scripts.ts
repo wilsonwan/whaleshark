@@ -244,6 +244,52 @@ const copilotOptions = [
   { optionId: "no", kind: "reject_once", name: "No" },
 ];
 
+async function copilotEdit(player: StandInPlayer, path: string) {
+  const fileName = join(player.folder, path);
+  const toolCallId = player.callId();
+  const call = { toolCallId, kind: "edit", status: "pending" };
+  await player.update({
+    sessionUpdate: "tool_call",
+    ...call,
+    title: "apply_patch",
+    rawInput: `*** Begin Patch\n*** Add File: ${fileName}\n+whaleshark\n*** End Patch`,
+  });
+  let allowed =
+    player.permission() === "on" && !player.environmentNames.includes("STAND_IN_AUTO_GRANT");
+  if (!allowed) {
+    const options = ["allow_once", "allow_always", "reject_once"].map((kind) => ({
+      kind,
+      optionId: kind,
+      name: kind,
+    }));
+    const answer = await player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall: {
+        ...call,
+        title: "Create file",
+        rawInput: {
+          fileName,
+          diff: `--- /dev/null\n+++ ${fileName}\n@@ -0,0 +1 @@\n+whaleshark\n`,
+        },
+        locations: [{ path: fileName }],
+      },
+      options,
+    });
+    allowed = chosenKind(answer, options) === "allow_once";
+  }
+  if (allowed) writeFileSync(fileName, "whaleshark", { flag: "wx" });
+  await player.update({
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status: allowed ? "completed" : "failed",
+    ...(allowed && {
+      content: [{ type: "diff", path: fileName, oldText: "", newText: "whaleshark" }],
+    }),
+  });
+  await say(player, [allowed ? "created" : "declined"], toolCallId);
+  return { stopReason: "end_turn" };
+}
+
 async function askTool(
   player: StandInPlayer,
   {
@@ -960,6 +1006,14 @@ export const standInScripts: Record<string, StandInScript> = {
         );
 
         return { stopReason: "end_turn" };
+      }
+      if (
+        !byCommand &&
+        player.args[0] === "--acp" &&
+        ["approved.txt", "denied.txt", "full-access.txt"].includes(path)
+      ) {
+        if (player.turns === 0) await player.reroute();
+        return copilotEdit(player, path);
       }
       return askTool(player, { command: byCommand ? command : "edit", path });
     }

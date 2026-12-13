@@ -1,5 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { isDeepStrictEqual } from "node:util";
 import { permissionChoice } from "../apps/server/src/acp-modes.ts";
@@ -112,10 +112,11 @@ function inputPath(input: unknown): unknown {
 }
 
 function targets(tool: ApprovalSubject | Tool, matches: (path: unknown) => boolean) {
-  if (tool.kind === "edit") return tool.changes.some((change) => matches(change.path));
+  if (tool.kind === "edit")
+    return tool.changes.length > 0 && tool.changes.every((change) => matches(change.path));
   if ((tool.kind !== "tool" && tool.kind !== "other") || !tool.input) return false;
   try {
-    return matches(inputPath(JSON.parse(tool.input)));
+    return editTargets({ rawInput: JSON.parse(tool.input) }, matches);
   } catch {
     return false;
   }
@@ -159,11 +160,22 @@ function permissionExchange(entries: readonly AcpLogged[], offer: AcpLogged) {
 
 function editTargets(call: Fields, matches: (path: unknown) => boolean) {
   const input = isFields(call.rawInput) ? call.rawInput : {};
-  const paths = [input.path, input.TargetFile, input.file_path, input.filePath].filter(
-    (path) => path !== undefined,
-  );
+  if ("fileName" in input && (typeof input.fileName !== "string" || !isAbsolute(input.fileName)))
+    return false;
+  const paths = [
+    input.path,
+    input.TargetFile,
+    input.file_path,
+    input.filePath,
+    input.fileName,
+  ].filter((path) => path !== undefined);
   if (!paths.every(matches)) return false;
   let found = paths.length > 0;
+  if (Array.isArray(call.locations)) {
+    if (!call.locations.every((location: unknown) => isFields(location) && matches(location.path)))
+      return false;
+    found ||= call.locations.length === 1;
+  }
   if (Array.isArray(call.content)) {
     for (const part of call.content) {
       if (!isFields(part) || part.type !== "diff") continue;
@@ -206,6 +218,7 @@ function actionDecision(
   if (!isFields(prompt.params) || !readId(prompt.params.sessionId)) return;
   const turn = operationEntries(entries, start);
   const calls = new Map<string, Fields>();
+  const requested = new Set<string>();
   let exchange: ReturnType<typeof permissionExchange>;
   let answered = false;
   let tool: string | undefined;
@@ -251,6 +264,7 @@ function actionDecision(
         ? isFields(current.rawInput) &&
           (current.rawInput.command ?? current.rawInput.CommandLine) === command
         : editTargets(current, matches));
+    if (permission && !command) requested.add(key);
     if (permission && match) {
       if (tool && (!withoutRequest || key !== tool)) return;
       if (exchange || finished || current.status === "completed" || current.status === "failed")
@@ -262,6 +276,7 @@ function actionDecision(
       continue;
     }
     if (withoutRequest && match && !tool) {
+      if (requested.has(key)) return;
       tool = key;
       answered = true;
       if (call.status === "completed" || call.status === "failed") finished = call.status;
@@ -279,7 +294,7 @@ function actionDecision(
           "title",
           "rawInput",
           "locations",
-          ...(command ? [] : ["content"]),
+          ...(command || previous.content === undefined ? [] : ["content"]),
           "_meta",
         ].every((field) => isDeepStrictEqual(current[field], previous[field]))
       )
@@ -289,6 +304,10 @@ function actionDecision(
         finished = call.status;
       }
     }
+  }
+  if (withoutRequest && !command) {
+    if (finished !== "completed") return;
+    return exchange ? (exchange.kind === "allow_once" ? "granted once" : undefined) : "no request";
   }
   if (withoutRequest) return !exchange || exchange.kind === "allow_once" ? finished : undefined;
   if (answered && exchange?.kind === (finished === "completed" ? "allow_once" : "reject_once"))
@@ -517,6 +536,7 @@ export function judge(
           note: "unverified: the agent used a command, so approval of an edit was not exercised",
         };
       }
+      let detail = "";
       if (step === "approval" || denied) {
         const approvals = actions.filter(
           (r) => r.details.kind === "approval" && targets(r.details.subject, matches),
@@ -535,12 +555,11 @@ export function judge(
           (step === "accept-edits" && entries.some((e) => e.message.method === permissionMethod))
         )
           problems.push("unexpected request");
-        if (
-          isCopilot &&
-          (step === "switch" || step === "full-access") &&
-          actionDecision(entries, matches) !== "allow_once"
-        )
-          problems.push("no matching one-off grant for the edit");
+        if (isCopilot && (step === "switch" || step === "full-access")) {
+          const decision = actionDecision(entries, matches, undefined, true);
+          if (!decision) problems.push("no matching completed edit with the expected permission");
+          else detail = " (" + decision + ")";
+        }
       }
       if (exists === denied) problems.push(denied ? "the file was created" : "the file is missing");
       if (
@@ -548,12 +567,16 @@ export function judge(
           (item) =>
             item.kind === "tool" &&
             item.status === (denied ? "declined" : "done") &&
-            (denied || item.tool.kind === "edit") &&
+            (denied || isCopilot || item.tool.kind === "edit") &&
             targets(item.tool, matches),
         )
       )
         problems.push(denied ? "no declined edit for the file" : "no completed edit for the file");
-      return result(step, problems, denied ? "declined, no file" : "file created and edit done");
+      return result(
+        step,
+        problems,
+        denied ? "declined, no file" : "file created and edit done" + detail,
+      );
     }
     case "question": {
       const question = requests.find((r) => r.details.kind === "question");
