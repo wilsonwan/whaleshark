@@ -17,6 +17,7 @@ import { testSignature } from "../../../../scripts/test-release-signature";
 import {
   checkInventory,
   inventoryName,
+  inventoryPath,
   removePayload,
   removePartial,
   verifyInventory,
@@ -283,4 +284,59 @@ test("exactly 256 KiB of inventory fits and one more byte fails packaging", asyn
   rmSync(inventory);
   renameSync(last, last + "z");
   await expect(writeInventory(app, version)).rejects.toThrow();
+});
+
+test("inventory diagnostics identify a redirected root without disclosing the path", async () => {
+  const alias = join(root, "alias");
+  symlinkSync(app, alias);
+  await expect(verifyInventory(alias, version)).rejects.toThrow(/^Invalid inventory root$/);
+});
+
+test.each(["server/node", "CON .txt", "lpt1  .log", "Aux .txt/file"])(
+  "reject the Windows payload name %s",
+  async (name) => {
+    if (name.includes("/")) mkdirSync(join(app, name.split("/")[0]));
+    writeFileSync(join(app, name), "x");
+    await expect(writeInventory(app, version)).rejects.toThrow();
+  },
+);
+
+test("the parser counts the inventory itself against 1 GiB before reading payload files", async () => {
+  await writeInventory(app, version);
+  const value = JSON.parse(readFileSync(inventory, "utf8")) as { files: Array<{ size: number }> };
+  const [first, ...rest] = value.files;
+  first.size = 1024 ** 3;
+  first.size -=
+    Buffer.byteLength(JSON.stringify(value)) + rest.reduce((sum, item) => sum + item.size, 0);
+  writeFileSync(inventory, JSON.stringify(value));
+  expect(check).toThrow("Invalid payload file type, link count or size");
+  first.size++;
+  writeFileSync(inventory, JSON.stringify(value));
+  expect(check).toThrow("Inventory exceeds payload limit");
+});
+
+test("the parser checks relative names before looking up their files", async () => {
+  await writeInventory(app, version);
+  const value = JSON.parse(readFileSync(inventory, "utf8")) as {
+    files: Array<{ name: string; size: number; sha256: string }>;
+  };
+  const entry = { name: "z/".repeat(255) + "zz", size: 1, sha256: sha("x") };
+  value.files.push(entry);
+  writeFileSync(inventory, JSON.stringify(value));
+  expect(check).toThrow("Incomplete inventory contents");
+  entry.name += "z";
+  writeFileSync(inventory, JSON.stringify(value));
+  expect(check).toThrow("Invalid inventory entry");
+});
+
+test("inventory paths count 32767 UTF-16 units including separators", () => {
+  const folder = "/" + "🦈".repeat(16381);
+  expect(inventoryPath(folder, "abc")).toHaveLength(32767);
+  expect(() => inventoryPath(folder, "abcd")).toThrow("Inventory path too long");
+});
+
+test("a missing inventory reports a fixed read failure", async () => {
+  await expect(verifyInventory(app, version)).rejects.toThrow(
+    /^Could not read the payload inventory$/,
+  );
 });

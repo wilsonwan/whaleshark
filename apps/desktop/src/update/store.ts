@@ -26,23 +26,30 @@ export interface WindowsAttempt {
   version: string;
   token: string;
   root: string;
-  folder: string;
-  installer: string;
+  folder?: string;
+  installer?: string;
   inventory?: string;
 }
 
+function id(value: unknown) {
+  return typeof value === "string" && /^\d+:\d+:\d+$/.test(value);
+}
+
 function validWindows(value: WindowsAttempt) {
+  if (
+    !value ||
+    !newer(value.version, value.source) ||
+    !id(value.root) ||
+    typeof value.token !== "string" ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.token)
+  )
+    return false;
+  const count = Object.keys(value).length;
+  if (count === 4) return true;
+  if (!id(value.folder) || !id(value.installer)) return false;
+  if (count === 6) return true;
   return (
-    value &&
-    newer(value.version, value.source) &&
-    typeof value.token === "string" &&
-    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.token) &&
-    [value.root, value.folder, value.installer].every(
-      (id) => typeof id === "string" && /^\d+:\d+:\d+$/.test(id),
-    ) &&
-    (value.inventory === undefined ||
-      (typeof value.inventory === "string" && /^[a-f0-9]{64}$/.test(value.inventory))) &&
-    Object.keys(value).length === (value.inventory ? 7 : 6)
+    count === 7 && typeof value.inventory === "string" && /^[a-f0-9]{64}$/.test(value.inventory)
   );
 }
 
@@ -57,7 +64,6 @@ interface Saved {
 const limit = 16384;
 
 function validAttempt(value: Attempt) {
-  const id = (value: unknown) => typeof value === "string" && /^\d+:\d+:\d+$/.test(value);
   return (
     value &&
     Object.keys(value).length === 7 &&

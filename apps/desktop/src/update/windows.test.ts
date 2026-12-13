@@ -1,3 +1,7 @@
+import type { BrowserWindow, IpcMain } from "electron";
+import { startInstance } from "../instance";
+import { updateBridge } from "./bridge";
+import { updates } from "./channels";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
@@ -27,7 +31,12 @@ import { WindowsInstall, inside } from "./windows-selection";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, renameSync: vi.fn(fs.renameSync) };
+  return {
+    ...fs,
+    mkdirSync: vi.fn(fs.mkdirSync),
+    renameSync: vi.fn(fs.renameSync),
+    unlinkSync: vi.fn(fs.unlinkSync),
+  };
 });
 
 const digest = (data: string) => createHash("sha256").update(data).digest("hex");
@@ -115,6 +124,8 @@ afterEach(() => {
   for (const instance of instances.splice(0)) instance.stop();
   vi.useRealTimers();
   vi.mocked(renameSync).mockReset();
+  vi.mocked(unlinkSync).mockReset();
+  vi.mocked(mkdirSync).mockReset();
   expect(readFileSync(join(root, exe), "utf8")).toBe(first);
   rmSync(home, { recursive: true, force: true });
 });
@@ -180,9 +191,12 @@ test.each(["restart", "preload", "commit", "changed", "interrupted"])(
       failure === "restart" ? "normal" : "interrupted",
     );
     expect(store.read().windows).toBeUndefined();
-    if (failure === "changed")
-      expect(readFileSync(join(initial.payload(next), exe), "utf8")).toBe("other");
-    else {
+    if (failure === "changed") {
+      const stage = readdirSync(root).find((name) => name.startsWith(".stage-"))!;
+      expect(readFileSync(join(root, stage, next, exe), "utf8")).toBe("other");
+      await applyWindows(windows(), store, offer(), signal, actions());
+      expect(restart).toHaveBeenCalledTimes(2);
+    } else {
       expect(existsSync(initial.container(next))).toBe(false);
       restart.mockReset();
       await applyWindows(windows(), store, offer(), signal, actions());
@@ -262,7 +276,7 @@ test.each(["extraction", "list", "missing", "collision", "cancel", "replaced", "
       await extract(path, signal);
       if (failure === "collision") mkdirSync(initial.container(next));
       if (failure === "cancel") abort.abort();
-      if (failure === "replaced") renameSync(dirname(path), dirname(path) + ".old");
+      if (failure === "replaced") renameSync(dirname(path), join(home, "moved"));
       if (failure === "journal") store.save({ windows: undefined });
     });
     if (failure === "list") chosen.serverDigest = digest("wrong");
@@ -291,22 +305,7 @@ test("the active selection refuses malformed, linked, oversized and unverified t
 
 test("the Windows controller waits for both pages before download and restart and refuses replay", async () => {
   const update = windows();
-  const feed = {
-    check: vi.fn(async () => offer()),
-    image: vi.fn(
-      async (_offer: unknown, _signal: AbortSignal, receive: Parameters<Handoff["receive"]>[0]) =>
-        actions().receive(receive),
-    ),
-  };
-  const app = new Updates({
-    version: first,
-    store,
-    feed,
-    windows: update,
-    eligible: () => true,
-    restart,
-  });
-  instances.push(app);
+  const { app, feed } = controller(update);
   let waited!: () => void;
   const waiting = new Promise<void>((resolve) => {
     waited = resolve;
@@ -402,7 +401,7 @@ test.each(["download", "extracted", "before rename", "after rename"])(
   async (step) => {
     const update = windows();
     const handoff = actions();
-    const unrelated = join(root, ".stage-unrelated");
+    const unrelated = join(root, ".stage-00000000-0000-0000-0000-000000000000");
     mkdirSync(unrelated);
     const recover = () => {
       expect(reopen().target()).toBeUndefined();
@@ -437,7 +436,7 @@ test.each(["download", "extracted", "before rename", "after rename"])(
       });
     await expect(applyWindows(update, store, offer(), signal, handoff)).rejects.toThrow();
     expect(readdirSync(root).filter((name) => name.startsWith(".stage-"))).toEqual([
-      ".stage-unrelated",
+      ".stage-00000000-0000-0000-0000-000000000000",
     ]);
     expect(existsSync(initial.container(next))).toBe(false);
     expect(reopen().target()).toBeUndefined();
@@ -469,4 +468,300 @@ test("the platform requires a local drive and a recognised per-user install", as
   rmSync(join(root, "server"), { recursive: true });
   unlinkSync(join(root, "Uninstall Whaleshark.exe"));
   expect(() => reopen()).toThrow();
+});
+
+test("verify installed bytes before receiving the installer", async () => {
+  writeFileSync(join(root, "resources/app.asar"), "changed");
+  const handoff = actions();
+  const receive = vi.spyOn(handoff, "receive");
+  await expect(applyWindows(windows(), store, offer(), signal, handoff)).rejects.toThrow();
+  expect(receive).not.toHaveBeenCalled();
+});
+
+test("unexpected files beside the installed client disable updates", () => {
+  writeFileSync(join(root, "other.exe"), "other");
+  expect(() => initial.current()).toThrow();
+});
+
+test("a change during the pending write prevents restart", async () => {
+  const save = store.save.bind(store);
+  vi.spyOn(store, "save").mockImplementation((change) => {
+    save(change);
+    if (change.windows?.inventory)
+      writeFileSync(
+        join(root, ".stage-" + change.windows.token, next, "resources/app.asar"),
+        "changed",
+      );
+  });
+  await expect(applyWindows(windows(), store, offer(), signal, actions())).rejects.toThrow();
+  expect(restart).not.toHaveBeenCalled();
+});
+
+test.each(["missing executable", "temporary failure", "second update"])(
+  "retry after interrupted cleanup (%s)",
+  async (kind) => {
+    let current = initial;
+    const version = kind === "second update" ? "1.2.0" : next;
+    if (kind === "second update") {
+      await applyWindows(windows(), store, offer(), signal, actions());
+      current = reopen(next, store.read().windows!.token);
+      current.recover(store, () => true);
+    }
+    await applyWindows(windows(current, version), store, offer(version), signal, actions());
+    const target = join(initial.payload(version), exe);
+    if (kind === "temporary failure")
+      vi.mocked(unlinkSync).mockImplementationOnce(() => {
+        throw Error("busy");
+      });
+    else unlinkSync(target);
+    expect(reopen(current.version).recover(store, () => true)).toBe("interrupted");
+    expect(reopen().target() ?? initial.entry).toBe(current.running);
+    await applyWindows(
+      windows(reopen(current.version), version),
+      store,
+      offer(version),
+      signal,
+      actions(),
+    );
+    expect(readFileSync(target, "utf8")).toBe(version);
+  },
+);
+
+test("a crash immediately after stage creation is reported on reopening", async () => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  let result: string | undefined;
+  vi.mocked(mkdirSync).mockImplementation((path, options) => {
+    const created = fs.mkdirSync(path, options);
+    if (String(path).startsWith(join(root, ".stage-"))) {
+      result = reopen().recover(store, () => true);
+      throw Error("crash");
+    }
+    return created;
+  });
+  await expect(applyWindows(windows(), store, offer(), signal, actions())).rejects.toThrow();
+  expect(result).toBe("interrupted");
+});
+
+function controller(update: WindowsUpdate, eligible = () => true) {
+  const feed = {
+    check: vi.fn(async () => offer()),
+    image: vi.fn(
+      async (_offer: unknown, _signal: AbortSignal, receive: Parameters<Handoff["receive"]>[0]) =>
+        actions().receive(receive),
+    ),
+  };
+  const app = new Updates({
+    version: update.install.version,
+    store,
+    feed,
+    windows: update,
+    eligible,
+    restart,
+  });
+  instances.push(app);
+  return { app, feed };
+}
+
+test("a pending update remains visible when the drive check fails", async () => {
+  await applyWindows(windows(), store, offer(), signal, actions());
+  const update = windows(reopen());
+  update.local.mockResolvedValue(false);
+  const { app } = controller(update);
+  await app.loaded(() => {});
+  expect(app.snapshot()).toMatchObject({ canDownload: false, problem: "interrupted" });
+  expect(store.read().windows).toBeDefined();
+});
+
+test("a failed preload releases the candidate instance and returns to the working client once", async () => {
+  await applyWindows(windows(), store, offer(), signal, actions());
+  restart.mockClear();
+  const candidate = reopen(next, store.read().windows!.token);
+  const { app } = controller(windows(candidate));
+  let locked = false;
+  const start = () =>
+    startInstance(
+      {
+        commandLine: { hasSwitch: () => false, getSwitchValue: () => "", appendSwitch: vi.fn() },
+        setPath: vi.fn(),
+        getPath: () => home,
+        setDesktopName: vi.fn(),
+        setAppUserModelId: vi.fn(),
+        on: vi.fn(),
+        requestSingleInstanceLock: () => {
+          if (locked) return false;
+          locked = true;
+          return true;
+        },
+      },
+      { kind: "default" },
+      () => undefined,
+      () => {
+        throw Error("second instance");
+      },
+      platformFor("win32"),
+    );
+  start();
+  expect(start).toThrow("second instance");
+  const ipc = Object.assign(new EventEmitter(), { handle: vi.fn() });
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: {},
+    isDestroyed: () => false,
+    isLoadingMainFrame: () => false,
+    send: vi.fn(),
+  });
+  const window = { webContents: contents, isDestroyed: () => false };
+  updateBridge(ipc as unknown as IpcMain, app)(window as unknown as BrowserWindow);
+  contents.emit("did-navigate");
+  const event = { sender: contents, senderFrame: contents.mainFrame, returnValue: undefined };
+  ipc.emit(updates.attach, event);
+  expect(event.returnValue).toBe(1);
+  contents.emit("preload-error");
+  contents.emit("did-finish-load");
+  restart.mockImplementation(() => {
+    locked = false;
+  });
+  await app.loaded(() => {});
+  expect(restart).toHaveBeenCalledExactlyOnceWith(initial.entry);
+  expect(reopen().target()).toBeUndefined();
+  start();
+  const working = controller(windows(reopen())).app;
+  working.page(
+    () => true,
+    () => {},
+  );
+  await working.loaded(() => {});
+  expect(working.snapshot()).toMatchObject({ canDownload: true, problem: "interrupted" });
+  expect(restart).toHaveBeenCalledOnce();
+});
+
+test("eligibility lost after checking prevents the Windows transfer", async () => {
+  const { app, feed } = controller(windows(), () => false);
+  app.page(
+    () => true,
+    () => {},
+  );
+  await app.loaded(() => {});
+  await app.check();
+  await app.download(next, 1);
+  expect(feed.image).not.toHaveBeenCalled();
+  expect(app.snapshot().kind).toBe("failed");
+});
+
+test.each(["stream", "declared", "short", "count", "extra", "swapped"])(
+  "reject an invalid installer transfer or stage (%s)",
+  async (kind) => {
+    const update = windows();
+    const handoff = actions();
+    const progress = vi.spyOn(handoff, "progress");
+    handoff.receive = async (receive) =>
+      receive(
+        Buffer.from(bytes),
+        bytes.length + (kind === "count" ? 1 : 0),
+        kind === "stream"
+          ? undefined
+          : bytes.length + (kind === "short" || kind === "declared" ? 1 : 0),
+      );
+    if (kind === "extra")
+      handoff.verifying = () =>
+        writeFileSync(join(root, ".stage-" + store.read().windows!.token, "extra"), "keep");
+    if (kind === "swapped") {
+      const extract = update.extract.getMockImplementation()!;
+      update.extract.mockImplementation(async (path, signal) => {
+        await extract(path, signal);
+        renameSync(path, join(home, "original"));
+        writeFileSync(path, bytes);
+      });
+    }
+    const limit =
+      kind === "stream" ? bytes.length - 1 : kind === "short" ? bytes.length + 1 : bytes.length;
+    await expect(applyWindows(update, store, offer(), signal, handoff, limit)).rejects.toThrow();
+    if (["count", "declared", "stream"].includes(kind)) expect(progress).not.toHaveBeenCalled();
+    expect(update.extract).toHaveBeenCalledTimes(kind === "swapped" ? 1 : 0);
+    expect(restart).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["root", "folder", "token"] as const)(
+  "activation requires the original %s",
+  async (field) => {
+    await applyWindows(windows(), store, offer(), signal, actions());
+    const attempt = store.read().windows!;
+    const candidate = reopen(next, attempt.token);
+    store.save({
+      windows: {
+        ...attempt,
+        [field]: field === "token" ? "00000000-0000-0000-0000-000000000000" : "9:8:7",
+      },
+    });
+    expect(() => candidate.recover(store, () => true)).toThrow();
+    expect(reopen().target()).toBeUndefined();
+    if (field === "folder") {
+      initial.recover(store, () => true);
+      expect(readFileSync(candidate.running, "utf8")).toBe(next);
+    }
+  },
+);
+
+test("selection reads stop at 1024 bytes before parsing", () => {
+  writeFileSync(initial.selection, "!".repeat(1024));
+  expect(() => initial.read()).toThrow(SyntaxError);
+  writeFileSync(initial.selection, "!".repeat(1025));
+  expect(() => initial.read()).toThrow("Expected a small regular file");
+});
+
+test("a busy candidate folder retains its ownership record until a fresh retry", async () => {
+  await applyWindows(windows(), store, offer(), signal, actions());
+  const attempt = store.read().windows;
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw Error("locked");
+  });
+  expect(reopen().recover(store, () => true)).toBe("interrupted");
+  expect(store.read().windows).toEqual(attempt);
+  await applyWindows(windows(), store, offer(), signal, actions());
+  expect(store.read().windows?.token).not.toBe(attempt?.token);
+  expect(restart).toHaveBeenCalledTimes(2);
+});
+
+test("a missing receipt cannot reserve the version after an interrupted launch", async () => {
+  await applyWindows(windows(), store, offer(), signal, actions());
+  unlinkSync(join(initial.container(next), "verified"));
+  expect(reopen().recover(store, () => true)).toBe("interrupted");
+  await applyWindows(windows(), store, offer(), signal, actions());
+  expect(restart).toHaveBeenCalledTimes(2);
+});
+
+test("a sibling added during extraction prevents handoff and survives cleanup", async () => {
+  const update = windows();
+  const extract = update.extract.getMockImplementation()!;
+  let extra = "";
+  update.extract.mockImplementation(async (path, signal) => {
+    await extract(path, signal);
+    extra = join(dirname(path), "extra");
+    writeFileSync(extra, "keep");
+  });
+  await expect(applyWindows(update, store, offer(), signal, actions())).rejects.toThrow();
+  expect(restart).not.toHaveBeenCalled();
+  expect(readFileSync(extra, "utf8")).toBe("keep");
+});
+
+test("a crash after deleting the first candidate file permits a fresh download", async () => {
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  await applyWindows(windows(), store, offer(), signal, actions());
+  const attempt = store.read().windows!;
+  let removed = "";
+  vi.mocked(unlinkSync).mockImplementationOnce((path) => {
+    fs.unlinkSync(path);
+    removed = String(path);
+    throw Error("interrupted");
+  });
+  vi.spyOn(store, "save").mockImplementationOnce(() => {
+    throw Error("interrupted");
+  });
+  expect(() => reopen().recover(store, () => true)).toThrow("interrupted");
+  expect(removed).toBe(join(root, ".stage-" + attempt.token, next, exe));
+  expect(store.read().windows).toEqual(attempt);
+  expect(reopen().recover(store, () => true)).toBe("interrupted");
+  expect(existsSync(join(root, ".stage-" + attempt.token))).toBe(false);
+  await applyWindows(windows(reopen()), store, offer(), signal, actions());
+  expect(restart).toHaveBeenCalledTimes(2);
 });

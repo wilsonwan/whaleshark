@@ -20,7 +20,7 @@ import type { Spawn } from "../ssh/run-limited";
 import { newer, type Offer } from "./feed";
 import { Collision, Mismatch, type Handoff } from "./images";
 import { identity } from "./installation";
-import { verifyInventory } from "./inventory";
+import { verifyInventory, verifyInventorySync } from "./inventory";
 import type { UpdateStore, WindowsAttempt } from "./store";
 import { directory, inside, regular, WindowsInstall } from "./windows-selection";
 
@@ -102,6 +102,19 @@ async function verifyInstaller(
     throw new Mismatch();
 }
 
+function stageContents(folder: string, ...names: string[]) {
+  const expected = new Set(names);
+  const entries = opendirSync(folder);
+  try {
+    for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
+      if (!expected.delete(entry.name)) throw new Collision();
+    }
+    if (expected.size) throw Error();
+  } finally {
+    entries.closeSync();
+  }
+}
+
 export async function applyWindows(
   windows: WindowsUpdate,
   store: UpdateStore,
@@ -112,13 +125,16 @@ export async function applyWindows(
 ) {
   const { install } = windows;
   const { version, serverDigest } = offer;
-  if (
-    !newer(version, install.version) ||
-    !serverDigest ||
-    store.read().windows ||
-    !(await windows.local(signal))
-  )
+  if (!newer(version, install.version) || !serverDigest || !(await windows.local(signal)))
     throw Error();
+  signal.throwIfAborted();
+  install.current();
+  const pending = store.read().windows;
+  if (pending) {
+    if (pending.source !== install.version || pending.root !== install.id) throw Error();
+    install.abandon(store, pending);
+    if (store.read().windows) throw Error();
+  }
   const destination = install.container(version);
   const token = randomUUID();
   const stage = inside(install.root, ".stage-" + token);
@@ -126,13 +142,13 @@ export async function applyWindows(
   const output = inside(stage, version);
   function available() {
     signal.throwIfAborted();
-    install.current();
+    install.selected();
     if (lstatSync(destination, { throwIfNoEntry: false })) throw new Collision();
   }
   available();
-  mkdirSync(stage, { mode: 0o700 });
-  const folder = directory(stage);
-  let attempt: WindowsAttempt | undefined;
+  let attempt: WindowsAttempt = { version, source: install.version, token, root: install.id };
+  store.save({ windows: attempt });
+  let folder: string | undefined;
   function recorded(parent: string) {
     signal.throwIfAborted();
     if (
@@ -142,28 +158,36 @@ export async function applyWindows(
       throw Error();
   }
   try {
+    mkdirSync(stage, { mode: 0o700 });
+    folder = directory(stage);
+    recorded(stage);
     const file = await open(path, "wx", 0o600);
     const hash = createHash("sha256");
     let size = 0;
+    let declared: number | undefined;
     try {
       attempt = {
-        version,
-        source: install.version,
-        token,
-        root: install.id,
+        ...attempt,
         folder,
         installer: identity(await file.stat({ bigint: true })),
       };
       store.save({ windows: attempt });
       await actions.receive(async (chunk, received, total) => {
         signal.throwIfAborted();
+        if (!size) declared = total;
         size += chunk.length;
-        if (size > limit || received !== size || (total !== undefined && total > limit))
+        if (
+          size > limit ||
+          received !== size ||
+          total !== declared ||
+          (total !== undefined && (total > limit || size > total))
+        )
           throw new Mismatch();
         await file.writeFile(chunk);
         hash.update(chunk);
         actions.progress(received, total);
       });
+      if (declared !== undefined && declared !== size) throw new Mismatch();
       await file.sync();
     } finally {
       await file.close();
@@ -173,16 +197,12 @@ export async function applyWindows(
     await verifyInstaller(path, attempt, size, offer.digest, signal);
     available();
     recorded(stage);
-    const entries = opendirSync(stage);
-    try {
-      if (entries.readSync()?.name !== "stage.exe" || entries.readSync()) throw new Collision();
-    } finally {
-      entries.closeSync();
-    }
+    stageContents(stage, "stage.exe");
     await windows.extract(path, signal);
     recorded(stage);
     if (identity(regular(path)) !== attempt.installer) throw Error();
     unlinkSync(path);
+    stageContents(stage, version);
     let inventory: string;
     do {
       await actions.quiet();
@@ -210,13 +230,16 @@ export async function applyWindows(
     renameSync(stage, destination);
     recorded(destination);
     install.current();
+    stageContents(destination, version, "verified");
+    if (verifyInventorySync(install.payload(version), version, install.key) !== inventory)
+      throw new Mismatch();
+    recorded(destination);
     actions.restart(inside(install.payload(version), "Whaleshark.exe"), token);
   } catch (error) {
     try {
-      if (attempt) install.discard(attempt);
-      else if (directory(stage) === folder) rmdirSync(stage);
+      if (!attempt.folder && folder && directory(stage) === folder) rmdirSync(stage);
     } catch {}
-    if (store.read().windows?.token === token) store.save({ windows: undefined });
+    install.abandon(store, attempt);
     throw error;
   }
 }

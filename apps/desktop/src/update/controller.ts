@@ -86,7 +86,12 @@ export class Updates {
     const { image, windows, store, version } = this.options;
     try {
       if (windows) {
-        if (!(await windows.local(new AbortController().signal)) || this.stopped) return;
+        const local = await windows.local(new AbortController().signal);
+        if (this.stopped) return;
+        if (!local) {
+          if (this.pending) throw Error();
+          return;
+        }
         const result = windows.install.recover(
           store,
           () => this.ready() && this.options.eligible(),
@@ -102,6 +107,14 @@ export class Updates {
       }
     } catch {
       this.change({ problem: "interrupted" });
+      if (
+        !this.stopped &&
+        windows?.install.token &&
+        windows.install.version !== windows.install.initial
+      ) {
+        this.stop();
+        this.options.restart(windows.install.entry);
+      }
     } finally {
       this.starting = false;
       if (!this.timer) this.tick();

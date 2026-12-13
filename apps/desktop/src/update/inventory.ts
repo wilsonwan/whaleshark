@@ -16,7 +16,11 @@ import { keyLimit, parseReleaseKey } from "./signature.ts";
 const fs: typeof nodeFs = process.versions.electron
   ? createRequire(process.execPath)("original-fs")
   : nodeFs;
+class InventoryError extends Error {}
+
 export const inventoryName = "whaleshark-inventory.json";
+// Each entry needs at least 97 JSON bytes, so 256 KiB holds fewer than 2,703 files.
+// A 512-byte relative name permits at most 255 one-byte directories and a file.
 const inventoryLimit = 256 * 1024;
 const payloadLimit = 1024 ** 3;
 const executable = "Whaleshark.exe";
@@ -28,9 +32,9 @@ const listName = "resources/" + releaseListFileName;
 type Entry = { name: string; size: number; sha256: string };
 type Inventory = { version: string; files: Entry[] };
 
-function child(folder: string, name: string) {
+export function inventoryPath(folder: string, name: string) {
   const path = join(folder, name);
-  if (path.length > 32767) throw Error();
+  if (path.length > 32767) throw new InventoryError("Inventory path too long");
   return path;
 }
 
@@ -48,7 +52,8 @@ function stamp(stat: nodeFs.BigIntStats) {
 
 function regular(path: string) {
   const stat = fs.lstatSync(path, { bigint: true });
-  if (!stat.isFile() || stat.nlink !== 1n) throw Error();
+  if (!stat.isFile() || stat.nlink !== 1n)
+    throw new InventoryError("Invalid inventory file type or link count");
   return stat;
 }
 
@@ -56,20 +61,36 @@ function validPart(part: string) {
   return (
     /^[a-z0-9._ -]+$/i.test(part) &&
     !/[. ]$/.test(part) &&
-    !/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part)
+    !/^(?:con|prn|aux|nul|com\d|lpt\d) *(?:\.|$)/i.test(part)
   );
 }
 
 function allowedFile(name: string) {
   const lower = name.toLowerCase();
   return (
+    lower !== "server" &&
+    !lower.startsWith("server/") &&
     (!lower.endsWith(".exe") || name === executable || name === helper) &&
     (!lower.startsWith("resources/") || [archive, helper, keyName, listName].includes(name))
   );
 }
 
 function requireLayout(files: Map<string, unknown>) {
-  if (!files.has(executable) || !files.has(helper) || !files.has(archive)) throw Error();
+  if (!files.has(executable) || !files.has(helper) || !files.has(archive))
+    throw new InventoryError("Incomplete application layout");
+}
+
+function installedExtra(part: string, item: nodeFs.Dirent) {
+  if (item.isDirectory())
+    return /^(?:update-(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){2}|\.stage-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(
+      part,
+    );
+  return (
+    item.isFile() &&
+    (part === "Uninstall Whaleshark.exe" ||
+      part === "uninstallerIcon.ico" ||
+      /^active\.json(?:\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})?$/.test(part))
+  );
 }
 
 type Mode = "initial" | "partial" | "complete";
@@ -81,7 +102,7 @@ function scan(
   expected?: Map<string, Entry>,
 ) {
   const paths = new Set<string>();
-  if (expected && mode !== "complete") {
+  if (expected && mode === "partial") {
     for (const name of expected.keys()) {
       const parts = name.split("/");
       let path = "";
@@ -99,7 +120,7 @@ function scan(
   function walk(dir: string, prefix: string) {
     const stat = fs.lstatSync(dir, { bigint: true });
     if (!stat.isDirectory() || fs.realpathSync.native(dir).toLowerCase() !== dir.toLowerCase())
-      throw Error();
+      throw new InventoryError("Invalid inventory directory");
     directories.set(dir, stat);
     const entries = fs.opendirSync(dir);
     try {
@@ -108,7 +129,8 @@ function scan(
         const name = prefix + part;
         if (
           name === inventoryName ||
-          ((mode === "partial" || (mode === "initial" && !prefix)) && !paths.has(name))
+          (mode === "partial" && !paths.has(name)) ||
+          (mode === "initial" && !prefix && installedExtra(part, item))
         )
           continue;
         const lower = name.toLowerCase();
@@ -119,14 +141,15 @@ function scan(
           seen.has(lower) ||
           !validPart(part)
         )
-          throw Error();
+          throw new InventoryError("Invalid payload name or inventory size");
         seen.add(lower);
-        const path = child(dir, part);
+        const path = inventoryPath(dir, part);
         if (item.isDirectory()) {
           if (mode === "partial" && expected?.has(name)) continue;
           const count = files.size;
           walk(path, name + "/");
-          if (files.size === count && mode !== "partial") throw Error();
+          if (files.size === count && mode !== "partial")
+            throw new InventoryError("Unexpected empty payload directory");
         } else {
           const file = fs.lstatSync(path, { bigint: true });
           if (
@@ -135,10 +158,11 @@ function scan(
             (expected && expected.get(name)?.size !== Number(file.size))
           ) {
             if (mode === "partial") continue;
-            throw Error();
+            throw new InventoryError("Invalid payload file type, link count or size");
           }
           bytes += Number(file.size);
-          if (bytes > limit || !file.size || !allowedFile(name)) throw Error();
+          if (bytes > limit || !file.size || !allowedFile(name))
+            throw new InventoryError("Invalid payload file or total size");
           files.set(name, file);
         }
       }
@@ -149,7 +173,8 @@ function scan(
   walk(folder, "");
   if (mode !== "partial") {
     requireLayout(files);
-    if (expected && files.size !== expected.size) throw Error();
+    if (expected && files.size !== expected.size)
+      throw new InventoryError("Incomplete inventory contents");
   }
   return { files, directories, bytes };
 }
@@ -157,7 +182,7 @@ function scan(
 function* hashes(folder: string, tree: ReturnType<typeof scan>) {
   const buffer = Buffer.alloc(1024 * 1024);
   for (const name of [...tree.files.keys()].sort()) {
-    const path = child(folder, name);
+    const path = inventoryPath(folder, name);
     const before = tree.files.get(name)!;
     const fd = fs.openSync(
       path,
@@ -165,10 +190,11 @@ function* hashes(folder: string, tree: ReturnType<typeof scan>) {
     );
     const hash = createHash("sha256");
     try {
-      if (stamp(fs.fstatSync(fd, { bigint: true })) !== stamp(before)) throw Error();
+      if (stamp(fs.fstatSync(fd, { bigint: true })) !== stamp(before))
+        throw new InventoryError("Payload file changed before reading");
       for (let left = Number(before.size); left > 0;) {
         const count = fs.readSync(fd, buffer, 0, Math.min(left, buffer.length), null);
-        if (!count) throw Error();
+        if (!count) throw new InventoryError("Incomplete payload read");
         hash.update(buffer.subarray(0, count));
         left -= count;
         yield;
@@ -179,9 +205,11 @@ function* hashes(folder: string, tree: ReturnType<typeof scan>) {
     yield { name, size: Number(before.size), sha256: hash.digest("hex") };
   }
   for (const [path, stat] of tree.directories)
-    if (stamp(fs.lstatSync(path, { bigint: true })) !== stamp(stat)) throw Error();
+    if (stamp(fs.lstatSync(path, { bigint: true })) !== stamp(stat))
+      throw new InventoryError("Payload directory changed during verification");
   for (const [name, stat] of tree.files)
-    if (stamp(regular(child(folder, name))) !== stamp(stat)) throw Error();
+    if (stamp(regular(inventoryPath(folder, name))) !== stamp(stat))
+      throw new InventoryError("Payload file changed during verification");
 }
 
 function digest(bytes: Buffer) {
@@ -197,8 +225,9 @@ export async function writeInventory(folder: string, version: string, limit = pa
     else await setImmediate();
   }
   const bytes = Buffer.from(JSON.stringify({ version, files }));
-  if (bytes.length > inventoryLimit || tree.bytes + bytes.length > limit) throw Error();
-  fs.writeFileSync(child(folder, inventoryName), bytes, { flag: "wx", mode: 0o600 });
+  if (bytes.length > inventoryLimit || tree.bytes + bytes.length > limit)
+    throw new InventoryError("Inventory or payload too large");
+  fs.writeFileSync(inventoryPath(folder, inventoryName), bytes, { flag: "wx", mode: 0o600 });
 }
 
 function inspect(
@@ -208,23 +237,34 @@ function inspect(
   mode: Mode = "complete",
   serverDigest?: string,
 ) {
-  const path = child(folder, inventoryName);
+  const path = inventoryPath(folder, inventoryName);
   if (
     !fs.lstatSync(folder).isDirectory() ||
     fs.realpathSync.native(folder).toLowerCase() !== folder.toLowerCase()
   )
-    throw Error();
+    throw new InventoryError("Invalid inventory root");
   const stat = regular(path);
   const bytes = readBoundedBytes(path, inventoryLimit);
-  const inventory: Inventory = JSON.parse(bytes.toString());
-  if (!Array.isArray(inventory.files) || (version !== undefined && version !== inventory.version))
-    throw Error();
+  let inventory: Inventory;
+  try {
+    inventory = JSON.parse(bytes.toString());
+  } catch {
+    throw new InventoryError("Invalid inventory JSON");
+  }
+  if (
+    !inventory ||
+    !Array.isArray(inventory.files) ||
+    (version !== undefined && version !== inventory.version)
+  )
+    throw new InventoryError("Invalid inventory version or file list");
   checkBundleVersion(inventory.version, "App version");
   const files = new Map<string, Entry>();
   const seen = new Set([inventoryName]);
   let total = bytes.length;
   let previous = "";
-  for (const { name, size, sha256 } of inventory.files) {
+  for (const entry of inventory.files) {
+    if (!entry) throw new InventoryError("Invalid inventory entry");
+    const { name, size, sha256 } = entry;
     if (
       typeof name !== "string" ||
       name <= previous ||
@@ -237,11 +277,11 @@ function inspect(
       typeof sha256 !== "string" ||
       !/^[a-f0-9]{64}$/.test(sha256)
     )
-      throw Error();
+      throw new InventoryError("Invalid inventory entry");
     previous = name;
     seen.add(name.toLowerCase());
     total += size;
-    if (total > payloadLimit) throw Error();
+    if (total > payloadLimit) throw new InventoryError("Inventory exceeds payload limit");
     files.set(name, { name, size, sha256 });
   }
   requireLayout(files);
@@ -250,19 +290,20 @@ function inspect(
       Buffer.from(JSON.stringify({ version: inventory.version, files: [...files.values()] })),
     )
   )
-    throw Error();
+    throw new InventoryError("Noncanonical inventory");
   const tree = scan(folder, payloadLimit - bytes.length, mode, files);
   if (key !== undefined) {
-    if (!tree.files.has(keyName) || !tree.files.has(listName)) throw Error();
-    const carried = readBoundedBytes(child(folder, keyName), keyLimit);
-    const list = readBoundedBytes(child(folder, listName), maxReleaseListBytes);
+    if (!tree.files.has(keyName) || !tree.files.has(listName))
+      throw new InventoryError("Missing release key or server list");
+    const carried = readBoundedBytes(inventoryPath(folder, keyName), keyLimit);
+    const list = readBoundedBytes(inventoryPath(folder, listName), maxReleaseListBytes);
     if (
       !parseReleaseKey(carried.toString()).blob.equals(parseReleaseKey(key).blob) ||
       parseServerRelease(new TextDecoder("utf8", { fatal: true }).decode(list)).version !==
         version ||
       (serverDigest !== undefined && digest(list) !== serverDigest)
     )
-      throw Error();
+      throw new InventoryError("Invalid release key or server list");
   }
   return { folder, tree, path, stat, files, digest: digest(bytes) };
 }
@@ -270,9 +311,11 @@ function inspect(
 function* verify(payload: ReturnType<typeof inspect>) {
   for (const entry of hashes(payload.folder, payload.tree)) {
     if (!entry) yield;
-    else if (entry.sha256 !== payload.files.get(entry.name)!.sha256) throw Error();
+    else if (entry.sha256 !== payload.files.get(entry.name)!.sha256)
+      throw new InventoryError("Payload checksum mismatch");
   }
-  if (stamp(regular(payload.path)) !== stamp(payload.stat)) throw Error();
+  if (stamp(regular(payload.path)) !== stamp(payload.stat))
+    throw new InventoryError("Inventory changed during verification");
 }
 
 export function checkInventory(folder: string, version: string, key: string, initial = false) {
@@ -287,29 +330,37 @@ export async function verifyInventory(
   serverDigest?: string,
 ) {
   signal?.throwIfAborted();
-  const payload = inspect(folder, version, key, "complete", serverDigest);
-  for (const _ of verify(payload)) {
-    await setImmediate();
+  try {
+    const payload = inspect(folder, version, key, "complete", serverDigest);
+    for (const _ of verify(payload)) {
+      await setImmediate();
+      signal?.throwIfAborted();
+    }
+    return payload.digest;
+  } catch (error) {
     signal?.throwIfAborted();
+    if (error instanceof InventoryError) throw error;
+    throw new InventoryError("Could not read the payload inventory");
   }
-  return payload.digest;
 }
 
-export function verifyInventorySync(folder: string, version: string, key: string) {
-  const payload = inspect(folder, version, key);
+export function verifyInventorySync(folder: string, version: string, key: string, initial = false) {
+  const payload = inspect(folder, version, key, initial ? "initial" : "complete");
   for (const _ of verify(payload)) continue;
   return payload.digest;
 }
 
 export function removePayload(folder: string, expected: string) {
   const payload = inspect(folder);
-  if (payload.digest !== expected) throw Error();
+  if (payload.digest !== expected) throw new InventoryError("Inventory ownership mismatch");
   for (const _ of verify(payload)) continue;
   removeFiles(payload);
 }
 
-export function removePartial(folder: string, version: string) {
+export function removePartial(folder: string, version: string, expected?: string) {
   const payload = inspect(folder, version, undefined, "partial");
+  if (expected !== undefined && payload.digest !== expected)
+    throw new InventoryError("Inventory ownership mismatch");
   for (const entry of hashes(folder, payload.tree)) {
     if (entry && entry.sha256 !== payload.files.get(entry.name)!.sha256)
       payload.tree.files.delete(entry.name);
@@ -323,15 +374,16 @@ function removeFiles(payload: ReturnType<typeof inspect>) {
     ([left], [right]) => Number(right === executable) - Number(left === executable),
   );
   for (const [name, stat] of files) {
-    const path = child(folder, name);
+    const path = inventoryPath(folder, name);
     if (
       fs.realpathSync.native(path).toLowerCase() !== path.toLowerCase() ||
       stamp(regular(path)) !== stamp(stat)
     )
-      throw Error();
+      throw new InventoryError("Payload changed before removal");
     fs.unlinkSync(path);
   }
-  if (stamp(regular(payload.path)) !== stamp(payload.stat)) throw Error();
+  if (stamp(regular(payload.path)) !== stamp(payload.stat))
+    throw new InventoryError("Inventory changed before removal");
   fs.unlinkSync(payload.path);
   for (const dir of [...payload.tree.directories.keys()].reverse()) fs.rmdirSync(dir);
 }

@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { lstatSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   maxReleaseListBytes,
@@ -128,12 +128,16 @@ export class WindowsInstall {
     return inside(this.payload(active), executable);
   }
 
-  current() {
+  selected() {
     if (this.read().active !== this.version) throw Error();
-    if (this.version === this.initial) checkInventory(this.root, this.version, this.key, true);
+  }
+
+  current() {
+    this.selected();
+    if (this.version === this.initial) verifyInventorySync(this.root, this.version, this.key, true);
     else if (
       this.receipt(this.version) !==
-      checkInventory(this.payload(this.version), this.version, this.key)
+      verifyInventorySync(this.payload(this.version), this.version, this.key)
     )
       throw Error();
   }
@@ -147,29 +151,39 @@ export class WindowsInstall {
     rmdirSync(parent);
   }
 
-  discard(attempt: WindowsAttempt) {
+  private discard(attempt: WindowsAttempt) {
     const { version, token, folder, installer, inventory } = attempt;
     const { active } = this.read();
     if (attempt.root !== this.id || !newer(version, active) || this.version !== active) return;
     const stage = inside(this.root, ".stage-" + token);
-    const parent = exists(stage) ? stage : this.container(version);
-    if (!exists(parent) || directory(parent) !== folder) return;
-    const path = inside(parent, "stage.exe");
+    if (!folder) return;
+    const destination = this.container(version);
+    if (!exists(stage) && inventory && exists(destination) && directory(destination) === folder) {
+      renameSync(destination, stage);
+    }
+    if (!exists(stage) || directory(stage) !== folder) return;
+    const path = inside(stage, "stage.exe");
     if (exists(path)) {
       if (identity(regular(path)) !== installer) return;
       unlinkSync(path);
     }
-    if (inventory && parent !== stage) return this.retire(version);
-    if (!inventory && parent === stage && exists(inside(parent, version)))
-      removePartial(inside(parent, version), version);
-    if (inventory && exists(inside(parent, version)))
-      removePayload(inside(parent, version), inventory);
-    const receipt = inside(parent, "verified");
+    const payload = inside(stage, version);
+    if (exists(payload)) removePartial(payload, version, inventory);
+    const receipt = inside(stage, "verified");
     if (inventory && exists(receipt)) {
       regular(receipt);
       if (readBounded(receipt, 1024) === folder + "\n" + inventory) unlinkSync(receipt);
     }
-    rmdirSync(parent);
+    rmdirSync(stage);
+  }
+
+  abandon(store: UpdateStore, attempt: WindowsAttempt) {
+    try {
+      this.discard(attempt);
+    } catch {
+      if (attempt.inventory && exists(this.container(attempt.version))) return;
+    }
+    if (store.read().windows?.token === attempt.token) store.save({ windows: undefined });
   }
 
   recover(store: UpdateStore, ready: () => boolean) {
@@ -182,10 +196,7 @@ export class WindowsInstall {
         store.save({ windows: undefined });
         return "interrupted";
       }
-      try {
-        this.discard(windows);
-      } catch {}
-      store.save({ windows: undefined });
+      this.abandon(store, windows);
       return windows.version === active ? "installed" : "interrupted";
     }
     if (
