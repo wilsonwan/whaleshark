@@ -141,6 +141,7 @@ test.each(["auto", "full-access"] as const)(
     expect((await entityData(next, "session", session)).mode).toBe("full-access");
     expect(storedReference(session)).toBe(reference);
     expect(rawEntries(session).join("")).toContain('"permissionMode":"default","source":"load"');
+    const from = next.events.length;
     await next.client.call("sessions.send", { session, text: "ask" });
     const [request] = await waitForOpenRequests(next, session);
     if (request.details.kind !== "approval") throw new Error("Missing approval");
@@ -150,7 +151,7 @@ test.each(["auto", "full-access"] as const)(
       request: request.request,
       answer: { kind: "approval", choice: deny.id },
     });
-    await waitForState(next, session, "done");
+    await waitForState(next, session, "done", from);
     expect(lastAgentText(known(await timeline(next, session)))).toBe(askText("reject_once"));
     await next.client.call("sessions.setMode", { session, mode: "auto" });
     expect(await turn(next, session, "env")).toBe("done");
