@@ -265,7 +265,10 @@ test.each(["timeout", "invalid", "invalid_result", "connection_lost", "not_conne
   "%s never automatically repeats a move after reconnect",
   async (code) => {
     const { start, user, move, source } = await setup();
-    if (code === "timeout") act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
+    if (code === "timeout") {
+      act(() => source.put({ sessions: [session("a", { parent: "b" })] }));
+      await user.click(screen.getByRole("button", { name: "Show subagents of Session b" }));
+    }
     await start();
     move.mockResolvedValueOnce(failed("failure", code));
     await user.click(button());

@@ -4,8 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.*
 
 const val HOUR = 3_600_000L
 
-fun DirectorySnapshot.session(id: String) =
-    entities[EntityKey("session", id)]?.data as? EntityData.Session
+fun DirectorySnapshot.sessionData(id: String) = session(id)?.data as? EntityData.Session
 
 fun watched(snapshot: DirectorySnapshot, wall: Long): Set<String> = buildSet {
     for (entity in snapshot.entities.values) {
@@ -80,7 +79,7 @@ class Watch {
         else {
             settling.addAll(sessions)
             settling.removeAll {
-                val row = snapshot.session(it)
+                val row = snapshot.sessionData(it)
                 row == null || row.archivedAt != null || (row.snoozedUntil ?: 0) > wall
             }
             if (settling.isEmpty()) finish() else if (until == null) until = now + 30_000
@@ -90,7 +89,7 @@ class Watch {
 
     fun delivered(notice: SessionNotice, snapshot: DirectorySnapshot) {
         if (notice.cause !in setOf("finished", "failed")) return
-        if ((snapshot.session(notice.session)?.queue?.count ?: 0) == 0L)
+        if ((snapshot.sessionData(notice.session)?.queue?.count ?: 0) == 0L)
             settling.remove(notice.session)
         if (settling.isEmpty()) finish()
     }

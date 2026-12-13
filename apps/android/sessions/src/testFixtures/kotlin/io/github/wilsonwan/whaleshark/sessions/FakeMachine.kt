@@ -319,7 +319,19 @@ class FakeMachine(
         )
     }
 
+    var holdDirectory = false
+    private val delayed = ArrayDeque<Event>()
+
+    suspend fun flushDirectory() {
+        holdDirectory = false
+        while (delayed.isNotEmpty()) emit(delayed.removeFirst())
+    }
+
     suspend fun emit(event: Event) {
+        if (holdDirectory && event.name == "directory.changed") {
+            delayed.add(event)
+            return
+        }
         val client = peer ?: return
         client.receive(encodeMessage(event))
         if (client.state.value is ConnectionState.Open) changes.emit(event) else drop()
@@ -421,6 +433,65 @@ class FakeMachine(
         }
     }
 
+    var archiveScan = 20_000
+    var sessionLimit = 2000
+
+    private fun JsonObject.at() =
+        getValue("data")
+            .jsonObject["archivedAt"]
+            ?.takeUnless { it == JsonNull }
+            ?.jsonPrimitive
+            ?.long
+
+    private fun current(entity: JsonObject) = entity.updated { put("seq", directorySeq) }
+
+    private fun archived(params: JsonObject): JsonObject {
+        val before = params["before"]?.jsonObject
+        val words =
+            params["query"]?.jsonPrimitive?.content.orEmpty().trim().split(Regex("\\s+")).take(10)
+        val rows =
+            entries.values
+                .filter { row ->
+                    val at = row.at() ?: return@filter false
+                    before == null ||
+                        at < before.number("at") ||
+                        at == before.number("at") && row.string("id") < before.string("id")
+                }
+                .sortedWith(
+                    compareByDescending<JsonObject> { it.at() }.thenByDescending { it.string("id") }
+                )
+        val matches = mutableListOf<JsonObject>()
+        var scanned = 0
+        for (row in rows) {
+            if (scanned == archiveScan || matches.size == 50) break
+            scanned++
+            val session = data(row.string("id"))
+            val project =
+                entries[EntityKey("project", session.string("project"))]
+                    ?.get("data")
+                    ?.jsonObject
+                    ?.string("name")
+                    .orEmpty()
+            if (
+                words.all {
+                    (session.string("title") + " " + project).contains(it, ignoreCase = true)
+                }
+            )
+                matches.add(current(row))
+        }
+        return buildJsonObject {
+            put("epoch", epoch)
+            put("sessions", JsonArray(matches))
+            if (scanned == rows.size) put("next", JsonNull)
+            else
+                putJsonObject("next") {
+                    val last = rows[scanned - 1]
+                    put("at", last.at())
+                    put("id", last.string("id"))
+                }
+        }
+    }
+
     private suspend fun respond(call: Request): Reply {
         val params = call.params.jsonObject
         val id = params["session"]?.jsonPrimitive?.content
@@ -436,6 +507,18 @@ class FakeMachine(
                         put("notifications", JsonArray(standing.toList()))
                     }
                 )
+            "sessions.archived" -> return ok(archived(params))
+            "sessions.get" -> {
+                val ids = params.getValue("sessions").jsonArray
+                fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]
+                return ok(
+                    buildJsonObject {
+                        put("epoch", epoch)
+                        put("sessions", JsonArray(ids.mapNotNull { entry(it)?.let(::current) }))
+                        put("missing", JsonArray(ids.filter { entry(it) == null }))
+                    }
+                )
+            }
             "directory.subscribe" ->
                 return ok(
                     buildJsonObject {
@@ -563,6 +646,13 @@ class FakeMachine(
         }
         if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
         when (call.method) {
+            "sessions.archive" -> {
+                val value = params.getValue("archived").jsonPrimitive.boolean
+                if (value == isArchived(id)) return ok()
+                if (value && (active(data(id)) || held(data(id)))) return refused("session_busy")
+                if (!value && full()) return refused("too_many_sessions")
+                archive(id, value)
+            }
             "sessions.rename" -> {
                 if (params["title"] != data(id)["title"])
                     update(id) { put("title", params.getValue("title")) }
@@ -651,6 +741,8 @@ class FakeMachine(
                 setQueue(id, rows - row)
             }
             "sessions.send" -> {
+                val restore = isArchived(id)
+                if (restore && full()) return refused("too_many_sessions")
                 val ids =
                     params["attachments"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
                 val files = ids.map { pendingFiles[it] ?: return refused("not_found") }
@@ -689,6 +781,7 @@ class FakeMachine(
                 append(id, "user") { message() }
                 update(id) {
                     sent(id)
+                    if (restore) put("archivedAt", JsonNull)
                     put("state", "working")
                     put("request", JsonNull)
                     put(
@@ -696,6 +789,7 @@ class FakeMachine(
                         maxOf(data(id).number("lastActivity") + 1, directorySeq + 1),
                     )
                 }
+                if (restore) countArchives()
                 scripts.removeFirstOrNull()?.let { play(id, it) }
             }
             "sessions.answer" -> {
@@ -745,12 +839,37 @@ class FakeMachine(
         put("snoozedUntil", JsonNull)
     }
 
-    suspend fun archive(id: String) =
+    private fun full() =
+        entries.values.count { it.string("kind") == "session" && it.at() == null } >= sessionLimit
+
+    private fun isArchived(id: String) = entries.getValue(EntityKey("session", id)).at() != null
+
+    private suspend fun countArchives() {
+        change(
+            buildJsonObject {
+                put("kind", "machine")
+                put("id", "m")
+                putJsonObject("data") {
+                    put("name", "Fake")
+                    put("archivedSessions", entries.values.count { it.at() != null })
+                }
+            }
+        )
+    }
+
+    suspend fun removeSession(id: String) {
+        entries.remove(EntityKey("session", id))
+        directory.subscribe(null)
+    }
+
+    suspend fun archive(id: String, value: Boolean = true) {
         update(id) {
-            put("archivedAt", directorySeq + 1)
+            put("archivedAt", if (value) directorySeq + 1 else null)
             put("pinnedAt", JsonNull)
             put("snoozedUntil", JsonNull)
         }
+        countArchives()
+    }
 
     private suspend fun state(id: String, state: String, request: JsonElement = JsonNull) =
         update(id) {

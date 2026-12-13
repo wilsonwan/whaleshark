@@ -233,7 +233,7 @@ internal class Notices(private val context: Context) {
 
     fun reconcile(machine: String, directory: DirectorySnapshot) {
         remove { key, child ->
-            key.machine == machine && !child.notice.matches(directory.session(key.session))
+            key.machine == machine && !child.notice.matches(directory.sessionData(key.session))
         }
     }
 
@@ -275,7 +275,7 @@ internal class Notices(private val context: Context) {
         val epoch = directory.cursor?.epoch ?: return false
         val old = children[key]
         if (old?.epoch == epoch && old.notice.id == n.id) return false
-        val entity = directory.entities[EntityKey("session", n.session)] ?: return false
+        val entity = directory.session(n.session) ?: return false
         val row = directory.sessionRow(entity) ?: return false
         if (!n.matches(row.session)) return false
         val needs = n.cause == "needs-you"

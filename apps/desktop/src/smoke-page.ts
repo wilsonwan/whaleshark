@@ -1497,6 +1497,48 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
   if (!packaged) {
     channel.step("Worktree");
     await checkWorktree();
+    channel.step("Subagents");
+    newSessionButton(document)!.click();
+    await until(
+      () =>
+        pickerText(document, "Project")?.includes(smokeSessionName) === true &&
+        pickerText(document, "Agent")?.includes(smokeAgentName) === true,
+      "the fake parent project and agent",
+    );
+    await chooseMode("new-session", "Full access");
+    if (worktreeChoice()?.getAttribute("aria-checked") === "true") worktreeChoice()!.click();
+    await until(
+      () => worktreeChoice()?.getAttribute("aria-checked") === "false",
+      "the parent in the project folder",
+    );
+    await sendFromComposer("tools-subagent");
+    await until(
+      () => userMessageCount(document, "tools-subagent") === 1,
+      "the fake parent’s start message",
+      turnTimeoutMs,
+    );
+    const disclosure = () =>
+      document.querySelector<HTMLButtonElement>('aside button[aria-label^="Show subagents of "]');
+    await until(
+      () => !!disclosure(),
+      () =>
+        `the fake parent disclosure (rows ${sessionRowCount(document)}, request ${panelTitle(document) ?? "none"}, state ${document.querySelector('aside button[data-row-id][aria-current="page"]')?.getAttribute("aria-label")?.slice(0, 160)})`,
+      turnTimeoutMs,
+    );
+    disclosure()!.click();
+    const child = () =>
+      document.querySelector<HTMLButtonElement>(
+        'aside button[data-row-id][aria-label^="Check the folder,"]',
+      );
+    await until(() => !!child(), "the nested fake child", turnTimeoutMs);
+    child()!.click();
+    await until(
+      () =>
+        !!child()?.hasAttribute("aria-current") &&
+        !!document.querySelector(sessionViewSelector)?.textContent?.includes("Subagent of"),
+      "the child conversation",
+      turnTimeoutMs,
+    );
   }
   return instanceBadge();
 }

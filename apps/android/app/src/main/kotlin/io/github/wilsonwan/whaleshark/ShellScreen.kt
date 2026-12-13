@@ -194,6 +194,7 @@ internal fun ShellScreen(shell: Shell) {
             connect(saved.entry)
         }
     }
+    val archives = machines?.find { it.entry.id == selected }?.sessions?.archives
     val back: () -> Unit = {
         pending = null
         when {
@@ -203,6 +204,7 @@ internal fun ShellScreen(shell: Shell) {
             }
             over != null -> over = null
             session != null -> session = null
+            archives?.showing == true -> archives.close()
             else -> selected = null
         }
     }

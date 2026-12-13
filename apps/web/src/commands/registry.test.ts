@@ -32,6 +32,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open dictation settings", undefined],
   ["Open word list", undefined],
   ["Open agent settings", undefined],
+  ["Open Agent Tools", undefined],
   ["Show browser", undefined],
   ["Show files", "Ctrl+Shift+E"],
   ["Go to file", "Ctrl+P"],
