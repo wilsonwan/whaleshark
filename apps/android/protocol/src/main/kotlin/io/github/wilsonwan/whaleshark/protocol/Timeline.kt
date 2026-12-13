@@ -17,7 +17,12 @@ data class TimelineItem(
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
-    data class User(val text: String, val attachments: List<Attachment> = emptyList()) : ItemContent
+    data class User(
+        val text: String,
+        val attachments: List<Attachment> = emptyList(),
+        val automatic: String? = null,
+        val automaticId: String? = null,
+    ) : ItemContent
 
     data class Notice(val text: String) : ItemContent
 
@@ -227,7 +232,17 @@ private fun readTool(f: Fields): Tool {
 
 private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
-        "user" -> ItemContent.User(f.string("text"), f.attachments())
+        "user" ->
+            ItemContent.User(
+                f.string("text"),
+                f.attachments(),
+                f.optional("automatic") { _, _ ->
+                    f.one("automatic", "limit-reset", "schedule", "job-ended", "watch")
+                },
+                f.optional("automaticId") { _, _ ->
+                    f.match("automaticId", Regex("[A-Za-z0-9_-]{1,64}"))
+                },
+            )
         "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))
         "page" -> readPageItem(f, "page")
         "agent" ->

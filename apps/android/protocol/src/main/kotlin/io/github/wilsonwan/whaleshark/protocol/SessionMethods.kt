@@ -171,6 +171,8 @@ object SessionMethods {
 
     internal val readers =
         listOf(
+                PullWatching.get,
+                PullWatching.watch,
                 PullWrites.lineComment,
                 PullWrites.reply,
                 PullWrites.review,

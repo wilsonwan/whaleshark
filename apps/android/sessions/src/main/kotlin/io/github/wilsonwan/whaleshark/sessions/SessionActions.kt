@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
+import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
@@ -21,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.findFiles
+import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listCommands
@@ -48,6 +50,7 @@ import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
+import io.github.wilsonwan.whaleshark.protocol.watchPullRequest
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.InputStream
@@ -77,6 +80,18 @@ class SessionActions(
     worker: CoroutineDispatcher = Dispatchers.Default,
     random: () -> Double = Math::random,
 ) {
+    suspend fun pullRequest(connection: Connected, id: String, eligible: () -> Boolean) =
+        withContext(dispatcher) {
+            if (!eligible() || client.online !== connection) client.disconnected()
+            else
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                    client.call(
+                        getPullRequest(id),
+                        writeOn = connection,
+                    )
+                } ?: Failure("The pull request reading timed out.")
+        }
+
     suspend fun <T> forge(connection: Connected, call: SessionCall<T>, eligible: () -> Boolean) =
         withContext(dispatcher) {
             require(call.method.name.startsWith("forge.") && call.method !in ForgeWrites.methods)
@@ -329,6 +344,24 @@ class SessionActions(
         }
 
     inner class Writes internal constructor(private val connection: Connected) {
+        suspend fun watch(
+            id: String,
+            repository: ForgeRepository,
+            number: Long,
+            on: Boolean,
+        ) =
+            kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                client.call(
+                    watchPullRequest(
+                        id,
+                        repository,
+                        number,
+                        on,
+                    ),
+                    writeOn = connection,
+                )
+            } ?: Failure("The watch request timed out.", replyLost = true)
+
         suspend fun <T : ForgeChange> forgeWrite(call: SessionCall<T>): SessionResult<T> =
             kotlinx.coroutines.withTimeoutOrNull(45_000L) {
                 client.call(call, writeOn = connection)

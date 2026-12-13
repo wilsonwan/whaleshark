@@ -20,7 +20,12 @@ class ScriptedForge {
     }
 
     fun example(method: String, index: Int = 0) =
-        methods.getValue("forge.$method").jsonObject.getValue("result").jsonArray[index].jsonObject
+        methods
+            .getValue(if (method.startsWith("pullRequests.")) method else "forge.$method")
+            .jsonObject
+            .getValue("result")
+            .jsonArray[index]
+            .jsonObject
 
     var logSize: Int? = null
     var rangeLimit = 2000
@@ -315,6 +320,8 @@ class ScriptedForge {
         }
         if (io.github.wilsonwan.whaleshark.protocol.ForgeWrites.methods.any { it.name == name })
             return write(method, params)
+        if (method == "pullRequests.watch")
+            return example(method, if (params["on"] == JsonPrimitive(true)) 0 else 1)
         val sample = example(method)
         if (method == "run")
             runs[params.getValue("run").jsonPrimitive.content]?.let {

@@ -294,6 +294,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    source?.watching?.let { if (!it.menu) WatchFailure(it) }
                     message?.let { text ->
                         Row(
                             Modifier.padding(horizontal = 16.dp),

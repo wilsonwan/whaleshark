@@ -87,6 +87,7 @@ internal data class SessionRow(
     val session: EntityData.Session,
     val project: String,
     val folder: String? = null,
+    val revision: Long = 0,
 ) {
     val title =
         with(session.title) {
@@ -102,8 +103,16 @@ internal data class SessionRow(
 
     fun agentName(agents: AgentList?) = agents?.name(session.agent) ?: session.agent
 
-    fun label(agent: String) =
+    fun label(agent: String, watch: String? = session.pullRequest?.watch?.state) =
         "$isolatedTitle, $project, $agent, ${status.words}" +
+            (session.pullRequest?.let {
+                ", #${it.number}" +
+                    when (watch) {
+                        "on" -> ", watched"
+                        "paused" -> ", watch paused"
+                        else -> ""
+                    }
+            } ?: "") +
             (if (session.unread) ", unread" else "") +
             (if (session.pinnedAt != null) ", pinned" else "") +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
@@ -125,6 +134,7 @@ internal fun DirectorySnapshot.sessionRow(entity: Entity): SessionRow? {
         session,
         project?.name?.oneLine() ?: "Unknown project",
         project?.path,
+        entity.seq,
     )
 }
 

@@ -222,6 +222,50 @@ class ForgeStore(
         if (view.leaving) answerLeave(false)
     }
 
+    fun watchGuard(shown: Browser, id: String): () -> Boolean {
+        val check = foreground
+        return {
+            val now = state.value
+            check != null &&
+                check === foreground &&
+                check() &&
+                ready(now) &&
+                !now.leaving &&
+                shown.version == now.version &&
+                shown.visit == now.visit &&
+                shown.repository == now.repository &&
+                shown.selection.pull === now.selection.pull &&
+                now.selection.runId == null &&
+                now.selection.pull?.summary?.let {
+                    id in it.sessions && it.state in setOf("open", "draft")
+                } == true
+        }
+    }
+
+    suspend fun lookupLinked(shown: Browser) {
+        val pull = shown.selection.pull ?: return
+        val source = connection ?: return
+        val before = directory
+        val ids = pull.summary.sessions.distinct().filter { before.session(it) == null }
+        if (ids.isEmpty() || !current() || view.stale) return
+        val result = actions.get(source, ids)
+        if (
+            result !is SessionResult.Success ||
+                !current() ||
+                connection !== source ||
+                view.selection.pull !== pull ||
+                view.version != shown.version ||
+                view.visit != shown.visit
+        )
+            return
+        val reply = result.value
+        if (
+            reply.epoch == epoch &&
+                reply.sessions.all { it.id in ids && directory.session(it.id) == null }
+        )
+            link.directory.mergeSessions(reply.epoch, before.reset, reply.sessions)
+    }
+
     fun place(browser: Browser = view): Place? {
         val destination =
             ForgeDestination(
