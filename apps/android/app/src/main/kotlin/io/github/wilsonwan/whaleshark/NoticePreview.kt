@@ -109,6 +109,8 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
 internal fun RequestDetails.noticePreview(): NoticePreview =
     when (this) {
         is RequestDetails.Approval -> preview()
+        is RequestDetails.Secret ->
+            NoticePreview("Needs you: Secret", "Needs you: Secret", emptyList())
         is RequestDetails.Trust ->
             NoticePreview("Trust this folder?", noticeText(folder, PREVIEW), emptyList())
         is RequestDetails.Questions -> {

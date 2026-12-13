@@ -1,4 +1,5 @@
 import type { FileChange, Limits, PermissionMode, Tool } from "@whaleshark/protocol";
+import type { Usage } from "./adapter.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
 
@@ -86,6 +87,10 @@ export interface AcpHooks {
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
   readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
   readonly compactCommand?: string;
+  readonly promptTokens?: (
+    result: unknown,
+    sessionId: string,
+  ) => (Omit<Usage<number>, "cost"> & { model: string | null }) | undefined;
   readonly reportsCost?: boolean;
   readonly readLimits?: (
     run: (args: readonly string[]) => Promise<string>,

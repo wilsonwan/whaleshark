@@ -318,6 +318,7 @@ internal fun RequestSubject(subject: ApprovalSubject) {
 
 internal fun RequestDetails.heading() =
     when (this) {
+        is RequestDetails.Secret -> label
         is RequestDetails.Approval -> title
         is RequestDetails.Trust -> "Trust $folder?"
         is RequestDetails.Questions -> "The agent asked"
@@ -328,7 +329,8 @@ internal fun ItemContent.Request.words(): String {
         when (outcome) {
             RequestOutcome.CANCELLED -> "Cancelled"
             RequestOutcome.OPEN -> "Waiting for you"
-            RequestOutcome.DISMISSED -> "Dismissed"
+            RequestOutcome.DISMISSED ->
+                if (details is RequestDetails.Secret) "Declined" else "Dismissed"
             RequestOutcome.ANSWERED ->
                 when (details) {
                     is RequestDetails.Approval ->
@@ -336,6 +338,7 @@ internal fun ItemContent.Request.words(): String {
                             (if (it.allows) "Allowed: " else "Denied: ") + it.label
                         }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
+                    is RequestDetails.Secret -> "Provided"
                     is RequestDetails.Questions -> null
                 }
         }
@@ -362,6 +365,7 @@ private fun RequestRecord(record: ItemContent.Request) {
             Disclosure(words) {
                 RequestSubject(details.subject)
             }
+        is RequestDetails.Secret,
         is RequestDetails.Trust -> {
             val text = remember(words) { revealHidden(words) }
             Text(text, Modifier.semantics { contentDescription = text.text }, inlineContent = marks)

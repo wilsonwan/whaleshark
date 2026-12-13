@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 internal fun RequestPanel(request: PendingRequest?, connection: Connected?, modifier: Modifier) {
     val announcement =
         when (request?.summary?.kind) {
+            "secret" -> "Secret requested"
             "approval" -> "Approval needed"
             "question" -> "Question from the agent"
             "trust" -> "Trust needed"
@@ -61,7 +62,7 @@ internal fun RequestPanel(request: PendingRequest?, connection: Connected?, modi
                     }
                 }
             }
-            request.failure?.let { MessageLine(it) }
+            if (request.sheet == null) request.failure?.let { MessageLine(it) }
         }
     }
 }
@@ -71,6 +72,17 @@ private fun RequestForm(details: RequestDetails, request: PendingRequest, connec
     val enabled = !request.busy
     fun submit(answer: Answer) = request.answer(connection, answer)
     when (details) {
+        is RequestDetails.Secret -> {
+            val dispatch = remember(request) { SecretDispatch() }
+            DisposableEffect(dispatch) { onDispose { dispatch.dispose() } }
+            Revealed(details.label)
+            details.reason?.let { Revealed(it) }
+            Text("The agent gets the value. This app does not keep it.")
+            Action("Give the secret", "give-secret", enabled) { request.show(connection, details) }
+            Action("Decline", "decline-secret", enabled) {
+                request.secret(connection, details, dispatch, null)
+            }
+        }
         is RequestDetails.Approval -> {
             Revealed(details.heading())
             details.reason?.let {
