@@ -306,3 +306,22 @@ test("control needs both features and explicit consent, and a mode change retire
     peer.connection.close();
   }
 });
+
+test("a text-only share refuses outline before calling the installed reader", async () => {
+  const peer = await setup(["clientRequests", "browserActions"]);
+  await peer.agents(true);
+  peer.start();
+  const { generation } = peer.params();
+  peer.reply({});
+  await settle();
+  peer.socket.send({
+    type: "request",
+    id: 1,
+    method: "browser.read",
+    params: { session, generation, part: "outline", from: 0 },
+  });
+  await settle();
+  expect(peer.read).not.toHaveBeenCalled();
+  expect(peer.socket.received.at(-1)).toMatchObject({ error: { code: "not_allowed" } });
+  peer.connection.close();
+});

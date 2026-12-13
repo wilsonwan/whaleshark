@@ -52,7 +52,7 @@ function collect(
     for (const { node, role, name } of candidates) {
       if (items.length === 64) return { items, next: from + items.length, truncated: true };
       const label = labels.get(node);
-      const ref = actions.remember(node, label?.label);
+      const ref = actions.remember(node, label?.label, (bytes) => (remaining -= bytes) >= 0);
       if (!ref) return { items, next: null, truncated: true };
       const item: BrowserOutlineItem = { ref, role, name: (label?.name || name).trim() };
       if (role === "heading" && node instanceof Element)
@@ -266,6 +266,10 @@ function collect(
     const painted = !/^(?:rgba\(.*?,\s*0|.*?\/\s*0)\)$/.test(fill);
     let owner = parent.owner;
     if (outline && actions) {
+      if (node.shadowRoot) {
+        skipped = true;
+        continue;
+      }
       const role = actions.role(node);
       if (role && !empty(intersect(node.getBoundingClientRect(), area)))
         owner = candidate(node, role);
@@ -347,14 +351,41 @@ export function discard(wc: WebContents, handle: string) {
   void wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false).catch(() => {});
 }
 
+// The navigate event occurs synchronously in the guest, but its IPC notification can
+// reach main before or after the isolated operation returns.
+function duringAction(run: () => string) {
+  const navigation = (window as Window & { navigation: EventTarget }).navigation;
+  let destination: string | undefined;
+  function started(event: Event) {
+    if (!event.isTrusted) return;
+    const { url } = (event as Event & { destination: { url: string } }).destination;
+    destination = destination === undefined && url.length <= 4096 ? url : "";
+  }
+  navigation.addEventListener("navigate", started);
+  try {
+    const status = run();
+    if (status !== "done" || destination === undefined) return status;
+    return destination ? { destination } : "not_allowed";
+  } finally {
+    navigation.removeEventListener("navigate", started);
+  }
+}
+
 export async function perform(
   wc: WebContents,
   input: BrowserActInput,
   deadline = Date.now() + 5000,
 ) {
   const data = JSON.stringify(JSON.stringify(input));
-  const code = `(${controls.toString()})("",false).perform(JSON.parse(${data}),${deadline})`;
+  const code = `(${duringAction.toString()})(()=> (${controls.toString()})("",false).perform(JSON.parse(${data}),${deadline}))`;
   const outcome: unknown = await wc.executeJavaScriptInIsolatedWorld(1002, [{ code }], false);
+  if (
+    outcome &&
+    typeof outcome === "object" &&
+    "destination" in outcome &&
+    typeof outcome.destination === "string"
+  )
+    return outcome.destination;
   if (outcome === "timed_out") throw new BrowserReadError(outcome);
   if (outcome !== "done")
     throw new BrowserReadError(outcome === "not_found" ? "not_found" : "not_allowed");

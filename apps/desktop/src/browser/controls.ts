@@ -1,7 +1,13 @@
 import type { BrowserActInput, BrowserOutlineItem } from "@whaleshark/protocol";
 
 type Role = BrowserOutlineItem["role"];
-type Entry = { node: Node; label?: Element; observer: MutationObserver; forget: () => void };
+type Entry = {
+  node: Node;
+  state: string | number | boolean | undefined;
+  label?: Element;
+  observer: MutationObserver;
+  forget: () => void;
+};
 interface Index {
   handle: string;
   discard: () => void;
@@ -12,6 +18,7 @@ interface Index {
 
 // This function runs only in the guest's isolated world, without module bindings.
 export function controls(handle: string, create: boolean) {
+  const maxFieldUnits = 4000;
   const key = Symbol.for("whaleshark.browser");
   const world = globalThis as typeof globalThis & { [key]?: Index };
   if (create && world[key]?.handle !== handle) {
@@ -42,10 +49,28 @@ export function controls(handle: string, create: boolean) {
     world[key] = { handle, refs, nodes: new WeakMap(), removals, discard };
   }
   const index = world[key];
-  function remember(node: Node, label?: Element) {
+  function state(node: Node) {
+    if (node instanceof HTMLInputElement && node.matches("[type=checkbox],[type=radio]"))
+      return node.checked;
+    if (node instanceof HTMLSelectElement) return node.selectedIndex;
+    if (
+      (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) &&
+      role(node) === "textbox"
+    ) {
+      if (node.value.length > maxFieldUnits) return null;
+      return node.value;
+    }
+  }
+  function remember(node: Node, label: Element | undefined, charge: (bytes: number) => boolean) {
     if (!index || index.handle !== handle) return;
     const previous = index.nodes.get(node);
-    if (previous) return previous;
+    const snapshot = state(node);
+    if (snapshot === null || (typeof snapshot === "string" && !charge(snapshot.length * 3))) return;
+    if (previous) {
+      const saved = index.refs.get(previous);
+      if (saved && saved.state === snapshot && saved.label === label) return previous;
+      saved?.forget();
+    }
     if (index.refs.size >= 5000) return;
     const ref = crypto.randomUUID().replaceAll("-", "");
     const forget = () => {
@@ -58,7 +83,7 @@ export function controls(handle: string, create: boolean) {
     observer.observe(node, edits);
     if (label) observer.observe(label, edits);
     index.nodes.set(node, ref);
-    index.refs.set(ref, { node, label, observer, forget });
+    index.refs.set(ref, { node, state: snapshot, label, observer, forget });
     return ref;
   }
   function sensitive(node: Element) {
@@ -124,9 +149,33 @@ export function controls(handle: string, create: boolean) {
       rect.width > 0 &&
       rect.height > 0 &&
       !!target &&
-      node.contains(target) &&
       target.closest("button,input,textarea,select,a,label,[role=button]") === node
     );
+  }
+  function available(option: HTMLOptionElement) {
+    if (
+      option.matches(":disabled,[hidden],[aria-disabled=true]") ||
+      option.closest("optgroup[hidden]")
+    )
+      return false;
+    const style = getComputedStyle(option);
+    return style.display !== "none" && style.visibility === "visible" && style.opacity !== "0";
+  }
+  function select(node: HTMLSelectElement, index: number) {
+    node.selectedIndex = index;
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+    node.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+  function moveOption(node: HTMLSelectElement, key: string) {
+    if (node.multiple || node.options.length > 2499) return false;
+    const direction = ["Home", "ArrowDown", "ArrowRight", "PageDown"].includes(key) ? 1 : -1;
+    const start =
+      key === "Home" ? 0 : key === "End" ? node.options.length - 1 : node.selectedIndex + direction;
+    for (let i = start; i >= 0 && i < node.options.length; i += direction) {
+      if (available(node.options[i]!)) return i === node.selectedIndex || select(node, i);
+    }
+    return true;
   }
   function choose(node: HTMLSelectElement, text: string) {
     if (node.options.length > 2499) return false;
@@ -134,14 +183,7 @@ export function controls(handle: string, create: boolean) {
     let match = -1;
     for (let i = 0; i < node.options.length; i++) {
       const option = node.options[i]!;
-      if (
-        option.matches(":disabled,[hidden],[aria-disabled=true]") ||
-        option.closest("optgroup[hidden]")
-      )
-        continue;
-      const style = getComputedStyle(option);
-      if (style.display === "none" || style.visibility !== "visible" || style.opacity === "0")
-        continue;
+      if (!available(option)) continue;
       if (option.matches('[label]:not([label=""])')) {
         if (!option.matches('[label="' + CSS.escape(text) + '"]')) continue;
       } else {
@@ -158,11 +200,7 @@ export function controls(handle: string, create: boolean) {
       if (match !== -1) return false;
       match = i;
     }
-    if (match === -1) return false;
-    node.selectedIndex = match;
-    node.dispatchEvent(new Event("input", { bubbles: true }));
-    node.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
+    return match !== -1 && select(node, match);
   }
   function edit(
     node: HTMLInputElement | HTMLTextAreaElement,
@@ -221,6 +259,11 @@ export function controls(handle: string, create: boolean) {
         next.focus();
         if (document.activeElement !== next) return false;
       } else if (
+        node instanceof HTMLSelectElement &&
+        (key.startsWith("Arrow") || key === "Home" || key === "End" || key.startsWith("Page"))
+      ) {
+        if (!moveOption(node, key)) return false;
+      } else if (
         role(node) === "textbox" &&
         (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)
       ) {
@@ -230,20 +273,25 @@ export function controls(handle: string, create: boolean) {
         if (key === "Enter") {
           if (node instanceof HTMLTextAreaElement) return edit(node, "\n", start, end);
           if (node.form) HTMLFormElement.prototype.requestSubmit.call(node.form);
-        } else if (key === "Backspace" || key === "Delete") {
-          const from = start === end && key === "Backspace" ? Math.max(0, start - 1) : start;
-          const to = start === end && key === "Delete" ? end + 1 : end;
-          if (!edit(node, "", from, to)) return false;
         } else {
-          const pos =
-            key === "ArrowLeft"
-              ? Math.max(0, start - 1)
-              : key === "ArrowRight"
-                ? end + 1
-                : ["Home", "ArrowUp", "PageUp"].includes(key)
-                  ? 0
-                  : 2147483647;
-          node.setSelectionRange(pos, pos);
+          if (node.value.length > maxFieldUnits) return false;
+          const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+            node.value,
+          );
+          const backward = key === "Backspace" || key === "ArrowLeft";
+          const adjacent = segments.containing(backward ? start - 1 : end);
+          const first = start === end ? adjacent : segments.containing(start);
+          const last = start === end ? adjacent : segments.containing(end - 1);
+          const from = first?.index ?? start;
+          const to = last ? last.index + last.segment.length : end;
+          if (key === "Backspace" || key === "Delete") {
+            if (from !== to && !edit(node, "", from, to)) return false;
+          } else {
+            let pos = ["Home", "ArrowUp", "PageUp"].includes(key) ? 0 : node.value.length;
+            if (key === "ArrowLeft") pos = from;
+            if (key === "ArrowRight") pos = to;
+            node.setSelectionRange(pos, pos);
+          }
         }
       } else if (key === "Enter" && ["button", "link"].includes(role(node) ?? "")) node.click();
       else if (key === "Home" || key === "End")
@@ -264,7 +312,7 @@ export function controls(handle: string, create: boolean) {
       for (const saved of index.refs.values()) saved.forget();
       return false;
     }
-    if (entry.observer.takeRecords().length) {
+    if (entry.observer.takeRecords().length || entry.state !== state(node)) {
       entry.forget();
       return false;
     }
@@ -282,13 +330,17 @@ export function controls(handle: string, create: boolean) {
     if (!("ref" in input)) return "not_allowed";
     const entry = index.refs.get(input.ref);
     const node = entry?.node;
-    if (!node?.isConnected) return "not_found";
+    if (!entry || !node?.isConnected) return "not_found";
+    if (entry.state !== state(node)) {
+      entry.forget();
+      return "not_found";
+    }
     if (!(node instanceof HTMLElement) || !hit(node)) return "not_allowed";
     if (input.action === "click") {
       if (node instanceof HTMLSelectElement) return "not_allowed";
       if (role(node) === "textbox") {
         node.focus();
-        if (!entry || !focused(node, entry)) return "not_allowed";
+        if (!focused(node, entry)) return "not_allowed";
       }
       node.click();
       return "done";
@@ -301,7 +353,7 @@ export function controls(handle: string, create: boolean) {
       role(node) === "textbox"
     ) {
       node.focus();
-      if (!entry || !focused(node, entry)) return "not_allowed";
+      if (!focused(node, entry)) return "not_allowed";
       const start = node.selectionStart;
       const end = node.selectionEnd;
       return start !== null && end !== null && edit(node, input.text, start, end)

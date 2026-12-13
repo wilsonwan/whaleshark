@@ -308,6 +308,7 @@ interface Switch {
 
 /** A running turn. */
 interface Turn {
+  browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;
   run?: { id: string; seq: number; time: number };
@@ -589,6 +590,16 @@ export class Sessions implements ToolSessions {
         ),
       scrub: (id: string, text: string, options?: ScrubOptions) =>
         this.#find(id)?.secrets.scrub(text, options) ?? text,
+      browserTurn: (id: string) => {
+        const live = this.#get(id);
+        const turn = live.turn;
+        if (!turn || turn.stop || this.#closed || this.#stopping.has(id)) return;
+        turn.browserActions ??= new AbortController();
+        return {
+          signal: turn.browserActions.signal,
+          containsSecret: (value: string) => live.secrets.contains(value),
+        };
+      },
       heldTail: (id: string, text: string) => this.#find(id)?.secrets.heldTail(text) ?? 0,
       lastMessage: (id: string) => this.#store.lastAgentMessage(id),
       fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
@@ -1682,7 +1693,10 @@ export class Sessions implements ToolSessions {
     for (const id of tree) {
       this.#stopping.add(id);
       const live = this.#find(id);
-      if (live) live.stopVersion++;
+      if (live) {
+        live.stopVersion++;
+        live.turn?.browserActions?.abort();
+      }
     }
     for (const start of this.#starting) {
       if (this.#stopping.has(start.parent) || (start.child && this.#stopping.has(start.child))) {
@@ -3474,6 +3488,7 @@ export class Sessions implements ToolSessions {
     }
     if (live.usageTurn) live.usageTurn.at = now;
     live.turn = undefined;
+    turn.browserActions?.abort();
     if (turn.firstChildTurn && next.parent) {
       if (outcome.kind === "done") this.#failures.delete(next.parent);
       if (outcome.kind === "failed") this.#failedStart(next.parent);

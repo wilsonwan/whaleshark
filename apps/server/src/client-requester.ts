@@ -17,7 +17,11 @@ import type { Clock } from "./connection.ts";
 
 export interface ClientRequester {
   readonly features: readonly string[];
-  act?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
+  act?(
+    params: BrowserActParams,
+    signal: AbortSignal,
+    dispatched?: () => void,
+  ): Promise<BrowserActResult>;
   read(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
 }
 
@@ -51,7 +55,11 @@ export class ClientRequests implements ClientRequester {
     });
   }
 
-  async act(input: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult> {
+  async act(
+    input: BrowserActParams,
+    signal: AbortSignal,
+    dispatched?: () => void,
+  ): Promise<BrowserActResult> {
     const parsed = clientMethods["browser.act"].params.safeParse(input);
     if (!parsed.success || !this.features.includes("browserActions")) throw new BrowserReadError();
     return this.#request(
@@ -59,6 +67,7 @@ export class ClientRequests implements ClientRequester {
       parsed.data,
       signal,
       (value) => clientMethods["browser.act"].result.safeParse(value).data,
+      dispatched,
     );
   }
 
@@ -67,6 +76,7 @@ export class ClientRequests implements ClientRequester {
     params: BrowserReadParams | BrowserActParams,
     signal: AbortSignal,
     check: (value: unknown) => T | undefined,
+    dispatched?: () => void,
   ): Promise<T> {
     if (this.#closed || !this.features.includes("clientRequests") || signal.aborted)
       throw new BrowserReadError();
@@ -107,7 +117,8 @@ export class ClientRequests implements ClientRequester {
         },
       });
       signal.addEventListener("abort", abort, { once: true });
-      if (!this.#write(bytes)) finish();
+      if (this.#write(bytes)) dispatched?.();
+      else finish();
     });
   }
 

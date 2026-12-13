@@ -22,6 +22,9 @@ export const browserAct = defineTool({
     let warning = "";
     try {
       if (!browser || !conversation) throw new BrowserReadError();
+      const turn = conversation.browserTurn(session);
+      if (!turn) throw new BrowserReadError("not_allowed");
+      const activeTurn = AbortSignal.any([signal, turn.signal]);
       const scrub = (text: string) => conversation.scrub(session, scrubGrant?.(text) ?? text);
       const preview = previewJson(input);
       const {
@@ -29,7 +32,7 @@ export const browserAct = defineTool({
         data: { agent },
       } = conversation.session(session);
       const check = () => {
-        signal.throwIfAborted();
+        activeTurn.throwIfAborted();
         conversation.checkMode(session, session);
         const current = conversation.session(session);
         const offer = conversation.modes.offered(agent).find((item) => item.mode === mode);
@@ -39,7 +42,9 @@ export const browserAct = defineTool({
           current.data.agent !== agent ||
           !offer ||
           (offer.enforcedBy !== "agent" && (offer.enforcedBy !== "app" || mode === "auto")) ||
-          [preview, ...Object.values(input)].some((value) => scrub(value) !== value)
+          [preview, ...Object.values(input)].some(
+            (value) => turn.containsSecret(value) || (scrubGrant && scrubGrant(value) !== value),
+          )
         )
           throw new BrowserReadError("not_allowed");
       };
@@ -63,7 +68,7 @@ export const browserAct = defineTool({
         );
         if (!answer.allows) throw new BrowserReadError("not_allowed");
       };
-      const result = await browser.act(session, input, signal, approve, check, () => {
+      const result = await browser.act(session, input, activeTurn, approve, check, () => {
         warning = uncertain;
         onDispatch?.(warning);
       });

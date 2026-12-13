@@ -135,10 +135,10 @@ export class BrowserShares {
       await approve(active);
       active.throwIfAborted();
       check();
-      dispatched();
       const result = await route.requester.act(
         { session, generation: route.generation, input },
         active,
+        dispatched,
       );
       active.throwIfAborted();
       check();

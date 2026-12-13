@@ -60,7 +60,7 @@ interface View {
   action?: {
     cancel: (code?: BrowserReadError["code"]) => void;
     placed: () => void;
-    navigation: () => void;
+    navigation: (url: string) => void;
   };
   withdraw?: () => void;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
@@ -106,11 +106,11 @@ export function browsers(
   function allowed(row: View, url: string) {
     return current(row) && destination(url, row.choice.url.origin);
   }
-  function history(row: View, offset: number) {
+  function historyAddress(row: View, offset: number) {
     const h = row.wc?.navigationHistory;
-    if (!h || !h.canGoToOffset(offset)) return false;
+    if (!h || !h.canGoToOffset(offset)) return;
     const entry = h.getEntryAtIndex(h.getActiveIndex() + offset);
-    return !!entry && allowed(row, entry.url);
+    if (entry && allowed(row, entry.url)) return entry.url;
   }
   function snapshot(row: View) {
     const active = !!row.wc && !row.wc.isDestroyed() && current(row);
@@ -123,8 +123,8 @@ export function browsers(
       actions: row.actions,
       address: row.address,
       title: row.title,
-      back: active && history(row, -1),
-      forward: active && history(row, 1),
+      back: active && !!historyAddress(row, -1),
+      forward: active && !!historyAddress(row, 1),
     };
   }
   function send(row: View, shortcut?: number | "escape") {
@@ -191,7 +191,10 @@ export function browsers(
       const wc = row.wc;
       if (!wc || signal.aborted || !current(row)) throw new BrowserReadError();
       const before = row.address;
-      let phase: "waiting" | "checking" | "acting" | "loading" = "waiting";
+      let phase: "waiting" | "checking" | "performing" | "expecting" | "loading" | "quiet" =
+        "waiting";
+      let observed: string | undefined;
+      let expected: string | undefined;
       let timer: ReturnType<typeof setTimeout>;
       const abort = () => cancel();
       function finish() {
@@ -210,9 +213,21 @@ export function browsers(
         finish();
         resolve({ ...metadata(row.wc), changed: before !== row.address });
       }
-      function navigation() {
-        if (phase !== "acting") return cancel("not_found");
+      function navigation(url: string) {
+        if (phase === "performing" && !observed) {
+          observed = url;
+          return;
+        }
+        if (phase !== "expecting" || expected !== url) return cancel("not_found");
         phase = "loading";
+      }
+      function expectLoad(url: string) {
+        expected = url;
+        phase = "expecting";
+        if (observed) {
+          navigation(observed);
+          placed();
+        }
       }
       function placed() {
         if (row.action !== pending || !readable(row)) return;
@@ -229,7 +244,6 @@ export function browsers(
             if (!valid || row.document !== input.document) return cancel("not_found");
             if (signal.aborted || !readable(row)) return cancel();
             if (Date.now() >= deadline) return cancel("timed_out");
-            phase = "acting";
             dispatch(wc, deadline);
           })
           .catch(() => cancel());
@@ -238,23 +252,27 @@ export function browsers(
         switch (input.action) {
           case "navigate":
             if (!allowed(row, input.url)) return cancel("not_allowed");
-            navigate(row, new URL(input.url).href);
+            const address = new URL(input.url).href;
+            expectLoad(address);
+            navigate(row, address);
             break;
           case "back":
           case "forward":
           case "reload":
-            if (!move(row, wc, input.action)) cancel("not_allowed");
+            if (!move(row, wc, input.action, expectLoad)) cancel("not_allowed");
             break;
           default:
+            phase = "performing";
             void perform(wc, input, deadline)
-              .then(async () => {
-                if (row.action !== pending || phase !== "acting") return;
-                const quiet = await settled(wc);
-                if (phase === "acting" && quiet) complete();
+              .then(async (url) => {
+                if (row.action !== pending) return;
+                if (url) return expectLoad(url);
+                if (observed) return cancel("not_found");
+                phase = "quiet";
+                if (await settled(wc)) complete();
               })
               .catch((error: unknown) => {
-                if (phase === "acting")
-                  cancel(error instanceof BrowserReadError ? error.code : undefined);
+                cancel(error instanceof BrowserReadError ? error.code : undefined);
               });
         }
       }
@@ -337,7 +355,7 @@ export function browsers(
   function start(row: View, url: string) {
     row.reading?.cancel();
     row.document = undefined;
-    row.action?.navigation();
+    row.action?.navigation(url);
     row.pending = url;
     row.placement?.place(null);
     clearTimeout(row.timer);
@@ -434,7 +452,7 @@ export function browsers(
       if (!main || !current(row) || wc.getURL() !== url) return;
       row.reading?.cancel();
       row.document = undefined;
-      if (!row.pending) row.action?.navigation();
+      if (row.pending !== url) row.action?.navigation(url);
       if (row.pending === url) {
         row.pending = undefined;
         clearTimeout(row.timer);
@@ -617,13 +635,21 @@ export function browsers(
       move(row, row.wc, action);
     }
   }
-  function move(row: View, wc: WebContents, action: "back" | "forward" | "reload") {
+  function move(
+    row: View,
+    wc: WebContents,
+    action: "back" | "forward" | "reload",
+    expectLoad?: (url: string) => void,
+  ) {
     if (action === "reload") {
+      expectLoad?.(row.address);
       start(row, row.address);
       wc.reload();
     } else {
       const offset = action === "back" ? -1 : 1;
-      if (!history(row, offset)) return false;
+      const url = historyAddress(row, offset);
+      if (!url) return false;
+      expectLoad?.(url);
       wc.navigationHistory.goToOffset(offset);
     }
     return true;

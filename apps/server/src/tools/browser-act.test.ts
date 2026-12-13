@@ -6,6 +6,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { ClientRequests, type ClientRequester } from "../client-requester.ts";
 import { questions } from "../fake-scripts.ts";
 import { previewJson } from "../given-secrets.ts";
 import { browserAct } from "./browser-act.ts";
@@ -39,9 +40,14 @@ async function shared(mode: PermissionMode = "ask") {
   const session = h.caller;
   h.sessions.send({ session, text: "start" });
   await tick();
-  const act = vi.fn(async (_params: BrowserActParams, _signal: AbortSignal) => result);
+  const act = vi.fn(
+    async (_params: BrowserActParams, _signal: AbortSignal, dispatched?: () => void) => {
+      dispatched?.();
+      return result;
+    },
+  );
   const read = vi.fn(async () => page);
-  const peer = { features, read, act };
+  const peer: ClientRequester = { features, read, act };
   const on = { session, generation, shared: true, actions: true as const };
   h.browser.announce(on, peer);
   expect(await h.call(name, input)).toMatchObject({ error: expect.stringMatching(/^not_found:/) });
@@ -132,6 +138,7 @@ test.each(permissionModes)(
     expect(h.act).toHaveBeenCalledExactlyOnceWith(
       { session: h.session, generation, input },
       expect.any(AbortSignal),
+      expect.any(Function),
     );
     if (mode === "ask" || mode === "accept-edits") {
       const repeated = h.call(name, input);
@@ -195,11 +202,16 @@ test("unsupported enforcement, oversize preview and the open request limit fail 
   expect(h.act).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "a secret supplied during approval (%s) cannot reach the pane",
-  async (during) => {
-    const h = await shared();
-    const secret = "made-up-value";
+test.each([
+  ["ask", false, "made-up-value"],
+  ["ask", false, "[secret]"],
+  ["ask", true, "made-up-value"],
+  ["ask", true, "[secret]"],
+  ["full-access", false, "[secret]"],
+] as const)(
+  "%s rejects held values (supplied during approval %s), case %#",
+  async (mode, during, secret) => {
+    const h = await shared(mode);
     const ask = h.call("ask_for_secret", { label: "Example", reason: "Test" });
     await tick();
     const request = h.request();
@@ -209,22 +221,98 @@ test.each([false, true])(
     h.sessions.answer({ session: h.session, request, answer: { kind: "secret", value: secret } });
     await ask;
     if (during) h.answer(h.request());
-    expect(await (pending ?? action())).toMatchObject({
-      error: expect.stringMatching(/^not_allowed:/),
-    });
+    const answer = pending ?? action();
+    await tick();
+    expect(
+      h.sessions
+        .fetch({ session: h.session })
+        .items.filter((item) => item.kind === "request" && item.details.kind === "approval"),
+    ).toHaveLength(during ? 1 : 0);
     expect(h.act).not.toHaveBeenCalled();
+    expect(await answer).toMatchObject({ error: expect.stringMatching(/^not_allowed:/) });
     expect(h.logs.join("")).not.toContain(secret);
   },
 );
 
-test("a lost reply reports uncertainty and is never retried", async () => {
-  const h = await shared("full-access");
-  h.act.mockRejectedValueOnce(new BrowserReadError("timed_out"));
-  expect(await h.call(name, input)).toMatchObject({
-    error: expect.stringMatching(/^timed_out: .*may have taken effect/),
-  });
-  expect(h.act).toHaveBeenCalledTimes(1);
-});
+test.each(["fresh", "approved", "pending", "dispatched"] as const)(
+  "Stop blocks browser actions while the agent handles its interrupt (%s)",
+  async (phase) => {
+    const h = await shared(phase === "fresh" || phase === "dispatched" ? "full-access" : "ask");
+    let reply!: (value: typeof result) => void;
+    if (phase === "dispatched")
+      h.act.mockImplementationOnce((_params, _signal, dispatched) => {
+        dispatched?.();
+        return new Promise<typeof result>((resolve) => {
+          reply = resolve;
+        });
+      });
+    const earlier = phase === "fresh" ? undefined : h.call(name, input);
+    await tick();
+    const request = phase === "approved" || phase === "pending" ? h.request() : undefined;
+    if (phase === "approved") h.answer(request!);
+    const stop = h.sessions.stop({ session: h.session });
+    try {
+      expect(h.agent.last().interrupts).toBe(1);
+      if (phase === "pending") {
+        expect(() => h.answer(request!)).toThrow();
+        expect(
+          h.sessions.fetch({ session: h.session }).items.find((item) => item.id === request),
+        ).toMatchObject({ outcome: "cancelled" });
+      }
+      if (phase === "dispatched") reply(result);
+      const outcome = await (earlier ?? h.call(name, input));
+      if (phase === "dispatched") {
+        expect(h.act).toHaveBeenCalledTimes(1);
+        expect(h.act.mock.calls[0]![1].aborted).toBe(true);
+        expect(outcome).toMatchObject({ error: expect.stringContaining("may have taken effect") });
+      } else {
+        expect(h.act).not.toHaveBeenCalled();
+        expect(outcome).toHaveProperty("error");
+      }
+    } finally {
+      h.agent.report({ type: "turn-ended", outcome: "done" });
+      await stop;
+    }
+  },
+);
+
+test.each(["busy", "closed", "write failed", "accepted"] as const)(
+  "an action reports uncertainty only after a successful write (%s)",
+  async (state) => {
+    const h = await shared("full-access");
+    const write = vi.fn(() => state !== "write failed");
+    const requester = new ClientRequests(features, h.clock, write);
+    h.peerDesktop.act = requester.act.bind(requester);
+    const controller = new AbortController();
+    const slot =
+      state === "busy"
+        ? requester.read(
+            { session: h.session, generation, part: "text", from: 0 },
+            controller.signal,
+          )
+        : undefined;
+    if (state === "closed") requester.close();
+    const pending = h.call(name, input);
+    await tick();
+    expect(write).toHaveBeenCalledTimes(state === "closed" ? 0 : 1);
+    if (state === "accepted") {
+      h.clock.advance(15_000);
+      expect(await pending).toMatchObject({
+        error: expect.stringMatching(/^timed_out: .*may have taken effect/),
+      });
+      expect(write).toHaveBeenCalledTimes(2);
+    } else {
+      expect(await pending).toEqual({
+        error: new BrowserReadError(state === "busy" ? "limit_reached" : "browser_unavailable")
+          .message,
+      });
+    }
+    if (slot) {
+      controller.abort();
+      await expect(slot).rejects.toThrow();
+    }
+  },
+);
 
 test("scrubbing an outline keeps only whole items and advances by the number returned", () => {
   const text = browserResult(

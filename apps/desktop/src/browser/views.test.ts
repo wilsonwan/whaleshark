@@ -895,3 +895,89 @@ test.each(["off", "abort", "hidden", "timer", "manual", "blocked", "route"] as c
     expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(reason === "off" ? 2 : 1);
   },
 );
+
+test.each(["in-page", "load"] as const)(
+  "an independent %s navigation cannot complete a scroll during its quiet period",
+  async (kind) => {
+    const { b, wc, act, scroll } = await control();
+    const quiet = defer<boolean>();
+    wc.executeJavaScriptInIsolatedWorld
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce("done")
+      .mockReturnValueOnce(quiet.promise);
+    const action = act(scroll);
+    await tick();
+    expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(3);
+    const check = expect(action).rejects.toMatchObject({ code: "not_found" });
+    wc.url = origin + "/unrelated";
+    if (kind === "in-page") wc.emit("did-navigate-in-page", {}, wc.url, true);
+    else {
+      wc.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: wc.url });
+      wc.finish();
+      await b.command("place", { rect });
+    }
+    quiet.resolve(true);
+    await check;
+  },
+);
+
+test("a stale document is refused before waiting for an overlay to clear", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { b, wc, act, scroll } = await control();
+  await b.command("place", { rect: null });
+  const refused = expect(act({ ...scroll, document: "a".repeat(32) })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  await vi.advanceTimersByTimeAsync(500);
+  await refused;
+  expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+});
+
+test("a different isolated document refuses dispatch even at the same address", async () => {
+  const { wc, act, scroll } = await control();
+  wc.executeJavaScriptInIsolatedWorld
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce("done")
+    .mockResolvedValueOnce(true);
+  await expect(act(scroll)).rejects.toMatchObject({ code: "not_found" });
+  expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
+});
+
+test.each(["before", "after", "different", "unattributed"])(
+  "guest navigation %s the isolated reply must match the action",
+  async (order) => {
+    const { wc, act, document } = await control();
+    const outcome = defer<unknown>();
+    wc.executeJavaScriptInIsolatedWorld
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(outcome.promise);
+    const action = act({ document, action: "click", ref: "f".repeat(32) });
+    const address = origin + "/own";
+    const check =
+      order === "different" || order === "unattributed"
+        ? expect(action).rejects.toMatchObject({ code: "not_found" })
+        : expect(action).resolves.toMatchObject({ url: address, changed: true });
+    await tick();
+    function load() {
+      wc.url = order === "different" ? origin + "/elsewhere" : address;
+      wc.emit("did-navigate-in-page", {}, wc.url, true);
+    }
+    if (order !== "after") load();
+    outcome.resolve(order === "unattributed" ? "done" : { destination: address });
+    if (order === "after") {
+      await tick();
+      load();
+    }
+    await check;
+  },
+);
+
+test("an unrelated history entry cannot satisfy Back", async () => {
+  const { wc, act, document } = await control();
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(true);
+  const action = act({ document, action: "back" });
+  await tick();
+  wc.url = origin + "/wrong";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  await expect(action).rejects.toMatchObject({ code: "not_found" });
+});
