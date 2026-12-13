@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
+import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.connection.UploadQueue
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
@@ -17,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -272,6 +275,21 @@ class FakeMachine(
         connect()
     }
 
+    private val uploads = UploadQueue(state)
+    private var transfer = 0
+    var uploadMediaType: String? = null
+    var uploadName: String? = null
+    var uploadSize: Long? = null
+
+    override suspend fun upload(connection: MachineState.Connected, upload: Upload) =
+        uploads.run(connection) {
+            upload.progress(0)
+            val number = ++transfer
+            val request = uploadAttachment(upload.name, upload.size, number)
+            upload.withSource { source -> upload.stream(source, number) { _, _ -> } }
+            callOn(connection, request.method.name, request.params)
+        }
+
     override suspend fun call(method: String, params: JsonObject) =
         try {
             (peer ?: throw NotConnectedException()).call(method, params)
@@ -409,6 +427,18 @@ class FakeMachine(
                         )
                     }
                 )
+            "attachments.upload" -> {
+                val key = "upload-${params.number("transfer")}"
+                val file = buildJsonObject {
+                    put("id", key)
+                    put("kind", if (uploadMediaType == null) "file" else "image")
+                    put("name", uploadName ?: params.string("name"))
+                    put("size", uploadSize ?: params.number("size"))
+                    put("mediaType", uploadMediaType)
+                }
+                pendingFiles[key] = file
+                return ok(buildJsonObject { put("attachment", file) })
+            }
             "folders.list" ->
                 return folders[params["path"]?.jsonPrimitive?.content]?.let { ok(it) }
                     ?: refused("not_found")

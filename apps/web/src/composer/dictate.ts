@@ -1,3 +1,4 @@
+import { begin } from "../update/current";
 import { cloudProviders, type DictationModel } from "@whaleshark/protocol";
 import {
   dictationMessage,
@@ -130,6 +131,8 @@ export function dictate(
   if (status.state.dictating) return error(draft, busyMessage(machine));
   const session = sessions.getState()?.sessions.find((item) => item.id === id);
   if (!session) return;
+  const finished = begin("dictation");
+  if (!finished) return;
   const { agent, project } = session;
   const detached = new Set<number>();
   const pieces = new Map<number, { text: string; revised: boolean }>();
@@ -238,6 +241,7 @@ export function dictate(
     },
     transcribing: () => update({ kind: "transcribing" }),
     missing: (message) => {
+      finished();
       unsubscribe();
       const latest = source.state();
       if (latest.status === "unavailable") return error(draft, unavailableLines[latest.reason]);
@@ -248,6 +252,7 @@ export function dictate(
       download(draft, source, selected);
     },
     ended: (reason, message, code, cleanUp) => {
+      finished();
       unsubscribe();
       const send = activeRecording(draft)?.send;
       if (reason === "error")

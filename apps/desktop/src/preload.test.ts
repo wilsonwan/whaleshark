@@ -1,3 +1,4 @@
+import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -14,6 +15,7 @@ import {
 
 const exposed: Record<string, Record<string, (...args: unknown[]) => unknown>> = {};
 const ipcRenderer = {
+  sendSync: vi.fn(),
   invoke: vi.fn(async (..._args: unknown[]) => "answer"),
   send: vi.fn(),
   on: vi.fn(),
@@ -355,6 +357,44 @@ test("the Windows preload exposes only remote capabilities and a no-argument mic
     const check = exposed.microphoneDenied as unknown as (...args: unknown[]) => Promise<boolean>;
     expect(await check("camera")).toBe(false);
     expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith(microphoneDeniedChannel);
+  } finally {
+    process.argv.pop();
+  }
+});
+
+test("only eligible pages expose update actions and subscribe for their own lifetime", async () => {
+  expect(exposed.update).toBeUndefined();
+  ipcRenderer.sendSync.mockReturnValueOnce(7).mockReturnValueOnce(true);
+  process.argv.push(startupSwitch + JSON.stringify({ update: true }));
+  try {
+    vi.resetModules();
+    await import("./preload");
+    const update = exposed.update;
+    expect(Object.keys(update).sort()).toEqual([
+      "busy",
+      "cancel",
+      "check",
+      "download",
+      "later",
+      "onChange",
+      "setAutomatic",
+      "state",
+    ]);
+    expect(ipcRenderer.sendSync).toHaveBeenCalledWith(updates.attach);
+    expect(update.busy("upload", true)).toBe(true);
+    expect(ipcRenderer.sendSync).toHaveBeenCalledWith(updates.busy, 7, "upload", true);
+    await update.later("1.2.3", 5);
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(updates.action, 7, "later", "1.2.3", 5);
+    await update.download("1.2.3", 5);
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(updates.action, 7, "download", "1.2.3", 5);
+    const listener = vi.fn();
+    const off = update.onChange(listener) as () => void;
+    const forward = ipcRenderer.on.mock.calls.find(([name]) => name === updates.changed)![1];
+    forward({}, 6, "late");
+    forward({}, 7, "live");
+    expect(listener).toHaveBeenCalledExactlyOnceWith("live");
+    off();
+    expect(ipcRenderer.off).toHaveBeenCalledWith(updates.changed, forward);
   } finally {
     process.argv.pop();
   }

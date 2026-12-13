@@ -35,19 +35,21 @@ private val imageTypes = setOf("image/png", "image/jpeg", "image/gif", "image/we
 
 internal fun Fields.attachments(): List<Attachment> {
     if ("attachments" !in json) return emptyList()
-    return list("attachments") { f ->
-        val id = f.string("id")
-        if (!attachmentId.matches(id)) invalid(f.at("id"), "invalid attachment id")
-        val type = f.orNull("mediaType", ::readString)
-        if (type != null && type !in imageTypes) invalid(f.at("mediaType"), "unknown image type")
-        Attachment(
-            id,
-            f.enum("kind"),
-            f.text("name", Limits.MAX_ATTACHMENT_NAME_LENGTH),
-            f.count("size"),
-            type,
-        )
-    }
+    return list("attachments", read = ::readAttachment)
+}
+
+internal fun readAttachment(f: Fields): Attachment {
+    val id = f.string("id")
+    if (!attachmentId.matches(id)) invalid(f.at("id"), "invalid attachment id")
+    val type = f.orNull("mediaType", ::readString)
+    if (type != null && type !in imageTypes) invalid(f.at("mediaType"), "unknown image type")
+    return Attachment(
+        id,
+        f.enum("kind"),
+        f.text("name", Limits.MAX_ATTACHMENT_NAME_LENGTH),
+        f.count("size"),
+        type,
+    )
 }
 
 internal fun readQueueEntry(f: Fields): QueueEntry {
