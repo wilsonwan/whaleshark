@@ -393,6 +393,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     session.agentName === nameOf(session.agent)
       ? session
       : { ...session, agentName: nameOf(session.agent) };
+  const forges = new Map<string, ReturnType<typeof createMockForgeSource>>();
   const hidden = new Map<string, Session>();
   const userMarks = new Set<string>();
   let end: ArchivedPlace | null | undefined;
@@ -456,6 +457,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.delete(id);
       userMarks.delete(id);
     }
+    for (const project of change.removedProjects ?? []) forges.delete(project);
     const partial = {
       projects: change.projects ?? [],
       sessions: shown,
@@ -1452,8 +1454,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     () => state.projects.length >= maxProjects,
   );
   return {
-    forge: (project) =>
-      createMockForgeSource(project, state.sessions.find((s) => s.project === project)?.id),
+    forge(project) {
+      let forge = forges.get(project);
+      if (!forge) {
+        forge = createMockForgeSource(
+          project,
+          () => state.sessions.find((s) => s.project === project)?.id,
+        );
+        forges.set(project, forge);
+      }
+      return forge;
+    },
     ...clones,
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
