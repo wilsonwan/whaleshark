@@ -1,0 +1,618 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import android.app.*
+import android.content.Intent
+import android.os.Bundle
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.*
+import io.github.wilsonwan.whaleshark.watch.*
+import java.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = ScriptedApp::class)
+class NoticeAnswersTest {
+    private val app
+        get() = RuntimeEnvironment.getApplication() as ScriptedApp
+
+    private val manager
+        get() = app.getSystemService(NotificationManager::class.java)
+
+    private val lock
+        get() = shadowOf(app.getSystemService(KeyguardManager::class.java))
+
+    private lateinit var notices: Notices
+    private lateinit var fake: FakeMachine
+    private lateinit var machine: MachineSessions
+    private lateinit var worker: ComposerRulesTest.PausableWorker
+    private var saved = true
+    private val answers
+        get() = fake.params("sessions.answer")
+
+    private val snapshot
+        get() = fake.directory.snapshot.value
+
+    private suspend fun TestScope.open(count: Int = 1) {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notices = app.watch.notices
+        fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
+            )
+        fake.connect()
+        worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
+        machine = MachineSessions(fake, "m", backgroundScope, MutableStateFlow(null), worker)
+        testScheduler.runCurrent()
+    }
+
+    private fun refresh() {
+        notices.reconcile("m", snapshot)
+        notices.follow("m", machine) { saved }
+    }
+
+    private fun post(id: String = "s1", serial: String = id) {
+        val summary = checkNotNull(snapshot.sessionData(id)?.request)
+        notices.show(
+            "m",
+            "name",
+            snapshot,
+            SessionNotice(serial, id, "needs-you", NoticeRequest(summary.id, summary.kind), 1),
+            NoticeDelivery.ALERT,
+            null,
+        )
+        refresh()
+    }
+
+    private suspend fun TestScope.ask(turn: Turn = Turn.APPROVAL, id: String = "s1") {
+        fake.play(id, turn)
+        testScheduler.runCurrent()
+        post(id)
+        testScheduler.runCurrent()
+    }
+
+    private fun notice(id: String = "s1") =
+        manager.activeNotifications.single { it.tag == NoticeDestination("m", id).tag }.notification
+
+    private fun intent(index: Int = 0, id: String = "s1") =
+        Intent(shadowOf(notice(id).actions[index].actionIntent).savedIntent)
+
+    private fun text(id: String = "s1") =
+        notice(id).extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
+    private fun reply(value: String): Intent {
+        val inputs = notice().actions.single().remoteInputs
+        return intent().also {
+            RemoteInput.addResultsToIntent(
+                inputs,
+                it,
+                Bundle().apply { putCharSequence(inputs.single().resultKey, value) },
+            )
+        }
+    }
+
+    private fun checkPrivacy(n: Notification) {
+        assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
+        assertFalse(n.allowSystemGeneratedContextualActions)
+        assertTrue(n.publicVersion.actions.isNullOrEmpty())
+        assertEquals(
+            "A session needs you",
+            n.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT),
+        )
+        assertNotNull(n.contentIntent)
+        for (action in n.actions.orEmpty()) {
+            assertTrue(action.isAuthenticationRequired)
+            assertFalse(action.allowGeneratedReplies)
+            val pending = shadowOf(action.actionIntent)
+            assertEquals(WatchService::class.java.name, pending.savedIntent.component?.className)
+            assertTrue(action.actionIntent.isForegroundService)
+            assertEquals(16, Base64.getUrlDecoder().decode(pending.savedIntent.identifier).size)
+            val flag =
+                if (action.title == "Reply") PendingIntent.FLAG_MUTABLE
+                else PendingIntent.FLAG_IMMUTABLE
+            assertEquals(PendingIntent.FLAG_ONE_SHOT or flag, pending.flags)
+        }
+    }
+
+    @Test
+    fun privateOneShotActionsRejectAlterationsReplayAndSiblings() = runTest {
+        open(2)
+        ask()
+        ask(id = "s2")
+        checkPrivacy(notice())
+        assertEquals("Run tests", text())
+        assertEquals("pnpm test", notice().extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertFalse(
+            manager.activeNotifications
+                .single { it.id == 3 }
+                .notification
+                .extras
+                .toString()
+                .contains("pnpm")
+        )
+        val allow = intent()
+        val deny = intent(1)
+        assertNotEquals(allow.identifier, deny.identifier)
+        for ((field, value) in
+            listOf(
+                "machine" to "other",
+                "session" to "s2",
+                "choice" to "deny",
+                "choice" to "missing",
+                "request" to "closed",
+            )) notices.answer(Intent(allow).putExtra(field, value))
+        notices.answer(Intent(allow).setIdentifier("x".repeat(22)))
+        notices.answer(Intent(allow).setAction("DENY"))
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        assertEquals(allow.identifier, intent().identifier)
+        notices.answer(allow)
+        assertEquals("Sending…", text())
+        assertTrue(notice().actions.isNullOrEmpty())
+        checkPrivacy(notice())
+        notices.answer(deny)
+        notices.answer(allow)
+        notices.answer(intent(1, "s2"))
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("allow", "deny"),
+            answers.map {
+                it.getValue("answer").jsonObject.getValue("choice").jsonPrimitive.content
+            },
+        )
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertTrue(fake.params("timeline.subscribe").isEmpty())
+    }
+
+    @Test
+    fun intentBoundsCountMachineUnitsAndIdentifierPoints() = runTest {
+        open()
+        ask()
+        val whale = "🐳"
+        for ((field, limit) in
+            mapOf("machine" to 64, "session" to 200, "request" to 64, "choice" to 64)) {
+            assertNotNull(intent().putExtra(field, whale.repeat(limit)).answerDestination())
+            assertNull(intent().putExtra(field, whale.repeat(limit) + "!").answerDestination())
+            assertNull(intent().putExtra(field, "").answerDestination())
+            assertNull(intent().putExtra(field, 1).answerDestination())
+        }
+        assertNull(intent().setIdentifier("x".repeat(23)).answerDestination())
+        assertNull(intent().setAction("longer").answerDestination())
+    }
+
+    @Test
+    fun bothLockChecksDiscardInputAndIssueFreshButtons() = runTest {
+        open(3)
+        ask(Turn.QUESTION)
+        ask(id = "s2")
+        ask(id = "s3")
+        checkPrivacy(notice())
+        assertEquals("Your answer", notice().actions.single().remoteInputs.single().label)
+        for (n in 1..3) {
+            val id = "s$n"
+            fun tap() = if (n == 1) reply("private answer") else intent(n - 2, id)
+            val first = tap()
+            lock.setIsDeviceLocked(true)
+            notices.answer(first)
+            assertEquals("Unlock your phone to answer.", text(id))
+            assertNotEquals(first.identifier, tap().identifier)
+            checkPrivacy(notice(id))
+            lock.setIsDeviceLocked(false)
+            worker.paused = true
+            notices.answer(first)
+            val second = tap()
+            notices.answer(second)
+            testScheduler.runCurrent()
+            assertEquals("Sending…", text(id))
+            lock.setIsDeviceLocked(true)
+            worker.resume()
+            testScheduler.runCurrent()
+            assertEquals("Unlock your phone to answer.", text(id))
+            assertNotEquals(second.identifier, tap().identifier)
+            assertFalse(notice(id).extras.toString().contains("private answer"))
+        }
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test
+    fun writtenTextIsExactBoundedAndNeverEchoed() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        val value = "🐳".repeat(9998) + " x"
+        for (bad in listOf(null, "", " \n\t")) {
+            notices.answer(if (bad == null) intent() else reply(bad))
+            assertEquals("Write an answer to send it.", text())
+        }
+        notices.answer(reply(value + "!"))
+        assertEquals("Answers are limited to 10,000 characters.", text())
+        assertTrue(answers.isEmpty())
+        fake.failNext("sessions.answer", "invalid_params", "private answer")
+        notices.answer(reply("private answer"))
+        testScheduler.runCurrent()
+        assertEquals("The answer could not be sent.", text())
+        assertTrue(
+            manager.activeNotifications.none {
+                it.notification.extras.toString().contains("private answer")
+            }
+        )
+        assertTrue(ShadowLog.getLogs().none { it.msg.contains("private answer") })
+        assertEquals("", machine.composerFor("s1", snapshot.cursor!!.epoch).draft.text)
+        notices.answer(reply(value))
+        testScheduler.runCurrent()
+        assertEquals(2, answers.size)
+        val answer = answers.last().getValue("answer").jsonObject
+        assertEquals(
+            buildJsonObject {
+                put("kind", "question")
+                putJsonArray("answers") {
+                    addJsonObject {
+                        putJsonArray("chosen") {}
+                        put("written", value)
+                    }
+                }
+            },
+            answer,
+        )
+        assertTrue(
+            encodeMessage(fake.calls.last { it.method == "sessions.answer" }).size < 128 * 1024
+        )
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun oldTokensDoNotSurviveProcessDeathOrIdleAndRefusedStarts() = runTest {
+        open()
+        ask()
+        val stale = intent()
+        val restarted = Notices(app)
+        restarted.answer(stale)
+        assertTrue(notice().actions.isNullOrEmpty())
+        assertEquals("Needs you: Approval", text())
+        val owner = app.watch
+        var promoted = 0
+        var stopped = 0
+        owner.promote(false, { promoted++ }, { stopped++ }, Intent(stale).setIdentifier("stale"))
+        owner.promote(
+            false,
+            { throw ForegroundServiceStartNotAllowedException("test") },
+            { stopped++ },
+            stale,
+        )
+        testScheduler.runCurrent()
+        assertEquals(1, promoted)
+        assertEquals(2, stopped)
+        assertFalse(owner.running)
+        assertEquals(0, app.watchStarts)
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test
+    fun closedFailuresExpireOnlyTheirOwnPosting() = runTest {
+        open(3)
+        for ((i, code) in listOf("request_closed", "not_found", "not_found").withIndex()) {
+            val id = "s${i+1}"
+            ask(id = id)
+            fake.failNext("sessions.answer", code, "echo")
+            notices.answer(intent(id = id))
+            testScheduler.runCurrent()
+            assertEquals("This request was already answered or has ended.", text(id))
+            assertTrue(notice(id).actions.isNullOrEmpty())
+        }
+        notices.opened(NoticeDestination("m", "s3"))
+        notices.show(
+            "m",
+            "name",
+            snapshot,
+            SessionNotice("next", "s3", "finished", null, 1),
+            NoticeDelivery.ALERT,
+            null,
+        )
+        kotlinx.coroutines.delay(9999)
+        testScheduler.runCurrent()
+        assertEquals(3, manager.activeNotifications.count { it.id == 1 })
+        kotlinx.coroutines.delay(1)
+        testScheduler.runCurrent()
+        assertEquals(1, manager.activeNotifications.count { it.id == 1 })
+        assertEquals("Finished", text("s3"))
+    }
+
+    @Test
+    fun readsAreBoundToPostingsAndUnknownKindsNeverFetch() = runTest {
+        open(5)
+        for ((index, kind) in listOf("secret", "future").withIndex()) {
+            val id = "s${index+1}"
+            fake.change(
+                FakeMachine.session(id).sessionData {
+                    put("unread", true)
+                    put("state", "needs-you")
+                    putJsonObject("request") {
+                        put("kind", kind)
+                        put("id", "r")
+                        put("seq", 1)
+                        put("at", 1)
+                    }
+                }
+            )
+            testScheduler.runCurrent()
+            post(id)
+            testScheduler.runCurrent()
+            assertTrue(notice(id).actions.isNullOrEmpty())
+            assertEquals(if (index == 0) "Needs you: Secret" else "Needs you", text(id))
+        }
+        assertTrue(fake.params("timeline.fetch").isEmpty())
+        val gate = fake.hold("timeline.fetch")
+        ask(id = "s3")
+        assertTrue(notice("s3").actions.isNullOrEmpty())
+        notices.dismiss(notice("s3").extras.getString("token"))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, manager.activeNotifications.count { it.id == 1 })
+        fake.failNext("timeline.fetch", "not_found", "echo")
+        ask(id = "s4")
+        assertEquals("Needs you: Approval", text("s4"))
+        assertTrue(notice("s4").actions.isNullOrEmpty())
+        ask(Turn.TRUST, "s5")
+        assertTrue(notice("s5").actions.isNullOrEmpty())
+        assertEquals("Trust this folder?", text("s5"))
+        assertEquals("/demo", notice("s5").extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+    }
+
+    @Test
+    fun evictionInvalidatesBothTokensAndCacheMissRereadsDetails() = runTest {
+        open(25)
+        for (n in 1..24) ask(id = "s$n")
+        val tokens = (1..24).flatMap { n -> (0..1).map { intent(it, "s$n").identifier } }
+        assertEquals(48, tokens.distinct().size)
+        val first = intent()
+        val second = intent(1)
+        ask(id = "s25")
+        notices.answer(first)
+        notices.answer(second)
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        assertEquals(25, fake.params("timeline.fetch").size)
+        notices.answer(intent(id = "s2"))
+        testScheduler.runCurrent()
+        assertEquals(26, fake.params("timeline.fetch").size)
+        assertEquals(1, answers.size)
+        fake.failNext("timeline.fetch", "not_found", "echo")
+        notices.answer(intent(id = "s3"))
+        testScheduler.runCurrent()
+        assertEquals("Needs you: Approval", text("s3"))
+        assertTrue(notice("s3").actions.isNullOrEmpty())
+        assertEquals(1, answers.size)
+    }
+
+    @Test
+    fun panelAndNotificationShareTheReservationAndEarlyClosure() = runTest {
+        open()
+        ask()
+        machine.selected.value = "s1"
+        testScheduler.runCurrent()
+        val request = checkNotNull(machine.composer?.request)
+        val source = checkNotNull(machine.connection)
+        val gate = fake.hold("sessions.answer")
+        fake.failNext("sessions.answer", "invalid_params", "echo")
+        notices.answer(intent())
+        request.answer(source, Answer.Approval("deny"))
+        testScheduler.runCurrent()
+        assertTrue(request.busy)
+        assertEquals(1, answers.size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse(request.busy)
+        fake.failNext("sessions.answer", "invalid_params", "echo")
+        request.answer(source, Answer.Approval("deny"))
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        assertEquals(2, answers.size)
+        fake.publish(
+            "s1",
+            example(32).changed {
+                put("id", "item-1")
+                put("seq", 1)
+                put("rev", 2)
+                put("request", "r-1")
+                put("outcome", "cancelled")
+            },
+        )
+        testScheduler.runCurrent()
+        assertTrue(request.closed)
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun droppedReplyCannotBeRetriedUntilANewConnectionAndTap() = runTest {
+        open()
+        ask()
+        val old = intent()
+        val gate = fake.hold("sessions.answer")
+        fake.failNext("sessions.answer", "invalid_params", "echo")
+        notices.answer(old)
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        assertEquals(LOST_ANSWER, text())
+        assertTrue(notice().actions.isNullOrEmpty())
+        refresh()
+        assertEquals("Needs you: Approval", text())
+        gate.complete(Unit)
+        fake.connect()
+        testScheduler.runCurrent()
+        refresh()
+        testScheduler.runCurrent()
+        assertNotEquals(old.identifier, intent().identifier)
+        notices.answer(old)
+        testScheduler.runCurrent()
+        assertEquals(1, answers.size)
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        assertEquals(2, answers.size)
+    }
+
+    @Test
+    fun queuedWorkCannotCrossRemovalReplacementDisconnectOrEpoch() = runTest {
+        open(5)
+        for (n in 1..5) ask(id = "s$n")
+        worker.paused = true
+        for (n in 1..5) notices.answer(intent(id = "s$n"))
+        testScheduler.runCurrent()
+        notices.opened(NoticeDestination("m", "s1"))
+        notices.dismiss(notice("s2").extras.getString("token"))
+        post("s3", "replacement")
+        val fourth = checkNotNull(snapshot.session("s4"))
+        val read = fourth.copy(data = checkNotNull(snapshot.sessionData("s4")).copy(unread = false))
+        notices.reconcile("m", snapshot.copy(entities = snapshot.entities + (fourth.key to read)))
+        testScheduler.runCurrent()
+        refresh()
+        fake.drop()
+        refresh()
+        assertTrue(notice("s5").actions.isNullOrEmpty())
+        fake.connect()
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        refresh()
+        testScheduler.runCurrent()
+        assertEquals(2, manager.activeNotifications.count { it.id == 1 })
+        worker.paused = true
+        notices.answer(intent(id = "s3"))
+        testScheduler.runCurrent()
+        fake.restart()
+        worker.resume()
+        testScheduler.runCurrent()
+        refresh()
+        assertTrue(answers.isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun anotherAllowingChoiceAndChangedDetailsAreRefused() = runTest {
+        open(17)
+        fake.play("s1", Turn.APPROVAL)
+        fun item(command: String) =
+            example(32).changed {
+                put("id", "item-1")
+                put("seq", 1)
+                put("rev", 1)
+                put("request", "r-1")
+                put(
+                    "details",
+                    example(32).getValue("details").jsonObject.changed {
+                        putJsonObject("subject") {
+                            put("kind", "command")
+                            put("command", command)
+                        }
+                    },
+                )
+            }
+        fake.publish("s1", item("first"))
+        testScheduler.runCurrent()
+        post()
+        testScheduler.runCurrent()
+        val original = intent()
+        assertEquals("allow-once", original.getStringExtra("choice"))
+        notices.answer(Intent(original).putExtra("choice", "allow-session"))
+        testScheduler.runCurrent()
+        assertEquals(original.identifier, intent().identifier)
+        for (n in 2..17) ask(id = "s$n")
+        fake.publish("s1", item("different"))
+        notices.answer(original)
+        testScheduler.runCurrent()
+        assertEquals(18, fake.params("timeline.fetch").size)
+        assertEquals("Needs you: Approval", text())
+        assertTrue(notice().actions.isNullOrEmpty())
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test
+    fun removalWhileAWriteIsQueuedAndLateRepliesCannotAffectTheNextPosting() = runTest {
+        open(4)
+        for (n in 1..4) ask(id = "s$n")
+        for (n in 1..2) {
+            val id = "s$n"
+            notices.answer(intent(id = id))
+            worker.paused = true
+            testScheduler.runCurrent()
+            assertTrue(answers.isEmpty())
+            if (n == 1) notices.dismiss(notice(id).extras.getString("token")) else saved = false
+            worker.resume()
+            testScheduler.runCurrent()
+            saved = true
+            assertTrue(answers.isEmpty())
+        }
+        for (n in 3..4) {
+            val id = "s$n"
+            val gate = fake.hold("sessions.answer")
+            fake.failNext("sessions.answer", "request_closed", "echo")
+            notices.answer(intent(id = id))
+            testScheduler.runCurrent()
+            assertEquals("Sending…", text(id))
+            if (n == 3) notices.opened(NoticeDestination("m", id))
+            else {
+                notices.show(
+                    "m",
+                    "name",
+                    snapshot,
+                    SessionNotice("later", id, "finished", null, 1),
+                    NoticeDelivery.ALERT,
+                    null,
+                )
+            }
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+        }
+        assertEquals(2, answers.size)
+        assertEquals("Finished", text("s4"))
+        assertEquals(2, manager.activeNotifications.count { it.id == 1 })
+    }
+
+    @Test
+    fun lostReplyAfterTheRequestClosedDoesNotReturnOnReconnect() = runTest {
+        open()
+        ask()
+        val gate = fake.hold("sessions.answer")
+        notices.answer(intent())
+        testScheduler.runCurrent()
+        refresh()
+        fake.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        fake.connect()
+        testScheduler.runCurrent()
+        refresh()
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertEquals(1, answers.size)
+    }
+
+    @Test
+    fun replacingAndDismissingReadsReleasesSlotsWithoutRestoringOldActions() = runTest {
+        open(5)
+        val gates = List(4) { fake.hold("timeline.fetch") }
+        for (n in 1..5) ask(id = "s$n")
+        assertEquals(4, fake.params("timeline.fetch").size)
+        notices.dismiss(notice().extras.getString("token"))
+        testScheduler.runCurrent()
+        assertEquals(5, fake.params("timeline.fetch").size)
+        assertEquals("Run tests", text("s5"))
+        post("s2", "next")
+        testScheduler.runCurrent()
+        val fresh = intent(id = "s2")
+        gates.forEach { it.complete(Unit) }
+        testScheduler.runCurrent()
+        assertEquals(fresh.identifier, intent(id = "s2").identifier)
+        assertEquals(4, manager.activeNotifications.count { it.id == 1 })
+    }
+}
