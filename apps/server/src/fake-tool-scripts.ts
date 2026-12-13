@@ -297,6 +297,19 @@ export const toolScripts: Record<string, ToolScript> = {
   "tools-own-subagent": launchSubagent("folder", true),
   "tools-slow-subagent": launchSubagent("slow"),
   "tools-launch": launchSession({}),
+  async "tools-launch-move"(player, tools) {
+    await tools.call("find_tools", { query: "session_move_to_worktree worktree_list" });
+    await tools.call("worktree_list", {});
+    await tools.call("session_move_to_worktree", { branch: "ws/moved" });
+    await player.emit(done);
+  },
+  async "tools-launch-move-stop"(player, tools, interrupted) {
+    await tools.call("find_tools", { query: "session_move_to_worktree" });
+    await tools.call("session_move_to_worktree", {});
+    await say(player, "Waiting for a stop");
+    await interrupted;
+    await player.emit({ type: "turn-ended", outcome: "interrupted" });
+  },
   async "tools-launch-question"(player, tools) {
     await tools.call("find_tools", {
       query: "session_start session_wait session_read session_answer",
@@ -384,6 +397,7 @@ export const toolScripts: Record<string, ToolScript> = {
       "session_list session_search session_read session_wait session_start",
       "session_send session_stop session_update session_set_model",
       "session_queue session_unqueue session_answer",
+      "session_move_to_worktree worktree_list",
       "subagent_start subagent_read subagent_send subagent_stop",
     ])
       await tools.call("find_tools", { query });
@@ -391,6 +405,7 @@ export const toolScripts: Record<string, ToolScript> = {
       if (
         name === "agent_list" ||
         name === "project_list" ||
+        name === "worktree_list" ||
         name.startsWith("session_") ||
         name.startsWith("subagent_")
       )

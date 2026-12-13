@@ -111,6 +111,7 @@ export class BannerReader {
 export interface SshCarrierDeps {
   platform?: Platform;
   live?: () => boolean;
+  trackForward?: (child: ChildProcess) => Promise<void>;
   prompts?: AskpassServer;
   entry: () => MachineEntry;
   openssh: () => Promise<OpenSshCheck>;
@@ -306,6 +307,7 @@ class SshRun implements Carrier {
       });
     });
     child.once("exit", () => {
+      this.#events.exited?.();
       this.#revokeSignIn();
       if (!this.#closed && this.#deps.platform?.sshMultiplexing === false) {
         this.#draining = true;
@@ -475,7 +477,11 @@ class SshRun implements Carrier {
   write(bytes: Uint8Array): void {
     if (this.#phase !== "pipe" || this.#closed || this.#draining) return;
     const stdin = this.#child?.stdin;
-    if (stdin && !stdin.destroyed) stdin.write(bytes);
+    if (stdin && !stdin.destroyed) {
+      if (this.#deps.platform?.sshMultiplexing === false)
+        stdin.write(bytes, () => this.#events.drained?.());
+      else stdin.write(bytes);
+    }
   }
 
   close(): void {
@@ -492,8 +498,23 @@ export function sshCarrier(deps: SshCarrierDeps) {
   let last: Promise<void> = Promise.resolve();
   let master: SshRun | undefined;
   let command: Promise<void> = Promise.resolve();
+  const forwards = new Map<ChildProcess, Promise<void>>();
+  function trackForward(child: ChildProcess) {
+    trackSetup(child);
+    const closed = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        forwards.delete(child);
+        resolve();
+      });
+    });
+    forwards.set(child, closed);
+    return closed;
+  }
   const open: OpenCarrier = (events, kind = "background") => {
-    const run = new SshRun(deps, events, last, kind);
+    const closing = [...forwards.values()];
+    for (const child of forwards.keys()) stopChild(child);
+    const previous = closing.length ? Promise.all([last, ...closing]).then(() => {}) : last;
+    const run = new SshRun(deps, events, previous, kind);
     master = run;
     last = Promise.all([last, run.exited]).then(() => {});
     return run;
@@ -503,7 +524,8 @@ export function sshCarrier(deps: SshCarrierDeps) {
     const before = last;
     const result = command.then(async () => {
       if (link) await Promise.race([link.ready, link.exited]);
-      if (link?.live) return work({ ...deps, live: () => link.live && master === link }, true);
+      if (link?.live)
+        return work({ ...deps, trackForward, live: () => link.live && master === link }, true);
       await before;
       return work(deps, false);
     });

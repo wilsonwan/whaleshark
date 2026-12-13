@@ -86,7 +86,9 @@ function listing(
     capabilities:
       hooks === antigravity
         ? { ...noCapabilities, images: true, contextUsage: true }
-        : noCapabilities,
+        : hooks === copilot
+          ? { ...noCapabilities, commands: true, compact: true, contextUsage: true }
+          : noCapabilities,
     state,
     version,
     message,

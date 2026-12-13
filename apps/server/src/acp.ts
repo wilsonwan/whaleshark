@@ -743,7 +743,9 @@ class AcpSession implements AdapterSession {
     const { reference, folder, sessionId: id } = this.#open;
     const params = {
       cwd: folder,
-      mcpServers: this.#tools.servers(this.#facts.mcp.http),
+      mcpServers: this.#tools.servers(
+        this.#facts.mcp.http && this.#hooks.modeAllowed?.(this.#modes.mode, []) !== false,
+      ),
       _meta: this.#isolation()?.settings,
     };
     const method = this.#facts.resume
