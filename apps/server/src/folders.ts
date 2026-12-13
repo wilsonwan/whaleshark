@@ -230,10 +230,12 @@ export class Folders {
     this.#worktreeFolder = options.worktreeFolder;
   }
 
+  /** The listings and checks running now. */
   get running(): number {
     return this.#running;
   }
 
+  /** The listings and checks waiting for their turn. */
   get waiting(): number {
     return this.#waiting.size;
   }

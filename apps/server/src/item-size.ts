@@ -109,6 +109,7 @@ export function cutString(text: string, max = maxOtherStringLength): string {
 }
 
 export interface Fitted {
+  /** The content, within the limit. */
   content: ItemContent;
   /**
    * For a message or thinking that passed the limit: the text that did not fit, which goes on in

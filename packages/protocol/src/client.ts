@@ -103,6 +103,7 @@ export interface ClientOptions {
   write(bytes: Uint8Array): void;
   /** Closes the carrier. Called once, after the last write. */
   close(): void;
+  /** The program and its version, for the hello. */
   app: { name: string; version: string };
   /**
    * Reports an event this side knows, with its data checked against the event table. Events of
@@ -151,6 +152,7 @@ interface PendingCall {
  * Calls can be made before that: they are sent at once, and fail when the connection ends.
  */
 export class ClientConnection {
+  /** This side's hello. */
   readonly hello: Hello;
   /** Resolves with the server's hello once it is accepted. Rejects with a CallError otherwise. */
   readonly ready: Promise<Hello>;
@@ -208,6 +210,7 @@ export class ClientConnection {
     this.ended = new Promise((resolve) => (this.#resolveEnded = resolve));
   }
 
+  /** The server's hello, once received. */
   get serverHello(): Hello | undefined {
     return this.#serverHello;
   }
@@ -217,6 +220,7 @@ export class ClientConnection {
     return this.#features;
   }
 
+  /** How the connection ended, once it has. */
   get end(): ConnectionEnd | undefined {
     return this.#end;
   }

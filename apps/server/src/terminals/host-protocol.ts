@@ -89,6 +89,7 @@ export type HostMessage =
   | { type: "hello"; hostProtocol: number; pid: number; jobs?: boolean; terminals: HostTerminal[] }
   | { type: "reply"; id: number; result: unknown }
   | { type: "reply"; id: number; error: HostError }
+  /** A terminal changed on its own: a new title, or the shell exited. */
   | { type: "changed"; terminal: HostTerminal };
 
 export type HostRead =

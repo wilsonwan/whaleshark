@@ -26,6 +26,7 @@ export interface AcpToolCall {
   /** The text of the `content` blocks joined with line breaks, an image as `[image]`; null when there are none. */
   readonly text: string | null;
   readonly changes: readonly FileChange[];
+  /** The first location's path. */
   readonly path: string | null;
 }
 

@@ -65,6 +65,7 @@ export class Directory {
     this.#observer = observer;
   }
 
+  /** The `seq` of the last change. */
   get seq(): number {
     return this.#seq;
   }

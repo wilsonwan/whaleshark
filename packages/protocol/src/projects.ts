@@ -39,6 +39,7 @@ export const projectsRenameParamsSchema = z.object({
 });
 
 export const projectsRenameResultSchema = z.object({
+  /** The project, after the change. */
   project: projectSchema,
 });
 

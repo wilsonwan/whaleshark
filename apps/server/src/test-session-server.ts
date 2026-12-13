@@ -30,6 +30,7 @@ export let root: string;
 export let home: string;
 export let dataDir: string;
 export let socketPath: string;
+/** The folder of the project each test starts its sessions in. */
 export let folder: string;
 
 let removeRoot: () => Promise<void>;

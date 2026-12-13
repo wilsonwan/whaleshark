@@ -62,6 +62,7 @@ export function modesAdapter(id: string, permissionModes: readonly OfferedMode[]
   };
 }
 
+/** How many items the `pager` adapter adds in a turn: with the user's message, 120. */
 export const pagerItems = 119;
 
 /** Adds 119 finished messages in one turn, so that the timeline holds 120 items. */

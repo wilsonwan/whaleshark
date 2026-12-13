@@ -155,6 +155,7 @@ interface RequestEnds {
 
 export interface ToolsEndpointOptions {
   log: (line: string) => void;
+  /** The server's version, which MCP reports. */
   version: string;
   clock?: SessionClock;
   /** The address to listen on; 127.0.0.1 unless given. */

@@ -44,6 +44,7 @@ export const namePattern = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*$/;
 
 export const helloSchema = z.object({
   type: z.literal("hello"),
+  /** The protocol major version. */
   protocol: z.int(),
   features: z.array(boundedText(maxFeatureNameLength)).max(maxFeatures),
   app: z.object({
@@ -108,6 +109,7 @@ export const messageSchemas = {
 export const errorCode = {
   setupBusy: "setup_busy",
   unknownMethod: "unknown_method",
+  /** The params do not match the method's schema. */
   invalidParams: "invalid_params",
   internal: "internal",
   /** The reply would not fit in one frame. */
@@ -166,6 +168,7 @@ export const errorCode = {
   notOnForge: "not_on_forge",
   /** Git is missing, older than the oldest version the server works with, or unreadable. */
   gitUnavailable: "git_unavailable",
+  /** The folder is not inside a Git working tree. */
   notARepository: "not_a_repository",
   /** The server already holds its most waiting Git commands. */
   gitBusy: "git_busy",
@@ -184,6 +187,7 @@ export const errorCode = {
   noRemote: "no_remote",
   /** A Git hook stopped a commit or a push. */
   hookFailed: "hook_failed",
+  /** Git could not sign a commit. */
   signingFailed: "signing_failed",
   /** A pull could not fast-forward because the branch and its upstream diverged. */
   diverged: "diverged",

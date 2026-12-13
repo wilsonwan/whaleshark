@@ -22,6 +22,7 @@ export interface AgentAdapter {
   };
   /** The agent's id: a lowercase ASCII word of 1 to 64 characters. */
   readonly id: string;
+  /** The agent's name, for people. */
   readonly name: string;
   ownMcpServers?(home: string): Promise<OwnMcpServers>;
   projectMcpFiles?(): readonly string[];
@@ -148,6 +149,7 @@ export interface AdapterOpenOptions {
   drop: (reason: string) => void;
   /** Writes a line to the raw log, for debugging only. */
   rawLog: (text: string) => void;
+  /** Writes a line to the server's log. */
   log: (line: string) => void;
   env: AgentEnvironment;
   /** Given to every agent process the adapter starts, so that a killed server's are found. */
@@ -276,7 +278,9 @@ export type ReportedContent = Readonly<Record<string, unknown>>;
 
 export type ReportedTurnEnd =
   | { outcome: "done" }
+  /** The turn failed, with a text for people. */
   | { outcome: "failed"; error: string; limit?: { resetsAt: number | null } }
+  /** The agent ended the turn after an interrupt. */
   | { outcome: "interrupted" };
 
 /** A command as an adapter reports it, checked by the server against the protocol's schema. */

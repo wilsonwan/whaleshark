@@ -111,6 +111,7 @@ export interface ServerParts {
   dataDir: string;
   /** The home folder, as the operating system gives it to the server process. */
   home: string;
+  /** The user the server runs as. */
   uid: number;
   log: (line: string) => void;
   /**

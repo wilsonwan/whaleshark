@@ -43,6 +43,7 @@ export function userContent(
   };
 }
 
+/** Whether an item is still streaming or running, so that it can change. */
 export function isOpen(content: ItemContent): boolean {
   if (content.kind === "agent" || content.kind === "thinking") return content.streaming;
   if (content.kind === "tool" || content.kind === "subagent") return content.status === "running";
@@ -91,6 +92,7 @@ export interface TimelineOptions {
   sessionId: string;
   store: SessionStore;
   clock: SessionClock;
+  /** The session's sequence number. */
   seq: number;
   /** Stores the session's sequence number. Called inside each transaction the timeline runs. */
   save: (seq: number) => void;

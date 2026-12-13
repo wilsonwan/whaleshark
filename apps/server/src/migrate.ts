@@ -16,6 +16,7 @@ export interface MigrateOptions {
   /** The migrations to apply: every one after the database's version, in order. */
   pending: readonly Migration[];
   from: number;
+  /** Words for the log and messages about the backup kept for this start, if one was taken. */
   backupNote: string;
 }
 

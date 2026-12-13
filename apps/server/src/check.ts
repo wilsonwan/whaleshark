@@ -3,7 +3,9 @@ import { CallError, ClientConnection, type Hello } from "@whaleshark/protocol";
 import { serverApp } from "./app.ts";
 
 export type ServerCheck =
+  /** The hellos were exchanged and `ping` got a reply. */
   | { kind: "answers"; hello: Hello }
+  /** The server's protocol major version differs from this program's. */
   | { kind: "incompatible"; hello: Hello }
   /** No server answered in time, or the connection failed or ended. */
   | { kind: "no_answer" };

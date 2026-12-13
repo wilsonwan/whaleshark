@@ -46,6 +46,7 @@ export interface ToolSessions {
 }
 
 export interface ToolCall<Input> {
+  /** The id of the session whose token the call carries. */
   session: string;
   input: Input;
   /** Fires when the call is cancelled: its result is then dropped, or replaced by a tool error. */

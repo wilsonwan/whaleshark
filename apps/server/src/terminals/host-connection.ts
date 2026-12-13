@@ -41,6 +41,7 @@ export type HostProbe =
       terminals: number;
       connection: HostConnection;
     }
+  /** No socket file. */
   | { kind: "absent" }
   /** A socket file no process listens on. */
   | { kind: "refused" }

@@ -200,7 +200,9 @@ export const methods = {
   ping: { params: z.object({}), result: z.object({}) },
   ...setupMethods,
   ...cloneMethods,
+  /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
+  /** Lists the models an agent offers, each with its thinking levels. */
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
@@ -246,6 +248,7 @@ export const methods = {
   },
   /** Answers a session's open request, or dismisses its questions. */
   "sessions.answer": { params: sessionsAnswerParamsSchema, result: sessionsAnswerResultSchema },
+  /** Stops a session's running turn. */
   "sessions.stop": { params: sessionsStopParamsSchema, result: sessionsStopResultSchema },
   "sessions.stopSubagent": {
     params: sessionsStopSubagentParamsSchema,
@@ -292,11 +295,13 @@ export const methods = {
     result: timelineUnsubscribeResultSchema,
   },
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
+  /** Reads the staged or unstaged diff of one file of a working folder. */
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   /** Stages paths of a working folder's repository, or every change in it. */
   "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
   /** Returns staged paths, or every staged path, to what the HEAD holds. */
   "git.unstage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
+  /** Commits what is staged with the user's message. */
   "git.commit": { params: gitCommitParamsSchema, result: gitCommitResultSchema },
   /** Fetches from the current branch's remote. */
   "git.fetch": { params: gitTargetParamsSchema, result: gitWriteResultSchema },
@@ -328,6 +333,7 @@ export const methods = {
     params: dictationSubscribeParamsSchema,
     result: dictationSubscribeResultSchema,
   },
+  /** Chooses the dictation model, the device, or both. */
   "dictation.configure": {
     params: dictationConfigureParamsSchema,
     result: dictationConfigureResultSchema,
@@ -425,6 +431,7 @@ export type MethodName = keyof typeof methods;
 
 export type Params<M extends MethodName> = z.input<(typeof methods)[M]["params"]>;
 
+/** A method's params, as parsed by its schema: what a server's handler is given. */
 export type ParsedParams<M extends MethodName> = z.output<(typeof methods)[M]["params"]>;
 
 export type Result<M extends MethodName> = z.output<(typeof methods)[M]["result"]>;

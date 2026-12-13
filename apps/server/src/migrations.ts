@@ -9,6 +9,7 @@ import { applicationId } from "./database.ts";
 export interface Migration {
   /** Its place in the list, from 1, without gaps. The database's version is the last one applied. */
   number: number;
+  /** What it does, for the log. */
   name: string;
   /** A body that returns a promise anyway fails. */
   run(db: DatabaseSync): undefined;

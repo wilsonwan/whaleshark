@@ -197,6 +197,7 @@ export const shortIdleMs = 300;
 
 export const shortCheckCacheMs = 300;
 
+/** How many pages the database of the `full-disk` setup can grow by. */
 export const fullDiskPages = 64;
 
 export const fewSessions = 3;
@@ -643,6 +644,7 @@ function onlyAcpChanging(
 
 export const codexStandInPath = fileURLToPath(new URL("./codex-stand-in.ts", import.meta.url));
 
+/** The oldest Codex supported. */
 export const codexStandInVersion = "0.177.1";
 
 export const oldCodexVersion = "0.170.0";

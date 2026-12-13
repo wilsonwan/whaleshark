@@ -42,6 +42,7 @@ export interface StandInAsked {
 }
 
 export interface StandInPlayer {
+  /** Writes one stream message, as one JSON line. */
   write(message: unknown): Promise<void>;
   writeLine(line: string): Promise<void>;
   /** Waits. It throws when the turn is interrupted, unless the script ignores interrupts. */
@@ -50,6 +51,7 @@ export interface StandInPlayer {
   exit(code: number): Promise<never>;
   /** An id no other of the program has, such as `msg_3` for the prefix `msg`. */
   next(prefix: string): string;
+  /** A UUID no other of the program has. */
   uuid(): string;
   readonly version: string;
   readonly folder: string;
@@ -423,6 +425,7 @@ export const modeRefusingScripts: ReadonlySet<string> = new Set(["mode-refused"]
 
 export const modeErroringScripts: ReadonlySet<string> = new Set(["mode-error"]);
 
+/** The `system` `init` message that starts every turn. */
 export function init(player: StandInPlayer, script = "default") {
   return {
     type: "system",
@@ -718,6 +721,7 @@ async function failure(
   });
 }
 
+/** What Claude Code writes when its turn was interrupted. */
 export function interruptedResult(player: StandInPlayer): Promise<void> {
   return failure(player, ["The turn was interrupted"]);
 }

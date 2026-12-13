@@ -131,10 +131,12 @@ export interface QueuedEntry {
   origin?: { session: string; ceiling: PermissionMode; hops: number };
 }
 
+/** A stored item: its JSON, with what the server reads without parsing it. */
 export interface StoredItem {
   seq: number;
   id: string;
   rev: number;
+  /** Whether it is still streaming or running. */
   open: boolean;
   /** The whole item, encoded as JSON. */
   body: string;

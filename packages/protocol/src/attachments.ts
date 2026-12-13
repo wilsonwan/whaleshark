@@ -11,7 +11,9 @@ export const maxFileBytes = 20 * mebibyte;
 export const maxMessageAttachments = 10;
 /** The most bytes of every attachment on one message together. */
 export const maxMessageAttachmentBytes = 50 * mebibyte;
+/** The most uploads open at once on one connection. */
 export const maxConnectionUploads = 4;
+/** The most uploads open at once on the server. */
 export const maxServerUploads = 16;
 /** How long an upload has to send all its bytes, from the moment its request arrives. */
 export const uploadTimeLimitMs = 10 * 60_000;

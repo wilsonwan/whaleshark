@@ -90,6 +90,7 @@ export const toolSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("search"),
     query: z.string(),
+    /** Where it searched, or null. */
     path: z.string().nullable(),
     results: safeCount().nullable(),
     ...output,
@@ -466,7 +467,9 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     ),
   z.object({
     kind: z.literal("agent"),
+    /** The agent's display name. */
     author: z.string(),
+    /** A model label, or null. */
     model: z.string().nullable(),
     text: z.string(),
     streaming: z.boolean(),

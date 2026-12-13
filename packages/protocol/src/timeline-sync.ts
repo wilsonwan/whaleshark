@@ -48,6 +48,7 @@ export const timelineUnsubscribeResultSchema = z.object({});
 export const timelineChangedSchema = z
   .object({
     session: entityIdSchema,
+    /** The server's epoch. */
     epoch: epochSchema,
     /** The `seq` the receiver must hold for this event to follow on. */
     previous: safeCount(),

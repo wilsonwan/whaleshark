@@ -233,7 +233,9 @@ export const entityKinds = {
         schedule: scheduleIdSchema.optional(),
         parent: entityIdSchema.nullable().optional(),
         agent: agentIdSchema,
+        /** Its title, for people. Empty in this version. */
         title: z.string(),
+        /** Where its last turn stands. */
         state: sessionStateSchema,
         /** When it started, in milliseconds since the epoch. */
         created: safeCount(),
@@ -330,6 +332,7 @@ export type Entity = {
     id: string;
     /** The `seq` of the entity's last change. */
     seq: number;
+    /** The entity's whole latest state. */
     data: z.output<(typeof entityKinds)[K]["data"]>;
   };
 }[EntityKind];
@@ -393,7 +396,9 @@ export const directorySubscribeParamsSchema = z.object({
 });
 
 export const directorySubscribeResultSchema = z.object({
+  /** The directory's current epoch. */
   epoch: epochSchema,
+  /** The directory's current `seq`. */
   seq: safeCount(),
   /** True when `entities` is the whole directory, to replace what the client holds. */
   reset: z.boolean(),
@@ -405,6 +410,7 @@ export type DirectorySubscribeResult = z.output<typeof directorySubscribeResultS
 
 export const directoryChangedSchema = z
   .object({
+    /** The directory's epoch. */
     epoch: epochSchema,
     /** The `seq` the receiver must hold for this change to follow on. */
     previous: safeCount(),

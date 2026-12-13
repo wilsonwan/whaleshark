@@ -112,7 +112,9 @@ export function removeIsolatedEnvironment(): void {
 
 export interface ServerProcess {
   child: ChildProcess;
+  /** Everything it has written to stdout so far. */
   stdout(): string;
+  /** Everything it has written to stderr so far. */
   stderr(): string;
   /** Resolves with its exit code, or with the signal that ended it. */
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
@@ -308,6 +310,7 @@ export class RawClient {
     for (const part of parts) this.socket.write(part);
   }
 
+  /** Sends the preamble and a hello. */
   hello(protocol = protocolMajor): void {
     this.write(preamble, encodeMessage(clientHello(protocol)));
   }

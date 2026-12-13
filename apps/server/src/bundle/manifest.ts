@@ -42,6 +42,7 @@ export interface BundleManifest {
   version: string;
   platform: "linux";
   arch: BundleArch;
+  /** The version of the bundle's Node, such as `26.15.0`. */
   node: string;
   protocol: number;
   /**
@@ -210,6 +211,7 @@ export function hashFile(file: string | number, size: number): string | undefine
   }
 }
 
+/** What is in a bundle folder: its files by path, with their sizes. */
 export type BundleTree = Map<string, number>;
 
 /**

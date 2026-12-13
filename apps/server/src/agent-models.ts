@@ -13,6 +13,7 @@ import type { SessionClock } from "./timeline.ts";
 
 export const listModelsMs = 30_000;
 export const modelsCacheMs = 10 * 60_000;
+/** How many dropped models of one listing are logged one by one. */
 export const loggedModelDrops = 10;
 
 export const listingFailedText =

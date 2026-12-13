@@ -37,6 +37,7 @@ export interface StorageOptions {
   stopRequested: () => boolean;
 }
 
+/** The open database, and whether a stop signal ended the start before it was ready. */
 export interface Storage {
   db: DatabaseSync;
   path: string;

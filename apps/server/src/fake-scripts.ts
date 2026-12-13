@@ -69,6 +69,7 @@ export interface Player {
   model(): { model: string | null; thinkingLevel: string | null };
   contextTokens(): number;
   compacted(): void;
+  /** The attachments of the message that started the turn. */
   attachments: readonly FakeAttachment[];
 }
 
@@ -1066,6 +1067,7 @@ export const exitOnSwitchScript = "switch-exit";
 
 export const noTakeScript = "deaf-steer";
 
+/** The scripts that ignore an interrupt. */
 export const deafScripts: ReadonlySet<string> = new Set(["deaf"]);
 
 /** Scripts whose waits hold a turn open for mid-turn actions rather than pacing chunks. */

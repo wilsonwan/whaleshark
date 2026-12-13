@@ -16,11 +16,13 @@ export const killGraceMs = 2000;
 
 const maxStderrLine = 64 * 1024;
 
+/** How an agent's process ended: its exit code, or the signal that ended it. */
 export interface ProcessExit {
   code: number | null;
   signal: string | null;
 }
 
+/** Words for an exit, such as "exit code 1" or "signal SIGKILL". */
 export function describeExit(exit: ProcessExit): string {
   if (exit.code !== null) return `exit code ${exit.code}`;
   return exit.signal === null ? "no exit code" : `signal ${exit.signal}`;
@@ -40,6 +42,7 @@ export interface AgentProcessOptions {
   command: string;
   args: readonly string[];
   env: AgentEnvironment;
+  /** The session's folder, where the process runs. */
   folder: string;
   sessionId: string;
   log: (line: string) => void;

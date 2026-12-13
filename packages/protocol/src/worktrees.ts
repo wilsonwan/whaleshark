@@ -279,6 +279,7 @@ export const worktreeCheckSchema = z.object({
 export const sessionsWorktreeParamsSchema = z.object({ session: entityIdSchema });
 
 export const sessionsWorktreeResultSchema = z.object({
+  /** The worktree's top folder. */
   folder: realPathSchema,
   /** The folder the session works in: the worktree's folder plus the project's path in its repository. */
   sessionFolder: realPathSchema,

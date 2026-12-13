@@ -14,6 +14,7 @@ export const folderEntrySchema = z.object({
   name: boundedText(maxPathLength),
   /** The folder holds an entry named `.git`. */
   git: z.boolean(),
+  /** The entry is a symbolic link to a folder. */
   link: z.boolean(),
   /** False when the user cannot list the folder. It cannot be opened or added. */
   readable: z.boolean(),

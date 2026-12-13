@@ -5,6 +5,7 @@ import type { Directory } from "./directory.ts";
 import { quote } from "./log.ts";
 
 export interface HostNameSetup {
+  /** Reads the host name as the operating system gives it. It is given the server's data folder. */
   read(dataDir: string): string;
   /** How long the server waits between two reads, in milliseconds. */
   checkIntervalMs: number;
@@ -56,6 +57,7 @@ export class Machine {
     this.id = options.id ?? randomUUID();
   }
 
+  /** The name the directory holds, once started. */
   get name(): string | undefined {
     return this.#name;
   }

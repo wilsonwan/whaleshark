@@ -45,6 +45,7 @@ export interface ProjectsOptions {
   db: DatabaseSync;
   directory: Directory;
   log: (line: string) => void;
+  /** The most projects this server holds. */
   limit: number;
   defaultTrust: () => ProjectTrust;
 }
@@ -96,10 +97,12 @@ export class Projects {
     return this.#byId.get(id);
   }
 
+  /** The project whose path is this real path. */
   at(realPath: string): StoredProject | undefined {
     return this.#byPath.get(realPath);
   }
 
+  /** The real paths of every project's folder. */
   paths(): IterableIterator<string> {
     return this.#byPath.keys();
   }

@@ -55,6 +55,7 @@ function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Arr
   return bytes;
 }
 
+/** The data transfers of one connection, by the numbers its client chose. */
 export interface Transfers {
   /**
    * Opens a transfer. Returns false when the connection has one open by this number, or is
@@ -99,6 +100,7 @@ export const systemClock: Clock = {
 
 export interface ConnectionOptions {
   io: ConnectionIo;
+  /** The program and its version, for the hello. */
   app: { name: string; version: string };
   log: (line: string) => void;
   clock?: Clock;
@@ -163,6 +165,7 @@ export class ServerConnection {
     };
   }
 
+  /** Waiting for the client's hello, open after it, or closed. */
   get state(): "new" | "hello" | "open" | "closed" {
     return this.#state;
   }

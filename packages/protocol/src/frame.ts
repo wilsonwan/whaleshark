@@ -93,6 +93,7 @@ export type StreamError =
   | { kind: "stream_length" }
   | { kind: "frame_length"; length: number; limit: number };
 
+/** What the decoder has next: a frame, a stream error, or nothing until more bytes arrive. */
 export type DecodeResult = { frame: Frame } | { error: StreamError } | undefined;
 
 /**

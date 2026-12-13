@@ -157,6 +157,7 @@ export type TurnOutcome =
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
   | { kind: "failed"; error: string; limit?: { resetsAt: number | null } }
+  /** The user stopped it. */
   | { kind: "stopped" }
   /** The agent ended it after an interrupt the user did not ask for. */
   | { kind: "interrupted" };
@@ -228,6 +229,7 @@ export interface SessionsOptions {
   db: DatabaseSync;
   directory: Directory;
   adapters: readonly AgentAdapter[];
+  /** The most sessions this server holds. */
   limit: number;
   projects: SessionsProjects;
   modes: AgentModes;

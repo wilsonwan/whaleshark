@@ -239,6 +239,7 @@ export class HostedTerminal {
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);
   }
 
+  /** Clears the timer of a close. */
   stopTimers(): void {
     this.#options.clock.clearTimeout(this.#killTimer);
   }
