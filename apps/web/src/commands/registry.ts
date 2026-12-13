@@ -6,6 +6,7 @@ import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
+import { families, runningBelow } from "../sessions/subagents";
 import { stopAgent } from "../composer/StopDialog";
 import { sessionDraft } from "../composer/drafts";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -243,11 +244,21 @@ export const commands: readonly Command[] = [
   },
   {
     id: "session.stop",
-    title: "Stop the agent",
+    get title() {
+      const opened = openedSession();
+      return opened &&
+        runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length
+        ? "Stop the agent and running subagents"
+        : "Stop the agent";
+    },
     words: ["session", "interrupt", "cancel", "halt", "reply"],
     available: () => {
       const opened = openedSession();
-      return opened !== null && agentRunning(opened.session);
+      return (
+        opened !== null &&
+        (agentRunning(opened.session) ||
+          runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length > 0)
+      );
     },
     run: stopAgent,
   },
@@ -307,6 +318,13 @@ export const commands: readonly Command[] = [
     words: ["install", "update", "sign in", "workspace"],
     available: always,
     run: () => openSettings("agents"),
+  },
+  {
+    id: "settings.agent-tools",
+    title: "Open Agent Tools",
+    words: ["settings", "subagent", "limits"],
+    available: always,
+    run: () => openSettings("agent-tools"),
   },
   {
     id: "browser.show",

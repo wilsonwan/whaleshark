@@ -61,6 +61,19 @@ class DirectoryTest {
     }
 
     @Test
+    fun archivedCountIsOptionalAndSafe() {
+        fun machine(value: String) =
+            entity("machine", """{"name":"box","archivedSessions":$value}""")
+        for (n in listOf(0L, MAX_SAFE_INTEGER)) assertEquals(
+            EntityData.Machine("box", n),
+            read(machine(n.toString())).getOrThrow().single().data,
+        )
+        for (bad in listOf("-1", "0.1", "9007199254740992", "null", "true")) assertFails(
+            machine(bad)
+        )
+    }
+
+    @Test
     fun readsEachKind() {
         val entities =
             read(

@@ -449,6 +449,13 @@ export function sampleTimelines(start: number): Record<string, ItemDraft[]> {
         streaming: false,
         time: ago(60 * minute),
       },
+      {
+        id: "report",
+        kind: "user",
+        time: ago(14 * minute),
+        from: { session: "s09" },
+        text: "Subagent report: Audit WebSocket reconnects. The reconnect tests passed.",
+      },
     ],
     s06: [
       ...exchange("Update the OpenAPI spec", ago(3 * hour + 5 * minute), codex),

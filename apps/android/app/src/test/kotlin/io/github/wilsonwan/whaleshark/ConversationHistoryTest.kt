@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +30,6 @@ import org.robolectric.annotation.GraphicsMode
 abstract class ConversationFixture {
     @get:Rule val compose = ConversationClock.rule()
     internal lateinit var sessions: MachineSessions
-    internal val missing = mutableStateOf(false)
     internal val visible = mutableStateOf(true)
 
     internal fun row(i: Int, rev: Int = i) = buildJsonObject {
@@ -68,15 +66,11 @@ abstract class ConversationFixture {
                 WhalesharkTheme {
                     val snapshot by machine.directory.snapshot.collectAsState()
                     val state by machine.state.collectAsState()
-                    val directory =
-                        if (missing.value)
-                            snapshot.copy(entities = snapshot.entities - EntityKey("session", "s"))
-                        else snapshot
                     val holder = rememberSaveableStateHolder()
                     if (visible.value)
                         holder.SaveableStateProvider("session") {
                             ConversationDetails(
-                                directory,
+                                snapshot,
                                 "s",
                                 "test",
                                 state is MachineState.Connected,
@@ -149,7 +143,8 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.restart()
         settle()
         assertEquals("epoch-2", sessions.timeline.value!!.snapshot.value.cursor?.epoch)
-        compose.runOnIdle { missing.value = true }
+        machine.removeSession("s")
+        settle()
         text("This session is no longer on test.").assertIsDisplayed()
         timeline.assertDoesNotExist()
         assertNotNull(sessions.timeline.value)

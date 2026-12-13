@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
-import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import java.time.Instant
@@ -78,7 +77,7 @@ private fun ConversationBody(
     sessions: MachineSessions?,
     files: (() -> Unit)?,
 ) {
-    val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
+    val row = directory.session(id)?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
         Header(
             row?.title ?: "Session",
@@ -88,6 +87,25 @@ private fun ConversationBody(
             },
             if (files != null && sessions != null) mapOf("Files" to files) else emptyMap(),
         )
+        if (row?.session?.archivedAt != null && sessions != null) {
+            val connection = sessions.link.state.collectAsState().value as? MachineState.Connected
+            val epoch = directory.cursor?.epoch
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Archived", Modifier.padding(horizontal = 16.dp))
+                Action(
+                    "Unarchive",
+                    "unarchive",
+                    connected && connection != null && !sessions.rowActions.busy(id),
+                ) {
+                    if (connection != null && epoch != null)
+                        sessions.rowActions.choose(
+                            RowTarget(sessions, connection, epoch, row, Section.ARCHIVED),
+                            RowAction.UNARCHIVE,
+                        )
+                }
+            }
+            RowFailure(sessions.rowActions)
+        }
         Column(
             Modifier.heightIn(max = 96.dp)
                 .verticalScroll(rememberScrollState())
@@ -159,7 +177,15 @@ private fun ColumnScope.ConversationHistory(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (row == null) {
-                    if (directory.cursor != null) Text("This session is no longer on $machine.")
+                    val archives = sessions?.archives
+                    when {
+                        archives?.missing == id -> Text("This session is no longer on $machine.")
+                        archives?.lookupFailure != null -> {
+                            Text(archives.lookupFailure.orEmpty())
+                            Action("Try again", "retry-session", connected, archives::retryLookup)
+                        }
+                        connected -> Text("Loading session…")
+                    }
                 } else {
                     val session = row.session
                     row.folder?.let {

@@ -19,8 +19,18 @@ import { cut } from "../ui/cut";
 import { AnchoredMenu } from "../ui/Menu";
 import { ScrollArea } from "../ui/ScrollArea";
 import { useSessionActions } from "../worktrees/SessionWorktree";
+import { families, runningBelow, treeLines, sessionTitle } from "./subagents";
+import { Dialog } from "../ui/Dialog";
 import { ActionNotice } from "./ActionNotice";
-import { SourceProvider, noArchived, useSource, useSourceState, type ArchivedList } from "./data";
+import {
+  actionState,
+  SourceProvider,
+  noArchived,
+  useSource,
+  useSourceState,
+  type ArchivedList,
+  type SessionSource,
+} from "./data";
 import { arrange, sectionOf, type Section, type Session } from "./model";
 import { openSession } from "./open";
 import { RowMenuItems } from "./RowMenu";
@@ -41,6 +51,8 @@ export function useMinuteClock() {
 type Anchor = Element | { getBoundingClientRect: () => DOMRect };
 
 interface MenuState {
+  source: SessionSource;
+  connection: ReturnType<SessionSource["getConnection"]>;
   id: string;
   section: Section;
   /** The session when the menu opened, so the menu keeps its items while it closes. */
@@ -126,6 +138,11 @@ function DrawerPart({
   );
 }
 
+function ParentReference({ id, source }: { id: string; source: SessionSource }) {
+  useEffect(() => source.showReference(id), [source, id]);
+  return null;
+}
+
 function ArchivedEnd({ archived, onRetry }: { archived: ArchivedList; onRetry: () => void }) {
   if (archived.loading) return <li className="px-2.5 py-1.5 text-muted">Loading…</li>;
   return (
@@ -152,6 +169,7 @@ function useArchivedPages(
   archived: ArchivedList,
   open: boolean,
   list: React.RefObject<HTMLUListElement | null>,
+  lastRow: string | undefined,
 ) {
   const blocked = !!archived.failure && !archived.incomplete;
   useEffect(() => {
@@ -174,7 +192,7 @@ function useArchivedPages(
     });
     observer.observe(last);
     return () => observer.disconnect();
-  }, [load, open, archived, list, blocked]);
+  }, [load, open, archived, list, blocked, lastRow]);
 }
 
 /**
@@ -207,10 +225,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     () => new Map((state?.projects ?? []).map((project) => [project.id, project.name])),
     [state],
   );
-  const sessions = useMemo(
-    () => new Map((state?.sessions ?? []).map((session) => [session.id, session])),
-    [state],
-  );
+  const tree = families(state?.sessions);
+  const sessions = tree.directory;
   const archivedRows = useMemo(() => {
     const seen = new Set<string>();
     return archived.sessions
@@ -230,15 +246,35 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   );
   const shownDrawer =
     layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
-  const shownRows =
-    shownDrawer === "archived" ? archivedRows : shownDrawer === "snoozed" ? arranged.snoozed : null;
-  const visible = useMemo(
-    () =>
-      [...arranged["needs-you"], ...arranged.sessions, ...(shownRows ?? [])].map(
-        (session) => session.id,
-      ),
-    [arranged, shownRows],
-  );
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const lines = useMemo(() => {
+    const build = (rows: readonly Session[]) => treeLines(rows, tree, expanded, openId);
+    return {
+      "needs-you": build(arranged["needs-you"]),
+      sessions: build(arranged.sessions),
+      snoozed: build(arranged.snoozed),
+      archived: build(archivedRows),
+    };
+  }, [arranged, archivedRows, tree, expanded, openId]);
+  const visible = [
+    ...lines["needs-you"],
+    ...lines.sessions,
+    ...(shownDrawer ? lines[shownDrawer] : []),
+  ].flatMap((line) => (line.row ? [line.row.id] : []));
+  const references = new Map<string, SessionSource>();
+  for (const row of [
+    ...arranged.sessions,
+    ...arranged["needs-you"],
+    ...arranged.snoozed,
+    ...archivedRows,
+    ...(openId && sessions.has(openId) ? [sessions.get(openId)!] : []),
+  ]) {
+    const path = tree.paths.get(row.id);
+    if (!path || !row.parent) continue;
+    const target = source.forMachine?.(row.machine) ?? source;
+    for (const parent of path.parents) references.set(parent.id, target);
+    if (path.missing) references.set(path.missing, target);
+  }
   // While focus is on a row, that row is the tab stop. Otherwise it is the open session's
   // row when it is visible, or else the first row.
   const [activeRow, setActiveRow] = useState<string | null>(null);
@@ -255,7 +291,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const loadArchived = useCallback(() => source.loadArchived(), [source]);
   const archivedList = useRef<HTMLUListElement>(null);
-  useArchivedPages(loadArchived, archived, shownDrawer === "archived", archivedList);
+  useArchivedPages(
+    loadArchived,
+    archived,
+    shownDrawer === "archived",
+    archivedList,
+    lines.archived.at(-1)?.key,
+  );
 
   const { notice, busy, run, dismiss } = useSessionActions().rows;
   const sectionNow = useCallback((id: string): Section | null => {
@@ -306,7 +348,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   renameRef.current = rename;
 
   // A row's menu closes, and its rename is cancelled, when the row moves or is removed.
-  const menuOpen = menu !== null && menu.open && sectionNow(menu.id) === menu.section;
+  const currentRoute = (target: MenuState) =>
+    (source.forMachine?.(target.session.machine) ?? source) === target.source &&
+    target.source.getConnection() === target.connection;
+  const archiveTree = (target: MenuState) => {
+    const live = families(actionState(target.source, target.connection)?.sessions);
+    if (live.directory.get(target.id)?.archivedAt === null) return live;
+  };
+  const menuOpen =
+    menu !== null && menu.open && currentRoute(menu) && sectionNow(menu.id) === menu.section;
   useEffect(() => {
     if (menu?.open && !menuOpen) setMenu({ ...menu, open: false });
   }, [menu, menuOpen]);
@@ -316,8 +366,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const openMenu = (session: Session, section: Section, anchor: Anchor) => {
     setRename(null);
+    const target = source.forMachine?.(session.machine) ?? source;
     setMenu({
       id: session.id,
+      source: target,
+      connection: target.getConnection(),
       section,
       session,
       anchor,
@@ -364,8 +417,36 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (target !== undefined) rowElement(target)?.focus();
   };
 
-  const rows = (section: Section, list: readonly Session[]) =>
-    list.map((session) => {
+  const rows = (section: Section) =>
+    lines[section].map((line) => {
+      const { row: session, label, depth, key, expandable, expanded: open, elsewhere } = line;
+      const style = { paddingInlineStart: depth * 10 };
+      if (!session)
+        return (
+          <li key={key} style={style} className="truncate text-small text-muted">
+            <bdi>{label}</bdi>
+          </li>
+        );
+      const running = runningBelow(tree, session.id);
+      const toggle = (next: boolean) => {
+        if (next === open) return;
+        if (
+          !next &&
+          focused.current &&
+          tree.paths.get(focused.current.id)?.parents.some((p) => p.id === session.id)
+        ) {
+          rowElement(session.id)
+            ?.closest("li")
+            ?.querySelector<HTMLButtonElement>("button[aria-expanded]")
+            ?.focus();
+        }
+        setExpanded((before) => {
+          const after = new Set(before);
+          if (next) after.add(session.id);
+          else after.delete(session.id);
+          return after;
+        });
+      };
       const project = projects.get(session.project) ?? "Unknown project";
       const common = {
         machine: state?.machines.find((m) => m.id === session.machine),
@@ -377,8 +458,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       };
       return (
         <li
-          key={session.id}
-          className="min-w-0"
+          key={key}
+          style={style}
+          className="flex min-w-0 items-center"
           data-row-item=""
           onFocus={(event) => {
             focused.current = {
@@ -406,25 +488,48 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             });
           }}
         >
-          {rename?.id === session.id && rename.section === section ? (
-            <RenamingRow
-              {...common}
-              onSave={(text) => saveRename(session.id, section, text)}
-              onCancel={() => cancelRename(session.id)}
-            />
-          ) : (
-            <SessionRow
-              {...common}
-              tabbable={session.id === tabbable}
-              onOpen={() => openSession(source, session)}
-              onContextMenu={({ x, y }) => openMenu(session, section, pointAnchor(x, y))}
-              keys={{
-                onNavigate: (key) => navigate(session.id, key),
-                onRename: () => startRename(session.id, section),
-                onMenuKey: (row) => openMenu(session, section, row),
-              }}
-            />
+          {expandable && (
+            <Button
+              aria-label={`${open ? "Hide" : "Show"} subagents of ${label}`}
+              aria-expanded={open}
+              onClick={() => toggle(!open)}
+              className="shrink-0 px-0.5!"
+            >
+              <ChevronRight aria-hidden className={cx("size-3.5", open && "rotate-90")} />
+            </Button>
           )}
+          <div className="min-w-0 flex-1">
+            {rename?.id === session.id && rename.section === section ? (
+              <RenamingRow
+                {...common}
+                onSave={(text) => saveRename(session.id, section, text)}
+                onCancel={() => cancelRename(session.id)}
+              />
+            ) : (
+              <SessionRow
+                {...common}
+                subagents={
+                  expandable
+                    ? {
+                        open,
+                        elsewhere,
+                        count: running.length,
+                        waiting: running.some((child) => child.state === "needs-you"),
+                      }
+                    : undefined
+                }
+                tabbable={session.id === tabbable}
+                onOpen={() => openSession(source, session)}
+                onContextMenu={({ x, y }) => openMenu(session, section, pointAnchor(x, y))}
+                keys={{
+                  ...(expandable && { onExpand: toggle }),
+                  onNavigate: (key) => navigate(session.id, key),
+                  onRename: () => startRename(session.id, section),
+                  onMenuKey: (row) => openMenu(session, section, row),
+                }}
+              />
+            )}
+          </div>
         </li>
       );
     });
@@ -442,10 +547,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const { tabbable: row } = latest.current;
     ((row !== undefined ? rowElement(row) : null) ?? fallbackFocus())?.focus();
   };
+  const [archive, setArchive] = useState<MenuState | null>(null);
+  const confirming = archive && archiveTree(archive);
+  const chosen = archive && confirming?.directory.get(archive.id);
+  const count =
+    chosen && confirming
+      ? (confirming.descendants.get(chosen.id)?.filter((row) => row.archivedAt === null).length ??
+        0)
+      : 0;
   const menuSession = menu ? (sessions.get(menu.id) ?? menu.session) : null;
 
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col [container-type:size]">
+      {[...references].map(([id, target]) => (
+        <ParentReference key={id} id={id} source={target} />
+      ))}
       <ScrollArea className="min-h-0 flex-1">
         {/* The scroll content is as wide as its widest child. Containment keeps a long title
             from widening it, so the title is cut instead. */}
@@ -474,7 +590,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 <Badge variant="approval">{needsYou.length}</Badge>
               </div>
               <ul aria-label="Needs you" className="flex flex-col gap-1">
-                {rows("needs-you", needsYou)}
+                {rows("needs-you")}
               </ul>
             </section>
           ) : null}
@@ -482,7 +598,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <>
               <h2 className="px-4 pt-1 pb-1 text-micro text-subtle uppercase">Sessions</h2>
               <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-2 pb-2">
-                {rows("sessions", listed)}
+                {rows("sessions")}
               </ul>
             </>
           ) : null}
@@ -503,7 +619,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 }}
                 listRef={archivedList}
               >
-                {rows(drawer, archivedRows)}
+                {rows(drawer)}
                 {!!archived.incomplete?.length && (
                   <li className="px-2 text-muted">
                     Partial results. Incomplete on {archived.incomplete.join(", ")}.
@@ -518,12 +634,37 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 count={arranged.snoozed.length}
                 open={shownDrawer === drawer}
               >
-                {rows(drawer, arranged.snoozed)}
+                {rows(drawer)}
               </DrawerPart>
             ),
           )}
         </div>
       ) : null}
+      {archive && chosen && confirming && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setArchive(null);
+          }}
+          title="Archive this session and its subagents?"
+          description={`Archiving ${sessionTitle(chosen)} also archives all its unarchived subagents. Known unarchived subagents: ${count}.${confirming.unresolved.has(chosen.machine) ? " Some parent sessions could not be found." : ""}`}
+          footer={
+            <>
+              <Button onClick={() => setArchive(null)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setArchive(null);
+                  if (!archiveTree(archive)) return;
+                  void run(chosen, "archive", () => archive.source.archive(chosen.id));
+                }}
+              >
+                Archive
+              </Button>
+            </>
+          }
+        />
+      )}
       {menu && menuSession ? (
         <AnchoredMenu
           open={menuOpen}
@@ -534,10 +675,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           <RowMenuItems
             session={menuSession}
             section={menu.section}
-            source={source}
+            source={menu.source}
             busy={busy.has(menuSession.id)}
             invoker={() => focusTarget(menu.id, menu.index)}
-            run={(action, call) => void run(menuSession, action, call)}
+            run={(action, call) => {
+              if (!currentRoute(menu)) return;
+              if (action === "archive") {
+                const live = archiveTree(menu);
+                if (!live) return;
+                if (live.descendants.has(menu.id) || live.unresolved.has(menuSession.machine)) {
+                  setArchive(menu);
+                  return;
+                }
+              }
+              void run(menuSession, action, call);
+            }}
             onRename={() => {
               setMenu({ ...menu, open: false, renaming: true });
               startRename(menu.id, menu.section);

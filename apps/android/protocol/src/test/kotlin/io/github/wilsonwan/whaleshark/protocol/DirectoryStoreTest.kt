@@ -87,6 +87,7 @@ class DirectoryStoreTest {
             DirectorySnapshot(
                 Cursor("f", 1),
                 mapOf(EntityKey("machine", "m") to Entity("m", 1, EntityData.Machine("box"))),
+                reset = 2,
             ),
             store.snapshot.value,
         )
@@ -487,5 +488,59 @@ class DirectoryStoreTest {
         server.send(reply(2, 3, true, session(2, "idle")))
         next.await().getOrThrow()
         assertTrue(!store.activity.value.current && store.activity.value.busy)
+    }
+
+    @Test
+    fun readsDoNotMoveTheCursorAndOlderCatchUpCannotOverwriteThem() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val before = store.snapshot.value
+        val archived =
+            Entity(
+                "s",
+                5,
+                EntityData.Session(
+                    "p",
+                    "a",
+                    "new",
+                    SessionState.DONE,
+                    1,
+                    1,
+                    null,
+                    null,
+                    null,
+                    archivedAt = 1,
+                ),
+            )
+        assertTrue(!store.mergeSessions("other", before.reset, listOf(archived)))
+        assertTrue(store.mergeSessions("e", before.reset, listOf(archived)))
+        assertEquals(before.cursor, store.cursor)
+        val catchup = subscribing(store)
+        server.send(reply(1, 4, false, session(4, "idle")))
+        catchup.await().getOrThrow()
+        assertEquals(archived, store.snapshot.value.session("s"))
+        server.send(changed(4, 6, session(6, "idle")))
+        assertTrue(store.mergeSessions("e", before.reset, listOf(archived)))
+        assertEquals(6L, store.snapshot.value.session("s")?.seq)
+        subscribedAt(store, 6)
+        assertTrue(!store.mergeSessions("e", before.reset, listOf(archived)))
+        assertEquals(null, store.snapshot.value.session("s"))
+    }
+
+    @Test
+    fun repeatedArchiveChangesCannotConsumeTheActiveDirectoryBudget() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val rows =
+            Array(MAX_ENTITIES + 1) { i ->
+                session(2, "done", "s$i").dropLast(2) + ""","unread":true,"archivedAt":$i}}"""
+            }
+        server.send(changed(1, 2, session(2, "working"), *rows))
+        val snapshot = store.snapshot.value
+        assertEquals(502, snapshot.entities.size)
+        assertEquals(500, snapshot.unreadSince.size)
+        assertEquals(2L, snapshot.session("s")?.seq)
+        assertEquals(2L, snapshot.session("s10000")?.seq)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
     }
 }

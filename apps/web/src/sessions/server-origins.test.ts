@@ -16,54 +16,57 @@ const gets = (fake: FakeServer) =>
 const sender = "x/" + "🐋".repeat(198);
 const from = { session: sender };
 
-test("the launcher survives directory changes, archive pages, searches and individual reads", async () => {
-  const { fake, source } = await liveSource({
-    entities: [sessionEntity("a", 1), sessionEntity("b", 1, { startedBy: null })],
-  });
-  const launcher = (id: string) => source.getState()!.sessions.find((s) => s.id === id)?.startedBy;
-  expect(launcher("a")).toBeUndefined();
-  expect(launcher("b")).toBeNull();
-  fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { startedBy: sender })]);
-  expect(launcher("a")).toBe(sender);
-  source.loadArchived();
-  fake.replyTo(
-    "sessions.archived",
-    result({
-      epoch: "e1",
-      sessions: [archivedEntity("page", 1, 3, { startedBy: sender })],
-      next: null,
-    }),
-  );
-  await flush();
-  expect(launcher("page")).toBe(sender);
-  const search = source.searchArchived("search");
-  fake.replyTo(
-    "sessions.archived",
-    result({
-      epoch: "e1",
-      sessions: [archivedEntity("search", 1, 2, { startedBy: sender })],
-      next: null,
-    }),
-  );
-  await search;
-  expect(launcher("search")).toBe(sender);
-  source.showReference(sender);
-  await flush();
-  expect(gets(fake)).toEqual([{ sessions: [sender] }]);
-  fake.replyTo(
-    "sessions.get",
-    result({
-      epoch: "e1",
-      sessions: [archivedEntity(sender, 1, 1, { startedBy: "earlier", unread: true })],
-      missing: [],
-    }),
-  );
-  await flush();
-  expect(launcher(sender)).toBe("earlier");
-  source.showReference(sender);
-  await flush();
-  expect(fake.waiting()).toEqual([]);
-});
+test.each(["startedBy", "parent"] as const)(
+  "the %s link survives directory changes, archive pages, searches and individual reads",
+  async (field) => {
+    const { fake, source } = await liveSource({
+      entities: [sessionEntity("a", 1), sessionEntity("b", 1, { [field]: null })],
+    });
+    const launcher = (id: string) => source.getState()!.sessions.find((s) => s.id === id)?.[field];
+    expect(launcher("a")).toBeUndefined();
+    expect(launcher("b")).toBeNull();
+    fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { [field]: sender })]);
+    expect(launcher("a")).toBe(sender);
+    source.loadArchived();
+    fake.replyTo(
+      "sessions.archived",
+      result({
+        epoch: "e1",
+        sessions: [archivedEntity("page", 1, 3, { [field]: sender })],
+        next: null,
+      }),
+    );
+    await flush();
+    expect(launcher("page")).toBe(sender);
+    const search = source.searchArchived("search");
+    fake.replyTo(
+      "sessions.archived",
+      result({
+        epoch: "e1",
+        sessions: [archivedEntity("search", 1, 2, { [field]: sender })],
+        next: null,
+      }),
+    );
+    await search;
+    expect(launcher("search")).toBe(sender);
+    source.showReference(sender);
+    await flush();
+    expect(gets(fake)).toEqual([{ sessions: [sender] }]);
+    fake.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e1",
+        sessions: [archivedEntity(sender, 1, 1, { [field]: "earlier", unread: true })],
+        missing: [],
+      }),
+    );
+    await flush();
+    expect(launcher(sender)).toBe("earlier");
+    source.showReference(sender);
+    await flush();
+    expect(fake.waiting()).toEqual([]);
+  },
+);
 
 test("queue reads keep senders by entry through a reorder and never send", async () => {
   const { fake, source } = await liveSource({
