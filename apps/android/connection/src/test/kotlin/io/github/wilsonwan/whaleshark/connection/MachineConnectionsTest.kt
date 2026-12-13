@@ -63,6 +63,64 @@ class MachineConnectionsTest {
     }
 
     @Test
+    fun onlyWatchedLinksSurviveTheOriginalDeadline() = phoneTest { phone, connections ->
+        connections.update(listOf(bench, attic))
+        connections.appVisible()
+        phone.attachAll(connections)
+        val link = connections.connection(bench)
+        connections.watch(setOf(link))
+        connections.appHidden()
+        delay(31.seconds)
+        assertEquals(false, link.appVisibility.value.visible)
+        assertEquals(listOf("Connected", "Idle"), connections.states())
+        connections.watch(emptySet())
+        phone.settle()
+        assertEquals(listOf("Idle", "Idle"), connections.states())
+        assertEquals(1L, connections.hiddenCloses(bench.id))
+    }
+
+    @Test
+    fun heldMachinesRetryWithoutPromptsAndReleaseIndependently() = phoneTest { phone, connections ->
+        connections.update(listOf(bench, attic))
+        connections.appVisible()
+        phone.attachAll(connections)
+        val a = connections.connection(bench)
+        val b = connections.connection(attic)
+        connections.watch(setOf(a, b))
+        connections.appHidden()
+        delay(31.seconds)
+        connections.watch(setOf(a))
+        phone.settle()
+        assertEquals(listOf("Connected", "Idle"), connections.states())
+        phone.links.single { it.closed == 0 }.stdout.close()
+        a.reaches<MachineState.Reconnecting>()
+        val retry = phone.attemptAfter(1.seconds)
+        assertEquals(false, retry.person)
+        phone.attach(retry)
+        phone.settle()
+        assertTrue(a.state.value is MachineState.Connected)
+        assertEquals(false, a.appVisibility.value.visible)
+        connections.watch(emptySet())
+        phone.settle()
+        phone.nothingIsOpen()
+    }
+
+    @Test
+    fun elapsedDeadlineSurvivesSleepBeforeTheDelayFires() = phoneTest { phone, _ ->
+        var now = 10L
+        val connections = MachineConnections(phone.scope, phone::machine) { now }
+        connections.update(listOf(bench, attic))
+        connections.appVisible()
+        phone.attachAll(connections)
+        connections.watch(setOf(connections.connection(bench)))
+        connections.appHidden()
+        now += 30000
+        connections.watch(emptySet())
+        phone.settle()
+        phone.nothingIsOpen()
+    }
+
+    @Test
     fun savedEntriesConnectInTheBackgroundOnceTheAppIsVisible() = phoneTest { phone, connections ->
         connections.update(listOf(bench, attic))
         delay(1.days)

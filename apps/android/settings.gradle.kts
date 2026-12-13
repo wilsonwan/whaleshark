@@ -24,3 +24,5 @@ include(":protocol")
 include(":sessions")
 
 include(":setup")
+
+include(":watch")

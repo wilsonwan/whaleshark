@@ -178,6 +178,7 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "notifications.subscribe" -> subscribeNotifications()
             "agents.list" -> listAgents()
             "agents.setupStart" ->
                 setupStart(
@@ -326,6 +327,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",
@@ -374,6 +376,7 @@ class SessionExamplesTest {
             assertTrue(name, calls.isNotEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is StandingNotifications -> compareFields(raw, result)
                     is TimelinePage -> {
                         compareItems(raw, result.items)
                         assertEquals(raw.flag("older"), result.older)
@@ -480,6 +483,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",

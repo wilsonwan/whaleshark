@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -20,14 +21,24 @@ internal fun CoverConversation() {
 class MainActivity : ComponentActivity() {
     internal var covers by mutableIntStateOf(0)
 
+    internal val watch
+        get() = (application as WhalesharkApp).watch
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.opening()?.let(watch::tap)
+    }
+
     override fun onResume() {
         super.onResume()
         (application as WhalesharkApp).shell.refreshPermission()
+        watch.refresh()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) intent.opening()?.let(watch::tap)
         setContent {
             WhalesharkTheme {
                 AttachmentPickers { ShellScreen((application as WhalesharkApp).shell) }
