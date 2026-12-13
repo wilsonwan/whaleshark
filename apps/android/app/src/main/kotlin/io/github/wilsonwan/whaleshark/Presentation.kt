@@ -134,7 +134,7 @@ internal fun DirectorySnapshot.sessionRow(entity: Entity): SessionRow? {
         session,
         project?.name?.oneLine() ?: "Unknown project",
         project?.path,
-        entity.seq,
+        if (session.archivedAt == null && session.pullRequest != null) entity.seq else 0,
     )
 }
 
