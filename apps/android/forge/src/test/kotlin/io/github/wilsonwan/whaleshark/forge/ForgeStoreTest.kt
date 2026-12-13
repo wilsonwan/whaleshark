@@ -3867,7 +3867,10 @@ class ForgeStoreTest {
                             Hunk(
                                 1,
                                 limit,
-                                listOf(DiffLine(LineKind.ADDED, "a"), DiffLine(LineKind.ADDED, "b")),
+                                listOf(
+                                    DiffLine(LineKind.ADDED, "a"),
+                                    DiffLine(LineKind.ADDED, "b"),
+                                ),
                             )
                         )
                 )
