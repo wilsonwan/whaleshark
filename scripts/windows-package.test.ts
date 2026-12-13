@@ -7,10 +7,13 @@ import {
   readFileSync,
   renameSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
+import { verifyInventory } from "../apps/desktop/src/update/inventory.ts";
 import {
+  fromDesktop,
   windowsBuild,
   windowsOptions,
   windowsPath,
@@ -41,7 +44,9 @@ function folder(cleanup: (fn: () => void) => void) {
   return root;
 }
 
-test("Windows builds just the client with pinned pnpm and stages an unsigned per-user installer", () => {
+test("Windows builds just the client with pinned pnpm and stages an unsigned per-user installer", ({
+  onTestFinished,
+}) => {
   const program = "C:\\Program Files (x86)\\pnpm & tools\\pnpm.exe";
   expect(windowsBuild("ci", undefined, "x64", program)).toEqual({
     program,
@@ -51,7 +56,7 @@ test("Windows builds just the client with pinned pnpm and stages an unsigned per
   expect(() => windowsBuild(undefined, undefined, "arm64", program)).toThrow(/x64/);
   expect(() => windowsBuild(undefined, undefined, "x64", undefined)).toThrow(/pnpm/);
   const version = "0.0.1+94c8adf1867a";
-  const options = windowsOptions(version);
+  const options = windowsOptions(version, folder(onTestFinished));
   expect(options.toolsets.nsis).toBe("0.0.0");
   expect(options.extraMetadata).toEqual({ description: "Whaleshark", version });
   expect(options.win).toMatchObject({
@@ -278,3 +283,99 @@ test.each(["timeout", "crash", "failed", "passed"])(
     }
   },
 );
+
+test("Windows packaging inventories the final executable and resources", async ({
+  onTestFinished,
+}) => {
+  for (const version of ["1.0.0", "1.0.0+abcd"]) {
+    const project = folder(onTestFinished);
+    const { afterSign } = windowsOptions(version, project);
+    const appOutDir = join(project, "win-unpacked");
+    const resources = join(appOutDir, "resources");
+    mkdirSync(resources, { recursive: true });
+    const executable = join(appOutDir, "Whaleshark.exe");
+    writeFileSync(executable, "with icon");
+    writeFileSync(join(resources, "app.asar"), "app");
+    writeFileSync(join(resources, helperName), "helper");
+    await afterSign({ appOutDir });
+    await verifyInventory(appOutDir, version);
+    writeFileSync(executable, "no icon  ");
+    await expect(verifyInventory(appOutDir, version)).rejects.toThrow();
+  }
+});
+
+function inOrder(source: string, ...steps: string[]) {
+  let start = 0;
+  for (const step of steps) {
+    const index = source.indexOf(step, start);
+    expect(index, step).toBeGreaterThanOrEqual(start);
+    start = index + step.length;
+  }
+}
+
+test("staging exits before the pinned installer's process, registration and shortcut changes", ({
+  onTestFinished,
+}) => {
+  const { nsis } = windowsOptions("1.0.0", folder(onTestFinished));
+  const hook = readFileSync(nsis.include, "utf8");
+  const builder = createRequire(fromDesktop.resolve("electron-builder"));
+  const template = (name: string) =>
+    readFileSync(builder.resolve("app-builder-lib/templates/nsis/" + name), "utf8");
+  inOrder(
+    template("installer.nsi"),
+    "Function .onInit",
+    "!insertmacro preInit",
+    "!insertmacro ALLOW_ONLY_ONE_INSTALLER_INSTANCE",
+    "!insertmacro initMultiUser",
+    "FunctionEnd",
+    '!include "installSection.nsh"',
+  );
+  inOrder(
+    template("installSection.nsh"),
+    "!insertmacro CHECK_APP_RUNNING",
+    "!insertmacro uninstallOldVersion",
+    "!insertmacro installApplicationFiles",
+    "!insertmacro registryAddInstallInfo",
+    "!insertmacro addStartMenuLink",
+    "!insertmacro StartApp",
+  );
+  inOrder(
+    hook,
+    "!ifndef BUILD_UNINSTALLER",
+    "SetDatablockOptimize on",
+    "!macro preInit",
+    'StrCmp $EXEFILE "stage.exe" stage',
+    'StrCmp $1 ".stage-" stage',
+    '${GetOptions} $0 "/WHALESHARK"',
+    "IfErrors manual",
+    "stage:",
+    "SetErrorLevel 1",
+    "IfSilent 0 invalid",
+    'StrCmpS $0 "/S /WHALESHARK-STAGE" 0 invalid',
+    'StrCmpS $EXEFILE "stage.exe" 0 invalid',
+    'StrCmp $EXEDIR "$LOCALAPPDATA\\Programs\\Whaleshark\\.stage-$1" 0 invalid',
+    "UuidFromStringW",
+    "GetDriveTypeW",
+    "GetFileAttributesW",
+    "IntOp $3 $3 & 0x400",
+    '${GetParent} "$2" $2',
+    'StrCpy $2 "$EXEDIR\\${VERSION}"',
+    "CreateDirectoryW",
+    "StrCmp $3 1 0 invalid",
+    'SetOutPath "$2"',
+    "IfErrors invalid",
+    "SetCompress off",
+    'File /oname=$PLUGINSDIR\\stage.7z "${APP_64}"',
+    'Nsis7z::Extract "$PLUGINSDIR\\stage.7z"',
+    "IfErrors invalid",
+    'IfFileExists "$OUTDIR\\whaleshark-inventory.json" 0 invalid',
+    "SetErrorLevel 0",
+    "invalid:",
+    "Quit",
+    "manual:",
+    "!macroend",
+  );
+  expect(hook.slice(hook.indexOf("stage:"), hook.indexOf("manual:"))).not.toMatch(
+    /manual|!insertmacro|^\s*(?:Exec|Return|WriteReg|Delete|RMDir|CreateShortcut)/im,
+  );
+});

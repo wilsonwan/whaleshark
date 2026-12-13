@@ -1,0 +1,286 @@
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { testSignature } from "../../../../scripts/test-release-signature";
+import {
+  checkInventory,
+  inventoryName,
+  removePayload,
+  removePartial,
+  verifyInventory,
+  verifyInventorySync,
+  writeInventory,
+} from "./inventory";
+
+const key = testSignature(Buffer.alloc(0)).keyText;
+const version = "999.999.999";
+const list = JSON.stringify({
+  version,
+  files: Object.fromEntries(
+    ["arm64", "x64"].map((arch) => [
+      "linux-" + arch,
+      {
+        name: "whaleshark-server-" + version + "-linux-" + arch + ".tar.gz",
+        size: 1,
+        sha256: "b".repeat(64),
+      },
+    ]),
+  ),
+}).padEnd(4096);
+const files: Record<string, string> = {
+  "Whaleshark.exe": "app",
+  "resources/app.asar": "archive",
+  "resources/whaleshark-askpass.exe": "helper",
+  "resources/server-release.json": list,
+  "resources/release-key.pub": key,
+};
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+let root: string;
+let app: string;
+let inventory: string;
+const check = () => verifyInventorySync(app, version, key);
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "inventory-"));
+  app = join(root, version);
+  inventory = join(app, inventoryName);
+  mkdirSync(join(app, "resources"), { recursive: true });
+  for (const [name, data] of Object.entries(files)) writeFileSync(join(app, name), data);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+test("the installed copy alone permits installer and updater files alongside its verified payload", async () => {
+  await writeInventory(app, version);
+  const text = readFileSync(inventory, "utf8");
+  expect(JSON.parse(text)).toEqual({
+    version,
+    files: Object.keys(files)
+      .sort()
+      .map((name) => ({
+        name,
+        size: Buffer.byteLength(files[name]),
+        sha256: sha(files[name]),
+      })),
+  });
+  expect(check()).toBe(sha(text));
+  expect(await verifyInventory(app, version, key, undefined, sha(list))).toBe(sha(text));
+  await expect(verifyInventory(app, version, key, undefined, sha(list.trim()))).rejects.toThrow();
+  await expect(writeInventory(app, version)).rejects.toThrow();
+  writeFileSync(join(app, "Uninstall Whaleshark.exe"), "other");
+  expect(() => checkInventory(app, version, key, true)).not.toThrow();
+  expect(check).toThrow();
+  expect(() => removePayload(app, sha(text))).toThrow();
+  expect(readFileSync(join(app, "Uninstall Whaleshark.exe"), "utf8")).toBe("other");
+});
+
+test("a rehearsal without the owner's key still verifies every packaged file", async () => {
+  rmSync(join(app, "resources/release-key.pub"));
+  rmSync(join(app, "resources/server-release.json"));
+  const build = version + "+dev";
+  await writeInventory(app, build);
+  expect(await verifyInventory(app, build)).toBe(sha(readFileSync(inventory, "utf8")));
+  await expect(verifyInventory(app, build, key)).rejects.toThrow();
+  await expect(verifyInventory(app, version)).rejects.toThrow();
+});
+
+test("the digest pins cleanup to a complete, unchanged payload", async () => {
+  await writeInventory(app, version);
+  const digest = check();
+  expect(() => removePayload(app, sha(""))).toThrow();
+  for (const [name, data] of Object.entries(files)) {
+    const path = join(app, name);
+    writeFileSync(path, "A".repeat(data.length));
+    expect(check).toThrow();
+    expect(() => removePayload(app, digest)).toThrow();
+    rmSync(path);
+    expect(check).toThrow();
+    writeFileSync(path, data);
+  }
+  removePayload(app, digest);
+  expect(existsSync(app)).toBe(false);
+});
+
+test("a valid file inventory cannot substitute a different release list or public key", async () => {
+  const another = testSignature(Buffer.alloc(0)).keyText;
+  for (const [name, text] of [
+    ["resources/release-key.pub", another],
+    ["resources/release-key.pub", key.padEnd(1025)],
+    ["resources/server-release.json", list + " "],
+    ["resources/server-release.json", list.replaceAll(version, "111.111.111")],
+    ["resources/server-release.json", "{}"],
+  ]) {
+    writeFileSync(join(app, name), text);
+    await writeInventory(app, version);
+    expect(check).toThrow();
+    rmSync(inventory);
+    writeFileSync(join(app, name), files[name]);
+  }
+});
+
+test("only the canonical inventory of the extracted files is accepted", async () => {
+  await writeInventory(app, version);
+  const text = readFileSync(inventory, "utf8");
+  for (const bad of [
+    "{",
+    "[]",
+    text + " ",
+    text.padEnd(256 * 1024 + 1),
+    text.replace("Whaleshark.exe", "../outside"),
+    text.replace("Whaleshark.exe", "resources/app.asar"),
+    text.replace("Whaleshark.exe", "WHALESHARK.exe"),
+    text.replace('"size":3', '"size":4'),
+    text.replace(sha("app"), "x".repeat(64)),
+    text.replace(sha("app"), sha("other")),
+    text.replace(version, "1.2.3"),
+  ]) {
+    writeFileSync(inventory, bad);
+    expect(check).toThrow();
+  }
+});
+
+test("staging and cleanup refuse links, even to identical bytes", async () => {
+  await writeInventory(app, version);
+  const digest = check();
+  for (const name of ["resources", inventoryName, "resources/app.asar"]) {
+    const path = join(app, name);
+    const outside = join(root, "outside");
+    renameSync(path, outside);
+    symlinkSync(outside, path);
+    expect(check).toThrow();
+    expect(() => removePayload(app, digest)).toThrow();
+    rmSync(path);
+    renameSync(outside, path);
+  }
+  linkSync(join(app, "Whaleshark.exe"), join(root, "other"));
+  expect(check).toThrow();
+  expect(() => removePayload(app, digest)).toThrow();
+  expect(readFileSync(join(root, "other"), "utf8")).toBe("app");
+});
+
+test("rejects aliases, a second helper, server files and unknown resources at packaging", async () => {
+  for (const name of [
+    "extra.exe",
+    "CON.txt",
+    "a.",
+    "name ",
+    "foo:bar",
+    "a\\b",
+    "SHORT~1",
+    "resources/server/node",
+    "resources/extra",
+    "WHALESHARK-INVENTORY.JSON",
+  ]) {
+    const path = join(app, name);
+    if (name === "resources/server/node") mkdirSync(join(app, "resources/server"));
+    writeFileSync(path, "x");
+    await expect(writeInventory(app, version)).rejects.toThrow();
+    rmSync(name === "resources/server/node" ? join(app, "resources/server") : path, {
+      recursive: true,
+    });
+  }
+  writeFileSync(join(app, "A"), "one");
+  writeFileSync(join(app, "a"), "two");
+  await expect(writeInventory(app, version)).rejects.toThrow();
+});
+
+test("the 512-byte name and total unpacked limit include their last byte", async () => {
+  const prefix = "a".repeat(254) + "/" + "b".repeat(254);
+  mkdirSync(join(app, prefix), { recursive: true });
+  const path = join(app, prefix, "ab");
+  writeFileSync(path, "x");
+  await writeInventory(app, version);
+  const total =
+    Object.values(files).reduce((bytes, text) => bytes + Buffer.byteLength(text), 1) +
+    readFileSync(inventory).length;
+  rmSync(inventory);
+  await expect(writeInventory(app, version, total - 1)).rejects.toThrow();
+  await expect(writeInventory(app, version, 1)).rejects.toThrow();
+  await writeInventory(app, version, total);
+  expect(check).not.toThrow();
+  rmSync(inventory);
+  renameSync(path, path + "c");
+  await expect(writeInventory(app, version)).rejects.toThrow();
+});
+
+test("streaming checks notice cancellation, a switched target and changes to earlier files", async () => {
+  await writeInventory(app, version);
+  const stop = new AbortController();
+  const checking = verifyInventory(app, version, key, stop.signal);
+  stop.abort();
+  await expect(checking).rejects.toThrow();
+  const switched = verifyInventory(app, version, key);
+  const path = join(app, "Whaleshark.exe");
+  renameSync(path, join(root, "moved"));
+  writeFileSync(path, "app");
+  await expect(switched).rejects.toThrow();
+  const changed = verifyInventory(app, version, key);
+  writeFileSync(path, "bad");
+  await expect(changed).rejects.toThrow();
+});
+
+test("partial extraction cleanup requires a valid matching inventory", async () => {
+  expect(() => removePartial(app, version)).toThrow();
+  await writeInventory(app, version);
+  rmSync(join(app, "resources/app.asar"));
+  expect(() => removePartial(app, "1.2.3")).toThrow();
+  const text = readFileSync(inventory, "utf8");
+  writeFileSync(inventory, text.replace("resources/app.asar", "../outside"));
+  expect(() => removePartial(app, version)).toThrow();
+  expect(existsSync(join(app, "Whaleshark.exe"))).toBe(true);
+  writeFileSync(inventory, text);
+  removePartial(app, version);
+  expect(existsSync(app)).toBe(false);
+});
+
+test("partial cleanup preserves unrelated, changed, truncated and linked files", async () => {
+  await writeInventory(app, version);
+  const outside = join(root, "outside");
+  writeFileSync(outside, "helper");
+  const helper = join(app, "resources/whaleshark-askpass.exe");
+  rmSync(helper);
+  symlinkSync(outside, helper);
+  writeFileSync(join(app, "resources/app.asar"), "changed");
+  writeFileSync(join(app, "resources/server-release.json"), "cut");
+  writeFileSync(join(app, "other"), "safe");
+  expect(() => removePartial(app, version)).toThrow();
+  expect(existsSync(join(app, "Whaleshark.exe"))).toBe(false);
+  expect(readFileSync(join(app, "resources/app.asar"), "utf8")).toBe("changed");
+  expect(readFileSync(join(app, "resources/server-release.json"), "utf8")).toBe("cut");
+  expect(readFileSync(helper, "utf8")).toBe("helper");
+  expect(readFileSync(join(app, "other"), "utf8")).toBe("safe");
+});
+
+test("exactly 256 KiB of inventory fits and one more byte fails packaging", async () => {
+  await writeInventory(app, version);
+  let remaining = 256 * 1024 - readFileSync(inventory).length;
+  rmSync(inventory);
+  const prefix = "z".repeat(250) + "/" + "y".repeat(149) + "/";
+  mkdirSync(join(app, prefix), { recursive: true });
+  const overhead = 1 + JSON.stringify({ name: prefix, size: 1, sha256: sha("x") }).length;
+  const count = Math.ceil(remaining / (overhead + 110));
+  let last = "";
+  for (let i = 0; i < count; i++) {
+    const length = Math.floor(remaining / (count - i)) - overhead;
+    last = join(app, prefix + i.toString().padStart(length, "0"));
+    writeFileSync(last, "x");
+    remaining -= overhead + length;
+  }
+  await writeInventory(app, version);
+  expect(readFileSync(inventory).length).toBe(256 * 1024);
+  expect(check).not.toThrow();
+  rmSync(inventory);
+  renameSync(last, last + "z");
+  await expect(writeInventory(app, version)).rejects.toThrow();
+});

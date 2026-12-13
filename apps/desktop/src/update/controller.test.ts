@@ -224,7 +224,7 @@ test("failed checks withdraw the old offer and expose only the fixed failure", a
   expect(feed.image).not.toHaveBeenCalled();
 });
 
-test("Windows refuses the download; repeated Linux checks invalidate stale actions", async () => {
+test("A copy without an install target refuses the download; repeated Linux checks invalidate stale actions", async () => {
   const windows = await launch("");
   await windows.updates.check();
   expect(windows.updates.snapshot().canDownload).toBe(false);
