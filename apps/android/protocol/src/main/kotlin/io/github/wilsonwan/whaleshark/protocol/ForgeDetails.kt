@@ -6,7 +6,7 @@ private val readId = Regex("[1-9][0-9]{0,39}")
 
 fun forgeReadId(id: String) = readId.matches(id)
 
-private val token = Regex("(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]+", RegexOption.IGNORE_CASE)
+internal val token = Regex("(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]+", RegexOption.IGNORE_CASE)
 
 internal fun forgePath(value: String) =
     value.length <= 4096 &&

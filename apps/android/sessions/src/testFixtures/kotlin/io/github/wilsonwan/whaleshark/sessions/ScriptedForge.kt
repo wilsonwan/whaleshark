@@ -35,6 +35,133 @@ class ScriptedForge {
     private fun JsonObject.patch(block: JsonObjectBuilder.() -> Unit) =
         JsonObject(this + buildJsonObject(block))
 
+    private val pulls = mutableMapOf<Int, JsonObject>()
+    var reviewBody: String? = null
+
+    private fun pullWrite(method: String, n: Int, p: JsonObject): JsonObject {
+        val old = pulls.getValue(n)
+        fun posted(text: String): String {
+            var body = text.trimEnd()
+            while (body.endsWith("\n$FORGE_FOOTER") || body.endsWith("\r$FORGE_FOOTER")) body =
+                body.removeSuffix(FORGE_FOOTER).trimEnd()
+            return if (body.isEmpty()) FORGE_FOOTER else "$body\n\n$FORGE_FOOTER"
+        }
+        fun note(fields: JsonObject) =
+            example("addComment").getValue("comment").jsonObject.patch {
+                put("body", posted(fields.getValue("body").jsonPrimitive.content))
+            }
+        val threads = old.getValue("threads").jsonArray.map { it.jsonObject }.toMutableList()
+        val result =
+            when (method) {
+                "review" ->
+                    example(
+                        method,
+                        listOf("approve", "request-changes", "comment")
+                            .indexOf(p.getValue("event").jsonPrimitive.content),
+                    )
+                "merge",
+                "updateBranch" -> example(method)
+                "setAutoMerge" ->
+                    buildJsonObject {
+                        putJsonObject("autoMerge") {
+                            put("enabled", p.getValue("enabled"))
+                            put("method", p["method"] ?: JsonNull)
+                        }
+                    }
+                "resolveThread" ->
+                    buildJsonObject {
+                        putJsonObject("thread") {
+                            put("id", p.getValue("thread"))
+                            put("resolved", p.getValue("resolved"))
+                        }
+                    }
+                "reply",
+                "lineComment",
+                "addComment" -> buildJsonObject { put("comment", note(p)) }
+                else -> null
+            }
+        val lines =
+            when (method) {
+                "lineComment" -> listOf(p)
+                "review" -> p.getValue("comments").jsonArray.map { it.jsonObject }
+                else -> emptyList()
+            }
+        for (line in lines) threads.add(
+            buildJsonObject {
+                put("id", "line_${threads.size}")
+                for (key in listOf("path", "side", "line", "startLine")) put(
+                    key,
+                    line[key] ?: JsonNull,
+                )
+                for (key in listOf("resolved", "outdated", "commentsMore")) put(key, false)
+                put("canReply", true)
+                put("canResolve", true)
+                putJsonArray("comments") { add(note(line)) }
+            }
+        )
+        val updated = old.patch {
+            put("updatedAt", old.getValue("updatedAt").jsonPrimitive.long + 1)
+            when (method) {
+                "setDraft" ->
+                    put("state", if (p.getValue("draft").jsonPrimitive.boolean) "draft" else "open")
+                "merge" -> put("state", "merged")
+                "setAutoMerge" -> put("autoMerge", p.getValue("enabled"))
+                "setPullRequestState" -> put("state", p.getValue("state"))
+                "editPullRequest" ->
+                    for (key in listOf("title", "body")) p[key]?.let { put(key, it) }
+                "review" -> {
+                    reviewBody = posted(p.getValue("body").jsonPrimitive.content)
+                    val review =
+                        checkNotNull(result).getValue("review").jsonObject.patch {
+                            put("author", JsonNull)
+                        }
+                    put(
+                        "reviews",
+                        JsonArray(listOf(review) + old.getValue("reviews").jsonArray.take(49)),
+                    )
+                }
+                "addComment" -> {
+                    val page = old.getValue("commentPage").jsonObject
+                    put(
+                        "commentPage",
+                        page.patch {
+                            put(
+                                "items",
+                                JsonArray(
+                                    listOf(note(p)) + page.getValue("items").jsonArray.take(49)
+                                ),
+                            )
+                        },
+                    )
+                    put("comments", old.getValue("comments").jsonPrimitive.long + 1)
+                }
+            }
+            put(
+                "threads",
+                JsonArray(
+                    threads.takeLast(100).map { t ->
+                        if (t["id"] != p["thread"]) t
+                        else
+                            t.patch {
+                                if (method == "reply")
+                                    put(
+                                        "comments",
+                                        JsonArray(
+                                            (t.getValue("comments").jsonArray + note(p)).takeLast(
+                                                10
+                                            )
+                                        ),
+                                    )
+                                else put("resolved", p.getValue("resolved"))
+                            }
+                    }
+                ),
+            )
+        }
+        pulls[n] = updated
+        return result ?: buildJsonObject { put("pullRequest", updated) }
+    }
+
     private fun write(method: String, p: JsonObject): JsonObject {
         fun text(key: String) = p.getValue(key).jsonPrimitive.content
         if (method == "rerunRun" || method == "cancelRun") {
@@ -51,6 +178,14 @@ class ScriptedForge {
             return buildJsonObject { put("run", run) }
         }
         val number = if (method == "createIssue") next++ else text("number").toInt()
+        if (
+            number in pulls &&
+                (method == "addComment" ||
+                    io.github.wilsonwan.whaleshark.protocol.PullWrites.methods.any {
+                        it.name == "forge.$method"
+                    })
+        )
+            return pullWrite(method, number, p)
         val fields = buildJsonObject { put("number", number) }
         val old = answer("forge.issue", fields).getValue("issue").jsonObject
         fun names(key: String) =
@@ -171,6 +306,11 @@ class ScriptedForge {
     fun answer(name: String, params: JsonObject): JsonObject {
         val method = name.removePrefix("forge.")
         scripts[method]?.removeFirstOrNull()?.let {
+            if (method == "pullRequest")
+                it["pullRequest"]?.jsonObject?.let { pull ->
+                    if (pull["number"] == params["number"])
+                        pulls[params.getValue("number").jsonPrimitive.int] = pull
+                }
             return it
         }
         if (io.github.wilsonwan.whaleshark.protocol.ForgeWrites.methods.any { it.name == name })
@@ -202,6 +342,10 @@ class ScriptedForge {
         return when (method) {
             "pullRequest",
             "run" -> {
+                if (method == "pullRequest")
+                    pulls[params.getValue("number").jsonPrimitive.int]?.let {
+                        return sample.patch { put(method, it) }
+                    }
                 val item = sample.getValue(method).jsonObject
                 val changes = buildJsonObject {
                     if (method == "run") put("id", params.getValue("run"))
@@ -211,7 +355,10 @@ class ScriptedForge {
                         put("commentPage", page(0))
                     }
                 }
-                JsonObject(sample + (method to JsonObject(item + changes)))
+                val updated = JsonObject(item + changes)
+                if (method == "pullRequest")
+                    pulls[params.getValue("number").jsonPrimitive.int] = updated
+                JsonObject(sample + (method to updated))
             }
             "log" -> {
                 val size = logSize ?: return sample

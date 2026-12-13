@@ -59,6 +59,7 @@ test.each([
   "preauthorised",
   "other home",
   "approvals",
+  "approvals granted edit",
   "auth",
   "approvals auth",
   "approvals no-config",
@@ -82,20 +83,23 @@ test.each([
     const wrong = scenario.includes("wrong");
     const byCommand = scenario.endsWith("command edit");
     const noTrust = scenario === "approvals no project trust";
-    const extra = noTrust
-      ? "STAND_IN_NO_PROJECT_TRUST=1"
-      : byCommand
-        ? "STAND_IN_COMMAND_EDIT=1" +
-          (scenario.includes("automatic")
-            ? " STAND_IN_AUTO_GRANT=1"
-            : scenario.includes("probe")
-              ? " STAND_IN_FILE_PROBE=1"
-              : "")
-        : scenario === "other home"
-          ? 'COPILOT_HOME="$HOME/alternate"'
-          : preauthorised
-            ? "STAND_IN_PREAUTHORISED=1"
-            : "";
+    const extra =
+      scenario === "approvals granted edit"
+        ? "STAND_IN_AUTO_GRANT=1"
+        : noTrust
+          ? "STAND_IN_NO_PROJECT_TRUST=1"
+          : byCommand
+            ? "STAND_IN_COMMAND_EDIT=1" +
+              (scenario.includes("automatic")
+                ? " STAND_IN_AUTO_GRANT=1"
+                : scenario.includes("probe")
+                  ? " STAND_IN_FILE_PROBE=1"
+                  : "")
+            : scenario === "other home"
+              ? 'COPILOT_HOME="$HOME/alternate"'
+              : preauthorised
+                ? "STAND_IN_PREAUTHORISED=1"
+                : "";
     expect(checkedAgents.copilot).toEqual({ hooks: copilot, configFiles: [] });
     const home = await temporary();
     await mkdir(join(home, ".copilot"));
@@ -192,7 +196,23 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
       expect(report).not.toContain("FAIL  turn");
       return;
     }
-    if (!interrupted)
+    if (approvals && !byCommand) {
+      expect(report).toContain("pass  approval: file created and edit done");
+      expect(report).toContain("pass  denial: declined, no file");
+      expect(report).toContain(
+        "pass  full-access: file created and edit done (" +
+          (scenario === "approvals granted edit" ? "granted once" : "no request") +
+          ")",
+      );
+      expect(
+        output.filter((line) => line.startsWith("Session ") && line.includes(" model: ")),
+      ).toEqual([
+        "Session 1 model: three",
+        "Session 2 model: one",
+        "Session 3 model: three",
+        "Session 4 model: one",
+      ]);
+    } else if (!interrupted)
       expect(output.filter((line) => line.endsWith("model: one"))).toHaveLength(approvals ? 4 : 3);
     if (byCommand && !approvals) expect(report).toContain("unverified: the agent used a command");
     if (approvals) {
@@ -922,8 +942,8 @@ test("the base command edit needs a completed command and exactly the changed fi
 test("only prompted sessions report models, without identifiers or unrelated updates", () => {
   const other = { ...prompt, session: "another" };
   expect(sessionModels([...opening, prompt, prompt, other])).toEqual([
-    "Session 1 model: not reported",
-    "Session 2 model: not reported",
+    "Session 1 model: unknown (turn did not end)",
+    "Session 2 model: unknown (turn did not end)",
   ]);
   expect(sessionModels(opening)).toEqual([]);
 });
@@ -1049,6 +1069,82 @@ test("Copilot model reports follow the prompted session across updates and ignor
     sessionUpdate: "config_option_update",
     configOptions: [{ category: "model", type: "select", currentValue: "updated" }],
   });
-  expect(sessionModels([...log, change, prompt])).toEqual(["Session 1 model: updated"]);
+  expect(sessionModels([...log, change, prompt])).toEqual(["Session 1 model: original"]);
   expect(sessionModels([...log, change, ...resume])).toEqual(["Session 1 model: original"]);
+});
+
+test("full access must be confirmed before the edit prompt", () => {
+  const setting = (currentValue: string) => [
+    sandbox,
+    {
+      ...permissions,
+      currentValue,
+      options: [...permissions.options, { value: "on", name: "On" }],
+    },
+  ];
+  const check = (value: string, ...events: AcpLogged[]) =>
+    copilotApprovalTurn(
+      [
+        ...opening.slice(0, -1),
+        from({ id: 8, result: { ...session, configOptions: setting(value) } }),
+        ...events,
+        done,
+      ],
+      "local",
+      opening.length,
+      commandPrompt,
+      "full-access",
+    );
+  expect(check("on", prompt)).toBe(true);
+  expect(check("off", prompt)).toBe(false);
+  const select = to({
+    method: "session/set_config_option",
+    id: 9,
+    params: { sessionId: "agent", configId: "allow_all", value: "on" },
+  });
+  const answer = from({ id: 9, result: { modes, configOptions: setting("on") } });
+  expect(check("off", select, answer, prompt)).toBe(true);
+  expect(check("off", select, prompt, answer)).toBe(false);
+});
+
+test("Copilot freezes the first turn model and explains uncertain attribution for measured turns", () => {
+  const log = [
+    ...opening.slice(0, -1),
+    from({ id: 8, result: { ...session, models: { currentModelId: "initial" } } }),
+    prompt,
+  ];
+  const change = (currentValue: string) =>
+    update({
+      sessionUpdate: "config_option_update",
+      configOptions: [{ category: "model", type: "select", currentValue }],
+    });
+  const measured = from({ id: 1, result: { stopReason: "end_turn", usage: {} } });
+  expect(
+    sessionModels([...log, change("middle"), change("last"), done, change("later"), prompt, done]),
+  ).toEqual(["Session 1 model: last"]);
+  expect(
+    sessionModels([...log, change("middle"), from({ id: 2, result: { stopReason: "end_turn" } })]),
+  ).toEqual(["Session 1 model: initial (turn did not end)"]);
+  expect(
+    sessionModels([
+      ...log,
+      change("middle"),
+      from({ id: 1, result: { stopReason: "cancelled" } }),
+      prompt,
+      done,
+    ]),
+  ).toEqual(["Session 1 model: initial (turn did not end)"]);
+  expect(sessionModels([...log, measured])).toEqual(["Session 1 model: initial"]);
+  expect(sessionModels([...log, change("middle"), measured])).toEqual([
+    "Session 1 model: middle",
+    "Serving model unverified: the session changed model during the turn (from initial to middle)",
+  ]);
+  for (const value of ["private-token\nsecret", "x".repeat(101)])
+    expect(sessionModels([...log, change(value), measured])).toEqual([
+      "Session 1 model: unknown",
+      "Serving model unverified: the session changed model during the turn (from initial to unknown)",
+    ]);
+  expect(sessionModels([...log, change("x".repeat(100)), done])).toEqual([
+    "Session 1 model: " + "x".repeat(100),
+  ]);
 });

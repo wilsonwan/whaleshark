@@ -23,6 +23,72 @@ const reply = {
   result: { modes: { currentModeId: "default" } },
 };
 
+const loaded = { ...event, source: "load" };
+const freshReply = { ...reply, result: { ...reply.result, sessionId: "s" } };
+
+test.each([
+  ["full-access", { ...event, source: "new" }, reply, "mode-other"],
+  ["full-access", { ...event, source: "new" }, freshReply, "mode-other"],
+  ["full-access", loaded, freshReply, "mode-other"],
+  ["full-access", event, reply, "mode-other"],
+  ["full-access", { ...event, source: "other" }, reply, "mode-other"],
+  ["full-access", { ...loaded, permissionMode: "auto" }, reply, "mode-other"],
+  ["full-access", { ...loaded, permissionMode: "unknown" }, reply, "mode-other"],
+  ["full-access", { ...loaded, hookCallbackId: "other" }, reply, "mismatch"],
+  ["full-access", { ...loaded, sessionId: "other" }, reply, "mismatch"],
+  ["auto", { ...loaded, permissionMode: "bypassPermissions" }, reply, "mode-other"],
+  ["ask", loaded, reply, "mode-other"],
+] as const)("%s refuses %j with %j for %s", (mode, params, result, reason) => {
+  for (const inputs of [
+    [result, notification(params)],
+    [notification(params), result],
+  ]) {
+    const reasons: string[] = [];
+    const check = grok.opening!.evidence(
+      "callback",
+      mode,
+      () => {},
+      (value) => reasons.push(value),
+    );
+    for (const input of inputs) {
+      if (check(input) === "refused") break;
+    }
+    expect(reasons).toEqual([reason]);
+  }
+});
+
+test.each(["auto", "full-access"] as const)(
+  "%s admits a loaded default in either order",
+  (mode) => {
+    for (const inputs of [
+      [reply, notification(loaded)],
+      [notification(loaded), reply],
+    ]) {
+      const check = grok.opening!.evidence("callback", mode, () => {});
+      expect(inputs.map(check)).toEqual(["waiting", "accepted"]);
+    }
+  },
+);
+
+test.each([0, 1, 2])("differing loaded starts are refused with the reply at index %i", (index) => {
+  const reasons: string[] = [];
+  const check = grok.opening!.evidence(
+    "callback",
+    "full-access",
+    () => {},
+    (reason) => reasons.push(reason),
+  );
+  const inputs: (typeof reply | ReturnType<typeof notification>)[] = [
+    notification(loaded),
+    notification({ ...loaded, permissionMode: "bypassPermissions" }),
+  ];
+  inputs.splice(index, 0, reply);
+  for (const input of inputs) {
+    if (check(input) === "refused") break;
+  }
+  expect(reasons).toEqual(["differing"]);
+});
+
 test("only confirmed auto and full access are allowed", () => {
   for (const mode of ["auto", "full-access"] as const) {
     expect(grok.modeAllowed!(mode, [], true)).toBe(true);

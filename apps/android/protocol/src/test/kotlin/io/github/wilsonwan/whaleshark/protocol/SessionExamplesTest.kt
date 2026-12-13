@@ -369,6 +369,16 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.lineComment",
+                "forge.reply",
+                "forge.review",
+                "forge.resolveThread",
+                "forge.editPullRequest",
+                "forge.setDraft",
+                "forge.updateBranch",
+                "forge.merge",
+                "forge.setAutoMerge",
+                "forge.setPullRequestState",
                 "forge.createIssue",
                 "forge.editIssue",
                 "forge.setIssueState",
@@ -603,6 +613,16 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.rename",
+                "forge.lineComment",
+                "forge.reply",
+                "forge.review",
+                "forge.resolveThread",
+                "forge.editPullRequest",
+                "forge.setDraft",
+                "forge.updateBranch",
+                "forge.merge",
+                "forge.setAutoMerge",
+                "forge.setPullRequestState",
                 "forge.createIssue",
                 "forge.editIssue",
                 "forge.setIssueState",
@@ -679,6 +699,16 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
     fun number() = p.num("number").toInt()
     val cursor = p["cursor"]?.jsonPrimitive?.content
     return when (name) {
+        "forge.lineComment",
+        "forge.reply",
+        "forge.review",
+        "forge.resolveThread",
+        "forge.editPullRequest",
+        "forge.setDraft",
+        "forge.updateBranch",
+        "forge.merge",
+        "forge.setAutoMerge",
+        "forge.setPullRequestState",
         "forge.createIssue",
         "forge.editIssue",
         "forge.setIssueState",
@@ -697,10 +727,47 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                     ForgeRepository(r.str("forge"), r.str("owner"), r.str("name")),
                     p.str("login"),
                 )
+            fun line(o: JsonObject) =
+                ReviewLine(
+                    Anchor(
+                        o.str("path"),
+                        o.str("side"),
+                        o.num("line").toInt(),
+                        o["startLine"]?.jsonPrimitive?.longOrNull?.toInt(),
+                    ),
+                    o.str("body"),
+                )
             fun n(key: String) = p[key]?.jsonPrimitive?.longOrNull?.toInt()
             fun names(key: String) = p.getValue(key).jsonArray.map { it.jsonPrimitive.content }
             fun value(key: String) = p[key]?.jsonPrimitive?.contentOrNull
             when (name) {
+                "forge.lineComment" -> d.lineComment(number(), p.str("commit"), line(p))
+                "forge.reply" -> d.reply(number(), p.str("thread"), p.str("body"))
+                "forge.review" ->
+                    d.review(
+                        number(),
+                        p.str("commit"),
+                        p.str("event"),
+                        p.str("body"),
+                        p.getValue("comments").jsonArray.map { line(it.jsonObject) },
+                    )
+                "forge.resolveThread" ->
+                    d.resolveThread(number(), p.str("thread"), p.flag("resolved"))
+                "forge.editPullRequest" ->
+                    d.editPull(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
+                "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
+                "forge.merge" ->
+                    d.merge(
+                        number(),
+                        p.str("expectedHead"),
+                        p.str("method"),
+                        value("title"),
+                        value("message"),
+                    )
+                "forge.setAutoMerge" ->
+                    d.autoMerge(number(), p.flag("enabled"), value("method"), value("expectedHead"))
+                "forge.setPullRequestState" -> d.pullState(number(), p.str("state") == "closed")
                 "forge.createIssue" ->
                     d.create(
                         p.str("title"),

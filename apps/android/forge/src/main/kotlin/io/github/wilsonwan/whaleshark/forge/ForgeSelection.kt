@@ -67,3 +67,18 @@ fun FileChange.rows(threads: List<ForgeThread>): List<PatchRow> {
 internal fun LogPage.contiguous(start: Long, count: Int): Boolean =
     lines.size <= count &&
         lines.withIndex().all { (i, l) -> l.line == start + i && l.line <= total }
+
+internal fun Browser.lineAnchor(side: String, line: Long, extend: Boolean): Anchor? {
+    val patch = selection.diff?.diff ?: return null
+    if (line !in 1..Int.MAX_VALUE.toLong()) return null
+    val start =
+        if (extend) {
+            val first = anchor?.takeIf { it.side == side && it.path == patch.path } ?: return null
+            first.startLine ?: first.line
+        } else null
+    val choice = Anchor(patch.path, side, line.toInt(), start)
+    if (!choice.valid) return null
+    return choice.takeIf {
+        patch.rows(emptyList()).any { (if (side == "old") it.old else it.new) == line }
+    }
+}
