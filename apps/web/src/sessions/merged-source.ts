@@ -32,7 +32,6 @@ const absent: ConnectionStatus = {
 
 type Receive = (item: Notification, first: boolean) => void;
 interface Part extends ArchivePart {
-  route?: number;
   stop: () => void;
   stopNotifications?: () => void;
 }
@@ -52,6 +51,7 @@ export function mergedSource(
 ) {
   const slots = new FollowSlots();
   const parts = new Map<string, Part>();
+  let nextView = 0;
   const views = new Map<string, SessionSource>();
   let rows: readonly MachineSummary[] = [];
   let filter: string | null = null;
@@ -198,7 +198,6 @@ export function mergedSource(
       source,
       translate,
       name: row.name,
-      route: row.route,
       retired: controller.signal,
       ready: () => !controller.signal.aborted && ready(source.getConnection()),
       stop() {
@@ -304,12 +303,18 @@ export function mergedSource(
       {
         ...directory,
         getState,
-        getConnection: () => (part?.retired.aborted ? absent : connection(id)),
+        getConnection: () =>
+          part?.retired.aborted ? absent : (part?.source.getConnection() ?? connection(id)),
       },
       (machine) => (machine === id ? part : undefined),
       (machine) => machine === id && known(machine),
     );
-    const view = { ...bind(scoped, id), forMachine, routeKey: id + "/" + (part?.route ?? "off") };
+    const view = {
+      ...bind(scoped, id),
+      forMachine,
+      machineId: id,
+      routeKey: id + "/" + ++nextView,
+    };
     if (known(id) || id === "local") views.set(id, view);
     return view;
   }

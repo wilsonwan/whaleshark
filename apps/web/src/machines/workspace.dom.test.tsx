@@ -36,6 +36,10 @@ const row = (key: string) =>
 const button = (name: string) => screen.getByRole("button", { name });
 const build = "000000000001";
 const view = () => currentView(getHistory());
+async function chooseMachine(user: ReturnType<typeof renderApp>["user"], name: RegExp) {
+  await user.click(screen.getByRole("combobox", { name: "Machine" }));
+  await user.click(await screen.findByRole("option", { name }));
+}
 
 test("the sample picker filters the sidebar and Projects without leaving a conversation or moving its recording", async () => {
   const workspace = createWorkspace({});
@@ -268,8 +272,8 @@ test.each(["allow", "withdraw"])(
   },
 );
 
-test("a changed target abandons the start and preserves only that target's draft and upload", async () => {
-  const { workspace, machines, local, remote, a, b } = await desktopApp();
+test("changing target abandons the start and upload but changing the filter preserves both", async () => {
+  const { workspace, user, machines, local, remote, a, b } = await desktopApp();
   const field = () =>
     screen.getByPlaceholderText("Describe a task or ask a question") as HTMLTextAreaElement;
   const here = workspace.source.forMachine!("local");
@@ -295,6 +299,10 @@ test("a changed target abandons the start and preserves only that target's draft
   });
   expect(getMemory().starting).toBe(true);
   act(() => machines.set([local, { ...remote, selection: 1 }]));
+  expect(getMemory().starting).toBe(true);
+  expect(field().value).toBe("local text");
+  expect(controller.signal.aborted).toBe(false);
+  await chooseMachine(user, /^Forge/);
   expect(getMemory().starting).toBe(false);
   expect(field().value).toBe("");
   expect(draftFor("", forgeId).read().chips).toEqual([]);
@@ -306,9 +314,11 @@ test("a changed target abandons the start and preserves only that target's draft
   expect(view().kind).toBe("new");
   expect(field().value).toBe("other text");
   act(() => machines.set([local, remote]));
+  expect(field().value).toBe("other text");
+  await chooseMachine(user, /^This computer/);
   expect(field().value).toBe("local text");
-  expect(controller.signal.aborted).toBe(false);
-  expect(draftFor("", "local").read().chips).toHaveLength(1);
+  expect(controller.signal.aborted).toBe(true);
+  expect(draftFor("", "local").read().chips[0]?.state).toBe("failed");
   expect([...a.waiting(), ...b.waiting()]).not.toContain("sessions.send");
 });
 
@@ -448,17 +458,17 @@ test("cleanup follows one explicit machine, qualifying reports and rejecting mix
   expect(a.waiting()).not.toContain("worktrees.cleanUp");
 });
 
-test.each(["filter", "route"])("a clone retry closes when its %s changes", async (change) => {
+test("a clone retry stays on its machine through filter changes and clears on replacement", async () => {
   const { workspace, machines, local, remote } = await desktopApp();
   const retry = { url: "https://example.test/repo.git", parent: "/work", name: "repo" };
   act(() => reviewClone(retry, workspace.source.forMachine!("local")));
   await screen.findByDisplayValue(retry.url);
-  act(() =>
-    machines.set(
-      change === "filter" ? [local, { ...remote, selection: 1 }] : [{ ...local, route: 2 }, remote],
-    ),
-  );
-  expect(getOverlays().addProject).toBeNull();
+  act(() => machines.set([local, { ...remote, selection: 1 }]));
+  expect(screen.getByDisplayValue(retry.url)).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Machine" }).textContent).toContain("This computer");
+  act(() => machines.set([{ ...local, route: 2 }, remote]));
+  expect(screen.queryByDisplayValue(retry.url)).toBeNull();
+  expect(screen.getByLabelText<HTMLInputElement>("Repository URL").value).toBe("");
   expect(getOverlays().cloneReview).toBeUndefined();
 });
 

@@ -1,15 +1,24 @@
-import { Fish, Folder } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fish, Folder, Mic } from "lucide-react";
+import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { Agents } from "../agents/Agents";
-import { commandById, runCommand } from "../commands/registry";
-import { clearNewSessionAttachments, readyFiles, useDraft } from "../composer/drafts";
+import { MachineChoice } from "../machines/MachineChoice";
+import { ready } from "../sessions/merged-source";
+import { openAddProject } from "../shell/overlays";
+import { activeRecording, dictate } from "../composer/dictate";
+import { DictationBar } from "../composer/DictationBar";
+import { useDictationSource } from "../dictation/source";
+import { dictationShortcut } from "../dictation/display";
+import { registerDictation, toggleDictation, type HeldShortcut } from "../dictation/shortcut";
+import { IconButton } from "../ui/IconButton";
+import { commandById } from "../commands/registry";
+import { clearNewSessionAttachments, readyFiles, useDraft, type Draft } from "../composer/drafts";
 import { blockedBy } from "../composer/attachments";
 import { messageText } from "../composer/Composer";
 import { composerColumn, MessageField, SendButton } from "../composer/MessageField";
 import { modeItems } from "../permissions/ModePicker";
-import { startingMode, type PermissionMode } from "../permissions/modes";
+import { startingMode } from "../permissions/modes";
 import {
   noCapabilities,
   useSource,
@@ -25,7 +34,7 @@ import { canRun, startingAgent, startingProject } from "./choose";
 import { newSessionKey, remember, useMemory } from "./memory";
 import { useModelList } from "./models";
 import { useWorktreeChoice } from "./WorktreeChoice";
-import { startNewSession } from "./start";
+import { chooseTarget, startNewSession } from "./start";
 
 function Shortcut({ commandId }: { commandId: string }) {
   const command = commandById(commandId);
@@ -103,27 +112,26 @@ export function NewSessionView() {
     agent: rememberedAgent,
     starting,
     creating,
+    picked,
+    pickedModel,
   } = useMemory();
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, newSessionKey);
-  const noLocalTarget =
-    !!state && state.filter === null && !state.machines.some((row) => row.kind === "local");
+  const target = state?.machines.find((row) => row.id === source.machineId);
+  const live = !source.forMachine || !!(target?.active && ready(target.connection));
   const projects =
-    state?.projects.filter(
-      (row) => !source.forMachine || row.machine === (state.filter ?? "local"),
-    ) ?? [];
+    state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
+  if (source.forMachine)
+    projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const project = startingProject(projects, rememberedProject);
+  useLayoutEffect(() => {
+    if (target && live && project && project !== rememberedProject) remember({ project });
+  }, [target, live, project, rememberedProject]);
   const agents = list.status === "listed" ? list.agents : [];
   const agent = startingAgent(agents, rememberedAgent);
   const chosenAgent = agents.find((entry) => entry.id === agent);
   const offered = chosenAgent?.modes ?? [];
   const offersModels = chosenAgent?.capabilities.models ?? false;
-  const [picked, setPicked] = useState<{ agent: string; mode: PermissionMode } | null>(null);
-  const [pickedModel, setPickedModel] = useState<{
-    agent: string;
-    model: string | null;
-    level: string | null;
-  } | null>(null);
   const { list: models, reload: reloadModels } = useModelList(
     source,
     agent ?? "",
@@ -131,7 +139,7 @@ export function NewSessionView() {
   );
   const choice = offersModels && pickedModel?.agent === agent ? pickedModel : null;
   const modelEntry = findModel(models, choice?.model ?? null);
-  const listed = models.status === "listed";
+  const listed = models.status === "listed" || (models.status === "failed" && !!source.forMachine);
   const model = listed ? (modelEntry?.id ?? null) : (choice?.model ?? null);
   const level = listed ? keptLevel(modelEntry, choice?.level ?? null) : (choice?.level ?? null);
   const starts = startingMode(
@@ -142,7 +150,8 @@ export function NewSessionView() {
     picked?.agent === agent && offered.some((entry) => entry.mode === picked.mode)
       ? picked.mode
       : starts;
-  const { draft: inputs, machine, chips, text } = useDraft(newSessionKey);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const { draft: inputs, machine, chips, text, dictation } = useDraft(newSessionKey);
   const draft = source.forMachine ? text : rememberedDraft;
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
@@ -154,6 +163,9 @@ export function NewSessionView() {
   const [retry, setRetry] = useState<{ request: StartRequest; inputsKey: object } | null>(null);
   if (retry && retry.inputsKey !== inputsKey) setRetry(null);
   const canStart =
+    live &&
+    !activeRecording(inputs) &&
+    (!source.forMachine || !offersModels || models.status !== "loading") &&
     tree.ready &&
     !reason &&
     (message !== "" || chips.length > 0) &&
@@ -163,7 +175,7 @@ export function NewSessionView() {
   const unavailable = list.status === "listed" ? agents[0]?.message : undefined;
 
   const send = (again?: StartRequest) => {
-    if (!canStart) return;
+    if (!canStart || (source.forMachine && !ready(source.getConnection()))) return;
     inputs.update({ failure: null });
     setRetry(null);
     const request = again ?? {
@@ -204,7 +216,12 @@ export function NewSessionView() {
       </div>
       <div className="flex max-h-full shrink-0 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div data-column className={`${composerColumn} flex flex-col gap-2 pb-4`}>
+          <MachineChoice onChoose={chooseTarget} />
+          {source.forMachine && dictation && (
+            <DictationBar bar={dictation} dismiss={() => inputs.update({ dictation: undefined })} />
+          )}
           <MessageField
+            fieldRef={field}
             key={machine}
             draft={inputs}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
@@ -213,14 +230,28 @@ export function NewSessionView() {
             value={draft}
             onChange={(next) => {
               if (source.forMachine) inputs.update({ text: next });
-              else clearNewSessionAttachments(next ? inputs : undefined);
-              remember({ draft: next });
+              else {
+                clearNewSessionAttachments(next ? inputs : undefined);
+                remember({ draft: next });
+              }
               inputs.update({ failure: null });
             }}
             onSend={() => send()}
             placeholder="Describe a task or ask a question"
-            readOnly={starting}
-            action={<SendButton onClick={() => send()} disabled={!canStart} reason={reason} />}
+            readOnly={starting || !live || !!activeRecording(inputs)}
+            action={
+              <>
+                {target && (
+                  <NewDictation
+                    field={field}
+                    draft={inputs}
+                    machine={target.name}
+                    disabled={!live || starting}
+                  />
+                )}
+                <SendButton onClick={() => send()} disabled={!canStart} reason={reason} />
+              </>
+            }
           />
           <div role="status" className="px-3 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
@@ -233,12 +264,16 @@ export function NewSessionView() {
           {unavailable && agent === null ? (
             <p className="px-3 text-small text-muted">{unavailable}</p>
           ) : null}
-          {noLocalTarget ? (
+          {source.forMachine && !target ? (
             <p className="px-3 text-small text-muted">Choose a machine to start a session.</p>
-          ) : projects.length === 0 ? (
+          ) : !live ? null : projects.length === 0 ? (
             <div className="flex items-center gap-3 px-3 text-small text-muted">
-              <span>Add a project to start a session</span>
-              <Button onClick={() => runCommand(commandById("project.add"))}>Add project</Button>
+              <span>
+                {target
+                  ? "Add a project on " + target.name + " to start a session"
+                  : "Add a project to start a session"}
+              </span>
+              <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add project</Button>
             </div>
           ) : (
             <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -264,9 +299,7 @@ export function NewSessionView() {
                 list={list}
                 chosen={agent}
                 onChoose={(id) => {
-                  setPicked(null);
-                  setPickedModel(null);
-                  remember({ agent: id });
+                  remember({ agent: id, picked: undefined, pickedModel: undefined });
                 }}
                 onRetry={reload}
               />
@@ -276,7 +309,7 @@ export function NewSessionView() {
                     aria-label="Permission mode"
                     items={modeItems(offered)}
                     value={mode}
-                    onValueChange={(next) => setPicked({ agent, mode: next })}
+                    onValueChange={(next) => remember({ picked: { agent, mode: next } })}
                   />
                 </div>
               ) : null}
@@ -287,7 +320,8 @@ export function NewSessionView() {
                   busy={false}
                   disabled={false}
                   onChoose={(next) => {
-                    if (next !== model) setPickedModel({ agent, model: next, level: null });
+                    if (next !== model)
+                      remember({ pickedModel: { agent, model: next, level: null } });
                   }}
                   onRetry={reloadModels}
                 />
@@ -299,15 +333,63 @@ export function NewSessionView() {
                   busy={false}
                   disabled={false}
                   onChoose={(next) => {
-                    if (next !== level) setPickedModel({ agent, model, level: next });
+                    if (next !== level) remember({ pickedModel: { agent, model, level: next } });
                   }}
                 />
               ) : null}
             </div>
           )}
-          <Agents compact />
+          {live && <Agents compact />}
         </div>
       </div>
     </div>
+  );
+}
+
+function NewDictation({
+  field,
+  draft,
+  machine,
+  disabled,
+}: {
+  field: RefObject<HTMLTextAreaElement | null>;
+  draft: Draft;
+  machine: string;
+  disabled: boolean;
+}) {
+  const voice = useDictationSource();
+  const source = useSource();
+  const held = useRef<HeldShortcut | undefined>(undefined);
+  const kind = draft.read().dictation?.kind;
+  useLayoutEffect(() => {
+    if (disabled) return;
+    return registerDictation(
+      held,
+      () => {
+        if (!field.current || !ready(source.getConnection())) return;
+        field.current.focus();
+        dictate(draft, voice, source, newSessionKey, machine, field.current);
+      },
+      () => draft.read().dictation?.kind === "listening",
+      () => activeRecording(draft)?.recording.finish(),
+      () => activeRecording(draft)?.recording.cancel(),
+    );
+  }, [draft, voice, source, machine, disabled, field]);
+  useLayoutEffect(
+    () => () => {
+      held.current = undefined;
+      activeRecording(draft)?.recording.cancel();
+    },
+    [draft, disabled],
+  );
+  return (
+    <IconButton
+      label="Dictate"
+      shortcut={dictationShortcut}
+      icon={<Mic />}
+      pressed={kind === "listening"}
+      disabled={disabled || kind === "transcribing" || kind === "downloading"}
+      onPressedChange={toggleDictation}
+    />
   );
 }

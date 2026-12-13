@@ -1,4 +1,5 @@
 import { machineDescription } from "../connection/status";
+import { useMachinesStore } from "../machines/context";
 import { Clones } from "../projects/Clones";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { FolderPlus } from "lucide-react";
@@ -20,15 +21,15 @@ function sessionCount(count: number) {
 /** Marks the Add project button, which takes focus when the dialog it opened closes. */
 export const addProjectButtonMark = "data-add-project";
 
-function AddProjectButton() {
+function AddProjectButton({ machine }: { machine?: { id: string; name: string } }) {
   return (
     <div>
       <Button
-        {...{ [addProjectButtonMark]: "" }}
+        {...{ [addProjectButtonMark]: machine?.id ?? "" }}
         icon={<FolderPlus />}
-        onClick={() => openAddProject("projects")}
+        onClick={() => openAddProject("projects", machine?.id)}
       >
-        Add project
+        {machine ? "Add project on " + machine.name : "Add project"}
       </Button>
     </div>
   );
@@ -41,7 +42,13 @@ function AddProjectButton() {
 export function ProjectsPage() {
   const state = useSourceState();
   const source = useSource();
-  const { reveal } = useOverlays();
+  const { reveal, revealSource } = useOverlays();
+  const store = useMachinesStore();
+  const added = state?.machines.find((row) => row.id === revealSource?.machineId);
+  const obsolete =
+    !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
+  const hidden = !obsolete && added && state?.filter && state.filter !== added.id;
+  const machines = state?.machines.filter((row) => !state.filter || state.filter === row.id);
   const projects = [
     ...(state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? []),
   ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -50,12 +57,13 @@ export function ProjectsPage() {
 
   // The project the Add project dialog just added comes into view once the source reports it.
   useEffect(() => {
+    if (obsolete) return revealed();
     if (!shown) return;
     const rows = group.current?.querySelectorAll<HTMLElement>("[data-project-id]") ?? [];
     const row = [...rows].find((candidate) => candidate.dataset.projectId === reveal);
     row?.scrollIntoView?.({ block: "nearest" });
     revealed();
-  }, [shown, reveal]);
+  }, [shown, reveal, obsolete]);
 
   const counts = new Map<string, number>();
   for (const row of state?.sessions ?? [])
@@ -63,8 +71,30 @@ export function ProjectsPage() {
   return (
     <SettingsPageBody>
       {projects.length === 0 && <p className="text-muted">No projects</p>}
-      <AddProjectButton />
-      <Clones />
+      {hidden && added && (
+        <div role="status">
+          Project added on {added.name}.{" "}
+          <Button onClick={() => store?.desktop.choose(added.id)}>
+            Show projects on {added.name}
+          </Button>
+        </div>
+      )}
+      {source.forMachine ? (
+        machines?.map((machine) => {
+          const target = source.forMachine!(machine.id);
+          return (
+            <SourceProvider key={target.routeKey} source={target}>
+              <AddProjectButton machine={machine} />
+              {machine.active && <Clones />}
+            </SourceProvider>
+          );
+        })
+      ) : (
+        <>
+          <AddProjectButton />
+          <Clones />
+        </>
+      )}
       {projects.length > 0 && (
         <>
           <div ref={group}>

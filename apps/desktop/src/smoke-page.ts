@@ -581,6 +581,17 @@ async function checkMachines(packaged: boolean) {
     .querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
     .click();
   await until(() => dialogTitled(document, "Connections") === null, "the settings window to close");
+  addProjectButton(document)!.click();
+  const add = () => dialogTitled(document, "Add project");
+  await until(() => {
+    const listing = add()?.querySelector('[role="listbox"]');
+    return (
+      !!listing?.getAttribute("aria-label")?.endsWith(" on " + smokeMachineName) &&
+      !!listing.querySelector('[role="option"][aria-label^="' + smokeProjectName + '"]')
+    );
+  }, "the home folder on the stand-in SSH machine");
+  buttonWithText(add()!, "Cancel")!.click();
+  await until(() => add() === null, "the remote folder browser to close");
   document.body.dispatchEvent(
     new KeyboardEvent("keydown", { key: "M", ctrlKey: true, shiftKey: true, bubbles: true }),
   );
@@ -636,7 +647,7 @@ export async function checkAddProject(channel: SmokeChannel) {
   addProjectButton(document)!.click();
   await until(() => dialogTitled(document, "Add project") !== null, "the Add project dialog");
   const dialog = dialogTitled(document, "Add project")!;
-  const field = dialog.querySelector<HTMLInputElement>("input");
+  const field = fieldLabelled(dialog, "Folder");
   if (!field) throw new Error("The Add project dialog has no folder field");
   typeInto(field, folder);
   await until(() => {

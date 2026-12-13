@@ -10,9 +10,20 @@ import { currentView, getHistory } from "../history/history";
 import type { SessionSource, StartOutcome, StartRequest } from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { openSession } from "../sessions/open";
-import { getMemory, newSessionKey, remember } from "./memory";
+import { getMemory, newMachine, selectTarget, newSessionKey, remember } from "./memory";
 
 export const goneText = "The new session is no longer on the server";
+
+export function chooseTarget(machine: string, project?: string) {
+  const old = newMachine();
+  if (machine !== old || project !== undefined) {
+    abandonStart();
+    const draft = draftFor(newSessionKey, old);
+    draft.update({ failure: null });
+    if (machine !== old) draft.dropUploads();
+  }
+  selectTarget(machine, project);
+}
 
 let attempt = 0;
 let stopWaiting = () => {};
@@ -78,7 +89,7 @@ export async function startNewSession(
     if (mine === attempt) remember({ starting: false });
     throw error;
   }
-  if (mine !== attempt) return outcome;
+  if (mine !== attempt) return null;
   if (request.worktree && connection !== source.getConnection()) {
     remember({ starting: false });
     draft.update({

@@ -28,6 +28,7 @@ import { keepConversations } from "./machines/memory";
 import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications/Notifications";
 import { CommandPalette } from "./palette/CommandPalette";
+import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
@@ -112,7 +113,8 @@ export function App({
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
   const view = currentView(useHistory());
   const target = state?.filter ?? "local";
-  const open = (view.kind === "session" && splitId(view.id)?.machine) || target;
+  const newTarget = useNewMachine();
+  const open = (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const sessionSource = source.forMachine?.(open) ?? source;
   const settingsSource = source.forMachine?.(target) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
@@ -161,8 +163,8 @@ export function App({
                   <Voice source={settings?.dictation}>
                     <SettingsWindow />
                   </Voice>
-                  <AddProjectDialog />
                 </SourceProvider>
+                <AddProjectDialog />
               </SetupProvider>
               {notice}
               {desktop.notifications && (

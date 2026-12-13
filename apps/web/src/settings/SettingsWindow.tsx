@@ -66,10 +66,15 @@ export function SettingsWindow() {
   const page = pages.find((entry) => entry.id === (settings ?? lastPage)) ?? pages[0]!;
   const popup = useRef<HTMLDivElement>(null);
   // Back from the Add project dialog it opened, focus returns to the button that opened it.
-  const initialFocus = () =>
-    (getOverlays().focusAddProject &&
-      popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`)) ||
-    true;
+  const initialFocus = () => {
+    const { focusAddProject, addMachine } = getOverlays();
+    if (!focusAddProject) return true;
+    const buttons = popup.current?.querySelectorAll<HTMLElement>(`[${addProjectButtonMark}]`);
+    if (!buttons) return true;
+    return (
+      [...buttons].find((button) => button.dataset.addProject === addMachine) ?? buttons[0] ?? true
+    );
+  };
   return (
     <DialogFrame
       ref={popup}
