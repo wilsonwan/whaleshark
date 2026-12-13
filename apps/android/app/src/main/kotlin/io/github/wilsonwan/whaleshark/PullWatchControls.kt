@@ -119,7 +119,7 @@ internal fun MenuWatch(row: SessionRow, target: RowTarget?, enabled: Boolean) {
         WatchFailure(actions)
     }
     val link =
-        remember(target, row.revision, row.session) {
+        remember(target, row) {
             target?.let { WatchTarget(it.machine, row, it.connection, it.epoch) }
         }
     var revision by remember { mutableIntStateOf(0) }
@@ -163,6 +163,7 @@ internal fun MenuWatch(row: SessionRow, target: RowTarget?, enabled: Boolean) {
                 repository,
                 watch,
                 { foreground === check && check() && reading === result },
+                { foreground?.invoke() == true },
             ) {
                 revision++
             }
@@ -182,15 +183,15 @@ internal fun PullWatchRows(
     val epoch = directory.cursor?.epoch ?: return
     val connection = machine.connection
     val actions = machine.watching
-    for (id in pull.sessions.distinct()) key(id) {
-        val row = directory.session(id)?.let(directory::sessionRow) ?: return@key
-        val summary = row.session.pullRequest ?: return@key
+    for (id in pull.sessions.distinct()) {
+        val row = directory.session(id)?.let(directory::sessionRow) ?: continue
+        val summary = row.session.pullRequest ?: continue
         if (
             row.session.archivedAt != null ||
                 summary.number != pull.number.toLong() ||
                 !summary.supportsWatch
         )
-            return@key
+            continue
         val watch = actions.position(row, repository)
         val title = revealHidden(row.title).text
         if (!summary.watchable || pull.state !in setOf("open", "draft")) {
@@ -199,24 +200,45 @@ internal fun PullWatchRows(
                     "$title. ${watch.description { "" }}",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-            return@key
+            continue
         }
-        val target = connection?.let { WatchTarget(machine, row, it, epoch) }
-        WatchControl(
-            "Watch pull request #${pull.number} for $title",
-            "watch-$id",
-            watch,
-            interactive && store.ready(view) && target != null && !actions.busy(id),
-        ) {
-            if (target != null)
-                actions.change(
-                    target,
-                    repository,
-                    watch,
-                    store.watchGuard(view, id),
-                    store::refresh,
-                )
+        key(id) {
+            val target =
+                remember(machine, row, connection, epoch) {
+                    connection?.let { WatchTarget(machine, row, it, epoch) }
+                }
+            var confirmed by
+                remember(target, view.pullDirectorySeq, repository) {
+                    mutableStateOf(row.revision <= view.pullDirectorySeq)
+                }
+            LaunchedEffect(target, view.pullDirectorySeq, repository) {
+                if (!confirmed && target != null) {
+                    val result = machine.actions.pullRequest(target.connection, id, target::current)
+                    if (result is SessionResult.Success && target.current()) {
+                        confirmed =
+                            target.matches(result.value) &&
+                                result.value.linkedRepository == repository
+                    }
+                }
+            }
+            val matches = confirmed && actions.matchesRepository(row, repository)
+            WatchControl(
+                "Watch pull request #${pull.number} for $title",
+                "watch-$id",
+                watch,
+                interactive && store.ready(view) && matches && target != null && !actions.busy(id),
+            ) {
+                if (target != null && matches)
+                    actions.change(
+                        target,
+                        repository,
+                        watch,
+                        store.watchGuard(view, id),
+                        { store.watchView(view, id) },
+                        store::refresh,
+                    )
+            }
+            if (connection == null) Revealed("Not connected to ${machine.name}.")
         }
-        if (connection == null) Revealed("Not connected to ${machine.name}.")
     }
 }

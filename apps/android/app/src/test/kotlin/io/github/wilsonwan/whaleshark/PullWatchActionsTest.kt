@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -40,7 +41,7 @@ class PullWatchActionsTest {
     private var active = true
     private var refreshes = 0
 
-    private suspend fun TestScope.start(fixed: Boolean = false) {
+    private suspend fun TestScope.start(fixed: Boolean = false, timed: Boolean = false) {
         fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), linkedRow(), linkedRow("b")))
         fake.connect()
@@ -51,7 +52,14 @@ class PullWatchActionsTest {
                     override val state = MutableStateFlow(fake.state.value)
                 }
             else fake
-        machine = MachineSessions(link, "office", backgroundScope, MutableStateFlow(null), worker)
+        machine =
+            MachineSessions(
+                link,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                if (timed) StandardTestDispatcher(testScheduler) else worker,
+            )
         testScheduler.runCurrent()
     }
 
@@ -76,12 +84,186 @@ class PullWatchActionsTest {
         change()
         testScheduler.runCurrent()
         assertTrue(actions.busy("s"))
-        replace()
+        val replacement = launch { replace() }
         testScheduler.runCurrent()
         worker.resume()
+        replacement.join()
         testScheduler.advanceTimeBy(351)
         assertTrue(fake.params(method).isEmpty())
         assertFalse(actions.busy("s"))
+    }
+
+    @Test
+    fun selectionRoundTripBeforeDispatch() = retired {
+        machine.selected.value = "b"
+        machine.selected.value = null
+    }
+
+    @Test
+    fun filterRoundTripBeforeDispatch() = retired {
+        machine.project.value = "p"
+        machine.project.value = null
+    }
+
+    @Test
+    fun selectionRoundTripDuringWrite() = runTest {
+        start()
+        val gate = fake.hold(method)
+        change()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params(method).size)
+        machine.selected.value = "b"
+        machine.selected.value = null
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(actions.rowWatch(target().row))
+    }
+
+    @Test
+    fun equalConnectionIsNotTheCapturedConnection() = runTest {
+        start()
+        val t = target()
+        assertFalse(WatchTarget(machine, t.row, t.connection.copy(), t.epoch).current())
+    }
+
+    @Test
+    fun differentEpochWithSameRowIsStale() = runTest {
+        start()
+        val t = target()
+        assertFalse(WatchTarget(machine, t.row, t.connection, "other").current())
+    }
+
+    @Test
+    fun unknownPositionCannotDispatch() = runTest {
+        start()
+        val unknown = WatchSummary("future", null, null, 0)
+        fake.change(
+            linkedRow(
+                watch =
+                    buildJsonObject {
+                        put("state", "future")
+                        put("wakes", 0)
+                    }
+            )
+        )
+        testScheduler.runCurrent()
+        actions.change(target(), repository, unknown, { true }) {}
+        assertFalse(actions.busy("s"))
+        testScheduler.runCurrent()
+        assertTrue(fake.params(method).isEmpty())
+    }
+
+    @Test
+    fun changedPositionCannotDispatch() = runTest {
+        start()
+        actions.change(target("b"), repository, WatchSummary("on", null, null, 0), { true }) {}
+        assertFalse(actions.busy("b"))
+        testScheduler.runCurrent()
+        assertTrue(fake.params(method).isEmpty())
+    }
+
+    @Test
+    fun pendingSurvivesRefreshAndChangedSummary() = runTest {
+        start()
+        val gate = fake.hold(method)
+        change()
+        testScheduler.advanceTimeBy(351)
+        fake.directory.refresh()
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        fake.change(linkedRow(watch = fake.forge.example(method).getValue("watch")))
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        change()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params(method).size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertFalse(actions.busy("s"))
+    }
+
+    @Test
+    fun unchangedRefreshKeepsReturnedWatch() = runTest {
+        start()
+        change()
+        testScheduler.runCurrent()
+        val before = fake.directory.snapshot.value
+        fake.directory.refresh()
+        testScheduler.runCurrent()
+        assertEquals(before.cursor, fake.directory.snapshot.value.cursor)
+        assertEquals(before.session("s"), fake.directory.snapshot.value.session("s"))
+        assertTrue(actions.rowWatch(target().row).checked)
+    }
+
+    @Test
+    fun successfulRetryClearsRefusal() = runTest {
+        start()
+        fake.failNext(method, "limit_reached", "Full.")
+        change()
+        testScheduler.advanceTimeBy(351)
+        assertNotNull(actions.failure)
+        change()
+        testScheduler.runCurrent()
+        assertTrue(actions.rowWatch(target().row).checked)
+        assertNull(actions.failure)
+    }
+
+    @Test
+    fun refusalRefreshesAfterDirectoryChange() = runTest {
+        start()
+        for (code in listOf("forge_conflict", "pull_request_closed")) {
+            val gate = fake.hold(method)
+            fake.failNext(method, code, "Changed.")
+            change()
+            testScheduler.advanceTimeBy(351)
+            fake.change(linkedRow(title = code))
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(fake.params(method).size, refreshes)
+        }
+        assertEquals(2, refreshes)
+    }
+
+    @Test
+    fun workerRechecksSessionRevision() = retired {
+        val snapshot = fake.directory.snapshot.value
+        val row = snapshot.session("s")!!
+        assertTrue(
+            fake.directory.mergeSessions(
+                fake.epoch,
+                snapshot.reset,
+                listOf(row.copy(seq = row.seq + 1)),
+            )
+        )
+    }
+
+    @Test
+    fun confirmedRepositorySupersedesSameNumber() = runTest {
+        start()
+        val t = target()
+        val reading = PullWatching.get.result(fake.forge.example("pullRequests.get"))
+        actions.acceptReading(t, reading.copy(watch = null))
+        change(t)
+        testScheduler.runCurrent()
+        assertFalse(actions.busy("s"))
+        assertTrue(fake.params(method).isEmpty())
+    }
+
+    @Test
+    fun queuedWriteOwnsSessionUntilWorkerReturns() = runTest {
+        start()
+        worker.paused = true
+        change()
+        testScheduler.advanceTimeBy(351)
+        fake.directory.refresh()
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        change()
+        testScheduler.runCurrent()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params(method).size)
+        assertTrue(actions.rowWatch(target().row).checked)
     }
 
     @Test fun foreground() = retired { active = false }
@@ -117,6 +299,7 @@ class PullWatchActionsTest {
         val other = fake
         start()
         change(first)
+        assertFalse(actions.busy("s"))
         testScheduler.runCurrent()
         assertTrue(other.params(method).isEmpty())
         assertTrue(fake.params(method).isEmpty())
@@ -231,7 +414,7 @@ class PullWatchActionsTest {
 
     @Test
     fun timedOutAndLostRepliesAreNeverReplayed() = runTest {
-        start()
+        start(timed = true)
         val gate = fake.hold(method)
         change()
         testScheduler.advanceTimeBy(44999)

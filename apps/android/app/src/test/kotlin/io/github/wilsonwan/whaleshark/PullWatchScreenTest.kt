@@ -16,6 +16,10 @@ class PullWatchScreenTest : ShellFixture() {
     private val get = "pullRequests.get"
     private val watch = "pullRequests.watch"
 
+    private fun keyboard() {
+        compose.runOnIdle { compose.activity.window.decorView.requestFocusFromTouch() }
+    }
+
     private fun TestScope.settle() {
         compose.waitForIdle()
         testScheduler.runCurrent()
@@ -54,6 +58,7 @@ class PullWatchScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive(42), call["number"])
         assertEquals(JsonPrimitive(true), call["on"])
         tag("menu-watch").assertIsOn()
+        keyboard()
         tap("cancel-row")
         tag("session-s1").assertIsFocused()
         fake.change(linkedRow("s1", watch = fake.forge.example(watch).getValue("watch")))
@@ -179,6 +184,7 @@ class PullWatchScreenTest : ShellFixture() {
             .assertDoesNotExist()
         assertTrue(fake.params("sessions.get").isNotEmpty())
         val gate = fake.hold(watch)
+        keyboard()
         val control = tag("watch-b")
         control
             .assertContentDescriptionEquals("Watch pull request #42 for New session")
@@ -220,11 +226,137 @@ class PullWatchScreenTest : ShellFixture() {
     }
 
     @Test
+    fun rotationKeepsSuccessfulReplyWithoutDirectoryEvent() = runTest {
+        val fake = detail(listOf("s"), listOf(linkedRow()))
+        val gate = fake.hold(watch)
+        tap("watch-s")
+        settle()
+        compose.activityRule.scenario.recreate()
+        settle()
+        awaitTag("watch-s")
+        tag("watch-s").assertIsNotEnabled()
+        gate.complete(Unit)
+        settle()
+        tag("watch-s").assertIsOn()
+        assertEquals(1, fake.params(watch).size)
+    }
+
+    @Test
+    fun sameNumberRelinkCannotWriteToPreviousRepository() = runTest {
+        val fake = detail(listOf("s"), listOf(linkedRow()))
+        val reading = fake.forge.example(get)
+        val other =
+            reading.getValue("linkedRepository").jsonObject.changed { put("owner", "elsewhere") }
+        fake.forge.enqueue(get, reading.changed { put("linkedRepository", other) })
+        val gate = fake.hold(get)
+        fake.change(linkedRow())
+        settle()
+        tag("watch-s").assertIsNotEnabled()
+        gate.complete(Unit)
+        settle()
+        tag("watch-s").assertIsNotEnabled()
+        assertEquals(1, fake.params(get).size)
+        assertTrue(fake.params(watch).isEmpty())
+        fake.change(linkedRow(title = "Back"))
+        settle()
+        tag("watch-s").assertIsEnabled().performClick()
+        settle()
+        assertEquals(reading["linkedRepository"], fake.params(watch).single()["repository"])
+    }
+
+    @Test
+    fun menuRestartsAfterProjectRename() = runTest {
+        val fake = openList()
+        fake.change(linkedRow("s1"))
+        settle()
+        tap("more-s1")
+        settle()
+        fake.change(FakeMachine.project(name = "Renamed"))
+        settle()
+        tag("menu-watch").assertIsEnabled()
+        assertEquals(2, fake.params(get).size)
+    }
+
+    @Test
+    fun menuRefreshesAfterRowChangeDuringConflict() = runTest {
+        val fake = openList()
+        fake.change(linkedRow("s1"))
+        settle()
+        tap("more-s1")
+        settle()
+        val gate = fake.hold(watch)
+        fake.failNext(watch, "forge_conflict", "Changed.")
+        tap("menu-watch")
+        settle()
+        fake.change(linkedRow("s1", title = "Changed"))
+        settle()
+        assertEquals(2, fake.params(get).size)
+        gate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(3, fake.params(get).size)
+        compose.onNodeWithText("Could not change watching for #42. Changed.").assertExists()
+    }
+
+    @Test
+    fun detailRefreshesAfterRowChangeDuringClosure() = runTest {
+        val fake = detail(listOf("s"), listOf(linkedRow()))
+        val gate = fake.hold(watch)
+        fake.failNext(watch, "pull_request_closed", "Closed.")
+        tap("watch-s")
+        settle()
+        fake.change(linkedRow(title = "Changed"))
+        settle()
+        gate.complete(Unit)
+        settle()
+        settle()
+        assertEquals(2, fake.params("forge.pullRequest").size)
+        compose.onNodeWithText("Could not change watching for #42. Closed.").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS")
+    fun rateLimitUsesPhoneClockSetting() = runTest {
+        val time =
+            java.time.LocalDate.now()
+                .atTime(14, 5)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        val paused = buildJsonObject {
+            put("state", "paused")
+            put("reason", "rate-limited")
+            put("until", time)
+            put("wakes", 0)
+        }
+        val setting = android.provider.Settings.System.TIME_12_24
+        val resolver = app.contentResolver
+        val previous = android.provider.Settings.System.getString(resolver, setting)
+        try {
+            android.provider.Settings.System.putString(resolver, setting, "24")
+            detail(listOf("s"), listOf(linkedRow(watch = paused)))
+            fun note() =
+                tag("watch-s")
+                    .fetchSemanticsNode()
+                    .config[SemanticsProperties.StateDescription]
+                    .replace('\u202f', ' ')
+            assertEquals("Paused: GitHub's rate limit is used up until 14:05.", note())
+            android.provider.Settings.System.putString(resolver, setting, "12")
+            compose.activityRule.scenario.recreate()
+            settle()
+            awaitTag("watch-s")
+            assertEquals("Paused: GitHub's rate limit is used up until 2:05 PM.", note())
+        } finally {
+            android.provider.Settings.System.putString(resolver, setting, previous)
+        }
+    }
+
+    @Test
     fun tenLinksUnknownStateAndDoubleTap() = runTest {
         val ids = (1..10).map { "id-$it" }
         val fake = detail(ids, ids.map { linkedRow(it) })
         for (id in ids) tag("watch-$id").assertIsOff()
-        tap("watch-id-1")
+        tag("watch-id-1").performScrollTo().performTouchInput { doubleClick() }
         settle()
         tag("watch-id-1").assertIsOn().assertIsNotEnabled()
         assertEquals(1, fake.params(watch).size)
@@ -260,6 +392,10 @@ class PullWakeHistoryTest : ConversationFixture() {
         settle()
         await(hasContentDescription("From watching #2147483647: message 71"))
         compose.onNodeWithTag("wake-author-2147483647", useUnmergedTree = true).assertExists()
+        fake.publish("s", wake(72, "x.y"))
+        settle()
+        await(hasContentDescription("From watching a pull request: message 72"))
+        compose.onNodeWithTag("wake-author-null", useUnmergedTree = true).assertIsDisplayed()
         fake.change(linkedRow(number = 99))
         settle()
         timeline.performScrollToKey("u21")

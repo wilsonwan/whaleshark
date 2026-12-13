@@ -200,7 +200,7 @@ class PullWatchingTest {
                 (raw.with("automaticId", id).item().content as ItemContent.User).automaticId,
             )
             for (id in listOf("", "a.b", "🐋", "a".repeat(65))) assertEquals(
-                ItemContent.Unknown,
+                if (kind == "watch") raw.item().content else ItemContent.Unknown,
                 raw.with("automaticId", id).item().content,
             )
         }

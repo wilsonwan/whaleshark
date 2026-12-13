@@ -57,6 +57,7 @@ data class Browser(
     val stale: Boolean = false,
     val notice: String? = null,
     val visit: Long = 0,
+    val pullDirectorySeq: Long = 0,
     val leaving: Boolean = false,
     val anchor: Anchor? = null,
     val inspected: String? = null,
@@ -225,21 +226,22 @@ class ForgeStore(
     fun watchGuard(shown: Browser, id: String): () -> Boolean {
         val check = foreground
         return {
-            val now = state.value
-            check != null &&
-                check === foreground &&
-                check() &&
-                ready(now) &&
-                !now.leaving &&
-                shown.version == now.version &&
-                shown.visit == now.visit &&
-                shown.repository == now.repository &&
-                shown.selection.pull === now.selection.pull &&
-                now.selection.runId == null &&
-                now.selection.pull?.summary?.let {
-                    id in it.sessions && it.state in setOf("open", "draft")
-                } == true
+            check != null && check === foreground && check() && watchView(shown, id)
         }
+    }
+
+    fun watchView(shown: Browser, id: String): Boolean {
+        val now = state.value
+        return ready(now) &&
+            !now.leaving &&
+            shown.version == now.version &&
+            shown.visit == now.visit &&
+            shown.repository == now.repository &&
+            shown.selection.pull === now.selection.pull &&
+            now.selection.runId == null &&
+            now.selection.pull?.summary?.let {
+                id in it.sessions && it.state in setOf("open", "draft")
+            } == true
     }
 
     suspend fun lookupLinked(shown: Browser) {
@@ -259,11 +261,12 @@ class ForgeStore(
         )
             return
         val reply = result.value
-        if (
-            reply.epoch == epoch &&
-                reply.sessions.all { it.id in ids && directory.session(it.id) == null }
-        )
-            link.directory.mergeSessions(reply.epoch, before.reset, reply.sessions)
+        if (reply.epoch == epoch && reply.sessions.all { it.id in ids })
+            link.directory.mergeSessions(
+                reply.epoch,
+                before.reset,
+                reply.sessions.filter { directory.session(it.id) == null },
+            )
     }
 
     fun place(browser: Browser = view): Place? {
@@ -1333,6 +1336,7 @@ class ForgeStore(
                     Part.LOG,
                     Part.MATCHES,
                 )
+                val directorySeq = directory.cursor?.seq ?: return
                 read(
                     Part.DETAIL,
                     forgePullRequest(target, id.toInt(), true.takeIf { refresh }),
@@ -1353,7 +1357,12 @@ class ForgeStore(
                         if (work.mergeMethods[it] !in pull.mergeMethods)
                             work.mergeMethods.remove(it)
                     }
-                    view = view.copy(anchor = null, inspected = view.inspected.takeIf { same })
+                    view =
+                        view.copy(
+                            anchor = null,
+                            inspected = view.inspected.takeIf { same },
+                            pullDirectorySeq = directorySeq,
+                        )
                     val check =
                         pull.checks.find {
                             same &&

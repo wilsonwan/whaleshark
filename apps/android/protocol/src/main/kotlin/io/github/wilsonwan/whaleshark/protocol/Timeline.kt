@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** [encodedBytes] includes fields this version does not understand. */
 data class TimelineItem(
@@ -239,8 +240,14 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.optional("automatic") { _, _ ->
                     f.one("automatic", "limit-reset", "schedule", "job-ended", "watch")
                 },
-                f.optional("automaticId") { _, _ ->
-                    f.match("automaticId", Regex("[A-Za-z0-9_-]{1,64}"))
+                f.optional("automaticId") { value, _ ->
+                    val pattern = Regex("[A-Za-z0-9_-]{1,64}")
+                    if (f.json["automatic"] == JsonPrimitive("watch"))
+                        (value as? JsonPrimitive)
+                            ?.takeIf { it.isString }
+                            ?.content
+                            ?.takeIf(pattern::matches)
+                    else f.match("automaticId", pattern)
                 },
             )
         "notice" -> ItemContent.Notice(f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH))

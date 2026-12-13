@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -30,11 +32,11 @@ internal class WatchTarget(
     private val directory
         get() = machine.link.directory.snapshot.value
 
+    private val entity = Entity(row.id, row.revision, row.session)
     private val project = directory.entities[EntityKey("project", row.session.project)]
-    private val selected = machine.selected.value
-    private val filter = machine.project.value
+    private val visit = machine.watching.visit
 
-    fun sameScreen() = selected == machine.selected.value && filter == machine.project.value
+    fun sameScreen() = visit == machine.watching.visit
 
     val pull = checkNotNull(row.session.pullRequest)
 
@@ -46,13 +48,14 @@ internal class WatchTarget(
             linked.state == pull.state
     }
 
+    fun connected() = machine.connection === connection && directory.cursor?.epoch == epoch
+
     fun current(): Boolean {
         val snapshot = directory
-        return machine.connection === connection &&
-            snapshot.cursor?.epoch == epoch &&
-            snapshot.session(row.id)?.data === row.session &&
+        return connected() &&
+            snapshot.session(row.id) == entity &&
             row.session.archivedAt == null &&
-            snapshot.entities[EntityKey("project", row.session.project)] === project &&
+            snapshot.entities[EntityKey("project", row.session.project)] == project &&
             pull.watchable
     }
 }
@@ -64,8 +67,21 @@ internal class PullWatchActions(private val machine: MachineSessions) {
         val watch: WatchSummary?,
     )
 
+    private val navigation = AtomicLong()
+    val visit
+        get() = navigation.get()
+
+    init {
+        // See both changes even if selection returns to its original value before the next frame.
+        for (selection in listOf(machine.selected, machine.project)) {
+            machine.scope.launch(Dispatchers.Unconfined) {
+                selection.collect { navigation.incrementAndGet() }
+            }
+        }
+    }
+
     private val answers = mutableStateMapOf<String, Answer>()
-    private val pending = mutableStateMapOf<String, WatchTarget>()
+    private val pending = mutableStateMapOf<String, Unit>()
     private val recent = mutableStateMapOf<String, Unit>()
     var failure by mutableStateOf<String?>(null)
         private set
@@ -78,7 +94,6 @@ internal class PullWatchActions(private val machine: MachineSessions) {
 
     fun observe() {
         answers.entries.removeAll { !it.value.target.current() }
-        pending.entries.removeAll { !it.value.current() }
     }
 
     fun busy(id: String) = id in pending || id in recent
@@ -103,11 +118,17 @@ internal class PullWatchActions(private val machine: MachineSessions) {
         return row.session.pullRequest?.watch
     }
 
+    fun matchesRepository(row: SessionRow, repository: ForgeRepository): Boolean {
+        val answer = answers[row.id] ?: return true
+        return !answer.target.current() || answer.repository == repository
+    }
+
     fun change(
         target: WatchTarget,
         repository: ForgeRepository,
         shown: WatchSummary?,
         active: () -> Boolean,
+        sameView: () -> Boolean = active,
         refresh: () -> Unit,
     ) {
         val row = target.row
@@ -119,11 +140,13 @@ internal class PullWatchActions(private val machine: MachineSessions) {
                 busy(id) ||
                 !target.current() ||
                 !active() ||
+                !matchesRepository(row, repository) ||
                 !shown.known ||
                 position(row, repository) != shown
         )
             return
-        pending[id] = target
+        failure = null
+        pending[id] = Unit
         recent[id] = Unit
         machine.scope.launch {
             delay(350)
@@ -133,38 +156,28 @@ internal class PullWatchActions(private val machine: MachineSessions) {
             try {
                 val reply =
                     machine.actions.write(target.connection) {
-                        if (
-                            !target.current() ||
-                                !target.sameScreen() ||
-                                !active() ||
-                                pending[id] !== target
-                        )
+                        if (!target.current() || !target.sameScreen() || !active())
                             return@write null
                         watch(id, repository, number, !shown.checked)
                     }
                 when (reply) {
                     is SessionResult.Success ->
-                        if (
-                            pending[id] === target &&
-                                target.current() &&
-                                target.sameScreen() &&
-                                active()
-                        )
+                        if (target.current() && target.sameScreen() && sameView())
                             answers[id] = Answer(target, repository, reply.value.watch?.summary)
                     is SessionResult.Failure -> {
                         failure = "Could not change watching for #$number. ${reply.watchMessage()}"
                         if (
                             reply.code in setOf("pull_request_closed", "forge_conflict") &&
-                                target.current() &&
+                                target.connected() &&
                                 target.sameScreen() &&
-                                active()
+                                sameView()
                         )
                             refresh()
                     }
                     null -> Unit
                 }
             } finally {
-                if (pending[id] === target) pending.remove(id)
+                pending.remove(id)
             }
         }
     }
