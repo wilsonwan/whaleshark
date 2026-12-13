@@ -600,3 +600,29 @@ test.each([true, false])(
     }
   },
 );
+
+test("cancelling a log read during account resolution prevents download", async () => {
+  const { db, forge, forges, clock } = fixture();
+  const logs = new ForgeLogs(forges, clock, root, process.getuid!());
+  const controller = new AbortController();
+  const download = vi.spyOn(forge, "downloadLog");
+  vi.spyOn(forge, "account").mockImplementationOnce(async () => {
+    controller.abort();
+    return { state: "signed-in", login: "river" };
+  });
+  try {
+    await expect(
+      logs.handlers["forge.log"]({
+        target,
+        job: "2",
+        from: 1,
+        count: 1,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(download).not.toHaveBeenCalled();
+  } finally {
+    await logs.close();
+    db.close();
+  }
+});

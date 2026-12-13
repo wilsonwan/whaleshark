@@ -8,6 +8,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import { z } from "zod";
+import type { ScrubOptions } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import { defineTool, encodedBytes, maxResultBytes, type ToolEntry } from "./catalogue.ts";
 import { ForgeResults } from "./forge-results.ts";
@@ -140,6 +141,7 @@ function failure(error: unknown, cursor: boolean) {
 }
 
 function unsafe(input: unknown, scrub: (value: string) => string): boolean {
+  if (typeof input === "number") return scrub(String(input)) !== String(input);
   if (typeof input === "string") return input.includes("\0") || scrub(input) !== input;
   return (
     !!input &&
@@ -177,16 +179,16 @@ function tool<Input extends object>(
         signal.throwIfAborted();
         if (!forge || !conversation)
           throw new MethodError(errorCode.forgeUnavailable, "Unavailable");
-        const scrub = (text: string) => {
-          const clean = conversation.scrub(session, scrubGrant?.(text) ?? text);
+        const scrub = (text: string, options?: ScrubOptions) => {
+          const clean = conversation.scrub(session, scrubGrant?.(text) ?? text, options);
           return redactForgeTokens(clean)
             .replace(
-              /(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key):[^\r\n]*/gi,
-              "[secret]",
+              /(?:authorization|proxy-authorization|cookie|set-cookie|(?<![a-z0-9-])x-[a-z0-9-]*(?:token|key|secret|signature|authorization))[ \t]*:[^\r\n]*/gi,
+              options?.compact ? "***" : "[secret]",
             )
             .replace(/https?:\/\/[^\s]+/gi, (address) =>
               /^https?:\/\/[^/?#]*@/i.test(address) ||
-              /[?&][^&=]*(?:signature|sig|token|credential)=/i.test(address)
+              /[?&][^&=]*(?:signature|sig|token|credential|jwt)=/i.test(address)
                 ? "[secret]"
                 : address,
             );

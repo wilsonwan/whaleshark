@@ -1,5 +1,7 @@
 import { methodExamples, methods, type Result } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { body as mappedBody, pullSummary } from "../forge-github-map.ts";
+import { pull as sourcePull } from "../forge-read-test-support.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import { setupHandlers } from "../test-connection.ts";
@@ -65,9 +67,9 @@ function harness(overrides: Partial<ForgeTools> = {}) {
     forge: () => forge,
     conversation: () => ({
       ...options.conversation!(),
-      scrub: (session, text) => {
+      scrub: (session, text, options) => {
         expect(session).toBe("caller");
-        return secrets.scrub(text);
+        return secrets.scrub(text, options);
       },
     }),
   });
@@ -93,7 +95,18 @@ function harness(overrides: Partial<ForgeTools> = {}) {
       subIssueItems: { number: number }[];
     };
   };
-  return { call, result, grant, tokens, token, logs, clock, forge };
+  const direct = (signal: AbortSignal, scrub: (value: string) => string, input: object = {}) =>
+    catalogue.entries.get("issue_list")!.run({
+      session: grant.session,
+      input,
+      signal,
+      sessions: options.sessions(),
+      forge,
+      conversation: { ...options.conversation!(), scrub: (_id, value) => scrub(value) },
+      now: () => clock.now(),
+      load: () => {},
+    });
+  return { call, result, grant, tokens, token, logs, clock, forge, secrets, direct };
 }
 test("six bounded, strict, discoverable reads join the grant only on demand", () => {
   expect(forgeTools.map((t) => t.name).sort()).toEqual(names.slice().sort());
@@ -762,4 +775,243 @@ test("only running and failed jobs and their failed steps appear", async () => {
     ],
     next: null,
   });
+});
+
+test("log lines keep their numbers and times when a held value spans lines", async () => {
+  const parts = ["first-private-part", "second-private-part"];
+  const lines = ["before", ...parts, "after"].map((text, i) => ({
+    line: i + 1,
+    time: 100 + i,
+    text,
+    cut: false,
+  }));
+  const h = harness({
+    "forge.log": async () => ({ lines, total: 4, more: false, complete: true, dropped: 0 }),
+  });
+  h.secrets.add(1, parts.join("\n"));
+  const result = await h.result("ci_logs", { job: "23" });
+  expect(result.lines.some((row) => parts.includes(row.text))).toBe(false);
+  expect(result.lines).toMatchObject([
+    { line: 1, text: "before" },
+    { line: 2, time: 101, text: "[secret]" },
+    { line: 3, time: 102, text: "[secret]" },
+    { line: 4, text: "after" },
+  ]);
+});
+
+test("numeric held values never reach forge handlers", async () => {
+  const read = vi.fn<ForgeTools["forge.issue"]>(async () => ({ repository, issue }));
+  const h = harness({ "forge.issue": read });
+  h.secrets.add(1, "745386");
+  const response = await h.call("issue_read", { number: 745386 });
+  expect(read.mock.calls.length).toBe(0);
+  expect(response).toEqual({ error: "invalid_input: The input does not fit this forge tool." });
+});
+
+test("comments and logs discard credential headers and private download addresses", async () => {
+  const rows = [
+    "X-Auth-Token: synthetic",
+    "https://example.org/a?jwt=synthetic",
+    "https://example.org/b?X-Goog-Signature=synthetic",
+  ];
+  const h = harness({
+    "forge.comment": async () => ({ comment: { ...comment, body: rows.join("\n") } }),
+    "forge.log": async () => ({
+      lines: rows.map((text, i) => ({ text, line: i + 1, cut: false, time: null })),
+      total: 3,
+      dropped: 0,
+      complete: true,
+      more: false,
+    }),
+  });
+  const response = await h.result("issue_read", { part: "comments", id: "comment" });
+  const log = await h.result("ci_logs", { job: "23" });
+  expect([response, log].some((page) => JSON.stringify(page).includes("synthetic"))).toBe(false);
+  expect(response.body).toBe("[secret]\n[secret]\n[secret]");
+  expect(log.lines.map((row) => row.text)).toEqual(Array(3).fill("[secret]"));
+});
+
+test("a provider-cut body withholds the unfinished end of a held value", async () => {
+  const source = mappedBody("a".repeat(65530) + secret);
+  expect(source.body.length).toBe(65536);
+  expect(source.cut).toBe(true);
+  const h = harness({
+    "forge.issue": async () => ({ repository, issue: { ...issue, ...source } }),
+  });
+  const result = await h.result("issue_read", { number, part: "body", offset: 65530 });
+  expect(result.body.includes(secret.slice(0, 6))).toBe(false);
+  expect(result).toMatchObject({ serverCut: true, cut: true, next: null });
+  expect(source.body.endsWith(secret.slice(0, 6))).toBe(true);
+});
+
+test("a short held value leaves the tail of a complete full-length body reachable", async () => {
+  const short = "wX9q";
+  const body = short + "a".repeat(65528) + "TAIL";
+  const h = harness({
+    "forge.issue": async () => ({ repository, issue: { ...issue, body, cut: false } }),
+  });
+  h.secrets.add(1, short);
+  let joined = "";
+  for (let i = 0; i < 20; i++) {
+    const page = await h.result("issue_read", {
+      number,
+      part: "body",
+      offset: Array.from(joined).length,
+    });
+    expect(page).toMatchObject({ serverCut: false });
+    joined += page.body;
+    if (!page.next) break;
+    expect(page.next.offset).toBe(Array.from(joined).length);
+    expect(page.next.offset).toBeLessThanOrEqual(65536);
+  }
+  expect(joined.includes(short)).toBe(false);
+  expect(joined.endsWith(body.slice(4))).toBe(true);
+});
+
+test("a branch replaced by the provider is withheld only in the tool result", async () => {
+  const mapped = pullSummary({
+    ...sourcePull,
+    headRefName: "topic/ghp_Synthetic351",
+    baseRefName: "base/ghp_Synthetic351",
+  });
+  const h = harness({
+    "forge.pullRequests": async () => ({ ...list, items: [{ ...mapped, sessions: [] }] }),
+  });
+  const page = await h.result("pull_request_list", {});
+  expect(mapped).toMatchObject({ head: "topic/***", base: "base/***" });
+  expect(page.items[0]).not.toHaveProperty("head");
+  expect(page.items[0]).not.toHaveProperty("base");
+  expect(page.items[0]).toMatchObject({ cut: true });
+});
+
+test.each(["?", "#", "?page=1", "#section"])(
+  "addresses with a %s suffix are omitted",
+  async (suffix) => {
+    const h = harness({
+      "forge.issue": async () => ({
+        repository,
+        issue: { ...issue, url: "https://example.org/path" + suffix },
+      }),
+    });
+    const result = await h.result("issue_read", { number });
+    expect(result).not.toHaveProperty("url");
+    expect(result).toMatchObject({ cut: true });
+  },
+);
+
+test("entry cancellation precedes input scrubbing and final cancellation drops the formatted result", async () => {
+  const h = harness({ "forge.issues": async () => ({ ...list, items: [] }) });
+  const scrub = vi.fn((text: string) => text);
+  await h.direct(AbortSignal.abort(), scrub, { query: "safe" });
+  expect(scrub).not.toHaveBeenCalled();
+  const controller = new AbortController();
+  const result = await h.direct(controller.signal, (text) => {
+    if (text === repository.owner) controller.abort();
+    return text;
+  });
+  expect(controller.signal.aborted).toBe(true);
+  expect(result).toHaveProperty("error");
+});
+
+test("the final result guard accepts 8192 bytes and rejects 8193", async () => {
+  let name = "a";
+  const h = harness({
+    "forge.issues": async () => ({ ...list, repository: { ...repository, name }, items: [] }),
+  });
+  const invoke = () => h.direct(new AbortController().signal, (text) => text);
+  const initial = await invoke();
+  if (!("text" in initial)) throw Error();
+  name += "a".repeat(8192 - Buffer.byteLength(initial.text));
+  const exact = await invoke();
+  if (!("text" in exact)) throw Error();
+  expect(Buffer.byteLength(exact.text)).toBe(8192);
+  name += "a";
+  expect(await invoke()).toMatchObject({ code: "forge_failed" });
+});
+
+test("a rename keeps the current path when either path fits alone", async () => {
+  const path = "x".repeat(4096);
+  const h = harness({
+    "forge.changedFiles": async () => ({
+      items: [
+        {
+          path,
+          oldPath: "y".repeat(4096),
+          change: "renamed",
+          binary: false,
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+      next: null,
+      filesCapped: false,
+      unreadable: 0,
+    }),
+  });
+  const page = await h.result("pull_request_read", { number, part: "files" });
+  expect(page.items[0]).toMatchObject({ path, cut: true });
+  expect(page.items[0]).not.toHaveProperty("oldPath");
+});
+
+test("the body source bound stops at 65536 code points", async () => {
+  const h = harness({
+    "forge.comment": async () => ({
+      comment: { ...comment, body: whale.repeat(65536) + "x", cut: true },
+    }),
+  });
+  expect(
+    await h.result("issue_read", { part: "comments", id: "one", offset: 65535 }),
+  ).toMatchObject({ body: whale, next: null, cut: true });
+});
+
+test.each(["timed-out", "needs-action"] as const)("CI shows %s jobs and steps", async (result) => {
+  const sample = run.jobs[0]!;
+  const job = {
+    ...sample,
+    status: "completed" as const,
+    result,
+    steps: sample.steps.map((step) => ({ ...step, status: "completed" as const, result })),
+  };
+  const h = harness({ "forge.run": async () => ({ repository, run: { ...run, jobs: [job] } }) });
+  expect(await h.result("ci_logs", { run: "r" })).toMatchObject({
+    jobs: [{ result, steps: [{ result }] }],
+  });
+});
+
+test("a one-line log extract withholds either half of a multiline value", async () => {
+  const parts = ["boundary-first", "boundary-last"];
+  const h = harness({
+    "forge.log": async ({ from }) => ({
+      lines: [{ line: from, time: null, text: parts[from - 1]!, cut: false }],
+      total: 2,
+      more: from === 1,
+      complete: true,
+      dropped: 0,
+    }),
+  });
+  h.secrets.add(1, parts.join("\r\n"));
+  for (const from of [1, 2]) {
+    const page = await h.result("ci_logs", { job: "23", from, count: 1 });
+    expect(page.lines[0]!.text === "[secret]").toBe(true);
+  }
+});
+
+test("log edge matches leave ordinary text on surrounding lines intact", async () => {
+  const h = harness({
+    "forge.log": async () => ({
+      lines: ["blue", "blue and red", "red"].map((text, i) => ({
+        line: i + 2,
+        time: null,
+        text,
+        cut: false,
+      })),
+      total: 5,
+      more: true,
+      complete: true,
+      dropped: 0,
+    }),
+  });
+  h.secrets.add(1, "red\nblue");
+  const page = await h.result("ci_logs", { job: "23", from: 2, count: 3 });
+  expect(page.lines.map((line) => line.text)).toEqual(["[secret]", "blue and red", "[secret]"]);
 });

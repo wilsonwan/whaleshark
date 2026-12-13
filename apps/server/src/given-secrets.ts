@@ -5,6 +5,12 @@ export const maxGivenSecrets = 8;
 
 export const secretMark = "[secret]";
 
+export interface ScrubOptions {
+  cut?: boolean;
+  compact?: boolean;
+  log?: { before: boolean; after: boolean };
+}
+
 const structural: ReadonlySet<string> = new Set([
   "kind",
   "status",
@@ -97,11 +103,20 @@ export class GivenSecrets {
    * text a second time changes nothing. Takes time in step with the text times the number of forms:
    * at most 3 for each of at most 8 values in each adapter session.
    */
-  scrub(text: string): string {
+  scrub(text: string, options?: ScrubOptions): string {
     if (this.#forms.length === 0) return text;
-    const needles = [...this.#forms, secretMark];
+    const forms = options?.log
+      ? this.#forms.map((form) => form.replaceAll("\r\n", "\n"))
+      : this.#forms;
+    const needles = [...forms, secretMark];
     const mark = needles.length - 1;
     const next = needles.map((needle) => text.indexOf(needle));
+    if (options?.log && text) {
+      for (const [at, fragment] of logEdges(forms, text, options.log)) {
+        needles.push(fragment);
+        next.push(at);
+      }
+    }
     let replaced = "";
     let copied = 0;
     for (;;) {
@@ -128,17 +143,26 @@ export class GivenSecrets {
           for (let at = next[index] as number; at !== -1 && at < end;) {
             if (index !== mark) found = true;
             end = Math.max(end, at + needle.length);
-            at = text.indexOf(needle, at + 1);
+            at = index > mark ? -1 : text.indexOf(needle, at + 1);
             next[index] = at;
             grew = true;
           }
         }
       }
       if (!found) continue;
-      replaced += text.slice(copied, start) + secretMark;
+      let marker = secretMark;
+      if (options?.log) {
+        marker += ("\n" + secretMark).repeat(text.slice(start, end).split("\n").length - 1);
+      } else if (options?.compact) {
+        const length = Array.from(text.slice(start, end)).length;
+        if (length < secretMark.length) marker = "[" + "*".repeat(length - 2) + "]";
+      }
+      replaced += text.slice(copied, start) + marker;
       copied = end;
     }
-    return copied === 0 ? text : replaced + text.slice(copied);
+    const clean = copied === 0 ? text : replaced + text.slice(copied);
+    const held = options?.cut ? this.heldTail(clean) : 0;
+    return held ? clean.slice(0, -held) : clean;
   }
 
   /**
@@ -199,6 +223,31 @@ export class GivenSecrets {
       ]),
     );
   }
+}
+
+function logEdges(
+  forms: readonly string[],
+  text: string,
+  { before, after }: { before: boolean; after: boolean },
+) {
+  const edges = new Map<number, string>();
+  if (!before && !after) return edges;
+  let left = "";
+  let right = "";
+  for (const form of forms) {
+    if (!form.includes("\n")) continue;
+    if (before && after && text.length < form.length && form.includes("\n" + text + "\n"))
+      return edges.set(0, text);
+    for (let at = form.indexOf("\n"); at >= 0; at = form.indexOf("\n", at + 1)) {
+      const prefix = form.slice(0, at);
+      const suffix = form.slice(at + 1);
+      if (before && suffix.length > left.length && text.startsWith(suffix)) left = suffix;
+      if (after && prefix.length > right.length && text.endsWith(prefix)) right = prefix;
+    }
+  }
+  if (left) edges.set(0, left);
+  if (right) edges.set(text.length - right.length, right);
+  return edges;
 }
 
 function formsOf(values: readonly string[]): string[] {

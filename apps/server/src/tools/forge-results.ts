@@ -1,5 +1,6 @@
 import {
   errorCode,
+  isBranchName,
   type ForgeComment,
   type ForgeIssueSummary,
   type ForgePullRequestSummary,
@@ -8,6 +9,7 @@ import {
   type ForgeRun,
   type Result,
 } from "@whaleshark/protocol";
+import type { ScrubOptions } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import { encodedBytes, maxResultBytes } from "./catalogue.ts";
 import { fitText, pageFrom } from "./session-results.ts";
@@ -15,7 +17,7 @@ import { fitText, pageFrom } from "./session-results.ts";
 type Fields = Record<string, unknown>;
 type Position = { offset?: number; cursor?: string };
 type Repository = Result<"forge.issue">["repository"];
-type Scrub = (text: string) => string;
+type Scrub = (text: string, options?: ScrubOptions) => string;
 
 function unavailable(): never {
   throw new MethodError(errorCode.forgeFailed, "Unavailable forge result");
@@ -51,8 +53,8 @@ export class ForgeResults {
       parsed.protocol !== "https:" ||
       parsed.username ||
       parsed.password ||
-      parsed.search ||
-      parsed.hash ||
+      url.includes("?") ||
+      url.includes("#") ||
       /[\s\\\p{Cc}]/u.test(url)
     )
       return { cut: true };
@@ -60,7 +62,7 @@ export class ForgeResults {
   }
 
   preview(key: string, text: string, max: number, cut = false) {
-    const clean = this.scrub(text);
+    const clean = this.scrub(text, { cut });
     const value = Array.from(clean).slice(0, max).join("");
     return { [key]: value, ...(cut || value !== clean ? { cut: true } : {}) };
   }
@@ -129,13 +131,15 @@ export class ForgeResults {
   }
 
   body(fields: Fields, item: { body: string; cut: boolean }, offset = 0) {
-    const points = Array.from(this.scrub(item.body));
+    const { body, cut } = item;
+    let points = Array.from(this.scrub(body, { cut }));
+    if (points.length > 65536) points = Array.from(this.scrub(body, { cut, compact: true }));
     const end = Math.min(points.length, 65536);
     return fitText(Math.max(0, end - offset), (size) => ({
       ...fields,
       body: points.slice(offset, offset + size).join(""),
-      cut: !!fields.cut || item.cut || points.length > end || offset + size < end,
-      serverCut: item.cut,
+      cut: !!fields.cut || cut || offset + size < points.length,
+      serverCut: cut,
       next: offset + size < end ? { offset: offset + size } : null,
     }));
   }
@@ -151,7 +155,11 @@ export class ForgeResults {
   }
 
   commentPreview(item: ForgeComment) {
-    return { cut: item.cut, ...this.comment(item), ...this.preview("body", item.body, 1000) };
+    return {
+      cut: item.cut,
+      ...this.comment(item),
+      ...this.preview("body", item.body, 1000, item.cut),
+    };
   }
 
   summary(item: ForgeIssueSummary | ForgePullRequestSummary, detail = false) {
@@ -193,7 +201,9 @@ export class ForgeResults {
   identifiers(values: Record<string, string | null>) {
     const fields: Fields = {};
     for (const [key, value] of Object.entries(values)) {
-      if (value === null || this.exact(value)) fields[key] = value;
+      const branch = key === "head" || key === "base" || key === "branch";
+      if (value === null || (this.exact(value) && (!branch || isBranchName(value))))
+        fields[key] = value;
       else fields.cut = true;
     }
     return fields;
@@ -418,11 +428,16 @@ export class ForgeResults {
 
   log({ lines, total, dropped, complete, more }: Result<"forge.log">, from: number) {
     const suffix = from < 0 && !more && lines.at(-1)?.line === total;
-    const ordered = suffix ? lines.slice().reverse() : lines;
+    const text = this.scrub(lines.map((line) => line.text).join("\n"), {
+      log: { before: (lines[0]?.line ?? 1) > 1 || dropped > 0, after: more },
+    }).split("\n");
+    if (lines.length && text.length !== lines.length) unavailable();
+    const ordered = lines.map((line, index) => ({ ...line, text: text[index]! }));
+    if (suffix) ordered.reverse();
     return pageFrom(
       ordered,
       0,
-      ({ line, time, text, cut }) => ({ line, time, cut, ...this.preview("text", text, 300) }),
+      ({ line, time, text, cut }) => ({ line, time, cut, ...this.preview("text", text, 300, cut) }),
       (items, index) => {
         const kept = suffix ? items.slice().reverse() : items;
         const later = more || (!suffix && index !== null);

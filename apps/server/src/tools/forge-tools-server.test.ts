@@ -155,3 +155,63 @@ test("a fake agent discovers all six reads, shares a signed client page and foll
     await sink.close();
   }
 });
+
+test.each(["multiple log lines", "a growing body replacement"])(
+  "a fake agent reads across %s through its grant",
+  async (scenario) => {
+    const { gh, env } = prepare();
+    const endpoint = path + "/actions/jobs/23";
+    const multiline = scenario === "multiple log lines";
+    const given = multiline ? "synthetic-first\nsynthetic-second" : "Qp9z";
+    const body = (multiline ? "abcd" : given) + "a".repeat(65528) + "TAIL";
+    const stdout = multiline ? given + "\nlast" : "first\nlast";
+    gh.answer(none, {
+      user: account,
+      Issue: detail({ ...issue, body }),
+      Bodies: answer({ nodes: [comment] }),
+      [endpoint]: { json: job },
+      [endpoint + "/logs"]: { status: 200, stdout },
+    });
+    const sink = await FakeSink.open(join(root, "forge.sock"));
+    try {
+      const server = await start("sessions", {
+        ...env,
+        [sinkVariable]: sink.path,
+        WHALESHARK_TERMINAL_HOST: "detached",
+      });
+      const peer = await connect();
+      const session = await startSession(peer);
+      await peer.client.call("sessions.send", { session, text: "tools-forge-boundaries" });
+      const [request] = await waitForOpenRequests(peer, session);
+      await peer.client.call("sessions.answer", {
+        session,
+        request: request!.request,
+        answer: { kind: "secret", value: given },
+      });
+      await waitForState(peer, session, "done");
+      const log = sink.ended("ci_logs")[0]!.outcome;
+      expect(log).toContain("last");
+      if (multiline) {
+        expect(given.split("\n").some((part) => log.includes(part))).toBe(false);
+        expect(log).toContain("[secret]");
+      }
+      const read = sink.ended("issue_read")[0]!.outcome;
+      expect(read).toContain("TAIL");
+      expect(read).toContain('"serverCut":false');
+      const clientBody = await peer.client.call("forge.issue", { number: 42, target: { session } });
+      expect(clientBody.issue.body === body).toBe(true);
+      const clientLog = await peer.client.call("forge.log", {
+        job: "23",
+        target: { session },
+        from: 1,
+        count: 60,
+      });
+      expect(clientLog.lines.map((line) => line.text).join("\n") === stdout).toBe(true);
+      await stop(server);
+      for (const part of given.split("\n"))
+        expect((server.stdout() + server.stderr()).includes(part)).toBe(false);
+    } finally {
+      await sink.close();
+    }
+  },
+);

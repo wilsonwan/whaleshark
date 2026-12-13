@@ -360,6 +360,15 @@ export const toolScripts: Record<string, ToolScript> = {
     );
   },
 
+  async "tools-forge-boundaries"(player, tools) {
+    await findSecretTool(tools);
+    await tools.call(secretTool, askArguments, { redacted: true });
+    await tools.call("find_tools", { query: "forge" });
+    await tools.call("ci_logs", { job: "23" });
+    await tools.call("issue_read", { number: 42, part: "body", offset: 65532 });
+    await player.emit(done);
+  },
+
   async "tools-forge"(player, tools) {
     await tools.client();
     const changed = tools.listChanged();
