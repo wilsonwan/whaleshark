@@ -914,8 +914,12 @@ class AcpSession implements AdapterSession {
     link
       .request("session/prompt", params)
       .then(
-        (result) =>
-          this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined }),
+        (result) => {
+          if (this.#phase.type !== "prompting") return;
+          const tokens = !this.#phase.cancelSent && this.#hooks.promptTokens?.(result, sessionId);
+          if (tokens) this.#open.report({ type: "usage", ...tokens, cost: null });
+          this.#promptAnswered({ stopReason: isRecord(result) ? result.stopReason : undefined });
+        },
         (error: unknown) => this.#promptFailed(error),
       )
       .catch((error: unknown) => {

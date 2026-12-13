@@ -414,7 +414,9 @@ async function play(
             ? "commands"
             : conversation && !message
               ? "look"
-              : standInScriptName(message);
+              : grok && capabilities.has("usage")
+                ? "grok-usage"
+                : standInScriptName(message);
   const deaf = deafScripts.has(name);
   const cancel = new AbortController();
   const turn: Running = { sessionId, cancel, deaf, script: name };

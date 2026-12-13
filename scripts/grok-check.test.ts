@@ -2,7 +2,7 @@ import { grok } from "../apps/server/src/grok.ts";
 import { runApprovalChecks } from "./acp-approvals-check.ts";
 import { CheckView, defaultTiming } from "./claude-code-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, onTestFinished } from "vite-plus/test";
@@ -10,9 +10,10 @@ import { acpStandInPath, grokStandInVersion } from "../apps/server/src/test-setu
 import { runAcpCheck, checkedAgents } from "./acp-check.ts";
 import { grokReport } from "./grok-check.ts";
 
-test.each([false, true])(
-  "the Grok Build check uses only the isolated stand-in, approvals %s",
-  async (approvals) => {
+test.each(["conversation", "approvals", "usage"])(
+  "the Grok Build check uses only the isolated stand-in, %s",
+  async (selection) => {
+    const approvals = selection === "approvals";
     const home = await mkdtemp(join(tmpdir(), "g-"));
     onTestFinished(() => rm(home, { recursive: true, force: true }));
     const bin = join(home, "bin");
@@ -23,13 +24,15 @@ test.each([false, true])(
     await executable("env", 'exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" /usr/bin/env "$@"');
     await executable(
       "grok",
-      `exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${approvals ? "load" : "resume"},close,check "$@"`,
+      `echo "$*" >> "$HOME/commands"
+exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${approvals ? "load" : "resume"},close,${selection === "usage" ? "usage" : "check"} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
     const lines: string[] = [];
     const exit = await runAcpCheck({
       agent: "grok",
       approvals,
+      usage: selection === "usage",
       env: { HOME: home, PATH: bin, SHELL: join(bin, "shell"), TMPDIR: home },
       root: home,
       out: (l) => lines.push(l),
@@ -41,8 +44,18 @@ test.each([false, true])(
     });
     const report = lines.join("\n");
     expect(exit, report).toBe(0);
-    expect(report).toContain("permissionMode default");
-    expect(report).toContain(approvals ? "session/load: observed" : "session/resume: observed");
+    if (selection === "usage") {
+      const commands = (await readFile(join(home, "commands"), "utf8")).trim().split("\n");
+      expect(commands.filter((command) => command !== "--version")).toEqual([
+        "agent --no-leader stdio",
+      ]);
+      expect(report).toContain("pass  Session and model reports");
+      expect(report).toContain("Skipped the plan read");
+      expect(report).not.toMatch(/private-request|private-prompt|jsonrpc|Prompt token counts/u);
+    } else {
+      expect(report).toContain("permissionMode default");
+      expect(report).toContain(approvals ? "session/load: observed" : "session/resume: observed");
+    }
     expect(report).not.toMatch(/stand-in-session|[a-f0-9]{48}|option-[a-z]|@example/u);
     expect(lines.every((l) => l.length <= 600)).toBe(true);
   },
