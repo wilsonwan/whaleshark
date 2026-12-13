@@ -130,7 +130,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation).
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts.
 
 ## Methods and events
 
@@ -1916,3 +1916,38 @@ run has no end time. Up to four runs can start or deliver messages at
 once. Acceptance gives `started` or `sent`. Other outcomes are `skipped`,
 `failed`, `missed` (more than 12 hours late) and `interrupted` (a restart
 during a start). Only one late occurrence runs after a gap.
+
+#### Schedule checks
+
+Use `script` only when both peers announce `schedule-checks`. An older
+server can ignore it and send the prompt unconditionally. On create or
+update, supply shell text of 1 to 16,384 Unicode code points without NUL
+or lone surrogates. Omit it on update to keep it, or send null to remove
+it. Full schedules can include `check`, either null or
+`{ script, sha256, approved }`. The server hashes the exact UTF-8 bytes,
+including line endings. Directory entries contain no check details.
+
+A person's new text is approved. An agent's text waits for a person to
+review the whole script, including hidden characters. Saving identical
+text preserves approval. To approve, send only `id`, `approveScript: true`
+and `scriptSha256` (64 lowercase hex digits) to `schedules.update`.
+Mixed edits or an incomplete pair give `invalid_params`. A changed or
+removed script gives `conflict`. Repeating approval is safe. Until then,
+timed runs are skipped and `runNow` gives `not_allowed`. Each run uses
+the script and approval it had when claimed.
+
+The user's shell runs the text with `-c` in the project for a new session
+or the session folder for a follow-up. It receives `WHALESHARK_SCHEDULE`
+and `WHALESHARK_DUE_AT` (epoch milliseconds). Exit 0 sends the prompt
+and a fenced report, even for empty output. Exit 1 records `no-work`
+without a turn. Peers that did not announce `schedule-checks` see
+`skipped` for that outcome in directory updates, resets and run history.
+Other exits, a timeout at 60 seconds or more than 64 KiB
+on either stream fail the run with `stage: "check"`. The reason can
+include the end of stderr (up to 4 KiB within the 500-character reason).
+
+Runs can include `checkMs` and `checkExit` (code or signal). For work,
+`output` previews the first 2 KiB of the report and `outputCut` says
+whether stdout was shortened for delivery. The report holds up to
+16 KiB of scrubbed UTF-8 text. Its fences are longer than any run of
+backticks in it.
