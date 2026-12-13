@@ -7,6 +7,7 @@ import { SourceProvider, type TimelineListener } from "../sessions/data";
 import { failed, ok, type Outcome } from "../sessions/project-actions";
 import { timelineItem } from "../sessions/server-items";
 import { agentWith, createAgentSource, deferred, type AgentSource } from "../test/agents";
+import { toolItem } from "../test/timeline";
 import { session, T0 } from "../test/sessions";
 import { TimelineEntry } from "./Items";
 import type { SubagentItem } from "./model";
@@ -72,6 +73,7 @@ async function show(source = sourceFor()) {
     parent,
     user,
     ...result,
+    push: listener!.item,
     reset: () => listener.reload({ items: [run], hasOlder: false }),
   };
 }
@@ -284,6 +286,10 @@ test.each(["reset", "reconnect"])(
       button.click();
     });
     expect(stop).not.toHaveBeenCalled();
+    if (change === "reconnect") {
+      expect(screen.queryByText("Stop")).toBeNull();
+      await act(async () => listAgents(source));
+    }
     expect(stopButton()).not.toBe(button);
   },
 );
@@ -332,9 +338,75 @@ test.each(["reset", "reconnect", "session", "source"])(
         rerender(view(other));
       });
     }
+    if (change === "reconnect") {
+      expect(screen.queryByText("Stop")).toBeNull();
+      await act(async () => listAgents(source));
+    }
     expect(stopButton()).not.toBe(button);
     await act(async () => response.resolve(failed("Late failure")));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(stop).toHaveBeenCalledOnce();
   },
 );
+
+test.each([
+  [
+    "kind",
+    toolItem(run.seq, { kind: "read", path: "file", lines: null }, "running", {
+      id: run.id,
+      rev: 2,
+    }),
+  ],
+  ["sequence", { ...run, seq: 2, rev: 2 }],
+] as const)("Stop checks a queued change of %s before paint", async (_, item) => {
+  const { push, stop } = await show();
+  push(item);
+  fireEvent.click(stopButton());
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test("two presses before the button redraws send Stop once", async () => {
+  const { stop } = await show();
+  stop.mockResolvedValue(ok(undefined));
+  const button = stopButton();
+  await act(async () => {
+    button.click();
+    button.click();
+  });
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+test("a disappearing Stop leaves focus elsewhere alone", async () => {
+  const { source } = await show();
+  const region = screen.getByRole("region", { name: "Conversation" });
+  region.focus();
+  const moved = vi.fn();
+  disclosure().addEventListener("focus", moved);
+  source.write("s", { ...run, status: "done" });
+  await frame();
+  expect(screen.queryByText("Stop")).toBeNull();
+  expect(moved).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(region);
+});
+
+const progress = { tokens: 0, toolUses: 0, lastTool: null, summary: null };
+test.each([
+  ["name", { name: "Name\u0001" }],
+  ["description", { description: "Description\u0001" }],
+  ["last tool", { progress: { ...progress, lastTool: "Read\u0001" } }],
+  ["summary", { progress: { ...progress, summary: "Reading\u0001" } }],
+  ["run failure", { status: "failed", error: "Failed\u0001" }],
+] as const)("control characters are marked in the %s", (_, fields) => {
+  render(<TimelineEntry item={{ ...run, ...fields }} header={false} now={T0} />);
+  fireEvent.click(screen.getByRole("button"));
+  expect(
+    screen.getByRole("article").querySelector('[data-hidden-character="U+0001"]'),
+  ).toBeTruthy();
+});
+
+test("control characters are marked in a Stop refusal", async () => {
+  const { user, stop } = await show();
+  stop.mockResolvedValueOnce(failed("Refused\u0001"));
+  await user.click(stopButton());
+  expect(screen.getByRole("alert").querySelector('[data-hidden-character="U+0001"]')).toBeTruthy();
+});

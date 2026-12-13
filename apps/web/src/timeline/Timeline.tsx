@@ -68,12 +68,12 @@ function useSubagentStop({ id, agent }: Session, feed: Feed | undefined, reloads
     if (!feed) return null;
     let route: [string, number] | null = null;
     if (connection.source === "server") {
-      if (!connection.live || connection.state.state !== "connected") return null;
+      if (connection.state.state !== "connected") return null;
       route = [connection.state.machine, connection.state.connection];
     }
     return {
       key: JSON.stringify([id, agent, route, reloads]),
-      enabled: stopSubagent,
+      enabled: stopSubagent && (connection.source !== "server" || connection.live),
       stop(item: SubagentItem) {
         const latest = feed.latest(item.id);
         const current = source.getState()?.sessions.find((session) => session.id === id);

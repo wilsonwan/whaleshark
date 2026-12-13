@@ -96,7 +96,12 @@ export function routed(
     stopSubagent: (id, item) =>
       entity(id, async (source, key) => {
         const connection = source.getConnection();
-        if (!directory.getState()?.machines.some((row) => row.connection === connection))
+        const shown = directory.getState();
+        const current = source.getState()?.sessions.find((row) => row.id === key);
+        if (
+          !shown?.machines.some((row) => row.connection === connection) ||
+          current?.agent !== shown.sessions.find((row) => row.id === id)?.agent
+        )
           return failed(appFailures.connection_lost);
         return source.stopSubagent(key, item);
       }),

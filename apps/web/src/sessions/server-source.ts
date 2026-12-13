@@ -229,7 +229,7 @@ interface Follow {
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
   generation: number;
-  subscribing: boolean;
+  state: "idle" | "subscribing" | "current";
   held: TimelineChanged[];
   retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** The newest cursor the user has seen the timeline at. */
@@ -537,7 +537,7 @@ export function createServerSource(
     if (connection === undefined || closed) return;
     const generation = ++follow.generation;
     const on = connection;
-    follow.subscribing = true;
+    follow.state = "subscribing";
     follow.held = [];
     const { cursor } = follow;
     follow.release?.();
@@ -546,11 +546,12 @@ export function createServerSource(
     follow.release = reply?.cancel;
     void (reply ? reply.result : ask("timeline.subscribe", params)).then((outcome) => {
       if (follows.get(session) !== follow || generation !== follow.generation) return;
-      follow.subscribing = false;
+      follow.state = "idle";
       const pending = follow.held;
       follow.held = [];
       if (outcome.outcome === "result" && outcome.connection === on) {
         const { result } = outcome;
+        follow.state = "current";
         follow.cursor = { epoch: result.epoch, seq: result.seq };
         const items = result.items.map(timelineItem);
         if (result.reset) {
@@ -562,7 +563,7 @@ export function createServerSource(
         }
         for (const change of pending) {
           judgeTimeline(session, follow, change);
-          if (follow.subscribing) break;
+          if (generation !== follow.generation) break;
         }
         void sendSeen(session, follow);
       } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
@@ -572,7 +573,7 @@ export function createServerSource(
   }
 
   function judgeTimeline(session: string, follow: Follow, change: TimelineChanged) {
-    if (follow.subscribing) {
+    if (follow.state === "subscribing") {
       follow.held.push(change);
       return;
     }
@@ -593,7 +594,7 @@ export function createServerSource(
   function stopFollowing(follow: Follow) {
     follow.generation++;
     follow.release?.();
-    follow.subscribing = false;
+    follow.state = "idle";
     follow.held = [];
     clearTimeout(follow.retryTimer);
   }
@@ -1356,6 +1357,9 @@ export function createServerSource(
       const params = sessionsStopSubagentParamsSchema.safeParse({ session, item });
       if (!params.success)
         return failed("Invalid session or subagent item.", errorCode.invalidParams);
+      const follow = follows.get(session);
+      if (follow && follow.state !== "current")
+        return failed("Wait for the conversation to catch up.", errorCode.sessionBusy);
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
     answer: (session, request, answer) => {
@@ -1420,7 +1424,7 @@ export function createServerSource(
           listeners: new Set([entry]),
           cursor: undefined,
           generation: 0,
-          subscribing: false,
+          state: "idle",
           held: [],
           retryTimer: undefined,
           seen: undefined,
