@@ -231,6 +231,7 @@ internal fun AttachButton(
                 if (current()) menu = true
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                CoverConversation()
                 if (images)
                     DropdownMenuItem(
                         text = { Text("Photo") },

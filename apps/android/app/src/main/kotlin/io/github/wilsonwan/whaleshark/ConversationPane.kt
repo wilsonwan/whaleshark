@@ -186,6 +186,7 @@ private fun ColumnScope.ConversationHistory(
                             connected,
                             directory.cursor?.epoch,
                             { sessions.openPage(store, it.page, it.title) },
+                            sessions,
                         ) {
                             sessions.reopen(store)
                         }
