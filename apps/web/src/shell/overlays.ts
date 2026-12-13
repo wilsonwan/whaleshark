@@ -18,6 +18,7 @@ export type SettingsPage =
   | "dictation"
   | "usage"
   | "word-list"
+  | "mcp"
   | "agents";
 
 /** Where the Add project dialog was opened from: the Projects page, or anywhere else. */

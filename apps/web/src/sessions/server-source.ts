@@ -1,4 +1,3 @@
-import { methods as protocolMethods } from "@whaleshark/protocol";
 import {
   signIn,
   stale,
@@ -22,6 +21,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  methods,
   errorCode,
   maxBranchHintCharacters,
   maxArchivedPageSessions,
@@ -319,6 +319,7 @@ export function createServerSource(
   /** Counts subscriptions, so that the reply to an earlier one is ignored. */
   let subscription = 0;
   let subscribing = false;
+  let syncFailed = false;
   /** Events that arrived while a subscription was in flight. */
   let held: ServerEventMessage[] = [];
   let heldBytes = 0;
@@ -362,7 +363,14 @@ export function createServerSource(
 
   function currentStatus(): ConnectionStatus {
     const machine = machines.values().next().value;
-    return { source: "server", state, machine: machine?.data.name ?? null, live, tooOld };
+    return {
+      source: "server",
+      state,
+      machine: machine?.data.name ?? null,
+      live,
+      tooOld,
+      ...(syncFailed && { syncFailed }),
+    };
   }
 
   function notifyConnection() {
@@ -680,6 +688,7 @@ export function createServerSource(
     }
     machine = next.machine ?? undefined;
     state = next;
+    if (next.state !== "connected") syncFailed = false;
     if (next.state === "connected") {
       if (next.connection !== connection) {
         connection = next.connection;
@@ -714,7 +723,8 @@ export function createServerSource(
     subscribing = true;
     heldBytes = 0;
     held = [];
-    if (live) {
+    if (live || syncFailed) {
+      syncFailed = false;
       live = false;
       notifyConnection();
     }
@@ -753,6 +763,8 @@ export function createServerSource(
         tooOld = true;
         notifyConnection();
       } else if (!connectionGone(outcome)) {
+        syncFailed = true;
+        notifyConnection();
         retryTimer = setTimeout(subscribe, subscribeRetryMs);
       }
     });
@@ -1314,7 +1326,9 @@ export function createServerSource(
       };
     },
     retryConnection: () => {
-      if (!closed) server.retry();
+      if (closed) return;
+      if (syncFailed) subscribe();
+      else server.retry();
     },
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
@@ -1530,7 +1544,7 @@ export function createServerSource(
           return bridge
             ? await signIn(bridge, owner, action)
             : failed("Update the desktop app to sign in.");
-        if (!protocolMethods[action.method].params.safeParse(action.params).success)
+        if (!methods[action.method].params.safeParse(action.params).success)
           return failed("Invalid MCP settings. Check the fields.");
         const reply = await ask(action.method, action.params, { connection: on });
         if (connection !== on || closed || (reply.outcome === "result" && reply.connection !== on))

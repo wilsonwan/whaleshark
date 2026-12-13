@@ -59,6 +59,7 @@ describe("command palette", () => {
       "Open dictation settings",
       "Open word list",
       "Open agent settings",
+      "Open MCP Servers",
       "Go to file",
       "Clean up worktrees…",
     ]);

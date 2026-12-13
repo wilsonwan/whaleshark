@@ -39,15 +39,22 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.code === "unknown_method") return failed(unsupported, "unknown_method");
   if (method === "mcp.setSecret")
     return failed("Could not change the credential. Check the saved declaration and try again.");
+  if (method === "mcp.signOut")
+    return failed("Could not sign out. Check the saved server and try again.");
+  if (reply.code === "conflict" && (method === "mcp.add" || method === "mcp.update"))
+    return failed("That name is already in use. Choose a different server name.");
   if (reply.code === "not_found")
     return failed("The server or scope no longer exists. Reload the list.");
   if (reply.code === "limit_reached")
     return failed("The list is full. Remove a server or reset an override to Default.");
-  return failed(Array.from(reply.message.slice(0, 4000)).slice(0, 2000).join(""));
+  return failed(
+    Array.from(reply.message.slice(0, 4000)).slice(0, 2000).join("") ||
+      "The server refused the change. Check the settings.",
+  );
 }
 
 export interface Bridge {
-  start(machine: string, server: string): Promise<unknown>;
+  start: (machine: string, server: string) => Promise<unknown>;
   cancel(machine: string, server: string): void;
   onProgress(listen: (value: unknown) => void): () => void;
 }
@@ -70,7 +77,10 @@ export async function signIn(api: Bridge, machine: string, action: SignIn): Prom
     !methods["mcp.signOut"].params.safeParse({ server }).success
   )
     return failed(stale);
-  const cancel = () => api.cancel(machine, server);
+  const cancel = () => {
+    off();
+    api.cancel(machine, server);
+  };
   const off = api.onProgress((value) => {
     if (!value || typeof value !== "object" || signal.aborted) return;
     const event = value as Record<string, unknown>;
@@ -105,6 +115,6 @@ export async function signIn(api: Bridge, machine: string, action: SignIn): Prom
     }
   } finally {
     signal.removeEventListener("abort", cancel);
-    off();
+    if (!signal.aborted) off();
   }
 }

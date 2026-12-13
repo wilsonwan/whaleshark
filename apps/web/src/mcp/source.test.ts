@@ -1,7 +1,17 @@
+import { definition } from "./definition";
 import { expect, test, vi } from "vite-plus/test";
 import { liveSource, restart } from "../test/server";
-import { sampleDirectory } from "./mock";
-import { outcome, signIn, stale, uncertain, unsupported, type Bridge } from "./source";
+import { mockMcp, sampleDirectory } from "./mock";
+import {
+  outcome,
+  signIn,
+  stale,
+  uncertain,
+  unsupported,
+  type Change,
+  type Action,
+  type Bridge,
+} from "./source";
 import { failed, ok } from "../sessions/project-actions";
 
 test("sync distinguishes missing, empty, populated and reset, and writes only to the reviewed connection", async () => {
@@ -85,4 +95,106 @@ test.each([
   expect(off).toHaveBeenCalledOnce();
   controller.abort();
   expect(cancel).toHaveBeenCalledTimes(result === "cancelled" ? 1 : 0);
+});
+
+test("method refusals suggest a remedy without changing the directory", () => {
+  for (const [code, remedy] of [
+    ["conflict", "different server name"],
+    ["not_found", "Reload"],
+    ["limit_reached", "Default"],
+    ["invalid_params", "64 KiB"],
+  ] as const) {
+    const response = outcome("mcp.update", {
+      outcome: "error",
+      code,
+      message: "Reduce to 64 KiB.",
+    });
+    expect(!response.ok && response.failure.message).toContain(remedy);
+  }
+});
+
+test("mock enforces server and switch limits and still allows resetting at capacity", async () => {
+  let directory = sampleDirectory();
+  const send = mockMcp(
+    () => directory,
+    (next) => {
+      directory = next;
+    },
+  );
+  const change = (action: Change) => send({ connection: { source: "sample" }, directory }, action);
+  const add = (name: string) =>
+    change({ method: "mcp.add", params: { ...definition(directory.servers[0]!), name } });
+  directory.servers = Array.from({ length: 49 }, (_, i) => ({
+    ...directory.servers[0]!,
+    id: "s" + i,
+    name: "server" + i,
+  }));
+  expect((await add("last")).ok).toBe(true);
+  expect((await add("overflow")).ok).toBe(false);
+  expect(directory.servers.length).toBe(50);
+  directory.switches = Array.from({ length: 999 }, (_, i) => ({
+    server: "s0",
+    scope: "project",
+    id: "p" + i,
+    on: true,
+  }));
+  const set = (id: string, on: boolean | null) =>
+    change({ method: "mcp.setSwitch", params: { server: "s0", scope: "project", id, on } });
+  expect((await set("a".repeat(64), true)).ok).toBe(true);
+  expect((await set("extra", false)).ok).toBe(false);
+  expect((await set("p0", false)).ok).toBe(true);
+  expect((await set("p0", null)).ok).toBe(true);
+  expect((await set("a".repeat(65), true)).ok).toBe(false);
+  expect((await set("", true)).ok).toBe(false);
+  expect((await set("a", true)).ok).toBe(true);
+  expect(directory.switches.length).toBe(1000);
+});
+
+test("sample sign-in keeps missing secrets first and the sample retains only set flags", async () => {
+  vi.useFakeTimers();
+  try {
+    let directory = sampleDirectory();
+    const send = mockMcp(
+      () => directory,
+      (next) => {
+        directory = next;
+      },
+    );
+    const change = (action: Action) =>
+      send({ connection: { source: "sample" }, directory }, action);
+    const status = () => directory.servers[1]!.status;
+    await change({
+      method: "mcp.update",
+      params: {
+        id: "tasks",
+        transport: {
+          kind: "http",
+          url: "https://localhost/",
+          auth: "oauth",
+          secretHeaders: ["X-Key"],
+          headers: {},
+        },
+      },
+    });
+    expect(status()).toBe("needs-secret");
+    const login = change({
+      method: "signIn",
+      server: "tasks",
+      signal: new AbortController().signal,
+      progress: vi.fn(),
+    });
+    await vi.runAllTimersAsync();
+    expect((await login).ok).toBe(true);
+    expect(status()).toBe("needs-secret");
+    await change({
+      method: "mcp.setSecret",
+      params: { id: "tasks", kind: "header", name: "X-Key", value: "secret-fixture" },
+    });
+    expect(status()).toBe("ok");
+    expect(JSON.stringify(directory)).not.toContain("secret-fixture");
+    await change({ method: "mcp.signOut", params: { server: "tasks" } });
+    expect(status()).toBe("needs-sign-in");
+  } finally {
+    vi.useRealTimers();
+  }
 });

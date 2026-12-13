@@ -1009,3 +1009,41 @@ test("MCP ids are local to the chosen source and only its own project ids cross 
   expect(view.getState()?.mcp?.switches[0]?.on).toBe(false);
   expect(source.forMachine("local").getState()?.mcp?.switches[0]?.on).toBe(true);
 });
+
+test("MCP writes check the live part before a batched flush and drop replies after replacement", async () => {
+  const { source, a, b, machines } = await live();
+  const entity = {
+    kind: "mcp",
+    id: "machine",
+    seq: 2,
+    data: { servers: [], switches: [] },
+  } as const;
+  for (const [index, fake] of [a, b].entries())
+    fake.changed(1, "e" + index, 1, 2, [{ ...entity, data: { servers: [], switches: [] } }]);
+  await tick();
+  const view = source.forMachine(forgeId);
+  const target = () => ({ connection: view.getConnection(), directory: view.getState()!.mcp! });
+  const first = target();
+  const add = {
+    method: "mcp.add" as const,
+    params: {
+      name: "docs",
+      enabled: false,
+      transport: { kind: "command" as const, command: "sample", args: [], env: {}, secretEnv: [] },
+    },
+  };
+  b.changed(1, "e1", 2, 3, [{ ...entity, seq: 3, data: { servers: [], switches: [] } }]);
+  expect((await view.changeMcp!(first, add)).ok).toBe(false);
+  expect(b.waiting()).not.toContain("mcp.add");
+  await tick();
+  machines.set([{ ...local, selection: 1 }, remote]);
+  const current = target();
+  const sent = view.changeMcp!(current, add);
+  expect(b.requests.at(-1)).toMatchObject({ ...add, options: { connection: 1 } });
+  expect(a.waiting()).not.toContain("mcp.add");
+  machines.set([local, { ...remote, route: 2 }]);
+  b.replyTo("mcp.add", result({}));
+  expect((await sent).ok).toBe(false);
+  expect((await view.changeMcp!(current, add)).ok).toBe(false);
+  expect(b.waiting()).not.toContain("mcp.add");
+});

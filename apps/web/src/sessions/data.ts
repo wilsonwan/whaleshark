@@ -165,6 +165,7 @@ export type ConnectionStatus =
       machine: string | null;
       /** True while a subscription has replied on the current connection. */
       live: boolean;
+      syncFailed?: boolean;
       /** The server on the current connection does not know the directory. */
       tooOld: boolean;
     };

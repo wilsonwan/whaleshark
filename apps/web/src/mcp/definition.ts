@@ -28,12 +28,12 @@ export function origin(address: string) {
 export function save(next: McpDefinition, old?: McpServer): Change | undefined {
   if (!old) return { method: "mcp.add", params: next };
   const { name, enabled, transport } = next;
-  const before = definition(old);
+  const before = mcpDefinitionSchema.safeParse(definition(old));
   const changes = {
     ...(name !== old.name && { name }),
     ...(enabled !== old.enabled && { enabled }),
-    ...(JSON.stringify(mcpDefinitionSchema.parse(before).transport) !==
-      JSON.stringify(transport) && { transport }),
+    ...((!before.success ||
+      JSON.stringify(before.data.transport) !== JSON.stringify(transport)) && { transport }),
   };
   if (Object.keys(changes).length)
     return { method: "mcp.update", params: { id: old.id, ...changes } };

@@ -1,3 +1,4 @@
+import { McpPage } from "../mcp/McpPage";
 import { useSource } from "../sessions/data";
 import { Button } from "@base-ui/react/button";
 import { useRef, useState } from "react";
@@ -55,6 +56,7 @@ export const settingsCategories: readonly Category[] = [
       { id: "projects", title: "Projects", render: () => <ProjectsPage /> },
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
+      { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
     ],
   },
   { title: "Activity", pages: [{ id: "usage", title: "Usage", render: () => <UsagePage /> }] },

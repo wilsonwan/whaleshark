@@ -34,6 +34,7 @@ const absent: ConnectionStatus = {
 
 type Receive = (item: Notification, first: boolean) => void;
 interface Part extends ArchivePart {
+  directory?: { raw: Directory; qualified: Directory };
   route?: number;
   stop: () => void;
   stopNotifications?: () => void;
@@ -54,19 +55,17 @@ export function mergedSource(
 ) {
   const slots = new FollowSlots();
   const parts = new Map<string, Part>();
-  const directories = new WeakMap<Directory, Directory>();
   function translatedDirectory(part: Part, raw: Directory) {
-    let result = directories.get(raw);
-    if (!result) {
-      result = {
+    if (part.directory?.raw !== raw) {
+      const qualified = {
         servers: raw.servers,
         switches: raw.switches.map((row) =>
           row.scope === "project" ? { ...row, id: part.translate.key(row.id) } : row,
         ),
       };
-      directories.set(raw, result);
+      part.directory = { raw, qualified };
     }
-    return result;
+    return part.directory.qualified;
   }
   const views = new Map<string, SessionSource>();
   let rows: readonly MachineSummary[] = [];
@@ -354,10 +353,12 @@ export function mergedSource(
           return failed(stale);
         if (action.method === "mcp.setSwitch" && action.params.scope === "project") {
           const parsed = splitId(action.params.id);
+          const project = part.source.getState()?.projects.find((row) => row.id === parsed?.id);
           if (
             !parsed ||
             parsed.machine !== id ||
-            !part.source.getState()?.projects.some((row) => row.id === parsed.id)
+            !project ||
+            !getState()?.projects.includes(part.translate.project(project))
           )
             return failed(stale);
           action = { ...action, params: { ...action.params, id: parsed.id } };
