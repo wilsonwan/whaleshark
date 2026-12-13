@@ -116,6 +116,8 @@ describe("the queue, models and compaction through a real server", () => {
       commands: true,
       images: true,
       files: true,
+      subagents: true,
+      stopSubagent: true,
     });
     expect(agents.value.find((agent) => agent.id === "claudecode")?.capabilities).toEqual({
       steer: true,
@@ -125,6 +127,8 @@ describe("the queue, models and compaction through a real server", () => {
       commands: true,
       images: true,
       files: true,
+      subagents: true,
+      stopSubagent: true,
     });
 
     expect(await source.listModels("fake")).toEqual({

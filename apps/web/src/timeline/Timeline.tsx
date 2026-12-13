@@ -4,19 +4,22 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { useSource } from "../sessions/data";
+import { capabilitiesOf, useCapabilities } from "../new-session/agents";
+import { useConnection, useSource, type SessionSource } from "../sessions/data";
+import { SubagentStopContext } from "./SubagentLine";
 import type { Session } from "../sessions/model";
 import { openFeed, type Feed, type FeedView } from "./feed";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { isLine, isTurnPart, showsHeader, TimelineEntry, WorkingIndicator } from "./Items";
-import type { TimelineItem } from "./model";
+import type { SubagentItem, TimelineItem } from "./model";
 import { emptyTimeline } from "./merge";
 
 /** How long after a wheel, key or touch a scroll counts as the user's own. */
@@ -28,30 +31,66 @@ const announcementsKept = 3;
 /** Reads the open session's timeline through a feed, for as long as the view shows it. */
 function useFeed(session: string) {
   const source = useSource();
-  const [view, setView] = useState<FeedView>({
-    timeline: emptyTimeline,
-    loadingOlder: false,
-    reloads: 0,
-  });
+  const [held, setHeld] = useState<{
+    source: SessionSource;
+    session: string;
+    feed: Feed;
+    view: FeedView;
+  } | null>(null);
   const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
-  const feed = useRef<Feed | null>(null);
+
   useEffect(() => {
     let key = 0;
     const opened = openFeed(source, session, {
       announce: (text) =>
         setSaid((list) => [...list, { key: ++key, text }].slice(-announcementsKept)),
     });
-    feed.current = opened;
-    const unsubscribe = opened.subscribe(() => setView(opened.getView()));
-    setView(opened.getView());
+    const update = () => setHeld({ source, session, feed: opened, view: opened.getView() });
+    const unsubscribe = opened.subscribe(update);
+    update();
     return () => {
       unsubscribe();
       opened.close();
-      feed.current = null;
     };
   }, [source, session]);
-  const loadOlder = useCallback(() => feed.current?.loadOlder(), []);
-  return { view, said, loadOlder };
+  const current = held?.source === source && held.session === session ? held : null;
+  const feed = current?.feed;
+  const view = current?.view ?? { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
+  const loadOlder = useCallback(() => feed?.loadOlder(), [feed]);
+  return { view, feed, said, loadOlder };
+}
+
+function useSubagentStop({ id, agent }: Session, feed: Feed | undefined, reloads: number) {
+  const source = useSource();
+  const connection = useConnection();
+  const { stopSubagent } = useCapabilities(source, agent);
+  return useMemo(() => {
+    if (!feed) return null;
+    let route: [string, number] | null = null;
+    if (connection.source === "server") {
+      if (connection.state.state !== "connected") return null;
+      route = [connection.state.machine, connection.state.connection];
+    }
+    return {
+      key: JSON.stringify([id, agent, route, reloads]),
+      enabled: stopSubagent && (connection.source !== "server" || connection.live),
+      stop(item: SubagentItem) {
+        const latest = feed.latest(item.id);
+        const current = source.getState()?.sessions.find((session) => session.id === id);
+        if (
+          source.getConnection() !== connection ||
+          current?.agent !== agent ||
+          !capabilitiesOf(source, agent).stopSubagent ||
+          feed.getView().reloads !== reloads ||
+          latest?.kind !== "subagent" ||
+          latest.status !== "running" ||
+          latest.seq !== item.seq
+        )
+          return;
+        return source.stopSubagent(id, item.id);
+      },
+    };
+  }, [source, connection, id, agent, stopSubagent, feed, reloads]);
 }
 
 function useToday() {
@@ -94,7 +133,8 @@ export interface TimelineHandle {
 
 /** The open session's conversation. It fills the session view's body and scrolls on its own. */
 export function Timeline({ session, handle }: { session: Session; handle?: Ref<TimelineHandle> }) {
-  const { view, said, loadOlder } = useFeed(session.id);
+  const { view, feed, said, loadOlder } = useFeed(session.id);
+  const stop = useSubagentStop(session, feed, view.reloads);
   const { items, loaded } = view.timeline;
   const now = useToday();
   const working = session.state === "working" || session.hold !== null;
@@ -364,15 +404,17 @@ export function Timeline({ session, handle }: { session: Session; handle?: Ref<T
             ) : null}
             <KeepInPlaceContext.Provider value={keepInPlace}>
               <ScrollRootContext.Provider value={scrollRoot}>
-                {drawnItems(items).map(({ item, header, tight }) => (
-                  <TimelineEntry
-                    key={item.id}
-                    item={item}
-                    header={header}
-                    tight={tight}
-                    now={now}
-                  />
-                ))}
+                <SubagentStopContext.Provider value={stop}>
+                  {drawnItems(items).map(({ item, header, tight }) => (
+                    <TimelineEntry
+                      key={item.id}
+                      item={item}
+                      header={header}
+                      tight={tight}
+                      now={now}
+                    />
+                  ))}
+                </SubagentStopContext.Provider>
               </ScrollRootContext.Provider>
             </KeepInPlaceContext.Provider>
             {indicator}
