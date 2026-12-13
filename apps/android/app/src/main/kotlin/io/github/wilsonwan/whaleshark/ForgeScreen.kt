@@ -102,14 +102,19 @@ internal fun ForgeScreen(
             val name = projects.find { it.id == store.project }?.name.orEmpty()
             Box(Modifier.weight(1f)) {
                 ForgeButton("$name · ${view.login.orEmpty()}", "forge-choose") {
-                    project = null
-                    nav.close()
+                    store.leaving {
+                        project = null
+                        nav.close()
+                    }
                 }
             }
             Action("Refresh", "forge-refresh", online && Part.ACCOUNT !in view.busy, store::refresh)
         }
         ForgeStatus(store, view, Part.ACCOUNT, online)
         ForgeActions(store, view) { active() && nav.store === store }
+        val positions = retain(store, view.item, view.tab) { mutableMapOf<String, LazyListState>() }
+        val folded = retain(store, view.item, view.version) { mutableStateMapOf<String, Boolean>() }
+        val diffPosition = retain(store, view.selection.path) { LazyListState() }
         if (view.form != null) return@Column
         val list: @Composable () -> Unit = { ForgeList(nav, store, view, enabled) }
         if (view.item == null) list()
@@ -124,14 +129,22 @@ internal fun ForgeScreen(
                         proposal.active = { active() && nav.store === store }
                         proposal.opened = create
                     }
-                    ForgeDetailPane(store, view, enabled, proposal) {
+                    ForgeDetailPane(
+                        store,
+                        view,
+                        enabled,
+                        proposal,
+                        positions,
+                        folded,
+                        diffPosition,
+                    ) {
                         if (
                             active() &&
                                 nav.store === store &&
                                 store.current() &&
                                 view.version == store.state.value.version
                         )
-                            linked(it)
+                            store.leaving { linked(it) }
                     }
                 }
             }

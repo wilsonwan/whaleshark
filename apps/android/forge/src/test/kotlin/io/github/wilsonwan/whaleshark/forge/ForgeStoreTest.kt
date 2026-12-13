@@ -2518,6 +2518,62 @@ class ForgeStoreTest {
     @Test
     fun repeatedRefusalsCoverDraftsAndConfirmations() = runTest {
         for (action in ForgeOperation.entries) with(Fixture(this)) {
+            val pullMethod =
+                when (action) {
+                    ForgeOperation.REVIEW -> "review"
+                    ForgeOperation.LINE -> "lineComment"
+                    ForgeOperation.REPLY -> "reply"
+                    ForgeOperation.RESOLVE,
+                    ForgeOperation.UNRESOLVE -> "resolveThread"
+                    ForgeOperation.DRAFT,
+                    ForgeOperation.READY -> "setDraft"
+                    ForgeOperation.MERGE -> "merge"
+                    ForgeOperation.UPDATE -> "updateBranch"
+                    ForgeOperation.ENABLE,
+                    ForgeOperation.DISABLE -> "setAutoMerge"
+                    else -> null
+                }
+            if (pullMethod != null) {
+                pull {
+                    if (action != ForgeOperation.READY) put("state", "open")
+                    put("mergeable", "behind")
+                    put("autoMerge", action == ForgeOperation.DISABLE)
+                    if (action == ForgeOperation.UNRESOLVE) {
+                        val thread =
+                            script
+                                .example("pullRequest")
+                                .getValue("pullRequest")
+                                .jsonObject
+                                .getValue("threads")
+                                .jsonArray
+                                .single()
+                                .jsonObject
+                        putJsonArray("threads") { add(thread.patch { put("resolved", true) }) }
+                    }
+                }
+                open(ForgeTab.PULLS, "42")
+                store.foreground { true }
+                if (action == ForgeOperation.LINE) {
+                    patchLines()
+                    store.choose(view, "old", 5)
+                }
+                val thread =
+                    if (pullMethod in listOf("reply", "resolveThread")) "thread-2" else null
+                repeat(2) {
+                    fake.failNext("forge.$pullMethod", "forge_no_permission", "Denied")
+                    if (view.form == null) {
+                        store.begin(action, view, thread = thread)
+                        view.form?.let {
+                            store.update(it, it.copy(body = "Once", method = "merge"))
+                        }
+                    }
+                    view.form?.let { store.submit(it) }
+                    view.question?.let(store::confirm)
+                    flush()
+                }
+                assertEquals(action.name, 1, calls(pullMethod).size)
+                return@with
+            }
             if (
                 action in listOf(ForgeOperation.CANCEL, ForgeOperation.ALL, ForgeOperation.FAILED)
             ) {
@@ -2632,6 +2688,1447 @@ class ForgeStoreTest {
             store.submit(draft)
             flush()
             assertTrue(calls("addComment").isEmpty())
+        }
+    }
+
+    private fun Fixture.pull(block: JsonObjectBuilder.() -> Unit) {
+        val example = script.example("pullRequest")
+        script.enqueue(
+            "pullRequest",
+            example.patch {
+                put("pullRequest", example.getValue("pullRequest").jsonObject.patch(block))
+            },
+        )
+    }
+
+    private fun Fixture.patchLines() {
+        store.section(PullTab.Files)
+        flush()
+        val result = script.example("fileDiff")
+        script.enqueue(
+            "fileDiff",
+            result.patch {
+                put(
+                    "diff",
+                    result.getValue("diff").jsonObject.patch {
+                        put(
+                            "hunks",
+                            Json.parseToJsonElement(
+                                """[{"oldStart":5,"newStart":10,"lines":[{"kind":"removed","text":"x"},{"kind":"context","text":"y"},{"kind":"added","text":"z"}]}]"""
+                            ),
+                        )
+                    },
+                )
+            },
+        )
+        store.openFile("lib/a")
+        flush()
+        assertNotNull(view.selection.diff)
+    }
+
+    @Test
+    fun lineSelectionRequiresDisplayedCoordinatesAndPostsOnce() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            for ((side, n) in
+                listOf(
+                    "old" to 7L,
+                    "new" to 9L,
+                    "left" to 10L,
+                    "new" to 0L,
+                    "old" to Int.MAX_VALUE + 1L,
+                )) {
+                store.choose(view, side, n)
+                assertNull(view.anchor)
+            }
+            store.choose(view, "old", 5)
+            store.choose(view, "new", 10, true)
+            store.choose(view, "old", 5, true)
+            assertEquals(Anchor("lib/a", "old", 5), view.anchor)
+            store.choose(view, "old", 6, true)
+            assertEquals(Anchor("lib/a", "old", 6, 5), view.anchor)
+            store.choose(view, "new", 10)
+            store.choose(view, "new", 11, true)
+            val draft = form(ForgeOperation.LINE) { copy(body = "Review this") }
+            val held = fake.hold("forge.lineComment")
+            store.submit(draft)
+            store.submit(draft)
+            flush()
+            val sent = calls("lineComment").single()
+            assertEquals(JsonPrimitive("lib/a"), sent["path"])
+            assertEquals(JsonPrimitive("new"), sent["side"])
+            assertEquals(JsonPrimitive(10), sent["startLine"])
+            assertEquals(JsonPrimitive(11), sent["line"])
+            assertEquals(JsonPrimitive("a".repeat(40)), sent["commit"])
+            held.complete(Unit)
+            flush()
+            assertEquals(2, calls("pullRequest").size)
+            assertEquals(
+                "Review this\n\n$FORGE_FOOTER",
+                view.selection.pull!!.threads.last().comments.single().body,
+            )
+            assertNull(view.form)
+            store.back()
+            store.choose(view, "new", 1)
+            assertNull(view.anchor)
+        }
+    }
+
+    @Test
+    fun pendingReviewSurvivesDismissalReconnectAndHeadChange() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "new", 10)
+            store.pend(form(ForgeOperation.LINE) { copy(body = "Pending") })
+            assertTrue(calls("lineComment").isEmpty())
+            store.back()
+            var left = false
+            for (leave in
+                listOf<() -> Unit>(
+                    { store.back() },
+                    { store.select(ForgeTab.RUNS) },
+                    { store.open("43") },
+                    { store.search("other") },
+                    { store.leaving { left = true } },
+                )) {
+                leave()
+                assertTrue(view.leaving)
+                store.back()
+                assertFalse(left)
+                assertEquals("Pending", store.work.pendingReview!!.lines.single().line.body)
+            }
+            fake.drop()
+            flush()
+            fake.connect()
+            flush()
+            pull { put("headCommit", "b".repeat(64)) }
+            store.refresh()
+            flush()
+            assertNull(view.selection.diff)
+            val old = form(ForgeOperation.REVIEW) { copy(body = "Overall") }
+            assertEquals("a".repeat(40), old.commit)
+            store.submit(old)
+            flush()
+            assertTrue(calls("review").isEmpty())
+            store.cancelForm()
+            patchLines()
+            store.choose(view, "old", 5)
+            val next = form(ForgeOperation.REVIEW) { copy(commit = view.inspected) }
+            assertNotNull(next.problem(view))
+            val revised =
+                next.copy(
+                    lines = listOf(PendingLine(next.commit!!, ReviewLine(view.anchor!!, "Pending")))
+                )
+            store.update(next, revised)
+            val final = view.form!!
+            val gate = fake.hold("forge.review")
+            store.submit(final)
+            store.submit(final)
+            flush()
+            assertTrue(calls("lineComment").isEmpty())
+            val sent = calls("review").single()
+            assertEquals(JsonPrimitive("b".repeat(64)), sent["commit"])
+            assertEquals(JsonPrimitive("Overall"), sent["body"])
+            val line = sent.getValue("comments").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(5), line["line"])
+            assertEquals(JsonPrimitive("Pending"), line["body"])
+            gate.complete(Unit)
+            flush()
+            assertNull(store.work.pendingReview)
+            assertEquals("Overall\n\n$FORGE_FOOTER", script.reviewBody)
+        }
+    }
+
+    @Test
+    fun pendingReviewLimitIsSharedAndUncertainSubmissionCannotReplay() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "new", 11)
+            val draft = form(ForgeOperation.REVIEW) { copy(body = "Text") }
+            val line = PendingLine(draft.commit!!, ReviewLine(view.anchor!!, "Body"))
+            store.update(draft, draft.copy(lines = List(50) { line }))
+            val review = view.form!!
+            assertEquals(50, review.lines.size)
+            assertNull(store.work.save(review.copy(lines = List(51) { line })))
+            assertNull(
+                store.work.save(
+                    review.copy(key = review.key.copy(place = review.place.copy(item = "43")))
+                )
+            )
+            store.cancelForm()
+            store.pend(form(ForgeOperation.LINE) { copy(body = "51") })
+            assertTrue(view.notice!!.contains("50"))
+            store.cancelForm()
+            script.enqueue("review", buildJsonObject {})
+            store.submit(form(ForgeOperation.REVIEW))
+            flush()
+            assertTrue(view.stale)
+            assertTrue(view.notice!!.contains("may have happened"))
+            store.refresh()
+            flush()
+            store.submit(view.form!!)
+            flush()
+            assertEquals(1, calls("review").size)
+            assertEquals(50, view.form!!.lines.size)
+            store.back()
+            store.back()
+            store.back()
+            store.answerLeave(true)
+            assertNull(store.work.pendingReview)
+            assertNull(view.item)
+        }
+    }
+
+    @Test
+    fun reviewPermissionIsIndependentAndApprovalMayBeEmpty() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val review = form(ForgeOperation.REVIEW) { copy(event = "approve") }
+            store.submit(review)
+            flush()
+            assertTrue(calls("review").isEmpty())
+            pull {
+                putJsonObject("viewer") {
+                    put("canEdit", false)
+                    put("canReview", true)
+                    put("canMerge", false)
+                }
+            }
+            store.refresh()
+            flush()
+            assertFalse(view.offers(ForgeOperation.MERGE))
+            assertFalse(view.offers(ForgeOperation.EDIT))
+            fake.failNext(
+                "forge.review",
+                "forge_forbidden",
+                "Cannot approve your own pull request.",
+            )
+            store.submit(review)
+            flush()
+            assertTrue(view.notice!!.contains("own pull request"))
+            time.testScheduler.advanceTimeBy(401)
+            store.submit(review)
+            flush()
+            assertEquals(FORGE_FOOTER, script.reviewBody)
+            assertEquals(JsonPrimitive(""), calls("review").last()["body"])
+        }
+    }
+
+    @Test
+    fun threadActionsOnlyUseCurrentThreadAndPermissions() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            for (id in listOf("review_1", "missing", "thread-2!")) {
+                store.begin(ForgeOperation.REPLY, view, thread = id)
+                assertNull(view.form)
+            }
+            store.begin(ForgeOperation.REPLY, view, thread = "thread-2")
+            store.update(view.form!!, view.form!!.copy(body = "Reply"))
+            store.submit(view.form!!)
+            flush()
+            assertEquals(JsonPrimitive("thread-2"), calls("reply").single()["thread"])
+            assertEquals(
+                "Reply\n\n$FORGE_FOOTER",
+                view.selection.pull!!.threads.single().comments.last().body,
+            )
+            for (action in listOf(ForgeOperation.RESOLVE, ForgeOperation.UNRESOLVE)) {
+                time.testScheduler.advanceTimeBy(401)
+                store.begin(action, view, thread = "thread-2")
+                flush()
+                assertEquals(
+                    action == ForgeOperation.RESOLVE,
+                    view.selection.pull!!.threads.single().resolved,
+                )
+            }
+            val thread = view.selection.pull!!.threads.single()
+            assertFalse(
+                view.selection.pull!!
+                    .copy(threads = listOf(thread.copy(canReply = false)))
+                    .offers(ForgeOperation.REPLY, thread.id)
+            )
+            assertFalse(
+                view.selection.pull!!
+                    .copy(threads = listOf(thread.copy(canResolve = false)))
+                    .offers(ForgeOperation.RESOLVE, thread.id)
+            )
+        }
+    }
+
+    @Test
+    fun mergeMethodsConfirmationAndHeadGuards() = runTest {
+        for (method in listOf("merge", "squash", "rebase")) with(Fixture(this)) {
+            pull {
+                put("state", "open")
+                put("mergeable", "unknown")
+            }
+            open(ForgeTab.PULLS, "42")
+            val draft =
+                form(ForgeOperation.MERGE) {
+                    copy(method = method, title = " Title ", body = "Message")
+                }
+            store.submit(draft)
+            val q = view.question!!
+            store.dismissQuestion()
+            store.confirm(q)
+            flush()
+            assertTrue(calls("merge").isEmpty())
+            store.submit(draft)
+            val confirm = view.question!!
+            store.confirm(confirm)
+            store.confirm(confirm)
+            flush()
+            val params = calls("merge").single()
+            assertEquals(JsonPrimitive(method), params["method"])
+            assertEquals(JsonPrimitive("a".repeat(40)), params["expectedHead"])
+            assertEquals(if (method == "rebase") null else JsonPrimitive("Title"), params["title"])
+            assertEquals(
+                if (method == "rebase") null else JsonPrimitive("Message"),
+                params["message"],
+            )
+            assertTrue(view.notice!!.contains("a".repeat(40)))
+            assertFalse(view.offers(ForgeOperation.CLOSE))
+            assertFalse(view.offers(ForgeOperation.REOPEN))
+        }
+    }
+
+    @Test
+    fun draftBranchAutomaticMergingAndCloseReopen() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            for (action in listOf(ForgeOperation.READY, ForgeOperation.DRAFT)) {
+                time.testScheduler.advanceTimeBy(401)
+                store.begin(action, view)
+                flush()
+                assertEquals(
+                    JsonPrimitive(action == ForgeOperation.DRAFT),
+                    calls("setDraft").last()["draft"],
+                )
+            }
+            pull {
+                put("state", "open")
+                put("mergeable", "behind")
+            }
+            store.refresh()
+            flush()
+            store.begin(ForgeOperation.UPDATE, view)
+            flush()
+            assertEquals("Updating the branch on GitHub.", view.notice)
+            assertEquals(
+                JsonPrimitive("a".repeat(40)),
+                calls("updateBranch").single()["expectedHead"],
+            )
+            store.submit(form(ForgeOperation.ENABLE) { copy(method = "squash") })
+            flush()
+            assertTrue(view.notice!!.contains("squash"))
+            assertTrue(view.offers(ForgeOperation.DISABLE))
+            time.testScheduler.advanceTimeBy(401)
+            store.begin(ForgeOperation.DISABLE, view)
+            flush()
+            val disabled = calls("setAutoMerge").last()
+            assertFalse("method" in disabled || "expectedHead" in disabled)
+            store.begin(ForgeOperation.CLOSE, view)
+            assertTrue(calls("setPullRequestState").isEmpty())
+            store.confirm(view.question!!)
+            flush()
+            time.testScheduler.advanceTimeBy(401)
+            store.begin(ForgeOperation.REOPEN, view)
+            flush()
+            assertEquals(
+                listOf("closed", "open"),
+                calls("setPullRequestState").map { it.getValue("state").jsonPrimitive.content },
+            )
+        }
+    }
+
+    @Test
+    fun changedHeadOrConnectionRetiresEveryGuardedActionBeforeWorker() = runTest {
+        for ((action, name) in
+            mapOf(
+                ForgeOperation.MERGE to "merge",
+                ForgeOperation.UPDATE to "updateBranch",
+                ForgeOperation.REVIEW to "review",
+                ForgeOperation.LINE to "lineComment",
+                ForgeOperation.ENABLE to "setAutoMerge",
+            )) for (change in
+            listOf(
+                "connection",
+                "head",
+                "item",
+                "lock",
+                "machine",
+                "project",
+                "epoch",
+                "login",
+                "repository",
+            )) with(Fixture(this)) {
+            pull {
+                put("state", "open")
+                put("mergeable", "behind")
+            }
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            if (action == ForgeOperation.LINE) {
+                patchLines()
+                store.choose(view, "new", 10)
+            }
+            if (action.draft) store.submit(form(action) { copy(method = "merge", body = "Test") })
+            else store.begin(action, view)
+            view.question?.let(store::confirm)
+            assertTrue(store.work.pending.value.isNotEmpty())
+            when (change) {
+                "connection" -> {
+                    fake.drop()
+                    fake.connect()
+                }
+                "head" -> {
+                    pull { put("headCommit", "b".repeat(40)) }
+                    store.refresh()
+                }
+                "item" -> store.open("43")
+                "lock" -> store.foreground(null)
+                "machine" -> store.close()
+                "project" -> fake.change(FakeMachine.project(id, "other"))
+                "epoch" -> fake.restart()
+                "login" -> {
+                    script.enqueue(
+                        "account",
+                        script.example("account").patch { put("login", "another") },
+                    )
+                    store.refresh()
+                }
+                "repository" -> {
+                    val page = script.example("pullRequest")
+                    script.enqueue(
+                        "pullRequest",
+                        page.patch {
+                            put(
+                                "repository",
+                                page.getValue("repository").jsonObject.patch {
+                                    put("name", "changed")
+                                },
+                            )
+                        },
+                    )
+                    store.refresh()
+                }
+            }
+            flush()
+            assertTrue("$name $change", calls(name).isEmpty())
+        }
+    }
+
+    @Test
+    fun refusedMergeNeverFallsBackAndUncertainMergeStaysBlocked() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            fake.failNext("forge.merge", "merge_refused", "[reason](https://example.invalid)\u202e")
+            val draft = form(ForgeOperation.MERGE) { copy(method = "merge") }
+            store.submit(draft)
+            store.confirm(view.question!!)
+            flush()
+            assertTrue(view.notice!!.contains("merge_refused"))
+            assertFalse(view.stale)
+            assertTrue(calls("setAutoMerge").isEmpty())
+            time.testScheduler.advanceTimeBy(401)
+            fake.failNext(
+                "forge.merge",
+                "forge_failed",
+                "The pull request may have merged. Load it again.",
+            )
+            store.submit(draft)
+            store.confirm(view.question!!)
+            flush()
+            assertTrue(view.stale)
+            store.refresh()
+            flush()
+            store.submit(view.form!!)
+            assertNull(view.question)
+            assertEquals(2, calls("merge").size)
+        }
+    }
+
+    @Test
+    fun pullEditPreservesLongTitlesAndCutDescriptions() = runTest {
+        with(Fixture(this)) {
+            pull {
+                put("title", "a".repeat(300))
+                put("cut", false)
+            }
+            open(ForgeTab.PULLS, "42")
+            val draft = form(ForgeOperation.EDIT) { copy(body = "My text") }
+            assertNull(draft.problem(view))
+            assertFalse("title" in draft.request().params)
+            pull {
+                put("cut", true)
+                put("updatedAt", 99)
+            }
+            store.refresh()
+            flush()
+            val latest = Original(view.selection.pull!!)
+            assertSame(draft, draft.compare(latest))
+            assertNotNull(draft.problem(view))
+            store.cancelForm(true)
+            val title = form(ForgeOperation.EDIT) { copy(title = " New ") }
+            store.submit(title)
+            flush()
+            val params = calls("editPullRequest").single()
+            assertFalse("body" in params)
+            assertEquals(JsonPrimitive(99), params["expectedUpdatedAt"])
+            assertEquals(JsonPrimitive("New"), params["title"])
+        }
+    }
+
+    @Test
+    fun pullCommentAndReviewKeepNewerTextAndNeverMoveAfterReturn() = runTest {
+        for (action in listOf(ForgeOperation.COMMENT, ForgeOperation.REVIEW)) for (leave in
+            listOf(false, true)) with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val method = if (action == ForgeOperation.COMMENT) "addComment" else "review"
+            val gate = fake.hold("forge.$method")
+            val draft = form(action) { copy(body = "First") }
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(body = "New text"))
+            if (leave) {
+                store.cancelForm()
+                store.open("43")
+                flush()
+                store.open("42")
+                flush()
+                store.begin(action, view)
+                assertNull(view.form)
+            }
+            gate.complete(Unit)
+            flush()
+            assertTrue(view.stale)
+            assertEquals("42", view.item)
+            assertEquals("New text", store.work.drafts.value[draft.key]!!.body)
+            if (leave) assertNull(view.form)
+            store.refresh()
+            flush()
+            assertEquals(1, calls(method).size)
+        }
+    }
+
+    @Test
+    fun pullConflictKeepsTimestampAndRefreshesOnceAndNeverTreatsFailureAsAnEdit() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val draft = form(ForgeOperation.EDIT) { copy(title = "My title") }
+            fake.failNext("forge.editPullRequest", "forge_conflict", "Changed on GitHub")
+            pull {
+                put("updatedAt", 123)
+                put("title", "Server title")
+            }
+            store.submit(draft)
+            flush()
+            assertEquals(2, calls("account").size)
+            assertEquals(2, calls("pullRequest").size)
+            assertEquals(draft.original, view.form!!.original)
+            assertTrue(view.notice!!.contains("Changed on GitHub"))
+            store.submit(view.form!!)
+            flush()
+            assertEquals(1, calls("editPullRequest").size)
+            val current = view.form!!
+            store.update(current, current.compare(Original(view.selection.pull!!)))
+            fake.failNext("forge.pullRequest", "forge_failed", "Unavailable")
+            store.submit(view.form!!)
+            flush()
+            assertEquals(JsonPrimitive(123), calls("editPullRequest").last()["expectedUpdatedAt"])
+            assertEquals("Change saved.", view.notice)
+            assertNotNull(view.errors[Part.DETAIL])
+            assertNull(view.form)
+        }
+    }
+
+    @Test
+    fun mergeChoiceExpiresAndMethodMemoryIsOnlyForOfferedMethods() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val first = form(ForgeOperation.MERGE) { copy(method = "squash", body = "Message") }
+            store.submit(first)
+            val question = view.question!!
+            pull { put("headCommit", "b".repeat(40)) }
+            store.refresh()
+            flush()
+            store.confirm(question)
+            store.submit(first)
+            assertNull(view.question)
+            assertTrue(calls("merge").isEmpty())
+            store.update(first, first.copy(commit = "b".repeat(40), method = ""))
+            val next = view.form!!
+            assertNotNull(next.problem(view))
+            store.update(next, next.copy(method = "squash"))
+            store.submit(view.form!!)
+            store.confirm(view.question!!)
+            flush()
+            assertEquals(JsonPrimitive("Message"), calls("merge").single()["message"])
+            store.back()
+            flush()
+            store.open("43")
+            flush()
+            assertEquals("squash", form(ForgeOperation.MERGE).method)
+            store.cancelForm(true)
+            pull {
+                put("number", 43)
+                put("mergeMethods", JsonArray(listOf(JsonPrimitive("merge"))))
+            }
+            store.refresh()
+            flush()
+            assertEquals("", form(ForgeOperation.MERGE).method)
+        }
+    }
+
+    @Test
+    fun pullPermissionsAndStateGateEachControl() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val original = view.selection.pull!!
+            val open =
+                original.copy(
+                    summary = original.summary.copy(state = "open", mergeable = "unknown")
+                )
+            assertTrue(open.offers(ForgeOperation.MERGE))
+            assertTrue(open.offers(ForgeOperation.ENABLE))
+            assertFalse(open.offers(ForgeOperation.UPDATE))
+            assertFalse(
+                open
+                    .copy(summary = open.summary.copy(mergeable = "clean"))
+                    .offers(ForgeOperation.ENABLE)
+            )
+            for (action in listOf(ForgeOperation.MERGE, ForgeOperation.ENABLE)) {
+                assertFalse(open.copy(mergeMethods = emptyList()).offers(action))
+                assertFalse(open.copy(viewer = open.viewer.copy(canMerge = false)).offers(action))
+            }
+            assertFalse(original.offers(ForgeOperation.UPDATE))
+            assertFalse(original.offers(ForgeOperation.ENABLE))
+            assertFalse(original.offers(ForgeOperation.DRAFT))
+            assertFalse(open.offers(ForgeOperation.READY))
+            assertFalse(open.offers(ForgeOperation.REOPEN))
+            val closed = open.copy(summary = open.summary.copy(state = "closed"))
+            assertFalse(closed.offers(ForgeOperation.CLOSE))
+            assertFalse(closed.offers(ForgeOperation.ENABLE))
+            assertFalse(closed.offers(ForgeOperation.MERGE))
+            assertTrue(closed.offers(ForgeOperation.REOPEN))
+        }
+    }
+
+    @Test
+    fun partialLineAndTimedOutReviewStayDistinctFromRefusal() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "old", 5)
+            fake.failNext(
+                "forge.lineComment",
+                "forge_failed",
+                "Posted the line comment. Load the pull request again.",
+            )
+            store.submit(form(ForgeOperation.LINE) { copy(body = "Posted") })
+            flush()
+            assertNull(view.form)
+            assertTrue(view.notice!!.contains("Posted the line comment"))
+            val draft = form(ForgeOperation.REVIEW) { copy(body = "Review") }
+            fake.failNext("forge.review", "unknown_method", "Missing")
+            store.submit(draft)
+            flush()
+            assertTrue(view.notice!!.contains("Update the server"))
+            time.testScheduler.advanceTimeBy(401)
+            val gate = fake.hold("forge.review")
+            store.submit(draft)
+            flush()
+            time.testScheduler.advanceTimeBy(45000)
+            flush()
+            assertTrue(view.notice!!.contains("may have happened"))
+            gate.complete(Unit)
+            store.refresh()
+            flush()
+            assertEquals("Review", view.form!!.body)
+            store.submit(view.form!!)
+            flush()
+            assertEquals(2, calls("review").size)
+        }
+    }
+
+    @Test
+    fun regressionOppositeControlsShareOneGesture() = runTest {
+        for ((first, second, method) in
+            listOf(
+                Triple(ForgeOperation.READY, ForgeOperation.DRAFT, "setDraft"),
+                Triple(ForgeOperation.RESOLVE, ForgeOperation.UNRESOLVE, "resolveThread"),
+                Triple(ForgeOperation.CLOSE, ForgeOperation.REOPEN, "setPullRequestState"),
+                Triple(ForgeOperation.ENABLE, ForgeOperation.DISABLE, "setAutoMerge"),
+            )) with(Fixture(this)) {
+            if (first == ForgeOperation.ENABLE)
+                pull {
+                    put("state", "open")
+                    put("mergeable", "behind")
+                }
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            fun act(action: ForgeOperation) {
+                store.begin(
+                    action,
+                    view,
+                    thread = if (method == "resolveThread") "thread-2" else null,
+                )
+                view.form?.let {
+                    store.update(it, it.copy(method = "merge"))
+                    store.submit(view.form!!)
+                }
+                view.question?.let(store::confirm)
+                flush()
+            }
+            act(first)
+            time.testScheduler.advanceTimeBy(80)
+            act(second)
+            assertEquals(method, 1, calls(method).size)
+            time.testScheduler.advanceTimeBy(321)
+            act(second)
+            assertEquals(method, 2, calls(method).size)
+            time.testScheduler.advanceTimeBy(80)
+            act(first)
+            assertEquals(method, 2, calls(method).size)
+            assertNull(view.question)
+            assertNull(view.form)
+        }
+    }
+
+    @Test
+    fun regressionReviewUsesSubmittedValues() = runTest {
+        for (edited in listOf(false, true)) with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("forge.review")
+            val draft = form(ForgeOperation.REVIEW) { copy(body = "Once") }
+            store.submit(draft)
+            flush()
+            if (edited) store.update(draft, draft.copy(body = "Other"))
+            store.update(view.form!!, view.form!!.copy(body = "Once", event = "comment"))
+            if (!edited) assertSame(draft, view.form)
+            gate.complete(Unit)
+            flush()
+            time.testScheduler.advanceTimeBy(401)
+            view.form?.let { store.submit(it) }
+            flush()
+            assertEquals(1, calls("review").size)
+            assertNull(view.form)
+            assertNull(store.work.drafts.value[draft.key])
+        }
+    }
+
+    @Test
+    fun regressionUncertainCommentCannotReplayAfterEditingBack() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("forge.addComment")
+            fake.failNext("forge.addComment", "forge_failed", "The change may have happened.")
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "first") }
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(body = "first!"))
+            gate.complete(Unit)
+            flush()
+            store.refresh()
+            flush()
+            time.testScheduler.advanceTimeBy(401)
+            assertEquals("first!", view.form!!.body)
+            store.update(view.form!!, view.form!!.copy(body = "first"))
+            store.cancelForm()
+            store.begin(ForgeOperation.COMMENT, view)
+            store.submit(view.form!!)
+            flush()
+            assertEquals(1, calls("addComment").size)
+            assertNotNull(view.form!!.problem(view))
+            store.update(view.form!!, view.form!!.copy(body = "different"))
+            assertNull(view.form!!.problem(view))
+        }
+    }
+
+    @Test
+    fun regressionChangedHeadBypassesCachedPatch() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            val next = "b".repeat(40)
+            pull { put("headCommit", next) }
+            store.refresh()
+            flush()
+            assertNull(view.inspected)
+            assertNull(view.selection.path)
+            val gate = fake.hold("forge.fileDiff")
+            store.openFile("lib/a")
+            flush()
+            assertNull(view.inspected)
+            assertEquals(JsonPrimitive(true), calls("fileDiff").last()["refresh"])
+            gate.complete(Unit)
+            flush()
+            assertEquals(next, view.inspected)
+        }
+    }
+
+    @Test
+    fun regressionAcceptedReviewOnlyClearsSubmittedLines() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "new", 11)
+            store.pend(form(ForgeOperation.LINE) { copy(body = "Pending") })
+            val gate = fake.hold("forge.review")
+            val draft = form(ForgeOperation.REVIEW) { copy(body = "First") }
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(body = "Second"))
+            gate.complete(Unit)
+            flush()
+            val kept = view.form!!
+            assertEquals("Second", kept.body)
+            assertFalse(kept.sent)
+            assertTrue(kept.lines.isEmpty())
+            assertNull(store.work.pendingReview)
+            store.update(kept, kept.copy(body = "Third"))
+            assertEquals("Third", view.form!!.body)
+        }
+    }
+
+    @Test
+    fun regressionConflictReloadsWhileTyping() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("forge.editPullRequest")
+            fake.failNext("forge.editPullRequest", "forge_conflict", "Another edit")
+            val draft = form(ForgeOperation.EDIT) { copy(title = "First") }
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(title = "Second"))
+            pull {
+                put("updatedAt", 77)
+                put("title", "New")
+            }
+            gate.complete(Unit)
+            flush()
+            assertEquals(2, calls("account").size)
+            assertEquals(2, calls("pullRequest").size)
+            assertEquals(77L, view.selection.pull!!.summary.updatedAt)
+            assertEquals("Second", view.form!!.title)
+            assertEquals(draft.original, view.form!!.original)
+            assertTrue(view.form!!.conflict)
+            assertTrue(view.notice!!.contains("Another edit"))
+        }
+    }
+
+    @Test
+    fun regressionRefusalVisibleWhileTyping() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("forge.review")
+            fake.failNext("forge.review", "forge_forbidden", "Permission changed")
+            val draft = form(ForgeOperation.REVIEW) { copy(body = "First") }
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(body = "Second"))
+            val next = view.form
+            gate.complete(Unit)
+            flush()
+            assertEquals("forge_forbidden · Permission changed", view.notice)
+            assertSame(next, view.form)
+            assertEquals("Second", view.form!!.body)
+        }
+    }
+
+    @Test
+    fun pullActionStateAndPermissionMatrix() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val pull = view.selection.pull!!
+            for (state in listOf("open", "draft", "closed", "merged")) for (permission in
+                listOf(false, true)) for (auto in listOf(false, true)) for (status in
+                listOf("clean", "behind", "unknown")) for (methods in
+                listOf(emptyList(), listOf("merge"))) {
+                val current =
+                    pull.copy(
+                        summary =
+                            pull.summary.copy(state = state, mergeable = status, autoMerge = auto),
+                        mergeMethods = methods,
+                        viewer = PullViewer(permission, permission, !permission),
+                    )
+                val offered = buildSet {
+                    add(ForgeOperation.COMMENT)
+                    add(ForgeOperation.LINE)
+                    add(ForgeOperation.REVIEW)
+                    if (permission) add(ForgeOperation.EDIT)
+                    if (auto) add(ForgeOperation.DISABLE)
+                    if (state == "closed") add(ForgeOperation.REOPEN)
+                    if (state == "draft") add(ForgeOperation.READY)
+                    if (state == "open") {
+                        add(ForgeOperation.DRAFT)
+                        if (status == "behind") add(ForgeOperation.UPDATE)
+                        if (permission && methods.isNotEmpty() && !auto && status != "clean")
+                            add(ForgeOperation.ENABLE)
+                    }
+                    if (state == "draft" || state == "open") {
+                        add(ForgeOperation.CLOSE)
+                        if (permission && methods.isNotEmpty()) add(ForgeOperation.MERGE)
+                    }
+                }
+                assertEquals(
+                    "$state $permission $auto $status $methods",
+                    offered,
+                    ForgeOperation.entries.filter { current.offers(it) }.toSet(),
+                )
+            }
+            val original = pull.threads.single()
+            for (reply in listOf(false, true)) for (resolve in listOf(false, true)) for (resolved in
+                listOf(false, true)) {
+                val thread =
+                    original.copy(canReply = reply, canResolve = resolve, resolved = resolved)
+                val current = pull.copy(threads = listOf(thread))
+                assertEquals(reply, current.offers(ForgeOperation.REPLY, thread.id))
+                assertEquals(
+                    resolve && !resolved,
+                    current.offers(ForgeOperation.RESOLVE, thread.id),
+                )
+                assertEquals(
+                    resolve && resolved,
+                    current.offers(ForgeOperation.UNRESOLVE, thread.id),
+                )
+                for (action in
+                    listOf(
+                        ForgeOperation.REPLY,
+                        ForgeOperation.RESOLVE,
+                        ForgeOperation.UNRESOLVE,
+                    )) {
+                    assertFalse(current.offers(action, "review_1"))
+                    assertFalse(
+                        current.copy(threads = listOf(thread, thread)).offers(action, thread.id)
+                    )
+                    assertFalse(
+                        current
+                            .copy(threads = listOf(thread.copy(id = "bad!")))
+                            .offers(action, "bad!")
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun pullFormBoundariesAndOmittedFields() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val pull = view.selection.pull!!
+            val shown =
+                view.copy(
+                    selection =
+                        view.selection.copy(pull = pull.copy(viewer = PullViewer(true, true, true)))
+                )
+            val head = pull.summary.headCommit
+            val anchor = Anchor("lib/a", "new", 1)
+            val title = "🐳".repeat(256)
+            val description = "🐳".repeat(65536)
+            val comment = "🐳".repeat(65503)
+            fun draft(action: ForgeOperation) =
+                ForgeForm(FormKey(store.place()!!, action), commit = head)
+            fun bad(form: ForgeForm) {
+                assertNotNull(form.action.name, form.problem(shown))
+            }
+            fun good(form: ForgeForm) {
+                assertNull(form.action.name, form.problem(shown))
+            }
+            val line = draft(ForgeOperation.LINE).copy(anchor = anchor, body = comment)
+            good(line)
+            bad(line.copy(anchor = null))
+            bad(line.copy(anchor = anchor.copy(line = 0)))
+            assertNotNull(line.problem(shown.copy(anchor = anchor.copy(line = 2))))
+            assertNull(line.problem(shown.copy(anchor = anchor)))
+            val pending = PendingLine(head, ReviewLine(anchor, "Text"))
+            val review = draft(ForgeOperation.REVIEW).copy(body = comment)
+            val approval = review.copy(event = "approve", body = "")
+            good(approval)
+            good(review.copy(event = "request-changes"))
+            bad(review.copy(event = "other"))
+            bad(review.copy(body = ""))
+            bad(approval.copy(event = "request-changes"))
+            bad(approval.copy(body = " "))
+            bad(approval.copy(body = FORGE_FOOTER))
+            good(review.copy(lines = List(50) { pending }))
+            bad(review.copy(lines = List(51) { pending }))
+            bad(review.copy(lines = listOf(pending.copy(commit = "b".repeat(40)))))
+            bad(
+                review.copy(
+                    lines = listOf(pending.copy(line = ReviewLine(anchor.copy(side = "both"), "x")))
+                )
+            )
+            bad(review.copy(lines = listOf(pending.copy(line = ReviewLine(anchor, " ")))))
+            bad(review.copy(sent = true))
+            bad(review.copy(refusals = mapOf("pending-0" to "Too long")))
+            assertNotNull(approval.problem(view))
+            assertNotNull(review.copy(event = "request-changes").problem(view))
+            assertNotNull(review.problem(shown.copy(selection = Selection())))
+            for (form in
+                listOf(
+                    review,
+                    line,
+                    draft(ForgeOperation.COMMENT),
+                    draft(ForgeOperation.REPLY)
+                        .copy(key = FormKey(store.place()!!, ForgeOperation.REPLY, "thread-2")),
+                )) {
+                good(form.copy(body = comment))
+                for (text in listOf(comment + " ", "x\u0000", "\u0007", " ", FORGE_FOOTER)) bad(
+                    form.copy(body = text)
+                )
+            }
+            val edit =
+                draft(ForgeOperation.EDIT)
+                    .copy(
+                        original = Original(pull),
+                        title = pull.summary.title,
+                        body = if (pull.cut) "" else pull.body,
+                    )
+            bad(edit)
+            val merge = draft(ForgeOperation.MERGE).copy(method = "squash")
+            for (form in listOf(merge, edit)) {
+                good(form.copy(title = title))
+                for (value in listOf(" ", "x\n", "x\u0000", title + "x")) bad(
+                    form.copy(title = value)
+                )
+                if (form === merge || !pull.cut) {
+                    good(form.copy(body = description))
+                    bad(form.copy(body = description + " "))
+                    bad(form.copy(body = "x\u0000"))
+                }
+            }
+            val cut = pull.copy(cut = true)
+            val cutEdit = edit.copy(original = Original(cut), title = "New", body = "")
+            val cutView = shown.copy(selection = shown.selection.copy(pull = cut))
+            assertNull(cutEdit.problem(cutView))
+            assertNotNull(cutEdit.copy(body = "cut").problem(cutView))
+            assertFalse("body" in cutEdit.request().params)
+            bad(edit.copy(title = "New", conflict = true))
+            bad(edit.copy(title = "New", original = Original(pull).copy(updatedAt = 99)))
+            val enable = draft(ForgeOperation.ENABLE).copy(method = "merge")
+            val open =
+                shown.copy(
+                    selection =
+                        shown.selection.copy(
+                            pull =
+                                pull.copy(
+                                    summary =
+                                        pull.summary.copy(state = "open", mergeable = "unknown")
+                                )
+                        )
+                )
+            assertNull(enable.problem(open))
+            assertNotNull(enable.copy(method = "").problem(open))
+            bad(merge.copy(method = "other"))
+            for (form in listOf(line, review, merge, enable, draft(ForgeOperation.UPDATE))) {
+                val behind =
+                    open.copy(
+                        selection =
+                            open.selection.copy(
+                                pull =
+                                    open.selection.pull!!.copy(
+                                        summary =
+                                            pull.summary.copy(state = "open", mergeable = "behind"),
+                                        viewer = PullViewer(true, true, true),
+                                    )
+                            )
+                    )
+                assertNull(form.problem(behind))
+                assertNotNull(form.copy(commit = null).problem(behind))
+                assertNotNull(form.copy(commit = "b".repeat(40)).problem(behind))
+            }
+            for (method in listOf("merge", "squash", "rebase")) for (t in
+                listOf("", " Title ")) for (message in listOf("", " Details ")) {
+                val params = merge.copy(method = method, title = t, body = message).request().params
+                assertEquals(
+                    if (method != "rebase" && t.isNotEmpty()) JsonPrimitive("Title") else null,
+                    params["title"],
+                )
+                assertEquals(
+                    if (method != "rebase" && message.isNotEmpty()) JsonPrimitive(message)
+                    else null,
+                    params["message"],
+                )
+            }
+        }
+    }
+
+    @Test
+    fun pullConfirmationAndDispatchRequireTheExactView() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val merge = form(ForgeOperation.MERGE) { copy(method = "merge") }
+            val place = merge.place
+            val stale = view.copy()
+            store.submit(merge, stale)
+            store.submit(merge.copy())
+            assertNull(view.question)
+            store.work.start(place)
+            store.submit(merge)
+            assertNull(view.question)
+            store.work.finish(place)
+            store.submit(merge)
+            val q = view.question!!
+            store.submit(merge)
+            assertSame(q, view.question)
+            assertTrue(store.eligible(q))
+            assertFalse(store.eligible(q, view.copy(leaving = true)))
+            assertFalse(store.eligible(q, view.copy(form = merge.copy())))
+            val pull = view.selection.pull!!
+            assertFalse(
+                store.eligible(q, view.copy(selection = view.selection.copy(pull = pull.copy())))
+            )
+            val denied = pull.copy(viewer = pull.viewer.copy(canMerge = false))
+            val request =
+                Submission(
+                    merge,
+                    q.connection,
+                    q.version,
+                    null,
+                    null,
+                    q.foreground,
+                    q.visit,
+                    denied,
+                )
+            assertFalse(
+                store.eligible(request, view.copy(selection = view.selection.copy(pull = denied)))
+            )
+            store.work.start(place)
+            store.confirm(q)
+            flush()
+            assertTrue(calls("merge").isEmpty())
+            store.work.finish(place)
+            store.submit(merge)
+            val second = view.question!!
+            store.work.discard(merge)
+            store.confirm(second)
+            assertTrue(view.notice!!.contains("expired"))
+            assertTrue(store.work.pending.value.isEmpty())
+            store.cancelForm()
+            store.submit(ForgeForm(FormKey(place, ForgeOperation.READY)))
+            flush()
+            assertTrue(calls("setDraft").isEmpty())
+            store.begin(ForgeOperation.CLOSE, view)
+            val close = view.question!!
+            assertTrue(store.eligible(close))
+            store.begin(ForgeOperation.COMMENT, view)
+            assertNull(view.form)
+            store.comments()
+            flush()
+            assertNull(view.question)
+            store.confirm(close)
+            assertTrue(calls("setPullRequestState").isEmpty())
+        }
+    }
+
+    @Test
+    fun lineSelectionAndPendingRequireTheDisplayedPatchAndDraft() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            store.begin(ForgeOperation.LINE, view)
+            assertNull(view.form)
+            assertFalse(store.canChoose(view))
+            patchLines()
+            val s = view.selection
+            val diff = s.diff!!
+            assertTrue(store.canChoose(view))
+            for (bad in
+                listOf(
+                    view.copy(stale = true),
+                    view.copy(leaving = true),
+                    view.copy(busy = setOf(Part.DIFF)),
+                    view.copy(errors = mapOf(Part.DIFF to SessionResult.Failure("No patch"))),
+                    view.copy(selection = s.copy(diff = diff.copy(hidden = "binary"))),
+                    view.copy(selection = s.copy(path = "src/a")),
+                )) assertFalse(store.canChoose(bad))
+            val first = Anchor("lib/a", "new", 10)
+            for (invalid in
+                listOf(
+                    null,
+                    first.copy(path = "src/a"),
+                    first.copy(side = "old"),
+                    first.copy(line = 11),
+                )) assertNull(view.copy(anchor = invalid).lineAnchor("new", 11, true))
+            assertEquals(
+                Anchor("lib/a", "new", 11, 10),
+                view.copy(anchor = first).lineAnchor("new", 11, true),
+            )
+            val limit = Int.MAX_VALUE.toLong()
+            val high =
+                diff.diff.copy(
+                    hunks =
+                        listOf(
+                            Hunk(
+                                1,
+                                limit,
+                                listOf(
+                                    DiffLine(LineKind.ADDED, "a"),
+                                    DiffLine(LineKind.ADDED, "b"),
+                                ),
+                            )
+                        )
+                )
+            val boundary = view.copy(selection = s.copy(diff = diff.copy(diff = high)))
+            assertEquals(Int.MAX_VALUE, boundary.lineAnchor("new", limit, false)!!.line)
+            assertNull(boundary.lineAnchor("new", limit + 1, false))
+            assertNull(boundary.lineAnchor("old", 1, false))
+            store.choose(view.copy(), "new", 10)
+            assertNull(view.anchor)
+            store.begin(ForgeOperation.CLOSE, view)
+            store.choose(view, "new", 10)
+            assertNull(view.anchor)
+            store.dismissQuestion()
+            store.choose(view, "new", 10)
+            val draft = form(ForgeOperation.LINE)
+            store.choose(view, "old", 5)
+            assertEquals(first, view.anchor)
+            store.pend(draft)
+            assertNull(store.work.pendingReview)
+            store.update(draft, draft.copy(body = "Line"))
+            val line = view.form!!
+            store.pend(line.copy())
+            assertNull(store.work.pendingReview)
+            store.work.start(line.place)
+            store.pend(line)
+            store.cancelForm(true)
+            assertSame(line, view.form)
+            store.work.finish(line.place)
+            store.work.cooling.value = setOf(fake)
+            store.pend(line)
+            assertSame(line, view.form)
+            store.work.cooling.value = emptySet()
+            store.work.discard(line)
+            store.pend(line)
+            assertNull(store.work.pendingReview)
+            store.cancelForm()
+            store.pend(form(ForgeOperation.COMMENT) { copy(body = "Conversation") })
+            assertNull(store.work.pendingReview)
+        }
+    }
+
+    @Test
+    fun pendingLinesRejectAnotherReviewOrHeadAndRetireWithTheirMachine() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "old", 5)
+            val line = form(ForgeOperation.LINE) { copy(body = "Line") }
+            val work = store.work
+            val key = FormKey(line.place, ForgeOperation.REVIEW)
+            val review = ForgeForm(key, commit = line.commit)
+            val pending = PendingLine(line.commit!!, ReviewLine(line.anchor!!, "First"))
+            val other = key.copy(place = line.place.copy(item = "43"))
+            assertNull(work.save(line.copy(lines = listOf(pending))))
+            for ((bad, message) in
+                listOf(
+                    review.copy(key = other, lines = listOf(pending)) to "Return",
+                    review.copy(sent = true) to "previous review",
+                    review.copy(commit = "c".repeat(40)) to "Compare",
+                    review.copy(lines = List(50) { pending }) to "50",
+                )) {
+                val saved = work.save(bad)!!
+                store.pend(line)
+                assertTrue(view.notice!!.contains(message))
+                assertSame(line, view.form)
+                assertSame(saved, work.drafts.value[bad.key])
+                work.discard(saved)
+            }
+            work.save(review.copy(lines = List(49) { pending }))
+            store.pend(line)
+            assertEquals(50, work.pendingReview!!.lines.size)
+            assertTrue(calls("lineComment").isEmpty())
+            val project = line.place.copy(item = null)
+            val different = project.copy(machine = FakeMachine(time.backgroundScope))
+            work.mergeMethods[project] = "merge"
+            work.mergeMethods[different] = "rebase"
+            work.mergeMethods[project.copy(epoch = "expired")] = "squash"
+            work.retire(fake)
+            assertEquals(setOf(project, different), work.mergeMethods.keys)
+            work.retire(fake, true)
+            assertEquals(setOf(different), work.mergeMethods.keys)
+            assertNull(work.pendingReview)
+        }
+    }
+
+    @Test
+    fun draftUpdatesRequireInspectedHeadAndExplicitAnchors() = runTest {
+        for (action in
+            listOf(
+                ForgeOperation.LINE,
+                ForgeOperation.REVIEW,
+                ForgeOperation.MERGE,
+                ForgeOperation.ENABLE,
+            )) with(Fixture(this)) {
+            pull {
+                put("state", "open")
+                put("mergeable", "behind")
+            }
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "new", 10)
+            val draft = form(action) { copy(body = "Old") }
+            val next = "b".repeat(40)
+            pull {
+                put("state", "open")
+                put("mergeable", "unknown")
+                put("headCommit", next)
+            }
+            store.refresh()
+            flush()
+            fun rejected(value: ForgeForm) {
+                store.update(draft, value)
+                assertSame(draft, view.form)
+            }
+            rejected(draft.copy(commit = null))
+            rejected(draft.copy(commit = "c".repeat(40)))
+            store.work.cooling.value = setOf(fake)
+            rejected(draft.copy(commit = next))
+            store.work.cooling.value = emptySet()
+            if (action == ForgeOperation.MERGE || action == ForgeOperation.ENABLE) {
+                rejected(draft.copy(commit = next, method = "merge"))
+                store.update(draft, draft.copy(commit = next))
+                assertEquals(next, view.form!!.commit)
+                return@with
+            }
+            rejected(draft.copy(commit = next))
+            store.cancelForm()
+            patchLines()
+            store.choose(view, "old", 5)
+            store.begin(action, view)
+            val anchor = view.anchor!!
+            if (action == ForgeOperation.LINE) {
+                rejected(draft.copy(commit = next))
+                rejected(draft.copy(anchor = null))
+                rejected(draft.copy(anchor = anchor.copy(line = 6)))
+                store.update(draft, draft.copy(anchor = anchor, commit = next))
+                assertEquals(anchor, view.form!!.anchor)
+            } else {
+                val pending = PendingLine(next, ReviewLine(anchor, "Body"))
+                rejected(draft.copy(lines = listOf(pending.copy(commit = draft.commit!!))))
+                rejected(
+                    draft.copy(
+                        lines =
+                            listOf(
+                                pending.copy(line = ReviewLine(anchor.copy(side = "new"), "Body"))
+                            )
+                    )
+                )
+                store.work.start(draft.place)
+                rejected(draft.copy(lines = listOf(pending)))
+                store.work.finish(draft.place)
+                store.update(draft, draft.copy(commit = next, lines = listOf(pending)))
+                assertEquals(listOf(pending), view.form!!.lines)
+            }
+            assertEquals(next, view.form!!.commit)
+            store.update(draft, draft.copy(body = "Stale"))
+            assertEquals("Old", view.form!!.body)
+        }
+    }
+
+    @Test
+    fun leaveConfirmationRequiresTheSamePendingReviewAndVisit() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            patchLines()
+            store.choose(view, "new", 10)
+            store.pend(form(ForgeOperation.LINE) { copy(body = "Pending") })
+            val review = store.work.pendingReview!!
+            store.back()
+            var left = 0
+            fun ask() = store.leaving { left++ }
+            ask()
+            store.begin(ForgeOperation.COMMENT, view)
+            assertNull(view.form)
+            store.foreground(null)
+            assertFalse(view.leaving)
+            store.answerLeave(true)
+            ask()
+            store.work.start(review.place)
+            store.answerLeave(true)
+            store.work.finish(review.place)
+            assertSame(review, store.work.pendingReview)
+            ask()
+            store.work.save(review.copy(body = "New"))
+            store.answerLeave(true)
+            assertEquals(0, left)
+            ask()
+            store.refresh()
+            flush()
+            store.answerLeave(true)
+            assertEquals(0, left)
+            fake.failNext("forge.pullRequest", "not_found", "#42 is an issue.")
+            store.refresh()
+            flush()
+            store.switchKind()
+            assertTrue(view.leaving)
+            store.answerLeave(false)
+            assertEquals(ForgeTab.PULLS, view.tab)
+            ask()
+            store.leaving { left += 10 }
+            store.answerLeave(true)
+            assertEquals(1, left)
+            assertNull(store.work.pendingReview)
+        }
+    }
+
+    @Test
+    fun leaveQuestionOnlyAppliesToTheCurrentDestination() = runTest {
+        for (tab in listOf(ForgeTab.ISSUES, ForgeTab.PULLS)) with(Fixture(this)) {
+            open(tab, "42")
+            val here = store.place()!!.copy(tab = ForgeTab.PULLS)
+            val dest = here.destination
+            val line = PendingLine("a".repeat(40), ReviewLine(Anchor("lib/a", "new", 10), "Line"))
+            for (there in
+                listOf(
+                    here.copy(machine = FakeMachine(time.backgroundScope)),
+                    here.copy(destination = dest.copy(project = "different")),
+                    here.copy(item = "43"),
+                    here.copy(
+                        destination = dest.copy(repository = dest.repository.copy(name = "another"))
+                    ),
+                    here.copy(destination = dest.copy(login = "another")),
+                    here,
+                )) {
+                val saved =
+                    store.work.save(
+                        ForgeForm(FormKey(there, ForgeOperation.REVIEW), lines = listOf(line))
+                    )!!
+                var left = false
+                store.leaving { left = true }
+                val ask = tab == ForgeTab.PULLS && there == here
+                assertEquals(ask, view.leaving)
+                assertEquals(!ask, left)
+                store.answerLeave(false)
+                assertSame(saved, store.work.pendingReview)
+                store.work.discard(saved)
+            }
+        }
+    }
+
+    @Test
+    fun lateReviewResultCannotAffectAReplacementDraft() = runTest {
+        for (uncertain in listOf(false, true)) with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val gate = fake.hold("forge.review")
+            if (uncertain)
+                fake.failNext("forge.review", "forge_failed", "The change may have happened.")
+            val first = form(ForgeOperation.REVIEW) { copy(body = "Same") }
+            store.submit(first)
+            flush()
+            store.cancelForm()
+            store.work.discard(first)
+            val replacement = store.work.save(first.copy())!!
+            gate.complete(Unit)
+            flush()
+            assertSame(replacement, store.work.drafts.value[first.key])
+            assertNull(view.form)
+            assertNull(view.notice)
         }
     }
 }
