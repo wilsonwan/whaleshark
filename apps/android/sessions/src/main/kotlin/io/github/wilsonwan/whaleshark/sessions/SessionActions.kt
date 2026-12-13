@@ -173,7 +173,7 @@ class SessionActions(
                         val sent =
                             when {
                                 connection !== client.online -> client.disconnected()
-                                !eligible() ->
+                                attachments.isNotEmpty() && !eligible() ->
                                     Failure(
                                         "Check the session choices before sending the first message."
                                     )
