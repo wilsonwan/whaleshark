@@ -98,7 +98,9 @@ internal class MachineSessions(
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                     val removed = controls.epoch != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
-                        controls.request?.leave()
+                        controls.request?.leave(ended = !removed && key == id && summary == null)
+                        if (summary != null && controls.failure == ENDED_REQUEST)
+                            controls.failure = null
                         controls.request = null
                     }
                     removed

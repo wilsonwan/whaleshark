@@ -10,9 +10,11 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
+import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.compactSession
@@ -43,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
+import io.github.wilsonwan.whaleshark.protocol.validSecret
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.InputStream
@@ -351,6 +354,24 @@ class SessionActions(
 
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
+
+        suspend fun secret(
+            session: String,
+            request: SessionRequest,
+            details: RequestDetails,
+            value: String?,
+        ): SessionResult<Unit> {
+            if (
+                details !is RequestDetails.Secret ||
+                    requests.available(session, request) != details ||
+                    value != null && !validSecret(value)
+            )
+                return Failure("The answer could not be sent.")
+            return client.call(
+                answerSecret(session, request.id, details, value),
+                writeOn = connection,
+            )
+        }
 
         suspend fun answer(
             session: String,

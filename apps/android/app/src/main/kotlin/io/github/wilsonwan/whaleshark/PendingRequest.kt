@@ -3,9 +3,38 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+internal const val ENDED_REQUEST = "This request was already answered or has ended."
+
+internal class SecretDispatch {
+    class Submission(val value: String?)
+
+    private val pending = AtomicReference<Submission?>()
+
+    private var disposed = false
+
+    fun prepare(value: String?): Boolean {
+        if (disposed) return false
+        pending.set(Submission(value))
+        return true
+    }
+
+    fun dispose() {
+        disposed = true
+        discard()
+    }
+
+    fun take() = pending.getAndSet(null)
+
+    fun discard() {
+        pending.set(null)
+    }
+}
 
 internal const val NEWER_REQUEST = "This request needs a newer version of the app."
 
@@ -47,6 +76,36 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         private set
 
     var announced = false
+    var sheet by mutableStateOf<RequestDetails.Secret?>(null)
+        private set
+
+    fun show(connection: Connected, details: RequestDetails.Secret) {
+        if (!busy && current(connection) && confirmed(connection) == details) {
+            failure = null
+            sheet = details
+        }
+    }
+
+    fun dismiss() {
+        sheet = null
+    }
+
+    fun disposeSheet() {
+        val directory = machine.link.directory.snapshot.value
+        val row = directory.session(composer.id)?.data as? EntityData.Session
+        if (
+            sheet != null &&
+                !busy &&
+                directory.cursor?.epoch == composer.epoch &&
+                row != null &&
+                row.state != SessionState.NEEDS_YOU
+        )
+            failure = ENDED_REQUEST
+        dismiss()
+    }
+
+    fun confirmed(connection: Connected) =
+        (details(connection) as? SessionResult.Success)?.value as? RequestDetails.Secret
 
     fun update(index: Int, edit: (Response) -> Response) {
         if (!busy && !closed && index in responses.indices)
@@ -57,7 +116,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         !closed && source === connection && uncertain !== connection
     }
 
-    fun leave() {
+    fun leave(ended: Boolean = false) {
+        if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
+            composer.failure = ENDED_REQUEST
+        dismiss()
         connect(null)
         responses = emptyList()
     }
@@ -75,13 +137,27 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (store.session != composer.id || closed) return
         val snapshot = store.snapshot.value
         if (snapshot.cursor?.epoch != composer.epoch) return
-        val item =
-            snapshot.items.lastOrNull { it.seq == summary.seq }?.content as? ItemContent.Request
-                ?: return
-        if (item.request == summary.id && item.outcome != RequestOutcome.OPEN) close()
+        val content = snapshot.items.lastOrNull { it.seq == summary.seq }?.content ?: return
+        val item = content as? ItemContent.Request
+        if (item?.request == summary.id && item.outcome != RequestOutcome.OPEN) {
+            if (!busy && sheet != null) failure = ENDED_REQUEST
+            close()
+            return
+        }
+        val confirmed =
+            (result as? SessionResult.Success)?.value as? RequestDetails.Secret ?: return
+        if (snapshot.current && (item?.request != summary.id || item.details != confirmed)) {
+            dismiss()
+            result =
+                SessionResult.Failure(
+                    if (content == ItemContent.Unknown) NEWER_REQUEST
+                    else "The details of this request could not be found."
+                )
+        }
     }
 
     private fun close() {
+        dismiss()
         closed = true
         read?.cancel()
         result = null
@@ -104,7 +180,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     fun retry(connection: Connected) {
         if (!current(connection) || read?.isActive == true) return
-        if (summary.kind !in setOf("approval", "question", "trust")) {
+        if (summary.kind !in setOf("approval", "question", "trust", "secret")) {
             result = SessionResult.Failure(NEWER_REQUEST)
             return
         }
@@ -117,6 +193,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     val questions = next.value as? RequestDetails.Questions
                     if (questions != null) responses = List(questions.questions.size) { Response() }
                 }
+                if (sheet != null && (next as? SessionResult.Success)?.value != sheet) dismiss()
                 result = next
             }
     }
@@ -131,32 +208,63 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     answer.answers != responses.map { it.answer() })
         )
             return
+        send(connection) { answer(composer.id, summary, answer) }
+    }
+
+    fun secret(
+        connection: Connected,
+        details: RequestDetails.Secret,
+        dispatch: SecretDispatch,
+        value: String?,
+    ) {
+        if (busy || !current(connection) || confirmed(connection) != details) return
+        if (value == null && sheet != null) return
+        if (
+            value != null &&
+                (sheet != details || !validSecret(value) || '\n' in value || '\r' in value)
+        )
+            return
+        if (!dispatch.prepare(value)) return
+        send(connection, dispatch) {
+            val submission = dispatch.take() ?: return@send null
+            if (confirmed(connection) != details || (submission.value != null && sheet != details))
+                return@send null
+            secret(composer.id, summary, details, submission.value)
+        }
+    }
+
+    private fun send(
+        connection: Connected,
+        dispatch: SecretDispatch? = null,
+        action: suspend SessionActions.Writes.() -> SessionResult<Unit>?,
+    ) {
         busy = true
         failure = null
         machine.scope.launch {
             try {
                 val sent =
                     machine.actions.write(connection) {
-                        if (matchesSession(connection)) answer(composer.id, summary, answer)
-                        else null
+                        if (matchesSession(connection)) action() else null
                     } ?: return@launch
                 if (composer.request !== this@PendingRequest || closed) return@launch
                 when (sent) {
                     is SessionResult.Success -> close()
                     is SessionResult.Failure -> {
+                        val ended =
+                            sent.code == ErrorCodes.REQUEST_CLOSED ||
+                                sent.code == ErrorCodes.NOT_FOUND
                         failure =
                             if (sent.replyLost) {
                                 uncertain = connection
                                 "The connection was lost before the answer was confirmed."
+                            } else if (summary.kind == "secret") {
+                                if (ended) ENDED_REQUEST else "The answer could not be sent."
                             } else sent.message
-                        if (
-                            sent.code == ErrorCodes.REQUEST_CLOSED ||
-                                sent.code == ErrorCodes.NOT_FOUND
-                        )
-                            close()
+                        if (ended) close()
                     }
                 }
             } finally {
+                dispatch?.discard()
                 busy = false
             }
         }

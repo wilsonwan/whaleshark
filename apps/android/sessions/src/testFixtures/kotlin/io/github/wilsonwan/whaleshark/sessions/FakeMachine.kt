@@ -59,6 +59,7 @@ enum class Turn {
     APPROVAL,
     QUESTION,
     TRUST,
+    SECRET,
     FAILURE,
 }
 
@@ -156,6 +157,19 @@ class FakeMachine(
     private val failures = mutableMapOf<String, ReplyError>()
     private val holds = mutableMapOf<String, ArrayDeque<CompletableDeferred<Unit>>>()
     private val scripts = ArrayDeque<Turn>()
+    var inspectSecret: (JsonElement) -> Unit = {}
+
+    private fun record(message: Request): Request {
+        if (message.method != "sessions.answer") return message
+        val params = message.params.jsonObject
+        val answer = params.getValue("answer").jsonObject
+        if (answer["kind"] != JsonPrimitive("secret")) return message
+        val value = answer.getValue("value")
+        inspectSecret(value)
+        val safe = answer.updated { if (value != JsonNull) put("value", "[redacted]") }
+        return message.copy(params = params.updated { put("answer", safe) })
+    }
+
     val calls = mutableListOf<Request>()
     var setupRuns = emptyList<JsonObject>()
     var setupStart: JsonObject? = null
@@ -235,14 +249,15 @@ class FakeMachine(
                             (parseMessage(bytes.copyOfRange(5, bytes.size)) as ParsedMessage.Known)
                                 .message
                         if (message is Request) {
-                            calls.add(message)
+                            val recorded = record(message)
+                            calls.add(recorded)
                             val gate = holds[message.method]?.removeFirstOrNull()
                             val error = failures.remove(message.method)
                             scope.launch {
                                 if (peer !== client) return@launch
                                 val reply =
-                                    if (error != null) Reply.Failure(message.id, error)
-                                    else respond(message)
+                                    if (error != null) Reply.Failure(recorded.id, error)
+                                    else respond(recorded)
                                 if (gate == null) client.receive(encodeMessage(reply))
                                 else
                                     scope.launch {
@@ -1009,6 +1024,10 @@ class FakeMachine(
                                 putJsonArray("options") {}
                             }
                         }
+                    "secret" -> {
+                        put("label", "Registry token")
+                        put("reason", "Read a package")
+                    }
                     "trust" -> {
                         put("folder", "/demo")
                         put("why", JsonNull)
@@ -1041,7 +1060,7 @@ class FakeMachine(
     }
 
     private suspend fun answer(id: String, row: JsonObject, answer: JsonObject) {
-        val dismissed = answer["answers"] == JsonNull
+        val dismissed = answer["answers"] == JsonNull || answer["value"] == JsonNull
         revise(id, row) {
             put("outcome", if (dismissed) "dismissed" else "answered")
             when (answer.string("kind")) {

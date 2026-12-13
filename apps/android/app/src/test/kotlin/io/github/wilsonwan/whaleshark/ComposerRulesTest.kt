@@ -236,6 +236,160 @@ class ComposerRulesTest {
             request.answer(connection, Answer.Approval("allow"))
         }
 
+    private fun provide() {
+        val details = checkNotNull(request.confirmed(connection))
+        request.show(connection, details)
+        request.secret(connection, details, SecretDispatch(), "made-up-value")
+    }
+
+    @Test fun secretStaysOnItsConnection() = replacedBeforeDispatch(Turn.SECRET, tap = ::provide)
+
+    @Test
+    fun secretStaysInItsEpoch() =
+        replacedBeforeDispatch(Turn.SECRET, restart = true, tap = ::provide)
+
+    @Test
+    fun declineStaysOnItsConnection() =
+        replacedBeforeDispatch(Turn.SECRET) {
+            request.secret(
+                connection,
+                checkNotNull(request.confirmed(connection)),
+                SecretDispatch(),
+                null,
+            )
+        }
+
+    @Test
+    fun aPausedAnswerCannotFollowASelectionOrAChangedSummary() = runTest {
+        open()
+        machine.play("s", Turn.SECRET)
+        testScheduler.runCurrent()
+        for (change in listOf("dismiss", "session", "summary")) {
+            val original = request
+            worker.paused = true
+            provide()
+            testScheduler.runCurrent()
+            assertTrue(original.busy)
+            when (change) {
+                "dismiss" -> original.dismiss()
+                "session" -> owner.selected.value = "other"
+                else ->
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        machine.change(
+                            FakeMachine.session("s").sessionData {
+                                put("state", "needs-you")
+                                putJsonObject("request") {
+                                    put("id", original.summary.id)
+                                    put("kind", "secret")
+                                    put("at", original.summary.at + 1)
+                                    put("seq", original.summary.seq)
+                                }
+                            }
+                        )
+                    }
+            }
+            testScheduler.runCurrent()
+            worker.resume()
+            testScheduler.runCurrent()
+            assertFalse(original.busy)
+            assertTrue(machine.params("sessions.answer").isEmpty())
+            owner.selected.value = "s"
+            testScheduler.runCurrent()
+        }
+    }
+
+    @Test
+    fun aClosingItemAndALateRefusalCannotChangeTheNextRequest() = runTest {
+        open()
+        machine.play("s", Turn.SECRET)
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val first = request
+        val gate = machine.hold("sessions.answer")
+        machine.failNext("sessions.answer", "internal", "test refusal")
+        provide()
+        testScheduler.runCurrent()
+        machine.holdDirectory = true
+        val call = answerSecret("s", first.summary.id, checkNotNull(first.sheet), null)
+        machine.call(call.method.name, call.params)
+        testScheduler.runCurrent()
+        assertTrue(first.closed)
+        assertNull(first.sheet)
+        assertNull(first.failure)
+        machine.flushDirectory()
+        testScheduler.runCurrent()
+        assertEquals("question", request.summary.kind)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(request.failure)
+        assertFalse(request.closed)
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun aSuccessfulReplySuppressesControlsUntilBothStreamsCatchUp() = runTest {
+        lateinit var gate: kotlinx.coroutines.CompletableDeferred<Unit>
+        open { gate = hold("timeline.subscribe") }
+        machine.play("s", Turn.SECRET)
+        testScheduler.runCurrent()
+        val first = request
+        val details = checkNotNull(first.confirmed(connection))
+        assertEquals(
+            first.summary.seq + 1,
+            machine.params("timeline.fetch").single()["before"]!!.jsonPrimitive.long,
+        )
+        machine.holdDirectory = true
+        provide()
+        testScheduler.runCurrent()
+        assertTrue(first.closed)
+        assertNull(first.failure)
+        assertNull(first.sheet)
+        first.show(connection, details)
+        first.secret(connection, details, SecretDispatch(), null)
+        testScheduler.runCurrent()
+        assertEquals(1, machine.params("sessions.answer").size)
+        gate.complete(Unit)
+        machine.flushDirectory()
+        testScheduler.runCurrent()
+        assertNull(controls.request)
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun declineLostBeforeConfirmationRequiresANewAction() = runTest {
+        open()
+        machine.play("s", Turn.SECRET)
+        testScheduler.runCurrent()
+        val gate = machine.hold("sessions.answer")
+        machine.failNext("sessions.answer", "internal", "test refusal")
+        fun decline() =
+            request.secret(
+                connection,
+                checkNotNull(request.confirmed(connection)),
+                SecretDispatch(),
+                null,
+            )
+        decline()
+        decline()
+        testScheduler.runCurrent()
+        machine.drop()
+        testScheduler.runCurrent()
+        assertEquals("The connection was lost before the answer was confirmed.", request.failure)
+        machine.connect()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(1, machine.params("sessions.answer").size)
+        machine.failNext("sessions.answer", "invalid_params", "test refusal")
+        decline()
+        testScheduler.runCurrent()
+        assertEquals("The answer could not be sent.", request.failure)
+        machine.failNext("sessions.answer", "request_closed", "test refusal")
+        decline()
+        testScheduler.runCurrent()
+        assertEquals(ENDED_REQUEST, request.failure)
+        assertTrue(request.closed)
+    }
+
     @Test
     fun writtenAnswerStaysOnItsConnection() =
         replacedBeforeDispatch(Turn.QUESTION) {

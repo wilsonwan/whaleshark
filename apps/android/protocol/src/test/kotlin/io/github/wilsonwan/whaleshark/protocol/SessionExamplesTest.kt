@@ -42,7 +42,7 @@ internal val itemExamples
     get() = ExportedExamples.root.objects("items")
 
 class SessionExamplesTest {
-    private val deferred = setOf("secret", "subagent", "agent-switch")
+    private val deferred = setOf("subagent", "agent-switch")
 
     @Test
     fun noticesCountUnicodeCodePoints() {
@@ -266,10 +266,22 @@ class SessionExamplesTest {
             "sessions.queue" -> readQueue(session())
             "sessions.unqueue" -> unqueueMessage(session(), p.str("entry"))
             "sessions.answer" -> {
+                val request = p.str("request")
+                val open =
+                    itemExamples
+                        .map { it.item().content }
+                        .filterIsInstance<ItemContent.Request>()
+                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
                 val a = p.obj("answer")
                 val answer =
                     when (a.str("kind")) {
-                        "secret" -> return null
+                        "secret" ->
+                            return answerSecret(
+                                session(),
+                                request,
+                                open.details,
+                                a.getValue("value").jsonPrimitive.contentOrNull,
+                            )
                         "approval" -> Answer.Approval(a.str("choice"))
                         "trust" -> Answer.Trust(a.flag("trusted"))
                         "question" ->
@@ -282,12 +294,6 @@ class SessionExamplesTest {
                                 )
                         else -> error("missing answer")
                     }
-                val request = p.str("request")
-                val open =
-                    itemExamples
-                        .map { it.item().content }
-                        .filterIsInstance<ItemContent.Request>()
-                        .single { it.request == request && it.outcome == RequestOutcome.OPEN }
                 answerRequest(session(), request, open.details, answer)
             }
             "timeline.subscribe" ->

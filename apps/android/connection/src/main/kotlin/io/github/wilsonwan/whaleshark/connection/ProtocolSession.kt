@@ -164,7 +164,7 @@ internal class ProtocolSession(
         }
     }
 
-    private suspend fun withCall(block: suspend () -> JsonObject): JsonObject {
+    private suspend inline fun withCall(block: () -> JsonObject): JsonObject {
         if (!freeCalls.tryAcquire()) throw CallException(CallFailure.TooManyWaiting)
         try {
             return block()

@@ -40,6 +40,10 @@ object ProtocolLimits {
     const val MAX_GET_SESSIONS = 100
     const val MAX_SNOOZE_MS = 366L * 24 * 60 * 60 * 1000
     const val MAX_HOLD_REASON_LENGTH = 80
+    const val MAX_SECRET_LABEL_LENGTH = 100
+    const val MAX_SECRET_REASON_LENGTH = 1000
+    const val MIN_SECRET_LENGTH = 4
+    const val MAX_SECRET_BYTES = 8192
     const val MAX_REQUEST_TITLE_LENGTH = 200
     const val MAX_REQUEST_REASON_LENGTH = 4000
     const val MIN_CHOICES = 2

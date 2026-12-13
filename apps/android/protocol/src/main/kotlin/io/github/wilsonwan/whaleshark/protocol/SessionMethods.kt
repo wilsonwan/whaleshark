@@ -323,6 +323,30 @@ fun setMode(session: String, mode: PermissionMode) =
         },
     )
 
+fun validSecret(value: String) =
+    value.length <= Limits.MAX_SECRET_BYTES &&
+        '\u0000' !in value &&
+        value.codePointCount(0, value.length) >= Limits.MIN_SECRET_LENGTH &&
+        value.encodeToByteArray().size <= Limits.MAX_SECRET_BYTES
+
+fun answerSecret(session: String, request: String, details: RequestDetails, value: String?) =
+    SessionCall(
+        SessionMethods.answer,
+        buildJsonObject {
+            require(details is RequestDetails.Secret && requestId.matches(request))
+            require(value == null || validSecret(value))
+            put("session", entityId(session))
+            put("request", request)
+            put(
+                "answer",
+                buildJsonObject {
+                    put("kind", "secret")
+                    put("value", value)
+                },
+            )
+        },
+    )
+
 fun answerRequest(session: String, request: String, details: RequestDetails, answer: Answer) =
     SessionCall(
         SessionMethods.answer,

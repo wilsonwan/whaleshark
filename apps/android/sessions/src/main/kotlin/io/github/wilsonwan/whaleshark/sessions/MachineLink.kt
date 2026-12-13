@@ -91,9 +91,9 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
     suspend fun upload(connection: MachineState.Connected, upload: Upload) =
         request(SessionMethods.upload) { link.upload(connection, upload) }
 
-    private suspend fun <T> request(
+    private suspend inline fun <T> request(
         method: SessionMethod<T>,
-        run: suspend () -> JsonObject?,
+        run: () -> JsonObject?,
     ): SessionResult<T> {
         if (online == null) return disconnected()
         return try {
