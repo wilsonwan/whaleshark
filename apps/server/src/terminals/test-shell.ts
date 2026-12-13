@@ -24,6 +24,8 @@ while :; do
       ;;
     colors) printf '\033[31mred\033[0m   \n' ;;
     wide)
+      printf 'ws$ '
+      IFS= read -r release || exit 0
       i=0
       while [ "$i" -lt 200 ]; do printf 'row %s %s\n' "$i" "$2"; i=$((i + 1)); done
       ;;
