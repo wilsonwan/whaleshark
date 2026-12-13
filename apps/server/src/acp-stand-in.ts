@@ -288,10 +288,11 @@ const requests = new Map<
   { resolve: (result: unknown) => void; reject: (error: unknown) => void }
 >();
 
-function ask(method: string, params: unknown, withdraw = false): Promise<unknown> {
+async function ask(method: string, params: unknown, withdraw = false): Promise<unknown> {
   const id = method === "fs/write_text_file" ? writeRequestId : `${askRequestId}-${++counter}`;
   const answer = new Promise<unknown>((resolve, reject) => requests.set(id, { resolve, reject }));
   void write({ jsonrpc: "2.0", id, method, params });
+  if (withdraw && startScript === "held-withdraw") await untilReleased();
   if (withdraw)
     void write({ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: id } });
   return answer;

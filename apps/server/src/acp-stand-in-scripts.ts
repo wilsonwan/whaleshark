@@ -1403,6 +1403,7 @@ export const startScripts: ReadonlySet<string> = new Set([
   "end-handover",
   "held-open",
   "held-switch",
+  "held-withdraw",
   "mute-later",
 ]);
 
