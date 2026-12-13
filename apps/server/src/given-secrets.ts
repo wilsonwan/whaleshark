@@ -75,6 +75,12 @@ export class GivenSecrets {
     this.#rebuild();
   }
 
+  snapshot() {
+    const copy = new GivenSecrets();
+    copy.#forms = this.#forms;
+    return (text: string) => copy.scrub(text);
+  }
+
   forget(adapter: number): void {
     if (!this.#values.delete(adapter)) return;
     this.#rebuild();

@@ -110,14 +110,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
             { data ->
                 EntityData.Machine(data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH))
             },
-        "project" to
-            { data ->
-                EntityData.Project(
-                    name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
-                    path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
-                    trust = data.optional("trust", ::readProjectTrust),
-                )
-            },
+        "project" to ::readProject,
         "session" to ::readSession,
         "settings" to
             { data ->
@@ -131,6 +124,13 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         ),
                 )
             },
+    )
+
+internal fun readProject(data: Fields) =
+    EntityData.Project(
+        name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
+        path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
+        trust = data.optional("trust", ::readProjectTrust),
     )
 
 internal fun readSession(data: Fields): EntityData.Session {

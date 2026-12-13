@@ -378,6 +378,41 @@ test("migration 22 backs up version 21 and keeps existing sessions top-level", a
   ]);
 });
 
+test("the fake requests its own move, checks the notice, then opens in the new folder", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "tracked", "before");
+  commitAll(env, folder);
+  write(folder, "tracked", "after");
+  await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "tools-launch-move-stop" });
+  await waitForAgentItem(client, session);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  expect((await timeline(client, session)).at(-1)).toMatchObject({
+    kind: "notice",
+    text: expect.stringContaining("did not finish"),
+  });
+  expect(await turn(client, session, "tools-launch-move")).toBe("done");
+  expect(outcome("worktree_list")).toEqual({ worktrees: [], next: null });
+  expect(outcome("session_move_to_worktree")).toEqual({ pending: true });
+  await vi.waitFor(
+    async () =>
+      expect((await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "notice",
+        text: expect.stringContaining("ws/moved"),
+      }),
+    { timeout: 30000 },
+  );
+  const { sessionFolder } = await client.client.call("sessions.worktree", { session });
+  expect(await turn(client, session, "folder")).toBe("done");
+  expect(await timeline(client, session)).toContainEqual(
+    expect.objectContaining({ kind: "agent", text: "Working in " + sessionFolder }),
+  );
+});
+
 test("a granted fake discovers both settings tools and only a person can allow its proposal", async () => {
   await serve();
   const client = await connect();
