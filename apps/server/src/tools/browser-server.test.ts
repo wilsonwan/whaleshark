@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { BrowserReadParams, BrowserReadResult } from "@whaleshark/protocol";
+import type { BrowserActParams, BrowserReadParams, BrowserReadResult } from "@whaleshark/protocol";
 import {
   connect,
   known,
@@ -65,7 +65,7 @@ test("a fake agent reads through the announcing desktop only while the session i
       item.kind === "notice" ? [item.text] : [],
     );
     expect(notices).toEqual([
-      "Shared the browser with the agent for reading.",
+      "Shared the browser with the agent (read-only).",
       "Stopped sharing the browser with the agent.",
     ]);
     expect(server.stderr()).not.toContain(generation);
@@ -122,6 +122,65 @@ test("a second turn redacts a supplied secret and withholds its partial suffix",
         }),
     });
     expect(server.stderr().includes(value)).toBe(false);
+  } finally {
+    desktop.close();
+    await stop(server);
+  }
+}, 60_000);
+
+test("a direct MCP action waits for a person on a second connection and cannot cross shares", async () => {
+  const server = await start();
+  const owner = await connect();
+  const person = await connect();
+  const session = await startSession(owner, "fake", undefined, "ask");
+  const generation = "b".repeat(32);
+  const document = "c".repeat(32);
+  const ref = "d".repeat(32);
+  const url = "http://127.0.0.1/";
+  const title = "Test-only private page";
+  const calls: BrowserActParams[] = [];
+  const desktop = await connectProtocolClient(
+    socketPath,
+    async () => ({
+      part: "outline",
+      document,
+      url,
+      title,
+      items: [{ ref, role: "button", name: "Run" }],
+      next: null,
+      truncated: false,
+    }),
+    async (params) => {
+      calls.push(params);
+      return { url, title, changed: false };
+    },
+  );
+  const on = { session, generation, shared: true, actions: true as const };
+  try {
+    await desktop.client.call("browser.announce", on);
+    for (const choice of ["deny", "allow", "withdraw"]) {
+      const from = owner.events.length;
+      await owner.client.call("sessions.send", { session, text: "tools-browser-act" });
+      const [open] = await waitForOpenRequests(owner, session);
+      const request = open!.request;
+      expect(open!.details).toMatchObject({ kind: "approval", subject: { name: "browser_act" } });
+      const answer = () =>
+        person.client.call("sessions.answer", {
+          session,
+          request,
+          answer: { kind: "approval", choice: choice === "deny" ? "deny" : "allow" },
+        });
+      if (choice === "withdraw") {
+        await desktop.client.call("browser.announce", { ...on, shared: false });
+        await desktop.client.call("browser.announce", { ...on, generation: "e".repeat(32) });
+      } else await answer();
+      await expect(answer()).rejects.toThrow();
+      await waitForState(owner, session, "done", from);
+      expect(calls.length).toBe(choice === "deny" ? 0 : 1);
+    }
+    expect(calls).toEqual([{ session, generation, input: { document, ref, action: "click" } }]);
+    for (const privateValue of [generation, document, ref, title, url])
+      expect(server.stderr()).not.toContain(privateValue);
   } finally {
     desktop.close();
     await stop(server);

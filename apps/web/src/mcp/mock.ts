@@ -2,9 +2,11 @@ import {
   maxMcpServers,
   maxMcpSwitches,
   methods,
+  type Result,
   type McpDefinition,
   type McpServer,
 } from "@whaleshark/protocol";
+import type { SessionSource } from "../sessions/data";
 import { failed, ok } from "../sessions/project-actions";
 import { definition, fits, origin } from "./definition";
 import { stale, type Directory, type Dispatch } from "./source";
@@ -194,5 +196,61 @@ export function mockMcp(read: () => Directory, publish: (next: Directory) => voi
       switches,
     });
     return ok(undefined);
+  };
+}
+
+export function mockDiscovery(
+  read: () => Directory,
+  publish: (next: Directory) => void,
+  exists: (id: string) => boolean,
+): Pick<SessionSource, "scanMcp" | "importMcp" | "repoMcp"> {
+  const sample = listed("sample-import", {
+    name: "notes",
+    enabled: false,
+    transport: {
+      kind: "command",
+      command: "sample-notes",
+      args: ["--local"],
+      env: {},
+      secretEnv: ["KEY"],
+    },
+  });
+  const { name, transport } = sample;
+  let scan = 0;
+  let expires = 0;
+  return {
+    async scanMcp({ directory }) {
+      if (read() !== directory) return failed(stale);
+      expires = Date.now() + 600000;
+      return ok({
+        found: [{ agent: "sample", file: "sample.json", id: String(++scan), name, transport }],
+      });
+    },
+    async importMcp({ directory }, found) {
+      if (read() !== directory || !methods["mcp.importServers"].params.safeParse({ found }).success)
+        return failed(stale);
+      const servers: Result<"mcp.importServers">["servers"] = [];
+      for (const id of found) {
+        if (id !== String(scan) || Date.now() >= expires) servers.push({ id, error: "not_found" });
+        else if (directory.servers.some((s) => s.name === name))
+          servers.push({ id, error: "conflict" });
+        else if (directory.servers.length >= maxMcpServers)
+          servers.push({ id, error: "limit_reached" });
+        else {
+          const server: McpServer = {
+            ...sample,
+            status: "needs-secret",
+            id: "sample-import-" + scan,
+          };
+          publish({ ...directory, servers: [...directory.servers, server] });
+          servers.push({ id, server });
+        }
+      }
+      return ok({ servers });
+    },
+    async repoMcp({ directory }, project) {
+      if (read() !== directory || !exists(project)) return failed(stale);
+      return ok({ files: [{ file: ".mcp.json", servers: [{ name: "repo-notes", transport }] }] });
+    },
   };
 }

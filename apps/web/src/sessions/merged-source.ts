@@ -1,5 +1,5 @@
 import { failed } from "./project-actions";
-import { stale, uncertain, type Directory } from "../mcp/source";
+import { stale, uncertain, type Target, type Directory } from "../mcp/source";
 import type { Notification } from "@whaleshark/protocol";
 import { noMachine } from "../desktop/server";
 import type { MachineSummary } from "../machines/interface";
@@ -363,34 +363,63 @@ export function mergedSource(
         },
       };
     }
+    function ownerTarget(target: Target) {
+      const raw = part?.source.getState()?.mcp;
+      if (
+        part?.ready() &&
+        raw &&
+        target.connection === part.source.getConnection() &&
+        target.directory === translatedDirectory(part, raw)
+      )
+        return { ...target, directory: raw };
+    }
+    function localProject(whole: string) {
+      const parsed = splitId(whole);
+      const project = part?.source.getState()?.projects.find((row) => row.id === parsed?.id);
+      if (
+        part &&
+        parsed?.machine === id &&
+        project &&
+        getState()?.projects.includes(part.translate.project(project))
+      )
+        return parsed.id;
+    }
     return {
       ...bind(scoped, id),
       schedules: part?.source.schedules,
+      currentMcp: (target, project) =>
+        !!ownerTarget(target) && (project === undefined || !!localProject(project)),
+      async scanMcp(target) {
+        const owner = ownerTarget(target);
+        if (!owner || !part?.source.scanMcp) return failed(stale);
+        const result = await part.source.scanMcp(owner);
+        return ownerTarget(target) ? result : failed(stale);
+      },
+      async repoMcp(target, whole) {
+        const owner = ownerTarget(target);
+        const project = localProject(whole);
+        if (!owner || !project || !part?.source.repoMcp) return failed(stale);
+        const result = await part.source.repoMcp(owner, project);
+        return ownerTarget(target) && localProject(whole) ? result : failed(stale);
+      },
+      async importMcp(target, found) {
+        const owner = ownerTarget(target);
+        if (!owner || !part?.source.importMcp) return failed(stale);
+        const result = await part.source.importMcp(owner, found);
+        return part.retired.aborted ? failed(uncertain, "uncertain") : result;
+      },
       canSignInMcp: part?.source.canSignInMcp,
       reloadDirectory: part?.source.reloadDirectory,
       async changeMcp(target, action) {
-        const raw = part?.source.getState()?.mcp;
-        if (
-          !part?.ready() ||
-          !raw ||
-          !part.source.changeMcp ||
-          target.connection !== part.source.getConnection() ||
-          target.directory !== translatedDirectory(part, raw)
-        )
-          return failed(stale);
+        const owner = ownerTarget(target);
+        if (!owner || !part?.source.changeMcp) return failed(stale);
         if (action.method === "mcp.setSwitch" && action.params.scope === "project") {
-          const parsed = splitId(action.params.id);
-          const project = part.source.getState()?.projects.find((row) => row.id === parsed?.id);
-          if (
-            !parsed ||
-            parsed.machine !== id ||
-            !project ||
-            !getState()?.projects.includes(part.translate.project(project))
-          )
-            return failed(stale);
-          action = { ...action, params: { ...action.params, id: parsed.id } };
+          const project = localProject(action.params.id);
+          if (!project) return failed(stale);
+          action = { ...action, params: { ...action.params, id: project } };
         }
-        const result = await part.source.changeMcp({ ...target, directory: raw }, action);
+        const result = await part.source.changeMcp(owner, action);
+        if (action.method === "mcp.add" && timer !== undefined) flush();
         return part.retired.aborted ? failed(uncertain, "uncertain") : result;
       },
       subscribe(listener) {

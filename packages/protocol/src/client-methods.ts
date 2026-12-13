@@ -6,9 +6,13 @@ export const maxBrowserMessageBytes = 16 * 1024;
 export const browserDeadlineMs = 15_000;
 export const maxBrowserCalls = 4;
 
-const share = { session: entityIdSchema, generation: z.string().regex(/^[0-9a-f]{32}$/) };
+const handle = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/)
+  .meta({ maxLength: 32 });
+const share = { session: entityIdSchema, generation: handle };
 export const browserAnnounce = {
-  params: z.object({ ...share, shared: z.boolean() }),
+  params: z.object({ ...share, shared: z.boolean(), actions: z.literal(true).optional() }),
   result: z.object({}),
 };
 export const browserCancel = { data: z.object({ id: safeCount() }) };
@@ -23,8 +27,7 @@ const visible = (limit: number) =>
         Array.from(value).length <= limit &&
         !/[\p{Bidi_Control}\p{Cc}\p{Cs}]/u.test(value),
     );
-const result = z.object({
-  part: z.literal("text"),
+const metadata = {
   url: visible(2048).refine((value) => {
     try {
       const address = new URL(value);
@@ -38,43 +41,190 @@ const result = z.object({
     }
   }),
   title: visible(120),
-  text: visible(6000),
-  next: offset.nullable(),
-  truncated: z.boolean(),
+};
+const item = z
+  .object({
+    ref: handle,
+    role: z.enum([
+      "link",
+      "button",
+      "textbox",
+      "checkbox",
+      "radio",
+      "combobox",
+      "option",
+      "heading",
+      "image",
+      "list item",
+      "table",
+      "row",
+      "cell",
+      "dialog",
+      "text",
+    ]),
+    name: visible(100),
+    level: z.int().min(1).max(6).optional(),
+    checked: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+  })
+  .refine((value) => value.level === undefined || value.role === "heading");
+export type BrowserOutlineItem = z.output<typeof item>;
+const result = z.discriminatedUnion("part", [
+  z.object({
+    ...metadata,
+    part: z.literal("text"),
+    document: handle.optional(),
+    text: visible(6000),
+    next: offset.nullable(),
+    truncated: z.boolean(),
+  }),
+  z.object({
+    ...metadata,
+    part: z.literal("outline"),
+    document: handle,
+    items: z.array(item).max(64),
+    next: safeCount().max(5000).nullable(),
+    truncated: z.boolean(),
+  }),
+]);
+const bounded = jsonObject.refine((value) => {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length <= 8192;
+  } catch {
+    return false;
+  }
 });
+function entry(limit: number) {
+  return z
+    .string()
+    .min(1)
+    .refine(
+      (value) =>
+        value.length <= limit * 2 && !/\p{Cs}/u.test(value) && Array.from(value).length <= limit,
+    )
+    .meta({ maxLength: limit });
+}
+const key = z
+  .enum([
+    "Enter",
+    "Tab",
+    "Backspace",
+    "Delete",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+  ])
+  .meta({ maxLength: 10 });
+const direction = z.enum(["up", "down"]).meta({ maxLength: 4 });
+const text = entry(2000);
+const url = entry(2048)
+  .refine((value) => {
+    try {
+      const address = new URL(value);
+      return (
+        /^https?:\/\//i.test(value) &&
+        !/[\p{Cc}\s\\]/u.test(value) &&
+        !address.username &&
+        !address.password
+      );
+    } catch {
+      return false;
+    }
+  })
+  .meta({ maxLength: 2048 });
+const documentField = { document: handle };
+export const browserActInput = z
+  .strictObject({
+    ...documentField,
+    action: z
+      .enum(["click", "type", "press", "select", "scroll", "navigate", "back", "forward", "reload"])
+      .meta({ maxLength: 8 }),
+    ref: handle.optional(),
+    text: text.optional(),
+    key: key.optional(),
+    direction: direction.optional(),
+    url: url.optional(),
+  })
+  .meta({
+    oneOf: [
+      { properties: { action: { const: "click" } }, required: ["ref"], maxProperties: 3 },
+      { properties: { action: { const: "type" } }, required: ["ref", "text"], maxProperties: 4 },
+      {
+        properties: { action: { const: "select" }, text: { maxLength: 200 } },
+        required: ["ref", "text"],
+        maxProperties: 4,
+      },
+      { properties: { action: { const: "press" } }, required: ["key"], maxProperties: 3 },
+      { properties: { action: { const: "scroll" } }, required: ["direction"], maxProperties: 3 },
+      { properties: { action: { const: "navigate" } }, required: ["url"], maxProperties: 3 },
+      { properties: { action: { enum: ["back", "forward", "reload"] } }, maxProperties: 2 },
+    ],
+  })
+  .pipe(
+    z.discriminatedUnion("action", [
+      z.strictObject({ ...documentField, action: z.literal("click"), ref: handle }),
+      z.strictObject({ ...documentField, action: z.literal("type"), ref: handle, text }),
+      z.strictObject({ ...documentField, action: z.literal("press"), key }),
+      z.strictObject({
+        ...documentField,
+        action: z.literal("select"),
+        ref: handle,
+        text: entry(200),
+      }),
+      z.strictObject({ ...documentField, action: z.literal("scroll"), direction }),
+      z.strictObject({ ...documentField, action: z.literal("navigate"), url }),
+      z.strictObject({ ...documentField, action: z.literal("back") }),
+      z.strictObject({ ...documentField, action: z.literal("forward") }),
+      z.strictObject({ ...documentField, action: z.literal("reload") }),
+    ]),
+  );
+export type BrowserActInput = z.output<typeof browserActInput>;
 
 export const clientMethods = {
   "browser.read": {
-    params: z.object({ ...share, part: z.literal("text"), from: offset }),
-    result: jsonObject
-      .refine((value) => {
-        try {
-          return new TextEncoder().encode(JSON.stringify(value)).length <= 8192;
-        } catch {
-          return false;
-        }
-      })
-      .pipe(result),
+    params: z
+      .object({ ...share, part: z.enum(["text", "outline"]), from: offset })
+      .refine((p) => p.part === "text" || p.from <= 5000),
+    result: bounded.pipe(result),
+  },
+  "browser.act": {
+    params: z.strictObject({ ...share, input: browserActInput }),
+    result: bounded.pipe(z.object({ ...metadata, changed: z.boolean() })),
   },
 };
+export type BrowserActParams = z.output<(typeof clientMethods)["browser.act"]["params"]>;
+export type BrowserActResult = z.output<(typeof clientMethods)["browser.act"]["result"]>;
 export type BrowserReadParams = z.output<(typeof clientMethods)["browser.read"]["params"]>;
 export type BrowserReadResult = z.output<typeof result>;
 
 export function checkedBrowserResult(value: unknown, from: number): BrowserReadResult | undefined {
   const parsed = clientMethods["browser.read"].result.safeParse(value);
   if (!parsed.success) return;
-  const { next, text } = parsed.data;
-  const end = from + Array.from(text).length;
-  if (end > 1_048_576 || (next !== null && (next <= from || next !== end))) return;
+  const page = parsed.data;
+  const { next } = page;
+  const end = from + (page.part === "text" ? Array.from(page.text).length : page.items.length);
+  if (
+    end > (page.part === "text" ? 1_048_576 : 5000) ||
+    (next !== null && (next <= from || next !== end))
+  )
+    return;
   return parsed.data;
 }
 
 const failures = {
+  not_found: "The document or target changed. Read the page again.",
+  not_allowed: "This browser action is not allowed.",
+  too_large: "The browser request is too large.",
   browser_not_shared: "Ask the person to open Browser and share it with this session's agent.",
   browser_unavailable:
     "The shared browser is unavailable. Ask the person to show the page and try again.",
-  limit_reached: "A browser read is already running or the connection is busy.",
-  timed_out: "The browser read timed out.",
+  limit_reached: "A browser call is already running or the connection is busy.",
+  timed_out: "The browser call timed out.",
 };
 
 export class BrowserReadError extends Error {
@@ -93,8 +243,6 @@ export function browserFailure(code?: string): ReplyError {
       return { code, message: "Unknown client method." };
     case "unsupported":
       return { code, message: "Browser sharing was not negotiated." };
-    case "not_found":
-      return { code, message: "Session not found." };
     case "session_archived":
       return { code, message: "The session is archived." };
     case "conflict":
@@ -107,7 +255,12 @@ export function browserFailure(code?: string): ReplyError {
 }
 
 export function readFailureCode(code?: string): BrowserReadError["code"] {
-  return code === "browser_not_shared" || code === "limit_reached" || code === "timed_out"
+  return code === "not_found" ||
+    code === "not_allowed" ||
+    code === "too_large" ||
+    code === "browser_not_shared" ||
+    code === "limit_reached" ||
+    code === "timed_out"
     ? code
     : "browser_unavailable";
 }

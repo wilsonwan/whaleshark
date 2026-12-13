@@ -1,5 +1,5 @@
 import { mockSchedules } from "../schedules/mock";
-import { sampleDirectory, mockMcp } from "../mcp/mock";
+import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { families, runningBelow } from "./subagents";
 import { mockUsage } from "../usage/mock-usage";
@@ -225,6 +225,8 @@ export const sampleModels: Readonly<Record<string, readonly Model[]>> = {
 };
 
 export const sampleSettings: MachineSettings = {
+  agentSettingsAccess: "default",
+  agentAnswerScope: "started",
   subagentFailures: 3,
   subagentsRunning: 4,
   subagentDepth: 4,
@@ -1452,6 +1454,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...clones,
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     canSignInMcp: true,
+    ...mockDiscovery(
+      () => state.mcp!,
+      (mcp) => publish({ mcp }),
+      (id) => state.projects.some((p) => p.id === id),
+    ),
     changeMcp: mockMcp(
       () => state.mcp!,
       (mcp) => publish({ mcp }),

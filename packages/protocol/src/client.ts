@@ -8,6 +8,8 @@ import {
   clientMethods,
   maxBrowserCalls,
   maxBrowserMessageBytes,
+  type BrowserActParams,
+  type BrowserActResult,
   type BrowserReadParams,
   type BrowserReadResult,
 } from "./client-methods.ts";
@@ -98,6 +100,7 @@ export type KnownEvent = {
 }[EventName];
 
 export interface ClientOptions {
+  browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** Writes bytes to the carrier, in order. */
   write(bytes: Uint8Array): void;
@@ -201,7 +204,10 @@ export class ClientConnection {
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
-    if (options.browserRead && unsentBytes) this.hello.features.push("clientRequests");
+    if (options.browserRead && unsentBytes) {
+      this.hello.features.push("clientRequests");
+      if (options.browserAct) this.hello.features.push("browserActions");
+    }
     this.ready = new Promise<Hello>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -501,12 +507,32 @@ export class ClientConnection {
       this.#respond({ type: "reply", id, error: browserFailure(code) });
     if (this.#reader.lastMessageBytes > maxBrowserMessageBytes)
       return fail(errorCode.invalidParams);
-    if (method !== "browser.read") return fail(errorCode.unknownMethod);
-    const parsed = clientMethods[method].params.safeParse(params);
-    if (!parsed.success) return fail(errorCode.invalidParams);
-    const read = this.#options.browserRead?.bind(this.#options);
-    if (!read) return fail();
-    const { session, from } = parsed.data;
+    const actions = this.#features.includes("browserActions");
+    let session: string;
+    let run: (signal: AbortSignal) => Promise<BrowserReadResult | BrowserActResult | undefined>;
+    if (method === "browser.act") {
+      if (!actions) return fail("unsupported");
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) =>
+        clientMethods[method].result.safeParse(
+          await this.#options.browserAct?.(parsed.data, signal),
+        ).data;
+    } else if (method === "browser.read") {
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      const { part, from } = parsed.data;
+      if (part === "outline" && !actions) return fail("unsupported");
+      session = parsed.data.session;
+      run = async (signal) => {
+        const page = checkedBrowserResult(
+          await this.#options.browserRead?.(parsed.data, signal),
+          from,
+        );
+        if (page?.part === part && (actions || !page.document)) return page;
+      };
+    } else return fail(errorCode.unknownMethod);
     if (
       this.#reads.size >= maxBrowserCalls ||
       [...this.#reads.values()].some((call) => call.session === session)
@@ -528,12 +554,11 @@ export class ClientConnection {
     void Promise.resolve()
       .then(() => {
         controller.signal.throwIfAborted();
-        return read(parsed.data, controller.signal);
+        return run(controller.signal);
       })
       .then(
-        (value) => {
+        (result) => {
           if (!release()) return;
-          const result = checkedBrowserResult(value, from);
           if (!result) return fail();
           this.#respond({ type: "reply", id, result });
         },

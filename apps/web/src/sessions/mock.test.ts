@@ -329,6 +329,8 @@ describe("requests, modes, trust and settings", () => {
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
       worktreeFolder: null,
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
@@ -504,6 +506,8 @@ describe("requests, modes, trust and settings", () => {
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -519,6 +523,8 @@ describe("requests, modes, trust and settings", () => {
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
+      agentSettingsAccess: "default",
+      agentAnswerScope: "started",
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });

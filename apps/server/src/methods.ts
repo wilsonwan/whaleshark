@@ -362,6 +362,7 @@ function serverHandlers(
       forwards.cancel(id);
     },
     agentChanged: (id) => browser.withdraw(id),
+    modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
     closeTerminals: (id, removal) => closeSessionTerminals(terminals, id, parts.log, removal),

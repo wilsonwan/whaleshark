@@ -1,4 +1,4 @@
-import type { Directory, Dispatch } from "../mcp/source";
+import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   Agent as ProtocolAgent,
@@ -37,6 +37,8 @@ import type { Failure, FolderListing, ListFolderParams, Outcome } from "./projec
 */
 
 export interface MachineSettings {
+  agentSettingsAccess?: "default" | "widened";
+  agentAnswerScope?: "started" | "any";
   subagentFailures?: number;
   subagentsRunning?: number;
   subagentDepth?: number;
@@ -67,6 +69,8 @@ export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
   | { priceOverrides: PriceRow[] }
+  | { agentSettingsAccess: "default" | "widened" }
+  | { agentAnswerScope: "started" | "any" }
   | { subagentFailures: number }
   | { subagentsRunning: number }
   | { subagentDepth: number }
@@ -313,6 +317,10 @@ export type StartOutcome =
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   schedules?: import("../schedules/source").Schedules;
   changeMcp?: Dispatch;
+  scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
+  importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
+  repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
+  currentMcp?: (target: Target, project?: string) => boolean;
   reloadDirectory?: () => void;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;
