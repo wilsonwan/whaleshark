@@ -1,6 +1,4 @@
-import { handleShortcut } from "../commands/keyboard";
-import { commands } from "../commands/registry";
-import { parseShortcut, shortcutCode } from "../commands/shortcuts";
+import { commandBindings, nativeCommand } from "../commands/native";
 import type { SessionSource } from "../sessions/data";
 import {
   getToolsTab,
@@ -155,11 +153,7 @@ export class PageTabs {
         this.#publish();
       },
     });
-    const registered = commands.flatMap((command) => {
-      if (!command.shortcut) return [];
-      const combo = parseShortcut(command.shortcut);
-      return [{ ...combo, code: shortcutCode(combo.key), release: "press" in command }];
-    });
+    const registered = commandBindings();
     this.desktop?.shortcuts(registered);
     const unlisten = this.desktop?.onChange((event) => {
       const tab = this.#tabs.find((t) => t.key?.load === event.load);
@@ -170,16 +164,7 @@ export class PageTabs {
           document.querySelector<HTMLElement>("[data-focus-page]")?.focus();
         else {
           const combo = registered[event.shortcut];
-          if (combo)
-            handleShortcut(
-              new KeyboardEvent("keydown", {
-                key: combo.key,
-                code: combo.code,
-                ctrlKey: combo.ctrl,
-                altKey: combo.alt,
-                shiftKey: combo.shift,
-              }),
-            );
+          if (combo) nativeCommand(combo);
         }
         return;
       }

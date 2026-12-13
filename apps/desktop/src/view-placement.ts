@@ -63,6 +63,8 @@ export function clipped(
     : null;
 }
 
+const showing = new WeakMap<BrowserWindow, () => void>();
+
 export function placeView(
   win: BrowserWindow,
   view: WebContentsView,
@@ -85,15 +87,22 @@ export function placeView(
     if (focused && !win.webContents.isDestroyed()) win.webContents.focus();
     focused = false;
   }
+  function hide() {
+    rect = null;
+    update();
+  }
   function update() {
     const zoom = win.webContents.getZoomFactor();
     const bounds = rect && clipped(rect, zoom, win.getContentSize());
     if (!bounds) {
+      if (showing.get(win) === hide) showing.delete(win);
       if (visible) release();
       visible = false;
       view.setVisible(false);
       return;
     }
+    if (showing.get(win) !== hide) showing.get(win)?.();
+    showing.set(win, hide);
     wc.setZoomMode("manual");
     wc.setZoomFactor(zoom);
     view.setBounds(bounds);
@@ -123,6 +132,7 @@ export function placeView(
       if (visible) wc.focus();
     },
     end() {
+      if (showing.get(win) === hide) showing.delete(win);
       win.off("resize", update);
       win.webContents.off("zoom-changed", update);
       if (!wc.isDestroyed() && visible) release();
