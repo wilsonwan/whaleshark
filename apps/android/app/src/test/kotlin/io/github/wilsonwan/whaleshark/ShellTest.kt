@@ -185,6 +185,7 @@ abstract class ShellFixture {
                 backgroundScope,
                 project,
                 StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
             )
         }
     }

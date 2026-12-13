@@ -40,6 +40,8 @@ interface Answer {
   code?: number;
   wait?: "file" | "probe" | "forever";
   bytes?: number;
+  chunks?: string[];
+  repeat?: { chunk: string; count: number; progress?: boolean };
   child?: boolean;
 }
 
@@ -78,7 +80,7 @@ if (Array.isArray(answer)) {
   });
 }
 if (!answer) throw Error("Unexpected call");
-function reply() {
+async function reply() {
   if (answer.child) {
     const child = require("node:child_process").spawn(process.execPath, ["-e","setTimeout(() => {}, 60000)"], {stdio:"ignore"});
     fs.writeFileSync(root + "/child", String(child.pid));
@@ -93,6 +95,17 @@ function reply() {
   }
   if (answer.base64) output = Buffer.from(answer.base64, "base64");
   if (output) process.stdout.write(output);
+  async function write(chunk) {
+    if (!process.stdout.write(chunk)) await require("node:events").once(process.stdout,"drain");
+  }
+  for (const chunk of answer.chunks ?? []) await write(chunk);
+  if (answer.repeat) {
+    const chunk = Buffer.from(answer.repeat.chunk);
+    for (let i = 1; i <= answer.repeat.count; i++) {
+      await write(chunk);
+      if (answer.repeat.progress && i <= 64) fs.writeFileSync(root + "/written-" + i, "");
+    }
+  }
   if (answer.stderr) process.stderr.write(answer.stderr.replaceAll("<token>",process.env.GH_TOKEN));
   process.exitCode = answer.code ?? 0;
   if (answer.wait === "forever") setInterval(() => {}, 60000);
@@ -108,6 +121,16 @@ if (answer.wait === "file" || answer.wait === "probe") {
   check();
 } else reply();
 `;
+
+export function holdLog() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 export function standIn(root: string, installed = true) {
   const bin = join(root, "bin");

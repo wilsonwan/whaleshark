@@ -3920,6 +3920,25 @@ const forgeExamples = {
       },
     ],
   },
+  "forge.log": {
+    params: [{ target: forgeProject, job: "2001", from: -2, count: 2, refresh: true }],
+    result: [
+      {
+        lines: [
+          { line: 1, time: 1765451102000, text: "Build failed", cut: false },
+          { line: 2, time: null, text: "Process exited", cut: false },
+        ],
+        total: 2,
+        dropped: 1,
+        complete: false,
+        more: false,
+      },
+    ],
+  },
+  "forge.logSearch": {
+    params: [{ target: forgeSession, job: "2001", text: "failed" }],
+    result: [{ matches: [1], more: false }],
+  },
 };
 
 /**

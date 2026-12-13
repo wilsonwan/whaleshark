@@ -32,6 +32,7 @@ export function translated(machine: string) {
       machine,
       id: key(row.id),
       project: key(row.project),
+      ...(row.parent && { parent: key(row.parent) }),
       ...(row.startedBy && { startedBy: key(row.startedBy) }),
     };
     sessions.set(row, next);
