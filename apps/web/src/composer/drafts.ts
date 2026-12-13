@@ -3,7 +3,6 @@ import { editSpans, type Span } from "./spans";
 import type { Bar } from "./dictate";
 import type { Attachment, AttachmentKind } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { newSessionKey } from "../new-session/memory";
 import {
   useConnection,
   type Copied,
@@ -11,6 +10,9 @@ import {
   type SessionSource,
 } from "../sessions/data";
 import { appFailures, expiredAttachmentText, type Failure } from "../sessions/project-actions";
+
+/** The key the New session composer registers under, which no session's id can equal. */
+export const newSessionKey = "";
 
 export type Chip =
   | { state: "uploading"; file: FileInfo; controller: AbortController }

@@ -3,7 +3,8 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { useNoticeMachine } from "../machines/context";
 import type { Clone } from "../sessions/clones";
-import { useClones, useConnection, useSource } from "../sessions/data";
+import { useClones, useConnection, useSource, useSourceState } from "../sessions/data";
+import { ready } from "../sessions/merged-source";
 import { entryPath } from "../sessions/project-actions";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { openAddProject, reviewClone } from "../shell/overlays";
@@ -11,7 +12,11 @@ import { Button } from "../ui/Button";
 
 export function useMachineName() {
   const connection = useConnection();
-  return useNoticeMachine(connection.source === "server" ? connection.state : undefined).name;
+  const fallback = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
+  const source = useSource();
+  return (
+    useSourceState()?.machines.find((row) => row.id === source.machineId)?.name ?? fallback.name
+  );
 }
 
 const phases = {
@@ -80,6 +85,8 @@ export function CloneNotice() {
   const source = useSource();
   const connection = useConnection();
   const { current, failure } = useClones();
+  if (source.forMachine && !ready(connection))
+    return <p role="status">Disconnected. Clone information may be out of date.</p>;
   if (failure?.code === "unknown_method")
     return <p role="alert">Update the server on this machine to use cloning.</p>;
   if (failure)
@@ -108,6 +115,7 @@ export function CloneRow({
   const source = useSource();
   const snapshot = useClones();
   const machine = useMachineName();
+  const live = ready(useConnection()) && snapshot.current;
   const destination = entryPath(job.parent, job.name);
   const stop = snapshot.stops.get(job.id);
   return (
@@ -130,7 +138,7 @@ export function CloneRow({
       <div className="flex flex-wrap gap-2">
         {job.state === "running" && (
           <Button
-            disabled={!snapshot.current || stop === "waiting"}
+            disabled={!live || stop === "waiting"}
             onClick={() => void source.cancelClone(job.id)}
           >
             Stop clone
@@ -138,8 +146,14 @@ export function CloneRow({
         )}
         {job.state === "failed" && (
           <>
-            {!following && <Button onClick={() => reviewClone(job, source)}>Try again</Button>}
-            <Button onClick={onAdd}>Add existing folder…</Button>
+            {!following && (
+              <Button disabled={!live} onClick={() => reviewClone(job, source)}>
+                Try again
+              </Button>
+            )}
+            <Button disabled={!live} onClick={onAdd}>
+              Add existing folder…
+            </Button>
           </>
         )}
         {!following && job.state !== "running" && (
@@ -152,13 +166,19 @@ export function CloneRow({
 
 export function Clones() {
   const { clones, dismissed, current } = useClones();
+  const source = useSource();
+  const machine = useMachineName();
   const visible = clones.filter((job) => !dismissed.has(job.id));
   if (current && !visible.length) return null;
   return (
-    <SettingsGroup title="Clones">
+    <SettingsGroup title={source.forMachine ? "Clones on " + machine : "Clones"}>
       <CloneNotice />
       {visible.map((job) => (
-        <CloneRow key={job.id} job={job} onAdd={() => openAddProject("projects")} />
+        <CloneRow
+          key={job.id}
+          job={job}
+          onAdd={() => openAddProject("projects", source.machineId)}
+        />
       ))}
     </SettingsGroup>
   );
