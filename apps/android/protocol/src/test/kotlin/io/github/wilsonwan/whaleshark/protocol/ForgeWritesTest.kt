@@ -191,4 +191,10 @@ class ForgeWritesTest {
             fits(Reply.Success(MAX_SAFE_INTEGER, raw))
         }
     }
+
+    @Test
+    fun creationValidatesTitleAndBodyIndependently() {
+        rejects { d.create(" ", "valid", emptyList(), emptyList(), null, null) }
+        rejects { d.create("valid", "x".repeat(65537), emptyList(), emptyList(), null, null) }
+    }
 }

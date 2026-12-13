@@ -105,7 +105,7 @@ internal class SessionClient(val link: MachineLink, private val machine: String)
             lost()
         } catch (e: CallException) {
             when (val failure = e.failure) {
-                is CallFailure.Ended -> lost()
+                is CallFailure.Ended -> if (e.sent) lost() else disconnected()
                 CallFailure.TooManyWaiting ->
                     SessionResult.Failure("Too many calls are waiting. Try again.")
                 is CallFailure.Server -> {

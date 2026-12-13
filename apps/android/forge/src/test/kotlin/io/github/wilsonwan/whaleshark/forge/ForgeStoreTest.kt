@@ -1995,4 +1995,643 @@ class ForgeStoreTest {
             assertEquals("", view.detail!!.body)
         }
     }
+
+    @Test
+    fun immediateRefusalDoesNotRepeatComment() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "Once") }
+            fake.failNext("forge.addComment", "forge_no_permission", "Denied")
+            repeat(2) {
+                store.submit(draft)
+                flush()
+            }
+            assertEquals(1, calls("addComment").size)
+            testScheduler.advanceTimeBy(400)
+            flush()
+            store.submit(draft)
+            flush()
+            assertEquals(2, calls("addComment").size)
+        }
+    }
+
+    @Test
+    fun changedSearchRepositoryBlocksChildSubmission() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.ADD) { copy(related = "42") }
+            val page = script.example("issues")
+            script.enqueue(
+                "issues",
+                page.patch {
+                    put(
+                        "repository",
+                        page.getValue("repository").jsonObject.patch { put("name", "other") },
+                    )
+                },
+            )
+            store.related(draft)
+            flush()
+            store.submit(draft)
+            flush()
+            assertTrue(calls("addSubIssue").isEmpty())
+            assertFalse(store.ready())
+        }
+    }
+
+    @Test
+    fun refreshedIncompleteSetsNeedExplicitReplacement() = runTest {
+        for (action in listOf(ForgeOperation.LABELS, ForgeOperation.ASSIGNEES)) with(
+            Fixture(this)
+        ) {
+            open(item = "41")
+            val draft = form(action)
+            flush()
+            assertNull(draft.problem(view.detail))
+            val page = script.example("issue")
+            script.enqueue(
+                "issue",
+                page.patch {
+                    put(
+                        "issue",
+                        page.getValue("issue").jsonObject.patch {
+                            put("labelsMore", true)
+                            put("assigneesMore", true)
+                        },
+                    )
+                },
+            )
+            store.refresh()
+            flush()
+            assertNotNull(view.form!!.problem(view.detail))
+            store.submit(view.form!!)
+            flush()
+            assertTrue(fake.calls.none { it.method.startsWith("forge.set") })
+        }
+    }
+
+    @Test
+    fun renamePreservesDraftButPathChangeRetiresIt() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val work = store.work
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "Remember") }
+            fake.change(FakeMachine.project(id, "Renamed"))
+            flush()
+            work.retire(fake)
+            assertSame(draft, work.drafts.value[draft.key])
+            store = ForgeStore(fake, actions, time.backgroundScope, id, ForgeTab.ISSUES, "41", work)
+            flush()
+            assertEquals("Remember", form(ForgeOperation.COMMENT).body)
+            fake.change(FakeMachine.project(id, "Renamed", "/elsewhere"))
+            flush()
+            work.retire(fake)
+            assertTrue(work.drafts.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun heldCreationReportsBothWarningsWithoutNavigating() = runTest {
+        for (edit in listOf(false, true)) with(Fixture(this)) {
+            open()
+            val gate = fake.hold("forge.createIssue")
+            script.enqueue("createIssue", script.example("createIssue", 1))
+            val draft = form(ForgeOperation.CREATE) { copy(title = "First") }
+            store.submit(draft)
+            flush()
+            if (edit) store.update(draft, draft.copy(title = "Next")) else store.refresh()
+            flush()
+            gate.complete(Unit)
+            flush()
+            assertTrue(view.notice.orEmpty().contains("GitHub did not apply"))
+            assertTrue(view.notice.orEmpty().contains("GitHub refused"))
+            assertNull(view.item)
+            if (edit) assertEquals("Next", view.form!!.title)
+        }
+    }
+
+    @Test
+    fun heldPartialCloseExplainsPostedComment() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val gate = fake.hold("forge.setIssueState")
+            fake.failNext("forge.setIssueState", "forge_no_permission", "Commented. Denied")
+            val draft = form(ForgeOperation.CLOSE) { copy(body = "First") }
+            store.submit(draft)
+            store.confirm(view.question!!)
+            flush()
+            store.update(draft, draft.copy(body = "Next"))
+            gate.complete(Unit)
+            flush()
+            assertTrue(view.notice.orEmpty().contains("Commented. Denied"))
+            assertEquals("Next", view.form!!.body)
+        }
+    }
+
+    @Test
+    fun conflictReasonSurvivesAccountChange() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.EDIT) { copy(title = "Edit") }
+            fake.failNext("forge.editIssue", "forge_conflict", "Changed elsewhere")
+            script.enqueue("account", script.example("account").patch { put("login", "another") })
+            store.submit(draft)
+            flush()
+            assertEquals("another", view.login)
+            assertTrue(view.notice.orEmpty().contains("Changed elsewhere"))
+        }
+    }
+
+    @Test
+    fun reopeningBeforeWriteFinishesRejectsEarlierList() = runTest {
+        with(Fixture(this)) {
+            open()
+            val gate = fake.hold("forge.createIssue")
+            store.submit(form(ForgeOperation.CREATE) { copy(title = "Once") })
+            flush()
+            val work = store.work
+            store.close()
+            val list = fake.hold("forge.issues")
+            store =
+                ForgeStore(fake, actions, time.backgroundScope, id, ForgeTab.ISSUES, work = work)
+            flush()
+            assertNull(view.repository)
+            gate.complete(Unit)
+            flush()
+            list.complete(Unit)
+            flush()
+            assertNull(view.list.page)
+            assertFalse(store.ready())
+            store.refresh()
+            flush()
+            assertTrue(store.ready())
+        }
+    }
+
+    @Test
+    fun confirmedCreationErrorRetiresSubmittedDraft() = runTest {
+        with(Fixture(this)) {
+            open()
+            fake.failNext(
+                "forge.createIssue",
+                "forge_unavailable",
+                "Created issue #123. Load it again.",
+            )
+            val draft = form(ForgeOperation.CREATE) { copy(title = "Once") }
+            store.submit(draft)
+            flush()
+            assertNull(view.form)
+            assertTrue(store.work.drafts.value.isEmpty())
+            assertTrue(view.notice.orEmpty().contains("Created issue #123"))
+            assertEquals("123", view.item)
+        }
+    }
+
+    @Test
+    fun serverUncertaintyBlocksRetryUntilRefresh() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            fake.failNext(
+                "forge.addComment",
+                "forge_unavailable",
+                "The change may have happened. Load the item again. Check first.",
+            )
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "Once") }
+            store.submit(draft)
+            flush()
+            assertFalse(store.ready())
+            testScheduler.advanceTimeBy(500)
+            store.submit(draft)
+            flush()
+            assertEquals(1, calls("addComment").size)
+            assertTrue(view.notice.orEmpty().contains("Check first"))
+        }
+    }
+
+    @Test
+    fun fakePreservesSingleFooter() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val text = "Hello\n\n<sub>Sent from Whaleshark</sub>"
+            store.submit(form(ForgeOperation.COMMENT) { copy(body = text) })
+            flush()
+            assertEquals(text, view.commentPage!!.items.first().body)
+        }
+    }
+
+    @Test
+    fun pendingIdentityAndDraftEpochAreIndependent() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val place = store.place()!!
+            assertTrue(
+                place.conflicts(
+                    place.copy(
+                        destination = place.destination.copy(project = "other", login = "another")
+                    )
+                )
+            )
+            val other = Fixture(time)
+            val different =
+                listOf(
+                    place.copy(machine = other.fake),
+                    place.copy(epoch = "other"),
+                    place.copy(
+                        destination =
+                            place.destination.copy(
+                                repository = place.destination.repository.copy(name = "other")
+                            )
+                    ),
+                    place.copy(tab = ForgeTab.RUNS),
+                    place.copy(item = "42"),
+                )
+            for (next in different) assertFalse(place.conflicts(next))
+            assertFalse(place.copy(epoch = "other").current())
+            assertTrue(place.current())
+        }
+    }
+
+    @Test
+    fun draftEditsAndDiscardsRequireCurrentRevision() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val old = form(ForgeOperation.COMMENT) { copy(body = "one") }
+            store.update(old, old.copy(body = "two"))
+            val current = view.form!!
+            store.update(old, old.copy(body = "stale"))
+            store.update(
+                current,
+                current.copy(key = current.key.copy(action = ForgeOperation.CLOSE)),
+            )
+            store.work.discard(old)
+            assertSame(current, view.form)
+            assertSame(current, store.work.drafts.value[old.key])
+            store.work.discard(current)
+            store.update(current, current.copy(body = "revived"))
+            assertTrue(store.work.drafts.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun trimCutBodyAndReplacementLimitsBlockInvalidDrafts() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val issue = view.detail!!
+            val draft = form(ForgeOperation.EDIT)
+            assertNotNull(draft.copy(title = "  " + issue.title + " ").problem(issue))
+            assertTrue(issue.cut)
+            assertNotNull(draft.copy(title = "Change", body = "hidden").problem(issue))
+            val create = ForgeForm(draft.key.copy(action = ForgeOperation.CREATE), title = "Valid")
+            assertNull(create.copy(body = "🐳".repeat(65536)).problem(null))
+            assertNotNull(create.copy(body = "🐳".repeat(65537)).problem(null))
+            assertNotNull(create.copy(body = "bad\u0000").problem(null))
+            assertNotNull(create.copy(labels = List(51) { "l$it" }).problem(null))
+            assertNotNull(create.copy(assignees = List(11) { "a$it" }).problem(null))
+            assertNull(
+                create
+                    .copy(labels = List(50) { "l$it" }, assignees = List(10) { "a$it" })
+                    .problem(null)
+            )
+        }
+    }
+
+    @Test
+    fun backRebindingAndOldConfirmationsCannotSend() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.CLOSE) { copy(body = "Exactly once") }
+            store.submit(draft)
+            val first = view.question!!
+            assertTrue(store.back())
+            assertNull(view.question)
+            assertSame(draft, view.form)
+            store.submit(draft)
+            val second = view.question!!
+            store.confirm(first)
+            assertSame(second, view.question)
+            store.foreground { true }
+            assertNull(view.question)
+            store.confirm(second)
+            flush()
+            assertTrue(calls("setIssueState").isEmpty())
+            store.submit(draft)
+            store.confirm(view.question!!)
+            flush()
+            assertEquals(JsonPrimitive("Exactly once"), calls("setIssueState").single()["comment"])
+        }
+    }
+
+    @Test
+    fun displayedVersionAndWorkerTermsAreCheckedSeparately() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.CLOSE)
+            val shown = view
+            store.submit(draft, shown.copy())
+            assertNull(view.question)
+            store.submit(draft)
+            val q = view.question!!
+            assertTrue(store.eligible(q))
+            val otherConnection =
+                Submission(
+                    q.form,
+                    q.connection.copy(),
+                    q.version,
+                    q.issue,
+                    q.run,
+                    q.foreground,
+                    q.visit,
+                )
+            assertFalse(store.eligible(otherConnection))
+            val otherBinding =
+                Submission(q.form, q.connection, q.version, q.issue, q.run, { true }, q.visit)
+            assertFalse(store.eligible(otherBinding))
+            assertFalse(store.eligible(q, view.copy(stale = true)))
+            assertFalse(store.eligible(q, view.copy(version = view.version + 1)))
+            assertFalse(store.eligible(q, view.copy(visit = view.visit + 1)))
+            assertFalse(store.eligible(q, view.copy(item = "42")))
+            assertFalse(store.eligible(q, view.copy(login = "other")))
+            assertFalse(
+                store.eligible(q, view.copy(repository = view.repository!!.copy(name = "other")))
+            )
+            assertFalse(store.eligible(q, view.copy(detail = view.detail!!.copy(updatedAt = 900))))
+            assertFalse(store.eligible(q, view.copy(form = draft.copy())))
+            assertFalse(store.ready(view.copy(stale = true)))
+            assertFalse(store.ready(view.copy(login = null)))
+            assertFalse(store.ready(view.copy(login = "bad\n")))
+            assertFalse(store.ready(view.copy(busy = setOf(Part.DETAIL))))
+            store.work.discard(draft)
+            assertFalse(store.eligible(q))
+        }
+        with(Fixture(this)) {
+            open(ForgeTab.RUNS, "1001")
+            store.foreground { true }
+            store.begin(ForgeOperation.CANCEL, view)
+            val q = view.question!!
+            val run = view.selection.run!!
+            val changed = run.copy(summary = run.summary.copy(attempt = run.summary.attempt + 1))
+            assertFalse(
+                store.eligible(q, view.copy(selection = view.selection.copy(run = changed)))
+            )
+            val denied =
+                view.copy(selection = view.selection.copy(run = run.copy(canCancel = false)))
+            assertFalse(denied.offers(ForgeOperation.CANCEL))
+            store.confirm(q)
+            flush()
+            assertEquals("Cancellation request accepted.", view.notice)
+            assertEquals(JsonPrimitive(run.summary.id), calls("cancelRun").single()["run"])
+        }
+    }
+
+    @Test
+    fun permissionLossBlocksAnOtherwiseCurrentEdit() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.EDIT) { copy(title = "Title") }
+            val page = script.example("issue")
+            val issue = page.getValue("issue").jsonObject
+            script.enqueue(
+                "issue",
+                page.patch {
+                    put(
+                        "issue",
+                        issue.patch {
+                            put(
+                                "viewer",
+                                issue.getValue("viewer").jsonObject.patch { put("canEdit", false) },
+                            )
+                        },
+                    )
+                },
+            )
+            store.refresh()
+            flush()
+            store.update(draft, draft.compare(view.detail!!))
+            assertNull(view.form!!.problem(view.detail))
+            store.submit(view.form!!)
+            flush()
+            assertTrue(calls("editIssue").isEmpty())
+        }
+    }
+
+    @Test
+    fun lateCreationCannotNavigateAfterReturnOrReconnect() = runTest {
+        for (change in listOf("return", "connection", "account", "differentRepository")) with(
+            Fixture(this)
+        ) {
+            open()
+            val gate = fake.hold("forge.createIssue")
+            store.submit(form(ForgeOperation.CREATE) { copy(title = "old") })
+            flush()
+            when (change) {
+                "return" -> {
+                    store.cancelForm()
+                    store.select(ForgeTab.RUNS)
+                    store.select(ForgeTab.ISSUES)
+                }
+                "connection" -> {
+                    fake.drop()
+                    fake.connect()
+                    flush()
+                    store.refresh()
+                }
+                "account" -> {
+                    script.enqueue(
+                        "account",
+                        script.example("account").patch { put("login", "other") },
+                    )
+                    store.refresh()
+                }
+                else -> {
+                    val page = script.example("issues")
+                    script.enqueue(
+                        "issues",
+                        page.patch {
+                            put(
+                                "repository",
+                                page.getValue("repository").jsonObject.patch {
+                                    put("name", "other")
+                                },
+                            )
+                        },
+                    )
+                    store.refresh()
+                }
+            }
+            flush()
+            gate.complete(Unit)
+            flush()
+            assertNull(view.item)
+            if (change != "connection") assertNull(view.notice)
+            assertEquals(change, change in setOf("return", "account"), view.stale)
+        }
+    }
+
+    @Test
+    fun commentPageRetiresVisibleQuestion() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.CLOSE)
+            store.submit(draft)
+            val q = view.question!!
+            store.comments()
+            flush()
+            assertNull(view.question)
+            store.confirm(q)
+            flush()
+            assertTrue(calls("setIssueState").isEmpty())
+        }
+    }
+
+    @Test
+    fun unknownRepositoryKeepsUnrelatedPendingList() = runTest {
+        with(Fixture(this)) {
+            open()
+            val gate = fake.hold("forge.createIssue")
+            store.submit(form(ForgeOperation.CREATE) { copy(title = "Once") })
+            flush()
+            val work = store.work
+            store.close()
+            val page = script.example("issues")
+            script.enqueue(
+                "issues",
+                page.patch {
+                    put(
+                        "repository",
+                        page.getValue("repository").jsonObject.patch { put("name", "elsewhere") },
+                    )
+                },
+            )
+            val list = fake.hold("forge.issues")
+            store =
+                ForgeStore(fake, actions, time.backgroundScope, id, ForgeTab.ISSUES, work = work)
+            flush()
+            gate.complete(Unit)
+            flush()
+            list.complete(Unit)
+            flush()
+            assertEquals("elsewhere", view.repository!!.name)
+            assertTrue(store.ready())
+        }
+    }
+
+    @Test
+    fun repeatedRefusalsCoverDraftsAndConfirmations() = runTest {
+        for (action in ForgeOperation.entries) with(Fixture(this)) {
+            if (
+                action in listOf(ForgeOperation.CANCEL, ForgeOperation.ALL, ForgeOperation.FAILED)
+            ) {
+                val run = script.example("run")
+                if (action != ForgeOperation.CANCEL)
+                    script.enqueue(
+                        "run",
+                        run.patch {
+                            put(
+                                "run",
+                                getRun(run).patch {
+                                    put("canRerun", true)
+                                    put("result", "failed")
+                                },
+                            )
+                        },
+                    )
+                open(ForgeTab.RUNS, "1001")
+            } else {
+                val page = script.example("issue")
+                if (action == ForgeOperation.REOPEN)
+                    script.enqueue(
+                        "issue",
+                        page.patch {
+                            put(
+                                "issue",
+                                page.getValue("issue").jsonObject.patch { put("state", "closed") },
+                            )
+                        },
+                    )
+                open(item = if (action == ForgeOperation.CREATE) null else "41")
+            }
+            store.foreground { true }
+            val child =
+                if (action == ForgeOperation.REMOVE) view.detail!!.subIssueItems.first().number
+                else null
+            val draft =
+                if (action.draft)
+                    form(action) {
+                        when (action) {
+                            ForgeOperation.EDIT,
+                            ForgeOperation.CREATE -> copy(title = "New")
+                            ForgeOperation.COMMENT -> copy(body = "Once")
+                            ForgeOperation.ADD -> copy(related = "42")
+                            else -> this
+                        }
+                    }
+                else
+                    ForgeForm(
+                        FormKey(store.place()!!, action),
+                        related = child?.toString().orEmpty(),
+                    )
+            flush()
+            val method = draft.request().method.name
+            repeat(2) {
+                fake.failNext(method, "forge_no_permission", "Denied")
+                if (action.draft) store.submit(draft) else store.begin(action, view, child)
+                if (action.question) store.confirm(view.question!!)
+                flush()
+            }
+            assertEquals(action.name, 1, fake.calls.count { it.method == method })
+        }
+    }
+
+    @Test
+    fun acceptedChangesAndCommentedUncertaintyKeepSpecificAdvice() = runTest {
+        for ((action, advice) in
+            listOf(
+                ForgeOperation.EDIT to "Edited the issue. Load it again.",
+                ForgeOperation.LABELS to "GitHub accepted the request. Load the issue again.",
+                ForgeOperation.CLOSE to "Commented. Changed the issue state. Load it again.",
+                ForgeOperation.CLOSE to
+                    "Commented. The change may have happened. Load the item again.",
+            )) with(Fixture(this)) {
+            open(item = "41")
+            val draft =
+                form(action) {
+                    when (action) {
+                        ForgeOperation.EDIT -> copy(title = "Revised")
+                        ForgeOperation.CLOSE -> copy(body = "Posted")
+                        else -> this
+                    }
+                }
+            flush()
+            fake.failNext(draft.request().method.name, "forge_failed", advice)
+            store.submit(draft)
+            if (action.question) store.confirm(view.question!!)
+            flush()
+            assertEquals("forge_failed · $advice", view.notice)
+            if ("may have" in advice) {
+                assertEquals("", view.form!!.body)
+                assertFalse(store.ready())
+                assertEquals(1, calls("issue").size)
+            } else {
+                assertNull(view.form)
+                assertTrue(store.work.drafts.value.isEmpty())
+                assertEquals(2, calls("issue").size)
+            }
+        }
+    }
+
+    @Test
+    fun disconnectedAndReplacedConnectionsBlockBeforeCollection() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.COMMENT) { copy(body = "One") }
+            val shown = view
+            fake.drop()
+            assertFalse(store.ready(shown))
+            fake.connect()
+            assertFalse(store.ready(shown))
+            store.submit(draft)
+            flush()
+            assertTrue(calls("addComment").isEmpty())
+        }
+    }
 }

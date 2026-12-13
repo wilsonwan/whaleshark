@@ -141,6 +141,7 @@ class ForgeStore(
         }
 
     private var search: Job? = null
+    private val changedWhileLoading = mutableSetOf<ForgeRepository>()
     private val jobs = mutableMapOf<Part, Job>()
     private val retries = mutableMapOf<Part, () -> Unit>()
     @Volatile private var source = connection
@@ -191,6 +192,7 @@ class ForgeStore(
         search = null
         jobs.values.forEach { it.cancel() }
         jobs.clear()
+        changedWhileLoading.clear()
         val errors = if (keepListError) view.errors.filterKeys { it == Part.LIST } else emptyMap()
         retries.keys.retainAll(errors.keys)
         view = view.copy(busy = emptySet(), errors = errors, version = ++revision, question = null)
@@ -224,7 +226,7 @@ class ForgeStore(
         return Place(
             link,
             epoch ?: return null,
-            entity ?: return null,
+            (entity?.data as? EntityData.Project)?.path ?: return null,
             destination,
             if (run != null) ForgeTab.RUNS else browser.tab,
             run?.summary?.id ?: browser.item,
@@ -246,14 +248,14 @@ class ForgeStore(
         } && place(browser) != null
     }
 
-    private fun leaveForm() {
+    private fun leaveForm(notice: String? = null) {
         cancel(Part.RELATED)
         view =
             view.copy(
                 form = null,
                 question = null,
                 related = null,
-                notice = null,
+                notice = notice,
                 visit = view.visit + 1,
                 full = false,
             )
@@ -355,7 +357,11 @@ class ForgeStore(
                     view.copy(
                         related = page.copy(items = page.items.filter { it.key != form.place.item })
                     )
-            else problem(Part.RELATED, "The repository changed.", ::refresh)
+            else {
+                invalidate()
+                view = view.copy(stale = true, related = null)
+                problem(Part.RELATED, "The repository changed.", ::refresh)
+            }
         }
     }
 
@@ -395,9 +401,8 @@ class ForgeStore(
         else view = view.copy(notice = "The confirmation expired. Nothing was sent.")
     }
 
-    private fun eligible(request: Submission): Boolean {
+    internal fun eligible(request: Submission, shown: Browser = view): Boolean {
         val form = request.form
-        val shown = view
         return request.foreground === foreground &&
             request.foreground() &&
             request.connection === connection &&
@@ -412,20 +417,12 @@ class ForgeStore(
             form.problem(shown.detail) == null
     }
 
-    private var lastRunRequest: FormKey? = null
-
     private fun dispatch(request: Submission) {
         val form = request.form
         if (work.pending.value.any { it.conflicts(form.place) }) return
-        if (form.action == ForgeOperation.ALL || form.action == ForgeOperation.FAILED) {
-            if (lastRunRequest == form.key) return
-            lastRunRequest = form.key
-            scope.launch {
-                delay(400)
-                if (lastRunRequest == form.key) lastRunRequest = null
-            }
-        }
         val call = form.request()
+        val gesture = form.key to call.params
+        if (gesture in work.recent) return
         work.start(form.place)
         view = view.copy(notice = null)
         owner.launch {
@@ -434,6 +431,16 @@ class ForgeStore(
                     actions.write(request.connection) {
                         if (eligible(request)) forgeWrite(call) else null
                     }
+                if (result != null) {
+                    work.recent.add(gesture)
+                    owner.launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            delay(400)
+                        } finally {
+                            work.recent.remove(gesture)
+                        }
+                    }
+                }
                 finish(request, result)
             } finally {
                 work.finish(form.place)
@@ -451,18 +458,49 @@ class ForgeStore(
             form.action == ForgeOperation.CLOSE &&
                 failure?.message?.startsWith("Commented. ") == true
         val conflict = failure?.code == "forge_conflict"
-        val uncertain = failure?.replyLost == true
-        val same =
+        val advice = failure?.message.orEmpty().removePrefix("Commented. ")
+        val created =
+            if (form.action == ForgeOperation.CREATE)
+                Regex("""^Created issue #([1-9][0-9]{0,9})[.] Load it again[.]""")
+                    .find(advice)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.toIntOrNull()
+            else null
+        val confirmed =
+            change != null ||
+                created != null ||
+                when (form.action) {
+                    ForgeOperation.EDIT -> advice.startsWith("Edited the issue. Load it again.")
+                    ForgeOperation.CLOSE,
+                    ForgeOperation.REOPEN ->
+                        advice.startsWith("Changed the issue state. Load it again.")
+                    ForgeOperation.CANCEL -> advice.startsWith("GitHub accepted the cancellation.")
+                    ForgeOperation.ALL,
+                    ForgeOperation.FAILED -> advice.startsWith("GitHub accepted the rerun.")
+                    ForgeOperation.LABELS,
+                    ForgeOperation.ASSIGNEES,
+                    ForgeOperation.MILESTONE ->
+                        advice.startsWith("GitHub accepted the request. Load the issue again.")
+                    else -> false
+                }
+        val uncertain =
+            failure?.replyLost == true || advice.startsWith("The change may have happened.")
+        val visiting =
             current() &&
-                request.version == view.version &&
                 request.visit == view.visit &&
+                view.repository == here.destination.repository &&
+                (view.login == null || view.login == here.destination.login)
+        val same =
+            visiting &&
+                request.version == view.version &&
                 place() == here &&
                 request.connection === connection &&
                 request.run === selected.run &&
                 request.issue === view.detail &&
                 (!form.action.draft || view.form === form)
         val active = work.drafts.value[form.key]
-        if (change != null) work.discard(form)
+        if (confirmed) work.discard(form)
         else if (
             active != null &&
                 (commented && active.body == form.body ||
@@ -476,15 +514,20 @@ class ForgeStore(
                 store.view = store.view.copy(form = next, question = null)
         }
         if (failure?.code == "forge_rate_limited") coolDown()
-        val dirty = change != null || uncertain || commented || conflict
+        val dirty = confirmed || uncertain || commented || conflict
         if (dirty) {
             for (store in work.stores.toList()) {
-                if (
-                    store.link !== link ||
-                        store.view.repository != here.destination.repository ||
-                        store.view.login != null && store.view.login != here.destination.login
-                )
+                if (store.link !== link) continue
+                if (store.view.repository == null) {
+                    if (
+                        store.view.busy.any {
+                            it == Part.LIST || it == Part.DETAIL || it == Part.RUN
+                        }
+                    )
+                        store.changedWhileLoading.add(here.destination.repository)
                     continue
+                }
+                if (store.view.repository != here.destination.repository) continue
                 store.invalidate()
                 store.view =
                     store.view.copy(
@@ -493,27 +536,15 @@ class ForgeStore(
                         related = null,
                         lists =
                             store.view.lists.mapValues { (tab, list) ->
-                                if (!same && tab == store.view.tab) list else list.copy(page = null)
+                                if ((store !== this || !same) && tab == store.view.tab) list
+                                else list.copy(page = null)
                             },
                         staleSummary = null,
-                        form = store.view.form?.takeUnless { it === form && change != null },
+                        form = store.view.form?.takeUnless { it === form && confirmed },
                     )
             }
         }
-        if (!same) {
-            if (
-                uncertain &&
-                    current() &&
-                    view.visit == request.visit &&
-                    (view.login == null || view.login == here.destination.login) &&
-                    view.repository == here.destination.repository
-            )
-                view =
-                    view.copy(
-                        notice = "The change may have happened. Load again before trying again."
-                    )
-            return
-        }
+        if (!visiting || !same && !dirty) return
         val message =
             when (change) {
                 is CreatedIssue ->
@@ -533,7 +564,7 @@ class ForgeStore(
                         buildString {
                             failure.code?.let { append("$it · ") }
                             append(failure.message)
-                            if (uncertain)
+                            if (failure.replyLost)
                                 append(
                                     " The change may have happened. Load again before trying again."
                                 )
@@ -541,8 +572,11 @@ class ForgeStore(
                         }
                 else -> "Change saved."
             }
-        view = view.copy(notice = message, visit = view.visit + 1)
-        if (change is CreatedIssue) view = view.copy(item = change.issue.key, detail = null)
+        view = view.copy(notice = message)
+        if (!same) return
+        view = view.copy(visit = view.visit + 1)
+        val createdItem = (change as? CreatedIssue)?.issue?.key ?: created?.toString()
+        if (createdItem != null) view = view.copy(item = createdItem, detail = null)
         if (failure?.code == "forge_signed_out") {
             invalidate()
             view = view.copy(login = null, stale = true)
@@ -551,7 +585,7 @@ class ForgeStore(
                 view = view.copy(stale = false)
                 if (view.item == null) page(refresh = true) else loadItem(true)
             }
-        else if (change != null || commented) {
+        else if (!uncertain && (confirmed || commented)) {
             view = view.copy(stale = false)
             if (selected.runId != null) run(checkNotNull(selected.runId), true) else loadItem(true)
         }
@@ -614,7 +648,7 @@ class ForgeStore(
             if (next == null) {
                 invalidate()
                 view = view.copy(choices = null, stale = true)
-                leaveForm()
+                leaveForm(view.notice)
                 retries[Part.ACCOUNT] = ::refresh
                 val message =
                     cutMessage(serverText(checkNotNull(account.message))).replace('\n', ' ')
@@ -633,7 +667,14 @@ class ForgeStore(
                 login = next
                 if (changed) {
                     invalidate()
-                    view = Browser(view.tab, login = next, version = revision)
+                    view =
+                        Browser(
+                            view.tab,
+                            login = next,
+                            version = revision,
+                            visit = view.visit + 1,
+                            notice = view.notice,
+                        )
                     page(refresh = true)
                 } else {
                     view = view.copy(login = next)
@@ -753,7 +794,15 @@ class ForgeStore(
             }
     }
 
-    private fun repository(next: ForgeRepository): Boolean {
+    /**
+     * True on replacement, null for a read overtaken by a write before the repository was known.
+     */
+    private fun repository(next: ForgeRepository): Boolean? {
+        if (next in changedWhileLoading) {
+            invalidate()
+            view = view.copy(stale = true)
+            return null
+        }
         val changed = view.repository != null && next != view.repository
         if (changed) {
             invalidate()
@@ -763,6 +812,8 @@ class ForgeStore(
                     login = view.login,
                     repository = next,
                     version = revision,
+                    visit = view.visit + 1,
+                    notice = view.notice,
                     lists =
                         mapOf(view.tab to view.list.copy(page = null, scrollRevision = revision)),
                 )
@@ -780,7 +831,7 @@ class ForgeStore(
         val previous = list.page.takeIf { cursor != null }
         val call = forgeList(target, view.tab, list.filter, cursor, 30, true.takeIf { refresh })
         read(Part.LIST, call, { page(cursor, refresh) }) { result ->
-            if (repository(result.repository) && cursor != null) {
+            if ((repository(result.repository) ?: return@read) && cursor != null) {
                 page()
                 return@read
             }
@@ -887,7 +938,7 @@ class ForgeStore(
             forgeIssue(target, number, true.takeIf { refresh }),
             { issue(number, refresh) },
         ) { result ->
-            if (repository(result.repository)) {
+            if (repository(result.repository) ?: return@read) {
                 page()
                 return@read
             }
@@ -1013,7 +1064,7 @@ class ForgeStore(
                     forgePullRequest(target, id.toInt(), true.takeIf { refresh }),
                     { loadItem(refresh) },
                 ) { result ->
-                    if (repository(result.repository)) {
+                    if (repository(result.repository) ?: return@read) {
                         page()
                         return@read
                     }
@@ -1138,7 +1189,7 @@ class ForgeStore(
         selected = selected.copy(runId = id)
         read(Part.RUN, forgeRun(target, id, true.takeIf { refresh }), { run(id, refresh) }) { result
             ->
-            if (repository(result.repository)) {
+            if (repository(result.repository) ?: return@read) {
                 page()
                 return@read
             }

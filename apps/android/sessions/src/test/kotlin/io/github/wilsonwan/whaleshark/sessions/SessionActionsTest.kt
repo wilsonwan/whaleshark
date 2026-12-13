@@ -453,4 +453,46 @@ class SessionActionsTest {
         assertNull(result.sendFailure)
         assertFalse("mode" in machine.calls("sessions.start").single())
     }
+
+    @Test
+    fun closedAndFullConnectionsRefuseBeforeDispatch() = runTest {
+        val machine = fake()
+        val source = machine.state.value as MachineState.Connected
+        val frames = mutableListOf<ByteArray>()
+        val client =
+            io.github.wilsonwan.whaleshark.protocol.ClientConnection({ frames.add(it) }, "1")
+        client.open()
+        client.streamClosed()
+        frames.clear()
+        val destination =
+            io.github.wilsonwan.whaleshark.protocol.ForgeDestination(
+                "p",
+                io.github.wilsonwan.whaleshark.protocol.ForgeRepository("github", "o", "r"),
+                "me",
+            )
+        for (full in listOf(false, true)) {
+            var bound = false
+            val actions =
+                testActions(
+                    object : MachineLink by machine {
+                        override suspend fun callOn(
+                            connection: MachineState.Connected,
+                            method: String,
+                            params: JsonObject,
+                        ): JsonObject {
+                            assertSame(source, connection)
+                            bound = true
+                            if (full) throw CallException(CallFailure.TooManyWaiting)
+                            return client.call(method, params)
+                        }
+                    }
+                )
+            val failure =
+                actions.write(source) { forgeWrite(destination.comment(41, "One")) } as Failure
+            assertTrue(bound)
+            assertTrue(frames.isEmpty())
+            assertFalse(failure.replyLost)
+            assertTrue(failure.message.startsWith(if (full) "Too many calls" else "Not connected"))
+        }
+    }
 }

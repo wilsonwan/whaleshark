@@ -29,7 +29,7 @@ enum class ForgeOperation(
 data class Place(
     val machine: MachineLink,
     val epoch: String,
-    val entity: Entity,
+    val projectPath: String,
     val destination: ForgeDestination,
     val tab: ForgeTab,
     val item: String?,
@@ -44,7 +44,9 @@ data class Place(
     fun current(): Boolean {
         val snapshot = machine.directory.snapshot.value
         return snapshot.cursor?.epoch == epoch &&
-            snapshot.entities[EntityKey("project", destination.project)] == entity
+            (snapshot.entities[EntityKey("project", destination.project)]?.data
+                    as? EntityData.Project)
+                ?.path == projectPath
     }
 }
 
@@ -67,6 +69,7 @@ data class ForgeForm(
     val assignees: List<String> = emptyList(),
     val milestone: String = "",
     val complete: Boolean = true,
+    val replacementChosen: Boolean = false,
     val conflict: Boolean = false,
     val refusals: Map<String, String> = emptyMap(),
     val searches: Map<String, String> = emptyMap(),
@@ -97,9 +100,24 @@ data class ForgeForm(
         )
     }
 
+    fun needsReplacement(issue: ForgeDetail?) =
+        !complete ||
+            !replacementChosen &&
+                when (action) {
+                    ForgeOperation.LABELS -> issue?.labelsMore == true
+                    ForgeOperation.ASSIGNEES -> issue?.assigneesMore == true
+                    else -> false
+                }
+
     fun problem(issue: ForgeDetail?): String? {
-        refusals.values.firstOrNull()?.let {
-            return it
+        for ((field, error) in refusals) {
+            if (
+                action == ForgeOperation.CLOSE &&
+                    reason != "duplicate" &&
+                    field in setOf("number", "search")
+            )
+                continue
+            return error
         }
         if (
             action == ForgeOperation.CLOSE &&
@@ -126,7 +144,7 @@ data class ForgeForm(
             if (!forgeCommentValid(body))
                 return "Enter a non-blank comment without controls, up to 65,503 characters."
         }
-        if (!complete) return "Choose a complete replacement or clear the field."
+        if (needsReplacement(issue)) return "Choose a complete replacement or clear the field."
         if (!validNames(labels, false)) return "Choose up to 50 distinct non-blank labels."
         if (!validNames(assignees, true)) return "Choose up to 10 distinct logins without controls."
         if (milestone.isNotEmpty() && !validNumber(milestone))
@@ -198,6 +216,7 @@ internal constructor(
 class ForgeWork {
     private val entries = MutableStateFlow<Map<FormKey, ForgeForm>>(emptyMap())
     val drafts = entries.asStateFlow()
+    internal val recent = mutableSetOf<Pair<FormKey, kotlinx.serialization.json.JsonObject>>()
     internal val stores = mutableSetOf<ForgeStore>()
     private val sending = MutableStateFlow<Set<Place>>(emptySet())
     val pending = sending.asStateFlow()

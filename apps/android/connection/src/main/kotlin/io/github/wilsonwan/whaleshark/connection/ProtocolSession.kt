@@ -176,6 +176,7 @@ internal class ProtocolSession(
         try {
             return block()
         } catch (e: CallException) {
+            if (!e.sent && e.failure is CallFailure.Ended) throw NotConnectedException()
             throw if (e.failure is CallFailure.Ended) ConnectionEndedException(awaitEnd().message)
             else e
         } finally {

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.app.KeyguardManager
+import android.content.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -33,9 +34,10 @@ private fun ForgeDestination.label() = "${repository.owner}/${repository.name} �
 @Composable
 internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val guard = LocalContext.current.getSystemService(KeyguardManager::class.java)
+    val context = LocalContext.current
+    val guard = context.getSystemService(KeyguardManager::class.java)
     val current by rememberUpdatedState(active)
-    DisposableEffect(store, lifecycle) {
+    DisposableEffect(store, lifecycle, context) {
         fun bind() {
             if (lifecycle.currentState == Lifecycle.State.RESUMED)
                 store.foreground {
@@ -47,9 +49,21 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             else store.foreground(null)
         }
         val observer = LifecycleEventObserver { _, _ -> bind() }
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == Intent.ACTION_SCREEN_OFF) bind()
+                }
+            }
+        context.registerReceiver(
+            receiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         lifecycle.addObserver(observer)
         bind()
         onDispose {
+            context.unregisterReceiver(receiver)
             lifecycle.removeObserver(observer)
             store.foreground(null)
         }
@@ -72,7 +86,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                     if (enabled && store.state.value.visit == view.visit) focus.requestFocus()
                     returnTo = null
                 }
-            Box(Modifier.focusRequester(focus)) {
+            Box(Modifier.focusRequester(focus).focusProperties { canFocus = enabled }) {
                 Action(if (child == null) action.label else "Remove #$child", tag, enabled) {
                     store.begin(action, view, child)
                     if (action.question || action.draft) returnTo = tag
@@ -94,6 +108,11 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     @Composable
     fun Status() {
         if (busy) Announcement("Sending…")
+        val failure =
+            if (view.form != null) view.errors[if (view.item == null) Part.LIST else Part.DETAIL]
+            else null
+        if (failure != null)
+            Announcement(listOfNotNull(failure.code, failure.message).joinToString(" · "))
         if (place != null && place.machine in cooling)
             Announcement("Rate limited. Wait before trying again.")
         view.notice?.let {
@@ -102,7 +121,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             }
         }
         if (
-            view.stale ||
+            failure != null ||
+                view.stale ||
                 view.form != null && view.login == null ||
                 view.notice != null && view.errors.isNotEmpty()
         )
@@ -133,7 +153,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                     }
                 }
             },
-            confirmButton = { Action("Back to drafts", "write-back") { store.cancelForm() } },
+            confirmButton = { Action("Cancel", "write-back") { store.cancelForm() } },
         )
     }
     view.form?.let { form ->
@@ -217,16 +237,23 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     }
 }
 
+private class FormInput(val store: ForgeStore, val key: FormKey, val visit: Long) {
+    fun apply(change: ForgeForm.() -> ForgeForm) {
+        val current = store.state.value
+        val form = current.form ?: return
+        if (current.visit == visit && form.key == key) store.update(form, form.change())
+    }
+}
+
 @Composable
 private fun WriteField(
-    form: ForgeForm,
-    edit: (ForgeForm) -> Unit,
+    input: FormInput,
     label: String,
     tag: String,
     value: String,
     limit: Int,
     lines: Boolean = false,
-    change: (String) -> ForgeForm,
+    change: ForgeForm.(String) -> ForgeForm,
 ) {
 
     val state = remember { TextFieldState(value) }
@@ -248,10 +275,10 @@ private fun WriteField(
                     !lines && text.any { it in "\r\n\u0085\u2028\u2029" } -> "Use one line."
                     else -> null
                 }
-            if (error == null) edit(change(text).copy(refusals = form.refusals - tag))
-            else {
-                revertAllChanges()
-                edit(form.copy(refusals = form.refusals + (tag to error)))
+            if (error != null) revertAllChanges()
+            input.apply {
+                if (error == null) change(text).copy(refusals = refusals - tag)
+                else copy(refusals = refusals + (tag to error))
             }
         },
         outputTransformation = {
@@ -276,6 +303,7 @@ private fun WriteField(
 
 @Composable
 private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: Boolean) {
+    val input = FormInput(store, form.key, view.visit)
     fun edit(next: ForgeForm) = store.update(form, next)
     val action = form.action
     val comment = action == ForgeOperation.COMMENT || action == ForgeOperation.CLOSE
@@ -297,7 +325,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         }
     }
     if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT)
-        WriteField(form, ::edit, "Title", "title", form.title, 256) { form.copy(title = it) }
+        WriteField(input, "Title", "title", form.title, 256) { copy(title = it) }
     if (action == ForgeOperation.CLOSE) {
         Text("The optional comment posts first.")
         for (reason in listOf("completed", "not-planned", "duplicate")) Action(
@@ -333,15 +361,14 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
             ) {}
         else
             WriteField(
-                form,
-                ::edit,
+                input,
                 if (comment) "Comment" else "Body",
                 "body",
                 form.body,
                 if (comment) ProtocolLimits.MAX_FORGE_COMMENT_LENGTH else 65536,
                 true,
             ) {
-                form.copy(body = it)
+                copy(body = it)
             }
         if (comment) Text("Whaleshark adds a line saying this was sent from Whaleshark.")
     }
@@ -357,13 +384,13 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         ForgeStatus(store, view, Part.CHOICES, enabled)
         if (action != ForgeOperation.CREATE)
             Text("Apply replaces the entire field. Clear removes all values.")
-        if (!form.complete)
+        if (form.needsReplacement(issue))
             Text("Only part of the current set was read. Choose all values to keep or clear it.")
         for (field in
             listOf(ForgeOperation.LABELS, ForgeOperation.ASSIGNEES, ForgeOperation.MILESTONE)) if (
             action == field || action == ForgeOperation.CREATE
         )
-            key(field) { Choices(form, field, view.choices, ::edit) }
+            key(field) { Choices(input, form, field, view.choices, ::edit) }
     }
     if (
         action == ForgeOperation.CREATE ||
@@ -376,9 +403,9 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 ForgeOperation.ADD -> "Child issue"
                 else -> "Duplicate of"
             }
-        WriteField(form, ::edit, label, "number", form.related, 10) { form.copy(related = it) }
-        WriteField(form, ::edit, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
-            form.copy(searches = form.searches + ("issue" to it))
+        WriteField(input, label, "number", form.related, 10) { copy(related = it) }
+        WriteField(input, "Search issues", "search", form.searches["issue"].orEmpty(), 256) {
+            copy(searches = searches + ("issue" to it))
         }
         Action("Search issues", "find-issue", enabled) { store.related(form) }
         ForgeStatus(store, view, Part.RELATED, enabled)
@@ -393,6 +420,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
 
 @Composable
 private fun Choices(
+    input: FormInput,
     form: ForgeForm,
     field: ForgeOperation,
     choices: ForgeChoices?,
@@ -409,15 +437,20 @@ private fun Choices(
             else -> 100
         }
     fun set(values: List<String>) {
-        val next = form.copy(complete = true, searches = form.searches - field.name)
+        val next =
+            form.copy(
+                complete = true,
+                replacementChosen = true,
+                searches = form.searches - field.name,
+            )
         edit(if (people) next.copy(assignees = values) else next.copy(labels = values))
     }
-    WriteField(form, edit, "Find ${field.label.lowercase()}", "find-$field", query, max) {
-        form.copy(searches = form.searches + (field.name to it))
+    WriteField(input, "Find ${field.label.lowercase()}", "find-$field", query, max) {
+        copy(searches = searches + (field.name to it))
     }
     if (milestone) {
-        WriteField(form, edit, "Milestone number", "milestone", form.milestone, 10) {
-            form.copy(milestone = it)
+        WriteField(input, "Milestone number", "milestone", form.milestone, 10) {
+            copy(milestone = it)
         }
         LazyRow {
             items(

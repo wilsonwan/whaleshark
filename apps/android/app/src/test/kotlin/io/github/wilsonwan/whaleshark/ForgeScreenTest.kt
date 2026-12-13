@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -957,6 +960,10 @@ class ForgeScreenTest : ShellFixture() {
         }
         tap("write-EDIT")
         compose.onNodeWithText("All 32 draft slots are in use").assertExists()
+        tag("write-back").assertTextContains("Cancel")
+        tap("write-back")
+        tag("discard-0").assertDoesNotExist()
+        tap("write-EDIT")
         tap("discard-0")
         tap("write-COMMENT")
         tag("write-body").assertTextContains("Draft 32")
@@ -964,10 +971,249 @@ class ForgeScreenTest : ShellFixture() {
         tap("write-submit")
         testScheduler.runCurrent()
         tag("write-submit").assertIsNotEnabled()
+        compose
+            .onNodeWithText("Sending…")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.LiveRegion,
+                    androidx.compose.ui.semantics.LiveRegionMode.Polite,
+                )
+            )
         fill("body", "later")
         gate.complete(Unit)
         testScheduler.runCurrent()
         tag("write-body").assertTextContains("later")
         assertEquals(1, fake.params("forge.addComment").size)
+    }
+
+    @Test
+    fun consecutiveChangesBeforeRecompositionSubmitLatestText() = runTest {
+        val fake = browser()
+        issues()
+        tap("write-COMMENT")
+        val set =
+            tag("write-body")
+                .fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.SetText]
+                .action!!
+        compose.runOnIdle {
+            assertTrue(set(androidx.compose.ui.text.AnnotatedString("one")))
+            assertTrue(set(androidx.compose.ui.text.AnnotatedString("one two")))
+        }
+        tap("write-submit")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("one two"), fake.params("forge.addComment").single()["body"])
+    }
+
+    @Test
+    fun editorShowsFailedRefreshAndRetry() = runTest {
+        val fake = browser()
+        issues()
+        tap("write-COMMENT")
+        fill("body", "Keep")
+        fake.failNext("forge.issue", "not_found", "Missing issue")
+        tap("forge-refresh")
+        testScheduler.runCurrent()
+        tag("write-submit").assertIsNotEnabled()
+        compose.onNodeWithText("not_found", substring = true).assertExists()
+        compose.onNodeWithText("Missing issue", substring = true).assertExists()
+        tap("write-refresh")
+        testScheduler.runCurrent()
+        tag("write-submit").assertIsEnabled()
+    }
+
+    @Test
+    fun completedIgnoresRejectedDuplicateNumber() = runTest {
+        val fake = browser()
+        issues()
+        tap("write-CLOSE")
+        tag("write-duplicate").performScrollTo().performClick()
+        fill("number", "12345678901")
+        tag("write-submit").assertIsNotEnabled()
+        tag("write-completed").performScrollTo().performClick()
+        tag("write-submit").assertIsEnabled()
+        tap("write-submit")
+        tap("confirm")
+        testScheduler.runCurrent()
+        assertFalse("duplicateOf" in fake.params("forge.setIssueState").single())
+    }
+
+    @Test
+    fun lockAndScreenOffRetireConfirmation() = runTest {
+        val fake = browser()
+        issues()
+        tap("write-CLOSE")
+        val lock =
+            org.robolectric.Shadows.shadowOf(
+                compose.activity.getSystemService(android.app.KeyguardManager::class.java)
+            )
+        lock.setIsDeviceLocked(true)
+        tap("write-submit")
+        tag("write-question").assertDoesNotExist()
+        lock.setIsDeviceLocked(false)
+        lock.setKeyguardLocked(true)
+        tap("write-submit")
+        tag("write-question").assertDoesNotExist()
+        lock.setKeyguardLocked(false)
+        tap("write-submit")
+        tag("write-question").assertExists()
+        lock.setIsDeviceLocked(true)
+        compose.activity.sendBroadcast(
+            android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF)
+        )
+        compose.waitForIdle()
+        tag("write-question").assertDoesNotExist()
+        lock.setIsDeviceLocked(false)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+    }
+
+    @Test
+    fun dismissAndCancelLeaveCloseUnsentAndRestoreFocus() = runTest {
+        val fake = browser()
+        issues()
+        tap("write-CLOSE")
+        tap("write-submit")
+        tag("write-submit").assertIsNotEnabled()
+        tap("cancel")
+        tag("write-question").assertDoesNotExist()
+        tap("write-submit")
+        tag("write-question").assertExists()
+        compose.runOnUiThread {
+            val dialog =
+                org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                    as androidx.activity.ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        tag("write-question").assertDoesNotExist()
+        tap("write-dismiss")
+        compose.waitForIdle()
+        tag("write-CLOSE").assertIsFocused()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+    }
+
+    @Test
+    fun rejectedInputAndRemainingSpaceAreAnnounced() = runTest {
+        browser()
+        issues(false)
+        tap("write-CREATE")
+        fill("title", "Valid")
+        fill("title", "W".repeat(256))
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        tag("write-title").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(layouts))
+        }
+        assertEquals(1, layouts.single().lineCount)
+        fill("title", "Valid")
+        compose.onNodeWithText("251 characters remaining").assertExists()
+        fill("title", "bad\u2028title")
+        tag("write-title").assertTextContains("Valid")
+        compose.onNodeWithText("Use one line.").assertExists()
+        tag("write-submit").assertIsNotEnabled()
+        fill("title", "New")
+        fill("body", "bad\u0000text")
+        compose.onNodeWithText("Remove NUL characters.").assertExists()
+        tag("write-submit").assertIsNotEnabled()
+    }
+
+    @Test
+    fun cutRefreshBlocksComparisonWithChangedBody() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("issue")
+        fake.forge.enqueue(
+            "issue",
+            page.changed {
+                put("issue", page.getValue("issue").jsonObject.changed { put("cut", false) })
+            },
+        )
+        issues()
+        tap("write-EDIT")
+        fill("body", "Changed")
+        tap("forge-refresh")
+        testScheduler.runCurrent()
+        tag("write-compare").assertIsNotEnabled()
+        tag("write-submit").assertIsNotEnabled()
+    }
+
+    @Test
+    fun inactiveAndPausedScreensCannotConfirm() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.connect()
+        testScheduler.runCurrent()
+        val actions =
+            io.github.wilsonwan.whaleshark.sessions.SessionActions(
+                fake,
+                "desk",
+                backgroundScope,
+                StandardTestDispatcher(testScheduler),
+            )
+        val store =
+            io.github.wilsonwan.whaleshark.forge.ForgeStore(
+                fake,
+                actions,
+                backgroundScope,
+                "p",
+                io.github.wilsonwan.whaleshark.protocol.ForgeTab.ISSUES,
+                "41",
+            )
+        testScheduler.runCurrent()
+        var active = false
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    ForgeActions(store, store.state.collectAsState().value) { active }
+                }
+            }
+        }
+        tap("write-CLOSE")
+        tap("write-submit")
+        tag("write-question").assertDoesNotExist()
+        active = true
+        tap("write-submit")
+        tag("write-question").assertExists()
+        val old = store.state.value.question!!
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        assertNull(store.state.value.question)
+        store.confirm(old)
+        store.submit(store.state.value.form!!)
+        assertNull(store.state.value.question)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("forge.setIssueState").isEmpty())
+    }
+
+    @Test
+    fun refreshedPermissionDisablesAnOpenEditor() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("issue")
+        val issue = page.getValue("issue").jsonObject
+        fake.forge.enqueue(
+            "issue",
+            page,
+            page.changed {
+                put(
+                    "issue",
+                    issue.changed {
+                        put(
+                            "viewer",
+                            issue.getValue("viewer").jsonObject.changed { put("canEdit", false) },
+                        )
+                    },
+                )
+            },
+        )
+        issues()
+        tap("write-EDIT")
+        fill("title", "Changed")
+        tag("write-submit").assertIsEnabled()
+        tap("forge-refresh")
+        testScheduler.runCurrent()
+        tag("write-submit").assertIsNotEnabled()
+        tag("write-title").assertTextContains("Changed")
+        assertTrue(fake.params("forge.editIssue").isEmpty())
     }
 }

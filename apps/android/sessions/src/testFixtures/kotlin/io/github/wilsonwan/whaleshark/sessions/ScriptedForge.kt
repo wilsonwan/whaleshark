@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.sessions
 
+import io.github.wilsonwan.whaleshark.protocol.FORGE_FOOTER
 import kotlinx.serialization.json.*
 
 private val methods by lazy {
@@ -70,7 +71,14 @@ class ScriptedForge {
         val comment =
             (p["comment"] ?: p["body"]?.takeIf { method == "addComment" })?.let {
                 example("addComment").getValue("comment").jsonObject.patch {
-                    put("body", it.jsonPrimitive.content + "\n\n<sub>Sent from Whaleshark</sub>")
+                    var body = it.jsonPrimitive.content
+                    while (true) {
+                        val trimmed = body.trimEnd { c -> c.isWhitespace() || c == '\uFEFF' }
+                        val before = trimmed.removeSuffix(FORGE_FOOTER)
+                        if (before == trimmed || before.lastOrNull() !in listOf('\r', '\n')) break
+                        body = before.trimEnd('\r', '\n')
+                    }
+                    put("body", body + "\n\n" + FORGE_FOOTER)
                 }
             }
         val updated = old.patch {
