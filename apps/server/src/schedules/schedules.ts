@@ -14,7 +14,13 @@ import type { GitTargets } from "../git-target.ts";
 import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
-import { activeSender, sender, type SentBy, type Sessions } from "../sessions.ts";
+import {
+  SessionLimitError,
+  activeSender,
+  sender,
+  type SentBy,
+  type Sessions,
+} from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   checkDepth,
@@ -31,6 +37,7 @@ import {
   type Scheduled,
 } from "./delivery.ts";
 import { newId, ScheduleStore, scriptCheck, type HeldReport } from "./store.ts";
+import { runPlaces, ScheduleLimitError, onceRange } from "./limits.ts";
 import { checkTime, nextTime } from "./time.ts";
 
 const unapproved = "its check script is not approved";
@@ -61,7 +68,7 @@ function failureReason(error: MethodError) {
 
 function checkFuture(time: Schedule["trigger"]["time"], now: number) {
   if (time.kind === "once" && time.at <= now)
-    throw new MethodError(errorCode.invalidParams, "its time has passed");
+    throw new ScheduleLimitError(errorCode.invalidParams, "its time has passed", onceRange);
 }
 
 function checkSession({ target, createdBy }: Schedule) {
@@ -124,8 +131,8 @@ export class Schedules {
     });
   }
 
-  #log(run: ScheduleRun) {
-    this.#options.log(`Schedule ${run.schedule} ${run.outcome} due at ${run.dueAt}`);
+  #log(run: ScheduleRun, detail = "") {
+    this.#options.log(`Schedule ${run.schedule} ${run.outcome} due at ${run.dueAt}${detail}`);
   }
 
   archive(sessions: string[]) {
@@ -287,7 +294,18 @@ export class Schedules {
 
   runNow(id: string, source: "manual" | "tool" = "manual") {
     const schedule = this.#store.get(id);
-    if (this.#store.busy(id)) throw new MethodError(errorCode.busy, "A run is starting");
+    if (this.#store.busy(id)) {
+      if (
+        this.#active.size === runPlaces &&
+        this.#waiting.some((job) => !job.held && job.schedule.id === id)
+      )
+        throw new ScheduleLimitError(
+          errorCode.busy,
+          "A run is starting",
+          `all ${runPlaces} run places occupied`,
+        );
+      throw new MethodError(errorCode.busy, "A run is starting");
+    }
     const now = this.#clock.now();
     if (schedule.check && !schedule.check.approved)
       throw new MethodError(errorCode.notAllowed, unapproved);
@@ -366,7 +384,7 @@ export class Schedules {
   #pump() {
     if (this.#stop.signal.aborted) return;
     this.#waiting.sort((a, b) => a.run.dueAt - b.run.dueAt);
-    while (this.#active.size < 4 && this.#waiting.length) {
+    while (this.#active.size < runPlaces && this.#waiting.length) {
       const next = this.#waiting.findIndex((job) => !job.held);
       if (next < 0) break;
       const job = this.#waiting.splice(next, 1)[0]!;
@@ -488,6 +506,7 @@ export class Schedules {
       },
     };
     const source = { ...from, [scheduleDelivery]: delivery };
+    let detail = "";
     let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
       if (schedule.check) {
@@ -556,6 +575,12 @@ export class Schedules {
       if (signal.aborted) return;
       if (!(error instanceof MethodError)) throw error;
       const owner = checkSession(schedule);
+      if (error instanceof SessionLimitError) {
+        const message = owner
+          ? this.#options.sessions.scrubCheck(owner, error.message)
+          : error.message;
+        detail = `: ${error.code} (${message})`;
+      }
       const output = retainOutput?.((value) =>
         owner ? this.#options.sessions.scrubCheck(owner, value) : value,
       );
@@ -593,7 +618,7 @@ export class Schedules {
           });
       });
     }
-    this.#log(run);
+    this.#log(run, detail);
     this.#publish(schedule.id);
   }
 }

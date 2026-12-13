@@ -1,3 +1,5 @@
+import { sender } from "../sessions.ts";
+import { MethodError } from "../method-error.ts";
 import { Worktrees } from "../worktrees.ts";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { SessionStore } from "../session-store.ts";
@@ -248,6 +250,11 @@ test("simultaneous schedule saves compete for the fifth place, then the twentiet
       h.call("schedule_create", fresh, caller),
       h.call("schedule_create", fresh, caller),
     ]);
+    expect(
+      h.logs
+        .filter((line) => line.includes("schedule_create") && line.includes("limit_reached"))
+        .at(-1),
+    ).toMatch(i === 3 ? /20 schedules/ : /5 schedules/);
     expect(results.filter((r) => "text" in r)).toHaveLength(1);
     expect(results).toContainEqual({
       error: expect.stringMatching(
@@ -270,6 +277,7 @@ test("a subagent cannot save and a fourth launcher can only continue itself", as
   let caller = h.caller;
   for (let i = 0; i < 4; i++) caller = (await h.launch({}, caller)).session.id;
   expect(await h.call("schedule_create", fresh, caller)).toEqual(refusal("limit_reached"));
+  expect(h.logs.at(-1)).toMatch(/limit_reached.*4 levels/);
   await h.result("schedule_create", task, caller);
 });
 
@@ -451,13 +459,16 @@ test("the tenth start can come from a schedule, failed attempts count and self s
     outcome: "failed",
     reason: "limit_reached",
   });
+  expect(h.logs.filter((line) => line.startsWith("Schedule " + id + " failed"))).toEqual([
+    expect.stringMatching(/limit_reached.*10 sessions.*hour/),
+  ]);
   h.clock.jump(3600000);
   schedules.runNow(id);
   await tick();
   expect(schedules.runs({ id }).runs[0]?.outcome).toBe("started");
 });
 
-test("scheduled self keeps hop eight through queueing, deletion and restart and cannot send nine", async () => {
+async function scheduledEighthHop() {
   const h = setup();
   let from = h.caller;
   for (let n = 1; n <= 7; n++) {
@@ -469,6 +480,11 @@ test("scheduled self keeps hop eight through queueing, deletion and restart and 
   h.sessions.schedules!.runNow(id);
   await tick();
   const session = h.sessions.schedules!.runs({ id }).runs[0]!.session!;
+  return { h, session };
+}
+
+test("scheduled self keeps hop eight through queueing, deletion and restart and cannot send nine", async () => {
+  const { h, session } = await scheduledEighthHop();
   const self = await h.result<Created>("schedule_create", task, session);
   await h.result("schedule_run_now", { id: self.id }, session);
   await h.result("schedule_delete", { id: self.id }, session);
@@ -488,11 +504,35 @@ test("scheduled self keeps hop eight through queueing, deletion and restart and 
   const ninth = await after.result<Created>("schedule_create", fresh, session);
   after.sessions.schedules!.runNow(ninth.id);
   await tick();
+  expect(after.logs.filter((line) => line.startsWith("Schedule " + ninth.id + " failed"))).toEqual([
+    expect.stringMatching(/limit_reached.*8 messages/),
+  ]);
   expect(after.sessions.schedules!.runs({ id: ninth.id }).runs[0]).toMatchObject({
     session: null,
     outcome: "failed",
     reason: "limit_reached",
   });
+});
+
+test("a ninth hop is refused before worktree preparation", async () => {
+  const { h, session } = await scheduledEighthHop();
+  const prepare = vi
+    .spyOn(Worktrees.prototype, "create")
+    .mockRejectedValue(new MethodError("git_failed", "Unexpected worktree"));
+  onTestFinished(() => {
+    prepare.mockRestore();
+  });
+  const ninth = await h.result<Created>(
+    "schedule_create",
+    { ...task, target: { new: { worktree: true } } },
+    session,
+  );
+  h.sessions.schedules!.runNow(ninth.id);
+  await tick();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(h.sessions.schedules!.runs({ id: ninth.id }).runs).toMatchObject([
+    { session: null, outcome: "failed", reason: "limit_reached" },
+  ]);
 });
 
 test("only the agent's own scheduled queue entry can be removed", async () => {
@@ -656,4 +696,237 @@ test("a secret given during lookup is removed from the final schedule definition
       h.logs,
     ]),
   ).not.toContain(value);
+});
+
+test("schedule refusal logs give the time limits once and omit input", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", task);
+  await h.result("schedule_run_now", { id });
+  h.clock.advance(minute - 1);
+  const early = new Date(h.clock.now() + minute - 1).toISOString();
+  const before = h.logs.length;
+  expect(await h.call("schedule_run_now", { id })).toEqual(refusal("busy"));
+  expect(await h.call("schedule_create", { ...task, when: { at: early } })).toEqual(
+    refusal("invalid_input"),
+  );
+  expect(
+    await h.call("schedule_create", {
+      ...task,
+      when: { daily: { ...daily, days: ["sun", "mon"], times: ["23:50", "00:04"] } },
+    }),
+  ).toEqual(refusal("invalid_input"));
+  const calls = h.logs.slice(before).filter((line) => line.startsWith("Tool call"));
+  expect(calls).toHaveLength(3);
+  for (const value of [id, early, task.name, task.prompt, "23:50", "00:04", daily.zone])
+    expect(calls.join("")).not.toContain(value);
+  expect.soft(calls[0]).toMatch(/busy.*60 seconds/);
+  expect.soft(calls[1]).toMatch(/invalid_params.*60 seconds.*366 days/);
+  expect.soft(calls[2]).toMatch(/invalid_params.*15 minutes/);
+});
+
+test("schedule capacity refusals log the machine and reserved session limits", async () => {
+  const h = setup();
+  const releases = Array.from({ length: 1999 }, () => h.sessions.reserve());
+  expect(await h.call("schedule_create", fresh)).toEqual(refusal("too_many_sessions"));
+  expect(h.logs.at(-1)).toMatch(/too_many_sessions.*2,000 sessions/);
+  for (const release of releases) release();
+  for (let i = 0; i < 100; i++)
+    await h.sessions.schedules!.create({
+      name: "Personal",
+      prompt: "private",
+      enabled: false,
+      trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+      target: { kind: "self", session: h.caller },
+    });
+  expect(await h.call("schedule_create", task)).toEqual(refusal("limit_reached"));
+  expect(h.logs.at(-1)).toMatch(/limit_reached.*100 schedules/);
+});
+
+const internalSchedule = {
+  name: task.name,
+  prompt: task.prompt,
+  enabled: true,
+  trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+  target: { kind: "new", project, agent: "test" },
+} as const;
+
+test("an internal subagent cannot create a new-session schedule", async () => {
+  const h = setup();
+  const child = await h.result<{ session: { id: string } }>("subagent_start", { text: "go" });
+  const schedules = h.sessions.schedules!;
+  await expect(
+    schedules.create(internalSchedule, { kind: "agent", session: child.session.id }),
+  ).rejects.toMatchObject({ code: "not_allowed" });
+  expect(schedules.visible(project)).toEqual([]);
+});
+
+test("cancellation after start validation prevents the schedule save", async () => {
+  const h = setup();
+  const controller = new AbortController();
+  const schedules = h.sessions.schedules!;
+  await expect(
+    schedules.create(
+      internalSchedule,
+      { kind: "agent", session: h.caller },
+      {
+        [sender]: {
+          session: h.caller,
+          signal: controller.signal,
+          check: () => queueMicrotask(() => controller.abort()),
+        },
+      },
+    ),
+  ).rejects.toMatchObject({ code: "cancelled" });
+  expect(schedules.visible(project)).toEqual([]);
+});
+
+test("delivery checks the creator's project again before starting", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", fresh);
+  h.db.prepare("UPDATE sessions SET project_id='other' WHERE id=?").run(h.caller);
+  h.sessions.schedules!.runNow(id);
+  await tick();
+  expect(h.sessions.schedules!.runs({ id }).runs[0]).toMatchObject({
+    outcome: "failed",
+    session: null,
+    reason: "invalid_params",
+  });
+  expect(h.sessions.size).toBe(1);
+});
+
+test("a move retry charges the scheduled start only once", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", fresh);
+  const schedules = h.sessions.schedules!;
+  schedules.runNow(id);
+  await h.sessions.protectSource(
+    "/srv/api",
+    async () => true,
+    async () => {
+      await tick();
+      expect(schedules.runs({ id }).runs[0]).toMatchObject({ outcome: "starting", session: null });
+      expect(h.sessions.conversation().starts.get(h.caller)).toHaveLength(1);
+    },
+  );
+  await tick();
+  expect(schedules.runs({ id }).runs).toMatchObject([{ outcome: "started" }]);
+  expect(h.sessions.conversation().starts.get(h.caller)).toHaveLength(1);
+});
+
+test("a schedule id containing a given secret cannot be run or deleted", async () => {
+  const h = setup();
+  const { id } = await h.result<Created>("schedule_create", task);
+  await give(h, id.slice(0, 12));
+  for (const name of ["schedule_run_now", "schedule_delete"])
+    expect(await h.call(name, { id })).toEqual(refusal("invalid_input"));
+  expect(h.sessions.schedules!.runs({ id }).runs).toEqual([]);
+  expect(h.logs.join("")).not.toContain(id);
+});
+
+test("a daily zone containing a given secret cannot be saved", async () => {
+  const h = setup();
+  await give(h, "London");
+  expect(await h.call("schedule_create", { ...task, when: { daily } })).toEqual(
+    refusal("invalid_input"),
+  );
+  expect(h.sessions.schedules!.visible(project)).toEqual([]);
+  expect(h.logs.join("")).not.toContain("London");
+});
+
+test.each(["cancel", "revoke"])(
+  "%s during the adapter check prevents model lookup",
+  async (action) => {
+    const h = setup();
+    const entered = pause();
+    const wait = pause();
+    const controller = new AbortController();
+    h.agent.adapter.check = async () => {
+      entered.resolve();
+      await wait.promise;
+      return { state: "ready", version: "1", message: "ok" };
+    };
+    const pending = h.call(
+      "schedule_create",
+      { ...task, target: { new: { model: "large" } } },
+      h.caller,
+      controller.signal,
+    );
+    await entered.promise;
+    if (action === "cancel") controller.abort();
+    else {
+      const grant = h.grant(h.caller);
+      h.tokens.remove(grant);
+      endCalls(grant, agentClosedText);
+    }
+    wait.resolve();
+    expect(await pending).toEqual({ error: action === "cancel" ? cancelledText : agentClosedText });
+    await tick();
+    expect(h.agent.listings).toHaveLength(0);
+    expect(h.sessions.schedules!.visible(project)).toEqual([]);
+  },
+);
+
+test("four occupied run places queue a fifth schedule and a retry logs the bound", async () => {
+  const h = setup();
+  const schedules = h.sessions.schedules!;
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) ids.push((await h.result<Created>("schedule_create", fresh)).id);
+  const wait = pause();
+  const deliver = vi
+    .spyOn(h.sessions, "inWorktree")
+    .mockImplementation((_, work) => wait.promise.then(work));
+  try {
+    for (const id of ids) await h.result("schedule_run_now", { id });
+    await tick();
+    expect(deliver).toHaveBeenCalledTimes(4);
+    const id = ids[4]!;
+    expect(schedules.runs({ id }).runs).toMatchObject([{ outcome: "starting", session: null }]);
+    expect(await h.call("schedule_run_now", { id })).toEqual(refusal("busy"));
+    expect(h.logs.at(-1)).toMatch(/busy.*4 run places/);
+  } finally {
+    deliver.mockRestore();
+    wait.resolve();
+    await tick();
+  }
+  for (const id of ids) expect(schedules.runs({ id }).runs).toMatchObject([{ outcome: "started" }]);
+});
+
+test("a schedule launch refused at the session cap logs the configured limit", async () => {
+  const h = setup({ limit: 2 });
+  const { id } = await h.result<Created>("schedule_create", fresh);
+  h.start();
+  await h.result("schedule_run_now", { id });
+  await tick();
+  expect(h.sessions.schedules!.runs({ id }).runs).toMatchObject([
+    { outcome: "failed", reason: "too_many_sessions" },
+  ]);
+  expect(h.logs.filter((line) => line.startsWith("Schedule " + id + " failed"))).toEqual([
+    expect.stringMatching(/too_many_sessions.*2 sessions/),
+  ]);
+});
+
+test("schedule logs name the bound when secret removal expands the name or prompt", async () => {
+  const h = setup();
+  await give(h, "qzx");
+  for (const [field, size, limit] of [
+    ["name", 60, "60"],
+    ["prompt", 8000, "8,000"],
+  ] as const) {
+    const value = "a".repeat(size - 3) + "qzx";
+    expect(await h.call("schedule_create", { ...task, [field]: value })).toEqual(
+      refusal("invalid_input"),
+    );
+    expect(h.logs.at(-1)).toContain(
+      "invalid_params (1 to " + limit + " characters for the " + field + ")",
+    );
+  }
+  expect(h.logs.join("")).not.toContain("qzx");
+});
+
+test("a one-off time before the epoch logs the same allowed range", async () => {
+  const h = setup();
+  expect(
+    await h.call("schedule_create", { ...task, when: { at: "1969-12-31T23:59:59Z" } }),
+  ).toEqual(refusal("invalid_input"));
+  expect(h.logs.at(-1)).toMatch(/invalid_params.*60 seconds.*366 days/);
 });

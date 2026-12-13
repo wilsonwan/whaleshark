@@ -522,7 +522,7 @@ export class Sessions implements ToolSessions {
     const ceiling = this.#ceiling(caller, mode, original);
     const hops = this.#get(caller).hops + 1;
     if (hops > 8)
-      throw new ActionError(
+      throw new SessionLimitError(
         errorCode.limitReached,
         "This chain of sessions writing to each other has reached 8 messages with no person in it. A person must write to continue it.",
       );
@@ -1979,7 +1979,7 @@ export class Sessions implements ToolSessions {
   #checkCap(count = 1): void {
     const { limit } = this.#options;
     if (this.#sessions.size + this.#reserved + count > limit) {
-      throw new ActionError(
+      throw new SessionLimitError(
         errorCode.tooManySessions,
         `This machine already has ${limit.toLocaleString("en-GB")} sessions that are not archived, its most. Archive some to make room.`,
       );
@@ -4460,6 +4460,8 @@ interface JobDelivery {
 export const sender = Symbol("sending session");
 
 export class ActionError extends MethodError {}
+
+export class SessionLimitError extends ActionError {}
 
 type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
 

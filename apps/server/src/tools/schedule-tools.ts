@@ -14,6 +14,7 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { cutString } from "../item-size.ts";
+import { ScheduleLimitError, onceRange } from "../schedules/limits.ts";
 import { scheduleChoices } from "../schedules/delivery.ts";
 import { ActionError, sender } from "../sessions.ts";
 import { textInput, type ToolSessions } from "./catalogue.ts";
@@ -25,6 +26,13 @@ import {
   tool,
   type Conversation,
 } from "./session-tools.ts";
+
+const definitionLimits = new Map([
+  ["name", "1 to 60 characters for the name"],
+  ["prompt", "1 to 8,000 characters for the prompt"],
+  ["trigger.time.at", onceRange],
+  ["trigger.time", "daily times at least 15 minutes apart"],
+]);
 
 const idInput = z.strictObject({ id: scheduleIdSchema.length(22) });
 const createInput = z.strictObject({
@@ -193,11 +201,14 @@ export const scheduleTools = [
           trigger: { kind: "time", time },
           target,
         });
-        if (!parsed.success)
-          throw new ActionError(
-            "invalid_input",
-            "Check the schedule text, time spacing, model and worktree choices",
-          );
+        if (!parsed.success) {
+          const message = "Check the schedule text, time spacing, model and worktree choices";
+          for (const issue of parsed.error.issues) {
+            const limit = definitionLimits.get(issue.path.join("."));
+            if (limit) throw new ScheduleLimitError("invalid_input", message, limit);
+          }
+          throw new ActionError("invalid_input", message);
+        }
         return parsed.data;
       };
       const params = validate();

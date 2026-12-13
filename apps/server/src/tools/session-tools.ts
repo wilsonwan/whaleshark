@@ -37,11 +37,13 @@ import { z } from "zod";
 import { SettingsError, type Settings, type SettingsResult } from "../settings.ts";
 import { chooseMode } from "../agent-modes.ts";
 import { cutString } from "../item-size.ts";
+import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
 import {
   ActionError,
+  SessionLimitError,
   activeSender,
   maxForwardedMessageLength,
   sender,
@@ -109,7 +111,11 @@ function toolMessage(name: string, error: MethodError): string {
     if (error.code === errorCode.notFound) return "No such schedule";
     if (error.code === errorCode.busy)
       return "Wait for the run to start and allow 60 seconds between manual runs";
-    if (error.code === errorCode.notAllowed) return error.message;
+    if (
+      error.code === errorCode.notAllowed ||
+      (error instanceof ScheduleLimitError && error.code === "invalid_input")
+    )
+      return error.message;
   }
   if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
   if (
@@ -240,8 +246,10 @@ export function tool<Input, Output>(entry: {
           throw error;
         }
         const { code, message } = failure(server, session, target, entry.name, error);
-        if (
+        if (error instanceof ScheduleLimitError) logDetail?.(server.scrub(session, error.limit));
+        else if (
           target ||
+          (entry.area === "schedules" && code === errorCode.busy) ||
           entry.name === "session_move_to_worktree" ||
           entry.name === "worktree_list" ||
           entry.area === "subagents" ||
@@ -366,7 +374,10 @@ export function startMode(
 
 export function checkDepth(server: Pick<Conversation, "depth">, caller: string) {
   if (server.depth(caller) >= 4)
-    throw new ActionError(errorCode.limitReached, "A session can be started at most 4 levels deep");
+    throw new SessionLimitError(
+      errorCode.limitReached,
+      "A session can be started at most 4 levels deep",
+    );
 }
 
 export function countStart(
@@ -381,7 +392,7 @@ export function countStart(
   }
   const recent = (server.starts.get(caller) ?? []).filter((at) => at > since);
   if (recent.length >= 10)
-    throw new ActionError(
+    throw new SessionLimitError(
       errorCode.limitReached,
       "A session can start at most 10 sessions in an hour",
     );
