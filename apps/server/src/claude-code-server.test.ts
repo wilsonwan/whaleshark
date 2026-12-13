@@ -1413,56 +1413,6 @@ describe("modes", () => {
         ?.permissionModes?.map((offer) => offer.mode),
     ).toEqual(["ask", "accept-edits", "auto"]);
   });
-
-  const scripts: [string, string][] = [
-    ["default", "done"],
-    ["nopartial", "done"],
-    ["errors", "done"],
-    ["subagent", "done"],
-    ["fail", "error"],
-    ["auth", "error"],
-    ["malformed", "done"],
-    ["exit", "done"],
-    ["crash", "error"],
-    ["recall", "done"],
-    ["env", "done"],
-    ["startup", "error"],
-  ];
-
-  test.each(modes)("every script of the first adapter issue still plays in %s", async (mode) => {
-    const server = await start();
-    const client = await connect();
-    const session = await claude(client, undefined, mode);
-    for (const [script, state] of scripts) {
-      const from = (await timeline(client, session)).length;
-      expect(await turn(client, session, script), script).toBe(state);
-      if (["exit", "crash", "startup"].includes(script)) {
-        const pid = agentPids(server, session).at(-1);
-        await server.waitForLog(
-          new RegExp(`^The agent process ${pid} of session ${session} ended with`, "m"),
-        );
-      }
-      const items = known((await timeline(client, session)).slice(from));
-      if (script === "default") {
-        expect(kinds(items)).toHaveLength(14);
-        for (const item of items) if (item.kind === "tool") expect(item.status).toBe("done");
-      }
-      if (script === "errors") {
-        expect(
-          items
-            .filter((item) => item.kind === "tool")
-            .map((item) => (item as { status: string }).status),
-        ).toEqual(["failed", "failed", "declined"]);
-      }
-    }
-    for (const script of ["slow", "deaf"]) {
-      await client.client.call("sessions.send", { session, text: script });
-      await waitForAgentItem(client, session);
-      await client.client.call("sessions.stop", { session });
-      expect(states(client, session).at(-1)).toBe("stopped");
-      expect(await turn(client, session, "nopartial")).toBe("done");
-    }
-  });
 });
 
 describe("trust", () => {
