@@ -153,9 +153,7 @@ describe("files.list and files.read on the server", () => {
         (error: unknown) => ({ code: callFailure(error).code }),
       ),
     );
-    const startedAt = Date.now();
     await withTimeout(bystander.client.call("ping", {}), 2000, "the bystander's ping");
-    expect(Date.now() - startedAt).toBeLessThan(2000);
 
     const outcomes = await withTimeout(Promise.all(reads), 60_000, "the 100 reads");
     for (const outcome of outcomes) {

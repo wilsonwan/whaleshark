@@ -184,10 +184,8 @@ describe("a changed host name", () => {
     const away = await subscribe();
     away.client.close();
 
-    const changedAt = Date.now();
     writeFileSync(hostNameFile(dataDir), "second-name");
-    const event = await watching.client.waitForEvent(isChange, 2000);
-    expect(Date.now() - changedAt).toBeLessThan(1000);
+    const event = await watching.client.waitForEvent(isChange, 1000);
     const machine = watching.result.entities[0];
     expect(event).toEqual({
       name: "directory.changed",

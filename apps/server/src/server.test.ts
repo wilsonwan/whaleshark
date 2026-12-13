@@ -287,10 +287,8 @@ describe("stop", () => {
         client.on("error", () => {});
         client.resume();
       }
-      const startedAt = Date.now();
       server.child.kill(signal);
       const { code } = await exitOf(server, 5000);
-      expect(Date.now() - startedAt).toBeLessThan(5000);
       expect(code).toBe(0);
       await withTimeout(closed, 5000, "the clients to see their connections close");
       expect(existsSync(socketPath)).toBe(false);

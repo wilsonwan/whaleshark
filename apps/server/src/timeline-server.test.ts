@@ -11,7 +11,13 @@ import {
   type TimelineSubscribeResult,
 } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { states, turn, withoutTitleChanges } from "./test-session-server.ts";
+import {
+  states,
+  turn,
+  withoutTitleChanges,
+  waitForTimeline,
+  waitForUpdate,
+} from "./test-session-server.ts";
 import { maxHeldOutputBytes } from "./connection.ts";
 import { maxTotalHeldBytes } from "./connections.ts";
 import { largeMessageText, scripts } from "./fake-scripts.ts";
@@ -87,13 +93,14 @@ async function startSessions(client: ProtocolClient, count = 1): Promise<string[
 }
 
 async function settled(client: ProtocolClient, session: string, from: number): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    const seen = states(client, session, from);
-    if (seen.includes("working") && seen.at(-1) !== "working") return;
-    if (Date.now() - started > 60_000) throw new Error(`The turn did not end: ${seen.join(", ")}`);
-    await sleep(20);
-  }
+  await client.waitForChange(
+    () => {
+      const seen = states(client, session, from);
+      return seen.includes("working") && seen.at(-1) !== "working" ? true : undefined;
+    },
+    60000,
+    () => `The turn did not end: ${states(client, session, from).join(", ")}`,
+  );
 }
 
 async function settledAnswering(
@@ -101,23 +108,26 @@ async function settledAnswering(
   session: string,
   from: number,
 ): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    const last = states(client, session, from).at(-1);
-    if (last !== undefined && last !== "working" && last !== "needs-you") return;
-    if (last === "needs-you") {
-      for (const item of await fetchAll(client, session)) {
-        if (item.kind !== "request" || item.outcome !== "open") continue;
-        const answer =
-          item.details.kind === "approval"
-            ? ({ kind: "approval", choice: "once" } as const)
-            : ({ kind: "question", answers: null } as const);
-        await client.client.call("sessions.answer", { session, request: item.request, answer });
+  await waitForUpdate(
+    client,
+    async () => {
+      const last = states(client, session, from).at(-1);
+      if (last !== undefined && last !== "working" && last !== "needs-you") return true;
+      if (last === "needs-you") {
+        for (const item of await fetchAll(client, session)) {
+          if (item.kind !== "request" || item.outcome !== "open") continue;
+          const answer =
+            item.details.kind === "approval"
+              ? ({ kind: "approval", choice: "once" } as const)
+              : ({ kind: "question", answers: null } as const);
+          await client.client.call("sessions.answer", { session, request: item.request, answer });
+        }
       }
-    }
-    if (Date.now() - started > 60_000) throw new Error(`The turn did not end: ${String(last)}`);
-    await sleep(20);
-  }
+      return undefined;
+    },
+    60000,
+    () => `The turn did not end: ${states(client, session, from).at(-1)}`,
+  );
 }
 
 function timelineChanges(events: KnownEvent[], session: string): TimelineChanged[] {
@@ -145,13 +155,16 @@ async function fetchAll(client: ProtocolClient, session: string): Promise<Timeli
 }
 
 async function storedPast(client: ProtocolClient, session: string, seq: number): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    const page = await client.client.call("timeline.fetch", { session });
-    if (page.items.some((item) => item.rev > seq)) return;
-    if (Date.now() - started > 30_000) throw new Error(`No version came after ${seq}`);
-    await sleep(20);
-  }
+  await waitForTimeline(
+    session,
+    async () => {
+      const page = await client.client.call("timeline.fetch", { session });
+      return page.items.some((item) => item.rev > seq) ? true : undefined;
+    },
+    30000,
+    () => `No version came after ${seq}`,
+    socketPath,
+  );
 }
 
 function merge(...lists: readonly (readonly TimelineItem[])[]): TimelineItem[] {

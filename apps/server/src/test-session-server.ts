@@ -247,33 +247,14 @@ export async function waitForTimeline<T>(
   read: () => Promise<T | undefined>,
   timeoutMs: number,
   describe: () => string,
+  path = socketPath,
 ): Promise<T> {
   const initial = await read();
   if (initial !== undefined) return initial;
-  const watcher = await connectProtocolClient(socketPath);
+  const watcher = await connectProtocolClient(path);
   try {
     await watcher.client.call("timeline.subscribe", { session });
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      let seen = watcher.events.length;
-      const value = await read();
-      if (value !== undefined) return value;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error(describe());
-      await watcher.waitForChange(
-        () => {
-          for (; seen < watcher.events.length; seen++) {
-            const event = watcher.events[seen];
-            if (event?.name === "timeline.changed" && event.data.session === session) {
-              return true;
-            }
-          }
-          return undefined;
-        },
-        remaining,
-        describe,
-      );
-    }
+    return await waitForUpdate(watcher, read, timeoutMs, describe);
   } finally {
     watcher.close();
   }
@@ -398,4 +379,25 @@ export function waitForEmptyQueue(
     (data) => data.state === state && data.queue?.count === 0,
     `session ${session} to be ${state} with an empty queue`,
   );
+}
+
+export async function waitForUpdate<T>(
+  client: ProtocolClient,
+  read: () => Promise<T | undefined>,
+  timeoutMs: number,
+  describe: () => string,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const seen = client.events.length;
+    const value = await read();
+    if (value !== undefined) return value;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(describe());
+    await client.waitForChange(
+      () => (client.events.length > seen ? true : undefined),
+      remaining,
+      describe,
+    );
+  }
 }

@@ -130,8 +130,9 @@ describe("hello and ping", () => {
     const client = await connect();
     const bytes = concatBytes(preamble, encodeMessage(clientHello()), ping(5));
     for (const byte of bytes) {
-      client.write(Uint8Array.of(byte));
-      await sleep(1);
+      await new Promise<void>((resolve, reject) =>
+        client.socket.write(Uint8Array.of(byte), (error) => (error ? reject(error) : resolve())),
+      );
     }
     expect(await client.reply(5)).toEqual({ type: "reply", id: 5, result: {} });
   });
@@ -208,10 +209,8 @@ describe("rejections", () => {
   test("a 4 GiB header is refused at once, without waiting for its body", async () => {
     const client = await connect();
     client.hello();
-    const startedAt = Date.now();
     client.write(header(0xffff_ffff));
-    await client.waitFor((message) => message.type === "bye");
-    expect(Date.now() - startedAt).toBeLessThan(2000);
+    await client.waitFor((message) => message.type === "bye", 2000);
     await client.waitForClose();
   });
 
@@ -387,7 +386,17 @@ describe("connections", () => {
   test("of 300 clients, 256 are served and 44 get bye with busy", async () => {
     const all = await Promise.all(Array.from({ length: 300 }, () => connect()));
     await Promise.all(all.map((client) => client.waitFor((message) => message.type === "hello")));
-    await sleep(300);
+    let closed = 0;
+    await withTimeout(
+      new Promise<void>((resolve) => {
+        for (const client of all)
+          void client.closed.then(() => {
+            if (++closed === all.length - maxConnections) resolve();
+          });
+      }),
+      5000,
+      "the excess connections to close",
+    );
     const busy = all.filter((client) => client.messages.some((message) => message.type === "bye"));
     const served = all.filter((client) => !busy.includes(client));
     expect(busy).toHaveLength(300 - maxConnections);
@@ -409,7 +418,8 @@ describe("connections", () => {
     expect(refused.messages.at(-1)).toMatchObject({ type: "bye", reason: "busy" });
     served[0]!.destroy();
     await served[0]!.closed;
-    await sleep(200);
+    served[1]!.write(ping(2));
+    await served[1]!.reply(2);
     await stillServes();
   }, 60_000);
 });
@@ -449,7 +459,6 @@ describe("abrupt peers", () => {
     await new Promise((resolve) => child.stdout.once("data", resolve));
     child.kill("SIGKILL");
     await new Promise((resolve) => child.once("exit", resolve));
-    await sleep(300);
     await stillServes();
     expect(server.child.exitCode).toBeNull();
     expect(server.stderr()).toBe(logged);

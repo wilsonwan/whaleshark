@@ -16,7 +16,7 @@ import {
   home,
   known,
   refusal,
-  sleep,
+  waitForUpdate,
   start,
   startSession,
   states,
@@ -54,29 +54,33 @@ async function play(
   session: string,
   script: string,
 ): Promise<{ asked: boolean; end: string }> {
+  await client.client.call("timeline.subscribe", { session });
   const from = client.events.length;
   await client.client.call("sessions.send", { session, text: script });
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    if (Date.now() > deadline) throw new Error(`Timed out playing ${script}`);
-    const open = known(await timeline(client, session)).filter(
-      (item) => item.kind === "request" && item.outcome === "open",
-    );
-    const seen = states(client, session, from);
-    const last = seen.at(-1);
-    if (last !== undefined && last !== "working" && last !== "needs-you" && open.length === 0) {
-      return { asked: seen.includes("needs-you"), end: last };
-    }
-    for (const item of open) {
-      if (item.kind !== "request") continue;
-      await client.client.call("sessions.answer", {
-        session,
-        request: item.request,
-        answer: item.details.kind === "question" ? noAnswers : allowOnce,
-      });
-    }
-    await sleep(20);
-  }
+  return waitForUpdate(
+    client,
+    async () => {
+      const open = known(await timeline(client, session)).filter(
+        (item) => item.kind === "request" && item.outcome === "open",
+      );
+      const seen = states(client, session, from);
+      const last = seen.at(-1);
+      if (last !== undefined && last !== "working" && last !== "needs-you" && open.length === 0) {
+        return { asked: seen.includes("needs-you"), end: last };
+      }
+      for (const item of open) {
+        if (item.kind !== "request") continue;
+        await client.client.call("sessions.answer", {
+          session,
+          request: item.request,
+          answer: item.details.kind === "question" ? noAnswers : allowOnce,
+        });
+      }
+      return undefined;
+    },
+    30000,
+    () => `Timed out playing ${script}`,
+  );
 }
 
 describe("modes", () => {
