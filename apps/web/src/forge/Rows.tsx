@@ -80,7 +80,8 @@ export function Summary({ row }: { row: Row }) {
           .filter(Boolean)
           .join(" · ")}
       />
-      {"sessions" in row && row.sessions[0] && <Linked id={row.sessions[0]} />}
+      {"sessions" in row &&
+        row.sessions.slice(0, "threads" in row ? 10 : 1).map((id) => <Linked key={id} id={id} />)}
     </div>
   );
 }

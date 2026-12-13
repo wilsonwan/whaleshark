@@ -109,6 +109,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
     const summary = i === 0 ? "pending" : i === 1 ? "failed" : "passed";
     return {
       ...shared(n),
+      comments: n === 100 ? 120 : 0,
       title: "Update the sidebar " + n,
       url: root + "/pull/" + n,
       state: i === 3 ? "draft" : i === 4 ? "merged" : i === 7 ? "closed" : "open",
@@ -168,7 +169,16 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
   const job = {
     id: "51",
     name: "Build",
-    steps: [],
+    steps: [
+      {
+        number: 1,
+        name: "Compile",
+        status: "completed" as const,
+        result: "passed" as const,
+        startedAt: epoch,
+        completedAt: epoch,
+      },
+    ],
     stepsMore: 0,
     startedAt: epoch,
     completedAt: epoch,
@@ -232,7 +242,7 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
               },
             }),
     comments: ({ number, cursor }) =>
-      number !== 1
+      number !== 1 && number !== 100
         ? number > 60
           ? missing()
           : ok(empty)
@@ -251,13 +261,39 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
         pullRequest: {
           ...row,
           ...detail,
-          commentPage: empty,
-          checks: { ...row.checks, items: [], truncated: false },
-          commits: [],
-          commitsTotal: 0,
+          commentPage: n === 100 ? comments(0) : empty,
+          checks: {
+            ...row.checks,
+            items: [
+              {
+                name: "Build",
+                state: row.checks.summary === "none" ? "pending" : row.checks.summary,
+                run: String(n + 901),
+                job: job.id,
+                url: null,
+              },
+            ],
+            truncated: false,
+          },
+          commits: [{ headline: row.title, author, id: headCommit, committedAt: epoch }],
+          commitsTotal: 1,
           reviews: [],
           requestedReviewers: row.review === "required" ? [author] : [],
-          threads: [],
+          threads: [
+            {
+              id: "t",
+              path: file.path,
+              line: 1,
+              startLine: null,
+              side: "new",
+              resolved: false,
+              outdated: false,
+              comments: [{ ...note(4), id: "thread-4" }],
+              commentsMore: false,
+              canResolve: false,
+              canReply: false,
+            },
+          ],
           threadsMore: false,
           mergeMethods: ["merge"],
           viewer: { canEdit: false, canMerge: false, canReview: true },
@@ -286,7 +322,16 @@ export function createMockForgeSource(project: string, session?: string): ForgeS
             }),
     fileDiff: ({ number, path }) =>
       number >= 100 && number < 160 && path === file.path
-        ? ok({ diff: { ...file, hunks: [], linesOmitted: 0 }, shown: true, added: 12, removed: 4 })
+        ? ok({
+            diff: {
+              ...file,
+              hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: "Welcome" }] }],
+              linesOmitted: 0,
+            },
+            shown: true,
+            added: 12,
+            removed: 4,
+          })
         : missing(),
     startText: ({ kind, number }) => {
       const isPull = kind === "pullRequest";
