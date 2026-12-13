@@ -7,7 +7,6 @@ import {
   type SessionsCommandsResult,
 } from "@whaleshark/protocol";
 import {
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -83,6 +82,7 @@ type Field = RefObject<HTMLTextAreaElement | null>;
 
 function useResults(
   commandSession: string | undefined,
+  agent: string | undefined,
   target: GitTarget | null,
   query: string | undefined,
 ) {
@@ -91,7 +91,7 @@ function useResults(
   const [files, setFiles] = useState<Outcome<FilesFindResult>>();
   const running = useRef(false);
   const waiting = useRef<(() => void) | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!commandSession) return;
     let current = true;
     void source.listCommands(commandSession).then((reply) => {
@@ -101,7 +101,7 @@ function useResults(
       current = false;
       setCommands(undefined);
     };
-  }, [source, commandSession]);
+  }, [source, commandSession, agent]);
 
   const session = target?.session;
   const project = target?.project;
@@ -158,7 +158,7 @@ export function useSuggestions(
   value: string,
   change: (next: string) => void,
   target: GitTarget | null,
-  allowCommands: boolean,
+  agent: string | undefined,
 ) {
   const id = useId();
   const [caret, setCaret] = useState<number | null>(null);
@@ -167,12 +167,13 @@ export function useSuggestions(
   useLayoutEffect(() => {
     if (!target) setCaret(null);
   }, [target]);
-  const word = caret !== null && target ? wordAt(value, caret, allowCommands) : null;
+  const word = caret !== null && target ? wordAt(value, caret, !!agent) : null;
   const command = word?.kind === "Commands";
   const query = word?.kind === "Files" ? word.query : undefined;
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const { commands, files } = useResults(
     command ? target?.session : undefined,
+    agent,
     target,
     tooLong ? undefined : query,
   );

@@ -215,3 +215,30 @@ test.each([0, 1])(
     expect(source.send).not.toHaveBeenCalled();
   },
 );
+
+test("a new agent replaces slash results and ignores late answers for the same session", async () => {
+  const { source } = startApp({
+    sessions: [session("a", { agent: "one" })],
+    agents: ["one", "two", "three"].map((id) => agentWith(id, { commands: true })),
+  });
+  const pending = deferred<Outcome<SessionsCommandsResult>>();
+  const ask = vi
+    .spyOn(source, "listCommands")
+    .mockResolvedValueOnce(commands("before"))
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(commands("after"));
+  await openSession();
+  type("/");
+  await screen.findByText("/before");
+  act(() => source.put({ sessions: [session("a", { agent: "one", model: "another" })] }));
+  expect(ask).toHaveBeenCalledOnce();
+  act(() => source.put({ sessions: [session("a", { agent: "two" })] }));
+  expect(screen.queryByText("/before")).toBeNull();
+  act(() => source.put({ sessions: [session("a", { agent: "three" })] }));
+  await screen.findByText("/after");
+  await act(async () => pending.resolve(commands("late")));
+  expect(screen.queryByText("/late")).toBeNull();
+  expect(screen.getByText("/after")).toBeTruthy();
+  expect(field().value).toBe("/");
+  expect(ask).toHaveBeenCalledTimes(3);
+});

@@ -91,6 +91,7 @@ export interface CarrierEvents {
   data(bytes: Uint8Array): void;
   closed(): void;
   drained?(): void;
+  exited?(): void;
 }
 
 export type AttemptKind = "person" | "background";
@@ -155,6 +156,7 @@ export interface ServerConnectionOptions {
   backoff?: Backoff;
   /** The app's machines share one, so a connection's number is unique across them. */
   nextConnection?: () => number;
+  portForwardStreams?: boolean;
   /** What an `unavailable` state says when the server sent no hello in time. */
   noHelloMessage?: () => string;
 }
@@ -260,6 +262,18 @@ export class ServerConnection {
     if (this.#state.state === "connected" && !this.#attempt?.connection)
       return { machine: this.#machine, socket: this.#socket, state: "connecting" };
     return this.#state;
+  }
+
+  get liveConnection() {
+    const attempt = this.#attempt;
+    if (attempt?.client.end || attempt?.carrier?.live === false) return;
+    return attempt?.connection;
+  }
+
+  get forwardClient() {
+    if (this.liveConnection === undefined) return;
+    const client = this.#attempt?.client;
+    return client?.features.includes("portForwardStreams") ? client : undefined;
   }
 
   get attempting(): boolean {
@@ -407,6 +421,18 @@ export class ServerConnection {
     const machine = this.#machine;
     if (!attempt || connection === undefined || attempt.client.end) {
       return { outcome: "failure", machine, reason: "not_connected" };
+    }
+    if (
+      method === "settings.update" &&
+      Object.hasOwn(parsed.data as object, "allowPortForwardStreams") &&
+      (this.liveConnection !== connection || this.directory.allowPortForwardStreams === undefined)
+    ) {
+      return {
+        outcome: "error",
+        machine,
+        code: "invalid_params",
+        message: "The port forwarding setting is unavailable.",
+      };
     }
     if (
       method.startsWith("terminals.") &&
@@ -585,6 +611,9 @@ export class ServerConnection {
       timedOutRequests: 0,
       client: new ClientConnection({
         app: this.#options.app,
+        portForwardStreams: this.#options.portForwardStreams
+          ? { schedule: (work) => setImmediate(work) }
+          : undefined,
         write: (bytes) => attempt.carrier?.write(bytes),
         unsentBytes: () => attempt.carrier!.unsentBytes(),
         close: () => attempt.carrier?.close(),
@@ -632,6 +661,10 @@ export class ServerConnection {
         data: (bytes) => attempt.client.receive(bytes),
         closed: () => attempt.client.streamClosed(),
         drained: () => attempt.client.drained(),
+        exited: () => {
+          if (this.#attempt === attempt && attempt.connection !== undefined)
+            this.#publish(this.pageState);
+        },
       },
       kind,
     );

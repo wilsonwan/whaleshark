@@ -30,8 +30,10 @@ import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites } from "./forge-write.ts";
+import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
+import { SessionMoves } from "./git-move.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -299,7 +301,11 @@ function serverHandlers(
     sessions: () => sessions,
     clock: sessionClock,
   });
-  const sessions = new Sessions({
+  const sessions: Sessions = new Sessions({
+    moves: {
+      preflight: (project, signal, started) => moves.preflight(project, signal, started),
+      run: (params) => sessionWorktrees.move(params),
+    },
     limits,
     limitSettings: () => settings.values,
     subagentSettings: () => settings.values,
@@ -369,6 +375,7 @@ function serverHandlers(
     runGit,
     clock: sessionClock,
   });
+  const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     runGit,
@@ -412,8 +419,23 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const moves = new SessionMoves({
+    db: parts.db,
+    sessions,
+    worktrees,
+    targets: gitTargets,
+    runGit,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+    dataDir: parts.dataDir,
+  });
   const sessionWorktrees = new SessionWorktrees({
-    recovered: () => cleanup.start(),
+    moves,
+    recovered: () => {
+      schedules.resumeMoves(true);
+      cleanup.start();
+    },
     db: parts.db,
     sessions,
     worktrees,
@@ -507,7 +529,7 @@ function serverHandlers(
     sessions.usage.stop();
     jobs.stop();
     terminals.stop();
-    await Promise.all([readers, sessions.close()]);
+    await Promise.all([readers, sessions.close(), logs.close()]);
     rawLog.close();
   });
   const setups = new AgentSetups({
@@ -649,6 +671,7 @@ function serverHandlers(
     "files.read": (params) => files.read(params),
     "files.find": (params) => files.find(params),
     "worktrees.bases": (params) => worktrees.bases(params),
+    "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
@@ -679,6 +702,7 @@ function serverHandlers(
     "schedules.delete": ({ id }) => schedules.delete(id),
     "schedules.runs": (params) => schedules.runs(params),
     "schedules.runNow": ({ id }) => schedules.runNow(id),
+    ...logs.handlers,
   };
 }
 

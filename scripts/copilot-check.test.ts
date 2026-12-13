@@ -45,6 +45,7 @@ async function temporary() {
 
 test.each([
   "normal",
+  "no-commands",
   "interrupted",
   "preauthorised",
   "other home",
@@ -56,6 +57,7 @@ test.each([
   async (scenario) => {
     const approvals = scenario.startsWith("approvals");
     const noConfig = scenario === "approvals no-config";
+    const noCommands = scenario === "no-commands";
     const denied = scenario === "approvals denied";
     const interrupted = scenario === "interrupted";
     const preauthorised = scenario === "preauthorised";
@@ -83,6 +85,7 @@ test.each([
       join(bin, "copilot"),
       `#!/bin/sh
 ${noConfig ? 'if [ "$1" = "--acp" ]; then printf no-config > stand-in-script; fi' : ""}
+${noCommands ? 'if [ "$1" = "--acp" ]; then printf no-commands > stand-in-script; fi' : ""}
 exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.0.125.' 0 resume,close,check "$@"
 `,
       { mode: 0o700 },
@@ -127,7 +130,9 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
     const report = output.join("\n");
     expect(report).not.toContain(home);
     expect(report).not.toMatch(/blue|stand-in-session|ask-\d/i);
-    expect(code, report).toBe(interrupted ? 130 : preauthorised || noConfig || denied ? 1 : 0);
+    expect(code, report).toBe(
+      interrupted ? 130 : preauthorised || noConfig || denied || noCommands ? 1 : 0,
+    );
     if (noConfig) {
       expect(report).toContain("skip  question: full-access was refused at launch");
       expect(report).toContain("skip  untrusted: full-access is unavailable");
@@ -165,6 +170,23 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 'GitHub Copilot CLI 1.
         expect(report).toContain("pre-authorisation is inconclusive");
       } else expect(report).toContain("pass  command permission");
       expect(report).toContain("pass  turn 6");
+      for (const name of ["commands", "hidden commands", "compaction", "context"])
+        expect(report).toContain((noCommands ? "unverified  " : "pass  ") + name);
+      if (noCommands) expect(report).not.toContain("Running compaction");
+      for (const name of ["unchanged context tier", "attachments and a mention"])
+        expect(report).toContain("pass  " + name);
+      for (const name of [
+        "model listing and cleanup",
+        "model switch",
+        "images",
+        "files",
+        "steering",
+        "HTTP MCP tools",
+        "relayed MCP servers",
+        "title refinement",
+      ])
+        expect(report).toContain("unsupported  " + name);
+      expect(output.every((line) => line.length <= maxTextLength)).toBe(true);
       expect(report).toContain("classification: not reported");
     }
   },
@@ -342,6 +364,46 @@ const resume = [
   to({ method: "session/resume", id: 7, params: { sessionId: "agent" } }),
   from({ id: 7, result: { modes, configOptions: policy } }),
 ];
+
+test("the context tier must match on opening, updates and resume, without any writes", () => {
+  const options = (currentValue: string) => [
+    ...policy,
+    { id: "contextTier", type: "select", currentValue },
+  ];
+  const check = (extra: AcpLogged[], configOptions: unknown[] = options("standard")) =>
+    copilotReport(
+      [
+        ...opening.slice(0, -1),
+        from({ id: 8, result: { ...session, configOptions: options("standard") } }),
+        prompt,
+        ...extra,
+        done,
+        ...resume.slice(0, -1),
+        from({ id: 7, result: { modes, configOptions } }),
+        prompt,
+      ],
+      "local",
+    ).checks[2];
+  const changed = update({
+    sessionUpdate: "config_option_update",
+    configOptions: options("private-tier"),
+  });
+  expect(check([]).passed).toBe(true);
+  expect(check([{ ...changed, session: "other" }]).passed).toBe(true);
+  expect(check([], policy)).toMatchObject({ status: "unverified" });
+  expect(check([], options("large")).passed).toBe(false);
+  expect(check([changed]).passed).toBe(false);
+  expect(JSON.stringify(check([changed]))).not.toContain("private-tier");
+  expect(
+    check([
+      to({
+        id: 5,
+        method: "session/set_config_option",
+        params: { sessionId: "agent", configId: "contextTier", value: "standard" },
+      }),
+    ]),
+  ).toMatchObject({ passed: false, reason: "not confirmed" });
+});
 
 test("only explicit, unique off values for sandbox and permissions qualify", () => {
   expect(copilotPolicy(policy)).toBe(true);

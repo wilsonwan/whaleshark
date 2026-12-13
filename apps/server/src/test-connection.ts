@@ -26,6 +26,7 @@ export function memoryDatabase(): DatabaseSync {
 
 export interface HandlerSetupOptions {
   forwardSocket?: HandlerOptions["forwardSocket"];
+  grant?: import("./tools/endpoint.ts").SessionTools["grant"];
   onStop?: (close: () => Promise<void>) => void;
   onTools?: (options: Omit<ToolCallsOptions, "log">) => void;
   directory?: Directory;
@@ -64,9 +65,11 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
         serve: (tools) => {
           options.onTools?.(tools);
           return {
-            grant: () => {
-              throw new Error("The handlers without a socket serve no tools");
-            },
+            grant:
+              options.grant ??
+              (() => {
+                throw new Error("The handlers without a socket serve no tools");
+              }),
             turnEnded: () => {},
           };
         },

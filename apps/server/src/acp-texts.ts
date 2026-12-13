@@ -26,7 +26,8 @@ export const acpTexts = {
   didNotAnswer: (name: string) => `${name} did not answer in time.`,
   modelRefused: (name: string) => `${name} could not confirm this model and thinking level.`,
   noCompact: (name: string) => `${name} has not offered its compaction command in this session.`,
-  hidden: (name: string) => `Whaleshark cannot send this command to ${name}.`,
+  hidden: (name: string) =>
+    `Whaleshark sets this for ${name} itself. Use the session's controls instead.`,
   noImage: (name: string) => `${name} cannot take images in this session.`,
   attachment: (name: string) => `Whaleshark could not prepare an attachment for ${name}.`,
   tooLarge: "The message is too large to send. Try fewer or smaller images.",
