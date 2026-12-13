@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark.forge
 
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -376,6 +379,191 @@ class ForgeStoreTest {
                 assertTrue(calls("startText").isEmpty())
                 store.close()
             }
+        }
+    }
+
+    @Test
+    fun retryRetiresOutstandingComments() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            fake.failNext("forge.issue", "forge_rate_limited", "wait")
+            store.refresh()
+            flush()
+            val hold = fake.hold("forge.comments")
+            store.comments()
+            flush()
+            assertEquals(1, calls("comments").size)
+            script.hostile = "New issue body"
+            store.retry(Part.DETAIL)
+            flush()
+            val fresh = view.detail!!
+            assertTrue(fresh.body.startsWith(script.hostile))
+            hold.complete(Unit)
+            flush()
+            assertSame(fresh, view.detail)
+            assertFalse(Part.COMMENTS in view.busy)
+        }
+    }
+
+    @Test
+    fun backKeepsListCooldownAndManualRetry() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val rows = view.list.page
+            fake.failNext("forge.issues", "forge_rate_limited", "Wait two minutes")
+            store.refresh()
+            flush()
+            store.back()
+            testScheduler.advanceTimeBy(3600000)
+            assertSame(rows, view.list.page)
+            assertEquals("Wait two minutes", view.errors[Part.LIST]?.message)
+            assertEquals(2, calls("issues").size)
+            store.retry(Part.LIST)
+            flush()
+            assertEquals(3, calls("issues").size)
+            assertTrue(view.errors.isEmpty())
+        }
+    }
+
+    @Test
+    fun accountFailuresUseSafeUtf16Bound() = runTest {
+        for (index in 1..2) with(Fixture(this)) {
+            val text = "a".repeat(299)
+            for ((message, expected) in
+                listOf(
+                    text + "b" to text + "b",
+                    text + "bc" to text + "b",
+                    text + "🐋" to text,
+                    "a\n\u0000" to "a ?",
+                    "z".repeat(500) to "z".repeat(300),
+                )) {
+                script.enqueue(
+                    "account",
+                    script.example("account", index).patch { put("message", message) },
+                )
+                if (calls("account").isEmpty()) open() else store.retry(Part.ACCOUNT)
+                flush()
+                assertEquals(expected, view.errors[Part.ACCOUNT]?.message)
+            }
+        }
+    }
+
+    @Test
+    fun revisionRejectsNavigationDuringBusyPublication() = runTest {
+        with(Fixture(this)) {
+            open()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                store.state.first { Part.DETAIL in it.busy }
+                store.back()
+            }
+            store.open("41")
+            flush()
+            assertNull(view.item)
+            assertTrue(calls("issue").isEmpty())
+            assertNull(view.detail)
+        }
+    }
+
+    @Test
+    fun leavingCancelsTheSuspendedCall() = runTest {
+        with(Fixture(this)) {
+            fake.connect()
+            flush()
+            val cancelled = CompletableDeferred<Unit>()
+            val link =
+                object : MachineLink by fake {
+                    override suspend fun callOn(
+                        connection: Connected,
+                        method: String,
+                        params: JsonObject,
+                    ): JsonObject {
+                        if (method != "forge.issue") return fake.callOn(connection, method, params)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.complete(Unit)
+                        }
+                    }
+                }
+            val client =
+                SessionActions(
+                    link,
+                    "test",
+                    time.backgroundScope,
+                    StandardTestDispatcher(testScheduler),
+                )
+            store = ForgeStore(link, client, time.backgroundScope, id, ForgeTab.ISSUES, "41")
+            flush()
+            assertFalse(cancelled.isCompleted)
+            store.back()
+            flush()
+            assertTrue(cancelled.isCompleted)
+        }
+    }
+
+    @Test
+    fun partialPageStopsAtTwoHundredComments() = runTest {
+        with(Fixture(this)) {
+            script.commentCount = 204
+            val first = script.answer("forge.issue", buildJsonObject { put("number", 41) })
+            val issue = first.getValue("issue").jsonObject
+            val page = issue.getValue("commentPage").jsonObject
+            script.enqueue(
+                "issue",
+                first.patch {
+                    put(
+                        "issue",
+                        issue.patch {
+                            put(
+                                "commentPage",
+                                page.patch {
+                                    put(
+                                        "items",
+                                        JsonArray(page.getValue("items").jsonArray.take(4)),
+                                    )
+                                    put("next", "4")
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            open(item = "41")
+            repeat(4) {
+                store.comments()
+                flush()
+            }
+            val notes = view.detail!!.commentPage
+            assertEquals(200, notes.items.size)
+            assertEquals("note_199", notes.items.last().id)
+            assertNull(notes.next)
+            assertTrue(view.overflow)
+            assertFalse(view.moreComments)
+        }
+    }
+
+    @Test
+    fun partialPageStopsAtOneThousandSourceRecords() = runTest {
+        with(Fixture(this)) {
+            val page = script.example("issues")
+            val row = page.getValue("items").jsonArray.first()
+            script.enqueue(
+                "issues",
+                page.patch {
+                    put("unreadable", 997)
+                    put("next", "a")
+                },
+                page.patch {
+                    put("items", JsonArray(List(3) { row }))
+                    put("next", "b")
+                },
+            )
+            open()
+            store.more()
+            flush()
+            assertEquals(3, view.list.page!!.items.size)
+            assertNull(view.list.page!!.next)
+            assertFalse(view.list.page!!.capped)
         }
     }
 }

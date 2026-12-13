@@ -50,8 +50,8 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
 internal class IssueProposal(
     private val machine: MachineSessions,
     private val store: ForgeStore,
-    private val active: () -> Boolean,
-    private val opened: () -> Unit,
+    var active: () -> Boolean,
+    var opened: () -> Unit,
 ) {
     private val form = machine.newSession
     private val key = DraftKey(machine.machineId, null)

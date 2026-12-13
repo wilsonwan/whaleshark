@@ -197,7 +197,7 @@ internal fun MachinePane(
         machine = machine.sessions,
         projects = projects,
         showAgents = showAgents,
-        forge = forge,
+        forge = forge.takeIf { sessions != null },
         server = server.takeIf { panel != null && !state.needsServerCard() },
         card = {
             if (panel != null && state.needsServerCard()) ServerCard(machine, panel, dialogs)

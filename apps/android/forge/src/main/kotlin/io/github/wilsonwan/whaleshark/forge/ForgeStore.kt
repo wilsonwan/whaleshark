@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.forge
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.connection.cutMessage
+import io.github.wilsonwan.whaleshark.connection.serverText
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
@@ -23,6 +25,9 @@ enum class Part {
     START,
 }
 
+val ForgePage.incomplete
+    get() = next != null || capped || unreadable > 0 || total > items.size
+
 data class Browser(
     val tab: ForgeTab,
     val login: String? = null,
@@ -30,6 +35,7 @@ data class Browser(
     val lists: Map<ForgeTab, BrowserList> = emptyMap(),
     val item: String? = null,
     val detail: ForgeDetail? = null,
+    val staleSummary: ForgeRow? = null,
     val expanded: ForgeComment? = null,
     val overflow: Boolean = false,
     val choices: ForgeChoices? = null,
@@ -42,7 +48,7 @@ data class Browser(
         get() = lists[tab] ?: BrowserList()
 
     val row
-        get() = list.page?.items?.find { it.key == item }
+        get() = list.page?.items?.find { it.key == item } ?: staleSummary
 
     val moreComments
         get() = detail?.commentPage?.let { it.next != null && it.items.size < 200 } == true
@@ -120,13 +126,14 @@ class ForgeStore(
             '\u0000' !in project
     }
 
-    private fun invalidate() {
+    private fun invalidate(keepListError: Boolean = false) {
         search?.cancel()
         search = null
         jobs.values.forEach { it.cancel() }
         jobs.clear()
-        retries.clear()
-        view = view.copy(busy = emptySet(), errors = emptyMap(), version = ++revision)
+        val errors = if (keepListError) view.errors.filterKeys { it == Part.LIST } else emptyMap()
+        retries.keys.retainAll(errors.keys)
+        view = view.copy(busy = emptySet(), errors = errors, version = ++revision)
     }
 
     override fun close() {
@@ -154,13 +161,14 @@ class ForgeStore(
                 if (!eligible()) return@launch
                 jobs.remove(part)
                 view = view.copy(busy = view.busy - part)
+                if (!eligible()) return@launch
                 when (result) {
                     is SessionResult.Success -> accept(result.value)
                     is Failure -> {
                         if (result.code == "invalid_params" && "cursor" in call.params) {
                             if (part == Part.LIST) page()
                             else {
-                                invalidate()
+                                invalidate(keepListError = true)
                                 issue(checkNotNull(view.detail).number, true)
                             }
                             return@launch
@@ -180,11 +188,12 @@ class ForgeStore(
             val next = account.login
             if (next == null) {
                 retries[Part.ACCOUNT] = { account(true, then) }
+                val message =
+                    cutMessage(serverText(checkNotNull(account.message))).replace('\n', ' ')
                 view =
                     view.copy(
                         login = null,
-                        errors =
-                            view.errors + (Part.ACCOUNT to Failure(checkNotNull(account.message))),
+                        errors = view.errors + (Part.ACCOUNT to Failure(message)),
                     )
             } else {
                 val changed = login != null && login != next
@@ -224,7 +233,15 @@ class ForgeStore(
     fun select(tab: ForgeTab) {
         if (view.tab == tab && view.item == null || connection == null) return
         invalidate()
-        view = view.copy(tab = tab, item = null, detail = null, expanded = null, overflow = false)
+        view =
+            view.copy(
+                tab = tab,
+                item = null,
+                detail = null,
+                expanded = null,
+                overflow = false,
+                staleSummary = null,
+            )
         show()
     }
 
@@ -249,6 +266,7 @@ class ForgeStore(
                 detail = null,
                 expanded = null,
                 overflow = false,
+                staleSummary = null,
             )
         if (typing)
             search = scope.launch {
@@ -317,7 +335,20 @@ class ForgeStore(
                     capped = result.capped || previous?.capped == true,
                     next = result.next.takeIf { items.size + skipped < 1000 },
                 )
-            view = view.copy(lists = view.lists + (view.tab to list.copy(page = page)))
+            val stale =
+                if (
+                    view.tab != ForgeTab.ISSUES &&
+                        page.incomplete &&
+                        view.item != null &&
+                        items.none { it.key == view.item }
+                )
+                    view.row
+                else null
+            view =
+                view.copy(
+                    lists = view.lists + (view.tab to list.copy(page = page)),
+                    staleSummary = stale,
+                )
         }
     }
 
@@ -326,20 +357,40 @@ class ForgeStore(
         if (view.tab == ForgeTab.ISSUES) {
             if ((id.toIntOrNull() ?: 0) <= 0) return
         } else if (view.list.page?.items?.none { it.key == id } != false) return
-        invalidate()
-        view = view.copy(item = id, detail = null, expanded = null, overflow = false)
+        invalidate(keepListError = true)
+        view =
+            view.copy(
+                item = id,
+                detail = null,
+                expanded = null,
+                overflow = false,
+                staleSummary = null,
+            )
         if (view.tab == ForgeTab.ISSUES) issue(id.toInt(), false)
     }
 
     fun back(): Boolean {
         if (view.item == null) return false
-        invalidate()
-        view = view.copy(item = null, detail = null, expanded = null, overflow = false)
-        if (view.list.page == null) show()
+        invalidate(keepListError = true)
+        view =
+            view.copy(
+                item = null,
+                detail = null,
+                expanded = null,
+                overflow = false,
+                staleSummary = null,
+            )
+        if (view.list.page == null && Part.LIST !in view.errors) show()
         return true
     }
 
     private fun issue(number: Int, refresh: Boolean) {
+        val superseded = setOf(Part.COMMENTS, Part.EXPAND, Part.START)
+        for (part in superseded) {
+            jobs.remove(part)?.cancel()
+            retries.remove(part)
+        }
+        view = view.copy(busy = view.busy - superseded, errors = view.errors - superseded)
         read(
             Part.DETAIL,
             forgeIssue(target, number, true.takeIf { refresh }),
@@ -350,7 +401,13 @@ class ForgeStore(
                 return@read
             }
             if (result.issue.number == number)
-                view = view.copy(detail = result.issue, expanded = null, overflow = false)
+                view =
+                    view.copy(
+                        detail = result.issue,
+                        expanded = null,
+                        overflow = false,
+                        staleSummary = null,
+                    )
             else {
                 retries[Part.DETAIL] = { issue(number, true) }
                 view =

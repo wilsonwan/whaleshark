@@ -198,4 +198,159 @@ class ForgeScreenTest : ShellFixture() {
             calls[1]["filter"],
         )
     }
+
+    @Test
+    fun rotationDuringPreparationKeepsTheReplacementQuestion() = runTest {
+        val fake = browser()
+        val form = shell.machines.value!!.single().sessions!!.newSession
+        form.edit("mine")
+        tap("forge-ISSUES")
+        testScheduler.runCurrent()
+        tap("forge-row-41")
+        testScheduler.runCurrent()
+        val gate = fake.hold("forge.startText")
+        tap("forge-start")
+        testScheduler.runCurrent()
+        compose.activityRule.scenario.recreate()
+        awaitTag("forge-title")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        compose
+            .onNodeWithText("Replace the message you were writing in New session?")
+            .assertExists()
+        assertEquals("mine", form.input.draft.text)
+        tap("confirm")
+        testScheduler.runCurrent()
+        awaitTag("new-session-pane")
+        assertTrue(form.input.draft.text.contains("~~~forge-quote"))
+        assertEquals(1, fake.params("forge.startText").size)
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun chosenLabelShowsTheMarkAndSendsTheOriginal() = runTest {
+        val fake = browser()
+        val label = "left\u202Eright"
+        val choices = fake.forge.example("choices")
+        val labels = choices.getValue("labels").jsonObject
+        val entry =
+            labels.getValue("items").jsonArray.first().jsonObject.changed { put("name", label) }
+        fake.forge.enqueue(
+            "choices",
+            choices.changed {
+                put("labels", labels.changed { put("items", JsonArray(listOf(entry))) })
+            },
+        )
+        tap("forge-filters")
+        testScheduler.runCurrent()
+        tag("suggest-Label 1-0").performScrollTo().performClick()
+        tag("field-Label 1").assertTextContains(revealHidden(label).text)
+        tap("apply-filters")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive(label))),
+            fake.params("forge.pullRequests").last().getValue("filter").jsonObject["labels"],
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h1200dp")
+    fun issueAndCommentsMarkProseCodeAndLinkCaptions() = runTest {
+        val fake = browser()
+        val mark = '\u202E'
+        fake.forge.hostile =
+            "body$mark\n\n~~~\ncode$mark\n~~~\n\n[visit$mark](https://example.invalid/path)"
+        tap("forge-ISSUES")
+        testScheduler.runCurrent()
+        tap("forge-row-41")
+        testScheduler.runCurrent()
+        fun shown(value: String) {
+            val expected = revealHidden(value).text
+            compose.waitUntil(10000) {
+                compose
+                    .onAllNodesWithText(value, substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty() ||
+                    compose
+                        .onAllNodesWithText(expected, substring = true)
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+            }
+            compose.onAllNodesWithText(value, substring = true).assertCountEquals(0)
+            compose.onAllNodesWithText(expected, substring = true).onFirst().assertExists()
+        }
+        shown("body$mark")
+        shown("code$mark")
+        shown("visit$mark")
+        compose
+            .onAllNodesWithText(revealHidden("visit$mark").text, substring = true)
+            .onFirst()
+            .performTouchInput { click(percentOffset(.05f, .5f)) }
+        tag("cancel-link").performClick()
+        tag("forge-detail").performScrollToNode(hasTestTag("comment-note_0"))
+        shown("Comment 0 body$mark")
+    }
+
+    @Test
+    fun laterSummarySurvivesIncompleteRefresh() = runTest {
+        val fake = browser()
+        for ((tab, method, id) in
+            listOf(Triple("PULLS", "pullRequests", "42"), Triple("RUNS", "runs", "1001"))) {
+            if (tab == "RUNS") {
+                tap("forge-RUNS")
+                testScheduler.runCurrent()
+            }
+            val page = fake.forge.example(method)
+            val first = page.changed {
+                put("items", JsonArray(emptyList()))
+                put("next", "next")
+            }
+            fake.forge.enqueue(method, first, page, first, page)
+            tap("forge-refresh")
+            testScheduler.runCurrent()
+            tap("forge-more")
+            testScheduler.runCurrent()
+            tap("forge-row-$id")
+            tap("forge-refresh")
+            testScheduler.runCurrent()
+            compose.onNodeWithText("This item is no longer in the list.").assertDoesNotExist()
+            tag("forge-title").assertExists()
+            tap("back")
+            tap("forge-more")
+            testScheduler.runCurrent()
+            tap("forge-row-$id")
+            fake.forge.enqueue(
+                method,
+                first.changed {
+                    put("next", JsonNull)
+                    put("total", 0)
+                },
+            )
+            tap("forge-refresh")
+            testScheduler.runCurrent()
+            compose.onNodeWithText("This item is no longer in the list.").assertExists()
+            tap("back")
+        }
+    }
+
+    @Test
+    fun machineWithoutSessionsDoesNotOfferForge() = runTest {
+        val saved = openSavedMachine()
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(
+                listOf(
+                    saved.copy(
+                        addresses =
+                            listOf(
+                                io.github.wilsonwan.whaleshark.connection.Address("192.168.1.3", 22)
+                            )
+                    )
+                )
+            )
+        shell.load()
+        tap("open-m")
+        assertNull(shell.machines.value!!.single().sessions)
+        tap("menu-office")
+        tag("menu-Forge").assertDoesNotExist()
+    }
 }

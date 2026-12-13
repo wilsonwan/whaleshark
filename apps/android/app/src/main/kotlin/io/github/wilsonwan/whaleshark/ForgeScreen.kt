@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
@@ -113,17 +114,14 @@ internal fun ForgeScreen(
         else
             Panes(wide, list) {
                 key(store, view.item, view.tab) {
-                    val latestActive by rememberUpdatedState(active)
-                    val latestCreate by rememberUpdatedState(create)
                     val proposal =
-                        remember(store, view.version, state) {
-                            IssueProposal(
-                                sessions,
-                                store,
-                                { latestActive() && nav.store === store },
-                                { latestCreate() },
-                            )
+                        retain(store, view.version, state) {
+                            IssueProposal(sessions, store, active, create)
                         }
+                    SideEffect {
+                        proposal.active = { active() && nav.store === store }
+                        proposal.opened = create
+                    }
                     ForgeDetailPane(store, view, enabled, proposal) {
                         if (
                             active() &&

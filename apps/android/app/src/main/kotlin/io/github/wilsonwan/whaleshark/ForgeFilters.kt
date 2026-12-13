@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -39,14 +40,32 @@ private fun FilterField(
     more: Boolean = false,
     change: (String?) -> Unit,
 ) {
+    val field = remember { TextFieldState(value.orEmpty()) }
+    val latestChange by rememberUpdatedState(change)
+    val latestValue by rememberUpdatedState(value)
+    LaunchedEffect(value) {
+        if (field.text.toString() != value.orEmpty())
+            field.setTextAndPlaceCursorAtEnd(value.orEmpty())
+    }
+    LaunchedEffect(field) {
+        snapshotFlow { field.text.toString() }
+            .collect { input ->
+                if (input != latestValue.orEmpty()) latestChange(input.ifEmpty { null })
+            }
+    }
     OutlinedTextField(
-        value.orEmpty(),
-        { change(it.ifEmpty { null }) },
+        field,
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("field-$label").semantics {
             contentDescription = label
         },
+        outputTransformation = {
+            for (i in length - 1 downTo 0) {
+                val c = charAt(i)
+                if (c in hiddenCharacters) replace(i, i + 1, hiddenMark(c))
+            }
+        },
         label = { Text(label) },
-        singleLine = true,
+        lineLimits = TextFieldLineLimits.SingleLine,
     )
     LazyRow {
         itemsIndexed(suggestions) { i, text ->

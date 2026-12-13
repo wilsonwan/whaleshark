@@ -349,4 +349,59 @@ class ForgeTest {
         val items = JsonArray(List(50) { comment.with("body", escape.repeat(2 * mib / 6 / 50)) })
         fits(Forge.comments, sample(Forge.comments).with("items", items), 4 * mib)
     }
+
+    @Test
+    fun escapedIssueAndFirstPageFitTogether() {
+        val original = sample(Forge.issue)
+        val detail = original.obj("issue")
+        val comment = sample(Forge.comment).obj("comment")
+        val mib = 1024 * 1024
+        val max = (2 * mib - 2 * 51) / 6
+        fun escaped(count: Int) = "\u0001".repeat(count)
+        val remaining = max - 65536
+        val notes =
+            JsonArray(
+                List(50) { i ->
+                    val body =
+                        escaped(remaining / 50 + if (i < remaining % 50) 1 else 0) +
+                            if (i == 0) "\n" else ""
+                    comment
+                        .with("id", "a".repeat(200))
+                        .with("author", detail.obj("author").with("login", points(39)))
+                        .with("body", body)
+                }
+            )
+        val label =
+            detail
+                .objects("labels")
+                .first()
+                .with("name", escaped(100))
+                .with("description", escaped(200))
+        val related = detail.obj("parent").with("title", escaped(300))
+        val result =
+            original.with(
+                "issue",
+                detail
+                    .with("body", escaped(65536))
+                    .with("title", escaped(300))
+                    .with("url", escaped(2000))
+                    .with("labels", JsonArray(List(20) { label }))
+                    .with("parent", related)
+                    .with("subIssueItems", JsonArray(List(50) { related }))
+                    .with(
+                        "assignees",
+                        JsonArray(List(10) { detail.obj("author").with("login", points(39)) }),
+                    )
+                    .with("milestone", detail.obj("milestone").with("title", escaped(255)))
+                    .with(
+                        "commentPage",
+                        detail.obj("commentPage").with("items", notes).with("next", escaped(512)),
+                    ),
+            )
+        val issue = Forge.issue.result(result).issue
+        fun bytes(body: String) = JsonPrimitive(body).toString().encodeToByteArray().size
+        assertEquals(2 * mib, bytes(issue.body) + issue.commentPage.items.sumOf { bytes(it.body) })
+        val size = encodeMessage(Reply.Success(MAX_SAFE_INTEGER, result)).size
+        assertTrue(size in 2 * mib until 4 * mib && size < ProtocolLimits.MAX_FRAME_LENGTH)
+    }
 }

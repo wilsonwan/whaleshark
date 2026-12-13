@@ -76,6 +76,7 @@ internal fun ForgeDetailPane(
             listOf(id to version),
             text,
             false,
+            reveal = true,
         )
     PullToRefreshBox(
         Part.DETAIL in view.busy,
@@ -105,6 +106,8 @@ internal fun ForgeDetailPane(
                         )
                             focus.requestFocus()
                     }
+                    if (view.staleSummary != null)
+                        Text("Showing the previous summary. The refreshed list is incomplete.")
                     GitHub(row.url)
                     if (row is ForgePull)
                         row.sessions.firstOrNull()?.let { id ->
@@ -117,7 +120,9 @@ internal fun ForgeDetailPane(
                             Part.LIST !in view.errors &&
                             view.list.page != null
                     )
-                        Text("This item is no longer in the list.")
+                        if (view.list.page?.incomplete == true)
+                            Text("This item is outside the results shown so far.")
+                        else Text("This item is no longer in the list.")
                 }
             }
             if (detail != null) {
