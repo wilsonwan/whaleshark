@@ -37,6 +37,8 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
   if (reply.outcome === "result") return ok(undefined);
   if (reply.outcome === "failure") return failed(uncertain, "uncertain");
   if (reply.code === "unknown_method") return failed(unsupported, "unknown_method");
+  if (method === "mcp.setSecret" && reply.code === "not_found")
+    return failed("This server is no longer on this machine. Reload the list.");
   if (method === "mcp.setSecret")
     return failed("Could not change the credential. Check the saved declaration and try again.");
   if (method === "mcp.signOut")
@@ -45,6 +47,12 @@ export function outcome(method: Write, reply: RequestOutcome): Outcome<void> {
     return failed("That name is already in use. Choose a different server name.");
   if (reply.code === "not_found")
     return failed("The server or scope no longer exists. Reload the list.");
+  if (reply.code === "limit_reached" && method === "mcp.add")
+    return failed("This machine already has 50 servers. Remove one before adding another.");
+  if (reply.code === "limit_reached" && method === "mcp.setSwitch")
+    return failed(
+      "This machine already has 1,000 overrides. Reset one to Default before adding another.",
+    );
   if (reply.code === "limit_reached")
     return failed("The list is full. Remove a server or reset an override to Default.");
   return failed(

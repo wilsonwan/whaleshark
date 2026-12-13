@@ -1,3 +1,4 @@
+import { fakeMachines, forgeId, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
 import { renderApp } from "../test/app";
 import { readDesktop } from "../desktop/desktop";
@@ -82,7 +83,7 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
       },
     },
   });
-  expect(button("Set KEY for read2")).toBeTruthy();
+  expect(button("Set Environment variable KEY for read2")).toBeTruthy();
 });
 test("HTTP edit shows both origins, retained keys and the remedy even for an unset header", async () => {
   const source = sample();
@@ -134,8 +135,8 @@ test("HTTP edit shows both origins, retained keys and the remedy even for an uns
       },
     },
   });
-  click("Set clientSecret for tasks");
-  type("clientSecret", "made-for-test");
+  click("Set OAuth client secret clientSecret for tasks");
+  type("OAuth client secret clientSecret", "made-for-test");
   click("Save credential");
   await closed();
   expect(change.mock.calls[1]?.[1]).toEqual({
@@ -145,20 +146,20 @@ test("HTTP edit shows both origins, retained keys and the remedy even for an uns
 });
 test("secret inputs discard invalid pastes, cancellation, submission, replacement and clear separately", async () => {
   const { change, source, unmount } = await mount();
-  click("Set KEY for docs");
-  const field = input("KEY");
+  click("Set Environment variable KEY for docs");
+  const field = input("Environment variable KEY");
   expect(field.type).toBe("password");
   expect(field.autocomplete).toBe("off");
   fireEvent.paste(field, { clipboardData: { getData: () => "x\ny" } });
   expect(field.value).toBe("");
-  type("KEY", "temporary");
+  type("Environment variable KEY", "temporary");
   click("Cancel");
   expect(field.value).toBe("");
   expect(change).not.toHaveBeenCalled();
-  click("Set KEY for docs");
-  const password = input("KEY");
+  click("Set Environment variable KEY for docs");
+  const password = input("Environment variable KEY");
   expect(password.value).toBe("");
-  type("KEY", "fixture-only");
+  type("Environment variable KEY", "fixture-only");
   click("Save credential");
   expect(password.value).toBe("");
   await closed();
@@ -167,13 +168,13 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
     params: { id: "docs", kind: "env", name: "KEY", value: "fixture-only" },
   });
   expect(JSON.stringify(source.getState())).not.toContain("fixture-only");
-  click("Replace KEY for docs");
-  expect(input("KEY").value).toBe("");
-  type("KEY", "second");
+  click("Replace Environment variable KEY for docs");
+  expect(input("Environment variable KEY").value).toBe("");
+  type("Environment variable KEY", "second");
   change.mockResolvedValueOnce(ok(undefined));
   click("Save credential");
   await closed();
-  click("Clear KEY for docs");
+  click("Clear Environment variable KEY for docs");
   expect(change).toHaveBeenCalledTimes(2);
   click("Confirm clearing");
   await closed();
@@ -181,9 +182,9 @@ test("secret inputs discard invalid pastes, cancellation, submission, replacemen
     method: "mcp.setSecret",
     params: { id: "docs", kind: "env", name: "KEY", value: null },
   });
-  click("Set KEY for docs");
-  const last = input("KEY");
-  type("KEY", "disposable");
+  click("Set Environment variable KEY for docs");
+  const last = input("Environment variable KEY");
+  type("Environment variable KEY", "disposable");
   unmount();
   expect(last.value).toBe("");
 });
@@ -191,17 +192,17 @@ test("failure requires fresh input, a duplicate click does not issue another req
   const { change } = await mount();
   const pending = deferred<Outcome<void>>();
   change.mockReturnValueOnce(pending.promise);
-  click("Set KEY for docs");
-  type("KEY", "discard");
+  click("Set Environment variable KEY for docs");
+  type("Environment variable KEY", "discard");
   click("Save credential");
   click("Save credential");
   expect(change).toHaveBeenCalledTimes(1);
-  expect(input("KEY").value).toBe("");
+  expect(input("Environment variable KEY").value).toBe("");
   await act(async () => pending.resolve(failed("Try again")));
   expect(screen.getByRole("alert").textContent).toContain("Try again");
   click("Save credential");
   expect(change).toHaveBeenCalledTimes(1);
-  expect(input("KEY").value).toBe("");
+  expect(input("Environment variable KEY").value).toBe("");
 });
 test("Escape returns focus to the opener, removal is explicit and clears switches", async () => {
   const user = userEvent.setup();
@@ -271,9 +272,9 @@ test("a live edit invalidates a review and disconnect discards credentials", asy
   act(() => fake.changed(1, "e1", 1, 2, [{ kind: "mcp", id: "machine", seq: 2, data: updated }]));
   expect(screen.getByRole("alert").textContent).toContain(stale);
   click("Reload");
-  click("Set KEY for other");
-  const password = input("KEY");
-  type("KEY", "ephemeral");
+  click("Set Environment variable KEY for other");
+  const password = input("Environment variable KEY");
+  type("Environment variable KEY", "ephemeral");
   act(() => fake.setState({ state: "connecting", ...onLocal }));
   expect(password.value).toBe("");
   expect(change).not.toHaveBeenCalled();
@@ -290,7 +291,7 @@ test("unknown methods disable only that action, uncertain changes never replay",
   expect(button("Remove tasks").disabled).toBe(true);
   expect(button("Edit docs").disabled).toBe(false);
   change.mockResolvedValueOnce(failed(uncertain, "uncertain"));
-  click("Clear KEY for docs");
+  click("Clear Environment variable KEY for docs");
   click("Confirm clearing");
   await closed();
   expect(screen.getByText(uncertain)).toBeTruthy();
@@ -336,8 +337,8 @@ test("older and empty servers, hostile credential errors and checked calls", asy
   act(() =>
     fake.changed(1, "e1", 2, 3, [{ kind: "mcp", id: "machine", seq: 3, data: sampleDirectory() }]),
   );
-  click("Set KEY for docs");
-  type("KEY", "echo-fixture");
+  click("Set Environment variable KEY for docs");
+  type("Environment variable KEY", "echo-fixture");
   click("Save credential");
   expect(fake.requests.at(-1)?.options).toEqual({ connection: 1 });
   await act(async () =>
@@ -348,8 +349,8 @@ test("older and empty servers, hostile credential errors and checked calls", asy
     }),
   );
   expect(document.body.textContent).not.toContain("echo-fixture");
-  expect(input("KEY").value).toBe("");
-  type("KEY", "another");
+  expect(input("Environment variable KEY").value).toBe("");
+  type("Environment variable KEY", "another");
   click("Save credential");
   await act(async () => fake.replyTo("mcp.setSecret", result({})));
   await closed();
@@ -510,4 +511,247 @@ test("the workspace selector keeps namesakes separate and Escape closes only the
   expect(change).toHaveBeenCalledTimes(1);
   expect(here).not.toHaveBeenCalled();
   expect(local.getState()?.mcp?.servers[0]?.name).toBe("docs");
+});
+
+test("a timed-out removal blocks writes until MCP sync or an unchanged directory reload", async () => {
+  const { fake, source } = await liveSource({
+    entities: [{ kind: "mcp", id: "machine", seq: 1, data: sampleDirectory() }],
+  });
+  const { change } = await mount(source);
+  for (const how of ["live", "reload"]) {
+    click("Remove docs");
+    click("Confirm removal");
+    await act(async () => fake.replyTo("mcp.remove", { outcome: "failure", reason: "timeout" }));
+    await closed();
+    expect(screen.getByText(uncertain)).toBeTruthy();
+    expect(button("Remove docs").disabled).toBe(true);
+    expect(button("Add server").disabled).toBe(true);
+    fireEvent.click(button("Remove docs"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    if (how === "live") {
+      act(() => fake.changed(1, "e1", 1, 2, []));
+      expect(button("Remove docs").disabled).toBe(true);
+      act(() =>
+        fake.changed(1, "e1", 2, 3, [
+          { kind: "mcp", id: "machine", seq: 3, data: sampleDirectory() },
+        ]),
+      );
+    } else {
+      click("Reload directory");
+      expect(screen.queryByRole("button", { name: "Remove docs" })).toBeNull();
+      await act(async () =>
+        fake.subscribed(1, { reset: false, epoch: "e1", seq: 3, entities: [] }),
+      );
+    }
+    expect(button("Remove docs").disabled).toBe(false);
+    expect(screen.queryByText(uncertain)).toBeNull();
+    expect(fake.waiting()).not.toContain("mcp.remove");
+  }
+  expect(change).toHaveBeenCalledTimes(2);
+  source.close();
+});
+
+test("Retry connects an inactive SSH machine", async () => {
+  const machines = fakeMachines([sshSummary(forgeId, "Forge", undefined, { active: false })]);
+  const workspace = createWorkspace({ machines: machines.part });
+  const { user } = renderApp({ workspace });
+  await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(machines.mocks.connect).toHaveBeenCalledExactlyOnceWith(forgeId);
+});
+test("Retry brings the disconnected sample machine online", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await user.click(button("Settings"));
+  await user.click(await screen.findByRole("button", { name: "MCP Servers" }));
+  await user.click(screen.getByRole("combobox", { name: "MCP machine" }));
+  await user.click(await screen.findByRole("option", { name: "vps-eu" }));
+  await user.click(button("Retry"));
+  expect(await screen.findByRole("button", { name: "Edit docs" })).toBeTruthy();
+  expect(workspace.source.forMachine!("000000000002").getConnection()).toMatchObject({
+    live: true,
+  });
+});
+test.each(["Variable", "Header"])("duplicate %s pastes leave either field intact", async (kind) => {
+  await mount();
+  click("Add server");
+  if (kind === "Header") click("HTTP");
+  click("Add " + kind.toLowerCase());
+  click("Add secret " + kind.toLowerCase());
+  const first = kind + " 1 name",
+    second = kind + " 2 name";
+  type(first, "First");
+  type(second, "Second");
+  for (const [label, text] of [
+    [first, kind === "Header" ? "sEcOnD" : "Second"],
+    [second, "First"],
+  ] as const) {
+    const field = input(label);
+    field.select();
+    fireEvent.paste(field, { clipboardData: { getData: () => text } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(input(first).value).toBe("First");
+    expect(input(second).value).toBe("Second");
+  }
+});
+test("header and OAuth credentials named clientSecret have distinct controls and confirmations", async () => {
+  const source = sample();
+  await source.changeMcp!(
+    { directory: source.getState()!.mcp!, connection: source.getConnection() },
+    {
+      method: "mcp.update",
+      params: {
+        id: "tasks",
+        transport: {
+          kind: "http",
+          url: "https://localhost/tasks",
+          headers: {},
+          secretHeaders: ["clientSecret"],
+          auth: "oauth",
+          clientId: "manual",
+        },
+      },
+    },
+  );
+  const { change } = await mount(source);
+  for (const [label, kind] of [
+    ["HTTP header", "header"],
+    ["OAuth client secret", "oauth"],
+  ] as const) {
+    for (const operation of ["Set", "Clear"]) {
+      click(operation + " " + label + " clientSecret for tasks");
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.textContent).toContain(label + " clientSecret");
+      if (operation === "Set") {
+        type(label + " clientSecret", "test-" + kind);
+        click("Save credential");
+      } else click("Confirm clearing");
+      await closed();
+      expect(change.mock.calls.at(-1)?.[1]).toEqual({
+        method: "mcp.setSecret",
+        params: {
+          kind,
+          id: "tasks",
+          name: "clientSecret",
+          value: operation === "Set" ? "test-" + kind : null,
+        },
+      });
+    }
+  }
+});
+test("Enter on Review definition keeps keyboard focus inside the review", async () => {
+  const user = userEvent.setup();
+  await mount();
+  await user.click(button("Edit docs"));
+  type("Server name", "renamed");
+  button("Review definition").focus();
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(button("Back to edit"));
+});
+test("unsupported actions stay disabled on return until the connection changes", async () => {
+  const { source, fake } = await liveSource({
+    entities: [{ kind: "mcp", id: "machine", seq: 1, data: sampleDirectory() }],
+  });
+  const view = await mount(source);
+  click("Remove docs");
+  click("Confirm removal");
+  await act(async () =>
+    fake.replyTo("mcp.remove", { outcome: "error", code: "unknown_method", message: "unknown" }),
+  );
+  await closed();
+  view.unmount();
+  render(
+    <SourceProvider source={source}>
+      <McpPage />
+    </SourceProvider>,
+  );
+  expect(button("Remove docs").disabled).toBe(true);
+  expect(button("Edit docs").disabled).toBe(false);
+  act(() => fake.setState(connectedState(2)));
+  await act(async () => fake.subscribed(2, { reset: false, epoch: "e1", seq: 1, entities: [] }));
+  expect(button("Remove docs").disabled).toBe(false);
+  source.close();
+});
+test("credential paste reports trailing line breaks and clears the input before dispatch", async () => {
+  const { change } = await mount();
+  click("Set Environment variable KEY for docs");
+  const field = input("Environment variable KEY");
+  fireEvent.paste(field, { clipboardData: { getData: () => "test-paste\r\n" } });
+  expect(screen.getByText(/line break at the end was left out/i)).toBeTruthy();
+  expect(field.value === "test-paste").toBe(true);
+  fireEvent.paste(field, { clipboardData: { getData: () => "interior\nbreak\r\n" } });
+  expect(field.value === "test-paste").toBe(true);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  field.select();
+  fireEvent.paste(field, { clipboardData: { getData: () => "test-again\r\n" } });
+  let cleared = false;
+  change.mockImplementationOnce(async () => {
+    cleared = field.value.length === 0;
+    return ok(undefined);
+  });
+  click("Save credential");
+  await closed();
+  expect(cleared).toBe(true);
+});
+test("incapable agents cannot change offers and a full list permits only existing overrides", async () => {
+  const data = sampleDirectory("p1");
+  const { source, fake } = await liveSource({
+    entities: [
+      { kind: "mcp", id: "machine", seq: 1, data },
+      { kind: "project", id: "p1", seq: 1, data: { name: "Project", path: "/fixture" } },
+    ],
+  });
+  const agents = sample();
+  source.listAgents = agents.listAgents;
+  await mount(source);
+  const group = within(screen.getByRole("group", { name: "docs" }));
+  fireEvent.click(group.getByText(/Projects and agents/));
+  await group.findAllByText(/Cannot use relayed servers/);
+  const options = () => group.getAllByRole("button", { name: "Off" });
+  const disabled = (element: HTMLElement) =>
+    element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true";
+  expect(disabled(options()[2]!)).toBe(true);
+  const switches = Array.from({ length: 1000 }, (_, i) => ({
+    scope: "project" as const,
+    id: "p" + i,
+    server: "docs",
+    on: true,
+  }));
+  for (const size of [999, 1000]) {
+    act(() =>
+      fake.changed(1, "e1", size - 998, size - 997, [
+        {
+          kind: "mcp",
+          id: "machine",
+          seq: size - 997,
+          data: { ...data, switches: switches.slice(0, size) },
+        },
+      ]),
+    );
+    expect(disabled(options()[0]!)).toBe(false);
+    expect(disabled(options()[1]!)).toBe(size === 1000);
+  }
+  source.close();
+});
+test("a late success after cancellation cannot report a saved change", async () => {
+  const { change } = await mount();
+  const pending = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(pending.promise);
+  click("Remove docs");
+  click("Confirm removal");
+  click("Cancel");
+  await act(async () => pending.resolve(ok(undefined)));
+  expect(screen.queryByText(/Change saved/)).toBeNull();
+  expect(button("Remove docs").disabled).toBe(false);
+});
+test("a late success from a replaced connection cannot report a saved change", async () => {
+  const { change, source } = await mount();
+  const pending = deferred<Outcome<void>>();
+  change.mockReturnValueOnce(pending.promise);
+  click("Remove docs");
+  click("Confirm removal");
+  vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
+  await act(async () => pending.resolve(ok(undefined)));
+  expect(screen.queryByText(/Change saved/)).toBeNull();
 });

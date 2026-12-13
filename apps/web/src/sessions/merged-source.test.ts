@@ -1084,3 +1084,17 @@ test("MCP writes check the live part before a batched flush and drop replies aft
   expect((await view.changeMcp!(current, add)).ok).toBe(false);
   expect(b.waiting()).not.toContain("mcp.add");
 });
+
+test("MCP dispatch checks the live connection even when the directory has not changed", async () => {
+  const { source, parts } = await mock();
+  const view = source.forMachine(forgeId);
+  const target = { connection: view.getConnection(), directory: view.getState()!.mcp! };
+  const part = parts[1]!;
+  const write = vi.spyOn(part, "changeMcp");
+  const replacement = { source: "sample" as const };
+  vi.spyOn(part, "getConnection").mockReturnValue(replacement);
+  expect((await view.changeMcp!(target, { method: "mcp.remove", params: { id: "docs" } })).ok).toBe(
+    false,
+  );
+  expect(write).not.toHaveBeenCalled();
+});

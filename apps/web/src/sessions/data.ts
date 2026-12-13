@@ -308,6 +308,7 @@ export type StartOutcome =
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   changeMcp?: Dispatch;
+  reloadDirectory?: () => void;
   canSignInMcp?: boolean;
   forMachine?: (id: string) => SessionSource;
   machineId?: string;

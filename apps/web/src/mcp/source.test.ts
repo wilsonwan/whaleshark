@@ -198,3 +198,25 @@ test("sample sign-in keeps missing secrets first and the sample retains only set
     vi.useRealTimers();
   }
 });
+
+test("a missing credential target gives fixed reload guidance without echoing the reply", () => {
+  const reply = outcome("mcp.setSecret", {
+    outcome: "error",
+    code: "not_found",
+    message: "echo-from-fixture",
+  });
+  expect(reply.ok).toBe(false);
+  if (!reply.ok) {
+    expect(reply.failure.message).toMatch(/server.*no longer.*machine.*reload/i);
+    expect(reply.failure.message).not.toContain("echo-from-fixture");
+  }
+});
+test("capacity errors distinguish servers from switch overrides", () => {
+  const refusal = { outcome: "error", code: "limit_reached", message: "full" } as const;
+  expect(outcome("mcp.add", refusal)).toMatchObject({
+    failure: { message: expect.stringMatching(/50 servers.*remove/i) },
+  });
+  expect(outcome("mcp.setSwitch", refusal)).toMatchObject({
+    failure: { message: expect.stringMatching(/1,000.*default/i) },
+  });
+});

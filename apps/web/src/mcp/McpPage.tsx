@@ -1,5 +1,6 @@
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useMachinesStore } from "../machines/context";
 import { validMachine } from "../desktop/server";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
@@ -14,11 +15,11 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { Actions, type Selection } from "./Actions";
-import { credentials, signInProblem } from "./Credentials";
+import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
 import { Review, Text, headerRules } from "./Review";
-import { stale, uncertain, unsupported, type Action, type Target } from "./source";
+import { stale, uncertain, unsupported, type Action, type Directory, type Target } from "./source";
 
 export function McpPage() {
   const root = useSource();
@@ -66,6 +67,7 @@ function Machine({ name, id }: { name: string; id: string }) {
   const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
+  const machines = useMachinesStore();
   if (connection.source === "server") {
     if (connection.tooOld) return <p>Update this machine's server.</p>;
     if (connection.state.state !== "connected" || !connection.live) {
@@ -78,7 +80,16 @@ function Machine({ name, id }: { name: string; id: string }) {
             : loading
               ? "Loading directory…"
               : "Disconnected. Check this machine’s connection."}{" "}
-          <Button onClick={() => source.retryConnection()}>Retry</Button>
+          <Button
+            onClick={() => {
+              const machine = machines?.get().machines.find((row) => row.id === id);
+              if (machines && machine && !machine.active) machines.desktop.connect(id);
+              else if (machines?.sample) machines.desktop.retry(id);
+              else source.retryConnection();
+            }}
+          >
+            Retry
+          </Button>
         </div>
       );
     }
@@ -111,7 +122,8 @@ function changes() {
   }
   return {
     pending,
-    lost: false,
+    lost: new WeakSet<Directory>(),
+    unsupported: new Map<Action["method"], number | "sample">(),
     set,
     read: () => version,
     subscribe: (listener: () => void) => {
@@ -139,7 +151,12 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
   const { list, reload } = useAgentList(source);
   const projects = state.projects.filter((p) => !source.forMachine || p.machine === id);
   const agents = list.status === "listed" ? list.agents : [];
-  const [blocked, block] = useState<Action["method"][]>([]);
+  const connection =
+    target.connection.source === "server" && target.connection.state.state === "connected"
+      ? target.connection.state.connection
+      : "sample";
+  const waiting = store.lost.has(target.directory);
+  const blocked = (method: Action["method"]) => store.unsupported.get(method) === connection;
   const [notice, show] = useState("");
   const [current, select] = useState<{
     selection: Selection;
@@ -165,7 +182,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
     );
   }
   function open(selection: Selection) {
-    store.lost = false;
+    if (waiting) return;
     show("");
     select({
       selection,
@@ -177,6 +194,7 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
   }
   function conflict() {
     if (!current) return false;
+    if (waiting) return true;
     const { selection } = current;
     if (
       name !== current.machine ||
@@ -199,6 +217,10 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       JSON.stringify(rules(target)) !== JSON.stringify(rules(current.target))
     );
   }
+  function markUncertain() {
+    const directory = source.getState()?.mcp;
+    if (directory && source.getConnection() === target.connection) store.lost.add(directory);
+  }
   async function run(action: Action, signal: AbortSignal) {
     const key = current?.selection.row?.id ?? "";
     if (
@@ -210,11 +232,11 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
       store.pending.has(key)
     )
       return stale;
-    if (blocked.includes(action.method)) return unsupported;
+    if (blocked(action.method)) return unsupported;
     store.set(key, true);
     try {
       const result = await source.changeMcp(target, action);
-      if (!result.ok && result.failure.code === "uncertain") store.lost = true;
+      if (!result.ok && result.failure.code === "uncertain") markUncertain();
       if (!alive.current || source.getConnection() !== target.connection || signal.aborted)
         return stale;
       if (result.ok) {
@@ -226,21 +248,22 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         return;
       }
       const { code, message } = result.failure;
-      if (code === "unknown_method") block((previous) => [...previous, action.method]);
-      if (code === "uncertain" || code === "unknown_method") {
+      if (code === "uncertain") return;
+      if (code === "unknown_method") {
+        store.unsupported.set(action.method, connection);
         show(message);
         return;
       }
       return message;
     } catch {
-      if (alive.current && !signal.aborted) show(uncertain);
+      markUncertain();
       return;
     } finally {
       store.set(key, false);
     }
   }
   function disabled(key: string, method: Action["method"]) {
-    return store.pending.has(key) || blocked.includes(method);
+    return waiting || store.pending.has(key) || blocked(method);
   }
   function server(row: McpServer) {
     const { name, id, transport: t } = row;
@@ -281,19 +304,20 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         )}
         {credentials(row).map(({ key, set }) => {
           const label = set ? "Replace" : "Set";
+          const credential = credentialLabel(key);
           return (
             <div key={key.kind + key.name} className="flex flex-wrap items-center gap-2">
-              <Text value={key.name} />
+              <Text value={credential} />
               <span>{set ? "Saved" : "Not set"}</span>
               <Button
-                aria-label={label + " " + key.name + " for " + name}
+                aria-label={label + " " + credential + " for " + name}
                 disabled={disabled(id, "mcp.setSecret")}
                 onClick={() => open({ kind: "set", row, credential: key })}
               >
                 {label}
               </Button>
               <Button
-                aria-label={"Clear " + key.name + " for " + name}
+                aria-label={"Clear " + credential + " for " + name}
                 disabled={disabled(id, "mcp.setSecret")}
                 onClick={() => open({ kind: "clear", row, credential: key })}
               >
@@ -361,9 +385,12 @@ function Servers({ name, id, target }: { name: string; id: string; target: Targe
         </p>
       )}
       {store.pending.has("") && <p role="status">Adding server…</p>}
-      {(notice || store.lost) && (
+      {(notice || waiting) && (
         <p role="status">
-          <Text value={store.lost ? uncertain : notice} />
+          <Text value={waiting ? uncertain : notice} />
+          {waiting && source.reloadDirectory && (
+            <Button onClick={source.reloadDirectory}>Reload directory</Button>
+          )}
         </p>
       )}
       <SettingsGroup title={"Configured MCP servers (" + servers.length + ")"}>

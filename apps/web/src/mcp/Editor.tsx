@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { McpServer } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -21,6 +21,10 @@ export function Editor({
   const [d, set] = useState(() => draft(old));
   const [errors, show] = useState<Record<string, string>>({});
   const [review, preview] = useState<ReturnType<typeof check>["review"]>();
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (review) back.current?.focus();
+  }, [review]);
   const prefix = useId();
   const http = d.kind === "http";
   function edit(patch: Partial<Draft>) {
@@ -106,7 +110,7 @@ export function Editor({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button disabled={busy} onClick={() => preview(undefined)}>
+          <Button ref={back} disabled={busy} onClick={() => preview(undefined)}>
             Back to edit
           </Button>
           <Button disabled={busy} variant="primary" onClick={() => send(review.action)}>

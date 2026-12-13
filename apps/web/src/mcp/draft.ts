@@ -41,7 +41,7 @@ export function check(d: Draft, old?: McpServer) {
   const http = d.kind === "http";
   const plain: [string, string][] = [];
   const secrets: string[] = [];
-  const keys = new Set<string>();
+  const keys = new Map<string, number>();
   d.fields.forEach(({ name, value }, i) => {
     const key = http ? name.toLowerCase() : name;
     const valid = http ? /^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/ : /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -49,11 +49,13 @@ export function check(d: Draft, old?: McpServer) {
       errors["key" + i] = http
         ? "Use an HTTP token of 1 to 128 characters."
         : "Use up to 128 letters, digits or underscores, starting with a letter or underscore.";
-    else if (keys.has(key))
-      errors["key" + i] = "Choose a unique name across plain and secret fields.";
-    else if (http && key === "authorization" && (value !== null || d.oauth))
+    else if (keys.has(key)) {
+      const message = "Choose a unique name across plain and secret fields.";
+      errors["key" + keys.get(key)!] = message;
+      errors["key" + i] = message;
+    } else if (http && key === "authorization" && (value !== null || d.oauth))
       errors["key" + i] = "Authorization must be secret and cannot be used with OAuth.";
-    keys.add(key);
+    keys.set(key, i);
     if (value === null) secrets.push(name);
     else {
       if (

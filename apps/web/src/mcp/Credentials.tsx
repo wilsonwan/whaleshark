@@ -8,6 +8,11 @@ export type Credential =
   | Omit<Extract<Params<"mcp.setSecret">, { kind: "env" | "header" }>, "value">
   | { id: string; kind: "oauth"; name: "clientSecret" };
 
+export function credentialLabel(key: Credential) {
+  const kind = { env: "Environment variable", header: "HTTP header", oauth: "OAuth client secret" };
+  return kind[key.kind] + " " + key.name;
+}
+
 export function credentials({ id, transport: t }: McpServer) {
   const keys: Array<{ key: Credential; set: boolean }> = [];
   if (t.kind === "command") {
@@ -40,6 +45,7 @@ export function Password({
   const field = useRef<HTMLInputElement>(null);
   const [version, replace] = useState(0);
   const [invalid, mark] = useState(false);
+  const [trimmed, note] = useState(false);
   const feedback = useId();
   useLayoutEffect(() => {
     const input = field.current!;
@@ -55,20 +61,26 @@ export function Password({
     }
     const value = input.value;
     input.value = "";
+    note(false);
     replace((v) => v + 1);
     send({ method: "mcp.setSecret", params: { ...credential, value } });
   }
-  function insert(text: string) {
+  function insert(raw: string) {
+    let end = raw.length;
+    while (end && (raw[end - 1] === "\n" || raw[end - 1] === "\r")) end--;
+    const text = raw.slice(0, end);
+    note(false);
     const input = field.current!;
     const start = input.selectionStart ?? 0;
     const next =
       input.value.slice(0, start) +
       text +
       input.value.slice(input.selectionEnd ?? input.value.length);
-    if (!mcpSecretSchema.safeParse(next).success) {
+    if (!text || !mcpSecretSchema.safeParse(next).success) {
       mark(true);
       return;
     }
+    note(end !== raw.length);
     input.value = next;
     input.setSelectionRange(start + text.length, start + text.length);
     mark(false);
@@ -78,7 +90,7 @@ export function Password({
       <Input
         key={version}
         ref={field}
-        aria-label={credential.name}
+        aria-label={credentialLabel(credential)}
         type="password"
         autoComplete="off"
         autoCapitalize="off"
@@ -97,7 +109,10 @@ export function Password({
         }}
         onCopy={(e) => e.preventDefault()}
         onCut={(e) => e.preventDefault()}
-        onChange={(e) => mark(!mcpSecretSchema.safeParse(e.target.value).success)}
+        onChange={(e) => {
+          note(false);
+          mark(!mcpSecretSchema.safeParse(e.target.value).success);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -105,7 +120,8 @@ export function Password({
           }
         }}
       />
-      <p id={feedback} role={invalid ? "alert" : undefined}>
+      <p id={feedback} role={invalid ? "alert" : "status"}>
+        {trimmed && "The line break at the end was left out. "}
         {invalid && "Invalid credential. "}Enter one non-empty value up to 16 KiB of UTF-8, without
         line breaks.{" "}
         {credential.kind !== "oauth" &&

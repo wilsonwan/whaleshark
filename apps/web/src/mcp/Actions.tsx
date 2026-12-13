@@ -2,7 +2,7 @@ import type { McpServer } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
-import { Password, type Credential } from "./Credentials";
+import { credentialLabel, Password, type Credential } from "./Credentials";
 import { Editor } from "./Editor";
 import type { Offer } from "./Offers";
 import { Review, Text } from "./Review";
@@ -145,7 +145,7 @@ export function Actions({
               {(kind === "set" || kind === "clear") && (
                 <>
                   <p>
-                    Credential <Text value={selection.credential.name} />
+                    Credential <Text value={credentialLabel(selection.credential)} />
                     {selection.credential.kind === "oauth" &&
                       " · Changing the client secret ends sign-in."}
                   </p>

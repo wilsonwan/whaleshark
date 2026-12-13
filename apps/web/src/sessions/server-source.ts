@@ -745,6 +745,10 @@ export function createServerSource(
         const before = { projects, sessions, settings, mcp };
         if (result.reset) reset(result.entities);
         const changed = apply(result.entities, result.epoch);
+        if (mcp && mcp === before.mcp) {
+          mcp = { ...mcp };
+          changed.mcp = mcp;
+        }
         cursor = { epoch: result.epoch, seq: result.seq };
         live = true;
         if (slots) clones.connect(on);
@@ -1536,6 +1540,9 @@ export function createServerSource(
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     listAgents,
     canSignInMcp: !!bridge,
+    reloadDirectory: () => {
+      if (!closed && live && !subscribing) subscribe();
+    },
     async changeMcp(target, action) {
       const on = connection;
       if (

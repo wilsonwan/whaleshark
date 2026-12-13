@@ -365,6 +365,7 @@ export function mergedSource(
     return {
       ...bind(scoped, id),
       canSignInMcp: part?.source.canSignInMcp,
+      reloadDirectory: part?.source.reloadDirectory,
       async changeMcp(target, action) {
         const raw = part?.source.getState()?.mcp;
         if (
