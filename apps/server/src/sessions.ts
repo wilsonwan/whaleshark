@@ -63,7 +63,7 @@ import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
 import { Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
-import { GivenSecrets, maxGivenSecrets } from "./given-secrets.ts";
+import { GivenSecrets, maxGivenSecrets, type ScrubOptions } from "./given-secrets.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -580,7 +580,8 @@ export class Sessions implements ToolSessions {
         Array.from(this.#sessions, ([id, live]) => ({ id, data: this.#data(live) })).sort(
           (a, b) => b.data.lastActivity - a.data.lastActivity,
         ),
-      scrub: (id: string, text: string) => this.#find(id)?.secrets.scrub(text) ?? text,
+      scrub: (id: string, text: string, options?: ScrubOptions) =>
+        this.#find(id)?.secrets.scrub(text, options) ?? text,
       lastMessage: (id: string) => this.#store.lastAgentMessage(id),
       fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
       archived: (query: string, before: ArchivedPlace | undefined) =>
