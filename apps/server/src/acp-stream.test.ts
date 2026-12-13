@@ -779,6 +779,59 @@ describe("an ACP link with a private grant", () => {
     },
   );
 
+  test("a harmless prefix returns to its original thought and reply messages", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    run.link.push(
+      chunk("data", "one").replace("agent_message_chunk", "agent_thought_chunk") +
+        chunk("b", "two") +
+        chunk("!", "two") +
+        response(0),
+    );
+    await prompt;
+    run.link.finishText();
+    const messages = new Map<string, string>();
+    for (const { update } of run.updates as {
+      update: { sessionUpdate: string; messageId: string; content: { text: string } };
+    }[]) {
+      const key = update.sessionUpdate + "/" + update.messageId;
+      messages.set(key, (messages.get(key) ?? "") + update.content.text);
+    }
+    expect([...messages]).toEqual([
+      ["agent_thought_chunk/one", "data"],
+      ["agent_message_chunk/two", "b!"],
+    ]);
+  });
+
+  test("a partial match at the end of a prompt keeps each message's escaped spelling", async () => {
+    const run = harness({ token });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const parts = ["\\u0061" + "\\u0062".repeat(20), "\\u00", "62" + "\\u0062".repeat(20)];
+    run.link.push(parts.map((part, index) => chunk(part, String(index))).join("") + response(0));
+    await prompt;
+    run.link.finishText();
+    const sentParts = run.updates.slice(-3).map((u, index) => {
+      const { update } = u as { update: { messageId: string; content: { text: string } } };
+      return update.messageId === String(index) && update.content.text === parts[index];
+    });
+    expect(sentParts).toEqual([true, true, true]);
+  });
+
+  test("a new match can overlap an escaped prefix from an earlier message", async () => {
+    const run = harness({ token: "aa" + "b".repeat(41) });
+    const prompt = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    run.link.push(chunk("\\u0061a", "one") + chunk("a" + "b".repeat(41), "two") + response(0));
+    await prompt;
+    run.link.finishText();
+    expect(run.updates.slice(-2)).toMatchObject([
+      { update: { messageId: "one", content: { text: "\\u0061" } } },
+      { update: { messageId: "two", content: { text: "[secret]" } } },
+    ]);
+  });
+
   test("ordinary escapes and letters keep their spelling at message boundaries", async () => {
     const run = harness({ token });
     const prompt = run.link.request("session/prompt", { sessionId: "s" });
@@ -809,6 +862,23 @@ describe("an ACP link with a private grant", () => {
     expect(
       data.includes(token.slice(0, 18)) || data.includes(token.slice(20)) || data.includes("u0062"),
     ).toBe(false);
+  });
+
+  test("a grant split over three different messages stays private with escapes in every part", async () => {
+    const run = harness({ token });
+    const pending = run.link.request("session/prompt", { sessionId: "s" });
+    await sent(run, 1);
+    const part = (value: string) => "\\u00" + value.charCodeAt(0).toString(16) + value.slice(1);
+    run.link.push(
+      chunk(part(token.slice(0, 13)), "one") +
+        chunk(part(token.slice(13, 28)), "two") +
+        chunk(part(token.slice(28)), "three") +
+        response(0),
+    );
+    await pending;
+    run.link.finishText();
+    expect(/u006[12]|b{10}/.test(JSON.stringify([run.raw, run.updates]))).toBe(false);
+    expect(run.updates.at(-1)).toMatchObject({ update: { content: { text: "[secret]" } } });
   });
 
   test("tool text keeps its content type when a grant starts with t", () => {
