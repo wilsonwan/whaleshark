@@ -1,0 +1,277 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+internal data class SuggestionTarget(val files: FileTarget, val agent: String?, val epoch: String)
+
+internal data class Suggestion(
+    val label: String,
+    val insertion: String,
+    val hint: String? = null,
+    val description: String? = null,
+)
+
+internal class Suggestions(
+    val title: String,
+    val rows: List<Suggestion> = emptyList(),
+    val message: String? = null,
+    val incomplete: Boolean = false,
+) {
+    var active by mutableIntStateOf(0)
+        private set
+
+    fun move(step: Int): Boolean {
+        if (rows.isEmpty()) return false
+        active = (active + step).coerceIn(rows.indices)
+        return true
+    }
+
+    val loading
+        get() = rows.isEmpty() && message == null
+}
+
+private fun Char.space() = this in '\t'..'\r' || Character.isSpaceChar(this) || this == '\uFEFF'
+
+private data class Word(val start: Int, val end: Int, val query: String, val command: Boolean)
+
+private fun TextFieldValue.word(): Word? {
+    if (!selection.collapsed) return null
+    val caret = selection.start
+    if (caret > 0 && caret < text.length && Character.isSurrogatePair(text[caret - 1], text[caret]))
+        return null
+    var start = caret
+    while (start > 0 && !text[start - 1].space()) start--
+    if (start == caret) return null
+    if (text[start] == '@') return Word(start, caret, text.substring(start + 1, caret), false)
+    if (start != 0 || text[0] != '/') return null
+    var end = caret
+    while (end < text.length && !text[end].space()) end++
+    return Word(0, end, text.substring(1, end), true)
+}
+
+private fun String.foldCase() = buildString {
+    var index = 0
+    while (index < this@foldCase.length) {
+        val point = this@foldCase.codePointAt(index)
+        appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
+        index += Character.charCount(point)
+    }
+}
+
+private fun SessionCommands.matches(query: String): Suggestions {
+    if (!known)
+        return Suggestions("Commands", message = "Commands are listed once the agent has started.")
+    val needle = query.foldCase()
+    val prefix = mutableListOf<AgentCommand>()
+    val other = mutableListOf<AgentCommand>()
+    for (command in commands) {
+        val name = command.name.foldCase()
+        when {
+            name.startsWith(needle) -> prefix.add(command)
+            needle in name -> other.add(command)
+        }
+    }
+    val rows =
+        (prefix + other).take(50).map {
+            Suggestion("/${it.name}", "/${it.name} ", it.hint, it.description)
+        }
+    return Suggestions("Commands", rows, if (rows.isEmpty()) "No command matches." else null)
+}
+
+private fun FoundFiles.matches(): Suggestions {
+    val rows = paths.map { path ->
+        val folder = path.substringBeforeLast('/', "")
+        val mention = if (path.any { it.space() }) "@\"$path\" " else "@$path "
+        Suggestion(
+            path.substringAfterLast('/'),
+            mention,
+            if (folder.isEmpty()) null else "$folder/",
+        )
+    }
+    return Suggestions("Files", rows, if (rows.isEmpty()) "No file matches." else null, !complete)
+}
+
+internal class MessageInput(
+    private val machine: MachineSessions,
+    private val key: DraftKey,
+    private val editable: () -> Boolean,
+    private val target: (Connected) -> SuggestionTarget?,
+) {
+    val draft
+        get() = machine.drafts[key]
+
+    private var selection by mutableStateOf<TextRange?>(null)
+    private var composition by mutableStateOf<TextRange?>(null)
+    val value
+        get() = TextFieldValue(draft.text, selection ?: TextRange(draft.text.length), composition)
+
+    private var focused = false
+
+    private class Opening(
+        val connection: Connected,
+        val target: SuggestionTarget,
+        var word: Word,
+        var draft: Draft,
+    ) {
+        var commands: SessionResult<SessionCommands>? = null
+    }
+
+    @Volatile private var open: Opening? = null
+    var suggestions by mutableStateOf<Suggestions?>(null)
+        private set
+
+    private var commandJob: Job? = null
+    private var fileJob: Job? = null
+    // Measure starts on the session worker, which may have other work queued.
+    @Volatile private var nextStart = machine.clock.markNow()
+
+    fun focus(active: Boolean) {
+        focused = active
+        if (!active) {
+            composition = null
+            fileJob?.cancel()
+            dismiss()
+        }
+    }
+
+    fun dismiss() {
+        open = null
+        suggestions = null
+        commandJob?.cancel()
+    }
+
+    private fun live(connection: Connected, word: Word): SuggestionTarget? {
+        if (!focused || !editable() || !machine.scope.isActive || machine.connection !== connection)
+            return null
+        val current = target(connection) ?: return null
+        if (
+            word.command &&
+                (current.files !is FileTarget.Session ||
+                    current.agent == null ||
+                    machine.agents.agent(connection, current.agent)?.commands != true)
+        )
+            return null
+        return current
+    }
+
+    private fun current(read: Opening) =
+        open === read &&
+            draft === read.draft &&
+            live(read.connection, read.word) == read.target &&
+            value.word() == read.word
+
+    fun validate() {
+        val read = open ?: return
+        if (!current(read)) {
+            fileJob?.cancel()
+            dismiss()
+        }
+    }
+
+    fun edit(text: String) {
+        if (editable()) machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
+    }
+
+    fun change(next: TextFieldValue) {
+        if (!editable()) return
+        val previous = value
+        if (next.text != previous.text) {
+            edit(next.text)
+            if (draft.text != next.text) return dismiss()
+        }
+        selection = next.selection
+        composition = next.composition
+        if (previous.text == next.text && previous.selection == next.selection) return
+        val word = next.word() ?: return dismiss()
+        val connection = machine.connection ?: return dismiss()
+        val target = live(connection, word) ?: return dismiss()
+        val old = open
+        if (
+            old != null &&
+                old.connection === connection &&
+                old.target == target &&
+                old.word.command == word.command
+        ) {
+            val sameQuery = old.word.start == word.start && old.word.query == word.query
+            if (sameQuery || word.command) {
+                old.word = word
+                old.draft = draft
+                if (!sameQuery) showCommands(old)
+                return
+            }
+        } else dismiss()
+        val read = Opening(connection, target, word, draft)
+        open = read
+        if (word.command) {
+            val session = target.files as FileTarget.Session
+            suggestions = Suggestions("Commands")
+            commandJob =
+                machine.scope.launch {
+                    if (!current(read)) return@launch
+                    val result = machine.actions.commands(connection, session.id)
+                    if (current(read)) {
+                        read.commands = result
+                        showCommands(read)
+                    }
+                }
+        } else if (
+            word.query.codePointCount(0, word.query.length) > ProtocolLimits.MAX_FIND_QUERY_LENGTH
+        ) {
+            suggestions = Suggestions("Files", message = "No file matches.")
+        } else {
+            suggestions = Suggestions("Files")
+            if (fileJob?.isActive != true) fileJob = machine.scope.launch { search() }
+        }
+    }
+
+    private fun showCommands(read: Opening) {
+        suggestions =
+            when (val result = read.commands) {
+                null -> Suggestions("Commands")
+                is SessionResult.Failure -> Suggestions("Commands", message = result.message)
+                is SessionResult.Success -> result.value.matches(read.word.query)
+            }
+    }
+
+    private suspend fun search() {
+        while (true) {
+            delay(-nextStart.elapsedNow())
+            val read = open ?: return
+            if (!current(read) || read.word.command || suggestions?.loading != true) return
+            val result =
+                machine.actions.files(read.connection, read.target.files, read.word.query) {
+                    if (open !== read || !nextStart.hasPassedNow()) return@files false
+                    nextStart = machine.clock.markNow() + 150.milliseconds
+                    true
+                } ?: continue
+            if (current(read)) {
+                suggestions =
+                    when (result) {
+                        is SessionResult.Failure -> Suggestions("Files", message = result.message)
+                        is SessionResult.Success -> result.value.matches()
+                    }
+                return
+            }
+            if (open === read) return
+        }
+    }
+
+    fun pick(shown: Suggestions, row: Suggestion) {
+        val read = open ?: return
+        if (shown !== suggestions || row !in shown.rows || !current(read)) return
+        val word = read.word
+        val text = draft.text.replaceRange(word.start, word.end, row.insertion)
+        dismiss()
+        change(TextFieldValue(text, TextRange(word.start + row.insertion.length)))
+    }
+}

@@ -77,7 +77,13 @@ private fun ConversationBody(
 ) {
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
-        Header(row?.title ?: "Session", back)
+        Header(
+            row?.title ?: "Session",
+            {
+                val input = sessions?.composer?.input
+                if (input?.suggestions != null) input.dismiss() else back()
+            },
+        )
         Column(
             Modifier.heightIn(max = 96.dp)
                 .verticalScroll(rememberScrollState())
