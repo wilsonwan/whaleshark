@@ -175,6 +175,14 @@ class SessionExamplesTest {
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
             "agents.list" -> listAgents()
+            "sessions.commands" -> listCommands(session())
+            "files.find" -> {
+                val t = p.obj("target")
+                val target =
+                    if ("session" in t) FileTarget.Session(t.str("session"))
+                    else FileTarget.Project(t.str("project"))
+                findFiles(target, p.str("query"))
+            }
             "pages.list" -> listPages(session())
             "pages.read" -> readPage(session(), p.str("page"))
             "sessions.start" ->
@@ -252,6 +260,8 @@ class SessionExamplesTest {
                 "projects.add",
                 "projects.rename",
                 "agents.list",
+                "sessions.commands",
+                "files.find",
                 "agents.models",
                 "projects.setTrust",
                 "sessions.setModel",
@@ -300,6 +310,8 @@ class SessionExamplesTest {
                         compareFields(project, result.data)
                     }
                     is StartedSession -> compareFields(raw["session"], result)
+                    is SessionCommands,
+                    is FoundFiles,
                     is PageRead -> compareFields(raw, result)
                     is List<*> -> {
                         if (method == SessionMethods.queue) {
@@ -335,6 +347,7 @@ class SessionExamplesTest {
                                         "contextUsage",
                                         "images",
                                         "files",
+                                        "commands",
                                     )
                                     .fold(agent.with("permissionModes", modes)) { fields, key ->
                                         fields.with(
@@ -364,6 +377,8 @@ class SessionExamplesTest {
                 "projects.add",
                 "projects.rename",
                 "agents.list",
+                "sessions.commands",
+                "files.find",
                 "agents.models",
                 "pages.list",
                 "pages.read",

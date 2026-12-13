@@ -65,6 +65,11 @@ internal class ComposerState(val machine: MachineSessions, val id: String, val e
             machine.drafts[key] = value
         }
 
+    val input =
+        MessageInput(machine, key, { !reserved }) { connection ->
+            live(connection)?.let { SuggestionTarget(FileTarget.Session(id), it.agent, epoch) }
+        }
+
     private var pending by mutableStateOf(emptySet<Operation>())
 
     fun busy(operation: Operation) =

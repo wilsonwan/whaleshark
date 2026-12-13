@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
@@ -11,7 +12,9 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.findFiles
 import io.github.wilsonwan.whaleshark.protocol.listAgents
+import io.github.wilsonwan.whaleshark.protocol.listCommands
 import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
 import io.github.wilsonwan.whaleshark.protocol.listPages
@@ -73,6 +76,19 @@ class SessionActions(
 
     suspend fun queue(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(readQueue(session), writeOn = connection) }
+
+    suspend fun commands(connection: Connected, session: String) =
+        withContext(dispatcher) { client.call(listCommands(session), writeOn = connection) }
+
+    suspend fun files(
+        connection: Connected,
+        target: FileTarget,
+        query: String,
+        beforeCall: () -> Boolean = { true },
+    ) =
+        withContext(dispatcher) {
+            if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
+        }
 
     suspend fun models(connection: Connected, agent: String) =
         withContext(dispatcher) { client.call(listModels(agent), writeOn = connection) }

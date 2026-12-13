@@ -30,7 +30,7 @@ internal class MachineSessions(
     val worker: CoroutineDispatcher = Dispatchers.Default,
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
-    clock: TimeSource = TimeSource.Monotonic,
+    val clock: TimeSource = TimeSource.Monotonic,
 ) {
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
     val actions = SessionActions(link, name, scope, worker)
@@ -107,10 +107,15 @@ internal class MachineSessions(
                 }
                 val controls =
                     if (id != null && row != null && epoch != null) composerFor(id, epoch) else null
-                if (composer !== controls) composer?.request?.leave()
+                if (composer !== controls) {
+                    composer?.request?.leave()
+                    composer?.input?.focus(false)
+                }
                 if (controls != null && controls.contextFor != row?.agent)
                     controls.showContext(null)
                 composer = controls
+                controls?.input?.validate()
+                newSession.input.validate()
                 queue.observe()
                 models.observe()
                 if (
@@ -207,6 +212,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         if (connection !== machine.connection || (source === connection && result == null)) return
         source = connection
         result = null
+        machine.composer?.input?.validate()
         machine.scope.launch {
             if (machine.connection !== connection) return@launch
             val read = machine.actions.agents(connection)

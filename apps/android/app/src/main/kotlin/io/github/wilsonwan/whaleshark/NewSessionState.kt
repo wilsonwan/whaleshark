@@ -32,6 +32,21 @@ internal class NewSessionState(private val machine: MachineSessions) {
     private val agents
         get() = machine.agents
 
+    val input =
+        MessageInput(machine, key, { pending == null }) {
+            val project = projectId
+            val snapshot = directory
+            val epoch = snapshot.cursor?.epoch
+            if (
+                !opened ||
+                    project == null ||
+                    epoch == null ||
+                    EntityKey("project", project) !in snapshot.entities
+            )
+                null
+            else SuggestionTarget(FileTarget.Project(project), agentId, epoch)
+        }
+
     private var projectId by mutableStateOf<String?>(null)
     private var agentId by mutableStateOf<String?>(null)
     private var chosenMode by mutableStateOf<PermissionMode?>(null)
@@ -58,6 +73,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         private set
 
     fun open(filter: String?) {
+        input.dismiss()
         visit++
         opened = true
         destination = null
@@ -77,6 +93,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
     }
 
     fun close() {
+        input.focus(false)
         opened = false
         machine.models.observe()
     }
@@ -130,10 +147,12 @@ internal class NewSessionState(private val machine: MachineSessions) {
         if (agent?.id != agentId) resetModel()
         if (agent?.models != true && chosen.model != null) unavailable = true
         agentId = agent?.id
+        input.validate()
     }
 
     fun chooseProject(id: String) {
         if (pending == null && EntityKey("project", id) in directory.entities) projectId = id
+        input.validate()
     }
 
     fun chooseAgent(id: String) {
@@ -144,6 +163,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             resetModel()
         }
         agentId = id
+        input.validate()
         lastAgent = id
         machine.models.observe()
     }
@@ -159,10 +179,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         }
     }
 
-    fun edit(text: String) {
-        if (pending == null)
-            machine.drafts[key] = machine.drafts[key].edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH)
-    }
+    fun edit(text: String) = input.edit(text)
 
     private fun mode(agent: Agent?, snapshot: DirectorySnapshot): PermissionMode? {
         val offers = agent?.offers().orEmpty()
@@ -215,6 +232,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
             return
         val origin = visit
         lastAgent = agent.id
+        input.focus(false)
         pending = sent
         failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {

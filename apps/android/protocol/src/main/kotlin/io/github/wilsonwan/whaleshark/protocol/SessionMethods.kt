@@ -42,6 +42,7 @@ data class Agent(
     val compact: Boolean = false,
     val images: Boolean = false,
     val files: Boolean = false,
+    val commands: Boolean = false,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -85,6 +86,7 @@ private fun readAgent(f: Fields): Agent {
         offers("compact"),
         offers("images"),
         offers("files"),
+        offers("commands"),
     )
 }
 
@@ -106,6 +108,8 @@ object SessionMethods {
         SessionMethod("agents.list") {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
         }
+    val commands = SessionMethod("sessions.commands", ::readCommands)
+    val findFiles = SessionMethod("files.find", ::readFoundFiles)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
@@ -149,6 +153,8 @@ object SessionMethods {
                 page,
                 agents,
                 models,
+                commands,
+                findFiles,
                 setModel,
                 compact,
                 start,

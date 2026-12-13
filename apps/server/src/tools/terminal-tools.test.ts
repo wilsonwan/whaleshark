@@ -374,8 +374,13 @@ describe("terminal tools", () => {
     const { create, printed, send, read, wait } = await setup();
     const { id } = await create({ cols: 400 });
     const row = '"é\\'.repeat(120);
+    await printed(id, "ws$ ");
     const after = await send(id, `wide ${row}`);
-    const { offset } = await printed(id, `${row.slice(-30)}\nws$ `, after);
+    const prompt = `${row.slice(-30)}\nws$ `;
+    const held = await printed(id, prompt, after);
+    expect(held.text).not.toContain("row 199");
+    const release = await send(id, "continue");
+    const { offset } = await printed(id, prompt, release);
     const page = await read(id, { lines: 200, skip: 1 });
     const kept = page.text.split("\n");
     expect(kept.at(-1)).toBe(`row 199 ${row}`);
