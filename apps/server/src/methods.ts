@@ -121,7 +121,7 @@ export interface ServerParts {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   /** Must already be listening. */
-  tools: Pick<ToolsEndpoint, "serve">;
+  tools: Pick<ToolsEndpoint, "serve" | "containsToken">;
   /** Not started: the handlers start it before they put anything else in the directory. */
   machine: Pick<Machine, "start" | "setArchivedSessions">;
 }
@@ -231,6 +231,7 @@ function serverHandlers(
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const settings = new Settings({
+    containsToken: (text) => parts.tools.containsToken(text),
     db: parts.db,
     directory: parts.directory,
     log: parts.log,

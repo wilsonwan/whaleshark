@@ -27,16 +27,21 @@ function plain(value: unknown, depth = 0): boolean {
   const prototype = Object.getPrototypeOf(value);
   if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
     return false;
-  const keys = Object.keys(value);
-  if (array && keys.length !== value.length) return false;
-  return keys.every(
-    (key, index) =>
-      (!array || key === String(index)) &&
-      key !== "__proto__" &&
-      key !== "prototype" &&
-      key !== "constructor" &&
-      plain(Object.getOwnPropertyDescriptor(value, key)?.value, depth + 1),
-  );
+  const keys = Reflect.ownKeys(value);
+  if (array && keys.length !== value.length + 1) return false;
+  return keys.every((key, index) => {
+    if (array && key === "length") return true;
+    if (array && key !== String(index)) return false;
+    if (
+      typeof key !== "string" ||
+      key === "__proto__" ||
+      key === "prototype" ||
+      key === "constructor"
+    )
+      return false;
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return field?.enumerable === true && plain(field.value, depth + 1);
+  });
 }
 
 const ownInput = (value: unknown) => (plain(value) ? value : null);

@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { expect, test, vi } from "vite-plus/test";
 import { settingsUpdateParamsSchema, type PriceRow } from "@whaleshark/protocol";
 import { Directory } from "../directory.ts";
@@ -5,6 +6,9 @@ import { Projects } from "../projects.ts";
 import { Secrets } from "../mcp/secrets.ts";
 import { questions } from "../fake-scripts.ts";
 import { WorktreeCleanup } from "../worktree-cleanup.ts";
+import * as requests from "../requests.ts";
+import { sender } from "../sessions.ts";
+import * as results from "./session-results.ts";
 import { defaultSettings } from "../settings.ts";
 import { agentClosedText, cancelledText, endCalls, needsTurnText, stoppingText } from "./calls.ts";
 import { encodedBytes, listed } from "./catalogue.ts";
@@ -98,12 +102,17 @@ test("strict bounded listings and the grant distinguish reading from changing se
               },
             },
             branchPrefix: { maxLength: 50 },
+            worktreeFolder: { anyOf: [{ maxLength: 4096 }, { type: "null" }] },
+            defaultPermissionMode: { maxLength: 64 },
+            defaultProjectTrust: { maxLength: 9 },
+            agentSettingsAccess: { maxLength: 7 },
+            agentAnswerScope: { maxLength: 7 },
           },
         },
       });
     else
       expect(inputSchema.properties).toMatchObject({
-        names: { minItems: 1, maxItems: 32, items: { maxLength: 64 } },
+        names: { minItems: 1, maxItems: 32, uniqueItems: true, items: { maxLength: 64 } },
         offset: { maximum: 256 },
       });
   }
@@ -119,7 +128,7 @@ test("unknown names, forged authority and invalid nested values fail without ech
   const invalid = refusal("invalid_input");
   for (const names of [
     [],
-    ["a", "a"],
+    ["branchPrefix", "branchPrefix"],
     ["1"],
     ["a_b"],
     ["a.b"],
@@ -188,6 +197,11 @@ test("unknown names, forged authority and invalid nested values fail without ech
   const [read, update] = settingsTools;
   const names = Array.from({ length: 32 }, (_, i) => "a".repeat(62) + String(i));
   expect(read!.input.safeParse({ names, offset: 256 }).success).toBe(true);
+  for (const name of ["", "9a", "a.", "a-b", "a b", "aé", "a".repeat(65)])
+    expect(read!.input.safeParse({ names: [name] }).success).toBe(false);
+  expect(read!.input.safeParse({ names: ["X", "y0"] }).success).toBe(true);
+  for (const offset of [-1, 1.1, 257])
+    expect(read!.input.safeParse({ offset }).success).toBe(false);
   expect(read!.input.safeParse({ names: [...names, "b"] }).success).toBe(false);
   const eight = Object.fromEntries(Object.entries(defaultSettings).slice(0, 8));
   expect(update!.input.safeParse({ values: eight }).success).toBe(true);
@@ -314,8 +328,16 @@ test("one immutable escaped decision covers only actual changes, once, even in f
     worktreeIdleDays: 14,
     priceOverrides: [{ ...row }],
   };
+  using opened = vi.spyOn(requests, "settingsRequest");
   const pending = h.update(values);
   await tick();
+  expect(opened.mock.results[0]?.value).toMatchObject({
+    id: h.data(h.caller).request!.id,
+    kind: "approval",
+    personOnly: true,
+    settle: expect.any(Function),
+  });
+  expect(opened.mock.results[0]?.value).not.toHaveProperty("key");
   values.branchPrefix = "other/";
   values.priceOverrides[0]!.model = "other";
   const request = h.data(h.caller).request!.id;
@@ -356,6 +378,11 @@ test("one immutable escaped decision covers only actual changes, once, even in f
     { kind: "request", outcome: "answered", choice: { label: "Allow once", allows: true } },
     ...updated.map((name) => ({ kind: "notice", text: "Changed the setting " + name + "." })),
   ]);
+  expect(h.db.prepare("SELECT name, value FROM settings ORDER BY name").all()).toEqual([
+    { name: "branchPrefix", value: JSON.stringify("new/") },
+    { name: "priceOverrides", value: JSON.stringify([row]) },
+    { name: "worktreeFolder", value: JSON.stringify(folder) },
+  ]);
   expect((await h.read(updated)).entries.map((e) => e.value)).toEqual(["new/", [row], folder]);
   expect(h.agent.last().answers).toEqual([]);
   expect(h.logs.join(" ")).not.toContain("new/");
@@ -370,13 +397,24 @@ test.each([
   { agentSettingsAccess: "widened" },
   { worktreeFolder: "/other" },
   { branchPrefix: "other/" },
+  { worktreeIdleDays: 15, snoozeUntilLimit: true },
 ])("changing %j and changing back cancels the decision", async (values) => {
   const h = await scene();
-  const pending = h.update({ worktreeFolder: "/example", branchPrefix: "new/" });
+  const pending = h.update({
+    worktreeFolder: "/example",
+    branchPrefix: "new/",
+    worktreeIdleDays: 14,
+  });
   await tick();
   const id = h.data(h.caller).request!.id;
   await h.person(values);
-  await h.person({ agentSettingsAccess: "default", worktreeFolder: null, branchPrefix: "ws/" });
+  expect(h.items().at(-1)).toMatchObject({ id, outcome: "cancelled" });
+  await h.person({
+    agentSettingsAccess: "default",
+    worktreeFolder: null,
+    branchPrefix: "ws/",
+    worktreeIdleDays: 14,
+  });
   expect(await pending).toEqual(refusal("busy"));
   expect(h.items().at(-1)).toMatchObject({ id, outcome: "cancelled" });
   expect(() => h.answer("allow", h.caller, id)).toThrow(
@@ -692,4 +730,252 @@ test("a 32768 code point decision is shown intact and one more is refused", asyn
   });
   h.answer("deny");
   expect(await pending).toEqual(refusal("not_allowed"));
+});
+
+test("price changes count only when the stored JSON changes", async () => {
+  const h = await scene();
+  await h.person({ priceOverrides: [row] });
+  for (let i = 0; i < 10; i++) {
+    expect(await h.update({ priceOverrides: [{ ...row, cacheRead: i % 2 ? 0 : -0 }] })).toEqual({
+      text: '{"updated":[]}',
+    });
+  }
+  expect(h.items()).toHaveLength(1);
+  expect(await h.update({ branchPrefix: "changed" })).toHaveProperty("text");
+});
+
+test("a held value in preview spelling stays out of reads and proposals", async () => {
+  const h = await scene();
+  await h.give("dummy marker");
+  const worktreeFolder = "/dummy\\u0020marker";
+  await h.person({ worktreeFolder });
+  expect(await h.call("settings_read", { names: ["worktreeFolder"] })).toEqual(
+    refusal("not_allowed"),
+  );
+  await h.person({ worktreeFolder: null });
+  const pending = h.update({ worktreeFolder });
+  await tick();
+  expect(h.data(h.caller).request).toBeNull();
+  expect(await pending).toEqual(refusal("not_allowed"));
+});
+
+test("a new held value is removed from a cancelled preview in both spellings", async () => {
+  const h = await scene();
+  const pending = h.update({ worktreeFolder: "/dummy marker/dummy\\u0020marker" });
+  await tick();
+  const id = h.data(h.caller).request!.id;
+  await h.give("dummy marker");
+  h.answer("allow");
+  expect(await pending).toEqual(refusal("not_allowed"));
+  const cancelled = h.items().find((item) => item.id === id);
+  expect(cancelled).toMatchObject({ outcome: "cancelled" });
+  expect(JSON.stringify(cancelled)).not.toContain("dummy");
+  expect(h.db.prepare("SELECT name FROM settings").all()).toEqual([]);
+});
+
+test("the preview escapes blank glyphs, marks, separators and directional controls", async () => {
+  const h = await scene();
+  const folder = "/\u2800\u034f\u0301\u3164\u205f\u202e\u{e0001}\u200c\ue000";
+  const pending = h.update({ worktreeFolder: folder });
+  await tick();
+  const item = h.items().at(-1);
+  expect(item).toMatchObject({
+    details: {
+      subject: {
+        input: JSON.stringify([{ name: "worktreeFolder", old: null, new: folder }]).replace(
+          folder,
+          "/\\u2800\\u034f\\u0301\\u3164\\u205f\\u202e\\udb40\\udc01\\u200c\\ue000",
+        ),
+      },
+    },
+  });
+  h.answer("deny");
+  expect(await pending).toEqual(refusal("not_allowed"));
+});
+
+test("only plain nested data and dense arrays reach the settings schemas", () => {
+  const [read, update] = settingsTools;
+  const extra = Object.assign([row], { extra: true });
+  const sparse = Object.assign(Array<unknown>(1), { extra: row });
+  const inherited = Object.setPrototypeOf([row], Object.create(Array.prototype));
+  const reordered = new Proxy([row, { ...row, model: "second" }], {
+    ownKeys: () => ["1", "0", "length"],
+  });
+  const getter = vi.fn(() => "x");
+  const hidden = Object.defineProperty({ branchPrefix: "x" }, "worktreeFolder", { get: getter });
+  const accessor = Object.defineProperty({ ...row }, "model", { enumerable: true, get: getter });
+  const deep = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new Error("Inspected beyond a price row");
+      },
+    },
+  );
+  for (const values of [
+    { branchPrefix: "x", worktreeFolder: undefined },
+    { branchPrefix: "x", [Symbol()]: true },
+    hidden,
+    ...[extra, sparse, inherited, reordered, [accessor], [{ ...row, model: deep }]].map(
+      (priceOverrides) => ({
+        priceOverrides,
+      }),
+    ),
+  ])
+    expect(update!.input.safeParse({ values }).success).toBe(false);
+  expect(getter).not.toHaveBeenCalled();
+  for (const key of ["prototype", "constructor", "__proto__"]) {
+    const bad = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new Error("Inspected a prototype field");
+        },
+      },
+    );
+    expect(read!.input.safeParse({ [key]: bad }).success).toBe(false);
+  }
+  expect(read!.input.safeParse({ names: undefined }).success).toBe(false);
+  expect(
+    read!.input.safeParse(Object.assign(Object.create(null), { names: ["branchPrefix"] })).success,
+  ).toBe(true);
+});
+
+test("one price and a two-part folder retain their part numbers through the end offset", async () => {
+  const h = await scene();
+  const first = "/" + "a".repeat(999);
+  const names = ["priceOverrides", "worktreeFolder"];
+  await h.person({ priceOverrides: [row], worktreeFolder: first });
+  expect((await h.read(names)).entries).toEqual([
+    { name: "priceOverrides", change: "direct", value: [row], part: 0, parts: 1 },
+    { name: "worktreeFolder", change: "confirm", value: first },
+  ]);
+  await h.person({ worktreeFolder: first + "🐋" });
+  expect(await h.read(names, 1)).toEqual({
+    entries: [
+      { name: "worktreeFolder", change: "confirm", value: first, part: 0, parts: 2 },
+      { name: "worktreeFolder", change: "confirm", value: "🐋", part: 1, parts: 2 },
+    ],
+    next: null,
+  });
+  expect(await h.read(names, 3)).toEqual({ entries: [], next: null });
+});
+
+test("the final page must advance, fit in 8192 bytes and pass scrubbing", async () => {
+  const h = await scene();
+  using page = vi.spyOn(results, "pageFrom");
+  page.mockReturnValueOnce({ entries: [], next: 1 });
+  expect(await h.call("settings_read", { offset: 1 })).toEqual(refusal("limit_reached"));
+  const size = (bytes: number) => ({
+    entries: ["x".repeat(bytes - encodedBytes({ entries: [""], next: null }))],
+    next: null,
+  });
+  page.mockReturnValueOnce(size(8192));
+  expect(await h.read()).toEqual(size(8192));
+  page.mockReturnValueOnce(size(8193));
+  expect(await h.call("settings_read", {})).toEqual(refusal("limit_reached"));
+  await h.give('"change":"direct"');
+  expect(await h.call("settings_read", {})).toEqual(refusal("not_allowed"));
+});
+
+test("a batch charges each changed name and leaves unchanged names free", async () => {
+  const h = await scene();
+  for (let i = 1; i <= 5; i++) {
+    const pending = h.update({
+      branchPrefix: "b" + i,
+      worktreeSweep: i % 2 === 1,
+      worktreeIdleDays: 14,
+    });
+    await tick();
+    h.answer("allow");
+    expect(await pending).toEqual({ text: '{"updated":["branchPrefix","worktreeSweep"]}' });
+  }
+  expect(await h.update({ branchPrefix: "other" })).toEqual(refusal("limit_reached"));
+  expect(h.items().filter((item) => item.kind === "notice")).toHaveLength(10);
+  expect(await h.update({ worktreeSweep: true })).toEqual({ text: '{"updated":[]}' });
+});
+
+test("the sixteenth request can be a settings decision and a full turn can retry", async () => {
+  const h = await scene();
+  for (let i = 0; i < 15; i++)
+    h.agent.report({ type: "request", key: String(i), details: { kind: "question", questions } });
+  for (const choice of ["deny", "allow"]) {
+    const pending = h.update({ worktreeSweep: true });
+    await tick();
+    const item = h.items().at(-1)!;
+    expect(item).toMatchObject({ kind: "request", outcome: "open", details: { kind: "approval" } });
+    h.answer(choice, h.caller, item.id);
+    expect(await pending).toEqual(
+      choice === "deny" ? refusal("not_allowed") : { text: '{"updated":["worktreeSweep"]}' },
+    );
+  }
+});
+
+test("shutdown settles a pending decision without closing its recovery item", async () => {
+  const h = await scene();
+  const pending = h.update({ worktreeSweep: true });
+  await tick();
+  await h.sessions.close();
+  expect(await pending).toEqual(refusal("busy"));
+  expect(
+    h.db
+      .prepare("SELECT body FROM timeline_items WHERE json_extract(body, '$.kind') = 'request'")
+      .get()?.body,
+  ).toContain('"outcome":"open"');
+  expect(h.db.prepare("SELECT name FROM settings").all()).toEqual([]);
+});
+
+test("a settings caller is valid only on its live, unstopped turn", async () => {
+  const h = await scene();
+  const session = h.caller;
+  const signal = new AbortController().signal;
+  const from = { [sender]: { session, signal } };
+  const caller = h.sessions.settingsCaller(from);
+  caller.check();
+  h.agent.report(done);
+  expect(() => h.sessions.settingsCaller(from)).toThrow(needsTurnText);
+  h.sessions.send({ session, text: "another" });
+  await tick();
+  expect(() => caller.check()).toThrow("no longer running");
+  const current = h.sessions.settingsCaller(from);
+  current.check();
+  const stopping = h.sessions.stop({ session });
+  expect(() => current.check()).toThrow("no longer running");
+  h.agent.report({ type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await h.sessions.archive({ session, archived: true });
+  expect(() => current.check()).toThrow("no longer running");
+});
+
+test("both abort listeners detach and an old withdrawal cannot cancel another proposal", async () => {
+  const h = await scene();
+  const signal = new AbortController().signal;
+  const caller = h.sessions.settingsCaller({ [sender]: { session: h.caller, signal } });
+  const stale = new AbortController().signal;
+  const pending = caller.confirm(
+    {
+      kind: "approval",
+      title: "Change machine settings?",
+      reason: null,
+      subject: { kind: "tool", name: "settings_update", input: "[]" },
+      choices: [{ id: "deny", label: "Deny", allows: false }],
+    },
+    stale,
+    () => {
+      throw new Error("unexpected approval");
+    },
+  );
+  const [withdraw] = getEventListeners(signal, "abort");
+  expect(getEventListeners(stale, "abort")).toEqual([withdraw]);
+  h.answer("deny");
+  await expect(pending).rejects.toMatchObject({ code: "not_allowed" });
+  expect(getEventListeners(signal, "abort")).toEqual([]);
+  expect(getEventListeners(stale, "abort")).toEqual([]);
+  const next = h.update({ worktreeSweep: true });
+  await tick();
+  const before = h.items();
+  withdraw!();
+  expect(h.items()).toEqual(before);
+  h.answer("allow");
+  expect(await next).toHaveProperty("text");
 });

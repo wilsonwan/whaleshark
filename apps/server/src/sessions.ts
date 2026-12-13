@@ -69,6 +69,7 @@ import {
   closingOf,
   maxOpenRequests,
   maxRequestKeyLength,
+  settingsRequest,
   tooManyRequestsText,
   unshownRequestText,
   type Closing,
@@ -4007,32 +4008,26 @@ export class Sessions implements ToolSessions {
             if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
             this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
           };
-          const request: SettingsRequest = {
-            ...base,
-            kind: "approval",
-            personOnly: true,
-            form: answerForm(details),
-            settle: (closing) => {
-              signal.removeEventListener("abort", withdraw);
-              stale.removeEventListener("abort", withdraw);
-              if (!closing) {
-                reject(new SettingsError("busy", "The settings proposal was cancelled"));
-                return;
-              }
-              if (!closing.choice.allows) {
-                this.#closeRequests(live, turn, [request], closing);
-                reject(new SettingsError(errorCode.notAllowed, "The person declined the change"));
-                return;
-              }
-              try {
-                resolve(apply(commit([request], closing)));
-              } catch (error) {
-                reject(error);
-                if (!(error instanceof MethodError)) throw error;
-                withdraw();
-              }
-            },
-          };
+          const request = settingsRequest(base, details, (closing) => {
+            signal.removeEventListener("abort", withdraw);
+            stale.removeEventListener("abort", withdraw);
+            if (!closing) {
+              reject(new SettingsError("busy", "The settings proposal was cancelled"));
+              return;
+            }
+            if (!closing.choice.allows) {
+              this.#closeRequests(live, turn, [request], closing);
+              reject(new SettingsError(errorCode.notAllowed, "The person declined the change"));
+              return;
+            }
+            try {
+              resolve(apply(commit([request], closing)));
+            } catch (error) {
+              reject(error);
+              if (!(error instanceof MethodError)) throw error;
+              withdraw();
+            }
+          });
           signal.addEventListener("abort", withdraw, { once: true });
           stale.addEventListener("abort", withdraw, { once: true });
           this.#registerRequest(live, turn, request, next);

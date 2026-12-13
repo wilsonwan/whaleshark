@@ -86,10 +86,10 @@ export class GivenSecrets {
   }
 
   /**
-   * The text with each held value, as written raw, inside a JSON string or by `quote` in `log.ts`,
+   * The text with each held value, as written raw, in JSON, in an approval or by `quote`,
    * replaced by `[secret]`. Overlapping matches become one `[secret]`, and scrubbing
    * text a second time changes nothing. Takes time in step with the text times the number of forms:
-   * at most 3 for each of at most 8 values in each adapter session.
+   * at most 7 for each of at most 8 values in each adapter session.
    */
   scrub(text: string): string {
     if (this.#forms.length === 0) return text;
@@ -147,7 +147,7 @@ export class GivenSecrets {
   /**
    * How many characters at the end of the text could be the start of a held value: the longest
    * suffix that is a proper, non-empty prefix of a value, as written raw, inside a JSON string or
-   * by `quote`. Takes time in step with the number of forms times their lengths.
+   * by `quote` or in an approval. Takes time in step with the number of forms times their lengths.
    */
   heldTail(text: string): number {
     let held = 0;
@@ -195,13 +195,30 @@ export class GivenSecrets {
   }
 }
 
+export function previewJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/gu,
+    (char) =>
+      char
+        .split("")
+        .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+        .join(""),
+  );
+}
+
 function formsOf(values: readonly string[]): string[] {
   const forms = new Set<string>();
   for (const value of values) {
     if (value === "") continue;
-    forms.add(value);
-    forms.add(JSON.stringify(value).slice(1, -1));
-    forms.add(quote(value, Infinity).slice(1, -1));
+    for (const form of [
+      value,
+      JSON.stringify(value).slice(1, -1),
+      quote(value, Infinity).slice(1, -1),
+      previewJson(value).slice(1, -1),
+    ]) {
+      forms.add(form);
+      forms.add(previewJson(form).slice(1, -1));
+    }
   }
   return [...forms];
 }

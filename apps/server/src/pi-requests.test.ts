@@ -86,6 +86,7 @@ test.each([
         processes: new MemoryProcesses(),
         machine: new Machine({ directory, readHostName: () => "test", log: () => {} }),
         tools: {
+          containsToken: () => false,
           serve(options) {
             sessions = () => options.sessions() as Sessions;
             return {

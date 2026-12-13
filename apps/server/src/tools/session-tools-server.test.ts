@@ -400,6 +400,15 @@ test("a granted fake discovers both settings tools and only a person can allow i
   });
   await waitForState(client, session, "done");
   expect(outcome("settings_update")).toEqual({ updated: ["worktreeFolder", "branchPrefix"] });
+  const reader = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+  try {
+    expect(reader.prepare("SELECT name, value FROM settings ORDER BY name").all()).toEqual([
+      { name: "branchPrefix", value: '"example/"' },
+      { name: "worktreeFolder", value: '"/example"' },
+    ]);
+  } finally {
+    reader.close();
+  }
   expect(await entityData(client, "settings", "machine")).toMatchObject({
     agentSettingsAccess: "default",
     worktreeFolder: "/example",

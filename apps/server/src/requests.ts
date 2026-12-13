@@ -69,6 +69,14 @@ export type SettingsRequest = OpenRequestBase & {
   settle: (closing?: Extract<Closing, { choice: unknown }>) => void;
 };
 
+export function settingsRequest(
+  base: Omit<OpenRequestBase, "form">,
+  details: Extract<RequestDetails, { kind: "approval" }>,
+  settle: SettingsRequest["settle"],
+): SettingsRequest {
+  return { ...base, kind: "approval", personOnly: true, form: answerForm(details), settle };
+}
+
 export type TrustRequest = OpenRequestBase & {
   kind: "trust";
   settle: (trusted: boolean | undefined) => void;

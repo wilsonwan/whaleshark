@@ -231,6 +231,10 @@ export class ToolsEndpoint {
     return endpoint;
   }
 
+  containsToken(text: string): boolean {
+    return this.#tokens.contains(text);
+  }
+
   /** Serves a catalogue. Before this, no token is live, so every call is refused. */
   serve(options: Omit<ToolCallsOptions, "log">): SessionTools {
     const calls = new ToolCalls({ ...options, log: this.#options.log });

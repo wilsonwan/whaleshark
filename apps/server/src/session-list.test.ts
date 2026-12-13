@@ -89,7 +89,7 @@ function setup(
   machine.start(archivedSessionCount(db));
   const test = testAdapter("test", undefined, { limitStop: true, limits: true });
   test.adapter.readLimits = async () => ({ plan: null, banked: null, windows: [] });
-  const settings = new Settings({ db, directory, log });
+  const settings = new Settings({ db, directory, log, containsToken: () => false });
   settings.load();
   const limits = new PlanLimits({
     adapters: [test.adapter],

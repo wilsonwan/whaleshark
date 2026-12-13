@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -19,6 +18,7 @@ import {
   type SettingsValues,
   worktreeFolderSchema,
 } from "@whaleshark/protocol";
+import { previewJson } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import type { Directory } from "./directory.ts";
 import { inTransaction } from "./session-store.ts";
@@ -98,6 +98,16 @@ const settingAccess: Record<Name, Rule> = {
   allowPortForwardStreams: { access: "person", confirm: false },
 };
 
+export function settingChange(
+  rule: { access?: unknown; confirm?: unknown } | undefined,
+  widened: boolean,
+) {
+  if (rule?.access === "agent" && typeof rule.confirm === "boolean")
+    return rule.confirm ? "confirm" : "direct";
+  if (rule?.access === "widenable" && rule.confirm === true && widened) return "confirm";
+  return undefined;
+}
+
 export class SettingsError extends MethodError {}
 
 export type SettingsResult = { updated: Name[] };
@@ -120,7 +130,11 @@ export function checkSettingText(scrub: (text: string) => string, text: string) 
     throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
 }
 
-function checkValue(scrub: (text: string) => string, value: SettingsValues[Name]) {
+function sameStoredValue(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function checkStrings(scrub: (text: string) => string, value: SettingsValues[Name]) {
   if (typeof value === "string") checkSettingText(scrub, value);
   if (Array.isArray(value)) {
     for (const row of value) {
@@ -128,18 +142,10 @@ function checkValue(scrub: (text: string) => string, value: SettingsValues[Name]
       checkSettingText(scrub, row.model);
     }
   }
-  checkSettingText(scrub, JSON.stringify(value));
 }
 
 function preview(changes: unknown) {
-  const input = JSON.stringify(changes).replace(
-    /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
-    (char) =>
-      char
-        .split("")
-        .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
-        .join(""),
-  );
+  const input = previewJson(changes);
   if (Array.from(input).length > 32768)
     throw new SettingsError(
       errorCode.limitReached,
@@ -158,6 +164,7 @@ function preview(changes: unknown) {
 }
 
 export interface SettingsOptions {
+  containsToken(text: string): boolean;
   changed?: (params: Update) => void;
   db: DatabaseSync;
   directory: Directory;
@@ -211,20 +218,21 @@ export class Settings {
   }
 
   #access(name: Name) {
-    const rule = settingAccess[name];
-    if (rule?.access === "agent" && typeof rule.confirm === "boolean")
-      return rule.confirm ? "confirm" : "direct";
-    if (
-      rule?.access === "widenable" &&
-      rule.confirm === true &&
-      this.#values.agentSettingsAccess === "widened"
-    )
-      return "confirm";
-    return undefined;
+    return settingChange(settingAccess[name], this.#values.agentSettingsAccess === "widened");
   }
 
   #value(name: Name) {
     return name === "priceOverrides" ? (this.#values.priceOverrides ?? []) : this.#values[name];
+  }
+
+  #checkValue(value: SettingsValues[Name], scrub?: (text: string) => string) {
+    const encoded = JSON.stringify(value);
+    if (this.#options.containsToken(encoded))
+      throw new SettingsError(errorCode.notAllowed, "A setting contains private text");
+    if (scrub) {
+      checkStrings(scrub, value);
+      checkSettingText(scrub, encoded);
+    }
   }
 
   read(scrub: (text: string) => string, selection?: string[]) {
@@ -241,7 +249,7 @@ export class Settings {
           throw new SettingsError(errorCode.notAllowed, "This setting is private");
         }
         const value = this.#value(name);
-        checkValue(scrub, value);
+        this.#checkValue(value, scrub);
         return [{ name, value, change }];
       });
   }
@@ -254,6 +262,7 @@ export class Settings {
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
     const given = names.filter((name) => parsed.data[name] !== undefined);
     if (caller === "person") {
+      for (const name of given) this.#checkValue(parsed.data[name]);
       this.#write(caller, parsed.data, given, (write) => inTransaction(this.#options.db, write));
       return;
     }
@@ -287,7 +296,7 @@ export class Settings {
             throw new SettingsError("busy", "The settings proposal expired");
           clear();
           const current = this.#prepare(caller, batch, given);
-          if (!isDeepStrictEqual(changes, current))
+          if (!sameStoredValue(changes, current))
             throw new SettingsError("busy", "The settings proposal changed");
           checkPreview();
           this.#write(caller, batch, updated, commit);
@@ -306,9 +315,9 @@ export class Settings {
       if (!change) throw new SettingsError(errorCode.notAllowed, "This setting is private");
       const old = this.#value(name);
       const value = params[name];
-      checkValue(caller.scrub, old);
-      checkValue(caller.scrub, value);
-      return isDeepStrictEqual(old, value) ? [] : [{ name, old, value, change }];
+      this.#checkValue(old, caller.scrub);
+      this.#checkValue(value, caller.scrub);
+      return sameStoredValue(old, value) ? [] : [{ name, old, value, change }];
     });
     const updated = changes.map(({ name }) => name);
     checkSettingText(caller.scrub, JSON.stringify({ updated }));
@@ -333,7 +342,7 @@ export class Settings {
     commit: SettingsCommit,
   ) {
     const given = selected.map((name) => [name, values[name]] as const);
-    const changed = selected.filter((name) => !isDeepStrictEqual(this.#value(name), values[name]));
+    const changed = selected.filter((name) => !sameStoredValue(this.#value(name), values[name]));
     const params: Update = Object.fromEntries(given);
     const write = () => {
       if (params.continueAfterLimit === false)

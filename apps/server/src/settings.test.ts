@@ -4,17 +4,28 @@ import {
   settingsUpdateParamsSchema,
   type DirectoryChanged,
 } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
-import { defaultSettings, Settings } from "./settings.ts";
+import {
+  defaultSettings,
+  Settings,
+  settingChange,
+  type SettingsAgent,
+  type SettingsResult,
+} from "./settings.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
-function setup(db = memoryDatabase()) {
+function setup(db = memoryDatabase(), containsToken: (text: string) => boolean = () => false) {
   const directory = new Directory();
   const logs: string[] = [];
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
-  const settings = new Settings({ db, directory, log: (line) => logs.push(line) });
+  const settings = new Settings({
+    db,
+    directory,
+    containsToken,
+    log: (line) => logs.push(line),
+  });
   return { db, directory, logs, changes, settings };
 }
 
@@ -351,4 +362,222 @@ test.each([
   again.settings.load();
   expect(again.settings.values).toMatchObject({ [name]: fallback });
   expect(again.logs.join(" ")).not.toContain("unknown");
+});
+
+function proposal(containsToken?: (text: string) => boolean) {
+  const h = setup(undefined, containsToken);
+  let resolve!: (result: SettingsResult) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<SettingsResult>((accept, decline) => {
+    resolve = accept;
+    reject = decline;
+  });
+  const answer = { promise, resolve, reject };
+  const commit = vi.fn((write: () => void) => write());
+  const check = vi.fn<() => void>();
+  const scrub = vi.fn((text: string) => text);
+  const confirm = vi.fn<SettingsAgent["confirm"]>(() => answer.promise);
+  const agent = { session: "a", check, scrub, confirm, commit, now: () => 0 };
+  const apply = () => confirm.mock.calls[0]![2](commit);
+  return { ...h, agent, answer, apply };
+}
+
+const price = { agent: "test", model: "large", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+
+test("missing and malformed rules grant neither direct changes nor proposals", () => {
+  for (const widened of [false, true]) {
+    for (const rule of [
+      undefined,
+      {},
+      { access: "agent" },
+      { access: "agent", confirm: 1 },
+      { access: "widenable", confirm: false },
+      { access: "widenable" },
+      { access: "unknown", confirm: true },
+      { confirm: false },
+    ])
+      expect(settingChange(rule, widened)).toBeUndefined();
+  }
+});
+
+test("a caller is checked before validation and again when the decision arrives", async () => {
+  const { settings, agent, apply, answer, db } = proposal();
+  agent.check.mockImplementationOnce(() => {
+    throw new Error("no caller");
+  });
+  expect(() => settings.update(agent, {})).toThrow("no caller");
+  expect(() => settings.update(agent, {})).toThrow("Invalid settings");
+  expect(() => settings.update(agent, defaultSettings)).toThrow("Too many settings");
+  expect(agent.confirm).not.toHaveBeenCalled();
+  const pending = settings.update(agent, { worktreeSweep: true });
+  agent.check.mockImplementationOnce(() => {
+    throw new Error("turn over");
+  });
+  expect(apply).toThrow("turn over");
+  answer.reject(new Error("closed"));
+  await expect(pending).rejects.toThrow("closed");
+  expect(stored(db)).toEqual([]);
+  expect(agent.commit).not.toHaveBeenCalled();
+});
+
+test("a no-op does not publish, commit, log or ask", () => {
+  const { settings, agent, changes, logs, db } = proposal();
+  expect(settings.update(agent, { worktreeFolder: null, priceOverrides: [] })).toEqual({
+    updated: [],
+  });
+  expect(stored(db)).toEqual([]);
+  expect(changes).toEqual([]);
+  expect(logs).toEqual([]);
+  expect(agent.commit).not.toHaveBeenCalled();
+  expect(agent.confirm).not.toHaveBeenCalled();
+});
+
+test("the pending batch owns its price rows and logs only names on approval", async () => {
+  const { settings, agent, apply, answer, db, logs } = proposal();
+  settings.update("person", { agentSettingsAccess: "widened" });
+  logs.length = 0;
+  const values = { priceOverrides: [{ ...price }], defaultProjectTrust: "trusted" as const };
+  const pending = settings.update(agent, values);
+  values.priceOverrides[0]!.model = "different";
+  answer.resolve(apply());
+  expect(await pending).toEqual({ updated: ["defaultProjectTrust", "priceOverrides"] });
+  expect(stored(db)).toContainEqual({ name: "priceOverrides", value: JSON.stringify([price]) });
+  expect(logs).toEqual(["Set the setting defaultProjectTrust", "Set the setting priceOverrides"]);
+  expect(apply).toThrow("expired");
+  expect(agent.commit).toHaveBeenCalledOnce();
+});
+
+test("an earlier settlement cannot release or apply a later proposal", async () => {
+  const { settings, agent, apply, answer } = proposal();
+  const first = settings.update(agent, { worktreeSweep: true });
+  answer.resolve(apply());
+  const next = proposal();
+  const second = settings.update(next.agent, { worktreeSweep: false });
+  await first;
+  expect(apply).toThrow("expired");
+  expect(() => settings.update(agent, { worktreeSweep: false })).toThrow("already open");
+  next.answer.resolve(next.apply());
+  expect(await second).toEqual({ updated: ["worktreeSweep"] });
+});
+
+test("the decision expires even if the submitted value has already changed back", async () => {
+  const { settings, agent, apply, answer } = proposal();
+  const pending = settings.update(agent, { worktreeSweep: true });
+  settings.update("person", { worktreeSweep: true });
+  settings.update("person", { worktreeSweep: false });
+  expect(agent.confirm.mock.calls[0]![1].aborted).toBe(true);
+  expect(apply).toThrow("expired");
+  answer.reject(new Error("closed"));
+  await expect(pending).rejects.toThrow("closed");
+  expect(agent.commit).not.toHaveBeenCalled();
+});
+
+test("approval compares the latest stored values to the ones shown", async () => {
+  const { settings, agent, apply, answer, db } = proposal();
+  const pending = settings.update(agent, { worktreeFolder: "/requested" });
+  db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run("worktreeFolder", '"/other"');
+  settings.load();
+  expect(apply).toThrow("proposal changed");
+  answer.reject(new Error("closed"));
+  await expect(pending).rejects.toThrow("closed");
+  expect(agent.commit).not.toHaveBeenCalled();
+});
+
+test("a failed request can be retried and a changed approval cannot be reused", async () => {
+  const { settings, agent, answer, db } = proposal();
+  agent.confirm.mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  expect(() => settings.update(agent, { worktreeSweep: true })).toThrow("full");
+  const pending = settings.update(agent, { worktreeSweep: true });
+  const apply = agent.confirm.mock.calls[1]![2];
+  answer.resolve(apply(agent.commit));
+  await pending;
+  expect(stored(db)).toEqual([{ name: "worktreeSweep", value: "true" }]);
+  expect(() => apply(agent.commit)).toThrow("expired");
+});
+
+test("expired charges stay discarded when the clock moves back", async () => {
+  const { settings, agent } = proposal();
+  for (let i = 1; i <= 10; i++) await settings.update(agent, { worktreeIdleDays: i });
+  await settings.update(
+    { ...agent, session: "other", now: () => 3600000 },
+    { worktreeIdleDays: 11 },
+  );
+  expect(settings.update(agent, { worktreeIdleDays: 12 })).toEqual({
+    updated: ["worktreeIdleDays"],
+  });
+});
+
+test("each price field, its encoding, the result and the notice are checked before committing", () => {
+  for (const privateText of [
+    price.agent,
+    price.model,
+    JSON.stringify([price]),
+    '{"updated":["priceOverrides"]}',
+    "Changed the setting priceOverrides.",
+  ]) {
+    const { settings, agent, db } = proposal();
+    agent.scrub.mockImplementation((text) => (text === privateText ? "[secret]" : text));
+    expect(() => settings.update(agent, { priceOverrides: [price] })).toThrow("private text");
+    expect(agent.commit).not.toHaveBeenCalled();
+    expect(stored(db)).toEqual([]);
+  }
+});
+
+test.each(["input", "details"])(
+  "the approval %s is checked both before and after waiting",
+  async (part) => {
+    const { settings, agent, apply, answer } = proposal();
+    const protect = (text: string) =>
+      text.startsWith(part === "input" ? '[{"name":' : '{"kind":"approval"') ? "[secret]" : text;
+    agent.scrub.mockImplementation(protect);
+    expect(() => settings.update(agent, { worktreeSweep: true })).toThrow("private text");
+    expect(agent.confirm).not.toHaveBeenCalled();
+    agent.scrub.mockImplementation((text) => text);
+    const pending = settings.update(agent, { worktreeSweep: true });
+    agent.scrub.mockImplementation(protect);
+    expect(apply).toThrow("private text");
+    answer.reject(new Error("closed"));
+    await expect(pending).rejects.toThrow("closed");
+    expect(agent.commit).not.toHaveBeenCalled();
+  },
+);
+
+test("settings check live grants on reads, client updates and both sides of a decision", async () => {
+  let live = true;
+  const { settings, agent, answer, apply, changes, logs, db } = proposal(
+    (text) => live && text.includes("dummyValue"),
+  );
+  const values = { worktreeFolder: "/dummyValue" };
+  expect(() => settings.update("person", values)).toThrow("private text");
+  expect(() => settings.update(agent, values)).toThrow("private text");
+  expect(agent.confirm).not.toHaveBeenCalled();
+  live = false;
+  const pending = settings.update(agent, values);
+  live = true;
+  expect(apply).toThrow("private text");
+  answer.reject(new Error("closed"));
+  await expect(pending).rejects.toThrow("closed");
+  expect(stored(db)).toEqual([]);
+  expect(changes).toEqual([]);
+  expect(logs).toEqual([]);
+  live = false;
+  settings.update("person", values);
+  live = true;
+  expect(() => settings.read(agent.scrub)).toThrow("private text");
+  expect(() => settings.update(agent, { worktreeFolder: null })).toThrow("private text");
+});
+
+test("a client writing the same price does not invalidate a pending decision", async () => {
+  const { settings, agent, answer, apply } = proposal();
+  settings.update("person", { priceOverrides: [price] });
+  const pending = settings.update(agent, {
+    priceOverrides: [{ ...price, input: 2 }],
+    worktreeSweep: true,
+  });
+  settings.update("person", { priceOverrides: [{ ...price, cacheRead: -0 }] });
+  expect(agent.confirm.mock.calls[0]![1].aborted).toBe(false);
+  answer.resolve(apply());
+  expect(await pending).toEqual({ updated: ["priceOverrides", "worktreeSweep"] });
 });

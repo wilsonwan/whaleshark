@@ -1002,6 +1002,46 @@ describe("MCP sessions", () => {
 });
 
 describe("the token", () => {
+  test("settings exclude live grants from both the caller and other sessions", async () => {
+    const { server, url } = await startWithSink();
+    const client = await connect();
+    const project = await addProject(client);
+    const other = await startWithToolsMessage(client, project);
+    const session = await startSession(client, "fake", project);
+    await client.client.call("sessions.send", { session, text: "tools-secret" });
+    await waitForOpenRequests(client, session);
+    const own = sink.toolsMessages().at(-1)!.token;
+    const { client: writer } = await mcpClient(url, own);
+    const { client: reader } = await mcpClient(url, other.token);
+    const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+    try {
+      for (const model of [own, "prefix" + other.token + "suffix"]) {
+        const price = { agent: null, model, input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+        const reply = await writer.callTool({
+          name: "settings_update",
+          arguments: { values: { priceOverrides: [price] } },
+        });
+        expect(reply).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringMatching(/^not_allowed:/) }],
+        });
+        expect(db.prepare("SELECT count(*) AS total FROM settings").get()?.total).toBe(0);
+        const page = await reader.callTool({ name: "settings_read", arguments: {} });
+        const shown = JSON.stringify([
+          reply,
+          page,
+          await entityData(client, "settings", "machine"),
+          await timeline(client, session),
+          server.stdout(),
+          server.stderr(),
+        ]);
+        for (const token of [own, other.token]) expect(shown.includes(token)).toBe(false);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
   test("is found in no file, log, process argument or environment after tools-message", async () => {
     const { server } = await startWithSink();
     const client = await connect();

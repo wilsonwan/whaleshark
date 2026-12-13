@@ -60,6 +60,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       onStop: () => {},
       processes: new MemoryProcesses(),
       tools: {
+        containsToken: () => false,
         serve: (tools) => {
           options.onTools?.(tools);
           return {
