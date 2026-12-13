@@ -328,6 +328,7 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      allowPortForwardStreams: true,
       defaultPermissionMode: "full-access",
       defaultProjectTrust: "ask",
     });
@@ -490,6 +491,7 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      allowPortForwardStreams: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "ask",
     });
@@ -499,9 +501,13 @@ describe("requests, modes, trust and settings", () => {
       branchPrefix: "ws/",
       worktreeIdleDays: 14,
       worktreeSweep: false,
+      allowPortForwardStreams: true,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
     });
+    const before = source.getState()!.settings;
+    await source.updateSettings({ allowPortForwardStreams: false });
+    expect(changes.at(-1)!.settings).toEqual({ ...before, allowPortForwardStreams: false });
     const none = needingSource("approval", null).source;
     expect(none.getState()!.settings).toBeNull();
     expect(await none.updateSettings({ defaultPermissionMode: "ask" })).toMatchObject({

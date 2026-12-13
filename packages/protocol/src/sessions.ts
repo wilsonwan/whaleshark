@@ -24,7 +24,7 @@ import {
 } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
-import { copyResultSchema, sessionWorktreeStartSchema } from "./worktrees.ts";
+import { listedPathsSchema, copyResultSchema, sessionWorktreeStartSchema } from "./worktrees.ts";
 
 /** The longest message a user sends a session, in characters. */
 export const maxMessageLength = 100_000;
@@ -90,6 +90,14 @@ export const sessionsStartResultSchema = z.object({
   /** The new session. */
   session: sessionSchema,
   copied: copyResultSchema.optional(),
+});
+
+export const moveToWorktreeResultSchema = z.object({
+  session: sessionSchema,
+  moved: z.object({ paths: safeCount(), untrackedBytes: safeCount() }),
+  copied: copyResultSchema,
+  left: listedPathsSchema,
+  submodules: listedPathsSchema,
 });
 
 export const sessionsSwitchAgentParamsSchema = z.object({

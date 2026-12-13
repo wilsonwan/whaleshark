@@ -182,6 +182,7 @@ export const errorCode = {
   gitBusy: "git_busy",
   /** Git ran and failed for a reason with no code of its own. */
   gitFailed: "git_failed",
+  changed: "changed",
   /** A merge, rebase, cherry-pick, revert or bisect is in progress, or files are conflicted. */
   operationInProgress: "operation_in_progress",
   /** The HEAD is detached, for a pull or a push. */

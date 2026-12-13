@@ -1,3 +1,5 @@
+import { forgetCorrections } from "./learning";
+import { editSpans, type Span } from "./spans";
 import type { Bar } from "./dictate";
 import type { Attachment, AttachmentKind } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
@@ -34,10 +36,20 @@ export function readyFiles(chips: readonly Chip[]) {
   return chips.flatMap((chip) => (chip.state === "ready" ? [chip.file] : []));
 }
 
+export interface Insertion {
+  original: string;
+  originalSpans: readonly Span[];
+  start: number;
+  end: number;
+  caret: number;
+  scroll: number;
+}
+
 interface DraftState {
+  spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
-  insertion?: { original: string; start: number; end: number; caret: number; scroll: number };
+  insertion?: Insertion;
   text: string;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];
@@ -45,7 +57,7 @@ interface DraftState {
 }
 
 export class Draft {
-  #state: DraftState = { text: "", taking: null, chips: [], failure: null };
+  #state: DraftState = { spans: [], text: "", taking: null, chips: [], failure: null };
   #announcement = 0;
   #listeners = new Set<() => void>();
 
@@ -72,7 +84,10 @@ export class Draft {
   update(change: Partial<DraftState>) {
     this.#state = {
       ...this.#state,
-      ...(change.text !== undefined && { insertion: undefined }),
+      ...(change.text !== undefined && {
+        insertion: undefined,
+        spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
+      }),
       ...change,
     };
     for (const listener of this.#listeners) listener();
@@ -118,6 +133,10 @@ export function draftFor(session: string, machine: string) {
     sessions.set(session, draft);
   }
   return draft;
+}
+
+export function isCurrentDraft(machine: string, session: string, draft: Draft) {
+  return drafts.get(machine)?.get(session) === draft;
 }
 
 export function sessionDraft(source: SessionSource, session: string) {
@@ -167,9 +186,11 @@ export function dropMachineUploads(machine: string) {
 export function forgetMachineDrafts(machine: string) {
   dropMachineUploads(machine);
   drafts.delete(machine);
+  forgetCorrections(machine);
 }
 
 export function resetDrafts() {
   for (const machine of drafts.keys()) dropMachineUploads(machine);
   drafts.clear();
+  forgetCorrections();
 }

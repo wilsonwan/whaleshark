@@ -1,6 +1,12 @@
 import type { PermissionMode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 
+export class DeliveryBlockedByMove extends MethodError {
+  constructor() {
+    super("session_busy", "A move is in progress in this folder.");
+  }
+}
+
 export const scheduleDelivery = Symbol("schedule");
 
 export interface Scheduled {

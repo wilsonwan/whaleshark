@@ -180,6 +180,8 @@ export interface AdapterTools {
 
 /** A session as an adapter holds it. */
 export interface AdapterSession {
+  /** A session shutting down that must be replaced before another turn. */
+  readonly closing?: boolean;
   /**
    * Starts a turn with the user's text and the message's attachments, in the order sent. The
    * server calls it only when no turn runs, and with attachments only of the kinds the adapter's

@@ -1,3 +1,4 @@
+import type { DesktopBrowser } from "../browser/desktop";
 import { forgetMachineDrafts } from "../composer/drafts";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
@@ -9,6 +10,7 @@ export interface MachinesState {
 
 export interface MachinesStore {
   sample?: boolean;
+  sampleBrowser?: DesktopBrowser;
   desktop: DesktopMachines;
   get(): MachinesState;
   subscribe(listener: () => void): () => void;

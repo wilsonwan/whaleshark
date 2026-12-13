@@ -54,6 +54,21 @@ function listing(
   );
 }
 
+test("model listing authenticates with the fixed metadata and removes the session", async () => {
+  const adapter = acpAdapter(
+    { ...hooks, authMethod: "silent", authMeta: { headless: true } },
+    {
+      locate: () =>
+        acpStandIn({ listing: "auth-meta", capabilities: ["conversation", "delete", "close"] }),
+      versions: acpVersions,
+    },
+  );
+  expect(
+    await adapter.listModels({ env: env(), signal: new AbortController().signal }),
+  ).toHaveLength(4);
+  expect(readdirSync(history())).toEqual([]);
+});
+
 test.each(["private", "flat", "ordinary"])(
   "isolated %s listing is shared, removed and cached for ten minutes",
   async (script) => {
