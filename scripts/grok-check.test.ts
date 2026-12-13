@@ -15,6 +15,13 @@ test.each([
   [false, "usage-auto"],
   [false, "new-auto"],
   [true, "new-auto"],
+  [true, "unasked"],
+  [true, "mixed"],
+  [true, "other"],
+  [true, "wrong"],
+  [true, "ignores-denial"],
+  [false, "command-edit"],
+  [false, "unchanged"],
   [false, "new-plan"],
   [true, "new-plan"],
   [true, "first-plan"],
@@ -47,6 +54,12 @@ test.each([
     await executable(
       "grok",
       `echo "$*" >> "$HOME/commands"
+${script === "unasked" || script === "other" ? "export STAND_IN_UNASKED=1" : ""}
+${script === "other" ? "export STAND_IN_OTHER=1" : ""}
+${script === "mixed" ? "export STAND_IN_MIXED=1" : ""}
+${script === "ignores-denial" ? "export STAND_IN_IGNORES_DENIAL=1" : ""}
+${script === "command-edit" || script === "unchanged" ? "export STAND_IN_COMMAND_EDIT=1" : ""}
+${script === "unchanged" ? "export STAND_IN_UNCHANGED=1" : ""}
 exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInVersion}" 0 ${capabilities} "$@"`,
     );
     expect(checkedAgents.grok.configFiles).toEqual([]);
@@ -66,7 +79,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       out: (l) => lines.push(l),
       answer: async ({ details }) => {
         if (details.kind !== "approval") throw new Error("unexpected question");
-        const allow = !details.title.includes("denied");
+        const allow = script === "wrong" || !details.title.includes("denied");
         return { kind: "approval", choice: details.choices.find((c) => c.allows === allow)!.id };
       },
     });
@@ -85,6 +98,33 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(lines.every((l) => l.length <= 600)).toBe(true);
       return;
     }
+    if (["unasked", "mixed", "other", "wrong", "ignores-denial"].includes(script)) {
+      expect(exit, report).toBe(["unasked", "mixed"].includes(script) ? 0 : 1);
+      for (const step of ["approval", "denial", "approve command", "deny command"]) {
+        expect(report).toContain(
+          (script === "other" ? "FAIL" : "pass") + "  " + step + " tool kind",
+        );
+        if (
+          script === "other" ||
+          script === "unasked" ||
+          (script === "mixed" && !step.includes("command"))
+        )
+          expect(report).toContain(
+            "unverified  " + step + ": Grok Build asked for nothing in auto",
+          );
+        else if (script !== "mixed" && step.startsWith("den"))
+          expect(report).toContain("FAIL  " + step + ":");
+        else expect(report).toContain("pass  " + step + ":");
+      }
+      return;
+    }
+    if (script === "command-edit" || script === "unchanged") {
+      expect(exit, report).toBe(script === "unchanged" ? 1 : 0);
+      expect(report).toContain((script === "unchanged" ? "FAIL" : "pass") + "  turn 4: an edit");
+      if (script === "command-edit")
+        expect(report).toContain("the agent used a command, not its file editing tool");
+      return;
+    }
     if (script === "full-pricing" || script === "auto-refused") {
       expect(exit, report).toBe(1);
       expect(report).toContain(
@@ -92,6 +132,8 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
           (script === "full-pricing" ? "default, admitted" : "an unknown policy, refused"),
       );
       expect(report).toContain("arguments full-access, permissionMode bypassPermissions, admitted");
+      if (script === "auto-refused" && !approvals)
+        expect(report).toContain("switch auto to full access: skipped");
       if (script === "full-pricing") {
         expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
         expect(report.match(/FAIL  /gu)).toHaveLength(1);
@@ -132,6 +174,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     );
     if (script === "resume-plan") {
       expect(report).toContain("pass  turn 1: a reply");
+      expect(report).toContain("FAIL  switch auto to full access: mode-other");
       expect(report).toContain("session/resume: failed (mode-other)");
       expect(report).toContain("unsupported  HTTP MCP tools");
       return;
@@ -149,8 +192,10 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(commands.filter((c) => c.startsWith("agent "))).toEqual([
         "agent --no-leader --model test-model stdio",
         "agent --always-approve --no-leader --model test-model stdio",
-        "agent --no-leader --model test-model stdio",
+        "agent --always-approve --no-leader --model test-model stdio",
+        "agent --always-approve --no-leader --model test-model stdio",
       ]);
+      expect(report).toContain("pass  switch auto to full access");
     }
     expect(report).toContain(
       "arguments auto, permissionMode " +
@@ -196,6 +241,7 @@ function exchanges(path: string, fault = "") {
     entries.push({ session: "one", direction, message });
   for (const method of ["session/new", path]) {
     const fresh = method === "session/new";
+    const full = !fresh && fault === "full";
     const sessionId = "s";
     const capabilities =
       path === "session/load" || (fault === "unadvertised" && !fresh) ? {} : { resume: {} };
@@ -216,7 +262,10 @@ function exchanges(path: string, fault = "") {
     add("to", {
       method,
       id: 2,
-      params: { ...(!fresh && { sessionId }), _meta: grok.opening!.metadata("[private]", "auto") },
+      params: {
+        ...(!fresh && { sessionId }),
+        _meta: grok.opening!.metadata("[private]", full ? "full-access" : "auto"),
+      },
     });
     const event = {
       method: "_x.ai/hooks/event",
@@ -224,7 +273,7 @@ function exchanges(path: string, fault = "") {
         sessionId,
         hookCallbackId: "[private]",
         hookEventName: "session_start",
-        permissionMode: "default",
+        permissionMode: full ? "bypassPermissions" : "default",
       },
     };
     add("from", event);
@@ -255,6 +304,15 @@ function exchanges(path: string, fault = "") {
 function transcript(path: string, fault = "") {
   return grokReport(exchanges(path, fault), "one")[0].passed;
 }
+
+test("the replacement needs a new initialization, full access and a prompt", () => {
+  const entries = exchanges("session/resume", "full");
+  const verify = (log: AcpLogged[]) => grokReport(log, "one", true, "auto", true)[0].passed;
+  expect(verify(exchanges("session/resume"))).toBe(false);
+  expect(verify(entries)).toBe(true);
+  expect(verify(entries.filter((_, index) => index !== 6))).toBe(false);
+  expect(verify(entries.slice(0, -1))).toBe(false);
+});
 
 test("an interrupted check distinguishes the reply, confirmed policy and prompt", () => {
   const entries = exchanges("session/load");
@@ -308,7 +366,7 @@ test("only identical repeated starts confirm the opening", () => {
   expect(transcript("session/resume", "different")).toBe(false);
 });
 
-test("unavailable auto fails all four Grok Build approval decisions", async () => {
+test("unavailable auto skips all four Grok Build approval decisions", async () => {
   const call = async (method: string) => {
     switch (method) {
       case "directory.subscribe":
@@ -345,7 +403,7 @@ test("unavailable auto fails all four Grok Build approval decisions", async () =
       launched: () => false,
     },
   );
-  expect(results.filter((r) => !r.passed).map((r) => r.name)).toEqual([
+  expect(results.filter((r) => r.skipped && r.passed).map((r) => r.name)).toEqual([
     "approval",
     "denial",
     "approve command",

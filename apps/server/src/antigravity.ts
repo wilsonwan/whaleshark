@@ -17,6 +17,11 @@ export const antigravity: AcpHooks = {
   images: true,
   models: true,
   inspectLevels: true,
+  forget: {
+    args: ["conversations", "clean", "--yes"],
+    accepts: (id) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(id),
+    afterExit: { notFound: (id) => 'Error: conversation "' + id + '" not found' },
+  },
   reopenMode: (mode) =>
     mode === "ask"
       ? {

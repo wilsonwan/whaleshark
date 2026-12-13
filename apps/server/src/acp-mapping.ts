@@ -221,7 +221,7 @@ export class AcpMapping {
       unchanged:
         this.#completeHistory &&
         !this.#past.has(key) &&
-        (!existing || (!existing.reviewed && sameAction(existing, stored))),
+        (!existing || (!existing.reviewed && sameAction(existing, stored, fields))),
       meta: stored.meta,
       subject: stored.obscured ? undefined : approvalSubject(call, tool, this.#hooks.commandField),
     };
@@ -446,7 +446,7 @@ export class AcpMapping {
     const others = this.#kept - (existing?.size ?? 0);
     const room = this.#roomBeside(others);
     const merged = cutCall(merge(existing, fields, this.#parseContent(fields, existing)), room);
-    const same = existing && sameAction(existing, merged);
+    const same = existing && sameAction(existing, merged, fields);
     const trustOnly = permission === "trust" && (!existing || existing.trustOnly);
     if (permission && same && existing.trustOnly === trustOnly) {
       existing.reviewed = true;
@@ -483,13 +483,10 @@ export class AcpMapping {
     return Math.max(minUnitsPerCall, maxUnitsOfOpenCalls - others) / 2;
   }
 
-  /** The server drops a change of an item's tool kind, so an item keeps the kind it was added with. */
   #showTool(id: string, stored: StoredCall, mapped: Tool, room: number, final = false): void {
     const { shown } = stored;
     let tool = mapped;
-    if (shown !== undefined && shown.kind !== mapped.kind) {
-      tool = shown.kind === "other" ? otherTool(stored) : shown;
-    }
+    if (shown && shown.kind !== "other" && shown.kind !== mapped.kind) tool = shown;
     const content = toolContent(tool, stored.call.status, Math.min(room, maxContentBytes));
     if (stored.denied && (content.status === "failed" || final)) content.status = "declined";
     stored.shown = content.tool;
@@ -533,7 +530,7 @@ export class AcpMapping {
   ): ParsedContent | undefined {
     const { content } = fields;
     if (content === undefined) return undefined;
-    const kind = fields.kind ?? existing?.call.kind ?? null;
+    const kind = existing?.call.kind ?? fields.kind ?? null;
     const parts: string[] = [];
     const changes: FileChange[] = [];
     let omitted = 0;
@@ -684,12 +681,12 @@ function parseOutput(raw: unknown): { output: AcpToolCall["output"]; cut: boolea
   return { output: { json: ownString(kept), exitCode }, cut: kept.length < text.length };
 }
 
-function sameAction(before: StoredCall, after: StoredCall): boolean {
+function sameAction(before: StoredCall, after: StoredCall, fields: ToolCallFields): boolean {
   const a = before.call;
   const b = after.call;
   return (
     !after.obscured &&
-    a.kind === b.kind &&
+    a.kind === (fields.kind ?? b.kind) &&
     a.name === b.name &&
     a.title === b.title &&
     a.input.json === b.input.json &&
@@ -713,7 +710,7 @@ function merge(
     call: {
       title: text(fields.title) ?? before?.title ?? "",
       name: text(fields.name) ?? before?.name ?? null,
-      kind: fields.kind ?? before?.kind ?? null,
+      kind: before?.kind ?? fields.kind ?? null,
       status: fields.status ?? before?.status ?? "pending",
       input: input?.input ?? before?.input ?? { json: null, command: null, query: null, url: null },
       output: output?.output ?? before?.output ?? { json: null, exitCode: null },

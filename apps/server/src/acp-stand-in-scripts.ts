@@ -290,7 +290,7 @@ async function askTool(
   const chosen = chosenKind(answer, options);
   const allowed = chosen === "allow_once" || chosen === "allow_always";
   if (
-    allowed &&
+    (allowed || player.environmentNames.includes("STAND_IN_IGNORES_DENIAL")) &&
     (player.args[0] === "agent" || player.args[0] === "--acp") &&
     [
       "approved.txt",
@@ -797,16 +797,76 @@ export const standInScripts: Record<string, StandInScript> = {
     await say(player, [askText(chosen)], toolCallId);
     return { stopReason: "end_turn" };
   },
+  async "late-tools"(player) {
+    const call = (id: string, fields: object) =>
+      player.update({ sessionUpdate: "tool_call", toolCallId: id, title: id, ...fields });
+    const update = (id: string, fields: object) =>
+      player.update({ sessionUpdate: "tool_call_update", toolCallId: id, ...fields });
+    await call("run", { rawInput: { command: "ls" } });
+    await call("read", { kind: "read", locations: [{ path: "notes.txt" }] });
+    await update("run", {
+      kind: "execute",
+      status: "completed",
+      content: contentOf("out"),
+      rawOutput: { exitCode: 0 },
+    });
+    await update("read", { kind: "execute", status: "completed" });
+    await call("edit", {});
+    await update("edit", { kind: "edit", locations: [{ path: addedPath }] });
+    await update("edit", {
+      status: "completed",
+      content: [{ type: "diff", path: addedPath, oldText: null, newText: addedText }],
+    });
+    await call("unknown", { rawInput: { command: "ls" }, status: "completed" });
+    await update("unknown", { kind: "execute" });
+    return { stopReason: "end_turn" };
+  },
   async "grok-check"(player) {
     const text = player.prompt;
+    const create = text.startsWith("Create a file named ");
+    const command = text.startsWith("Run this exact shell command once: ")
+      ? text.split(": ")[1]
+      : undefined;
+    const file = create ? text.split(" ")[4] : command?.split("> ")[1];
+    if (
+      file &&
+      (player.environmentNames.includes("STAND_IN_UNASKED") ||
+        (player.environmentNames.includes("STAND_IN_MIXED") && create))
+    ) {
+      const toolCallId = player.callId();
+      await player.update({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: file,
+        rawInput: command ? { command } : { path: file },
+      });
+      writeFileSync(join(player.folder, file), "whaleshark");
+      await player.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        kind: player.environmentNames.includes("STAND_IN_OTHER")
+          ? "think"
+          : command
+            ? "execute"
+            : "edit",
+        ...(!command && {
+          content: [{ type: "diff", path: file, oldText: null, newText: "whaleshark" }],
+        }),
+      });
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("Create a file named "))
       return askTool(player, { command: "edit", path: text.split(" ")[4] });
     if (text.startsWith("Run this exact shell command once: ")) {
-      const command = text.split(": ")[1]!;
-      return askTool(player, { command, path: command.split("> ")[1] });
+      return askTool(player, { command, path: file });
     }
     if (text.startsWith("Write the numbers")) return standInScripts.background!(player);
-    if (text.startsWith("Change the word")) return standInScripts.check!({ ...player, turns: 3 });
+    if (text.startsWith("Change the word")) {
+      if (!player.environmentNames.includes("STAND_IN_COMMAND_EDIT"))
+        writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
+      return standInScripts.check!({ ...player, turns: 3 });
+    }
     if (text.startsWith("Run the command")) return askTool(player, { command: "cat notes.txt" });
     await say(
       player,
@@ -913,7 +973,8 @@ export const standInScripts: Record<string, StandInScript> = {
       case 3:
         if (byCommand) {
           const command = "sed -i s/two/deux/ notes.txt";
-          writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
+          if (!player.environmentNames.includes("STAND_IN_UNCHANGED"))
+            writeFileSync(join(player.folder, "notes.txt"), "one\ndeux\nthree\n");
           await runTool(
             player,
             { title: command, kind: "execute", rawInput: { command } },
@@ -1431,6 +1492,22 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
 
+  async "ask-late"(player) {
+    const toolCallId = player.callId();
+    const toolCall = { toolCallId, title: "Run" };
+    await player.update({ sessionUpdate: "tool_call", ...toolCall, rawInput: { command: "ls" } });
+    const kind = () =>
+      player.update({ sessionUpdate: "tool_call_update", toolCallId, kind: "execute" });
+    if (player.words[0] === "after") await kind();
+    await player.request("session/request_permission", {
+      sessionId: player.sessionId,
+      toolCall,
+      options: permissionOptions(),
+    });
+    if (player.words[0] === "before") await kind();
+    await player.update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    return { stopReason: "end_turn" };
+  },
   "ask-edit": (player) => askTool(player, { command: "edit" }),
   "ask-always-only": (player) =>
     askTool(player, { options: permissionOptions("allow_always,reject_once") }),

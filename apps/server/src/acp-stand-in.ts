@@ -150,6 +150,37 @@ if (hookArgs[0] === "login" && hookArgs[1] === "--status") {
 
 const conversation = check || capabilities.has("conversation");
 const listing = [...capabilities].find((value) => value.startsWith("listing-"))?.slice(8);
+if (hookArgs[0] === "conversations") {
+  const id = hookArgs[3];
+  writeFileSync(join(homedir(), "cleanup-args"), JSON.stringify(hookArgs));
+  if (
+    hookArgs.length !== 4 ||
+    hookArgs[1] !== "clean" ||
+    hookArgs[2] !== "--yes" ||
+    !id ||
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id)
+  )
+    process.exit(2);
+  if (listing === "hang-clean") await untilReleased(join(homedir(), "release-clean"));
+  if (listing === "record" && !existsSync(join(homedir(), "exited"))) process.exit(2);
+  const path = join(sessionsFolder, id);
+  if (listing === "absent" && existsSync(path)) unlinkSync(path);
+  if (
+    !existsSync(path) ||
+    listing === "wrong-id" ||
+    listing === "wrong-code" ||
+    listing === "extra"
+  ) {
+    const missing = listing === "wrong-id" ? crypto.randomUUID() : id;
+    process.stderr.write(
+      'Error: conversation "' + missing + '" not found\n' + (listing === "extra" ? "failed" : ""),
+      () => process.exit(listing === "wrong-code" ? 2 : 1),
+    );
+    await new Promise(() => {});
+  }
+  unlinkSync(path);
+  process.exit(0);
+}
 if (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") {
   const id = hookArgs[1] ?? "";
   if (!safeId(id) || (hookArgs[0] === "forget" && turnsOf(id) !== 0)) process.exit(1);
@@ -350,7 +381,7 @@ function modeState(): Record<string, unknown> {
 function createSession(): string {
   mkdirSync(sessionsFolder, { recursive: true });
   for (let number = readdirSync(sessionsFolder).length + 1; ; number++) {
-    const id = standInSessionId(number);
+    const id = agy && listing !== "bad-id" ? crypto.randomUUID() : standInSessionId(number);
     try {
       writeFileSync(join(sessionsFolder, id), copilot ? "" : "0", { flag: "wx" });
       return id;
@@ -826,14 +857,21 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           embeddedContext: false,
         },
         mcpCapabilities: { http: capabilities.has("http"), sse: false },
-        sessionCapabilities: {
-          ...(listing === "retained" || listing === "private" || listing === "cursor"
-            ? { list: {} }
-            : {}),
-          ...(capabilities.has("delete") && startScript !== "no-delete" ? { delete: {} } : {}),
-          ...(capabilities.has("resume") ? { resume: {} } : {}),
-          ...(capabilities.has("close") || capabilities.has("deaf-close") ? { close: {} } : {}),
-        },
+        sessionCapabilities:
+          agy && capabilities.has("resume") && capabilities.has("close")
+            ? { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {}, fork: {} }
+            : {
+                ...(listing === "retained" || listing === "private" || listing === "cursor"
+                  ? { list: {} }
+                  : {}),
+                ...(!agy && capabilities.has("delete") && startScript !== "no-delete"
+                  ? { delete: {} }
+                  : {}),
+                ...(capabilities.has("resume") ? { resume: {} } : {}),
+                ...(capabilities.has("close") || capabilities.has("deaf-close")
+                  ? { close: {} }
+                  : {}),
+              },
       },
       authMethods:
         grok || startScript?.startsWith("auth-") || listing === "auth-meta"
@@ -865,6 +903,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (
       !sessionId ||
       !safeId(sessionId) ||
+      agy ||
       !capabilities.has("delete") ||
       startScript === "refuse-delete"
     )
@@ -1091,6 +1130,8 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     void play(id, sessionId, message, blocks);
   } else if (method === "session/close") {
     if (knownSession(params) === undefined) return sessionNotFound(id);
+    if (agy && listing === "record")
+      writeFileSync(join(homedir(), "closed"), String(params?.sessionId));
     if (!capabilities.has("deaf-close")) await respond(id, listing === "bad-close" ? [] : {});
   } else {
     await fail(id, -32601, `The stand-in does not know ${method}`);
@@ -1130,6 +1171,10 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
+if (agy && listing === "record") {
+  process.once("SIGTERM", () => process.exit(0));
+  process.once("exit", () => writeFileSync(join(homedir(), "exited"), ""));
+}
 if (startScript === "start-hold-exit") {
   process.on("SIGTERM", () => writeFileSync(join(process.cwd(), "closing"), ""));
   void untilReleased().then(() => process.exit(0));

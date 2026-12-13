@@ -32,7 +32,7 @@ export interface AcpToolCall {
 
 /**
  * Returns a tool within the item model, or undefined to keep `mapped`. It holds no state. An item
- * keeps the tool kind it was added with, so a later call of the hook cannot change it.
+ * can change from other to a specific tool kind once.
  */
 export type AcpToolHook = (call: AcpToolCall, mapped: Tool) => Tool | undefined;
 
@@ -88,7 +88,11 @@ export interface AcpHooks {
   readonly reopenMode?: AgentAdapter["reopenMode"];
   readonly sessionModelDefaults?: boolean;
   readonly defaults?: { model: string; level: (model: string) => string | null | undefined };
-  readonly forget?: { args: readonly string[]; accepts: (id: string) => boolean };
+  readonly forget?: {
+    args: readonly string[];
+    accepts: (id: string) => boolean;
+    afterExit?: { notFound: (id: string) => string };
+  };
   readonly compactCommand?: string;
   readonly promptTokens?: (
     result: unknown,

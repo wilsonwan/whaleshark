@@ -587,7 +587,7 @@ describe("a turn of Antigravity", () => {
     const references = run.events.filter((event) => event.type === "reference");
     expect(references).toHaveLength(1);
     expect(references[0]).toMatchObject({
-      reference: expect.stringMatching(/^stand-in-session-\d+$/u),
+      reference: expect.stringMatching(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u),
     });
     expect(run.events.filter((e) => e.type === "turn-ended")).toEqual([
       { type: "turn-ended", outcome: "done" },
@@ -1029,9 +1029,43 @@ describe("stopping a turn of Antigravity", () => {
   });
 });
 
+test.each(["record", "bad-id", "absent", "wrong-id", "wrong-code", "extra", "hang-clean"])(
+  "Antigravity removes the listing session before any turn: %s",
+  async (listing) => {
+    const clock = new TestClock();
+    const adapter = acpAdapter(antigravity, {
+      locate: () => acpStandIn({ listing }),
+      clock,
+      versions: acpVersions,
+    });
+    const result = adapter.listModels({ env: env(), signal: new AbortController().signal });
+    const args = join(home, "cleanup-args");
+    if (listing === "record" || listing === "absent") {
+      expect(await result).toHaveLength(8);
+      expect(readdirSync(join(home, ".acp-stand-in"))).toEqual([]);
+      if (listing === "record")
+        expect(JSON.parse(readFileSync(args, "utf8"))).toEqual([
+          "conversations",
+          "clean",
+          "--yes",
+          readFileSync(join(home, "closed"), "utf8"),
+        ]);
+    } else {
+      if (listing === "hang-clean") {
+        await vi.waitFor(() => expect(existsSync(args)).toBe(true), wait);
+        clock.advance(9999);
+        expect(clock.pending).toBe(1);
+        clock.advance(1);
+      }
+      await expect(result).rejects.toThrow(/could not list/);
+      expect(existsSync(args)).toBe(listing !== "bad-id");
+    }
+  },
+);
+
 test("Antigravity lists, confirms and keeps the selected model and level across mode changes", async () => {
   const run = await openWith(antigravity, {
-    program: acpStandIn({ capabilities: ["resume", "close", "delete"] }),
+    program: acpStandIn(),
   });
   const models = await run.adapter.listModels({ env: env(), signal: new AbortController().signal });
   expect(models).toHaveLength(8);
@@ -1065,7 +1099,7 @@ test("Antigravity lists, confirms and keeps the selected model and level across 
 
 test("Antigravity omits invalid level ids from the picker", async () => {
   const run = await openWith(antigravity, {
-    program: acpStandIn({ listing: "invalid-level", capabilities: ["delete", "close"] }),
+    program: acpStandIn({ listing: "invalid-level" }),
   });
   const models = await run.adapter.listModels({ env: env(), signal: new AbortController().signal });
   expect(models[0]).toMatchObject({
@@ -1122,7 +1156,7 @@ test("Antigravity stand-in creates a differently named file without permission",
 
 test("Antigravity checks levels on the selected model", async () => {
   const picker = await openWith(antigravity, {
-    program: acpStandIn({ listing: "target-level", capabilities: ["close", "delete"] }),
+    program: acpStandIn({ listing: "target-level" }),
   });
   const models = await picker.adapter.listModels({
     env: env(),

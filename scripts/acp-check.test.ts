@@ -19,6 +19,7 @@ import { antigravity } from "../apps/server/src/antigravity.ts";
 import type { Agent, ItemContent, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   runAcpCheck,
+  modelListFailure,
   changedWord,
   checkAgentsList,
   checkCommand,
@@ -38,6 +39,16 @@ import {
   toolCallShapes,
   type AcpLogged,
 } from "./acp-check.ts";
+
+test("model list errors use a bounded public reason", () => {
+  const privateText = "token=" + "x".repeat(201);
+  expect(modelListFailure(new Error(privateText))).toBe("model list: the agent is unavailable");
+  expect(
+    modelListFailure(
+      new Error("The agent did not list its models within 30 seconds" + privateText),
+    ),
+  ).toBe("model list: the listing timed out");
+});
 
 const time = "2026-01-01T00:00:00.000Z";
 const json = (value: unknown) => JSON.stringify(value);
@@ -939,7 +950,19 @@ describe("the tools and titles check", () => {
   });
 });
 
-test.each(["base", "pinned", "approvals", "unknown", "usage", "no-auto", "no-grant"])(
+test.each([
+  "base",
+  "pinned",
+  "approvals",
+  "unknown",
+  "usage",
+  "no-auto",
+  "no-grant",
+  "listing-failed",
+  "unpinned-failed",
+  "approvals-failed",
+  "usage-failed",
+])(
   "Antigravity check with the stand-in: %s",
   async (scenario) => {
     const home = mkdtempSync(join(tmpdir(), "a-"));
@@ -951,21 +974,21 @@ test.each(["base", "pinned", "approvals", "unknown", "usage", "no-auto", "no-gra
       executable(join(home, "env"), 'exec /usr/bin/env "$@"');
       executable(
         join(home, "agy"),
-        `${scenario === "no-grant" ? "export STAND_IN_PREAUTHORISED=1\n" : ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,delete,record-model${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
+        `${scenario === "no-grant" ? "export STAND_IN_PREAUTHORISED=1\n" : ""}exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" ${acpStandInVersion} 0 resume,close,check,image,record-model${scenario.endsWith("-failed") ? ",listing-wrong-code" : ""}${scenario === "no-auto" ? ",no-auto" : ""} "$@"`,
       );
       const lines: string[] = [];
       const selected = scenario === "unknown" ? "unknown" : "claude-sonnet-5-5";
       const exit = await runAcpCheck({
         agent: "antigravity",
         root: home,
-        approvals: scenario === "approvals" || scenario === "no-auto",
-        usage: scenario === "usage",
+        approvals: scenario.startsWith("approvals") || scenario === "no-auto",
+        usage: scenario.startsWith("usage"),
         env: {
           HOME: home,
           PATH: home,
           SHELL: shell,
           TMPDIR: home,
-          ...(scenario !== "base" && { CHECK_MODEL: selected }),
+          ...(scenario !== "base" && scenario !== "unpinned-failed" && { CHECK_MODEL: selected }),
         },
         out: (line) => lines.push(line),
         timing: { turnMs: 8000, stopMs: 4000 },
@@ -979,6 +1002,21 @@ test.each(["base", "pinned", "approvals", "unknown", "usage", "no-auto", "no-gra
       });
       const report = lines.join("\n");
       const log = join(home, "prompt-models");
+      if (scenario.endsWith("-failed")) {
+        expect(exit, report).toBe(0);
+        expect(report).toContain("model list: Whaleshark could not list");
+        const step =
+          scenario === "usage-failed"
+            ? "Short turn"
+            : scenario === "approvals-failed"
+              ? "deny command"
+              : "turn 4: an edit";
+        expect(report).toContain("unverified  " + step + ": model list:");
+        expect(report).not.toMatch(/FAIL|not offered|pass  /u);
+        expect(lines.every((l) => l.length <= 200)).toBe(true);
+        expect(existsSync(log)).toBe(false);
+        return;
+      }
       if (scenario === "unknown") {
         expect(exit, report).toBe(1);
         expect(report).toContain("not offered");
@@ -997,7 +1035,7 @@ test.each(["base", "pinned", "approvals", "unknown", "usage", "no-auto", "no-gra
         return;
       }
       if (scenario === "no-auto") {
-        expect(exit, report).toBe(1);
+        expect(exit, report).toBe(0);
         expect(report).toContain("unverified  auto command: auto was refused at launch");
         expect(report).not.toContain("FAIL  auto command");
         expect(ids).toHaveLength(4);

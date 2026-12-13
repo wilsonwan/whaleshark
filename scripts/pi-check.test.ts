@@ -222,7 +222,7 @@ test.each([
         if (name !== "compaction") return;
         if (setup === "timeout") throw new Error("wait expired");
         if (setup === "idle") vi.spyOn(view, "state", "get").mockReturnValueOnce("idle");
-        if (setup === "state" || setup === "failed")
+        if (setup === "state" || setup === "failed" || setup === "broken")
           vi.spyOn(view, "state", "get").mockReturnValueOnce("error");
         const after = view.itemsAfter.bind(view);
         vi.spyOn(view, "itemsAfter").mockImplementationOnce((seq) => {
@@ -245,7 +245,12 @@ test.each([
               return [{ ...item, status: "failed", error: "Nothing to compact" }];
             case "broken":
               return [
-                { ...item, status: "failed", error: "provider unavailable\n" + "x".repeat(201) },
+                {
+                  ...item,
+                  status: "failed",
+                  error:
+                    "provider unavailable\ntoken=private " + "x".repeat(43) + " retry".repeat(40),
+                },
               ];
             default:
               return [item];
@@ -287,7 +292,7 @@ test.each([
         store: join(home, "pi-sessions"),
       });
       if (expected) {
-        const skipped = ["before", "after", "refused", "idle"].includes(setup);
+        const skipped = ["before", "after", "refused", "idle", "failed"].includes(setup);
         if (skipped) await run;
         else await expect(run).rejects.toThrow("conversation check failed");
         const verdict = lines.at(-5)!;
@@ -296,7 +301,10 @@ test.each([
         );
         expect(verdict).toContain(expected);
         expect(verdict).not.toContain("\n");
-        if (setup === "broken") expect(verdict).toHaveLength(200);
+        if (setup === "broken") {
+          expect(verdict).toHaveLength(200);
+          expect(verdict).not.toMatch(/private|x{43}/u);
+        }
         expect(lines.slice(-4)).toEqual([
           "Reply model Reason",
           "Context 200 of 2000",

@@ -163,6 +163,20 @@ test.each([
   expect(mapping.permission({ toolCallId: "id" }, false)?.meta).toEqual(meta);
 });
 
+test("a conflicting kind keeps the command on display but changes the permission decision", () => {
+  const { update, mapping, events } = running();
+  update(command("ls"));
+  expect(mapping.permission({ toolCallId: "id", kind: "edit" }, false)).toMatchObject({
+    unchanged: false,
+    subject: { kind: "command", command: "ls" },
+  });
+  update({ kind: "edit" });
+  expect(events.at(-1)).toMatchObject({
+    type: "item-changed",
+    content: { tool: { kind: "command", command: "ls" } },
+  });
+});
+
 test("an unchanged action can be approved after a progress update", async () => {
   const { ask, update, requests } = running();
   const { item, reply } = ask(command("ls"));

@@ -6,7 +6,7 @@ import {
 } from "../apps/server/src/acp-opening.ts";
 import { readInitialize, readId } from "../apps/server/src/acp-answers.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { isFields, oneLine, type CheckView } from "./claude-code-check.ts";
+import { isFields, type CheckView } from "./claude-code-check.ts";
 import type { Verdict } from "./acp-conversation-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
 
@@ -24,7 +24,9 @@ export function grokReport(
   session: string,
   requireContinuation = true,
   mode: "auto" | "full-access" = "auto",
+  switchAfterFirst = false,
 ): Verdict[] {
+  const initialMode = mode;
   const paths = new Map<string, string>();
   const failed = new Map<string, OpeningRefusal>();
   let policy = "no policy";
@@ -63,6 +65,7 @@ export function grokReport(
       opening = undefined;
       judge = undefined;
     } else if (direction === "to" && method === "initialize") {
+      if (switchAfterFirst && conversation) mode = "full-access";
       init = id;
       active = undefined;
       conversationMode = undefined;
@@ -204,13 +207,17 @@ export function grokReport(
   if (opening && failure) failed.set(opening.path, failure);
   for (const [path, reason] of failed) paths.set(path, "failed (" + reason + ")");
   const passed =
-    valid && !opening && paths.has("session/new") && (!requireContinuation || paths.size > 1);
+    valid &&
+    !opening &&
+    paths.has("session/new") &&
+    (!requireContinuation || paths.size > 1) &&
+    (!switchAfterFirst || mode === "full-access");
   return [
     {
       name: "Grok Build opening evidence",
       passed,
       reason: passed
-        ? `arguments ${mode}, permissionMode ${firstPolicy}, admitted`
+        ? `arguments ${initialMode}, permissionMode ${firstPolicy}, admitted`
         : (failure ?? "missing or mismatched session start"),
     },
     ...(!passed
@@ -247,9 +254,10 @@ export function grokReport(
 export function grokFailure(view: CheckView) {
   if (view.state !== "error") return;
   const end = view.itemsAfter(0).findLast((item) => item.kind === "turn-end");
-  return end?.kind === "turn-end" && end.outcome === "failed" && end.error
-    ? oneLine(end.error)
-    : undefined;
+  if (end?.kind !== "turn-end" || end.outcome !== "failed") return;
+  return end.error?.includes("not included in your weekly usage")
+    ? "This model is not included in your weekly usage."
+    : "Grok Build failed the prompt.";
 }
 
 export function grokDependents(

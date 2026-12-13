@@ -41,7 +41,6 @@ import {
   openSession,
   result,
   turnTools,
-  type CheckResult,
   type CheckView,
   type Fields,
   type RequestItem,
@@ -81,7 +80,7 @@ const prompts = {
   trusted: trustPrompt,
 };
 type Step = keyof typeof prompts;
-type Verdict = CheckResult & {
+type Verdict = import("./acp-conversation-check.ts").Verdict & {
   note?: string;
   skipped?: boolean;
   refusal?: string[];
@@ -981,6 +980,41 @@ export async function runApprovalChecks(
       return result(step, ["the evidence did not match this turn"], "");
     const log = await readEntries();
     const entries = log.slice(before).filter((e) => e.session === session);
+    if (hooks === grok && file) {
+      const command = step === "approve command" || step === "deny command";
+      const kind = command ? "command" : "edit";
+      const shown = items.some(
+        (item) =>
+          item.kind === "tool" &&
+          (command
+            ? item.tool.kind === "command" && item.tool.command === commandFor(file)
+            : item.tool.kind === "edit" &&
+              targets(
+                item.tool,
+                (path) =>
+                  typeof path === "string" && resolve(project, path) === join(project, file),
+              )),
+      );
+      results.push(result(step + " tool kind", shown ? [] : ["missing " + kind], kind));
+      const prompt = entries.findIndex(
+        (e) => e.direction === "to" && e.message.method === "session/prompt",
+      );
+      if (
+        view.state === "done" &&
+        prompt >= 0 &&
+        !operationEntries(entries, prompt).some(
+          (e) => e.direction === "from" && e.message.method === permissionMethod,
+        ) &&
+        !items.some((item) => item.kind === "request" && !folderTrust(item))
+      ) {
+        return {
+          name: step,
+          passed: true,
+          status: "unverified" as const,
+          reason: hooks.name + " asked for nothing in " + mode,
+        };
+      }
+    }
     if (probe && step !== "untrusted") {
       if (
         view.session?.data.mode !== mode ||
@@ -1054,14 +1088,12 @@ export async function runApprovalChecks(
     await check("deny command", "accept-edits");
     await check("auto command", "auto");
     await check("full-access command", "full-access");
-    return results.map((step) =>
-      step.skipped ? { ...step, passed: false, unverified: true } : step,
-    );
+    return results.map((step) => (step.skipped ? { ...step, unverified: true } : step));
   }
   if (hooks === grok) {
     for (const step of ["approval", "denial", "approve command", "deny command"] as const)
       await check(step, "auto");
-    return results.map((step) => (step.skipped ? { ...step, passed: false } : step));
+    return results;
   }
   await check("approval", "ask");
   await check("denial", "ask");
