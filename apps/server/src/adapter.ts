@@ -339,7 +339,7 @@ export type AdapterEvent =
    */
   | { type: "commands"; commands: readonly ReportedCommand[] }
   /** The agent's process ended. The adapter session can do nothing more. */
-  | { type: "exited"; code: number | null; signal: string | null };
+  | { type: "exited"; code: number | null; signal: string | null; notice?: string };
 
 /** Per-window observation order before coalescing. Omit for immediate reports. */
 export type ReportedLimits = Limits & { observations?: ReadonlyMap<string, number> };

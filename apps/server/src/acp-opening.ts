@@ -1,5 +1,7 @@
+import type { PermissionMode } from "@whaleshark/protocol";
 import { randomBytes } from "node:crypto";
 import { readId } from "./acp-answers.ts";
+import type { AdapterOpenOptions, AdapterSession, ModeSwitch } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -25,7 +27,6 @@ export type OpeningInput =
   | { type: "reply"; sessionId: string; result: unknown };
 
 export const refusalReasons = [
-  "mode-auto",
   "mode-other",
   "mismatch",
   "late",
@@ -36,13 +37,14 @@ export const refusalReasons = [
 export type OpeningRefusal = (typeof refusalReasons)[number];
 
 export interface OpeningHooks {
-  metadata(id: string): Record<string, unknown>;
+  args(mode: PermissionMode): readonly string[];
+  metadata(id: string, mode: PermissionMode): Record<string, unknown>;
   evidence(
     id: string,
+    mode: PermissionMode,
+    reported: (policy: string) => void,
     refused?: (reason: OpeningRefusal) => void,
-  ): (
-    input: OpeningInput,
-  ) => "accepted" | "refused" | "waiting" | "wait-without-writing" | "ignored" | "signed-out";
+  ): (input: OpeningInput) => "accepted" | "refused" | "waiting" | "ignored" | "signed-out";
 }
 
 export class AcpOpening {
@@ -57,19 +59,30 @@ export class AcpOpening {
   #state: "waiting" | "accepted" | "refused" | "signed-out" = "waiting";
 
   #reason?: OpeningRefusal;
-  #silent = false;
+  #policy = "no policy";
   #pending: string | undefined;
 
-  constructor(hooks: OpeningHooks, clock: SessionClock) {
-    this.metadata = hooks.metadata(this.id);
-    this.#judge = hooks.evidence(this.id, (reason) => {
-      if (!this.#reason || this.#reason === "mode-auto") this.#reason = reason;
-    });
+  constructor(hooks: OpeningHooks, clock: SessionClock, mode: PermissionMode) {
+    this.metadata = hooks.metadata(this.id, mode);
+    this.#judge = hooks.evidence(
+      this.id,
+      mode,
+      (policy) => {
+        this.#policy = policy;
+      },
+      (reason) => {
+        this.#reason ??= reason;
+      },
+    );
     this.#clock = clock;
   }
 
-  get canWrite() {
-    return !this.#silent && this.#state !== "refused";
+  get remaining() {
+    return Math.max(0, this.#deadline - this.#clock.now());
+  }
+
+  get policy() {
+    return this.#policy;
   }
 
   get reason() {
@@ -89,7 +102,7 @@ export class AcpOpening {
   }
 
   refuse(reason: OpeningRefusal = "malformed") {
-    if (!this.#reason || this.#reason === "mode-auto") this.#reason = reason;
+    this.#reason ??= reason;
     this.#state = "refused";
     this.finish();
   }
@@ -110,8 +123,6 @@ export class AcpOpening {
     ) {
       this.#reason = input.type === "notification" && input.early ? "mismatch" : "late";
       this.refuse();
-    } else if (verdict === "wait-without-writing") {
-      this.#silent = true;
     } else if (verdict !== "waiting") {
       this.#state = verdict;
       this.finish();
@@ -135,4 +146,103 @@ export class AcpOpening {
   async wait() {
     await this.#done;
   }
+}
+
+type Launch = AdapterSession & { prepare(): Promise<Error | undefined> };
+
+export function launchSession(
+  open: AdapterOpenOptions,
+  create: (options: AdapterOpenOptions) => Launch,
+): AdapterSession {
+  let reference = open.reference;
+  let mode = open.mode;
+  let closing = false;
+  let switching: Promise<ModeSwitch> | undefined;
+  let replacing = false;
+  let running: Promise<void> | undefined;
+  let finish: (() => void) | undefined;
+  const launch = () =>
+    create({
+      ...open,
+      mode,
+      reference,
+      report(event) {
+        if (event.type === "reference") reference = event.reference;
+        if (event.type === "turn-ended" || event.type === "exited") {
+          finish?.();
+          running = undefined;
+          if (event.type === "exited" && replacing && !closing) return;
+        }
+        open.report(event);
+      },
+    });
+  let current = launch();
+  let started = false;
+  const failed = { outcome: "failed", text: "The session could not change its mode." } as const;
+  async function replace(next: PermissionMode): Promise<ModeSwitch> {
+    if (running) await running;
+    if (closing || current.closing || !reference) return failed;
+    replacing = true;
+    await current.close();
+    if (closing) return failed;
+    mode = next;
+    current = launch();
+    const error = await current.prepare();
+    if (closing) return failed;
+    if (!error && !current.closing) return { outcome: "switched" };
+    await current.close();
+    if (closing) return failed;
+    closing = true;
+    const text = error?.message ?? failed.text;
+    open.report({ type: "exited", code: null, signal: null, notice: text });
+    return { outcome: "failed", text };
+  }
+  return {
+    get closing() {
+      return closing || (!replacing && current.closing);
+    },
+    async startTurn(text, attachments) {
+      if (switching) {
+        const result = await switching;
+        if (result.outcome !== "switched") throw new Error(result.text);
+      }
+      if (closing) return;
+      started = true;
+      running = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      try {
+        await current.startTurn(text, attachments);
+      } catch (error) {
+        finish?.();
+        running = undefined;
+        throw error;
+      }
+    },
+    interrupt: () => current.interrupt(),
+    compact: () => current.compact(),
+    answer: (key, answer) => current.answer(key, answer),
+    steer: (key, text, attachments) => current.steer(key, text, attachments),
+    setModel: (model, level) => current.setModel(model, level),
+    async setMode(next): Promise<ModeSwitch> {
+      if (closing || switching || current.closing) return failed;
+      if (next === mode) return { outcome: "switched" };
+      if (!started) {
+        const result = await current.setMode(next);
+        if (result.outcome === "switched") mode = next;
+        return result;
+      }
+      switching = replace(next);
+      try {
+        return await switching;
+      } finally {
+        switching = undefined;
+        replacing = false;
+      }
+    },
+    close() {
+      closing = true;
+      return current.close();
+    },
+  };
 }

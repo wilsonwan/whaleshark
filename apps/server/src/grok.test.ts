@@ -3,7 +3,7 @@ import { AcpOpening, advertised } from "./acp-opening.ts";
 import { grok } from "./grok.ts";
 import { TestClock } from "./test-sessions.ts";
 
-const judge = () => grok.opening!.evidence("callback");
+const judge = () => grok.opening!.evidence("callback", "auto", () => {});
 const event = {
   hookCallbackId: "callback",
   hookEventName: "session_start",
@@ -16,17 +16,23 @@ const notification = (params: unknown, early = false) => ({
   params,
   early,
 });
-const reply = { type: "reply" as const, sessionId: "s", result: {} };
+const reply = {
+  type: "reply" as const,
+  sessionId: "s",
+  result: { modes: { currentModeId: "default" } },
+};
 
-test("only confirmed ask is allowed", () => {
-  expect(grok.modeAllowed!("ask", [], true)).toBe(true);
-  expect(grok.modeAllowed!("auto", [], true)).toBe(false);
-  expect(grok.modeAllowed!("ask", [], false)).toBe(false);
-  expect(grok.modeAllowed!("ask", [])).toBe(false);
+test("only confirmed auto and full access are allowed", () => {
+  for (const mode of ["auto", "full-access"] as const) {
+    expect(grok.modeAllowed!(mode, [], true)).toBe(true);
+    expect(grok.modeAllowed!(mode, [], false)).toBe(false);
+    expect(grok.modeAllowed!(mode, [])).toBe(false);
+  }
+  expect(grok.modeAllowed!("ask", [], true)).toBe(false);
 });
 
 test("an otherwise valid event received before the opening request is refused", () => {
-  const opening = new AcpOpening(grok.opening!, new TestClock());
+  const opening = new AcpOpening(grok.opening!, new TestClock(), "auto");
   opening.begin(30000, () => {});
   opening.observe(notification({ ...event, hookCallbackId: opening.id }, true));
   opening.observe(reply);
@@ -37,12 +43,14 @@ test.each([true, false])(
   "the deadline applies only while waiting, already confirmed %s",
   (confirmed) => {
     const clock = new TestClock();
-    const opening = new AcpOpening(grok.opening!, clock);
+    const opening = new AcpOpening(grok.opening!, clock, "auto");
     opening.begin(30000, () => {});
     opening.observe(reply);
+    expect(opening.remaining).toBe(30000);
     const start = notification({ ...event, hookCallbackId: opening.id });
     if (confirmed) opening.observe(start);
     clock.jump(30001);
+    expect(opening.remaining).toBe(0);
     opening.observe(start);
     expect(opening.state).toBe(confirmed ? "accepted" : "refused");
   },

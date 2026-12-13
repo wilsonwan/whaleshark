@@ -120,7 +120,7 @@ test("Grok estimates each turn once across resume without plan, stop or spending
     expect.objectContaining({ agent, state: "missing", spendReset: false }),
   );
   expect((await refusal(client.call("usage.spendReset", { agent }))).code).toBe("unsupported");
-  const session = await startSession(peer, agent, undefined, "ask");
+  const session = await startSession(peer, agent, undefined, "auto");
   const report = (by: "model" | "session") =>
     peer.client.call("usage.report", {
       agent,

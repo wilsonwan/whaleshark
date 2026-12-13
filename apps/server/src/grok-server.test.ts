@@ -36,7 +36,7 @@ test("the start deadline includes its last tick and each opening has its own cal
   const clock = new TestClock();
   const ids = new Set<string>();
   for (const elapsed of [30000, 30001]) {
-    const opening = new AcpOpening(grok.opening!, clock);
+    const opening = new AcpOpening(grok.opening!, clock, "auto");
     expect(opening.id).toMatch(/^[a-f0-9]{48}$/u);
     ids.add(opening.id);
     expect(opening.metadata).toEqual({
@@ -46,7 +46,11 @@ test("the start deadline includes its last tick and each opening has its own cal
     });
     const expired = vi.fn();
     opening.begin(30000, expired);
-    opening.observe({ type: "reply", sessionId: "s", result: {} });
+    opening.observe({
+      type: "reply",
+      sessionId: "s",
+      result: { modes: { currentModeId: "default" } },
+    });
     clock.advance(elapsed);
     opening.observe({
       type: "notification",
@@ -71,7 +75,7 @@ async function setup() {
   const server = await begin("grok");
   const client = await connect();
   const project = await addProject(client);
-  const start = () => startSession(client, "grok", project, "ask");
+  const start = () => startSession(client, "grok", project, "auto");
   const session = await start();
   const ask = async (text: string, id = session, count = 1) => {
     await client.client.call("sessions.send", { session: id, text });
@@ -89,9 +93,9 @@ async function setup() {
   return { server, client, project, start, session, ask, answer };
 }
 
-test("only ask is available, trust waits at opening and in the turn, lasting grants are cancelled", async () => {
+test("auto and full access are available, trust waits at opening and in the turn, lasting grants are cancelled", async () => {
   const { client, project, session, ask, answer } = await setup();
-  for (const mode of ["auto", "full-access", "accept-edits"] as const) {
+  for (const mode of ["ask", "accept-edits"] as const) {
     expect(
       await refusal(client.client.call("sessions.start", { project, agent: "grok", mode })),
     ).toMatchObject({ code: "mode_unavailable" });
@@ -127,7 +131,7 @@ test("stopping one process preserves the other approval and an immediate retry o
   await stop(server);
   await begin("grok");
   const next = await connect();
-  chooseStartScript("start-held-auto");
+  chooseStartScript("start-bypassPermissions");
   expect(await turn(next, other, "never")).toBe("error");
   expect(storedReference(other)).toBe(reference);
   chooseStartScript("start-after");
@@ -171,4 +175,52 @@ test("a verified Grok Build child can ask a question on the parent", async () =>
   });
   await waitForState(client, session, "done");
   expect(lastAgentText(known(await timeline(client, session)))).toBe('{"action":"decline"}');
+});
+
+test("a mode change waits for the turn, replaces the process and rejects another pending change", async () => {
+  const { client, session, server, ask, answer } = await setup();
+  const [request] = await ask("ask");
+  const reference = storedReference(session);
+  const change = (mode: "auto" | "full-access") =>
+    client.client.call("sessions.setMode", { session, mode });
+  const pending = change("full-access");
+  expect(await refusal(change("auto"))).toMatchObject({ code: "session_busy" });
+  expect(agentPids(server, session)).toHaveLength(1);
+  chooseStartScript("start-late");
+  await answer(request);
+  await vi.waitFor(() => expect(sentMethods(session)).toContain("session/resume"), {
+    timeout: 5000,
+  });
+  expect(await refusal(change("auto"))).toMatchObject({ code: "session_busy" });
+  releaseStartScript();
+  await pending;
+  expect(await turn(client, session, "env")).toBe("done");
+  expect(lastAgentText(known(await timeline(client, session)))).toContain(
+    "agent --always-approve --no-leader stdio",
+  );
+  chooseStartScript("start-auto");
+  await change("auto");
+  expect(await turn(client, session, "env")).toBe("done");
+  expect(lastAgentText(known(await timeline(client, session)))).toContain(
+    "agent --no-leader stdio",
+  );
+  expect(storedReference(session)).toBe(reference);
+  expect(new Set(agentPids(server, session)).size).toBe(3);
+});
+test("a refused replacement closes and leaves the requested and reported policies in the timeline", async () => {
+  const { client, session } = await setup();
+  expect(await turn(client, session, "mode")).toBe("done");
+  chooseStartScript("start-auto");
+  expect(
+    await refusal(client.client.call("sessions.setMode", { session, mode: "full-access" })),
+  ).toMatchObject({ code: "agent_unavailable" });
+  expect(known(await timeline(client, session))).toContainEqual(
+    expect.objectContaining({
+      kind: "notice",
+      text: "Grok Build could not confirm full-access. It reported auto.",
+    }),
+  );
+  expect(sentMethods(session).filter((m) => m === "session/prompt")).toHaveLength(1);
+  expect(await turn(client, session, "mode")).toBe("done");
+  expect(sentMethods(session).filter((m) => m === "session/resume")).toHaveLength(2);
 });

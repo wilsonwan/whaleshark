@@ -18,7 +18,10 @@ import {
 import { mentionOf, redPng } from "./claude-code-conversation-check.ts";
 
 type Client = Pick<ClientConnection, "call" | "upload">;
-export type Verdict = CheckResult & { skipped?: boolean; status?: "unsupported" | "unverified" };
+export type Verdict = CheckResult & {
+  skipped?: boolean;
+  status?: "unsupported" | "unverified" | "note";
+};
 
 export function judgement(name: string, outcome: boolean | "unsupported" | "unverified"): Verdict {
   if (typeof outcome === "string")

@@ -2876,6 +2876,7 @@ export class Sessions implements ToolSessions {
     const turn = live.turn;
     switch (event.type) {
       case "exited": {
+        if (event.notice) this.#notice(live, live.secrets.scrub(event.notice));
         this.#cancelIdle(live);
         this.#forgetAdapter(live);
         if (turn) {

@@ -665,6 +665,21 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   "mcp-echo": mcpEcho,
+  async "grok-pricing"(player) {
+    return {
+      error: {
+        code: -32003,
+        message: "Rate limited",
+        data: {
+          message:
+            player.words[0] === "long"
+              ? "a\u0000b" + "x".repeat(2000)
+              : "This model is not included in your weekly usage. Buy credits or switch models.",
+          failure: "usage_pricing_required",
+        },
+      },
+    };
+  },
   async "grok-usage"(player) {
     const sessionId = player.sessionId;
     if (player.words[0] === "throttled") return { error: { code: 429, message: "Quota exceeded" } };
@@ -1565,9 +1580,15 @@ export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf",
 export const startScripts: ReadonlySet<string> = new Set([
   "limit-compact",
   "start-eof",
-  "start-held-auto",
-  "start-controlled-auto",
   "start-plan-reply",
+  "start-ask-reply",
+  "start-unknown",
+  "start-plan-switch",
+  "start-ask-switch",
+  "start-plan-confirm",
+  "start-ask-confirm",
+  "start-plan-silent",
+  "start-ask-silent",
   "auth-initialize",
   "start-oversize",
   "start-limit",
@@ -1578,12 +1599,10 @@ export const startScripts: ReadonlySet<string> = new Set([
   "start-auto",
   "start-auto-after",
   "start-auto-trust",
-  "start-replay",
   "start-plan-held",
   "start-bypassPermissions-held",
   "start-auto-late",
   "start-auto-differing",
-  "start-gone",
   "start-wrong-reply",
   "start-default",
   "start-plan",
@@ -1593,8 +1612,6 @@ export const startScripts: ReadonlySet<string> = new Set([
   "start-differing",
   "start-malformed",
   "start-unadvertised",
-  "start-no-auto",
-  "start-no-yolo",
   "auth-missing",
   "auth-duplicate",
   "auth-terminal",

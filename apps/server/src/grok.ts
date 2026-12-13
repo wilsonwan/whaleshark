@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
 import { z } from "zod";
-import { readId } from "./acp-answers.ts";
+import { chooseMode, readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { currentMode } from "./acp-modes.ts";
 import { advertised, type OpeningRefusal } from "./acp-opening.ts";
@@ -19,13 +19,23 @@ const singleCall = z.object({
   totalTokens: count,
 });
 
+function grokArgs(mode: string, model?: string) {
+  return [
+    "agent",
+    ...(mode === "full-access" ? ["--always-approve"] : []),
+    "--no-leader",
+    ...(model ? ["--model", model] : []),
+    "stdio",
+  ];
+}
+
 export const grok: AcpHooks = {
   id: "grok",
   name: "Grok Build",
   program: { file: "grok" },
   minimumVersion: "grok",
-  args: ["agent", "--no-leader", "stdio"],
-  modes: { ask: "default" },
+  args: grokArgs("auto"),
+  modes: { auto: "default", "full-access": "default" },
   promptTokens(result, sessionId) {
     if (!isObject(result) || result.stopReason !== "end_turn" || !isObject(result._meta)) return;
     const meta = result._meta;
@@ -51,19 +61,19 @@ export const grok: AcpHooks = {
   },
   hiddenCommands: ["always-approve", "yolo", "auto", "permissions", "permission-mode"],
   untrusted: "refuse",
-  modeAllowed: (mode, _options, confirmed) => mode === "ask" && confirmed === true,
+  modeAllowed: (mode, _options, confirmed) =>
+    (mode === "auto" || mode === "full-access") && confirmed === true,
   opening: {
-    metadata: (id) => ({
-      yoloMode: false,
-      autoMode: false,
+    args: (mode) => grokArgs(mode, process.env.WHALESHARK_GROK_CHECK_MODEL),
+    metadata: (id, mode) => ({
+      ...(mode === "auto" && { yoloMode: false, autoMode: false }),
       "x.ai/hooks": { SessionStart: [{ hookCallbackIds: [id] }] },
     }),
-    evidence(id, refused) {
+    evidence(id, requested, reported, refused) {
       const reject = (reason: OpeningRefusal) => {
         refused?.(reason);
         return "refused" as const;
       };
-      let policy: string | undefined;
       let started: string | undefined;
       let fingerprint: string | undefined;
       let opened: string | undefined;
@@ -84,7 +94,14 @@ export const grok: AcpHooks = {
         }
         if (input.type === "reply") {
           const mode = currentMode(input.result);
-          if (mode !== undefined && mode !== "default") return reject("mode-other");
+          if (
+            mode !== "default" &&
+            !(
+              (mode === "plan" || mode === "ask") &&
+              chooseMode(input.result, "default")?.target.type === "mode"
+            )
+          )
+            return reject("mode-other");
           if (
             !isObject(input.result) ||
             ("sessionId" in input.result && input.result.sessionId !== input.sessionId)
@@ -92,20 +109,6 @@ export const grok: AcpHooks = {
             return reject("mismatch");
           opened = input.sessionId;
         } else {
-          if (
-            input.method === "session/update" &&
-            opened &&
-            isObject(input.params) &&
-            input.params.sessionId === opened
-          ) {
-            const update = input.params.update;
-            if (
-              isObject(update) &&
-              update.sessionUpdate === "current_mode_update" &&
-              update.currentModeId !== "default"
-            )
-              return reject("mode-other");
-          }
           if (input.method !== "_x.ai/hooks/event") return "ignored";
           const event = input.params;
           if (
@@ -118,18 +121,27 @@ export const grok: AcpHooks = {
           if (event.hookEventName !== "session_start" || event.hookCallbackId !== id)
             return reject("mismatch");
           if (started && started !== event.sessionId) return reject("differing");
-          policy = readId(event.permissionMode);
+          const policy = event.permissionMode;
+          reported(
+            policy === "auto" || policy === "default" || policy === "bypassPermissions"
+              ? policy
+              : "an unknown policy",
+          );
           const { sessionId, ...details } = event;
           const digest = createHash("sha256").update(JSON.stringify(details)).digest("hex");
           if (fingerprint && digest !== fingerprint) return reject("differing");
           fingerprint = digest;
           started = readId(sessionId);
-          if (policy !== "default" && policy !== "auto") return reject("mode-other");
-          if (policy === "auto" && !opened) return "wait-without-writing";
+          if (
+            requested === "full-access"
+              ? policy !== "bypassPermissions"
+              : requested !== "auto" || (policy !== "default" && policy !== "auto")
+          )
+            return reject("mode-other");
         }
         if (!opened || !started) return "waiting";
         if (started !== opened) return reject("mismatch");
-        return policy === "auto" ? reject("mode-auto") : "accepted";
+        return "accepted";
       };
     },
   },
