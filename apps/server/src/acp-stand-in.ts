@@ -81,6 +81,10 @@ if (hookArgs[0] === "usage") {
   if (reply.toString() === "hold")
     await signalFile("release", new AbortController().signal, homedir());
   if (reply.toString() === "fail") process.exit(1);
+  if (reply.toString().startsWith("fail:")) {
+    process.stdout.write(reply.subarray(5), () => process.exit(1));
+    await new Promise(() => {});
+  }
   if (reply.toString().startsWith("stderr:")) {
     process.stderr.write(reply.subarray(7));
     process.stdout.write('{"plan":null,"windows":[{"id":"a","label":"A","percentUsed":0}]}');

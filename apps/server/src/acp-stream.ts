@@ -518,6 +518,20 @@ export class AcpLink {
     )
       return false;
     let logged = line;
+    if (
+      isRecord(parsed) &&
+      "error" in parsed &&
+      ((isRecord(parsed.error) && "data" in parsed.error) ||
+        (isId(parsed.id) && this.#sent.get(parsed.id) === "session/prompt"))
+    ) {
+      logged = JSON.stringify({
+        id: isId(parsed.id) ? parsed.id : undefined,
+        error:
+          message?.kind === "response" && isRecord(parsed.error)
+            ? { code: parsed.error.code, message: parsed.error.message }
+            : true,
+      });
+    }
     let params: unknown;
     if (
       isRecord(parsed) &&
@@ -543,11 +557,6 @@ export class AcpLink {
       line = JSON.stringify({ jsonrpc: "2.0", id: parsed.id, method: parsed.method, params: {} });
     }
     if (message?.kind === "response" && isRecord(parsed) && parsed.error) {
-      if (isRecord(parsed.error) && "data" in parsed.error)
-        logged = JSON.stringify({
-          id: message.id,
-          error: { code: parsed.error.code, message: parsed.error.message },
-        });
       const method = this.#sent.get(message.id);
       if (method === "session/close" || method === "session/delete")
         this.#options.onCleanupError?.();
@@ -558,7 +567,7 @@ export class AcpLink {
         "a line from the agent that is not a request, a response or a notification",
       );
     } else if (message.kind === "update") {
-      this.#update(line, message.params);
+      this.#update(logged, message.params);
     } else if (message.kind === "notification") {
       this.writeRaw(logged);
       this.#options.drop("a notification from the agent that Whaleshark does not use");
@@ -585,6 +594,31 @@ export class AcpLink {
     if (this.#replaying) {
       this.#replayed++;
       return;
+    }
+    if (
+      isRecord(params) &&
+      isRecord(params.update) &&
+      params.update.sessionUpdate === "usage_update" &&
+      "cost" in params.update
+    ) {
+      const { cost, used, size } = params.update;
+      const usd =
+        isRecord(cost) && cost.currency === "USD" && typeof cost.amount === "number"
+          ? cost.amount
+          : undefined;
+      line = JSON.stringify({
+        jsonrpc: "2.0",
+        method: updateMethod,
+        params: {
+          sessionId: typeof params.sessionId === "string" ? params.sessionId : undefined,
+          update: {
+            sessionUpdate: "usage_update",
+            used: typeof used === "number" ? used : undefined,
+            size: typeof size === "number" ? size : undefined,
+            cost: usd === undefined ? undefined : { usd },
+          },
+        },
+      });
     }
     if (!this.#output?.omitText && !this.#batch.add(line)) this.writeRaw(line);
     try {

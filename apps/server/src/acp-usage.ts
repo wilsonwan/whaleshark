@@ -12,7 +12,7 @@ export class AcpUsage {
   readonly #key: string;
   readonly #report: AdapterOpenOptions["report"];
   readonly #drop: AdapterOpenOptions["drop"];
-  #highestCost = 0;
+  #highestCost?: number;
   #hasBaseline: boolean;
   #currencyDropped = false;
   #turn?: {
@@ -41,9 +41,27 @@ export class AcpUsage {
     this.#hasBaseline = row.cost === saved.cost;
   }
 
+  #model(id?: string) {
+    if (id === undefined) return null;
+    const result = modelIdSchema.safeParse(id);
+    if (result.success) return result.data;
+    this.#drop("invalid ACP usage model");
+    return null;
+  }
+
+  #totals(known: boolean): UsageSoFar {
+    const cost = String(this.#highestCost ?? 0);
+    return { cost, models: [{ ...zero, key: this.#key, cost: known ? cost : null }] };
+  }
+
+  #baseline(totals: UsageSoFar) {
+    this.#report({ type: "usage", model: null, ...zero, cost: null, totalsOnly: true, totals });
+  }
+
   start(id?: string) {
+    if (this.#hasBaseline && this.#highestCost !== undefined) this.#baseline(this.#totals(false));
     this.#turn = {
-      model: modelIdSchema.safeParse(id).data ?? null,
+      model: this.#model(id),
       measured: false,
       mixed: false,
       rows: new Map(),
@@ -53,7 +71,7 @@ export class AcpUsage {
   change(id?: string) {
     const turn = this.#turn;
     if (!turn) return;
-    const model = modelIdSchema.safeParse(id).data ?? null;
+    const model = this.#model(id);
     if (turn.model === model) return;
     turn.mixed = !turn.measured;
     turn.model = model;
@@ -62,16 +80,23 @@ export class AcpUsage {
 
   read(cost: unknown) {
     const turn = this.#turn;
-    if (!turn || cost == null) return;
+    if (!turn) return;
+    if (cost == null) {
+      turn.measured = false;
+      return;
+    }
     if (isObject(cost) && cost.currency !== "USD") {
+      turn.measured = false;
       if (!this.#currencyDropped) this.#drop("unsupported ACP cost unit");
       this.#currencyDropped = true;
       return;
     }
     const amount = isObject(cost) ? cost.amount : undefined;
-    const previous = turn.latest ?? this.#highestCost;
-    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < previous)
+    const previous = turn.latest ?? this.#highestCost ?? 0;
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < previous) {
+      turn.measured = false;
       return this.#drop("invalid ACP cost");
+    }
     if (turn.latest === amount) return;
     const delta = dollarMicros(amount) - dollarMicros(previous);
     if (this.#hasBaseline) {
@@ -80,7 +105,10 @@ export class AcpUsage {
       const fold =
         model === null && rows.size === 32 && !rows.has(null) ? [...rows.keys()].at(-1) : undefined;
       const sum = delta + BigInt(rows.get(fold ?? model) ?? 0);
-      if (sum > maxCost) return this.#drop("ACP cost outside the allowed range");
+      if (sum > maxCost) {
+        turn.measured = false;
+        return this.#drop("ACP cost outside the allowed range");
+      }
       if (fold !== undefined) rows.delete(fold);
       rows.set(model, Number(sum));
     }
@@ -93,22 +121,15 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     this.#turn = undefined;
-    this.#hasBaseline = turn.latest !== undefined;
+    this.#hasBaseline = turn.measured;
     this.#highestCost = turn.latest ?? this.#highestCost;
-    const cost = String(this.#highestCost);
-    const totals: UsageSoFar = {
-      cost,
-      models: [{ ...zero, key: this.#key, cost: this.#hasBaseline ? cost : null }],
-    };
+    const totals = this.#totals(this.#hasBaseline);
     const events: UsageEvent[] = [];
     for (const [model, amount] of turn.rows)
       events.push({ type: "usage", model, ...zero, cost: amount });
     const last = events.pop();
     for (const event of events) this.#report({ ...event, more: true });
-    this.#report(
-      last
-        ? { ...last, totals }
-        : { type: "usage", model: null, ...zero, cost: null, totalsOnly: true, totals },
-    );
+    if (last) this.#report({ ...last, totals });
+    else this.#baseline(totals);
   }
 }

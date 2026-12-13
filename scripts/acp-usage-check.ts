@@ -61,9 +61,9 @@ export function judgeAcpUsage(
         }
       }
       const cost = update.cost;
-      if (update.sessionUpdate !== "usage_update" || !isFields(cost) || cost.currency !== "USD")
-        continue;
-      const amount = cost.amount;
+      if (update.sessionUpdate !== "usage_update" || !isFields(cost)) continue;
+      const amount =
+        "currency" in cost ? (cost.currency === "USD" ? cost.amount : undefined) : cost.usd;
       if (
         typeof amount !== "number" ||
         !Number.isFinite(amount) ||
@@ -72,7 +72,15 @@ export function judgeAcpUsage(
       )
         continue;
       const delta = Number(dollarMicros(amount) - dollarMicros(total ?? 0));
-      const key = mixed ? null : model;
+      let key = mixed ? null : model;
+      if (expected.size === 32 && !expected.has(key)) {
+        key = null;
+        if (!expected.has(null)) {
+          const last = [...expected.keys()].at(-1)!;
+          expected.set(null, expected.get(last)!);
+          expected.delete(last);
+        }
+      }
       expected.set(key, (expected.get(key) ?? 0) + delta);
       measured = true;
       mixed = false;

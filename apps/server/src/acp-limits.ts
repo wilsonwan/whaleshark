@@ -65,6 +65,7 @@ export function acpLimits(
             signal,
             "whaleshark-acp-",
             () => env,
+            "utf-8",
           ),
         signal,
       );

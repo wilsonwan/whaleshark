@@ -225,3 +225,39 @@ test.each(["abort", "shutdown"])(
     cleaned();
   },
 );
+
+test("a pre-aborted limits read never locates the program", async () => {
+  const locate = vi.fn(() => acpStandIn());
+  const current = acpAdapter(usageHooks, { versions: acpVersions, locate });
+  await expect(
+    current.readLimits!({ env: { HOME: home }, signal: AbortSignal.abort() }),
+  ).rejects.toThrow();
+  expect(locate).not.toHaveBeenCalled();
+});
+
+test("an abort before the hook returns discards a valid plan", async () => {
+  const controller = new AbortController();
+  const current = acpAdapter(
+    {
+      ...usageHooks,
+      readLimits: async (run, signal) => {
+        const plan = await usageHooks.readLimits!(run, signal);
+        controller.abort();
+        return plan;
+      },
+    },
+    { versions: acpVersions, locate: () => acpStandIn() },
+  );
+  reply(output);
+  await expect(
+    current.readLimits!({ env: { HOME: home }, signal: controller.signal }),
+  ).rejects.toThrow();
+  expect(controller.signal.aborted).toBe(true);
+  cleaned();
+});
+
+test("a non-zero quota exit rejects otherwise valid output", async () => {
+  reply("fail:" + output);
+  await expect(read()).rejects.toThrow("Could not read the plan limits.");
+  cleaned();
+});

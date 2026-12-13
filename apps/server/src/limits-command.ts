@@ -26,6 +26,7 @@ export async function limitsCommand(
   signal: AbortSignal,
   prefix: string,
   environment: (folder: string) => NodeJS.ProcessEnv,
+  stderrEncoding: "utf-8" | "bytes",
 ) {
   signal.throwIfAborted();
   const folder = await mkdtemp(join(tmpdir(), prefix));
@@ -60,14 +61,14 @@ export async function limitsCommand(
     child.stderr.on("error", stop).on("data", (chunk: Buffer) => {
       stderr += chunk.length;
       if (stderr > 64 * 1024) stop();
-      else diagnostics.push(chunk);
+      else if (stderrEncoding === "utf-8") diagnostics.push(chunk);
     });
     const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
     signal.removeEventListener("abort", stop);
     if (child.pid !== undefined) await waitForGroup(child.pid);
     if (signal.aborted || invalid || code !== 0) throw new Error(failed);
     const decoder = new TextDecoder("utf-8", { fatal: true });
-    decoder.decode(Buffer.concat(diagnostics));
+    if (diagnostics.length) decoder.decode(Buffer.concat(diagnostics));
     return decoder.decode(Buffer.concat(chunks));
   } finally {
     await rm(folder, { recursive: true, force: true });

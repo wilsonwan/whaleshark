@@ -142,6 +142,7 @@ export async function readOpenCodeLimits(
         OPENCODE_DISABLE_CLAUDE_CODE: "1",
         OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }),
       }),
+      "bytes",
     );
     return limits(JSON.parse(output));
   } catch {

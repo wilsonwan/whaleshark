@@ -894,6 +894,15 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async steer(player) {
+    if (player.words[0] === "late")
+      player.after(() =>
+        player.update({
+          sessionUpdate: "usage_update",
+          used: 2,
+          size: 2,
+          cost: { amount: 99, currency: "USD" },
+        }),
+      );
     await player.update({
       sessionUpdate: "usage_update",
       used: 1,

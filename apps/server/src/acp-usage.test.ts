@@ -68,6 +68,7 @@ test("rounds totals before subtraction, retains good readings and counts unsuppo
       false,
       null,
       undefined,
+      usd(0.0000026),
     ),
   ).toMatchObject({ cost: 3 });
   expect(drop).toHaveBeenCalledTimes(6);
@@ -78,7 +79,7 @@ test("rounds totals before subtraction, retains good readings and counts unsuppo
     totals: { models: [{ cost: null }] },
   });
   expect(drop).toHaveBeenCalledTimes(7);
-  expect(events).toHaveLength(4);
+  expect(events.filter((row) => !row.totalsOnly)).toHaveLength(3);
   expect(record(usd(0.000003)).totalsOnly).toBe(true);
   expect(record(usd(3)).totalsOnly).toBe(true);
   expect(record(usd(4)).cost).toBe(1000000);
@@ -86,7 +87,12 @@ test("rounds totals before subtraction, retains good readings and counts unsuppo
 
 test("resumes only a known aggregate for the same conversation and enforces the per-event bound", () => {
   const { record, drop } = tracker();
-  const { totals } = record(usd(1000000), usd(1000000.000001));
+  const { totals } = record(usd(1000000));
+  expect(tracker().record(usd(1000000), usd(1000000.000001)).totals).toMatchObject({
+    cost: "1000000",
+    models: [{ cost: null }],
+  });
+  expect(record(usd(2000000.000001)).totalsOnly).toBe(true);
   expect(totals?.cost).toBe("1000000");
   expect(drop).toHaveBeenCalledOnce();
   expect(tracker("session", totals).record(usd(2000000)).cost).toBe(1e12);
@@ -182,11 +188,11 @@ test.each(["acp-usage", "acp-usage-load"])(
   },
 );
 
-test("flushes once across a deferred steer, compaction, failure, cancellation and process exit", async () => {
+test("ignores late usage during a deferred steer and flushes once on each turn outcome", async () => {
   await begin("acp-usage");
   const peer = await connect();
   const session = await startSession(peer, agent);
-  await peer.client.call("sessions.send", { session, text: "steer" });
+  await peer.client.call("sessions.send", { session, text: "steer late" });
   await waitForAgentItem(peer, session);
   await peer.client.call("sessions.send", { session, text: "add", delivery: "steer" });
   await vi.waitFor(
@@ -202,6 +208,7 @@ test("flushes once across a deferred steer, compaction, failure, cancellation an
   expect((await report(peer)).rows).toEqual([]);
   writeFileSync(join(folder, "answer-1"), "");
   await waitForState(peer, session, "done");
+  expect((await report(peer)).totals.reportedCostMicros).toBe(1e6);
   const from = peer.events.length;
   await peer.client.call("sessions.compact", { session });
   await waitForState(peer, session, "done", from);
@@ -257,4 +264,90 @@ test("only the code and data reach the stop hook and a broken hook is harmless",
       throw new Error();
     }, error),
   ).toBeUndefined();
+});
+
+test("a context-only final update preserves earlier cost without billing the next turn", async () => {
+  await begin("acp-usage");
+  const peer = await connect();
+  const session = await startSession(peer, agent);
+  writeFileSync(join(folder, "step-1"), "");
+  await turn(peer, session, "usage wait");
+  await turn(peer, session, "usage-cost 2");
+  expect((await report(peer)).rows).toMatchObject([
+    { session, turns: 1, reportedCostMicros: 300000 },
+  ]);
+});
+
+test("a model change without a final cost leaves a gap", () => {
+  const { usage, events, record } = tracker();
+  usage.start("one");
+  usage.read(usd(1));
+  usage.change("two");
+  usage.flush();
+  expect(events.at(-1)).toMatchObject({ model: "one", cost: 1e6 });
+  expect(record(usd(2)).totalsOnly).toBe(true);
+});
+
+test("an excessive final cost cannot be charged after a restart", () => {
+  const { totals, cost } = tracker().record(usd(1), usd(1000001));
+  expect(cost).toBe(1e6);
+  const resumed = tracker("session", totals);
+  expect(resumed.record(usd(1000001)).totalsOnly).toBe(true);
+  expect(resumed.record(usd(1000002)).cost).toBe(1e6);
+});
+
+test("a restart during a prompt leaves the next total for the baseline", async () => {
+  const server = await begin("acp-usage");
+  let peer = await connect();
+  const session = await startSession(peer, agent);
+  await turn(peer, session, "usage-cost 1");
+  await peer.client.call("sessions.send", { session, text: "usage-cost 2 wait" });
+  await waitForAgentItem(peer, session);
+  await stop(server);
+  await begin("acp-usage");
+  peer = await connect();
+  await turn(peer, session, "usage-cost 3");
+  expect((await report(peer)).rows).toMatchObject([{ session, turns: 1, reportedCostMicros: 1e6 }]);
+  await turn(peer, session, "usage-cost 4");
+  expect((await report(peer)).rows).toMatchObject([{ session, turns: 2, reportedCostMicros: 2e6 }]);
+});
+
+test("invalid model ids at start and on change are counted and grouped as unknown", () => {
+  const { usage, events, drop } = tracker();
+  usage.start("a".repeat(101));
+  usage.read(usd(1));
+  usage.change("good");
+  usage.read(usd(2));
+  usage.change("b".repeat(101));
+  usage.read(usd(3));
+  usage.flush();
+  expect(events).toMatchObject([
+    { model: null, cost: 2e6 },
+    { model: "good", cost: 1e6 },
+  ]);
+  expect(drop).toHaveBeenCalledTimes(2);
+});
+
+test("an aggregate from a different conversation cannot supply the baseline", () => {
+  const saved = tracker().record(usd(1)).totals!;
+  saved.models[0].key = "another";
+  expect(tracker("session", saved).record(usd(3)).totalsOnly).toBe(true);
+});
+
+test("only the exact USD unit counts", () => {
+  for (const currency of ["usd", " USD", "USD ", "Usd", "USD".repeat(1000), ["USD"]]) {
+    const { record, drop } = tracker();
+    expect(record({ currency, amount: 2 }).totalsOnly).toBe(true);
+    expect(drop).toHaveBeenCalledExactlyOnceWith("unsupported ACP cost unit");
+  }
+});
+
+test("a duplicate total after a switch creates no row for the new model", () => {
+  const { usage, events } = tracker();
+  usage.start("one");
+  usage.read(usd(1));
+  usage.change("two");
+  usage.read(usd(1));
+  usage.flush();
+  expect(events).toMatchObject([{ model: "one", cost: 1e6 }]);
 });

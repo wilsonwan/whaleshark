@@ -179,3 +179,53 @@ exec "${process.execPath}" --disable-sigusr1 "${standIn}" 1.5.29 0 resume,close 
     await rm(home, { recursive: true, force: true });
   }
 }, 30000);
+
+test("the usage check compares all 33 models through 32 folded rows", () => {
+  const log = entries.slice(0, 4);
+  const models = report("model", 33);
+  models.rows = [];
+  for (let i = 1; i <= 33; i++) {
+    const model = i === 1 ? "one" : String(i);
+    if (i > 1)
+      log.push(
+        entry({
+          method: "session/update",
+          params: {
+            sessionId: "ref",
+            update: {
+              sessionUpdate: "config_option_update",
+              configOptions: [
+                {
+                  id: "engine",
+                  type: "select",
+                  category: "model",
+                  currentValue: model,
+                  options: [{ value: model, name: model }],
+                },
+              ],
+            },
+          },
+        }),
+      );
+    log.push(
+      entry({
+        method: "session/update",
+        params: {
+          sessionId: "ref",
+          update: { sessionUpdate: "usage_update", cost: { usd: i / 1e6 } },
+        },
+      }),
+    );
+    if (i <= 32)
+      models.rows.push({
+        ...models.totals,
+        agent,
+        model: i === 32 ? null : model,
+        reportedCostMicros: i === 32 ? 2 : 1,
+      });
+  }
+  log.push(entries.at(-2)!);
+  expect(judgeAcpUsage(log, hooks, session, report("session", 33), models)).toBe(true);
+  models.rows[31].reportedCostMicros = 1;
+  expect(judgeAcpUsage(log, hooks, session, report("session", 33), models)).toBe(false);
+});
