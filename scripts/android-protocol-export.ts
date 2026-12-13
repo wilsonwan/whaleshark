@@ -13,6 +13,7 @@ import {
   maxFeatureNameLength,
   maxFeatures,
   maxFrameLength,
+  maxBaseNameBytes,
   maxForgeCommentLength,
   maxForgeLogBytes,
   maxFrameLengthBeforeHello,
@@ -139,6 +140,7 @@ export const packageSource: ExportSource = {
   protocolMajor,
   limits: {
     maxFrameLength,
+    maxBaseNameBytes,
     maxForgeCommentLength,
     maxForgeLogBytes,
     maxFrameLengthBeforeHello,

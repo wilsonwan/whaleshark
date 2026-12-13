@@ -1,12 +1,35 @@
 import { isDeepStrictEqual } from "node:util";
-import type { OpeningHooks } from "../apps/server/src/acp-opening.ts";
+import {
+  refusalReasons,
+  type OpeningHooks,
+  type OpeningRefusal,
+} from "../apps/server/src/acp-opening.ts";
 import { readInitialize, readId } from "../apps/server/src/acp-answers.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { isFields, type CheckResult } from "./claude-code-check.ts";
+import { isFields } from "./claude-code-check.ts";
+import type { Verdict } from "./acp-conversation-check.ts";
 import type { AcpLogged } from "./acp-check.ts";
 
-export function grokReport(entries: readonly AcpLogged[], session: string): CheckResult[] {
-  const paths = new Set<string>();
+export function refusedOpening(entries: readonly AcpLogged[], session: string) {
+  return entries.some(
+    (entry) =>
+      entry.session === session &&
+      entry.direction === "from" &&
+      entry.message.reopen === false &&
+      refusalReasons.some((reason) => reason === entry.message.refusal),
+  );
+}
+
+export function grokReport(
+  entries: readonly AcpLogged[],
+  session: string,
+  requireContinuation = true,
+): Verdict[] {
+  const paths = new Map<string, string>();
+  const failed = new Map<string, OpeningRefusal>();
+  let reopening = false;
+  let reopened: string | undefined;
+  let failure: OpeningRefusal | undefined;
   let active: string | undefined;
   let opening: { id: unknown; path: string; reply?: string } | undefined;
   let judge: ReturnType<OpeningHooks["evidence"]> | undefined;
@@ -23,7 +46,29 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Chec
     const { message, direction } = entry;
     const { method, id, result } = message;
     const params = isFields(message.params) ? message.params : {};
-    if (direction === "to" && method === "initialize") {
+    const refusal = refusalReasons.find((reason) => reason === message.refusal);
+    if (direction === "from" && refusal) {
+      if (
+        message.reopen === true &&
+        refusal === "mode-auto" &&
+        opening?.path === "session/new" &&
+        opening.reply &&
+        opening.id === undefined &&
+        !confirmed &&
+        !reopening
+      ) {
+        conversation = opening.reply;
+        reopening = true;
+        advertised = false;
+        paths.set(opening.path, "request answered (mode-auto, reopening)");
+      } else {
+        failure = refusal;
+        if (opening) failed.set(opening.path, refusal);
+        valid = false;
+      }
+      opening = undefined;
+      judge = undefined;
+    } else if (direction === "to" && method === "initialize") {
       init = id;
       active = undefined;
       advertised = false;
@@ -70,7 +115,10 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Chec
           : !conversation || conversation !== params.sessionId)
       )
         valid = false;
-      judge = grok.opening!.evidence("[private]");
+      paths.set(method, "failed (missing)");
+      judge = grok.opening!.evidence("[private]", (reason) => {
+        failure = reason;
+      });
       opening = {
         id,
         path: method,
@@ -85,7 +133,10 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Chec
       const verdict = judge?.({ type: "notification", method, params, early: false });
       if (verdict === "refused" || (method === "_x.ai/hooks/event" && (!judge || id !== undefined)))
         valid = false;
-      if (verdict === "accepted") confirmed = true;
+      if (verdict === "accepted") {
+        confirmed = true;
+        if (opening) paths.set(opening.path, "policy confirmed");
+      }
     } else if (
       opening &&
       direction === "from" &&
@@ -99,25 +150,43 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Chec
       if (!verdict || verdict === "refused") valid = false;
       confirmed = verdict === "accepted";
       opening.id = undefined;
+      paths.set(opening.path, confirmed ? "policy confirmed" : "request answered");
     } else if (direction === "to" && method === "session/prompt") {
       if (opening) {
-        if (opening.id !== undefined || !opening.reply || !confirmed) valid = false;
+        if (
+          opening.id !== undefined ||
+          !opening.reply ||
+          !confirmed ||
+          opening.reply !== params.sessionId
+        ) {
+          valid = false;
+          continue;
+        }
         active = opening.reply;
         conversation = active;
-        paths.add(opening.path);
+        if (reopening) reopened = opening.path;
+        paths.set(opening.path, reopened === opening.path ? "prompted (reopen)" : "prompted");
+        reopening = false;
         opening = undefined;
       }
       if (!active || params.sessionId !== active) valid = false;
     }
   }
-  const passed = valid && !opening && paths.has("session/new") && paths.size > 1;
+  if (opening && failure) failed.set(opening.path, failure);
+  for (const [path, reason] of failed) paths.set(path, "failed (" + reason + ")");
+  const passed =
+    valid &&
+    !opening &&
+    !reopening &&
+    paths.has("session/new") &&
+    (!requireContinuation || paths.size > 1);
   return [
     {
       name: "Grok Build opening evidence",
       passed,
       reason: passed
         ? "_x.ai/hooks/event, hookEventName session_start, permissionMode default"
-        : "missing or mismatched session start",
+        : (failure ?? "missing or mismatched session start"),
     },
     {
       name: "Advertised methods and capabilities",
@@ -128,13 +197,14 @@ export function grokReport(entries: readonly AcpLogged[], session: string): Chec
     },
     ...["session/new", "session/resume", "session/load"].map((name) => ({
       name,
-      passed: true,
+      passed:
+        paths.get(name)?.startsWith("prompted") === true || (passed && name === "session/new"),
       skipped: !paths.has(name),
-      reason: paths.has(name) ? "observed" : "unchecked",
+      reason: paths.get(name) ?? "not tried",
     })),
     {
       name: "Saved automatic policies",
-      passed: true,
+      passed: false,
       skipped: true,
       reason:
         "Settings are never inspected. Repeat with an existing automatic policy to check its override.",
