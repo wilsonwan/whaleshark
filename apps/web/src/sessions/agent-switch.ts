@@ -1,0 +1,47 @@
+import { errorCode } from "@whaleshark/protocol";
+import { isPermissionMode, permissionModes, startingMode } from "../permissions/modes";
+import type { Agent } from "./data";
+import type { Session } from "./model";
+
+export function switchBlock(session: Session) {
+  if (session.state === "needs-you")
+    return { code: errorCode.sessionBusy, message: "Answer the open request before switching" };
+  if (session.hold)
+    return {
+      code: errorCode.sessionBusy,
+      message: "An agent holds this session working. Stop it before switching",
+    };
+  if (session.state === "working")
+    return {
+      code: errorCode.sessionBusy,
+      message: "Wait for the agent to finish, or stop it, before switching",
+    };
+  if (session.queue.count > 0)
+    return {
+      code: errorCode.sessionBusy,
+      message: "Send or remove the queued messages before switching",
+    };
+  if (session.worktree?.state === "missing")
+    return { code: errorCode.worktreeMissing, message: "The worktree is missing." };
+  if (session.worktree?.state === "removed")
+    return { code: errorCode.worktreeRemoved, message: "The worktree was removed." };
+}
+
+/** Undefined if the server must decide, null if there is no safe mode. */
+export function switchMode(session: Session, agent: Agent, parent?: Session) {
+  if (!session.mode || !isPermissionMode(session.mode) || !agent.modes) return;
+  const offered = agent.modes.map(({ mode }) => mode);
+  if (!offered.every(isPermissionMode)) return;
+  let ceiling = permissionModes.indexOf(session.mode);
+  if (session.parent) {
+    if (!parent?.mode || !isPermissionMode(parent.mode)) return;
+    ceiling = Math.min(ceiling, permissionModes.indexOf(parent.mode));
+  }
+  return startingMode(
+    offered.filter((mode) => permissionModes.indexOf(mode) <= ceiling),
+    session.mode,
+  );
+}
+
+export const noSwitchMode =
+  " offers no mode with this session's permissions or fewer. Change the session's mode first.";

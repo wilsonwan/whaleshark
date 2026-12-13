@@ -82,7 +82,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
-      current &&
+      current?.agent === session.agent &&
       machineOf(source.getConnection()) === machine &&
       (!current.worktree || current.worktree.state === "ready")
     );
@@ -255,6 +255,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
         key={machine}
         draft={draft}
         target={{ session: id }}
+        agent={session.agent}
         capabilities={capabilities}
         focusKey={id}
         fieldRef={field}

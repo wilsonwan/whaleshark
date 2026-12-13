@@ -1078,3 +1078,14 @@ test.each([true, false, "failed"] as const)(
     );
   },
 );
+
+test("an agent change while Send finishes dictation leaves the draft for review", async () => {
+  const { source, tick, send } = await setup();
+  await click("Dictate");
+  await tick();
+  await enter();
+  act(() => source.put({ sessions: [session("a", { agent: "next" })] }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Hello world");
+});
