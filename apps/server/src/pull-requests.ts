@@ -21,6 +21,8 @@ import {
   type GitWriter,
   type GitWriteSlots,
 } from "./git-write.ts";
+import { writeResolver, type ToolWrite } from "./forge-write.ts";
+import type { PullRequest } from "./forge.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { Sessions } from "./sessions.ts";
@@ -37,6 +39,11 @@ interface Options {
   fail: (error: unknown) => void;
 }
 
+type ToolTarget = Pick<ParsedParams<"forge.createIssue">, "repository" | "login"> & {
+  target: { session: string };
+  tool: ToolWrite;
+  clean: (pull: PullRequest) => PullRequest;
+};
 type Generate = ParsedParams<"pullRequests.generate">;
 type Proposal = Result<"pullRequests.generate">;
 type Reading = Result<"pullRequests.get">;
@@ -52,6 +59,7 @@ interface Refresh {
   result: Promise<Reading>;
   recovery?: Recovery;
   replaced?: boolean;
+  clean?: ToolTarget["clean"];
   next?: Refresh;
 }
 
@@ -92,19 +100,27 @@ export class PullRequests {
     return this.#schedule(session, force ? "force" : "client");
   }
 
-  after(session: string, reason: "turn" | "push" | "publish", recovery?: Recovery) {
+  after(
+    session: string,
+    reason: "turn" | "push" | "publish" | "force",
+    recovery?: Recovery,
+    clean?: ToolTarget["clean"],
+  ) {
     const { forges, fail } = this.#options;
     if (forges.stopped) return;
-    void this.#schedule(session, reason, recovery).catch((error: unknown) => {
+    void this.#schedule(session, reason, recovery, clean).catch((error: unknown) => {
       if (!(error instanceof MethodError) && !forges.stopped) fail(error);
     });
   }
 
-  #schedule(session: string, reason: Reason, recovery?: Recovery) {
+  #schedule(session: string, reason: Reason, recovery?: Recovery, clean?: ToolTarget["clean"]) {
     const current = this.#running.get(session);
     if (current?.next) {
       if (priority[reason] > priority[current.next.reason]) current.next.reason = reason;
-      if (reason === "publish") current.next.recovery = recovery;
+      if (reason === "publish" || clean) {
+        current.next.recovery = recovery;
+        current.next.clean = clean;
+      }
       return current.next.result;
     }
     const run = async () => {
@@ -120,6 +136,7 @@ export class PullRequests {
     const refresh: Refresh = {
       reason,
       recovery,
+      clean,
       result: current ? current.result.then(run, run) : Promise.resolve().then(run),
     };
     if (current) current.next = refresh;
@@ -132,6 +149,62 @@ export class PullRequests {
     if (given?.kind === "remote" && given.remote === remote) return given.branch;
     const branch = await remoteHead(location.run, location.repository.root, remote);
     return pullRequestBranchSchema.safeParse(branch).success ? branch : null;
+  }
+
+  async linkFromTool(params: ToolTarget, pull: PullRequest, linkedBy: "tool" | "branch" = "tool") {
+    const { forge, repo, request } = await writeResolver(this.#options.forges)(params);
+    const { session } = params.target;
+    const now = this.#options.clock.now();
+    const pullRequest = { ...params.clean(pull), linkedBy, checkedAt: now };
+    request.signal.throwIfAborted();
+    this.#options.sessions.link(session, {
+      forge: forge.id,
+      repository: repo,
+      linkedAt: now,
+      pullRequest,
+    });
+    const running = this.#running.get(session);
+    if (running) running.replaced = true;
+    if (!request.signal.aborted) this.after(session, "force", undefined, params.clean);
+    return pullRequest;
+  }
+
+  async createFromTool(
+    params: ToolTarget,
+    input: { title: string; body: string; base?: string; draft: boolean },
+  ) {
+    const {
+      forge,
+      repo,
+      location,
+      remote,
+      branch: head,
+      request,
+    } = await writeResolver(this.#options.forges)(params);
+    if (!head) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    const base =
+      input.base ??
+      (await this.#suggest(params.target.session, location, remote)) ??
+      (await forge.defaultBranch(repo, request));
+    request.signal.throwIfAborted();
+    if (
+      !pullRequestBranchSchema.safeParse(head).success ||
+      !pullRequestBranchSchema.safeParse(base).success
+    )
+      throw new MethodError(errorCode.invalidParams, "Invalid branch.");
+    params.tool.checkSecrets(head, base);
+    if (head === base) throw new MethodError(errorCode.sameBranch, "The branch is the base.");
+    const match = await forge.findPullRequest(repo, head, request);
+    request.signal.throwIfAborted();
+    const { existing, ...pull } =
+      match && (match.state === "open" || match.state === "draft")
+        ? { ...match, existing: true }
+        : await forge.createPullRequest(repo, { ...input, head, base }, request);
+    if (!existing) params.tool.outcome.status = "accepted";
+    request.signal.throwIfAborted();
+    if (pull.head !== head) throw new MethodError(errorCode.forgeConflict, "The head changed.");
+    const linked = await this.linkFromTool(params, pull, "branch");
+    return { number: linked.number, url: linked.url, created: !existing };
   }
 
   async #read(session: string, refresh?: Refresh): Promise<Reading> {
@@ -189,9 +262,12 @@ export class PullRequests {
       let link;
       if (stored && useNumber && !refresh.recovery) {
         const { forge, repository, linkedAt, pullRequest } = stored;
-        const found = await forges
+        const fresh = await forges
           .provider(forge)
           .readPullRequest(repository, pullRequest.number, read);
+        if (refresh.clean && fresh.number !== pullRequest.number)
+          throw new MethodError(errorCode.notFound, "Missing pull request.");
+        const found = refresh.clean ? refresh.clean(fresh) : fresh;
         link = {
           forge,
           repository,

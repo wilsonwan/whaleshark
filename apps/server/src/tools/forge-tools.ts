@@ -8,6 +8,10 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import { z } from "zod";
+import type { ForgeDestination } from "../forge-read.ts";
+import type { forgeWrites } from "../forge-write.ts";
+import type { forgePullWrites } from "../forge-pull-write.ts";
+import type { PullRequests } from "../pull-requests.ts";
 import type { ScrubOptions } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import { defineTool, encodedBytes, maxResultBytes, type ToolEntry } from "./catalogue.ts";
@@ -24,8 +28,26 @@ type Method =
   | "forge.fileDiff"
   | "forge.run"
   | "forge.log";
-export type ForgeTools = {
-  [M in Method]: (input: ParsedParams<M> & { signal?: AbortSignal }) => Promise<Result<M>>;
+export type ForgeTools = Pick<
+  ReturnType<typeof forgeWrites>,
+  | "forge.createIssue"
+  | "forge.editIssue"
+  | "forge.setIssueState"
+  | "forge.setLabels"
+  | "forge.setMilestone"
+  | "forge.setAssignees"
+  | "forge.addComment"
+  | "forge.rerunRun"
+> &
+  Pick<ReturnType<typeof forgePullWrites>, "forge.merge" | "forge.review"> & {
+    destination: (session: string, signal: AbortSignal) => Promise<ForgeDestination>;
+    link: PullRequests["linkFromTool"];
+    create: PullRequests["createFromTool"];
+  } & Reads;
+type Reads = {
+  [M in Method]: (
+    input: ParsedParams<M> & { signal?: AbortSignal; expected?: ForgeDestination },
+  ) => Promise<Result<M>>;
 };
 
 const number = forgeMethods["forge.issue"].params.shape.number;
@@ -112,7 +134,7 @@ const ci = z
     );
   });
 
-const invalidInput = "invalid_input: The input does not fit this forge tool.";
+export const invalidInput = "invalid_input: The input does not fit this forge tool.";
 function failure(error: unknown, cursor: boolean) {
   const code =
     error instanceof MethodError
@@ -140,7 +162,7 @@ function failure(error: unknown, cursor: boolean) {
   return { code, error: code + ": " + reason };
 }
 
-function unsafe(input: unknown, scrub: (value: string) => string): boolean {
+export function unsafe(input: unknown, scrub: (value: string) => string): boolean {
   if (typeof input === "number") return scrub(String(input)) !== String(input);
   if (typeof input === "string") return input.includes("\0") || scrub(input) !== input;
   return (
@@ -148,6 +170,27 @@ function unsafe(input: unknown, scrub: (value: string) => string): boolean {
     typeof input === "object" &&
     Object.values(input).some((value) => unsafe(value, scrub))
   );
+}
+
+export function forgeScrub(
+  session: string,
+  conversation: import("./session-tools.ts").Conversation,
+  scrubGrant?: (text: string) => string,
+) {
+  return (text: string, options?: ScrubOptions) => {
+    const clean = conversation.scrub(session, scrubGrant?.(text) ?? text, options);
+    return redactForgeTokens(clean)
+      .replace(
+        /(?:authorization|proxy-authorization|cookie|set-cookie|(?<![a-z0-9-])x-[a-z0-9-]*(?:token|key|secret|signature|authorization))[ \t]*:[^\r\n]*/gi,
+        options?.compact ? "***" : "[secret]",
+      )
+      .replace(/https?:\/\/[^\s]+/gi, (address) =>
+        /^https?:\/\/[^/?#]*@/i.test(address) ||
+        /[?&][^&=]*(?:signature|sig|token|credential|jwt)=/i.test(address)
+          ? "[secret]"
+          : address,
+      );
+  };
 }
 
 interface Context {
@@ -179,20 +222,7 @@ function tool<Input extends object>(
         signal.throwIfAborted();
         if (!forge || !conversation)
           throw new MethodError(errorCode.forgeUnavailable, "Unavailable");
-        const scrub = (text: string, options?: ScrubOptions) => {
-          const clean = conversation.scrub(session, scrubGrant?.(text) ?? text, options);
-          return redactForgeTokens(clean)
-            .replace(
-              /(?:authorization|proxy-authorization|cookie|set-cookie|(?<![a-z0-9-])x-[a-z0-9-]*(?:token|key|secret|signature|authorization))[ \t]*:[^\r\n]*/gi,
-              options?.compact ? "***" : "[secret]",
-            )
-            .replace(/https?:\/\/[^\s]+/gi, (address) =>
-              /^https?:\/\/[^/?#]*@/i.test(address) ||
-              /[?&][^&=]*(?:signature|sig|token|credential|jwt)=/i.test(address)
-                ? "[secret]"
-                : address,
-            );
-        };
+        const scrub = forgeScrub(session, conversation, scrubGrant);
         if (unsafe(input, scrub)) return { error: invalidInput, code: errorCode.invalidParams };
         const result = new ForgeResults(scrub);
         const value = await run(
@@ -200,7 +230,8 @@ function tool<Input extends object>(
             result,
             async read<M extends Method>(method: M, params: Omit<ParsedParams<M>, "target">) {
               signal.throwIfAborted();
-              const response = await forge[method]({
+              const reads: Reads = forge;
+              const response = await reads[method]({
                 ...params,
                 target: { session },
                 signal,

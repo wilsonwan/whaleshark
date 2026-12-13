@@ -4174,6 +4174,58 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  #openApproval(
+    live: Live,
+    turn: Turn,
+    details: Extract<RequestDetails, { kind: "approval" }>,
+    signal: AbortSignal,
+    stale: AbortSignal | undefined,
+    settle: (
+      request: SettingsRequest,
+      withdraw: () => void,
+      ...args: Parameters<SettingsRequest["settle"]>
+    ) => void,
+  ) {
+    const { next, ...base } = this.#writeRequest(live, details);
+    const withdraw = () => {
+      if (this.#closed || signal.reason === stoppingText) return;
+      if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
+      this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
+    };
+    const request = settingsRequest(base, details, (closing) => {
+      signal.removeEventListener("abort", withdraw);
+      stale?.removeEventListener("abort", withdraw);
+      settle(request, withdraw, closing);
+    });
+    signal.addEventListener("abort", withdraw, { once: true });
+    stale?.addEventListener("abort", withdraw, { once: true });
+    this.#registerRequest(live, turn, request, next);
+  }
+
+  askForApproval(
+    session: string,
+    details: Extract<RequestDetails, { kind: "approval" }>,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const live = this.#get(session);
+    const turn = live.turn;
+    if (!turn || turn.stop || this.#closed || this.#stopping.has(session))
+      throw new MethodError(errorCode.sessionBusy, needsTurnText);
+    if (turn.requests.size >= maxOpenRequests)
+      throw new MethodError(errorCode.limitReached, tooManyOpenRequestsText);
+    return new Promise<{ request: string; allows: boolean }>((resolve, reject) => {
+      this.#openApproval(live, turn, details, signal, undefined, (request, _withdraw, closing) => {
+        if (!closing) {
+          reject(new MethodError(errorCode.sessionBusy, cancelledText));
+          return;
+        }
+        this.#closeRequests(live, turn, [request], closing);
+        resolve({ request: request.id, allows: closing.choice.allows });
+      });
+    });
+  }
+
   settingsCaller(from: SentBy): SettingsAgent {
     const { session, signal } = from[sender];
     const live = this.#get(session);
@@ -4203,16 +4255,8 @@ export class Sessions implements ToolSessions {
       confirm: (details, stale, apply) => {
         if (turn.requests.size >= maxOpenRequests)
           throw new SettingsError(errorCode.limitReached, tooManyOpenRequestsText);
-        const { next, ...base } = this.#writeRequest(live, details);
         return new Promise((resolve, reject) => {
-          const withdraw = () => {
-            if (this.#closed || signal.reason === stoppingText) return;
-            if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
-            this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
-          };
-          const request = settingsRequest(base, details, (closing) => {
-            signal.removeEventListener("abort", withdraw);
-            stale.removeEventListener("abort", withdraw);
+          this.#openApproval(live, turn, details, signal, stale, (request, withdraw, closing) => {
             if (!closing) {
               reject(new SettingsError("busy", "The settings proposal was cancelled"));
               return;
@@ -4230,9 +4274,6 @@ export class Sessions implements ToolSessions {
               withdraw();
             }
           });
-          signal.addEventListener("abort", withdraw, { once: true });
-          stale.addEventListener("abort", withdraw, { once: true });
-          this.#registerRequest(live, turn, request, next);
         });
       },
     };

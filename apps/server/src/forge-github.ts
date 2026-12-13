@@ -342,13 +342,20 @@ export class GitHub extends GitHubPullWrites implements Forge {
     const path = pathOf(repository);
     let pull;
     try {
-      pull = await this.runner.api(request, "createPullRequest", `${path}/pulls`, pullRequest, {
-        head,
-        base,
-        title,
-        body,
-        draft,
-      });
+      pull = await this.runner.api(
+        request,
+        "createPullRequest",
+        `${path}/pulls`,
+        pullRequest,
+        {
+          head,
+          base,
+          title,
+          body,
+          draft,
+        },
+        request.writeGuard && this.mutation(repository, request.writeGuard, "POST", 201),
+      );
     } catch (error) {
       if (error instanceof ExistingPullRequest) {
         const existing = await this.findPullRequest(repository, head, request, base);
@@ -356,7 +363,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
       }
       throw error;
     }
-    this.cache.invalidate(repository);
+    if (!request.writeGuard) this.cache.invalidate(repository);
     return { ...(await this.#withChecks(request, path, pull)), existing: false };
   }
 
