@@ -1165,16 +1165,50 @@ test("an automatic send cannot enter a claimed move before it takes the reposito
   const release = sessions.claimMove(session);
   clock.advance(15 * minute);
   await tick();
-  expect(rows(id)).toMatchObject([
-    { outcome: "failed", reason: "session_busy", session, manual: false },
-  ]);
+  expect(rows(id)).toMatchObject([{ outcome: "starting", manual: false }]);
   expect(items(session)).toHaveLength(0);
   release();
-  clock.advance(15 * minute);
   await tick();
-  expect(rows(id)).toMatchObject([
-    { outcome: "sent", session, manual: false },
-    { outcome: "failed" },
-  ]);
+  expect(rows(id)).toMatchObject([{ outcome: "sent", session, manual: false }]);
   expect(items(session).filter((item) => item.kind === "user")).toHaveLength(1);
+});
+
+test("a scheduled start that meets a move during its agent check waits before creating a session", async () => {
+  const { schedules, sessions, create, latest, items, db } = setup();
+  const id = await create();
+  const { run } = schedules.runNow(id);
+  await sessions.protectSource(
+    "/srv/api",
+    async () => true,
+    async () => {
+      await tick();
+      expect(latest(id)).toMatchObject({ id: run.id, outcome: "starting", session: null });
+      expect(db.prepare("SELECT id FROM sessions").all()).toEqual([]);
+    },
+  );
+  await tick();
+  expect(latest(id)).toMatchObject({ id: run.id, outcome: "started" });
+  expect(items(latest(id).session!).filter((item) => item.kind === "user")).toHaveLength(1);
+});
+
+test("waiting for moves leaves all four schedule slots free and deletion drops a held run", async () => {
+  const { sessions, schedules, create, latest, start, items, db } = setup();
+  const session = start();
+  const release = sessions.claimMove(session);
+  const held = await Promise.all(Array.from({ length: 4 }, () => create(self(session))));
+  const freshIds = await Promise.all(Array.from({ length: 4 }, () => create()));
+  const pauseSend = pause();
+  vi.spyOn(sessions, "inWorktree").mockImplementation((_, work) => pauseSend.promise.then(work));
+  for (const id of [...held, ...freshIds]) schedules.runNow(id);
+  await tick();
+  for (const id of freshIds) expect(latest(id).session).toBeTruthy();
+  expect(() => schedules.runNow(held[0]!)).toThrow(expect.objectContaining({ code: "busy" }));
+  schedules.delete(held[0]!);
+  expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toHaveLength(3);
+  release();
+  pauseSend.resolve();
+  await tick();
+  expect(items(session).filter((item) => item.kind === "user")).toHaveLength(1);
+  expect(sessions.queue({ session }).entries).toHaveLength(2);
+  expect(db.prepare("SELECT run FROM worktree_move_deliveries").all()).toHaveLength(0);
 });

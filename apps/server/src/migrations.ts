@@ -454,6 +454,10 @@ export const migrations: readonly Migration[] = [
     name: "save unfinished moves into worktrees",
     run(db) {
       db.exec(`
+        CREATE TABLE worktree_move_deliveries (
+          run TEXT PRIMARY KEY,
+          definition TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID;
         CREATE TABLE worktree_moves (
           id TEXT PRIMARY KEY,
           session_id TEXT NOT NULL REFERENCES sessions (id),

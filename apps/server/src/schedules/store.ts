@@ -103,6 +103,11 @@ export class ScheduleStore {
   }
 
   remove(id: string) {
+    this.#db
+      .prepare(
+        "DELETE FROM worktree_move_deliveries WHERE run IN (SELECT id FROM schedule_runs WHERE schedule=?)",
+      )
+      .run(id);
     if (!this.#db.prepare("DELETE FROM schedules WHERE id=?").run(id).changes)
       throw new MethodError(errorCode.notFound, "No such schedule");
   }
@@ -164,11 +169,36 @@ export class ScheduleStore {
     return true;
   }
 
+  holdForMove(id: string, schedule: Schedule) {
+    this.#db
+      .prepare(
+        "INSERT INTO worktree_move_deliveries(run,definition) VALUES(?,?) ON CONFLICT DO NOTHING",
+      )
+      .run(id, JSON.stringify(schedule));
+  }
+
+  heldForMoves() {
+    return this.#db
+      .prepare(`SELECT schedule_runs.*,definition FROM worktree_move_deliveries
+      JOIN schedule_runs ON schedule_runs.id=worktree_move_deliveries.run ORDER BY sequence`)
+      .all()
+      .map((row) => ({
+        run: readRun(row),
+        schedule: scheduleSchema.parse(JSON.parse(String(row.definition))),
+      }));
+  }
+
+  #releaseMove(id: string) {
+    this.#db.prepare("DELETE FROM worktree_move_deliveries WHERE run=?").run(id);
+  }
+
   created(id: string, session: string) {
+    this.#releaseMove(id);
     this.#db.prepare("UPDATE schedule_runs SET session=? WHERE id=?").run(session, id);
   }
 
   finish(run: ScheduleRun) {
+    this.#releaseMove(run.id);
     this.#db
       .prepare("UPDATE schedule_runs SET ended_at=?,outcome=?,session=?,reason=? WHERE id=?")
       .run(run.endedAt, run.outcome, run.session, run.reason, run.id);
@@ -186,7 +216,7 @@ export class ScheduleStore {
   interrupt(now: number) {
     return this.#db
       .prepare(`UPDATE schedule_runs SET ended_at=?,outcome='interrupted',reason='the server stopped during the run'
-      WHERE ended_at IS NULL RETURNING *`)
+      WHERE ended_at IS NULL AND id NOT IN (SELECT run FROM worktree_move_deliveries) RETURNING *`)
       .all(now)
       .map(readRun);
   }

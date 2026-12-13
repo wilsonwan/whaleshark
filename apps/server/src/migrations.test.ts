@@ -164,7 +164,7 @@ test("the move migration keeps a backup at the preceding version", async () => {
   onTestFinished(folder.remove);
   const options = { dataDir: folder.path, uid: process.getuid!(), stopRequested: () => false };
   const version = migrations.findIndex((m) => m.name === "save unfinished moves into worktrees");
-  expect(version).toBe(24);
+  expect(version).toBeGreaterThan(0);
   const previous = await openStorage({ ...options, migrations: migrations.slice(0, version) });
   previous.db.exec(`
     INSERT INTO schedules (id,definition,enabled,updated_at) VALUES ('review','{}',1,1);
@@ -173,7 +173,7 @@ test("the move migration keeps a backup at the preceding version", async () => {
   previous.db.close();
   const { db, backupsFolder } = await openStorage({ ...options, migrations });
   onTestFinished(() => db.close());
-  expect(readdirSync(backupsFolder)).toEqual([expect.stringMatching(/^server-v24-/)]);
+  expect(readdirSync(backupsFolder)).toEqual([expect.stringContaining("server-v" + version + "-")]);
   const backup = new DatabaseSync(join(backupsFolder, readdirSync(backupsFolder)[0]!), {
     readOnly: true,
   });

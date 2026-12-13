@@ -264,18 +264,26 @@ export class MoveFiles {
       const current = await fileIdentity(file);
       if (previous) {
         if (!current) await restoreIfVacant(held, file);
-        else if (
-          current === item.prepared &&
-          same(await contents(file, this.algorithm, this.check), change.clean)
-        )
-          await this.#discard(held, item.previous, change.work);
-        else if (current === previous) await unlink(held);
+        else if (current === item.prepared) {
+          if (!same(await contents(file, this.algorithm, this.check), change.clean)) throw unsafe();
+          if (same(await contents(held, this.algorithm, this.check), change.work))
+            await this.#discard(held, item.previous, change.work);
+          else await this.#restore(held, file, item, change.clean);
+        } else if (current === previous) await unlink(held);
         else throw unsafe();
       } else if (!current && change.work && change.clean) throw unsafe();
       if (prepared) await this.#discard(temporary, item.prepared, change.clean);
       return true;
     });
     if (!ready) throw unsafe();
+  }
+
+  async #restore(held: string, file: string, item: Displacement, wanted: Entry) {
+    if (item.prepared && (await fileIdentity(file)) === item.prepared) {
+      if ((await fileIdentity(held)) !== item.previous) throw changed();
+      await this.#discard(file, item.prepared, wanted);
+    }
+    await restoreIfVacant(held, file);
   }
 
   async #discard(path: string, id: string | null, expected: Entry) {
@@ -386,7 +394,7 @@ export class MoveFiles {
           displaced = false;
         }
       } finally {
-        if (displaced) await restoreIfVacant(held, file);
+        if (displaced && item) await this.#restore(held, file, item, wanted);
 
         if (prepared) {
           await removeOwned(temporary, prepared);

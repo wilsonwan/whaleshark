@@ -65,6 +65,7 @@ type Saved = Awaited<ReturnType<typeof save>> &
     ref: string;
     refRejected?: boolean;
     branchStamp?: string;
+    rollbackIndex?: string | null;
     repositoryId: string;
     checkout?: string;
     folders?: [string, string][];
@@ -408,7 +409,12 @@ async function undoFiles(budget: Budget, saved: Saved) {
       if (index) expectedIndex.set(path, index);
       else expectedIndex.delete(path);
     }
+  const admin = await findRecord(plan);
+  if (!admin) throw unsafe();
+  const indexFile = join(admin, "index");
+  const indexStamp = await stamp(indexFile);
   const index = await git.entries("");
+  if ((await stamp(indexFile)) !== indexStamp) throw unsafe();
   if (!adding || index.size) {
     if (
       index.size !== expectedIndex.size ||
@@ -448,13 +454,9 @@ async function undoFiles(budget: Budget, saved: Saved) {
     }
   }
   await checkFolder();
-  const admin = await findRecord(plan);
-  if (!admin) throw unsafe();
-  const indexFile = join(admin, "index");
   const current = await git.head();
   if (current.commit !== head.commit || current.branch !== head.branch) throw unsafe();
   const headStamp = await stamp(join(admin, "HEAD"));
-  const indexStamp = await stamp(indexFile);
   const confirm = async () => {
     budget.check();
     if (
@@ -492,6 +494,8 @@ async function undoFiles(budget: Budget, saved: Saved) {
   if ((await git.records(["ls-files", "--others", "-z"])).length) throw unsafe();
   for await (const entry of await opendir(plan.folder)) if (entry.name !== ".git") throw unsafe();
   await checkFolder();
+  saved.rollbackIndex = indexStamp;
+  db.prepare("UPDATE worktree_moves SET saved=? WHERE id=?").run(JSON.stringify(saved), plan.id);
   await confirm();
   await unlink(join(plan.folder, ".git"));
   await rmdir(plan.folder);
@@ -836,7 +840,13 @@ export class SessionMoves {
       await cleanScratch(source.gitDir, saved);
       if (await statAt(plan.folder)) await undoFiles(cleanup, saved);
       if (branch && saved.branchStamp)
-        await turn.undo(plan, cleanup.git, async () => {
+        await turn.undo(plan, cleanup.git, async (admin) => {
+          if (
+            admin &&
+            ((await stamp(join(admin, "index"))) !== (saved.rollbackIndex ?? null) ||
+              (await statAt(join(admin, "index.lock"))))
+          )
+            throw unsafe();
           if (
             (await stamp(join(source.common, "refs/heads", plan.branch))) !== saved.branchStamp ||
             (await statAt(plan.folder))

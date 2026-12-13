@@ -428,7 +428,10 @@ function serverHandlers(
   });
   const sessionWorktrees = new SessionWorktrees({
     moves,
-    recovered: () => cleanup.start(),
+    recovered: () => {
+      schedules.resumeMoves(true);
+      cleanup.start();
+    },
     db: parts.db,
     sessions,
     worktrees,

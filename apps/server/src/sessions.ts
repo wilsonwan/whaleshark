@@ -1,5 +1,5 @@
 import type { Schedules } from "./schedules/schedules.ts";
-import { scheduled, type Scheduled } from "./schedules/delivery.ts";
+import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { realpathSync } from "node:fs";
 import { isInside } from "./folders.ts";
 import { defaultSubagentSettings } from "./settings.ts";
@@ -29,6 +29,7 @@ import {
   type QueueEntry,
   type RequestDetails,
   type Result,
+  type Schedule,
   type Session,
   type SessionContext,
   type SessionHold,
@@ -810,7 +811,8 @@ export class Sessions implements ToolSessions {
     }
     if (params.model !== undefined) this.#checkModels(adapter);
     const schedule = scheduled(params);
-    if (schedule && !params.worktree) this.#refuseSource(project.path);
+    if (schedule && !params.worktree && this.#movingSource(project.path))
+      throw new DeliveryBlockedByMove();
     const mode = schedule?.mode?.() ?? this.#startMode(params.agent, params.mode);
     this.#checkCap();
     return { adapter, mode };
@@ -2045,12 +2047,27 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #refuseSource(live: Live | string) {
-    if (!this.#movingSources.size) return;
+  #movingSource(live: Live | string) {
+    if (!this.#movingSources.size) return false;
     const path = this.#folder(live);
     for (const [root, independent] of this.#movingSources) {
-      if (path && isInside(path, root) && !independent.has(path)) throw changeInProgress();
+      if (path && isInside(path, root) && !independent.has(path)) return true;
     }
+    return false;
+  }
+
+  #refuseSource(live: Live | string) {
+    if (this.#movingSource(live)) throw changeInProgress();
+  }
+
+  moveBlocksDelivery(target: Schedule["target"]) {
+    if (target.kind === "new") {
+      const project = this.#options.projects.get(target.project);
+      return !target.worktree && !!project && this.#movingSource(project.path);
+    }
+    if (this.#claims.get(target.session)?.move) return true;
+    const live = this.#sessions.get(target.session);
+    return !!live && this.#movingSource(live);
   }
 
   async protectSource<T>(
@@ -2081,6 +2098,7 @@ export class Sessions implements ToolSessions {
       return await work();
     } finally {
       this.#movingSources.delete(root);
+      this.#schedules?.resumeMoves();
     }
   }
 
@@ -2111,6 +2129,7 @@ export class Sessions implements ToolSessions {
     return () => {
       this.#claims.delete(id);
       resolve();
+      this.#schedules?.resumeMoves();
     };
   }
 

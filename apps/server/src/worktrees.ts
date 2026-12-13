@@ -123,7 +123,11 @@ export interface MoveTurn {
   source: Located;
   locate(): Promise<Located>;
   create(params: Omit<WorktreeCreation, "project" | "base">): Promise<CreatedWorktree>;
-  undo(plan: PlannedWorktree, cleanup: RunGit, confirm: () => Promise<void>): Promise<void>;
+  undo(
+    plan: PlannedWorktree,
+    cleanup: RunGit,
+    confirm: (admin?: string) => Promise<void>,
+  ): Promise<void>;
 }
 
 export interface CreatedWorktree extends WorktreeRecord {
@@ -1030,7 +1034,7 @@ export class Worktrees {
     budget: Budget,
     located: Located,
     plan: WorktreeRecord & { commit: string },
-    confirm?: () => Promise<void>,
+    confirm?: (admin?: string) => Promise<void>,
   ): Promise<void> {
     const { folder, branch, commit } = plan;
     if (confirm && (await exists(folder))) throw folderLeft();
@@ -1047,7 +1051,10 @@ export class Worktrees {
       }
     }
     const record = await findRecord(plan);
-    if (record !== null) await removeFolderTree(record).catch(() => {});
+    if (record !== null) {
+      await confirm?.(record);
+      await removeFolderTree(record).catch(() => {});
+    }
     if (!confirm) await rmdir(folder).catch(() => {});
     if ((record !== null && (await exists(record))) || (await isEmptyFolder(folder))) {
       throw folderLeft();
