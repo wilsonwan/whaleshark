@@ -15,6 +15,7 @@ if (process.argv.includes("stuck")) {
   process.on("SIGTERM", () => {});
   setInterval(() => {}, 60000);
 }
+let pendingAsk: string | number | undefined;
 let ready = false;
 let initializing: { id: unknown; version: unknown } | undefined;
 for await (const line of createInterface({ input: process.stdin })) {
@@ -83,7 +84,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === "echo") send({ id, result: { received: message } });
   else if (method === "ask") {
     send({ method: "notifications/info", params: { n: 2 } });
-    send({ id, method: "roots/list", params: { extra: true } });
+    pendingAsk = id;
+  } else if (method === "notifications/continue" && pendingAsk !== undefined) {
+    send({ id: pendingAsk, method: "roots/list", params: { extra: true } });
+    pendingAsk = undefined;
   } else if (!method && typeof id === "string" && id.length > 260000)
     send({ id: 16, result: { bytes: Buffer.byteLength(line) } });
   else if (!method) send({ id, result: { received: message } });

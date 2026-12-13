@@ -88,12 +88,36 @@ function send(
     signal: AbortSignal.timeout(12000),
   });
 }
+async function* liveEvents(res: Response) {
+  let pending = "";
+  for await (const chunk of res.body!.pipeThrough(new TextDecoderStream())) {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop()!;
+    for (const line of lines)
+      if (line.startsWith("data: ")) yield JSON.parse(line.slice(6)) as Record<string, unknown>;
+  }
+  expect(pending).toBe("");
+}
 async function events(res: Response) {
-  const text = await res.text();
-  return text
-    .split("\n")
-    .filter((line) => line.startsWith("data: "))
-    .map((line) => JSON.parse(line.slice(6)) as Record<string, unknown>);
+  const messages = [];
+  for await (const message of liveEvents(res)) messages.push(message);
+  return messages;
+}
+async function ask(link: string, id: string | number) {
+  const stream = liveEvents(await send(call(id, "ask"), link));
+  expect((await stream.next()).value).toEqual({
+    jsonrpc: "2.0",
+    method: "notifications/info",
+    params: { n: 2 },
+  });
+  expect((await send({ jsonrpc: "2.0", method: "notifications/continue" }, link)).status).toBe(202);
+  expect((await stream.next()).value).toEqual({
+    jsonrpc: "2.0",
+    id,
+    method: "roots/list",
+    params: { extra: true },
+  });
+  return stream;
 }
 async function open(access = tools) {
   const response = await send(init, undefined, access);
@@ -231,16 +255,17 @@ test("one lazy process in the resolved folder, a private environment and unchang
       result: { content: [{ type: "text", text: "one note" }], received: request },
     },
   ]);
-  const asking = await send(call(3, "ask"), link);
+  const asking = await ask(link, 3);
   const answer = { jsonrpc: "2.0", id: 3, result: { roots: [], extra: 2 } };
   const ack = await send(answer, link);
   expect(ack.status).toBe(202);
   expect(await ack.text()).toBe("");
-  expect(await events(asking)).toEqual([
-    { jsonrpc: "2.0", method: "notifications/info", params: { n: 2 } },
-    { jsonrpc: "2.0", id: 3, method: "roots/list", params: { extra: true } },
-    { jsonrpc: "2.0", id: 3, result: { received: answer } },
-  ]);
+  expect((await asking.next()).value).toEqual({
+    jsonrpc: "2.0",
+    id: 3,
+    result: { received: answer },
+  });
+  expect((await asking.next()).done).toBe(true);
   expect(await events(await send(call(4, "error"), link))).toEqual([
     { jsonrpc: "2.0", id: 4, error: { code: -32001, message: "fixed", data: { extra: true } } },
   ]);
@@ -486,13 +511,14 @@ test("one notification per event stream and a GET reconnect keeps the child", as
     params: { example: "abc" },
   };
   expect((await send(notification, link)).status).toBe(202);
-  const bytes = await first.body!.getReader().read();
-  expect(JSON.parse(new TextDecoder().decode(bytes.value).split("data: ")[1]!)).toEqual({
+  const messages = liveEvents(first);
+  expect((await messages.next()).value).toEqual({
     jsonrpc: "2.0",
     method: "notifications/echo",
     params: { received: notification },
   });
   await send(null, link, tools, undefined, "DELETE");
+  await messages.return();
   const next = await open();
   const get = await send(null, next, tools, undefined, "GET");
   await get.body!.cancel();
@@ -612,8 +638,8 @@ test.each(["token", "secret", "offer"])(
 
 test("a lost response neither repeats nor cancels work and the link survives a late result", async () => {
   const link = await open();
-  const waiting = await send(call("lost", "ask"), link);
-  await waiting.body!.cancel();
+  const waiting = await ask(link, "lost");
+  await waiting.return();
   expect((await send(call("lost", "ask"), link)).status).toBe(400);
   expect((await send({ jsonrpc: "2.0", id: "lost", result: {} }, link)).status).toBe(202);
   expect(await events(await send(call(1, "ping"), link))).toEqual([
