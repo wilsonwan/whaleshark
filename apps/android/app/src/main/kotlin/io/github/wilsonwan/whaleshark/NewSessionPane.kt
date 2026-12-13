@@ -53,7 +53,10 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
             else -> null
         }
     Column(Modifier.fillMaxSize().testTag("new-session-pane")) {
-        Header("New session", back)
+        Header(
+            "New session",
+            { if (form.input.suggestions != null) form.input.dismiss() else back() },
+        )
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
             if (offline != null) {
                 Text("Not up to date")
@@ -151,14 +154,12 @@ internal fun NewSessionPane(machine: Machine, sessions: MachineSessions, back: (
                     }
             }
             DraftField(
-                draft,
-                "Message",
-                "message",
+                form.input,
                 Modifier.fillMaxWidth(),
                 enabled = !busy,
                 placeholder = "Describe a task or ask a question",
-                onChange = form::edit,
             )
+            SuggestionList(form.input)
             warning?.let { MessageLine(it) }
             form.failure?.let { MessageLine(it) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))

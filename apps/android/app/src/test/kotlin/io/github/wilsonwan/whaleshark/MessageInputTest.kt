@@ -1,0 +1,506 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+internal fun commandReply(vararg names: String) = buildJsonObject {
+    put("known", true)
+    putJsonArray("commands") {
+        for (name in names) addJsonObject {
+            put("name", name)
+            put("hint", "<path>")
+            put("description", "Run $name")
+        }
+    }
+}
+
+internal fun fileReply(vararg names: String, complete: Boolean = true) = buildJsonObject {
+    put("complete", complete)
+    put("paths", JsonArray(names.map(::JsonPrimitive)))
+}
+
+class MessageInputTest {
+    private lateinit var fake: FakeMachine
+    private lateinit var worker: ComposerRulesTest.PausableWorker
+    private lateinit var owner: MachineSessions
+    private lateinit var field: MessageInput
+    private val shown
+        get() = checkNotNull(field.suggestions)
+
+    private val queries
+        get() = fake.params("files.find").map { it.getValue("query").jsonPrimitive.content }
+
+    private suspend fun TestScope.open(commands: Boolean = true, projects: Boolean = true) {
+        val entities =
+            if (projects)
+                listOf(
+                    FakeMachine.project(),
+                    projectEntry("b", "Other"),
+                    FakeMachine.session("s"),
+                    FakeMachine.session("other"),
+                )
+            else emptyList()
+        fake = FakeMachine(backgroundScope, entities)
+        if (commands) fake.capabilities("commands")
+        fake.connect()
+        worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
+        owner =
+            MachineSessions(
+                fake,
+                "test",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                clock = testScheduler.timeSource,
+            )
+        if (projects) owner.selected.value = "s" else owner.newSession.open(null)
+        testScheduler.runCurrent()
+        field = owner.composer?.input ?: owner.newSession.input
+        field.focus(true)
+    }
+
+    private fun edit(text: String, selection: TextRange = TextRange(text.length)) =
+        field.change(TextFieldValue(text, selection))
+
+    @Test
+    fun aCaretInsideASurrogatePairCannotSearchOrSplitTheDraft() = runTest {
+        open()
+        fake.foundFiles = fileReply("file")
+        val text = "@🐋"
+        edit(text)
+        testScheduler.runCurrent()
+        val previous = shown
+        edit(text, TextRange(2))
+        delay(150)
+        testScheduler.runCurrent()
+        field.pick(previous, previous.rows.single())
+        assertEquals(listOf("🐋"), queries)
+        assertNull(field.suggestions)
+        assertEquals(text, field.draft.text)
+        edit(text, TextRange(1))
+        testScheduler.runCurrent()
+        assertEquals(listOf("🐋", ""), queries)
+        field.pick(shown, shown.rows.single())
+        assertEquals("@file 🐋", field.draft.text)
+    }
+
+    @Test
+    fun commandMatchingPreservesSigmaPrefixesAndSupplementaryCasePairs() = runTest {
+        open()
+        fake.commands = commandReply("xος", "ΟΣΑ", "ΟΣ", "x𐐀", "𐐨a")
+        edit("/ΟΣ")
+        testScheduler.runCurrent()
+        val expected = listOf("/ΟΣΑ", "/ΟΣ", "/xος")
+        assertEquals(expected, shown.rows.map { it.label })
+        edit("/οσ")
+        assertEquals(expected, shown.rows.map { it.label })
+        edit("/𐐨")
+        assertEquals(listOf("/𐐨a", "/x𐐀"), shown.rows.map { it.label })
+    }
+
+    @Test
+    fun commandsNeedAnExistingSessionWithTheCapabilityAndFilesNeedAProject() = runTest {
+        open(commands = false)
+        edit("/")
+        assertNull(field.suggestions)
+        assertEquals("/", field.draft.text)
+        open(projects = false)
+        edit("/")
+        assertNull(field.suggestions)
+        edit("@")
+        assertNull(field.suggestions)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.commands").isEmpty())
+        assertTrue(queries.isEmpty())
+    }
+
+    @Test
+    fun replacingTheDraftWithIdenticalTextInvalidatesThePick() = runTest {
+        open()
+        fake.foundFiles = fileReply("file")
+        edit("@f")
+        testScheduler.runCurrent()
+        val old = shown
+        val replacement = Draft("@f")
+        owner.composer!!.draft = replacement
+        field.pick(old, old.rows.single())
+        assertSame(replacement, field.draft)
+    }
+
+    @Test
+    fun selectingAnotherSessionInvalidatesAPickBeforeTheCollectorRuns() = runTest {
+        open()
+        fake.commands = commandReply("format")
+        edit("/f")
+        testScheduler.runCurrent()
+        val old = shown
+        owner.selected.value = "other"
+        assertSame(field, owner.composer!!.input)
+        field.pick(old, old.rows.single())
+        assertEquals("/f", field.draft.text)
+    }
+
+    @Test
+    fun unfocusedEditsCannotOpenListsOrStartReads() = runTest {
+        open()
+        field.focus(false)
+        for (text in listOf("/f", "@f")) {
+            edit(text)
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+        }
+        assertTrue(fake.params("sessions.commands").isEmpty())
+        assertTrue(queries.isEmpty())
+    }
+
+    @Test
+    fun changingTheTriggerWithTheSameQuerySwitchesLists() = runTest {
+        open()
+        fake.commands = commandReply("format")
+        fake.foundFiles = fileReply("file")
+        edit("@f")
+        testScheduler.runCurrent()
+        assertEquals("file", shown.rows.single().label)
+        edit("/f")
+        testScheduler.runCurrent()
+        assertEquals("/format", shown.rows.single().label)
+        edit("@f")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals("file", shown.rows.single().label)
+        assertEquals(listOf("f", "f"), queries)
+    }
+
+    @Test
+    fun aHeldFileReplyCannotSearchForThePendingCommand() = runTest {
+        open()
+        val files = fake.hold("files.find")
+        val commands = fake.hold("sessions.commands")
+        fake.commands = commandReply("format")
+        edit("see\ufeff@file")
+        testScheduler.runCurrent()
+        assertEquals(listOf("file"), queries)
+        edit("/f")
+        testScheduler.runCurrent()
+        files.complete(Unit)
+        delay(150)
+        testScheduler.runCurrent()
+        assertTrue(shown.loading)
+        assertEquals("Commands", shown.title)
+        assertEquals(listOf("file"), queries)
+        commands.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("/format", shown.rows.single().label)
+    }
+
+    @Test
+    fun commandReplyUsesTheLatestWholeWordAndFiltersBeforeTakingFifty() = runTest {
+        open()
+        for (text in listOf(" /", "x/", "/a ", "x\n/", "a@b", "@f ", "/a\n")) {
+            edit(text)
+            assertNull(field.suggestions)
+        }
+        val names = List(400) { "other$it" } + List(98) { "xRe$it" } + listOf("reZ", "REa")
+        fake.commands = commandReply(*names.toTypedArray())
+        val gate = fake.hold("sessions.commands")
+        edit("/")
+        testScheduler.runCurrent()
+        assertTrue(shown.loading)
+        edit("/r")
+        edit("/Re tail", TextRange(2))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("/reZ", "/REa") + List(48) { "/xRe$it" }, shown.rows.map { it.label })
+        val old = shown
+        edit("/none")
+        assertEquals("No command matches.", shown.message)
+        field.pick(old, old.rows.first())
+        assertEquals("/none", field.value.text)
+        edit("/Re tail", TextRange(2))
+        assertEquals(1, fake.params("sessions.commands").size)
+        field.pick(shown, shown.rows[1])
+        assertEquals(TextFieldValue("/REa  tail", TextRange(5)), field.value)
+        assertNull(field.suggestions)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun dismissalAndReopeningIsolateLateCommandsAndErrors() = runTest {
+        open()
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals("Commands are listed once the agent has started.", shown.message)
+        edit("/", TextRange(0))
+        assertNull(field.suggestions)
+        fake.failNext("sessions.commands", "unsupported", "Still loading")
+        val late = fake.hold("sessions.commands")
+        edit("/")
+        testScheduler.runCurrent()
+        field.dismiss()
+        edit("/", TextRange(0))
+        fake.commands = commandReply("run")
+        edit("/")
+        testScheduler.runCurrent()
+        late.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("/run", shown.rows.single().label)
+        assertEquals(3, fake.params("sessions.commands").size)
+        val read = shown
+        fake.capabilities()
+        owner.agents.refresh(owner.connection!!)
+        field.pick(read, read.rows.first())
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+        assertEquals("/", field.draft.text)
+    }
+
+    @Test
+    fun onlyOneFileCallRunsAndOnlyTheNewestQueryWaits() = runTest {
+        open()
+        val gate = fake.hold("files.find")
+        fake.failNext("files.find", "files_busy", "Old failure")
+        edit("@")
+        testScheduler.runCurrent()
+        assertEquals(listOf(""), queries)
+        assertEquals(
+            buildJsonObject { put("session", "s") },
+            fake.params("files.find").single()["target"],
+        )
+        edit("@old")
+        delay(300)
+        edit("@new")
+        testScheduler.runCurrent()
+        assertEquals(listOf(""), queries)
+        assertTrue(shown.loading)
+        fake.foundFiles = fileReply("folder/ok")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("", "new"), queries)
+        assertEquals("ok", shown.rows.single().label)
+        assertNull(shown.message)
+    }
+
+    @Test
+    fun fastRepliesAreSpacedAndOverlongQueriesDoNotSearch() = runTest {
+        open()
+        val max = "🐋".repeat(200)
+        edit("go\u00a0@")
+        testScheduler.runCurrent()
+        assertEquals("No file matches.", shown.message)
+        edit("@old")
+        delay(149)
+        edit("@$max")
+        testScheduler.runCurrent()
+        assertEquals(listOf(""), queries)
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(listOf("", max), queries)
+        edit("@next")
+        edit("@$max!")
+        delay(200)
+        assertEquals("No file matches.", shown.message)
+        assertEquals(listOf("", max), queries)
+        edit("@new")
+        testScheduler.runCurrent()
+        edit("@later")
+        field.focus(false)
+        delay(200)
+        assertEquals(listOf("", max, "new"), queries)
+        assertNull(field.suggestions)
+    }
+
+    @Test
+    fun queuedSearchesStartOnTheWorkerAtLeast150MillisecondsApart() = runTest {
+        open()
+        worker.paused = true
+        edit("@a")
+        testScheduler.runCurrent()
+        delay(300)
+        edit("@b")
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(listOf("b"), queries)
+        edit("@c")
+        delay(149)
+        testScheduler.runCurrent()
+        assertEquals(listOf("b"), queries)
+        delay(1)
+        testScheduler.runCurrent()
+        assertEquals(listOf("b", "c"), queries)
+    }
+
+    @Test
+    fun aLateFileReplyCannotReplaceANewerOpeningForTheSameQuery() = runTest {
+        open()
+        fake.foundFiles = fileReply("old")
+        val gate = fake.hold("files.find")
+        edit("@a")
+        testScheduler.runCurrent()
+        field.dismiss()
+        edit("@a", TextRange(0))
+        edit("@a")
+        fake.foundFiles = fileReply("new")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(listOf("a"), queries)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(listOf("a", "a"), queries)
+        assertEquals("new", shown.rows.single().label)
+        val old = shown
+        edit("@a @a")
+        field.pick(old, old.rows.single())
+        assertEquals("@a @a", field.value.text)
+        delay(150)
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        assertEquals("@a @new ", field.value.text)
+    }
+
+    @Test
+    fun anAgentChangeRestartOrReplacedMachineInvalidatesBothPicks() = runTest {
+        for (symbol in listOf("/", "@")) {
+            for (change in listOf("agent", "restart", "replacement", "draft")) {
+                open()
+                fake.commands = commandReply("run")
+                fake.foundFiles = fileReply("run")
+                edit(symbol)
+                testScheduler.runCurrent()
+                val before = shown
+                when (change) {
+                    "agent" -> fake.change(FakeMachine.session("s", agent = "other"))
+                    "restart" -> fake.restart()
+                    "replacement" -> owner.cancel()
+                    "draft" -> owner.composer!!.draft = Draft("changed")
+                }
+                field.pick(before, before.rows.first())
+                testScheduler.runCurrent()
+                assertEquals(if (change == "draft") "changed" else symbol, field.draft.text)
+            }
+        }
+    }
+
+    @Test
+    fun fileQueryEndsAtTheCaretAndPicksUseTheUnmodifiedPath() = runTest {
+        open()
+        fake.foundFiles = fileReply("a\u202e/b\u202e c", "plain", complete = false)
+        val text = "go\n@abc!"
+        field.change(TextFieldValue(text, TextRange(6), TextRange(4, 6)))
+        testScheduler.runCurrent()
+        assertEquals(TextRange(4, 6), field.value.composition)
+        assertEquals(listOf("ab"), queries)
+        assertTrue(shown.incomplete)
+        assertEquals(listOf("b\u202e c", "plain"), shown.rows.map { it.label })
+        assertEquals("a\u202e/", shown.rows.first().hint)
+        field.pick(shown, shown.rows.first())
+        val prefix = "go\n@\"a\u202e/b\u202e c\" "
+        assertEquals(TextFieldValue(prefix + "c!", TextRange(prefix.length)), field.value)
+        assertNull(field.suggestions)
+        assertTrue(fake.params("files.read").isEmpty())
+    }
+
+    @Test
+    fun aProjectChangeOrAClosedFormInvalidatesRepliesAndPicks() = runTest {
+        open()
+        val form = owner.newSession
+        form.open("p")
+        testScheduler.runCurrent()
+        field = form.input
+        field.focus(true)
+        edit("/")
+        assertNull(field.suggestions)
+        val gate = fake.hold("files.find")
+        fake.foundFiles = fileReply("one")
+        edit("@")
+        testScheduler.runCurrent()
+        form.chooseProject("b")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+        edit("@o")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("p", "b"),
+            fake.params("files.find").map {
+                it.getValue("target").jsonObject.getValue("project").jsonPrimitive.content
+            },
+        )
+        val stale = shown
+        form.close()
+        field.pick(stale, stale.rows.first())
+        assertEquals("@o", field.value.text)
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun selectionFocusOfflineAndDifferentSessionsInvalidateBothKindsOfResult() = runTest {
+        for ((symbol, method) in listOf("/" to "sessions.commands", "@" to "files.find")) {
+            open()
+            fake.commands = commandReply("go")
+            fake.foundFiles = fileReply("go")
+            field.change(TextFieldValue(symbol, TextRange(1), TextRange(0, 1)))
+            testScheduler.runCurrent()
+            assertEquals(TextRange(0, 1), field.value.composition)
+            val old = shown
+            edit(symbol, TextRange(1, 0))
+            assertNull(field.suggestions)
+            field.pick(old, old.rows.single())
+            assertEquals(symbol, field.value.text)
+            edit(symbol)
+            field.focus(false)
+            assertNull(field.suggestions)
+            field.focus(true)
+            fake.drop()
+            edit(symbol + "g")
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+            assertEquals(1, fake.params(method).size)
+            fake.connect()
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+            val late = fake.hold(method)
+            edit(symbol)
+            delay(150)
+            testScheduler.runCurrent()
+            assertEquals(2, fake.params(method).size)
+            owner.selected.value = "other"
+            late.complete(Unit)
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+            assertEquals(symbol, field.draft.text)
+            assertTrue(owner.composer!!.draft.empty)
+        }
+    }
+
+    @Test
+    fun bothInsertionsRespectTheWholeDraftLimitAndKeepTheOriginalOnFailure() = runTest {
+        for (symbol in listOf("/", "@")) {
+            open()
+            fake.commands = commandReply("🐋")
+            fake.foundFiles = fileReply("🐋")
+            for (count in listOf(99996, 99997)) {
+                val rest = " " + "🐋".repeat(count)
+                edit(symbol + rest, TextRange(1))
+                delay(150)
+                testScheduler.runCurrent()
+                field.pick(shown, shown.rows.single())
+                if (count == 99996) {
+                    assertEquals(symbol + "🐋 " + rest, field.value.text)
+                    assertNull(field.draft.attempted)
+                } else {
+                    assertEquals(TextFieldValue(symbol + rest, TextRange(1)), field.value)
+                    assertEquals(100001, field.draft.attempted)
+                }
+                assertNull(field.suggestions)
+            }
+        }
+    }
+}
