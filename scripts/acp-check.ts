@@ -877,8 +877,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     out(`Unknown agent. Known: ${Object.keys(checkedAgents).join(", ")}`);
     return 1;
   }
-  if (options.usage && (options.approvals || checked.hooks !== antigravity)) {
-    out("Choose antigravity --usage on its own.");
+  if (
+    options.usage &&
+    (options.approvals || (checked.hooks !== antigravity && checked.hooks !== grok))
+  ) {
+    out("Choose antigravity --usage or grok --usage on its own.");
     return 1;
   }
   const isCopilot = checked.hooks === copilot;

@@ -39,6 +39,44 @@ export function judgeAcpUsage(
     models.next !== null
   )
     return false;
+  if (hooks.promptTokens) {
+    const sent = promptsSent[0]!;
+    const params = sent.message.params;
+    if (!isFields(params) || typeof params.sessionId !== "string") return false;
+    const reply = log
+      .slice(log.indexOf(sent) + 1)
+      .find(
+        ({ direction, message }) =>
+          direction === "from" && message.method === undefined && message.id === sent.message.id,
+      );
+    const tokens = hooks.promptTokens(reply?.message.result, params.sessionId);
+    const own = sessions.rows[0];
+    const model = models.rows[0];
+    if (
+      !tokens ||
+      sessions.rows.length !== 1 ||
+      models.rows.length !== 1 ||
+      !own ||
+      !("session" in own) ||
+      own.session !== session ||
+      own.agent !== hooks.id ||
+      !model ||
+      !("model" in model) ||
+      model.model !== tokens.model ||
+      model.agent !== hooks.id
+    )
+      return false;
+    return [own, model, sessions.totals, models.totals].every(
+      (row) =>
+        row.turns === 1 &&
+        row.input === tokens.input &&
+        row.output === tokens.output &&
+        row.cacheRead === tokens.cacheRead &&
+        row.cacheWrite === tokens.cacheWrite &&
+        row.reportedCostMicros === 0 &&
+        (row.priced === "estimated" || row.priced === "unpriced"),
+    );
+  }
   const opening = log.find(
     (entry) => entry.direction === "to" && entry.message.method === "session/new",
   );
@@ -196,7 +234,7 @@ export async function checkAcpUsage(
     return false;
   }
   signal.throwIfAborted();
-  out("Unverified  Prompt token counts");
+  if (!hooks.promptTokens) out("Unverified  Prompt token counts");
   if (!hooks.reportsCost) out("Unverified  Cumulative US dollar cost");
   if (!hooks.limitStop) out("Unverified  Structured quota stops");
   out("Skipped  Configuration inspection and title generation");
@@ -204,7 +242,14 @@ export async function checkAcpUsage(
   view.applyEntities((await client.call("directory.subscribe", {})).entities);
   const { project } = await client.call("projects.add", { path });
   await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-  const session = await openSession(client, view, project.id, "full-access", timing, hooks.id);
+  const session = await openSession(
+    client,
+    view,
+    project.id,
+    hooks.modes?.["full-access"] ? "full-access" : "ask",
+    timing,
+    hooks.id,
+  );
   await client.call("sessions.rename", { session, title: "ACP usage check" });
   const since = Date.now();
   const result = await turnTools(client, view, session, timing, undefined).plain(
