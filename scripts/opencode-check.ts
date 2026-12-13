@@ -770,26 +770,35 @@ export async function usageMatches(
     cacheWrite = 0,
     micros = 0;
   const ids = new Set<string>();
-  const filter = "type=assistant&order=desc&limit=200";
-  let query = filter;
+  const cursors = new Set<string>();
+  let query = "type=assistant&order=desc&limit=200";
   for (;;) {
-    const page = await http.get("/session/" + reference + "/message?" + query, budget);
+    const page = await http
+      .get("/session/" + reference + "/message?" + query, budget)
+      .catch((error: unknown) => {
+        throw new Error(
+          bounded(
+            "OpenCode history: " + (error instanceof Error ? error.message : "request failed"),
+          ),
+        );
+      });
     if (!fields(page) || !Array.isArray(page.data) || page.data.length > 200) return false;
     for (const message of page.data) {
-      if (fields(message) && typeof message.type === "string" && message.type !== "assistant")
+      if (fields(message) && typeof message.type === "string" && message.type !== "assistant") {
+        if (cursors.size) continue;
         throw new Error("Expected assistant history, received " + bounded(message.type));
+      }
       if (
         !fields(message) ||
         message.type !== "assistant" ||
         (message.sessionID !== undefined && message.sessionID !== reference) ||
         typeof message.id !== "string" ||
         !message.id.startsWith("msg_") ||
-        message.id.length > 1024 ||
-        ids.has(message.id) ||
-        ids.size >= 1000 ||
-        openCodeModelId(message.model) !== model.model
+        message.id.length > 1024
       )
         return false;
+      if (ids.has(message.id)) continue;
+      if (ids.size >= 1000 || openCodeModelId(message.model) !== model.model) return false;
       ids.add(message.id);
       const { cost } = message;
       const tokens = openCodeTokens.safeParse(message.tokens);
@@ -804,7 +813,9 @@ export async function usageMatches(
     const next = fields(page.cursor) ? page.cursor.next : undefined;
     if (next === undefined || next === null) break;
     if (!page.data.length || typeof next !== "string" || !next || next.length > 4096) return false;
-    query = filter + "&cursor=" + encodeURIComponent(next);
+    if (cursors.has(next)) throw new Error("OpenCode history repeated a cursor.");
+    cursors.add(next);
+    query = "limit=200&cursor=" + encodeURIComponent(next);
   }
   return (
     input + output + cacheRead + cacheWrite > 0 &&
@@ -1009,8 +1020,8 @@ export async function runOpenCodeCheck(
     const reason = error instanceof Error ? bounded(error.message) : "OpenCode check";
     const current = pending.values().next().value;
     if (error instanceof TurnFailure && current) step(current, false, reason);
-    else result(reason, false);
-    for (const line of unverified(pending, reason)) console.log(line);
+    else result(reason.slice(0, 195), false);
+    for (const line of unverified(pending, reason)) console.log(bounded(line));
   } finally {
     try {
       const after = await services("/proc");

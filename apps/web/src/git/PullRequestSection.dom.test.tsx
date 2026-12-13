@@ -413,3 +413,35 @@ test.each([
   expect(view().available()).toBe(false);
   expect(section().queryByRole("link")).toBeNull();
 });
+
+test.each([
+  [101, "https://github.com/Example/P1/pull/101", true],
+  [101, "https://github.com/example/other/pull/101", false],
+  [101, "https://github.com/example/p1/pull/100", false],
+  [101, "https://elsewhere.example/example/p1/pull/101", false],
+  [101, "http://github.com/example/p1/pull/101", false],
+  [100, null, true],
+] as const)("Open in Forge verifies the link for #%s from %s", async (number, url, matched) => {
+  await start({ pullRequest: linked({ number, url }) });
+  await act(async () => {
+    fireEvent.click(button("Open in Forge"));
+  });
+  const forge = screen.getByRole("region", { name: "Forge" });
+  expect(forge.textContent).toContain(matched ? "Update the sidebar " + number : "Could not match");
+  expect(forge.textContent?.includes("Start session")).toBe(matched);
+});
+test("a stored link never follows a wrong-kind redirect", async () => {
+  const { sessions } = await start({ pullRequest: linked() });
+  const forge = sessions.forge("p1");
+  sessions.forge = () => forge;
+  vi.spyOn(forge, "pullRequest").mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "not_found", message: "#12 is an issue." },
+  });
+  const issue = vi.spyOn(forge, "issue");
+  await act(async () => {
+    fireEvent.click(button("Open in Forge"));
+  });
+  expect(screen.getByRole("region", { name: "Forge" }).textContent).toContain("Could not match");
+  expect(issue).not.toHaveBeenCalled();
+});

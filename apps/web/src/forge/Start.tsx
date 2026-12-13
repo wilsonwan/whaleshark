@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import type { Verify } from "./identity";
+import { useLayoutEffect, useRef, useState } from "react";
 import { draftFor, isCurrentDraft, newSessionKey } from "../composer/drafts";
 import { showView } from "../history/history";
 import { getMemory, memoryFor, selectTarget, remember } from "../new-session/memory";
@@ -7,10 +8,10 @@ import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { useForge, useRead } from "./reads";
 
-export function useProposal() {
-  const { view, forge, current } = useForge();
+export function useProposal(verify?: Verify, head?: string) {
+  const { view, current } = useForge();
   const source = useSource();
-  const prepare = useRead();
+  const prepare = useRead(verify);
   const [problem, setProblem] = useState<string>();
   const [replace, showReplace] = useState<() => void>();
   const confirming = useRef(false);
@@ -18,6 +19,11 @@ export function useProposal() {
     confirming.current = !!apply;
     showReplace(() => apply);
   }
+  useLayoutEffect(() => {
+    prepare.cancel();
+    setProblem(undefined);
+    setReplace(undefined);
+  }, [head]);
   const { machine, project } = view;
   function start() {
     if (prepare.pending() || confirming.current || !current()) return;
@@ -46,7 +52,7 @@ export function useProposal() {
     const reason = blocked();
     if (reason) return setProblem(reason);
     prepare.read(
-      () =>
+      (forge) =>
         forge.startText({
           kind: view.tab === "issues" ? "issue" : "pullRequest",
           number: Number(view.item),

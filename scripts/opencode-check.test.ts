@@ -1,7 +1,9 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "vite-plus/test";
+import { OpenCodeHttp } from "../apps/server/src/opencode-http.ts";
+import { systemSessionClock } from "../apps/server/src/timeline.ts";
+import { expect, test, vi } from "vite-plus/test";
 import { temporaryFolder } from "../apps/server/src/test-support.ts";
 import type { Result, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
@@ -382,24 +384,64 @@ test("the usage check compares both reports with the whole turn in its own sessi
   const first = "/session/ses_mine/message?type=assistant&order=desc&limit=200";
   const get = async (path: string) => {
     if (path === first) return { data: [second], cursor: { next: "next&more" } };
-    expect(path).toBe(first + "&cursor=next%26more");
-    return { data: [assistant] };
+    if (path.includes("order=") || path.includes("type="))
+      throw new Error("Cursor cannot be combined with order");
+    expect(path).toBe("/session/ses_mine/message?limit=200&cursor=next%26more");
+    return { data: [{ type: "user" }, second, { type: "model-switched" }, assistant] };
   };
   expect(await usageMatches({ get }, "ses_mine", "mine", models, pair)).toBe(true);
-  await expect(
-    usageMatches(
+  const pages = (data: unknown[], next: string) => {
+    let continued = false;
+    return usageMatches(
       {
-        get: async (path) =>
-          path === first
-            ? { data: [assistant], cursor: { next: "more" } }
-            : { data: [{ type: "user" }, { type: "model-switched" }] },
+        get: async (path) => {
+          if (path === first) return { data: [second], cursor: { next: "more" } };
+          if (!continued && path.endsWith("cursor=more")) {
+            continued = true;
+            return { data, cursor: { next } };
+          }
+          return { data: [assistant] };
+        },
       },
       "ses_mine",
       "mine",
-      report,
-      sessions,
-    ),
-  ).rejects.toThrow("received user");
+      models,
+      pair,
+    );
+  };
+  expect(await pages([{ type: "user" }], "last")).toBe(true);
+  expect(await pages([], "last")).toBe(false);
+  await expect(pages([{ type: "user" }], "more")).rejects.toThrow("repeated a cursor");
+  await expect(check([{ type: "user" }])).rejects.toThrow("received user");
+  const http = new OpenCodeHttp(
+    "http://localhost",
+    "test-password",
+    { rawLog: () => {}, drop: () => {}, report: () => {} },
+    systemSessionClock,
+  );
+  const fetch = vi.spyOn(globalThis, "fetch");
+  try {
+    const page = JSON.stringify({ data: [second], cursor: { next: "more" } });
+    const last = JSON.stringify({ data: [assistant] });
+    for (const extra of [0, 1]) {
+      fetch
+        .mockResolvedValueOnce(new Response(page))
+        .mockResolvedValueOnce(new Response(last.padEnd(16 * 1024 * 1024 - page.length + extra)));
+      const result = usageMatches(http, "ses_mine", "mine", models, pair);
+      if (extra) await expect(result).rejects.toThrow("over 16 MiB");
+      else expect(await result).toBe(true);
+    }
+    const reason = "Cursor cannot be combined with order" + "x".repeat(200);
+    fetch
+      .mockResolvedValueOnce(new Response(page))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: reason }), { status: 400 }));
+    await expect(usageMatches(http, "ses_mine", "mine", models, pair)).rejects.toThrow(
+      new Error(("OpenCode history: " + reason).slice(0, 200)),
+    );
+  } finally {
+    fetch.mockRestore();
+    http.close();
+  }
   expect(
     await usageMatches(
       {
@@ -412,14 +454,17 @@ test("the usage check compares both reports with the whole turn in its own sessi
       sessions,
     ),
   ).toBe(true);
-  const many = async (total: number, size: number, cursor = "x".repeat(4096)) => {
+  const many = async (total: number, size: number, cursor?: string) => {
     let sent = 0;
     const get = async () => {
       const data = Array.from({ length: Math.min(size, total - sent) }, () => ({
         ...assistant,
         id: "msg_" + String(++sent).padStart(1020, "0"),
       }));
-      return { data, cursor: sent < total ? { next: cursor } : {} };
+      return {
+        data,
+        cursor: sent < total ? { next: cursor ?? String(sent).padStart(4096, "x") } : {},
+      };
     };
     const totals = {
       input: 10 * total,

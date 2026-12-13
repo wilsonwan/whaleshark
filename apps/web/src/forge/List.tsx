@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { showView } from "../history/history";
-import { useConnection } from "../sessions/data";
+
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
@@ -10,7 +10,7 @@ import {
   type Tab,
   registerActions,
   rowId,
-  summaries,
+  repositoryKey,
   tabs,
   type Fields,
   type Row,
@@ -37,7 +37,7 @@ export function accumulate(page: Reply<"runs" | "issues" | "pullRequests">, prev
 
 export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
   const { forge, view, current } = useForge();
-  const connection = useConnection();
+
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(
     () => memory[tab] ?? (tab === "runs" ? {} : { state: "open", sort: "updated" }),
@@ -105,6 +105,7 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
     else fetchPage(next);
   }
   function refresh() {
+    if (load.pending()) return;
     restore.current = undefined;
     fetchPage(fields, undefined, true);
   }
@@ -180,9 +181,13 @@ export function List({ memory }: { memory: Partial<Record<Tab, Fields>> }) {
               data-row={rowId(row)}
               className="block w-full text-left font-semibold hover:text-accent"
               onClick={() => {
-                const item = { ...view, item: rowId(row) };
+                const item = {
+                  ...view,
+                  item: rowId(row),
+                  repository: repositoryKey(page.repository),
+                };
                 anchors.set(view, { id: item.item, pages: page.pages });
-                if (tab !== "issues") summaries.set(item, { row, connection });
+
                 showView(item);
               }}
             >
