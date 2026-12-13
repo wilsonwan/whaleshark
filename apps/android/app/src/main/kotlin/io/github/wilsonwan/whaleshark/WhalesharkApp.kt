@@ -136,7 +136,7 @@ internal class Shell(
 
     private val file by lazy { SavedMachines(folder, known) }
     val addState = MutableStateFlow<AddState>(AddState.Idle)
-    var pendingPermission: String? = null
+    val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
     val message = MutableStateFlow<String?>(null)
     private val changes = Mutex()

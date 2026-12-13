@@ -153,7 +153,7 @@ class ScriptedApp : WhalesharkApp() {
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = ScriptedApp::class, qualifiers = "w400dp-h900dp")
-abstract class ShellFixture {
+abstract class ShellFixture(private val setupShown: Boolean = true) {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     internal val app
         get() = compose.activity.application as ScriptedApp
@@ -176,6 +176,8 @@ abstract class ShellFixture {
     @Before
     fun loaded() {
         awaitTag("add")
+        compose.waitUntil(10000) { app.watch.settingsLoaded }
+        if (setupShown) compose.runOnIdle { app.watch.updateSetup { copy(shown = true) } }
     }
 
     internal fun assertControls() {
