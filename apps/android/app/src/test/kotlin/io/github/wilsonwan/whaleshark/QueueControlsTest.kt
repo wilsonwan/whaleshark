@@ -132,6 +132,9 @@ class QueueControlsTest : ConversationFixture() {
                 play("s", Turn.FAILURE)
             }
         text("unavailable").assert(polite)
+        await(hasTestTag("timeline"))
+        settle()
+        assertEquals(listOf(markRead("s", 1).params), fake.params("sessions.markRead"))
         val calls = fake.calls.size
         tag("retry-queue").performClick()
         settle()

@@ -499,7 +499,7 @@ private fun SessionItem(
                 onClick = more,
                 enabled = !busy,
                 modifier =
-                    Modifier.testTag("more-${row.id}").semantics {
+                    Modifier.size(48.dp).testTag("more-${row.id}").semantics {
                         contentDescription = "More actions for ${row.isolatedTitle}"
                     },
             ) {
