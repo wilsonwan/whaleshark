@@ -223,7 +223,23 @@ val examples =
 
 tasks.withType<Test>().configureEach {
     inputs.files(robolectricAndroidAll)
-    inputs.file(rootProject.file("../../packages/protocol/README.md"))
+    inputs
+        .file(rootProject.file("../../packages/protocol/README.md"))
+        .withPathSensitivity(PathSensitivity.NONE)
+    inputs
+        .files(
+            rootProject.fileTree(rootProject.layout.projectDirectory) {
+                include("**/*.kt", "**/*.kts", "**/lint.xml")
+                include(
+                    "gradle/libs.versions.toml",
+                    "gradle/verification-metadata.xml",
+                    "gradle.properties",
+                )
+                exclude("**/build/**", "**/.*/**", "**/.*")
+            }
+        )
+        .withPropertyName("androidRuleInputs")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("robolectric.offline", "true")
     jvmArgumentProviders.add(
         CommandLineArgumentProvider {

@@ -177,40 +177,51 @@ test("only a checked matching release reaches Gradle as one absolute argument", 
   expect(args).toHaveLength(1);
 });
 
-test("checkSigning runs a single cached release build and verifies every signing check", async () => {
+const builtReleaseApk = "apps/android/app/build/outputs/apk/release/app-release.apk";
+const incompleteSigningMessage =
+  "Release signing needs all of: WHALESHARK_SIGNING_KEYSTORE, WHALESHARK_SIGNING_STORE_PASSWORD, WHALESHARK_SIGNING_KEY_PASSWORD.";
+
+function signingCheckFixture() {
   const gradleCalls: { args: string[]; hasKeystore: boolean }[] = [];
-  const verifiedDigests: string[] = [];
-  let schemesChecked = false;
+  const schemeApks: string[] = [];
+  const verifiedCalls: { apkPath: string; expected: string }[] = [];
   let packaged = false;
   const certA = Buffer.from("cert-a");
   const certB = Buffer.from("cert-b");
   const digestA = createHash("sha256").update(certA).digest("hex");
   const digestB = createHash("sha256").update(certB).digest("hex");
-  const incompleteMessage =
-    "Release signing needs all of: WHALESHARK_SIGNING_KEYSTORE, WHALESHARK_SIGNING_STORE_PASSWORD, WHALESHARK_SIGNING_KEY_PASSWORD.";
 
-  await checkSigning(
-    { RUNNER_TEMP: root },
-    {
-      runGradle: (_command, args, options) => {
+  return {
+    gradleCalls,
+    schemeApks,
+    verifiedCalls,
+    digestA,
+    digestB,
+    packaged: () => packaged,
+    deps: {
+      runGradle: (
+        _command: string,
+        args: string[],
+        options: { env: NodeJS.ProcessEnv },
+      ): { status: number | null; stderr?: string } => {
         gradleCalls.push({ args, hasKeystore: Boolean(options.env.WHALESHARK_SIGNING_KEYSTORE) });
         if (args[0] === "assembleRelease" && !args.includes(":app:testReleaseSigning")) {
-          return { status: 1, stderr: incompleteMessage };
+          return { status: 1, stderr: incompleteSigningMessage };
         }
         return { status: 0 };
       },
-      keytool: (args) => {
+      keytool: (args: string[]) => {
         if (args[0] === "-exportcert") {
           return args.includes("different") ? certB : certA;
         }
         return Buffer.alloc(0);
       },
-      verifySchemes: () => {
-        schemesChecked = true;
+      verifySchemes: (path: string) => {
+        schemeApks.push(path);
       },
-      verifyApk: (_apkPath, expectedPath) => {
+      verifyApk: (apkPath: string, expectedPath: string) => {
         const expected = readFileSync(expectedPath, "utf8").trim();
-        verifiedDigests.push(expected);
+        verifiedCalls.push({ apkPath, expected });
         if (expected === digestA) return { status: 0, stderr: "" };
         return {
           status: 1,
@@ -221,19 +232,76 @@ test("checkSigning runs a single cached release build and verifies every signing
         packaged = true;
       },
     },
-  );
+  };
+}
 
-  expect(gradleCalls.map((call) => call.args)).toEqual([
+test("checkSigning runs a single cached release build and verifies every signing check on the built APK", async () => {
+  const fixture = signingCheckFixture();
+  await checkSigning({ RUNNER_TEMP: root }, fixture.deps);
+
+  expect(fixture.gradleCalls.map((call) => call.args)).toEqual([
     ["assembleDebug", "--max-workers=4"],
     ["assembleDebug", "--max-workers=4"],
     ["assembleRelease", "--max-workers=4", ":app:testReleaseSigning"],
     ["assembleRelease", "--max-workers=4"],
   ]);
-  for (const call of gradleCalls) {
+  for (const call of fixture.gradleCalls) {
     expect(call.args).not.toContain("--no-build-cache");
     expect(call.args).not.toContain("--no-daemon");
   }
-  expect(schemesChecked).toBe(true);
-  expect(verifiedDigests).toEqual([digestA, digestB]);
-  expect(packaged).toBe(false);
+  expect(fixture.schemeApks).toEqual([builtReleaseApk]);
+  expect(fixture.verifiedCalls).toEqual([
+    { apkPath: builtReleaseApk, expected: fixture.digestA },
+    { apkPath: builtReleaseApk, expected: fixture.digestB },
+  ]);
+  expect(fixture.packaged()).toBe(false);
 });
+
+test("checkSigning fails when the matching certificate fails verification or wrong certificate is accepted", async () => {
+  const failingMatch = signingCheckFixture();
+  await expect(
+    checkSigning(
+      { RUNNER_TEMP: root },
+      {
+        ...failingMatch.deps,
+        verifyApk: () => ({ status: 1, stderr: "signature error" }),
+      },
+    ),
+  ).rejects.toThrow("The throwaway signature did not verify.");
+
+  const acceptedWrong = signingCheckFixture();
+  await expect(
+    checkSigning(
+      { RUNNER_TEMP: root },
+      {
+        ...acceptedWrong.deps,
+        verifyApk: () => ({ status: 0, stderr: "" }),
+      },
+    ),
+  ).rejects.toThrow("The verifier did not reject the wrong certificate.");
+});
+
+test.each([
+  { status: 0, stderr: incompleteSigningMessage },
+  { status: 2, stderr: incompleteSigningMessage },
+  { status: 1, stderr: "unrelated failure" },
+])(
+  "checkSigning rejects unexpected incomplete-signing Gradle outcome ($status)",
+  async (outcome) => {
+    const fixture = signingCheckFixture();
+    await expect(
+      checkSigning(
+        { RUNNER_TEMP: root },
+        {
+          ...fixture.deps,
+          runGradle: (command, args, options) => {
+            if (args[0] === "assembleRelease" && !args.includes(":app:testReleaseSigning")) {
+              return outcome;
+            }
+            return fixture.deps.runGradle(command, args, options);
+          },
+        },
+      ),
+    ).rejects.toThrow("Gradle did not reject incomplete signing settings as expected.");
+  },
+);

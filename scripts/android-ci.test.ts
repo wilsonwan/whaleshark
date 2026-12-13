@@ -63,6 +63,19 @@ test("the Android check caches downloads, Gradle build cache and transforms whil
   const gradleProps = readFileSync("apps/android/gradle.properties", "utf8");
   expect(gradleProps).toContain("org.gradle.parallel=true");
   expect(gradleProps).toContain("org.gradle.caching=true");
+  const appBuild = readFileSync("apps/android/app/build.gradle.kts", "utf8");
+  const testBlock = appBuild.split("tasks.withType<Test>().configureEach {")[1]!.split("\n}\n")[0]!;
+  for (const token of [
+    '"**/*.kt"',
+    '"**/*.kts"',
+    '"**/lint.xml"',
+    '"gradle/libs.versions.toml"',
+    '"gradle/verification-metadata.xml"',
+    '"gradle.properties"',
+    "PathSensitivity.RELATIVE",
+  ]) {
+    expect(testBlock).toContain(token);
+  }
   const release = readFileSync(".github/workflows/android-release.yml", "utf8");
   expect(release).not.toMatch(/actions\/cache|android-ci\.ts/);
 });

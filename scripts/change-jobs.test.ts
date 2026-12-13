@@ -193,6 +193,11 @@ test("merged job flags cover lint alone, build with lint, bundle alone and packa
     lint: true,
     build: false,
   });
+  expect(mergedJobFlags({ ...none, build: true })).toMatchObject({
+    build_job: true,
+    lint: false,
+    build: true,
+  });
   expect(mergedJobFlags({ ...none, lint: true, build: true })).toMatchObject({
     build_job: true,
     lint: true,
@@ -231,21 +236,46 @@ test("changing only the test shard script or duration table runs the tests", () 
 
 test("build runs lint first, package runs bundle check, and each cache key saves from one job", () => {
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
+  const jobSteps = (block: string) => block.trimEnd().split("\n      - ").slice(1);
+
   const buildJob = workflow.split("\n  build:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
   expect(buildJob).toContain("if: needs.changes.outputs.build_job == 'true'");
-  const lintPos = buildJob.indexOf("run: pnpm lint");
-  const buildPos = buildJob.indexOf("run: pnpm build");
-  expect(lintPos).toBeGreaterThan(-1);
-  expect(buildPos).toBeGreaterThan(lintPos);
+  const buildSteps = jobSteps(buildJob);
+  const lintIndex = buildSteps.findIndex((step) => step.includes("run: pnpm lint"));
+  const buildIndex = buildSteps.findIndex((step) => step.includes("run: pnpm build"));
+  const smokeIndex = buildSteps.findIndex((step) => step.includes("run: pnpm smoke"));
+  expect(lintIndex).toBeGreaterThan(-1);
+  expect(buildIndex).toBeGreaterThan(lintIndex);
+  expect(smokeIndex).toBeGreaterThan(buildIndex);
+  expect(buildSteps[lintIndex]).toContain("if: needs.changes.outputs.lint == 'true'");
+  expect(buildSteps[lintIndex]).not.toContain("needs.changes.outputs.build");
+  expect(buildSteps[buildIndex]).toContain("if: needs.changes.outputs.build == 'true'");
+  expect(buildSteps[smokeIndex]).toContain("if: needs.changes.outputs.build == 'true'");
 
   const packageJob = workflow.split("\n  package:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
   expect(packageJob).toContain("if: needs.changes.outputs.package_job == 'true'");
-  expect(packageJob).toContain('run: pnpm package --build "${BUILD_ID:0:12}"');
-  expect(packageJob).toContain("if: needs.changes.outputs.bundle_only == 'true'");
-  expect(packageJob).toContain('run: pnpm bundle:server --build "${BUILD_ID:0:12}"');
-  expect(packageJob).toContain("run: pnpm check:bundle");
-  expect(packageJob).toContain("name: whaleshark-server-linux-x64");
-  expect(packageJob).toContain(
+  const packageSteps = jobSteps(packageJob);
+  const packageRun = packageSteps.find((step) =>
+    step.includes('run: pnpm package --build "${BUILD_ID:0:12}"'),
+  );
+  const bundleOnlyRun = packageSteps.find((step) =>
+    step.includes('run: pnpm bundle:server --build "${BUILD_ID:0:12}"'),
+  );
+  const checkPackage = packageSteps.find((step) => step.includes("run: pnpm check:package"));
+  const checkBundle = packageSteps.find((step) => step.includes("run: pnpm check:bundle"));
+  const uploadLinux = packageSteps.find((step) => step.includes("name: whaleshark-linux-x64"));
+  const uploadServer = packageSteps.find((step) =>
+    step.includes("name: whaleshark-server-linux-x64"),
+  );
+  expect(packageRun).toContain("if: needs.changes.outputs.package == 'true'");
+  expect(bundleOnlyRun).toContain("if: needs.changes.outputs.bundle_only == 'true'");
+  expect(checkPackage).toContain("if: needs.changes.outputs.package == 'true'");
+  expect(checkBundle).toContain("if: needs.changes.outputs.bundle == 'true'");
+  expect(checkBundle).not.toContain("needs.changes.outputs.package");
+  expect(uploadLinux).toContain("if: needs.changes.outputs.package == 'true'");
+  expect(uploadServer).toContain("if: needs.changes.outputs.bundle == 'true'");
+  expect(uploadServer).not.toContain("needs.changes.outputs.package");
+  expect(uploadServer).toContain(
     "path: apps/server/dist/bundle/whaleshark-server-*-linux-x64.tar.gz",
   );
 
