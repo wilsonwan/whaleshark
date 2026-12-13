@@ -69,7 +69,8 @@ test("the sample shell edits, interprets only sample commands, and keeps a bound
   expect(await port.attach(t.id, read).reply).toMatchObject({ failure: { code: "not_found" } });
 });
 test("mock limits, worktrees, failures and agent activity while shown", async () => {
-  vi.useFakeTimers();
+  const start = Date.UTC(2025, 0, 1);
+  vi.useFakeTimers({ now: start });
   const source = createMockTerminalSource(sessions(), [record({ startedBy: "agent" })]);
   const port = source("local", 0, "s1");
   const t = async () => value(await port.list()).terminals[0]!;
@@ -77,11 +78,11 @@ test("mock limits, worktrees, failures and agent activity while shown", async ()
   expect((await t()).agentInputAt).toBeNull();
   const a = port.attach("t1", () => {});
   vi.advanceTimersByTime(8000);
-  expect((await t()).agentInputAt).toBe(Date.now());
+  expect((await t()).agentInputAt).toBe(start + 16000);
   source.fail("detach", { message: "detach" });
   expect(await a.detach()).toMatchObject({ failure: { message: "detach" } });
   vi.advanceTimersByTime(8000);
-  expect((await t()).agentInputAt).toBe(Date.now() - 8000);
+  expect((await t()).agentInputAt).toBe(start + 16000);
   for (const [id, code] of [
     ["s2", "worktree_missing"],
     ["s3", "worktree_removed"],
