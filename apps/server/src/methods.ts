@@ -31,7 +31,7 @@ import { Folders, type FolderReader } from "./folders.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
-import { forgeWrites } from "./forge-write.ts";
+import { forgeWrites, toolDestination } from "./forge-write.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
@@ -293,7 +293,7 @@ function serverHandlers(
   });
   const sessionTools = parts.tools.serve({
     catalogue: catalogueOf(options.tools),
-    forge: () => reads,
+    forge: () => toolForge,
     conversation: () => ({
       ...sessions.conversation(),
       projects,
@@ -420,6 +420,16 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const writes = forgeWrites(forges);
+  const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
+  const toolForge = {
+    ...reads,
+    ...writes,
+    ...pullWrites,
+    destination: (session: string, signal: AbortSignal) => toolDestination(forges, session, signal),
+    link: pullRequests.linkFromTool.bind(pullRequests),
+    create: pullRequests.createFromTool.bind(pullRequests),
+  };
   const worktrees = new Worktrees({
     runGit,
     clock: sessionClock,
@@ -679,7 +689,7 @@ function serverHandlers(
     },
     "forge.account": (params) => forges.account(params),
     ...reads,
-    ...forgeWrites(forges),
+    ...writes,
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.stage": (params) => gitWriter.stage(params),
@@ -724,7 +734,7 @@ function serverHandlers(
         if (!search.signal.aborted) call.unsubscribe(searchStream);
       }
     },
-    ...forgePullWrites(forges, parts.db, pullRequests),
+    ...pullWrites,
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),

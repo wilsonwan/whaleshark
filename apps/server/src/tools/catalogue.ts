@@ -8,7 +8,7 @@
  * nothing is removed or narrowed. A change that would break a caller is a new tool with a new
  * name, and the old one stays.
  */
-import type { errorCode, SessionHold } from "@whaleshark/protocol";
+import type { errorCode, RequestDetails, SessionHold } from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
@@ -37,6 +37,11 @@ export interface ToolSessions {
   /** Sets the session's hold, or ends it with undefined. */
   setHold(session: string, hold: SessionHold | undefined): void;
   turnRunning(session: string): boolean;
+  askForApproval(
+    session: string,
+    details: Extract<RequestDetails, { kind: "approval" }>,
+    signal: AbortSignal,
+  ): Promise<{ request: string; allows: boolean }>;
   /**
    * Raises a secret request on the session's running turn and waits for a person. The outcome is
    * the secret as its only text, or a tool error when the person refused or the request cannot

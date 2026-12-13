@@ -37,6 +37,14 @@ export interface ForgeRequest {
   startedAt: number;
   signal: AbortSignal;
   folders?: readonly string[];
+  scrub?: (text: string) => string;
+  writeGuard?: {
+    verifyCheckout: () => Promise<void>;
+    verify: () => Promise<void>;
+    expectedBase?: string;
+    login: string;
+    outcome: { status?: "sent" | "accepted" };
+  };
 }
 
 export interface ForgeRepository {

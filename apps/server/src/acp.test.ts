@@ -383,6 +383,27 @@ function turnEnd(run: Opened, since = 0) {
   }, wait);
 }
 
+test("cost is opt-in, independent of context and flushed before exit", async () => {
+  const plain = await openWith(acpTest);
+  await plain.session.startTurn("usage-cost 1", []);
+  await turnEnd(plain);
+  expect(plain.events.some((event) => event.type === "usage")).toBe(false);
+  const cost = await openWith({ ...acpTest, reportsCost: true });
+  await cost.session.startTurn("usage-cost 2 exit", []);
+  await vi.waitFor(() => expect(cost.events.at(-1)?.type).toBe("exited"), wait);
+  expect(
+    cost.events.filter((event) => event.type === "usage" || event.type === "context"),
+  ).toMatchObject([{ type: "usage", cost: 2000000, model: null }]);
+  const both = await openWith({ ...acpTest, reportsCost: true, contextUsage: true });
+  await both.session.startTurn("usage invalid", []);
+  await turnEnd(both);
+  expect(both.events.filter((event) => event.type === "context").at(-1)).toMatchObject({
+    used: 4,
+    limit: 5,
+  });
+  expect(both.events.filter((event) => event.type === "usage")).toMatchObject([{ cost: 300000 }]);
+});
+
 const agentTexts = (run: Opened) =>
   run.events.flatMap((event) =>
     event.type === "item-added" && event.content.kind === "agent"
