@@ -1,4 +1,5 @@
 import { errorCode, maxSnoozeMs, weekdays, type Schedule } from "@whaleshark/protocol";
+import { ScheduleLimitError, onceRange } from "./limits.ts";
 import { MethodError } from "../method-error.ts";
 
 type Time = Schedule["trigger"]["time"];
@@ -31,9 +32,10 @@ function localClock(zone: string) {
 export function checkTime(time: Time, now: number) {
   if (time.kind === "daily") localClock(time.zone);
   if (time.kind === "once" && (time.at - now < minute || time.at - now > maxSnoozeMs))
-    throw new MethodError(
+    throw new ScheduleLimitError(
       errorCode.invalidParams,
       "Choose a time from one minute to 366 days ahead",
+      onceRange,
     );
 }
 

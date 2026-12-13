@@ -1,3 +1,4 @@
+import { scheduleTools } from "./schedule-tools.ts";
 import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
@@ -91,6 +92,7 @@ export function firstTools(): ToolEntry[] {
     showPage(),
     ...terminalTools,
     ...sessionTools,
+    ...scheduleTools,
     ...subagentTools,
     ...settingsTools,
     ...forgeTools,
