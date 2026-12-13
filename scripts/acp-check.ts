@@ -5,7 +5,7 @@ import { constants, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AcpHooks } from "../apps/server/src/acp-hooks.ts";
 import { grok } from "../apps/server/src/grok.ts";
-import { grokReport } from "./grok-check.ts";
+import { grokReport, refusedOpening } from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
 import { socketPathFor } from "../apps/server/src/paths.ts";
@@ -799,6 +799,8 @@ export async function runTurns(
     const notes = probe.openingRefusal(await readEntries(), session.id, view.itemsAfter(0));
     if (notes) return { results, notes, session: session.id, agent, words: [] };
   }
+  if (hooks === grok && refusedOpening(await readEntries(), session.id))
+    return { results, notes: [], session: session.id, agent, words: [] };
   if (conversation) {
     const title = hooks.titleModel && hooks.titleSetup && (hooks.titleDelete || hooks.forget);
     if (title) {
@@ -989,6 +991,62 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       return passed && shutdown.passed ? 0 : 1;
     }
     const checkingGrok = checked.hooks === grok;
+    const showOpening = (checks: readonly Verdict[]) => {
+      for (const check of checks)
+        out(
+          cut(
+            `${check.skipped ? "not checked" : check.passed ? "pass" : "FAIL"}  ${check.name}: ${check.reason}`,
+            maxTextLength,
+          ),
+        );
+    };
+    const reportRefusal = async (
+      session = view.session?.id,
+      completed: readonly Verdict[] = [],
+      firstSession?: string,
+    ) => {
+      if (!checkingGrok || !session) return false;
+      const entries = await readEntries();
+      if (!refusedOpening(entries, session)) return false;
+      const report = grokReport(entries, session);
+      for (const line of conversationReport(completed)) out(line);
+      if (firstSession) {
+        out("First session");
+        showOpening(grokReport(entries, firstSession, false));
+        out("Second session");
+      }
+      showOpening(report);
+      const later = firstSession
+        ? ["stop the second session", "continue the first session", "resume after restart"]
+        : completed.length
+          ? ["resume after restart", ...(options.approvals ? [] : ["tools after restart"])]
+          : options.approvals
+            ? [
+                "approval",
+                "denial",
+                "approve command",
+                "deny command",
+                "stop the second session",
+                "continue the first session",
+                "resume after restart",
+              ]
+            : [
+                "turn 1: a reply",
+                "turn 2: a command",
+                "stop",
+                "turn 4: an edit",
+                "conversation and tools",
+                "resume after restart",
+              ];
+      for (const line of conversationReport(
+        later.map((name) => ({
+          ...judgement(name, "unverified"),
+          reason: "opening refused (" + report[0]!.reason + ")",
+        })),
+      ))
+        out(line);
+      return true;
+    };
     if (checkingGrok) {
       const agent = (await connection.client.call("agents.list", {})).agents.find(
         (a) => a.id === grok.id,
@@ -1006,10 +1064,18 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     };
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
+      const approvalEntries = async () => {
+        const entries = await readEntries();
+        if (view.session && refusedOpening(entries, view.session.id)) {
+          controller.abort();
+          controller.signal.throwIfAborted();
+        }
+        return entries;
+      };
       const results = await runApprovalChecks(connection.client, view, checked.hooks, {
         project,
         trustProject,
-        readEntries,
+        readEntries: checkingGrok ? approvalEntries : readEntries,
         answer: options.answer,
         announce,
         launched: (session) =>
@@ -1022,8 +1088,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
             ),
         signal: controller.signal,
         timing: options.timing ?? defaultTiming,
+      }).catch((error: unknown): Awaited<ReturnType<typeof runApprovalChecks>> => {
+        if (checkingGrok && controller.signal.aborted && !interrupted) return [];
+        throw error;
       });
+      if (await reportRefusal()) return 1;
       const main = checkingGrok ? view.session : undefined;
+      let secondOpening: Verdict[] = [];
       if (main) {
         const timing = turns.person!.timing;
         const other = await openSession(
@@ -1041,6 +1112,8 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           timing,
           checkedTurns(connection.client, view, other, turns),
         );
+        if (await reportRefusal(other, results, main.id)) return 1;
+        secondOpening = grokReport(await readEntries(), other, false);
         results.push({ ...stopped, name: "stop the second session" });
         view.watch(main.id);
         view.applyItems(
@@ -1083,6 +1156,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
+        if (await reportRefusal(main.id, results)) return 1;
         results.push({ ...reply, name: "resume after restart" });
         connection.close();
         connection = undefined;
@@ -1092,6 +1166,15 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         );
       }
       if (interrupted) return interruptedCode();
+      if (checkingGrok) {
+        if (!main) return 1;
+        out("First session");
+        showOpening(results);
+        out("Second session");
+        showOpening(secondOpening);
+        results.push(...secondOpening);
+        return results.every((check) => check.passed && !check.skipped) ? 0 : 1;
+      }
       for (const check of results) {
         for (const line of check.refusal ?? []) out(line);
         const mark = check.unverified
@@ -1103,7 +1186,6 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
               : "pass";
         out(cut(`${mark}  ${check.name}: ${check.reason}`, maxTextLength));
       }
-      if (checkingGrok) return results.every((check) => check.passed) ? 0 : 1;
       for (const line of approvalNotes(await readEntries(), checked.hooks)) out(line);
       if (probe) await reportSettings();
       else if (configBefore)
@@ -1180,8 +1262,10 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       }
       words = run.words;
       session = run.session;
+      if (await reportRefusal(session)) return 1;
       version = run.agent?.version ?? null;
     } catch {
+      if (!interrupted && (await reportRefusal())) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
@@ -1200,7 +1284,9 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)
         : 0;
       const beforeLoad = probe ? (await readEntries()).length : 0;
-      results.push(await runResumeTurn(connection.client, view, session, turns));
+      const resumedTurn = await runResumeTurn(connection.client, view, session, turns);
+      if (await reportRefusal(session, results)) return 1;
+      results.push(resumedTurn);
       if (probe && view.state === "error") {
         const refusal = probe.openingRefusal(
           (await readEntries()).slice(beforeLoad),
@@ -1256,6 +1342,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
     } catch {
+      if (!interrupted && (await reportRefusal(view.session?.id, results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
@@ -1281,14 +1368,13 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       await reportSettings();
       return results.every((check) => check.passed) ? 0 : 1;
     }
-    if (checkingGrok) {
-      for (const check of grokReport(reading.entries, session)) {
-        results.push(check);
-        out(cut(check.name + ": " + check.reason, maxTextLength));
-      }
-    }
     for (const line of conversationReport(results)) out(line);
-    return results.every((check) => check.passed) ? 0 : 1;
+    if (checkingGrok) {
+      const report = grokReport(reading.entries, session);
+      showOpening(report);
+      results.push(...report);
+    }
+    return results.every((check) => check.passed && !check.skipped) ? 0 : 1;
   } catch {
     if (interrupted) return interruptedCode();
     if (!options.approvals) return cannotRun();

@@ -28,3 +28,5 @@ include(":dictation")
 include(":setup")
 
 include(":watch")
+
+include(":forge")

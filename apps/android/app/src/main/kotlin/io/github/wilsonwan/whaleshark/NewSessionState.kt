@@ -75,7 +75,34 @@ internal class NewSessionState(private val machine: MachineSessions) {
     var failure by mutableStateOf<String?>(null)
         private set
 
+    private var proposal: Pair<String, Entity>? by mutableStateOf(null)
+
+    fun propose(project: String, text: String): Boolean {
+        val snapshot = directory
+        val entity = snapshot.entities[EntityKey("project", project)] ?: return false
+        val epoch = snapshot.cursor?.epoch ?: return false
+        if (
+            pending != null ||
+                machine.drafts.protected(key) ||
+                machine.drafts[key].chips.isNotEmpty()
+        )
+            return false
+        val draft = Draft(text)
+        machine.drafts[key] = draft
+        if (machine.drafts[key] !== draft) return false
+        proposal = epoch to entity
+        failure = null
+        open(project)
+        return true
+    }
+
+    private fun matches(snapshot: DirectorySnapshot): Boolean {
+        val (epoch, entity) = proposal ?: return true
+        return snapshot.cursor?.epoch == epoch && snapshot.entities[entity.key] == entity
+    }
+
     fun open(filter: String?) {
+        if (machine.drafts[key].empty) proposal = null
         input.dismiss()
         input.invalidatePicker()
         visit++
@@ -83,7 +110,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
         destination = null
         if (pending == null) {
             val list = directory.sessionList(filter)
-            projectId = list.chosen.id ?: lastProject
+            projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject
             updateProjects(list.projects)
             agentId = lastAgent
             resetModel()
@@ -131,6 +158,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
     }
 
     private fun updateProjects(projects: List<ProjectChoice>) {
+        if (proposal != null) return
         if (projectId == null || projects.none { it.id == projectId })
             projectId = projects.firstOrNull { it.id != null }?.id
     }
@@ -155,7 +183,10 @@ internal class NewSessionState(private val machine: MachineSessions) {
     }
 
     fun chooseProject(id: String) {
-        if (pending == null && EntityKey("project", id) in directory.entities) projectId = id
+        if (pending == null && EntityKey("project", id) in directory.entities) {
+            proposal = null
+            projectId = id
+        }
         input.validate()
     }
 
@@ -198,7 +229,8 @@ internal class NewSessionState(private val machine: MachineSessions) {
             return it
         }
         val agent = readyAgent(agents.cached)
-        val project = list.projects.find { it.id != null && it.id == projectId }
+        val project =
+            list.projects.find { it.id != null && it.id == projectId && matches(snapshot) }
         return StartChoices(
             project,
             agent,
@@ -219,6 +251,7 @@ internal class NewSessionState(private val machine: MachineSessions) {
                 sent.draft === machine.drafts[key] &&
                 sent.draft.attachmentProblem(agents.agent(connection, agent.id)) == null &&
                 projectId == project &&
+                matches(snapshot) &&
                 EntityKey("project", project) in snapshot.entities &&
                 agentId == agent.id &&
                 agent.state == AgentState.READY &&
@@ -256,6 +289,9 @@ internal class NewSessionState(private val machine: MachineSessions) {
                         model = sent.choice.model,
                         thinkingLevel = sent.choice.level,
                         onCreated = start::created,
+                        projectCurrent = {
+                            proposal == null || it == project && matches(directory)
+                        },
                         eligible = ::eligible,
                     )
                 when (result) {
@@ -310,5 +346,6 @@ internal class NewSessionState(private val machine: MachineSessions) {
             composer.draft = draft
             composer.failure = message
         } else machine.drafts[key] = Draft()
+        proposal = null
     }
 }
