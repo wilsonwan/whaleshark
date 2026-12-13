@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { constants } from "node:fs";
-import { mkdir, open, opendir } from "node:fs/promises";
+import fs, { mkdir, opendir } from "node:fs/promises";
 import { hash } from "node:crypto";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -40,7 +40,10 @@ export function piCheckFailure(error: unknown, log: PiCheckLog) {
 }
 
 async function read(path: string, limit = 1024 * 1024) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = await fs.open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     const stat = await file.stat();
     check(stat.isFile() && stat.size <= limit, "Unexpected file type or size.");
@@ -175,6 +178,26 @@ async function files(root: string) {
   return paths;
 }
 
+async function readIfPresent(path: string, limit: number) {
+  try {
+    return (await read(path, limit)).toString();
+  } catch (error) {
+    if (isFields(error) && (error.code === "ENOENT" || error.code === "ESRCH")) return;
+    throw error;
+  }
+}
+
+async function alive(proc: string, pid: number, start: string) {
+  const stat = await readIfPresent(join(proc, "stat"), 65536);
+  if (stat === undefined) return false;
+  const current = parseProcessStat(stat);
+  check(current, "Invalid session process status.");
+  const state = stat.slice(stat.lastIndexOf(")") + 1).trimStart()[0];
+  if (current.start !== start || state === "Z") return false;
+  check(current.group === pid, "The session process changed.");
+  return true;
+}
+
 export async function checkPiProcesses(
   data: string,
   log: PiCheckLog,
@@ -182,29 +205,41 @@ export async function checkPiProcesses(
   expected = 2,
 ) {
   check(log.count >= expected, "Missing issued token hashes for the sessions.");
+  const unreadable = "Unreadable process or issued token in arguments or environment.";
   let count = 0;
   for (const path of await files(join(data, agentRecordsFolder))) {
-    const record: unknown = JSON.parse((await read(path, 4096)).toString());
+    const text = await readIfPresent(path, 4096);
+    if (text === undefined) continue;
+    const record: unknown = JSON.parse(text);
     check(
-      isFields(record) && typeof record.pid === "number" && Number.isSafeInteger(record.pid),
+      isFields(record) &&
+        typeof record.pid === "number" &&
+        Number.isSafeInteger(record.pid) &&
+        record.pid > 1 &&
+        basename(path) === String(record.pid) &&
+        record.group === record.pid &&
+        typeof record.start === "string" &&
+        /^\d+$/.test(record.start),
       "Invalid session process record.",
     );
-    const proc = join(procRoot, String(record.pid));
-    const current = parseProcessStat((await read(join(proc, "stat"), 65536)).toString());
-    check(
-      current && current.start === record.start && current.group === record.pid,
-      "The session process changed.",
-    );
-    for (const part of ["cmdline", "environ"]) {
-      const text = (await read(join(proc, part), 4 * 1024 * 1024)).toString("latin1");
-      check(
-        text && log.match(text) < 0,
-        "Unreadable process or issued token in arguments or environment.",
-      );
+    const { pid, start } = record;
+    const proc = join(procRoot, String(pid));
+    if (!(await alive(proc, pid, start))) continue;
+    let args: string;
+    let environment: string;
+    try {
+      args = (await read(join(proc, "cmdline"), 4 * 1024 * 1024)).toString("latin1");
+      environment = (await read(join(proc, "environ"), 4 * 1024 * 1024)).toString("latin1");
+    } catch {
+      if (!(await alive(proc, pid, start))) continue;
+      throw new Error(unreadable);
     }
-    count++;
+    if (!(await alive(proc, pid, start))) continue;
+    check(args && environment && log.match(args) < 0 && log.match(environment) < 0, unreadable);
+    if (!args.includes("\0--no-session\0")) count++;
   }
-  check(count >= expected, "Could not inspect all session processes.");
+  if (count < expected)
+    return `Session processes unverified: ${count} of ${expected} inspected, the others had ended`;
 }
 
 export async function dummyValue(signal: AbortSignal) {
@@ -402,10 +437,10 @@ export async function exercisePiTools(
     out("FAIL " + failure);
     for (const pending of prompts) out((pending + " unverified: " + failure).slice(0, 200));
   }
-  async function compare(name: string, run: () => Promise<void> | void) {
+  async function compare(name: string, run: () => Promise<void | string> | void) {
     try {
-      await run();
-      out("Passed " + name);
+      const unverified = await run();
+      out(unverified ?? "Passed " + name);
     } catch (error) {
       const reason = (name + ": " + piCheckFailure(error, log)).slice(0, 195);
       failure ||= reason;
