@@ -1,0 +1,100 @@
+import type { ScheduleRun } from "@whaleshark/protocol";
+import { useEffect, useState } from "react";
+import { Button } from "../ui/Button";
+import { Revealed } from "../ui/Revealed";
+import { SessionLink } from "./Links";
+import { mergeRuns, type Row, type Schedules } from "./source";
+
+export const outcomes = {
+  starting: "Starting",
+  started: "Started",
+  sent: "Sent",
+  "no-work": "No work",
+  skipped: "Skipped",
+  missed: "Missed",
+  failed: "Failed",
+  interrupted: "Interrupted",
+};
+export const when = (at: number) =>
+  new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export function Runs({ store, row, manual }: { store: Schedules; row: Row; manual?: ScheduleRun }) {
+  const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
+  const [request, load] = useState<{ row?: Row; before?: string }>({});
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(true);
+  const before = request.row === row ? request.before : undefined;
+  useEffect(() => {
+    const controller = new AbortController();
+    wait(true);
+    fail("");
+    void store.runs(row, controller.signal, before).then(
+      ({ runs, more }) => {
+        if (controller.signal.aborted) return;
+        const batch = runs.filter((r) => r.schedule === row.id);
+        set((old) => ({
+          runs: mergeRuns(before ? old.runs : [], batch),
+          cursor: more ? runs.at(-1)?.id : undefined,
+        }));
+        wait(false);
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) {
+          fail(error.message);
+          wait(false);
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [store, row, request, before, manual]);
+  const runs = mergeRuns(manual ? [manual] : [], page.runs);
+  return (
+    <section aria-label="Run history" className="min-w-0 flex-1 overflow-y-auto p-3">
+      <h2 className="font-semibold">Run history</h2>
+      {runs.map((run) => (
+        <div
+          key={run.id}
+          className={
+            "border-b border-line py-2 wrap-anywhere " +
+            (run.outcome === "no-work" ? "text-subtle" : "")
+          }
+        >
+          <p>
+            {when(run.startedAt)} · {run.manual ? "Manual" : "Scheduled"} · {outcomes[run.outcome]}
+          </p>
+          {run.reason && (
+            <p>
+              <Revealed text={run.reason} controls />
+            </p>
+          )}
+          {run.checkMs !== undefined && <>Check {run.checkMs} ms </>}
+          {run.checkExit !== undefined && <>Exit {run.checkExit} </>}
+          {run.session && <SessionLink id={run.session} />}
+          {run.output !== undefined && (
+            <details>
+              <summary>Output{run.outputCut ? " (shortened)" : ""}</summary>
+              <pre className="font-code whitespace-pre-wrap">
+                <Revealed text={run.output} controls />
+              </pre>
+            </details>
+          )}
+        </div>
+      ))}
+      {busy ? (
+        <p role="status">Loading runs…</p>
+      ) : error ? (
+        <p role="alert">
+          <Revealed text={error} controls />{" "}
+          <Button onClick={() => load({ ...request })}>Retry</Button>
+        </p>
+      ) : !runs.length ? (
+        <p>No runs yet.</p>
+      ) : (
+        page.cursor &&
+        runs.length < 200 && (
+          <Button onClick={() => load({ row, before: page.cursor })}>Show more</Button>
+        )
+      )}
+    </section>
+  );
+}

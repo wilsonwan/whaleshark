@@ -15,6 +15,10 @@ export function setCommandSource(next: SessionSource | null) {
   source = next;
 }
 
+export function scheduleMachine() {
+  return source?.getState()?.filter ?? "local";
+}
+
 export function cleanupTarget(): CleanupTarget | null {
   if (!source) return null;
   const target = source.forMachine?.(source.getState()?.filter ?? "local") ?? source;
