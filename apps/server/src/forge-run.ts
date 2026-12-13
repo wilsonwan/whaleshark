@@ -32,6 +32,7 @@ const browserReads = [
   "listIssues",
   "readIssue",
   "listPullRequests",
+  "watchState",
   "readPullRequestFull",
   "listChangedFiles",
   "readFileDiff",
@@ -215,6 +216,11 @@ export class GhRunner {
     this.#options = options;
   }
 
+  restoreRateLimit(until: number) {
+    const now = this.#options.clock.now();
+    if (until > now && (!this.#limit || until > this.#limit.until))
+      this.#limit = new RateLimit(now, until);
+  }
   checkLimit() {
     if (this.#limit && this.#options.clock.now() < this.#limit.until) throw this.#limit;
   }
@@ -500,7 +506,7 @@ export { redact };
 
 export class ExistingPullRequest extends MethodError {}
 
-class RateLimit extends MethodError {
+export class RateLimit extends MethodError {
   readonly until: number;
 
   constructor(now: number, reset: number) {

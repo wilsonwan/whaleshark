@@ -32,6 +32,7 @@ import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
 import { forgePullWrites } from "./forge-pull-write.ts";
 import { forgeWrites, toolDestination } from "./forge-write.ts";
+import { Watches } from "./watches.ts";
 import { ForgeLogs } from "./forge-log.ts";
 import { forgeReads } from "./forge-read.ts";
 import { GitHub } from "./forge-github.ts";
@@ -423,7 +424,18 @@ function serverHandlers(
   });
   const writes = forgeWrites(forges);
   const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
+  const watches = new Watches({
+    db: parts.db,
+    sessions,
+    forges,
+    logs,
+    pullRequests,
+    clock: sessionClock,
+    log: parts.log,
+    fail: parts.fail,
+  });
   const toolForge = {
+    watches,
     ...reads,
     ...writes,
     ...pullWrites,
@@ -549,6 +561,7 @@ function serverHandlers(
   sessions.recover();
   projects.load();
   sessions.load();
+  watches.load();
   sessions.useSchedules(schedules);
   const jobs = new TerminalJobs({
     db: parts.db,
@@ -566,6 +579,7 @@ function serverHandlers(
     forwards.cancel();
     const readers = limits.close();
     checks.close();
+    watches.close();
     forges.stop();
     attachments.stop();
     sessions.pages.stop();
@@ -703,6 +717,7 @@ function serverHandlers(
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
+    "pullRequests.watch": (params) => watches.change(params),
     "pullRequests.get": (params) => pullRequests.get(params),
     "pullRequests.refresh": (params) => pullRequests.refresh(params),
     "pullRequests.generate": (params) => pullRequests.generate(params),

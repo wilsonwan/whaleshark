@@ -116,6 +116,27 @@ function harness(overrides: Partial<ForgeTools> = {}) {
 function accepts(name: string, args: object, valid = true) {
   expect(catalogue.entries.get(name)!.input.safeParse(args).success, name).toBe(valid);
 }
+test("watch is discoverable, strictly boolean and always asks during a turn", async () => {
+  const name = "pull_request_watch";
+  const tool = catalogue.entries.get(name)!;
+  expect(tool).toMatchObject({ core: false, askFirst: true, area: "forge", needsTurn: true });
+  expect(catalogue.preAllowed).not.toContain(name);
+  expect(findMatches(name, firstTools()).names).toContain(name);
+  expect(encodedBytes(listed(tool).inputSchema)).toBeLessThanOrEqual(4096);
+  for (const args of [{}, { on: 1 }, { on: true, session: "other" }]) accepts(name, args, false);
+  const change = vi.fn(async () => ({ watch: null }));
+  const h = harness({
+    watches: { target: () => ({ repository, number, title: "Title", version: 1 }), change },
+  });
+  expect(await h.call(name, { on: true })).toEqual({ error: needsTurnText });
+  await h.start();
+  for (let i = 0; i < 16; i++)
+    h.agent.report({ type: "request", key: String(i), details: { kind: "question", questions } });
+  expect(await h.call(name, { on: false })).toEqual({
+    error: expect.stringMatching(/^limit_reached:/),
+  });
+  expect(change).not.toHaveBeenCalled();
+});
 test("eight strict bounded forge writes load by name with adapter permissions", () => {
   expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
   expect(forgeWriteTools.map((t) => t.name).sort()).toEqual(Object.keys(inputs).sort());
@@ -380,10 +401,20 @@ test("no turn, disallowed method, draft and sixteen pending questions cannot mer
   });
   expect(h.submit).not.toHaveBeenCalled();
 });
-test.each(["cancel", "revoke", "turn"])(
+test.each(["cancel", "revoke", "turn", "watch-cancel", "watch-revoke", "watch-turn"])(
   "the launcher and adapter cannot settle a person-only request before %s",
   async (how) => {
+    const change = vi.fn(async () => ({ watch: null }));
     const h = harness({
+      watches: {
+        target: () => ({
+          repository,
+          number,
+          title: secret + "\u202e" + whale.repeat(200),
+          version: 0,
+        }),
+        change,
+      },
       "forge.pullRequest": async () => ({
         repository,
         pullRequest: { ...pull, title: secret + "\u202e" + whale.repeat(200) },
@@ -392,7 +423,9 @@ test.each(["cancel", "revoke", "turn"])(
     const session = (await h.launch()).session.id;
     await tick();
     const controller = new AbortController();
-    const pending = h.call("pull_request_merge", merge, controller.signal, session);
+    const pending = how.startsWith("watch-")
+      ? h.call("pull_request_watch", { on: true }, controller.signal, session)
+      : h.call("pull_request_merge", merge, controller.signal, session);
     await tick();
     const request = h.data(session).request!.id;
     const items = () => h.sessions.fetch({ session }).items;
@@ -413,17 +446,18 @@ test.each(["cancel", "revoke", "turn"])(
         error: expect.stringMatching(/^not_allowed:/),
       });
     expect(h.data(session).request!.id).toBe(request);
-    if (how === "cancel") controller.abort();
-    if (how === "revoke") endCalls(h.grant(session), agentClosedText);
-    if (how === "turn") h.agent.report({ type: "turn-ended", outcome: "done" });
+    if (how.endsWith("cancel")) controller.abort();
+    if (how.endsWith("revoke")) endCalls(h.grant(session), agentClosedText);
+    if (how.endsWith("turn")) h.agent.report({ type: "turn-ended", outcome: "done" });
     const result = await pending;
     expect(result).toHaveProperty("error");
-    if (how === "cancel") expect(result).toEqual({ error: cancelledText });
+    if (how.endsWith("cancel")) expect(result).toEqual({ error: cancelledText });
     expect(items().find((row) => row.id === request)).toMatchObject({ outcome: "cancelled" });
     expect(() =>
       h.sessions.answer({ session, request, answer: { kind: "approval", choice: "merge" } }),
     ).toThrow();
     expect(h.submit).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
   },
 );
 

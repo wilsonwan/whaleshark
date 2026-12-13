@@ -46,6 +46,7 @@ import {
   stop,
   timeline,
 } from "../test-session-server.ts";
+import { state as watchState } from "../watch-test-support.ts";
 import { FakeSink } from "./test-sink.ts";
 
 useSessionServers();
@@ -83,6 +84,45 @@ async function scene() {
   return { ...h, server, replies, peer, session, send, finish, result, get };
 }
 
+test.each(["watch", "do-not-watch", "stop", "keep", "cancel"])(
+  "the full access watch tool requires a person: %s",
+  async (choice) => {
+    const { gh, peer, replies, session, send, finish, result } = await scene();
+    gh.answer(none, { ...replies, [open()]: { json: [linked] }, Watch: watchState() });
+    await peer.client.call("pullRequests.refresh", { session });
+    const on = !["stop", "keep"].includes(choice);
+    if (!on)
+      await peer.client.call("pullRequests.watch", { session, repository, number: 42, on: true });
+    await send(on ? "watch" : "unwatch");
+    const [request] = await waitForOpenRequests(peer, session);
+    await waitForState(peer, session, "needs-you");
+    expect(request!.details).toMatchObject({
+      kind: "approval",
+      title: (on ? "Watch" : "Stop watching") + " pull request #42?",
+      reason: null,
+      subject: { kind: "tool", name: "pull_request_watch" },
+      choices: [{ allows: true }, { allows: false }],
+    });
+    expect(JSON.stringify(request)).not.toContain("personOnly");
+    if (choice === "cancel") {
+      await peer.client.call("sessions.stop", { session });
+      await waitForState(peer, session, "stopped");
+    } else {
+      await peer.client.call("sessions.answer", {
+        session,
+        request: request!.request,
+        answer: { kind: "approval", choice },
+      });
+      await finish();
+      if (choice === "keep" || choice === "do-not-watch")
+        expect(result("pull_request_watch")).toContain("denied:");
+    }
+    const { watch } = await peer.client.call("pullRequests.get", { session });
+    if (choice === "watch" || choice === "keep")
+      expect(watch).toMatchObject({ state: "on", by: choice === "watch" ? "agent" : "person" });
+    else expect(watch).toBeNull();
+  },
+);
 test.each([
   "merge",
   "deny",

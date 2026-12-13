@@ -128,6 +128,7 @@ import {
 import { UsageHistory, type UsageTurn } from "./usage/history.ts";
 import { cancelledText, needsTurnText, stoppingText, turnStoppedText } from "./tools/calls.ts";
 import { releasing } from "./tools/releasing.ts";
+import { getWatch, saveWatch, summary as watchSummary, type Watch } from "./watch-state.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 /** The most sessions that are not archived the production server holds. */
@@ -279,7 +280,8 @@ interface ModeChange {
 type TurnInput =
   | {
       kind: "message";
-      automatic?: "limit-reset" | "schedule" | "job-ended";
+      automatic?: "limit-reset" | "schedule" | "job-ended" | "watch";
+      watch?: WatchDelivery;
       automaticId?: string;
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
@@ -616,10 +618,10 @@ export class Sessions implements ToolSessions {
     schedules.load(() => this.#continues.schedule());
   }
 
-  scrubCheck(id: string, text: string, cut = false) {
+  scrubCheck(id: string, text: string, cut = false, options?: ScrubOptions) {
     const secrets = this.#find(id)?.secrets;
     if (!secrets) return text;
-    const clean = secrets.scrub(text);
+    const clean = secrets.scrub(text, options);
     return cut ? clean.slice(0, clean.length - secrets.heldTail(clean)) : clean;
   }
 
@@ -1229,12 +1231,19 @@ export class Sessions implements ToolSessions {
    * reply. The agent is opened and the turn started after it. While a turn runs, a `start` fails
    * with `session_busy`, and a `queue` or `steer` adds an entry to the queue.
    */
-  send(params: ParsedParams<"sessions.send"> & { [jobDelivery]?: JobDelivery }): TurnStart {
+  send(
+    params: ParsedParams<"sessions.send"> & {
+      [jobDelivery]?: JobDelivery;
+      [watchDelivery]?: WatchDelivery;
+    },
+  ): TurnStart {
+    const watch = params[watchDelivery];
+    watch?.check();
     const job = params[jobDelivery];
     job?.check();
     this.#refuseClaim(params.session);
     const schedule = scheduled(params);
-    if ((schedule || job) && this.scheduleTarget(params.session).archivedAt !== null)
+    if ((schedule || job || watch) && this.scheduleTarget(params.session).archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
     this.#refuseSource(live);
@@ -1295,7 +1304,7 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      ...(!origin && !schedule && !job && { unread: null }),
+      ...(!origin && !schedule && !job && !watch && { unread: null }),
       ...((!origin || schedule) && { snoozedUntil: null }),
       archiveGroup: null,
       archivedAt: null,
@@ -1312,6 +1321,7 @@ export class Sessions implements ToolSessions {
           origin,
           report: source?.push?.id,
           ...scheduledInput(schedule),
+          ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
         },
         {
@@ -1345,12 +1355,15 @@ export class Sessions implements ToolSessions {
       origin,
       schedule: schedule?.id,
       job: job?.id,
+      watch: watch?.number,
     };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text });
       this.#store.finishReport(source?.push?.id);
       schedule?.accepted();
       job?.accepted();
+      watch?.accepted(entry.id);
+      if (!source && !schedule && !job && !watch) this.#resetWatch(live);
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -1408,6 +1421,7 @@ export class Sessions implements ToolSessions {
     }
     inTransaction(this.#options.db, () => {
       this.#store.removeEntry(live.record.id, entry.id);
+      if (entry.watch) this.#releaseWatch(live, entry.id);
       this.#options.attachments.returnEntry(live.record.id, entry.id, this.#clock.now());
     });
     this.#changeQueue(live);
@@ -1503,11 +1517,13 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+      if (archived) for (const live of affected) saveWatch(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     });
     publish?.();
     for (const live of affected) {
+      const watch = live.record.pullRequest?.watch;
       live.record = { ...live.record, ...change };
       this.#put(live);
       if (!archived) {
@@ -1515,6 +1531,7 @@ export class Sessions implements ToolSessions {
         continue;
       }
       const { id } = live.record;
+      this.onWatchChange?.(id, !!watch && watch.state !== "stopped");
       this.#options.archived?.(id);
       this.#sessions.delete(id);
       this.#holdArchived(live);
@@ -3380,6 +3397,7 @@ export class Sessions implements ToolSessions {
       }
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
+      this.#releaseWatch(live, turn.firstSeq);
       if (
         outcome.kind === "done" &&
         turn.handover !== undefined &&
@@ -3622,7 +3640,11 @@ export class Sessions implements ToolSessions {
             { kind: "user", text: input.text, automatic: input.automatic },
             now,
           ).seq;
-        } else if (input.automatic === "schedule" || input.automatic === "job-ended") {
+        } else if (
+          input.automatic === "schedule" ||
+          input.automatic === "job-ended" ||
+          input.automatic === "watch"
+        ) {
           firstSeq = live.timeline.addNow(
             randomUUID(),
             {
@@ -3634,10 +3656,16 @@ export class Sessions implements ToolSessions {
             },
             now,
           ).seq;
-        } else
+          if (input.automatic === "watch") {
+            if (entry) this.#releaseWatch(live, entry, firstSeq);
+            else input.watch?.accepted(undefined, firstSeq);
+          }
+        } else {
+          if (!entry && !input.origin) this.#resetWatch(live);
           live.timeline.withSender(input.origin?.session ?? null, () =>
             live.timeline.addUser(input.text, now, input.attachments.map(publicAttachment)),
           );
+        }
       }
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
@@ -3740,6 +3768,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments: this.#entryAttachments(live, entry),
         origin: entry.origin,
+        ...(entry.watch && { automatic: "watch", automaticId: entry.watch }),
         ...(entry.job && { automatic: "job-ended", automaticId: entry.job }),
         ...(entry.schedule && { automatic: "schedule", automaticId: entry.schedule }),
       },
@@ -3844,7 +3873,7 @@ export class Sessions implements ToolSessions {
   #text(live: Live, entry: QueuedEntry): string {
     const text = this.#store.entryText(live.record.id, entry.id);
     if (text === undefined) throw new Error(`The text of queue entry ${entry.id} is missing`);
-    return entry.job ? live.secrets.scrub(text) : text;
+    return entry.job || entry.watch ? live.secrets.scrub(text) : text;
   }
 
   #checkRoom(live: Live): void {
@@ -3975,9 +4004,60 @@ export class Sessions implements ToolSessions {
     return this.#store.pullRequest(session);
   }
 
-  link(session: string, link: StoredPullRequest) {
+  onWatchChange?: (id: string, archived?: boolean) => void;
+  onWatchLink?: (id: string, link: StoredPullRequest) => () => void;
+  #resetWatch(live: Live) {
+    if (!live.record.pullRequest?.watch) return;
+    const w = getWatch(this.#options.db, live.record.id);
+    if (w && !w.stopped && w.wakes) {
+      w.wakes = 0;
+      saveWatch(this.#options.db, live.record.id, w);
+    }
+  }
+  #releaseWatch(live: Live, key: string | number, turn?: number) {
+    if (!live.record.pullRequest?.watch) return;
+    const w = getWatch(this.#options.db, live.record.id);
+    if (w?.last && (w.last.entry === key || w.last.turn === key)) {
+      w.last.entry = undefined;
+      w.last.turn = turn;
+      saveWatch(this.#options.db, live.record.id, w);
+    }
+  }
+  watchReady(id: string) {
+    const live = this.#get(id);
+    return !live.hold && live.record.archivedAt === null && !this.#closed;
+  }
+  async reportWatch(session: string, text: string, delivery: WatchDelivery) {
+    await this.inWorktree(
+      session,
+      () => this.send({ session, text, delivery: "queue", [watchDelivery]: delivery }).pending,
+      undefined,
+      delivery.check,
+    );
+  }
+  publishWatch(id: string) {
+    const live = this.#get(id);
+    if (this.#syncWatch(live)) this.#put(live);
+  }
+  #syncWatch(live: Live) {
+    const pull = live.record.pullRequest;
+    if (!pull) return false;
+    const w = getWatch(this.#options.db, live.record.id);
+    const watch = w ? watchSummary(w) : null;
+    if (isDeepStrictEqual(watch, pull.watch)) return false;
+    live.record = { ...live.record, pullRequest: { ...pull, watch } };
+    return true;
+  }
+  link(session: string, link: StoredPullRequest, watch?: Watch) {
     const live = this.#get(session);
-    const summary = this.#store.link(session, link);
+    const publish = watch ? undefined : this.onWatchLink?.(session, link);
+    const summary = this.#store.link(session, link, () => {
+      if (watch) saveWatch(this.#options.db, session, watch);
+      else publish?.();
+    });
+    const saved = getWatch(this.#options.db, session);
+    summary.watch = saved ? watchSummary(saved) : null;
+    if (!watch) this.onWatchChange?.(session);
     if (isDeepStrictEqual(summary, live.record.pullRequest)) return;
     live.record = { ...live.record, pullRequest: summary };
     this.#put(live);
@@ -3989,6 +4069,7 @@ export class Sessions implements ToolSessions {
   }
 
   #put(live: Live): void {
+    this.#syncWatch(live);
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
     if (this.#waiting.size && this.#data(live).state !== "working") {
       for (const notify of this.#waiting) notify(live.record.id);
@@ -4449,6 +4530,12 @@ export class Sessions implements ToolSessions {
   }
 }
 
+const watchDelivery = Symbol("watch");
+export interface WatchDelivery {
+  number: string;
+  check: () => void;
+  accepted: (entry?: string, turn?: number) => void;
+}
 const jobDelivery = Symbol("job-ended");
 interface JobDelivery {
   message: () => string;
@@ -4533,7 +4620,7 @@ function session(
       title: record.title,
       startedBy: record.startedBy ?? null,
       ...(record.schedule && { schedule: record.schedule }),
-      parent: record.parent ?? null,
+      ...((record.parent || !record.pullRequest) && { parent: record.parent ?? null }),
       state: hold !== undefined && !turnRuns(record.state) ? "working" : record.state,
       created: record.created,
       lastActivity: record.lastActivity,
@@ -4550,8 +4637,8 @@ function session(
       unread: record.unread !== null,
       pinnedAt: record.pinnedAt,
       snoozedUntil: record.snoozedUntil,
-      limitWait: limitWait(record),
-      archivedAt: record.archivedAt,
+      ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
+      ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
       pullRequest: record.pullRequest,
       worktree:
         record.worktree === null

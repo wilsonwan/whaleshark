@@ -515,6 +515,23 @@ export const migrations: readonly Migration[] = [
       `);
     },
   },
+  {
+    number: 28,
+    name: "watch linked pull requests",
+    run(db) {
+      db.exec(`
+      ALTER TABLE queue_entries ADD COLUMN watch_number TEXT;
+      CREATE TABLE pull_request_watches (
+        session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,
+        summary TEXT NOT NULL
+      ) STRICT, WITHOUT ROWID;
+      CREATE TRIGGER remove_pull_watch AFTER DELETE ON session_pull_requests
+        WHEN NOT EXISTS (SELECT 1 FROM session_pull_requests WHERE session_id=OLD.session_id)
+        BEGIN DELETE FROM pull_request_watches WHERE session=OLD.session_id; END;
+    `);
+    },
+  },
 ];
 
 /**

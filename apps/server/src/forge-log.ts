@@ -3,6 +3,7 @@ import type { ForgeRequest, Forges } from "./forge.ts";
 import { LogCache, type LogReader } from "./forge-log-cache.ts";
 import { logRange, logSearch } from "./forge-log-lines.ts";
 import { logDeadlineMs, logTimeout } from "./forge-log-stream.ts";
+import { repositoryKey } from "./forge-cache.ts";
 import { resolveForge } from "./forge-read.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
@@ -29,7 +30,10 @@ export class ForgeLogs {
   }
 
   readonly handlers = {
-    "forge.log": (params: ParsedParams<"forge.log"> & { signal?: AbortSignal }, call?: Call) =>
+    "forge.log": (
+      params: ParsedParams<"forge.log"> & { signal?: AbortSignal; expectedRepo?: string },
+      call?: Call,
+    ) =>
       this.#run(params, call, (file, index, valid) =>
         logRange(file, index, params.from, params.count, valid),
       ),
@@ -40,7 +44,7 @@ export class ForgeLogs {
   };
 
   async #run<T>(
-    params: ParsedParams<LogMethod> & { signal?: AbortSignal },
+    params: ParsedParams<LogMethod> & { signal?: AbortSignal; expectedRepo?: string },
     call: Call | undefined,
     read: LogReader<T>,
   ) {
@@ -70,11 +74,13 @@ export class ForgeLogs {
   }
 
   async #read<T>(
-    params: ParsedParams<LogMethod> & { signal?: AbortSignal },
+    params: ParsedParams<LogMethod> & { signal?: AbortSignal; expectedRepo?: string },
     request: ForgeRequest,
     read: LogReader<T>,
   ) {
     const { forge, repo } = await resolveForge(this.#forges, params.target, request);
+    if (params.expectedRepo && repositoryKey(repo) !== params.expectedRepo)
+      throw new MethodError(errorCode.forgeConflict, "The repository changed.");
     const refresh = "refresh" in params && !!params.refresh;
     request.signal.throwIfAborted();
     const account = await forge.account(request, refresh);
