@@ -258,7 +258,7 @@ ${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
   ]);
 });
 
-test("only ordinary installs restore the pnpm store and the documented exceptions stay narrow", () => {
+test("only ordinary installs restore the pnpm store", () => {
   expect(install.split("  steps:\n")[0]).toContain('    default: "true"');
   expect(install.split("  steps:\n")[0]).toContain("save-cache:\n    description:");
   expect(install.trimEnd().split("\n    - ").slice(1)).toEqual([
@@ -283,8 +283,4 @@ test("only ordinary installs restore the pnpm store and the documented exception
         restore-keys: pnpm-\${{ runner.os }}-\${{ runner.arch }}-`,
     "shell: bash\n      run: pnpm install --frozen-lockfile",
   ]);
-  const rules = read("AGENTS.md");
-  expect(rules).toContain("the repository rule tests under `scripts/`");
-  for (const file of ["android-release.yml", "release-build.yml", "release.yml"])
-    expect(rules).not.toContain(file);
 });

@@ -28,37 +28,64 @@ function policy(file: string, content: string) {
   }
 }
 
-type Plugin = {
-  name: string;
-  apply: string;
-  transformIndexHtml: () => { attrs: Record<string, string> }[];
-};
-for (const file of globSync("apps/*/vite.config.ts")) {
-  test(file + " keeps shared settings in the root", async () => {
-    for (const command of ["build", "serve"] as const) {
-      const loaded = await loadConfigFromFile(
-        { command, mode: command === "build" ? "production" : "development" },
-        file,
-        undefined,
-        undefined,
-        undefined,
-        "native",
-      );
-      const config = loaded!.config;
-      appConfig(file, config);
-      if (file.replaceAll("\\", "/") === "apps/web/vite.config.ts" && command === "build") {
-        const plugin = (config.plugins as Plugin[])
-          .flat()
-          .find((item) => item.name === "production-csp");
-        expect(plugin?.apply, `${file} must apply the production CSP to builds.`).toBe("build");
-        const tag = plugin!
-          .transformIndexHtml()
-          .find((item) => item.attrs["http-equiv"] === "Content-Security-Policy");
-        policy(file, tag?.attrs.content ?? "");
-      }
-    }
-  });
+type Tag = { tag: string; injectTo: string; attrs: Record<string, string> };
+type Plugin = { name: string; apply: string; transformIndexHtml: () => Tag[] };
+type Environment = { command: "build" | "serve"; mode: string };
+async function checkConfig(file: string, read: (env: Environment) => Promise<object>) {
+  for (const mode of ["production", "development", "test"]) {
+    const config = await read({ command: mode === "production" ? "build" : "serve", mode });
+    appConfig(file, config);
+    if (file.replaceAll("\\", "/") !== "apps/web/vite.config.ts" || mode !== "production") continue;
+    const plugin = (config as { plugins: Plugin[] }).plugins
+      .flat()
+      .find((item) => item.name === "production-csp");
+    expect(plugin?.apply, `${file} must apply the production CSP to builds.`).toBe("build");
+    const tag = plugin!
+      .transformIndexHtml()
+      .find((item) => item.attrs?.["http-equiv"] === "Content-Security-Policy");
+    expect(
+      tag,
+      `${file} must prepend the production CSP meta tag to the document head.`,
+    ).toMatchObject({ tag: "meta", injectTo: "head-prepend" });
+    policy(file, tag!.attrs.content ?? "");
+  }
 }
+for (const file of globSync("apps/*/vite.config.ts")) {
+  test(file + " keeps shared settings in the root", () =>
+    checkConfig(file, async (env) => {
+      const loaded = await loadConfigFromFile(env, file, undefined, undefined, undefined, "native");
+      return loaded!.config;
+    }),
+  );
+}
+test("test mode cannot supply app-specific settings", async () => {
+  await expect(
+    checkConfig("fixture", async ({ mode }) => (mode === "test" ? { test: {} } : {})),
+  ).rejects.toThrow("test settings");
+});
+test("production HTML must place the checked policy first in the head", async () => {
+  const attrs = { "http-equiv": "Content-Security-Policy", content: "script-src 'self'" };
+  const check = (changes: Partial<Tag>) =>
+    checkConfig("apps/web/vite.config.ts", async () => ({
+      plugins: [
+        {
+          name: "production-csp",
+          apply: "build",
+          transformIndexHtml: () => [{ tag: "meta", injectTo: "head-prepend", attrs, ...changes }],
+        },
+      ],
+    }));
+  await check({});
+  for (const change of [
+    { tag: "div" },
+    { injectTo: "body" },
+    { attrs: { ...attrs, "http-equiv": "Other" } },
+  ])
+    await expect(check(change)).rejects.toThrow("meta tag");
+  await expect(check({ attrs: { ...attrs, content: "script-src 'unsafe-eval'" } })).rejects.toThrow(
+    "unsafe-eval",
+  );
+});
 test("app settings and production directives reject forbidden values", () => {
   appConfig("fixture", { build: {} });
   for (const key of ["lint", "fmt", "test"])
@@ -80,6 +107,8 @@ type Node = {
   name?: string;
   value?: unknown;
   start: number;
+  id?: Node;
+  init?: Node;
   callee?: Node;
   property?: Node;
   arguments?: Node[];
@@ -120,6 +149,12 @@ function windows(file: string, source: string) {
   function visit(value: unknown) {
     if (!value || typeof value !== "object") return;
     const node = value as Node;
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id?.name &&
+      constructors.has(node.init?.name ?? node.init?.property?.name ?? "")
+    )
+      constructors.add(node.id.name);
     if (node.type === "NewExpression") {
       const name = node.callee?.name ?? node.callee?.property?.name ?? "";
       if (constructors.has(name)) {
@@ -164,6 +199,11 @@ test("new windows and views require all three explicit preferences", () => {
   for (const name of ["BrowserWindow", "WebContentsView", "electron.BrowserView"]) {
     const code = `new ${name}({webPreferences:{${prefs}}})`;
     windows("fixture.ts", code);
+    const aliased = `const W = ${name}; ` + code.replace(name, "W");
+    windows("fixture.ts", aliased);
+    expect(() => windows("fixture.ts", aliased.replace("sandbox:true", "sandbox:false"))).toThrow(
+      "sandbox",
+    );
     expect(() => windows("fixture.ts", code.replace(prefs, prefs + ",...overrides"))).toThrow(
       "contextIsolation",
     );

@@ -1,4 +1,5 @@
-import { globSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, globSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { load } from "./repository-yaml.ts";
 
@@ -38,28 +39,54 @@ function action(value: string) {
     /^(?:actions|github)\/[\w.-]+(?:\/[\w.-]+)*@[a-f\d]{40}$/i.test(value)
   );
 }
-function inspect(path: string, value: unknown, allowed: string[] = []) {
-  if (typeof value === "string") {
-    const remaining = value.replace(/\bsecrets\.([\w-]+)/gi, (reference, key: string) =>
-      allowed.includes(key) ? "" : reference,
-    );
-    expect(
-      remaining,
-      `${path} may only reference explicitly allowed Android signing secrets by name.`,
-    ).not.toMatch(/\bsecrets\b/i);
-  } else if (value && typeof value === "object") {
-    for (const [key, child] of Object.entries(value)) {
-      if (key === "uses")
-        expect(
-          action(String(child)),
-          `${path} must use a local action or an actions/github owner pinned to a full commit SHA. Found ${child}.`,
-        ).toBe(true);
-      if (key === "secrets") throw new Error(`${path} must not inherit or pass secrets.`);
-      inspect(path + "." + key, child, allowed);
+function inspector(
+  read: (file: string) => string | undefined = (file) =>
+    existsSync(file) ? readFileSync(file, "utf8") : undefined,
+) {
+  const visited = new Set<string>();
+  function local(directory: string) {
+    const files = ["action.yml", "action.yaml"].map((name) => join(directory, name));
+    if (files.some((file) => visited.has(file))) return;
+    for (const file of files) {
+      const text = read(file);
+      if (text === undefined) continue;
+      visited.add(file);
+      inspect(file, load(text));
+      return;
+    }
+    throw new Error(`${directory} must contain an action.yml or action.yaml manifest.`);
+  }
+  function inspect(path: string, value: unknown, allowed: string[] = []) {
+    if (typeof value === "string") {
+      const expressions = path.endsWith(".if")
+        ? [value]
+        : (value.match(/\$\{\{[\s\S]*?\}\}/g) ?? []);
+      for (const expression of expressions) {
+        const remaining = expression.replace(/\bsecrets\.([\w-]+)/gi, (reference, key: string) =>
+          allowed.includes(key) ? "" : reference,
+        );
+        const rule = allowed.length
+          ? "may reference only the four named Android signing secrets"
+          : "must not reference secrets";
+        expect(remaining, `${path} ${rule}.`).not.toMatch(/\bsecrets\b/i);
+      }
+    } else if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        if (key === "uses") {
+          expect(
+            action(String(child)),
+            `${path} must use a local action or an actions/github owner pinned to a full commit SHA. Found ${child}.`,
+          ).toBe(true);
+          if (typeof child === "string" && child.startsWith("./")) local(child);
+        }
+        if (key === "secrets") throw new Error(`${path} must not inherit or pass secrets.`);
+        inspect(path + "." + key, child, allowed);
+      }
     }
   }
+  return inspect;
 }
-function workflow(file: string, data: Workflow) {
+function workflow(file: string, data: Workflow, inspect = inspector()) {
   const policy = policies[file] ?? ordinary;
   const { on, permissions, jobs, ...rest } = data;
   expect(on, `${file} must declare triggers under on.`).toBeTypeOf("object");
@@ -87,14 +114,14 @@ function workflow(file: string, data: Workflow) {
   }
   for (const [name, job] of Object.entries(jobs)) {
     const path = file + " jobs." + name;
-    const { permissions: grant, secrets, ...fields } = job;
+    const { permissions: grant, secrets, uses, ...fields } = job;
     if (grant !== undefined)
       expect(grant, `${path} may grant contents write only to the release draft job.`).toEqual({
         contents: name === policy.write ? "write" : "read",
       });
-    if (job.uses !== undefined || policy.calls?.[name]) {
+    if (uses !== undefined || policy.calls?.[name]) {
       const target = policy.calls?.[name];
-      expect(job.uses, `${path} may call only its designated release workflow.`).toBe(
+      expect(uses, `${path} may call only its designated release workflow.`).toBe(
         target && "./.github/workflows/" + target,
       );
     } else
@@ -118,7 +145,7 @@ for (const file of readdirSync(".github/workflows"))
     workflow(file, load(readFileSync(".github/workflows/" + file, "utf8")) as Workflow),
   );
 for (const file of globSync(".github/actions/**/action.{yml,yaml}"))
-  test(file + " pins actions", () => inspect(file, load(readFileSync(file, "utf8"))));
+  test(file + " pins actions", () => inspector()(file, load(readFileSync(file, "utf8"))));
 
 const read = { contents: "read" };
 const hosted = { "runs-on": "ubuntu-latest" };
@@ -129,6 +156,16 @@ const ci = {
 };
 test("new workflows inherit the CI restrictions", () => {
   workflow("new.yml", ci);
+  workflow("new.yml", { ...ci, jobs: { run: { ...hosted, name: "Check secrets." } } });
+  expect(() =>
+    workflow("new.yml", {
+      ...ci,
+      jobs: { draft: { ...hosted, permissions: { contents: "write" } } },
+    }),
+  ).toThrow("contents write");
+  expect(() =>
+    workflow("new.yml", { ...ci, jobs: { run: { ...hosted, if: "secrets.KEY" } } }),
+  ).toThrow("must not reference secrets");
   for (const change of [
     { on: { pull_request_target: null, push: ci.on.push } },
     { on: { ...ci.on, push: { branches: ["dev"] } } },
@@ -170,7 +207,7 @@ test("release exceptions belong to specific workflows and jobs", () => {
   expect(() => workflow("release-build.yml", ci)).toThrow("workflow_call");
   for (const jobs of Array.of<Record<string, Fields>>(
     { sign: { ...sign, environment: "dev" } },
-    { sign: { ...sign, env: { x: "secrets.UNKNOWN" } } },
+    { sign: { ...sign, env: { x: "${{ secrets.UNKNOWN }}" } } },
     { other: sign },
   ))
     expect(() => workflow("android-release.yml", { ...android, jobs })).toThrow();
@@ -208,4 +245,25 @@ test("only local actions and full GitHub pins are allowed", () => {
     "github/test@" + "z".repeat(40),
   ])
     expect(action(value)).toBe(false);
+});
+
+test("workflows follow local actions outside .github, including cycles", () => {
+  const data = { ...ci, jobs: { run: { ...hosted, steps: [{ uses: "./scripts" }] } } };
+  const files = new Map([
+    [join("scripts", "action.yml"), "runs: {steps: [{uses: ./nested}]}"],
+    [join("nested", "action.yaml"), "runs: {steps: [{uses: ./scripts}]}"],
+  ]);
+  const check = () =>
+    workflow(
+      "new.yml",
+      data,
+      inspector((file) => files.get(file)),
+    );
+  check();
+  files.set(join("nested", "action.yaml"), "runs: {steps: [{uses: actions/checkout@v7}]}");
+  expect(check).toThrow("actions/checkout@v7");
+  files.set(join("scripts", "action.yml"), "runs: {steps: [{uses: actions/setup-node@v6}]}");
+  expect(check).toThrow("actions/setup-node@v6");
+  files.clear();
+  expect(check).toThrow("manifest");
 });

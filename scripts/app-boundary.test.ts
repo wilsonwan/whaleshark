@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { RuleTester } from "vite-plus/lint/plugins-dev";
-import { describe, test } from "vite-plus/test";
+import { describe, test, expect } from "vite-plus/test";
 import plugin from "./app-boundary.ts";
 
 RuleTester.describe = describe;
@@ -19,6 +20,7 @@ new RuleTester().run("app-boundary", plugin.rules["app-boundary"], {
     'export * from "@whaleshark/server/item"',
     'export {item} from "../../desktop/src/item"',
     'import("@whaleshark/server")',
+    "import(`../../desktop/src/item`)",
     'require("@whaleshark/desktop")',
   ]
     .map((code) => ({ filename, code, errors: [{ messageId: "boundary" }] }))
@@ -29,4 +31,22 @@ new RuleTester().run("app-boundary", plugin.rules["app-boundary"], {
         errors: [{ messageId: "boundary" }],
       },
     ]),
+});
+
+test("lint from an app resolves files and manifests from the repository", () => {
+  const result = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+ import {crossesBoundary} from "../../scripts/app-boundary.ts";
+ import {resolve} from "node:path";
+ const file=resolve("src/example.ts");
+ console.log(crossesBoundary(file,"../../desktop/src/item"),crossesBoundary(file,"@whaleshark/server"));
+ `,
+    ],
+    { cwd: resolve("apps/web"), encoding: "utf8" },
+  );
+  expect(result.trim()).toBe("true true");
 });

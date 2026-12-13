@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { crossesBoundary } from "./app-boundary.ts";
-import { load } from "./repository-yaml.ts";
+import { load, yamlParser } from "./repository-yaml.ts";
 
 type Versions = Record<string, string>;
 type Workspace = {
@@ -11,7 +11,7 @@ type Workspace = {
   catalogs?: Record<string, Versions>;
   minimumReleaseAge: number;
   allowBuilds: Record<string, boolean>;
-  overrides: Versions;
+  overrides?: Versions;
 };
 const workspace = load(readFileSync("pnpm-workspace.yaml", "utf8")) as Workspace;
 const manifest = (file: string) =>
@@ -67,7 +67,7 @@ function settings(
     installed.version,
   );
   expect(
-    data.overrides.vite,
+    data.overrides?.vite,
     "pnpm-workspace.yaml must override vite with the exact core alias required by vite-plus.",
   ).toBe(installed.dependencies.vite);
 }
@@ -112,7 +112,12 @@ test("workspace rules distinguish exact pins, catalog lookups and workspace link
   ])
     expect(pinned("a", value, catalogs)).toBe(false);
   expect(pinned("b", "catalog:", catalogs)).toBe(false);
-  for (const section of sections)
+  for (const section of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ])
     expect(() => dependencies("fixture", { [section]: { a: "*" } })).toThrow(section);
   for (const extension of ["js", "mjs", "cjs"]) {
     expect(scriptAllowed("apps/android/a." + extension)).toBe(true);
@@ -135,6 +140,9 @@ test("the release age, build approvals and Vite pair cannot drift", () => {
   };
   const installed = { version: "2", dependencies: { vite: "core@1" } };
   settings(fixture, "2", installed);
+  expect(() => settings({ ...fixture, overrides: undefined }, "2", installed)).toThrow(
+    "pnpm-workspace.yaml must override vite",
+  );
   for (const change of [
     { minimumReleaseAge: 0 },
     { allowBuilds: {} },
@@ -157,4 +165,14 @@ test("imports respect app boundaries", () => {
   expect(crossesBoundary("apps/a/index.ts", "a", apps)).toBe(false);
   expect(crossesBoundary("packages/a/index.ts", "a", apps)).toBe(true);
   expect(crossesBoundary("scripts/index.ts", "a", apps)).toBe(false);
+});
+
+test("a missing YAML parser identifies its source and the affected checks", () => {
+  expect(() =>
+    yamlParser(() => {
+      throw new Error("missing");
+    }),
+  ).toThrow(
+    "Workspace, gate and workflow checks require js-yaml from the desktop app's electron-builder dependency through builder-util.",
+  );
 });
