@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { newSessionKey } from "./memory";
 import {
   noCapabilities,
   useConnection,
@@ -97,7 +98,7 @@ export function useListAgentsWhenShown(source: SessionSource, shown: string) {
       : null;
   const machine = connection.source === "server" ? connection.state.machine : "";
   useEffect(() => {
-    listAgents(source);
+    listAgents(source, !!source.forMachine && shown === newSessionKey);
   }, [source, shown, connected, machine]);
 }
 

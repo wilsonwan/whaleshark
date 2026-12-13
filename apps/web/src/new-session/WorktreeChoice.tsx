@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { machineOf } from "../composer/drafts";
 import { plainText } from "../git/paths";
-import { useSource, useConnection } from "../sessions/data";
+import { useSource, useConnection, type Base, type Bases } from "../sessions/data";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -9,6 +9,19 @@ import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { BasePicker, BasesStatus, basesFailure, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
+
+function offered(bases: Bases, base: Base) {
+  if (base.kind === "current") return bases.current.commit !== null;
+  const fallback = bases.default;
+  if (base.kind === "local")
+    return (
+      (fallback.kind === "local" && fallback.branch === base.branch) ||
+      bases.local.some((entry) => entry.branch === base.branch)
+    );
+  const matches = (entry: { remote: string; branch: string }) =>
+    entry.remote === base.remote && entry.branch === base.branch;
+  return (fallback.kind === "remote" && matches(fallback)) || bases.remote.some(matches);
+}
 
 export function useWorktreeChoice(project: string | null, starting: boolean) {
   const source = useSource();
@@ -39,7 +52,8 @@ export function useWorktreeChoice(project: string | null, starting: boolean) {
     }
   }, [byDefault, choice, source, machine, project]);
   const checked = choice?.checked ?? byDefault ?? false;
-  const selected = choice?.base ?? bases?.default;
+  const selected =
+    choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
   const base =
     selected?.kind === "remote" ? { ...selected, fetch: selected.fetch !== false } : selected;
   const name = choice?.branch ?? "";
