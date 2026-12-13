@@ -109,6 +109,9 @@ object SessionMethods {
             it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
         }
     val commands = SessionMethod("sessions.commands", ::readCommands)
+    val listFiles = SessionMethod("files.list", ::readFileListing)
+    val readFile = SessionMethod("files.read", ::readFilePage)
+    val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
@@ -163,6 +166,9 @@ object SessionMethods {
                 agents,
                 models,
                 commands,
+                listFiles,
+                readFile,
+                searchFiles,
                 findFiles,
                 setModel,
                 compact,

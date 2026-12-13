@@ -40,6 +40,7 @@ internal class MachineSessions(
         get() = link.state.value as? Connected
 
     val archives = ArchivedSessions(this)
+    val fileRequests = FileRequests(clock)
     val rowActions = RowActions(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)

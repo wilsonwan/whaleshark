@@ -7,7 +7,9 @@ import { maxItemBytes } from "@whaleshark/protocol/timeline-limits";
 
 export const standInSessionId = (number: number) => `stand-in-session-${number}`;
 
-export type StandInOutcome = { stopReason: string } | { error: { code: number; message: string } };
+export type StandInOutcome =
+  | { stopReason: string; usage?: unknown }
+  | { error: { code: number; message: string; data?: unknown } };
 
 export interface StandInPlayer {
   readonly sessionId: string;
@@ -802,12 +804,72 @@ export const standInScripts: Record<string, StandInScript> = {
     };
     await player.update({ ...update, status: "in_progress" });
     await player.update({ ...update, status: "completed" });
-    await player.update({ sessionUpdate: "usage_update", used: 12, size: 100 });
+    await player.update({
+      sessionUpdate: "usage_update",
+      used: 12,
+      size: 100,
+      cost: { amount: player.turns + 1, currency: "USD" },
+    });
     return { stopReason: "end_turn" };
+  },
+  async "usage-cost"(player) {
+    const [value, action] = player.words;
+    const update = {
+      sessionUpdate: "usage_update",
+      used: 1,
+      size: 0,
+      cost: { currency: "USD", amount: Number(value) },
+    };
+    await player.update({ sessionUpdate: "subagent_update", sessionId: subagentSession });
+    await player.update({ ...update, cost: { currency: "USD", amount: 980 } }, subagentSession);
+    await player.update({ ...update, cost: { currency: "USD", amount: 970 } }, "other");
+    await player.update(update);
+    await player.update(update);
+    player.after(() => player.update({ ...update, cost: { currency: "USD", amount: 990 } }));
+    if (action === "exit") return player.exit(2);
+    if (action === "wait") {
+      await say(player, ["waiting for cancellation"], "wait");
+      await interrupted(player.signal);
+      return { stopReason: "cancelled" };
+    }
+    if (action === "switch") {
+      await player.reroute();
+      await player.update({ ...update, cost: { currency: "USD", amount: Number(value) + 1 } });
+    }
+    return { stopReason: "end_turn", usage: { inputTokens: 900, outputTokens: 200 } };
+  },
+  async "limit-stop"(player) {
+    const [kind] = player.words;
+    await player.update({
+      sessionUpdate: "usage_update",
+      used: 1,
+      size: 2,
+      cost: { currency: "USD", amount: player.turns + 1 },
+    });
+    if (kind === "max_tokens" || kind === "max_turn_requests" || kind === "cancelled")
+      return { stopReason: kind };
+    const data = {
+      reason: kind === "rate" ? "rate" : "quota",
+      resetsAt: kind === "bad" ? -1 : kind === "none" || !kind ? null : Number(kind),
+      private: "fixture-private-data",
+    };
+    return { error: { code: kind === "words" ? -32603 : -32070, message: "Quota exceeded", data } };
   },
   async usage(player) {
     for (const used of [1, 2, 3])
-      await player.update({ sessionUpdate: "usage_update", used, size: 2 });
+      await player.update({
+        sessionUpdate: "usage_update",
+        used,
+        size: 2,
+        cost: { amount: used / 10, currency: "USD" },
+      });
+    if (player.words[0] === "invalid")
+      await player.update({
+        sessionUpdate: "usage_update",
+        used: 4,
+        size: 5,
+        cost: { amount: -5, currency: "USD" },
+      });
     if (player.words[0] === "wait") {
       await player.advance(1);
       await player.update({ sessionUpdate: "usage_update", used: 4, size: 5 });
@@ -832,6 +894,21 @@ export const standInScripts: Record<string, StandInScript> = {
     return { stopReason: "end_turn" };
   },
   async steer(player) {
+    if (player.words[0] === "late")
+      player.after(() =>
+        player.update({
+          sessionUpdate: "usage_update",
+          used: 2,
+          size: 2,
+          cost: { amount: 99, currency: "USD" },
+        }),
+      );
+    await player.update({
+      sessionUpdate: "usage_update",
+      used: 1,
+      size: 2,
+      cost: { currency: "USD", amount: 1 },
+    });
     await say(player, ["ready"], "started");
     for (let i = 1; i <= 4; i++) {
       await runTool(player, { title: "Step " + i, kind: "execute" }, {});
@@ -1431,6 +1508,7 @@ standInScripts["waiting-deaf"] = standInScripts.waiting as StandInScript;
 export const deafScripts: ReadonlySet<string> = new Set(["deaf", "waiting-deaf", "ask-after-stop"]);
 
 export const startScripts: ReadonlySet<string> = new Set([
+  "limit-compact",
   "start-eof",
   "start-held-auto",
   "start-plan-reply",

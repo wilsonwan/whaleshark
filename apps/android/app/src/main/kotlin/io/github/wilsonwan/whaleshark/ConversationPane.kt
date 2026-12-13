@@ -31,7 +31,7 @@ internal fun String.modeName() =
     }
 
 @Composable
-internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit) {
+internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit, files: () -> Unit) {
     val directory = machine.directory()
     val connected = machine.state() is MachineState.Connected
     ConversationDetails(
@@ -41,6 +41,7 @@ internal fun ConversationPane(machine: Machine, id: String, back: () -> Unit) {
         connected,
         back,
         machine.sessions,
+        files,
     )
 }
 
@@ -52,6 +53,7 @@ internal fun ConversationDetails(
     connected: Boolean,
     back: () -> Unit,
     sessions: MachineSessions? = null,
+    files: (() -> Unit)? = null,
 ) {
     val holder = rememberSaveableStateHolder()
     val viewer = sessions?.page
@@ -61,7 +63,7 @@ internal fun ConversationDetails(
         return
     }
     holder.SaveableStateProvider(id) {
-        ConversationBody(directory, id, machine, connected, back, sessions)
+        ConversationBody(directory, id, machine, connected, back, sessions, files)
     }
 }
 
@@ -73,6 +75,7 @@ private fun ConversationBody(
     connected: Boolean,
     back: () -> Unit,
     sessions: MachineSessions?,
+    files: (() -> Unit)?,
 ) {
     val row = directory.session(id)?.let(directory::sessionRow)
     Column(Modifier.fillMaxSize().testTag("conversation")) {
@@ -82,6 +85,7 @@ private fun ConversationBody(
                 val input = sessions?.composer?.input
                 if (input?.suggestions != null) input.dismiss() else back()
             },
+            if (files != null && sessions != null) mapOf("Files" to files) else emptyMap(),
         )
         if (row?.session?.archivedAt != null && sessions != null) {
             val connection = sessions.link.state.collectAsState().value as? MachineState.Connected
