@@ -51,6 +51,7 @@ export class AcpModes {
   #mode: PermissionMode;
   #initial?: string;
   #selection?: Selection;
+  #openingMode: string | null | undefined;
   #verified = false;
 
   constructor(hooks: AcpHooks, mode: PermissionMode, clock: SessionClock) {
@@ -128,7 +129,15 @@ export class AcpModes {
       if (!confirmed || !target || !this.#hooks.modeAllowed?.(this.#mode, [], confirmed))
         return this.#refused();
       this.#targets.set(target, { type: "mode", modeId: target });
-      this.#verified = currentMode(answer) === target;
+      const current = this.#openingMode === undefined ? currentMode(answer) : this.#openingMode;
+      if (
+        current !== target &&
+        ((current !== "plan" && current !== "ask") ||
+          !isObject(answer) ||
+          !chooseMode({ modes: answer.modes }, target))
+      )
+        return this.#refused();
+      this.#verified = current === target;
       return this.#verified ? { outcome: "switched" } : undefined;
     }
     const id = currentMode(answer);
@@ -169,6 +178,10 @@ export class AcpModes {
       }
       if (!this.#hooks.opening) this.#readTargets(update, true);
     } else return false;
+    if (this.#hooks.opening && !this.#targets.size) {
+      this.#openingMode = id;
+      return false;
+    }
     const selection = this.#selection;
     if (selection) {
       this.#recordPolicy(selection);

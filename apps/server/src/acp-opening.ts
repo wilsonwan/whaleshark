@@ -77,6 +77,10 @@ export class AcpOpening {
     this.#clock = clock;
   }
 
+  get late() {
+    return this.#clock.now() > this.#deadline;
+  }
+
   get remaining() {
     return Math.max(0, this.#deadline - this.#clock.now());
   }
@@ -118,8 +122,7 @@ export class AcpOpening {
     if (this.#state === "refused" || this.#state === "signed-out") return true;
     if (
       input.type !== "initialize" &&
-      ((input.type === "notification" && input.early) ||
-        (this.#state === "waiting" && this.#clock.now() > this.#deadline))
+      ((input.type === "notification" && input.early) || (this.#state === "waiting" && this.late))
     ) {
       this.#reason = input.type === "notification" && input.early ? "mismatch" : "late";
       this.refuse();
@@ -198,6 +201,7 @@ export function launchSession(
     return { outcome: "failed", text };
   }
   return {
+    replacesProcessOnModeChange: true,
     get closing() {
       return closing || (!replacing && current.closing);
     },

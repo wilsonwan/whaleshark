@@ -1,3 +1,4 @@
+import { AcpModes } from "./acp-modes.ts";
 import { expect, test } from "vite-plus/test";
 import { AcpOpening, advertised } from "./acp-opening.ts";
 import { grok } from "./grok.ts";
@@ -103,5 +104,57 @@ test.each([null, { authMethods: {} }, { authMethods: [null] }, { authMethods: [{
   "authentication requires a listed matching method in %j",
   (result) => {
     expect(advertised(result, "cached_token")).toBe(false);
+  },
+);
+
+test("a reply without any mode information refuses the opening", () => {
+  const check = judge();
+  expect(check({ ...reply, result: {} })).toBe("refused");
+});
+test.each([undefined, "other"])(
+  "a reply with mode %s cannot select an offered default",
+  (currentModeId) => {
+    const check = judge();
+    expect(check(notification(event))).toBe("waiting");
+    expect(
+      check({
+        ...reply,
+        result: { modes: { currentModeId, availableModes: [{ id: "default" }] } },
+      }),
+    ).toBe("refused");
+  },
+);
+test.each([{ hookCallbackId: 7 }, { permissionMode: "" }])(
+  "start fields must be valid ids %j",
+  (change) => {
+    const reasons: string[] = [];
+    const check = grok.opening!.evidence(
+      "callback",
+      "auto",
+      () => {},
+      (reason) => reasons.push(reason),
+    );
+    expect(check(notification({ ...event, ...change }))).toBe("refused");
+    expect(reasons).toEqual(["malformed"]);
+  },
+);
+test("ordinary evidence cannot admit an unsupported requested policy", () => {
+  const check = grok.opening!.evidence("callback", "ask", () => {});
+  expect(check(notification(event))).toBe("refused");
+});
+test("the conversation mode alone cannot confirm opening policy", () => {
+  const modes = new AcpModes({ ...grok, modeAllowed: () => true }, "auto", new TestClock());
+  expect(modes.open(reply.result, false)).toMatchObject({ outcome: "refused" });
+  expect(modes.verified).toBe(false);
+});
+
+test.each(["plan", "other"])(
+  "an opening update to %s without an offered default refuses the opening",
+  (currentModeId) => {
+    const modes = new AcpModes(grok, "auto", new TestClock());
+    modes.update({ sessionUpdate: "current_mode_update", currentModeId });
+    expect(modes.open({ modes: { currentModeId: "default" } }, true)).toMatchObject({
+      outcome: "refused",
+    });
   },
 );

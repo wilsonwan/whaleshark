@@ -1004,46 +1004,38 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
     };
-    const reportRefusal = async (
-      session = view.session?.id,
-      completed: readonly Verdict[] = [],
-      firstSession?: string,
-    ) => {
-      if (!checkingGrok || !session) return false;
+    let autoSession: string | undefined;
+    let fullSession: string | undefined;
+    let autoError: string | undefined;
+    const reportGrokFailure = async (completed: readonly Verdict[]) => {
+      if (!checkingGrok) return false;
       const entries = await readEntries();
-      if (!refusedOpening(entries, session)) return false;
-      const report = grokReport(
-        entries,
-        session,
-        !firstSession,
-        firstSession ? "full-access" : "auto",
-      );
-      for (const line of conversationReport(completed)) out(line);
-      if (firstSession) {
-        out("First session");
-        showOpening(grokReport(entries, firstSession, false));
-        out("Second session");
+      const firstId = autoSession ?? view.session?.id;
+      if (!firstId) return false;
+      const launches = [
+        { id: firstId, mode: "auto" as const, error: autoError },
+        ...(fullSession
+          ? [{ id: fullSession, mode: "full-access" as const, error: undefined }]
+          : []),
+      ];
+      const messages = new Set<string>();
+      let refusal: string | undefined;
+      const reports = launches.map(({ id, mode, error }) => {
+        const checks = grokReport(entries, id, false, mode);
+        const message = view.session?.id === id ? grokFailure(view) : error;
+        if (refusedOpening(entries, id)) refusal ??= checks[0]!.reason;
+        else if (message) messages.add(message);
+        return checks;
+      });
+      if (!refusal && !messages.size) return false;
+      for (const line of conversationReport(completed.filter((step) => step.passed))) out(line);
+      for (const [index, checks] of reports.entries()) {
+        out(index === 0 ? "First session" : "Second session");
+        showOpening(checks);
       }
-      showOpening(report);
-      const reason = "opening refused (" + report[0]!.reason + ")";
+      for (const message of messages) out("FAIL  prompt: " + message);
+      const reason = refusal ? "opening refused (" + refusal + ")" : "prompt failed (see above)";
       for (const line of conversationReport(grokDependents(reason, !!options.approvals, completed)))
-        out(line);
-      return true;
-    };
-    const reportPromptError = async (
-      completed: readonly Verdict[],
-      mode: "auto" | "full-access" = "auto",
-    ) => {
-      if (!checkingGrok || !view.session) return false;
-      const message = grokFailure(view);
-      if (!message) return false;
-      showOpening(grokReport(await readEntries(), view.session.id, false, mode));
-      const passed = completed.filter((step) => step.passed);
-      for (const line of conversationReport(passed)) out(line);
-      out("FAIL  prompt: " + message);
-      for (const line of conversationReport(
-        grokDependents("prompt failed (see above)", !!options.approvals, completed),
-      ))
         out(line);
       return true;
     };
@@ -1064,11 +1056,12 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     };
     if (options.approvals) {
       const { runApprovalChecks, approvalNotes } = await import("./acp-approvals-check.ts");
+      const approvals = new AbortController();
       const approvalEntries = async () => {
         const entries = await readEntries();
         if (view.session && (refusedOpening(entries, view.session.id) || grokFailure(view))) {
-          controller.abort();
-          controller.signal.throwIfAborted();
+          approvals.abort();
+          approvals.signal.throwIfAborted();
         }
         return entries;
       };
@@ -1086,16 +1079,19 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
                 line.includes("Started the agent process ") &&
                 line.endsWith("for session " + session),
             ),
-        signal: controller.signal,
+        signal: checkingGrok
+          ? AbortSignal.any([controller.signal, approvals.signal])
+          : controller.signal,
         timing: options.timing ?? defaultTiming,
       }).catch((error: unknown) => {
-        if (checkingGrok && controller.signal.aborted && !interrupted) return [];
+        if (approvals.signal.aborted && !interrupted) return [];
         throw error;
       });
-      if ((await reportRefusal()) || (await reportPromptError(results))) return 1;
       const main = checkingGrok ? view.session : undefined;
       let secondOpening: Verdict[] = [];
       if (main) {
+        autoSession = main.id;
+        autoError = grokFailure(view);
         const timing = turns.person!.timing;
         const other = await openSession(
           connection.client,
@@ -1105,6 +1101,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           timing,
           grok.id,
         );
+        fullSession = other;
         const stopped = await stopTurn(
           connection.client,
           view,
@@ -1112,8 +1109,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           timing,
           checkedTurns(connection.client, view, other, turns),
         );
-        if (await reportRefusal(other, results, main.id)) return 1;
-        if (await reportPromptError(results, "full-access")) return 1;
+        if (await reportGrokFailure(results)) return 1;
         secondOpening = grokReport(await readEntries(), other, false, "full-access");
         results.push({ ...stopped, name: "stop the second session" });
         view.watch(main.id);
@@ -1126,7 +1122,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
-        if (await reportPromptError(results)) return 1;
+        if (await reportGrokFailure(results)) return 1;
         const continued = (await readEntries())
           .slice(before)
           .filter((e) => e.session === main.id && e.direction === "to");
@@ -1158,8 +1154,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
-        if (await reportRefusal(main.id, results)) return 1;
-        if (await reportPromptError(results)) return 1;
+        if (await reportGrokFailure(results)) return 1;
         results.push({ ...reply, name: "resume after restart" });
         connection.close();
         connection = undefined;
@@ -1195,7 +1190,6 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const results: Verdict[] = [];
     let words: string[];
     let session: string;
-    let fullSession: string | undefined;
     let version: string | null = null;
     try {
       const run = await runTurns(
@@ -1209,9 +1203,10 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
       results.push(...run.results);
       words = run.words;
       session = run.session;
-      if ((await reportRefusal(session)) || (await reportPromptError(results))) return 1;
       version = run.agent?.version ?? null;
       if (checkingGrok && view.session) {
+        autoSession = session;
+        autoError = grokFailure(view);
         fullSession = await openSession(
           connection.client,
           view,
@@ -1225,12 +1220,11 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           prompts.reply,
           checkReply,
         );
-        if (await reportRefusal(fullSession, results, session)) return 1;
-        if (await reportPromptError(results, "full-access")) return 1;
+        if (await reportGrokFailure(results)) return 1;
         results.push({ ...fullReply, name: "full access reply" });
       }
     } catch {
-      if (!interrupted && (await reportRefusal())) return 1;
+      if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();
@@ -1249,8 +1243,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)
         : 0;
       const resumedTurn = await runResumeTurn(connection.client, view, session, turns);
-      if (await reportRefusal(session, results)) return 1;
-      if (await reportPromptError(results)) return 1;
+      if (await reportGrokFailure(results)) return 1;
       results.push(resumedTurn);
       if (words.length) {
         const resumed = view.itemsAfter(beforeResume);
@@ -1294,7 +1287,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
           ),
         );
     } catch {
-      if (!interrupted && (await reportRefusal(view.session?.id, results))) return 1;
+      if (!interrupted && (await reportGrokFailure(results))) return 1;
       return interrupted ? interruptedCode() : cannotRun();
     }
     connection.close();

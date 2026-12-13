@@ -375,6 +375,8 @@ interface WrittenRequest {
   next: SessionRecord;
 }
 
+type RequestScope = Pick<Turn, "requests" | "requestKeys" | "stop">;
+
 /** A session as the server holds it while it runs. */
 interface Live {
   record: SessionRecord;
@@ -388,6 +390,7 @@ interface Live {
   /** Counts the adapter sessions opened: what an earlier one reports is ignored. */
   generation: number;
   turn?: Turn;
+  replacement?: RequestScope & { state: SessionRecord["state"] };
   usageTurn?: UsageTurn;
   pendingResult?: UsageTurn;
   /** The events dropped in the running turn, or since the last turn ended. */
@@ -972,9 +975,9 @@ export class Sessions implements ToolSessions {
 
   /**
    * Switches a session's mode to one its agent offers. With an adapter session open, the adapter
-   * switches its agent first, within 10 seconds of the call arriving, which include any wait for
-   * the adapter session to open, and only a switch it reports is stored. With none open, the mode
-   * is stored at once, and the next open uses it. A refusal narrows the agent's modes. A switch
+   * switches its agent first. The 10-second deadline includes opening the adapter session.
+   * A process replacement waits for the turn and uses its own opening deadline. With none open,
+   * the next open uses the mode stored at once. A refusal narrows the agent's modes. A switch
    * that failed, or that resolves after its adapter session closed, stores and narrows nothing and
    * fails with `agent_unavailable`. A switch that outlasts the 10 seconds and then succeeds closes
    * its adapter session, so that the agent never runs in a mode the server did not store. One
@@ -1766,7 +1769,7 @@ export class Sessions implements ToolSessions {
   /** The adapter gets the answer after the reply, once the answer is committed. */
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
     const live = this.#get(params.session);
-    const turn = live.turn;
+    const turn = live.replacement?.requests.has(params.request) ? live.replacement : live.turn;
     const source = activeSender(params);
     const request = turn?.requests.get(params.request);
     if (turn === undefined || request === undefined) {
@@ -2599,8 +2602,12 @@ export class Sessions implements ToolSessions {
         change.store();
         return;
       }
+      const replacement = change.kind === "mode" && adapter.replacesProcessOnModeChange;
+      if (replacement) deadline.cancel();
       const switching = change.run(adapter);
-      const result = await Promise.race([switching, deadline.expired]);
+      const result = replacement
+        ? await switching
+        : await Promise.race([switching, deadline.expired]);
       if (result === "timed-out") {
         this.#closeOnLateSwitch(live, adapter, switching, change, !!source);
         throw this.#switchTimedOut(change.target);
@@ -2625,6 +2632,7 @@ export class Sessions implements ToolSessions {
       }
       change.store();
     } finally {
+      if (change.kind === "mode") this.#endReplacement(live);
       deadline.cancel();
     }
   }
@@ -3012,7 +3020,13 @@ export class Sessions implements ToolSessions {
   }
 
   #openRequest(live: Live, key: unknown, reported: unknown, personOnly?: true): void {
-    const turn = live.turn;
+    if (!live.turn && live.switching.has("mode") && live.adapter?.replacesProcessOnModeChange)
+      live.replacement ??= {
+        requests: new Map(),
+        requestKeys: new Set(),
+        state: live.record.state,
+      };
+    const turn = live.replacement ?? live.turn;
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
     if (turn.stop) return this.#drop(live, "a request while the turn stops");
     const parsed = requestDetailsSchema.safeParse(reported);
@@ -3109,7 +3123,12 @@ export class Sessions implements ToolSessions {
     return { id, seq, at, next };
   }
 
-  #registerRequest(live: Live, turn: Turn, request: OpenRequest, next: SessionRecord): void {
+  #registerRequest(
+    live: Live,
+    turn: RequestScope,
+    request: OpenRequest,
+    next: SessionRecord,
+  ): void {
     turn.requests.set(request.id, request);
     live.record = next;
     this.#put(live);
@@ -3124,7 +3143,7 @@ export class Sessions implements ToolSessions {
   }
 
   #withdraw(live: Live, key: unknown): void {
-    const turn = live.turn;
+    const turn = live.replacement ?? live.turn;
     if (turn === undefined) return this.#drop(live, "a withdrawal while no turn runs");
     const request = [...turn.requests.values()].find((open) => "key" in open && open.key === key);
     if (request === undefined) {
@@ -3140,14 +3159,15 @@ export class Sessions implements ToolSessions {
 
   #closeRequests(
     live: Live,
-    turn: Turn,
+    turn: RequestScope,
     requests: readonly OpenRequest[],
     closing: Closing & { answeredBy?: { session: string } },
     settings?: { write: () => void; notices: string[] },
   ): void {
     const now = this.#clock.now();
     const open = turn.requests.size - requests.length;
-    const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : "working" };
+    const state = live.turn ? "working" : (live.replacement?.state ?? "working");
+    const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : state };
     live.timeline.commit(() => {
       settings?.write();
       for (const request of requests) this.#writeClosed(live, request, closing, now);
@@ -3229,7 +3249,7 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Closed the ${kind} ${id} in session ${sessionId} as ${outcome}`);
   }
 
-  #failTurn(live: Live, turn: Turn, error: string): void {
+  #failTurn(live: Live, turn: RequestScope, error: string): void {
     const adapter = live.adapter;
     try {
       adapter?.interrupt();
@@ -3373,7 +3393,16 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #endReplacement(live: Live) {
+    const scope = live.replacement;
+    if (!scope) return;
+    if (scope.requests.size)
+      this.#closeRequests(live, scope, [...scope.requests.values()], { outcome: "cancelled" });
+    live.replacement = undefined;
+  }
+
   #forgetAdapter(live: Live): void {
+    this.#endReplacement(live);
     live.adapter = undefined;
     live.generation++;
     for (const cancel of live.stoppingSubagents.values()) cancel();
@@ -3634,7 +3663,12 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
     if (live.record.parent && !live.hold) this.#place(live.record.parent, live.record.id);
     const cancelled = live.record.continueAt !== null;
-    const next: SessionRecord = { ...live.record, ...from, state: "working", limit: undefined };
+    const next: SessionRecord = {
+      ...live.record,
+      ...from,
+      state: live.replacement?.requests.size ? "needs-you" : "working",
+      limit: undefined,
+    };
     this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
     live.timeline.beginTurn();
@@ -4087,7 +4121,7 @@ export class Sessions implements ToolSessions {
   }
 
   #data(live: Live): Session["data"] {
-    const oldest = live.turn?.requests.values().next().value;
+    const oldest = (live.replacement ?? live.turn)?.requests.values().next().value;
     return session(live.record, oldest, live.queue.length, live.hold).data;
   }
 

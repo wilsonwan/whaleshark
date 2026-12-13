@@ -98,7 +98,8 @@ export const grok: AcpHooks = {
             mode !== "default" &&
             !(
               (mode === "plan" || mode === "ask") &&
-              chooseMode(input.result, "default")?.target.type === "mode"
+              isObject(input.result) &&
+              chooseMode({ modes: input.result.modes }, "default") !== undefined
             )
           )
             return reject("mode-other");

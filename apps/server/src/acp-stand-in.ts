@@ -418,7 +418,7 @@ async function play(
       ? "unavailable"
       : check
         ? grok
-          ? capabilities.has("pricing")
+          ? capabilities.has("pricing") || (full && capabilities.has("full-pricing"))
             ? "grok-pricing"
             : "grok-check"
           : "check"
@@ -558,7 +558,8 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   const script =
     fresh && capabilities.has("new-auto") && !full
       ? "start-auto"
-      : capabilities.has(fresh ? "new-plan" : "resume-plan") ||
+      : (fresh && !full && capabilities.has("auto-refused")) ||
+          capabilities.has(fresh ? "new-plan" : "resume-plan") ||
           (fresh &&
             ((capabilities.has("first-plan") && sessionId === standInSessionId(1)) ||
               (capabilities.has("second-plan") && sessionId === standInSessionId(2))))
@@ -574,6 +575,9 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   if (typeof callback !== "string" || !/^[0-9a-f]{48}$/u.test(callback))
     return fail(id, -32602, "Invalid registration");
   const after =
+    script === "start-drift" ||
+    script === "start-drift-back" ||
+    script === "start-plan-budget" ||
     script === "start-auto-late" ||
     script === "start-auto-after" ||
     script === "start-after" ||
@@ -587,6 +591,17 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
   const reply = () =>
     respond(id, {
       ...(fresh && { sessionId }),
+      ...(script === "start-plan-both" && {
+        configOptions: [
+          {
+            id: "permission",
+            category: "mode",
+            type: "select",
+            currentValue: "plan",
+            options: [{ value: "default", name: "Agent" }],
+          },
+        ],
+      }),
       ...(script === "start-wrong-reply" && { sessionId: "other" }),
       modes: {
         currentModeId,
@@ -594,6 +609,14 @@ async function opened(id: unknown, sessionId: string, params: Params, fresh: boo
       },
     });
   if (after) await reply();
+  if (script === "start-drift" || script === "start-drift-back") {
+    await notify(sessionId, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
+    await notify(script === "start-drift" ? "other" : sessionId, {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "default",
+    });
+  }
+  if (script === "start-plan-budget") await untilReleased(releaseFile + "-start");
   if (script === "start-missing") return;
   if (script === "start-auto-late") await untilReleased(releaseFile + "-new");
   if (script === "start-late") await untilReleased();
@@ -935,6 +958,10 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     const update = (change: object) =>
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: change } });
     if (method === "session/set_mode") {
+      if (grok && startScript === "start-plan-wrong")
+        return respond(id, { modes: { currentModeId: "ask" } });
+      if (grok && (startScript === "start-plan-delayed" || startScript === "start-plan-budget"))
+        await untilReleased();
       if (grok && startScript?.endsWith("-silent")) return respond(id, {});
       if (grok && startScript?.endsWith("-confirm"))
         return respond(id, { modes: { currentModeId: modeSet } });
@@ -1007,4 +1034,7 @@ const input = new LineSplitter(
   (part) => Buffer.byteLength(part),
 );
 process.stdin.setEncoding("utf8").on("data", (text: string) => input.push(text));
-process.stdin.on("end", () => process.exit(0));
+if (startScript === "start-hold-exit") {
+  process.on("SIGTERM", () => writeFileSync(join(process.cwd(), "closing"), ""));
+  void untilReleased().then(() => process.exit(0));
+} else process.stdin.on("end", () => process.exit(0));

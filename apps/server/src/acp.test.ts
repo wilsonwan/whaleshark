@@ -2229,6 +2229,97 @@ describe("Grok Build", () => {
       expect(refusals(run)).toEqual(['{"refusal":"late","policy":"auto"}']);
     }
   });
+  test.each(["start-drift", "start-drift-back", "start-plan-both"])(
+    "the latest matching opening mode controls correction for %s",
+    async (script) => {
+      const run = await open(script);
+      await run.session.startTurn("mode", []);
+      await turnEnd(run);
+      expect(sent(run)).toEqual([
+        "initialize",
+        "session/new",
+        ...(script === "start-drift-back" ? [] : ["session/set_mode"]),
+        "session/prompt",
+      ]);
+      expect(agentTexts(run)).toEqual(["default"]);
+    },
+  );
+  test("a wrong correction reply prevents prompting", async () => {
+    const run = await open("start-plan-wrong");
+    expect(await failure(run, "never")).toContain("could not confirm");
+    expect(sent(run)).toEqual(["initialize", "session/new", "session/set_mode"]);
+  });
+  test.each([30000, 30001])(
+    "a correction is judged at the absolute opening deadline of 30000 ms, elapsed %i",
+    async (ms) => {
+      const run = await open("start-plan-delayed");
+      const result = failure(run, "mode");
+      await waitForMethod(run, "session/set_mode", result);
+      run.clock.jump(ms);
+      writeFileSync(join(run.folder, "release"), "");
+      if (ms === 30000) {
+        expect(await result).toBeUndefined();
+        await turnEnd(run);
+      } else {
+        expect(await result).toContain("could not confirm");
+        expect(sent(run)).not.toContain("session/prompt");
+      }
+    },
+  );
+  test("a correction gets only the remaining opening time", async () => {
+    const run = await open("start-plan-budget");
+    const result = failure(run, "mode");
+    await waitForMethod(run, "session/new", result);
+    run.clock.advance(20000);
+    writeFileSync(join(run.folder, "release-start"), "");
+    await waitForMethod(run, "session/set_mode", result);
+    run.clock.advance(10001);
+    await vi.waitFor(() => expect(refusals(run)).toHaveLength(1), { timeout: 2000 });
+    expect(await result).toContain("could not confirm");
+    expect(sent(run)).not.toContain("session/prompt");
+  });
+  test("replacement waits for process exit and exposes only the final close", async () => {
+    const run = await open("start-hold-exit");
+    await run.session.startTurn("mode", []);
+    await turnEnd(run);
+    expect(run.session.closing).toBe(false);
+    expect(await run.session.setMode("auto")).toEqual({ outcome: "switched" });
+    expect(sent(run)).toEqual(["initialize", "session/new", "session/prompt"]);
+    writeFileSync(join(run.folder, "stand-in-script"), "start-default");
+    const change = run.session.setMode("full-access");
+    try {
+      await vi.waitFor(() => expect(existsSync(join(run.folder, "closing"))).toBe(true), wait);
+      expect(run.session.closing).toBe(false);
+      expect(sent(run)).toEqual(["initialize", "session/new", "session/prompt", "session/close"]);
+      expect(run.events.filter((event) => event.type === "exited")).toHaveLength(0);
+      expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+    } finally {
+      writeFileSync(join(run.folder, "release"), "");
+    }
+    expect(await change).toMatchObject({
+      outcome: "failed",
+      text: expect.stringContaining("reported default"),
+    });
+    expect(run.session.closing).toBe(true);
+    expect(run.logs.filter((line) => line.includes("ended with"))).toHaveLength(2);
+    expect(run.events.filter((event) => event.type === "exited")).toHaveLength(1);
+    expect(await run.session.setMode("auto")).toMatchObject({ outcome: "failed" });
+    await run.session.startTurn("never", []);
+    await run.session.close();
+    expect(sent(run).filter((m) => m === "session/prompt")).toHaveLength(1);
+    expect(run.events.filter((event) => event.type === "exited")).toHaveLength(1);
+  });
+  test("a waiting prompt receives the replacement failure without reaching either process", async () => {
+    const run = await open();
+    await run.session.startTurn("mode", []);
+    await turnEnd(run);
+    writeFileSync(join(run.folder, "stand-in-script"), "start-default");
+    const change = run.session.setMode("full-access");
+    const prompt = failure(run, "never");
+    expect(await change).toMatchObject({ outcome: "failed" });
+    expect(await prompt).toContain("reported default");
+    expect(sent(run).filter((m) => m === "session/prompt")).toHaveLength(1);
+  });
   test("a follow-up waits for the replacement's matching start", async () => {
     const run = await open();
     await run.session.startTurn("mode", []);

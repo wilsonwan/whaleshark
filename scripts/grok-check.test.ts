@@ -23,6 +23,9 @@ test.each([
   [false, "neither"],
   [false, "default"],
   [false, "pricing"],
+  [false, "full-pricing"],
+  [false, "auto-refused"],
+  [true, "auto-refused"],
   [false, "resume-plan"],
 ] as const)(
   "the Grok Build check uses only the isolated stand-in, approvals %s, %s",
@@ -82,6 +85,19 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       expect(lines.every((l) => l.length <= 600)).toBe(true);
       return;
     }
+    if (script === "full-pricing" || script === "auto-refused") {
+      expect(exit, report).toBe(1);
+      expect(report).toContain(
+        "arguments auto, permissionMode " +
+          (script === "full-pricing" ? "default, admitted" : "an unknown policy, refused"),
+      );
+      expect(report).toContain("arguments full-access, permissionMode bypassPermissions, admitted");
+      if (script === "full-pricing") {
+        expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
+        expect(report.match(/FAIL  /gu)).toHaveLength(1);
+      }
+      return;
+    }
     if (script === "pricing") {
       expect(exit, report).toBe(1);
       expect(report.match(/not included in your weekly usage/gu)).toHaveLength(1);
@@ -93,7 +109,7 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
     expect(exit, report).toBe(["default", "new-auto"].includes(script) ? 0 : 1);
     const launches = commands.filter((command) => command.startsWith("agent ")).length;
     if (script === "neither") {
-      expect(launches).toBe(1);
+      expect(launches).toBe(2);
       expect(report).toContain("FAIL  Grok Build opening evidence: missing");
       expect(report).toContain("unverified  resume after restart: opening refused (missing)");
       expect(report).not.toMatch(/FAIL  (approval|denial|turn|stop)/u);
@@ -121,8 +137,8 @@ exec "${process.execPath}" --disable-sigusr1 "${acpStandInPath}" "${grokStandInV
       return;
     }
     if (script === "new-plan" || script === "first-plan") {
-      expect(launches).toBe(1);
-      expect(report).not.toContain("pass  session/new");
+      expect(launches).toBe(2);
+      expect(report.split("Second session")[0]).not.toContain("pass  session/new");
       expect(report).toContain("session/new: failed (mode-other)");
       expect(report).toContain("unverified  resume after restart: opening refused (mode-other)");
       return;

@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
   begin,
@@ -10,12 +12,14 @@ import {
 } from "./acp-server-support.ts";
 import { askText, secretCanary } from "./acp-stand-in-scripts.ts";
 import {
+  home,
   addProject,
   agentPids,
   connect,
   known,
   refusal,
   startSession,
+  states,
   stop,
   timeline,
   turn,
@@ -71,8 +75,8 @@ test("the start deadline includes its last tick and each opening has its own cal
   expect(ids.size).toBe(2);
 });
 
-async function setup() {
-  const server = await begin("grok");
+async function setup(name = "grok") {
+  const server = await begin(name);
   const client = await connect();
   const project = await addProject(client);
   const start = () => startSession(client, "grok", project, "auto");
@@ -224,3 +228,57 @@ test("a refused replacement closes and leaves the requested and reported policie
   expect(await turn(client, session, "mode")).toBe("done");
   expect(sentMethods(session).filter((m) => m === "session/resume")).toHaveLength(2);
 });
+
+test("a long turn does not spend the replacement opening deadline", async () => {
+  const { client, session, ask, answer } = await setup("grok-clock");
+  const [request] = await ask("ask");
+  chooseStartScript("start-late");
+  const changing = client.client
+    .call("sessions.setMode", { session, mode: "full-access" })
+    .catch((error: unknown) => error);
+  const advance = async (ms: number) => {
+    writeFileSync(join(home, "advance"), String(ms));
+    await client.client.call("ping", {});
+  };
+  await advance(45000);
+  await answer(request);
+  await vi.waitFor(() => expect(sentMethods(session)).toContain("session/resume"), {
+    timeout: 5000,
+  });
+  await advance(20000);
+  releaseStartScript();
+  expect(await changing).toEqual({});
+  expect(await turn(client, session, "env")).toBe("done");
+  expect(lastAgentText(known(await timeline(client, session)))).toContain("--always-approve");
+});
+test.each(["answer", "timeout"])(
+  "a replacement trust request stays visible until %s",
+  async (action) => {
+    const { client, session, answer } = await setup("grok-clock");
+    await client.client.call("sessions.setMode", { session, mode: "full-access" });
+    expect(await turn(client, session, "mode")).toBe("done");
+    chooseStartScript("start-auto-trust");
+    const changing = client.client
+      .call("sessions.setMode", { session, mode: "auto" })
+      .catch((error: unknown) => error);
+    const [request] = await waitForOpenRequests(client, session, 1, 4000);
+    expect(request.details).toMatchObject({ kind: "approval" });
+    expect(states(client, session).at(-1)).toBe("needs-you");
+    if (action === "answer") {
+      await answer(request);
+      expect(await changing).toEqual({});
+    } else {
+      writeFileSync(join(home, "advance"), "30001");
+      await client.client.call("ping", {});
+      expect(await changing).toMatchObject({ failure: { code: "agent_unavailable" } });
+    }
+    expect(known(await timeline(client, session))).toContainEqual(
+      expect.objectContaining({
+        request: request.request,
+        outcome: action === "answer" ? "answered" : "cancelled",
+      }),
+    );
+    await vi.waitFor(() => expect(states(client, session).at(-1)).toBe("done"));
+    expect(await refusal(answer(request))).toMatchObject({ code: "request_closed" });
+  },
+);

@@ -708,6 +708,10 @@ class AcpSession implements AdapterSession {
     const result =
       this.#modes.open(answer, evidence?.state === "accepted") ??
       (await this.#select(mode, evidence?.remaining));
+    if (evidence?.late) {
+      evidence.refuse("late");
+      throw new AcpFailure(this.#unconfirmed());
+    }
     if (result.outcome !== "switched") {
       if (evidence) {
         evidence.refuse("mode-other");
