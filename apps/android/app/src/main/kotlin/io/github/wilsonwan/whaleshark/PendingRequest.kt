@@ -132,6 +132,8 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (connection != null) retry(connection)
     }
 
+    var onClosed: (() -> Unit)? = null
+
     fun checkTimeline() {
         val store = machine.timeline.value ?: return
         if (store.session != composer.id || closed) return
@@ -139,7 +141,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (snapshot.cursor?.epoch != composer.epoch) return
         val content = snapshot.items.lastOrNull { it.seq == summary.seq }?.content ?: return
         val item = content as? ItemContent.Request
-        if (item?.request == summary.id && item.outcome != RequestOutcome.OPEN) {
+        if (item.isClosed()) {
             if (!busy && sheet != null) failure = ENDED_REQUEST
             close()
             return
@@ -156,9 +158,24 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         }
     }
 
-    private fun close() {
+    fun timelineClosed(): Boolean {
+        val store = machine.timeline.value ?: return false
+        if (store.session != composer.id) return false
+        val snapshot = store.snapshot.value
+        if (snapshot.cursor?.epoch != composer.epoch) return false
+        val item =
+            snapshot.items.lastOrNull { it.seq == summary.seq }?.content as? ItemContent.Request
+                ?: return false
+        return item.isClosed()
+    }
+
+    private fun ItemContent.Request?.isClosed() =
+        this?.request == summary.id && outcome != RequestOutcome.OPEN
+
+    private fun close(notify: Boolean = true) {
         dismiss()
         closed = true
+        if (notify) onClosed?.invoke()
         read?.cancel()
         result = null
         responses = emptyList()
@@ -238,35 +255,54 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         dispatch: SecretDispatch? = null,
         action: suspend SessionActions.Writes.() -> SessionResult<Unit>?,
     ) {
-        busy = true
-        failure = null
+        if (!reserve(connection)) {
+            dispatch?.discard()
+            return
+        }
         machine.scope.launch {
+            var sent: SessionResult<Unit>? = null
             try {
-                val sent =
+                sent =
                     machine.actions.write(connection) {
-                        if (matchesSession(connection)) action() else null
-                    } ?: return@launch
-                if (composer.request !== this@PendingRequest || closed) return@launch
-                when (sent) {
-                    is SessionResult.Success -> close()
-                    is SessionResult.Failure -> {
-                        val ended =
-                            sent.code == ErrorCodes.REQUEST_CLOSED ||
-                                sent.code == ErrorCodes.NOT_FOUND
-                        failure =
-                            if (sent.replyLost) {
-                                uncertain = connection
-                                "The connection was lost before the answer was confirmed."
-                            } else if (summary.kind == "secret") {
-                                if (ended) ENDED_REQUEST else "The answer could not be sent."
-                            } else sent.message
-                        if (ended) close()
+                        if (matchesSession(connection) && !timelineClosed()) action() else null
                     }
-                }
             } finally {
                 dispatch?.discard()
-                busy = false
+                finish(connection, sent)
+            }
+        }
+    }
+
+    fun uncertainOn(connection: Connected) = uncertain === connection
+
+    fun reserve(connection: Connected): Boolean {
+        checkTimeline()
+        if (busy || closed || uncertainOn(connection) || composer.request !== this) return false
+        busy = true
+        failure = null
+        return true
+    }
+
+    fun finish(connection: Connected, sent: SessionResult<Unit>?, notify: Boolean = true) {
+        busy = false
+        if (composer.request !== this || closed) return
+        when (sent) {
+            null -> Unit
+            is SessionResult.Success -> close(notify)
+            is SessionResult.Failure -> {
+                val ended =
+                    sent.code == ErrorCodes.REQUEST_CLOSED || sent.code == ErrorCodes.NOT_FOUND
+                failure =
+                    if (sent.replyLost) {
+                        uncertain = connection
+                        LOST_ANSWER
+                    } else if (summary.kind == "secret") {
+                        if (ended) ENDED_REQUEST else "The answer could not be sent."
+                    } else sent.message
+                if (ended) close(notify)
             }
         }
     }
 }
+
+internal const val LOST_ANSWER = "The connection was lost before the answer was confirmed."
