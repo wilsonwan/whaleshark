@@ -6,6 +6,8 @@ import {
   writeFileSync,
   readFileSync,
   renameSync,
+  symlinkSync,
+  realpathSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -28,6 +30,7 @@ import {
   checkArchive,
   checkWindowsResources,
   windowsInstaller,
+  windowsCheckRoot,
   windowsSmoke,
   windowsVersion,
 } from "./package-check.ts";
@@ -283,6 +286,19 @@ test.each(["timeout", "crash", "failed", "passed"])(
     }
   },
 );
+
+test("the Windows check creates its copy under the canonical temporary folder", ({
+  onTestFinished,
+}) => {
+  const parent = folder(onTestFinished);
+  const temp = join(parent, "Temporary Files");
+  const alias = join(parent, "TEMPOR~1");
+  mkdirSync(temp);
+  symlinkSync(temp, alias, "junction");
+  const root = windowsCheckRoot(alias);
+  expect(root).toBe(realpathSync.native(root));
+  expect(root.startsWith(join(realpathSync.native(temp), "ws-package-"))).toBe(true);
+});
 
 test("Windows packaging inventories the final executable and resources", async ({
   onTestFinished,

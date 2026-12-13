@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   readFileSync,
   rmSync,
   statSync,
@@ -307,9 +308,13 @@ export function windowsInstaller(folder: string, version: string, file?: string)
   return { path, size };
 }
 
+export function windowsCheckRoot(temp = tmpdir()) {
+  return mkdtempSync(windowsPath(join(realpathSync.native(temp), "ws-package-")));
+}
+
 async function checkWindowsPackage(file?: string) {
   const folder = file === undefined ? packageDir : dirname(resolve(windowsPath(file)));
-  const root = mkdtempSync(windowsPath(join(tmpdir(), "ws-package-")));
+  const root = windowsCheckRoot();
   try {
     const app = join(root, "app");
     cpSync(join(folder, "win-unpacked"), app, { recursive: true });
