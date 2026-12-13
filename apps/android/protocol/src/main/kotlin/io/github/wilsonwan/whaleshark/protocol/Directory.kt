@@ -18,7 +18,7 @@ data class Entity(val id: String, val seq: Long, val data: EntityData) {
 sealed interface EntityData {
     val kind: String
 
-    data class Machine(val name: String) : EntityData {
+    data class Machine(val name: String, val archivedSessions: Long? = null) : EntityData {
         override val kind: String
             get() = "machine"
     }
@@ -112,7 +112,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
     mapOf(
         "machine" to
             { data ->
-                EntityData.Machine(data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH))
+                EntityData.Machine(
+                    data.text("name", ProtocolLimits.MAX_MACHINE_NAME_LENGTH),
+                    data.optional("archivedSessions", ::readCount),
+                )
             },
         "project" to ::readProject,
         "session" to ::readSession,

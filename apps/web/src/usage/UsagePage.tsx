@@ -1,5 +1,6 @@
 import { plainText } from "../git/paths";
-import { useSyncExternalStore } from "react";
+import { Reports } from "./Reports";
+import { useState, useSyncExternalStore } from "react";
 import { directorySummary } from "../connection/status";
 import { useMinuteClock } from "../sessions/SessionLists";
 import { TitleText } from "../sessions/SessionRow";
@@ -141,6 +142,7 @@ function VisibleUsage() {
   const state = useSourceState();
   const connection = useConnection();
   const now = useMinuteClock();
+  const [refresh, setRefresh] = useState(0);
   if (!state) return <p role="status">Loading machines…</p>;
   const single = connection.source === "sample" ? "local" : connection.state.machine;
   const machines: readonly SourceMachine[] =
@@ -174,6 +176,7 @@ function VisibleUsage() {
           <Button
             disabled={!live.size}
             onClick={() => {
+              setRefresh((value) => value + 1);
               for (const { usage } of live.values()) void usage.read(true);
             }}
           >
@@ -209,6 +212,7 @@ function VisibleUsage() {
           )
         )}
       </SettingsGroup>
+      <Reports machines={machines} live={live} state={state} refresh={refresh} />
     </SettingsPageBody>
   );
 }

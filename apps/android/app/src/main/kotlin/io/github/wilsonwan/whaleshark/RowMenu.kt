@@ -70,7 +70,11 @@ internal fun RowMenu(
                         }
                     else ->
                         for (action in original.session.choices(section)) {
-                            Action(action.label, "row-${action.name}", enabled) {
+                            Action(
+                                action.label,
+                                "row-${action.name}",
+                                enabled && (action != RowAction.ARCHIVE || !row.session.running),
+                            ) {
                                 if (action == RowAction.RENAME || action == RowAction.SNOOZE)
                                     step = action
                                 else submit(action)

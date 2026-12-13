@@ -46,6 +46,7 @@ describe("the desktop app and a real server", () => {
     expect(status(desktop).machine).toBe(machineName(hostname()));
     expect(desktop.source.getState()).toEqual({
       machines: [],
+      mcp: { servers: [], switches: [] },
       projects: [],
       sessions: [],
       settings: {
@@ -76,6 +77,7 @@ describe("the desktop app and a real server", () => {
     expect(status(desktop).machine).toBe(machineName(hostname()));
     expect(desktop.source.getState()).toEqual({
       machines: [],
+      mcp: { servers: [], switches: [] },
       projects: [],
       sessions: [],
       settings: {
