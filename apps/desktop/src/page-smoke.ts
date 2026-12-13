@@ -313,7 +313,7 @@ async function run() {
     }
     ports.close();
   }
-  await browserSmoke(win);
+  await browserSmoke(win, dns.tcp);
   dns.close();
   console.log("Agent page checks passed");
 }
