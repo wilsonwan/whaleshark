@@ -33,8 +33,6 @@ import {
   type ServerProcess,
 } from "./test-support";
 
-vi.setConfig({ testTimeout: 60_000 });
-
 let root: string;
 let removeRoot: () => Promise<void>;
 let bin: string;

@@ -330,5 +330,5 @@ describe("the standalone askpass helper", () => {
       listener.close();
       await remove();
     }
-  }, 30_000);
+  });
 });

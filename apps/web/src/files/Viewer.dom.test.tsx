@@ -53,7 +53,7 @@ test("numbers and highlights code, preserves tabs, hides BOM and CRLF and copies
   });
   await user.click(within(view).getByRole("button", { name: "Copy path" }));
   expect(await navigator.clipboard.readText()).toBe(path);
-}, 15000);
+});
 
 test("follows each returned byte offset, including a split line, and never overlaps a check", async () => {
   const held = deferred<Outcome<FilesReadResult>>();
@@ -215,7 +215,7 @@ test("cuts at a whole UTF-8 character, stops at 8 MiB and opens at the start for
   expect(line(33)?.textContent?.length).toBe(8 * mib - 65);
   expect(line(33)?.textContent?.endsWith("a")).toBe(true);
   expect(line(34)).toBeNull();
-}, 15000);
+});
 
 test("never mixes versions, retries failures and waits for Reload before replacing the text", async () => {
   const data: SampleFolder = { file: { text: "new" } };

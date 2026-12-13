@@ -91,6 +91,15 @@ export default defineConfig({
     },
     overrides: [
       {
+        files: ["apps/{web,desktop}/**/*.test.{ts,tsx}"],
+        rules: { "workspace/real-sleep": "error", "workspace/polling": "error" },
+      },
+      { files: ["apps/web/**/*.test.{ts,tsx}"], rules: { "workspace/runner-defaults": "error" } },
+      {
+        files: ["apps/desktop/**/*.test.{ts,tsx}"],
+        rules: { "workspace/clock-assertion": "error" },
+      },
+      {
         files: ["**/*"],
         excludeFiles: ["**/*.test.ts", "**/*.test.tsx", "**/test/**", "**/*stand-in*"],
         rules: {

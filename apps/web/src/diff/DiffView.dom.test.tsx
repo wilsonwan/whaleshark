@@ -186,7 +186,9 @@ describe("the diff view", () => {
       const { container } = render(<DiffView path="a.ts" hunks={[hunk(1, 1, lines)]} />);
       await userEvent.click(screen.getByRole("button", { name: "Show 40 more lines" }));
       expect(observed.length).toBe(3);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await act(async () => {
+        await highlight("ts", "const ready = true;");
+      });
       expect(container.querySelector("[data-highlighted]")).toBeNull();
       const second = observed[1]!;
       second.callback(
