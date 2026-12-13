@@ -127,6 +127,9 @@ object SessionMethods {
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
+    val archive = SessionMethod("sessions.archive") { Unit }
+    val archived = SessionMethod("sessions.archived", ::readArchived)
+    val get = SessionMethod("sessions.get", ::readSessions)
     val snooze = SessionMethod("sessions.snooze") { Unit }
     val markRead = SessionMethod("sessions.markRead") { Unit }
     val markUnread = SessionMethod("sessions.markUnread") { Unit }
@@ -170,6 +173,9 @@ object SessionMethods {
                 unqueue,
                 rename,
                 pin,
+                archive,
+                archived,
+                get,
                 snooze,
                 markRead,
                 markUnread,
@@ -248,7 +254,7 @@ fun startSession(
         },
     )
 
-private val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
+internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 
 fun validMessage(text: String, hasAttachments: Boolean = false) =
     text.codePointCount(0, text.length) <= Limits.MAX_MESSAGE_LENGTH &&

@@ -24,11 +24,12 @@ internal enum class Section {
     NEEDS_YOU,
     SESSIONS,
     SNOOZED,
+    ARCHIVED,
 }
 
 internal fun EntityData.Session.section(now: Long) =
     when {
-        archivedAt != null -> null
+        archivedAt != null -> Section.ARCHIVED
         state == SessionState.NEEDS_YOU -> Section.NEEDS_YOU
         (snoozedUntil ?: 0) > now -> Section.SNOOZED
         else -> Section.SESSIONS

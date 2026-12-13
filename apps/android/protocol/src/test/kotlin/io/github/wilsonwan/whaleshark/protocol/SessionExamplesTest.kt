@@ -208,6 +208,14 @@ class SessionExamplesTest {
                 )
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.archive" -> archiveSession(session(), p.flag("archived"))
+            "sessions.archived" ->
+                archivedSessions(
+                    p["before"]?.jsonObject?.let { ArchivePlace(it.num("at"), it.str("id")) },
+                    p["query"]?.jsonPrimitive?.content,
+                )
+            "sessions.get" ->
+                getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
@@ -302,6 +310,9 @@ class SessionExamplesTest {
                 "sessions.answer",
                 "sessions.rename",
                 "sessions.pin",
+                "sessions.archive",
+                "sessions.archived",
+                "sessions.get",
                 "sessions.snooze",
                 "sessions.markRead",
                 "sessions.markUnread",
@@ -353,6 +364,8 @@ class SessionExamplesTest {
                             result,
                         )
                     }
+                    is ArchivedPage,
+                    is FetchedSessions,
                     is SessionCommands,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)

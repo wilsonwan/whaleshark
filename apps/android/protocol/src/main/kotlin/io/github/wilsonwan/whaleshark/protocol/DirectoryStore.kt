@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 /** The server holds at most 1 machine, 1 settings, 1,000 projects and 2,000 sessions. */
 const val MAX_ENTITIES = 10_000
 
+const val MAX_ARCHIVED_SESSIONS = 500
+
 const val MAX_HELD_EVENTS = 10_000
 
 /** [cursor] is null until a reply was applied. [entities] is read-only. */
@@ -18,7 +20,11 @@ data class DirectorySnapshot(
     val cursor: Cursor?,
     val entities: Map<EntityKey, Entity>,
     val unreadSince: Map<String, Long> = emptyMap(),
-)
+    val reset: Long = 0,
+    val archiveRevision: Long = 0,
+) {
+    fun session(id: String) = entities[EntityKey("session", id)]
+}
 
 /** [revision] changes even when a busy or unknown interval ends before the next collection. */
 data class DirectoryActivity(
@@ -305,16 +311,85 @@ class DirectoryStore(private val scope: CoroutineScope) {
         return { owner.protocolError("the directory holds more than $MAX_ENTITIES entities") }
     }
 
-    private fun apply(cursor: Cursor, entities: List<Entity>, reset: Boolean): OutsideLock? {
+    private var priority = emptyMap<String, Int>()
+
+    /** Most important first, starting with the selected session. */
+    fun retainArchives(ids: List<String>) {
+        synchronized(lock) {
+            priority =
+                ids.asSequence().distinct().take(MAX_ARCHIVED_SESSIONS).withIndex().associate {
+                    it.value to it.index
+                }
+        }
+    }
+
+    /** Merge a read without moving the subscription cursor or declaring a reset. */
+    fun mergeSessions(epoch: String, reset: Long, sessions: List<Entity>): Boolean =
+        synchronized(lock) {
+            val snapshot = snapshot.value
+            val cursor = snapshot.cursor ?: return false
+            if (snapshot.reset != reset || cursor.epoch != epoch) return false
+            require(
+                sessions.size <= ProtocolLimits.MAX_GET_SESSIONS &&
+                    sessions.all { it.data is EntityData.Session }
+            )
+            apply(cursor, sessions, reset = false, read = true) == null
+        }
+
+    private fun apply(
+        cursor: Cursor,
+        entities: List<Entity>,
+        reset: Boolean,
+        read: Boolean = false,
+    ): OutsideLock? {
         val old = snapshot.value
         val next = if (reset) HashMap() else HashMap(old.entities)
         val unreadSince = if (reset) HashMap() else HashMap(old.unreadSince)
+        var archiveRevision = old.archiveRevision
+        val archived =
+            next.values
+                .filter { (it.data as? EntityData.Session)?.archivedAt != null }
+                .associateByTo(mutableMapOf()) { it.id }
+        fun release() {
+            val victim =
+                archived.values.maxWith(
+                    compareBy<Entity> { priority[it.id] ?: Int.MAX_VALUE }
+                        .thenByDescending { (it.data as EntityData.Session).archivedAt }
+                        .thenByDescending { it.id }
+                )
+            archived.remove(victim.id)
+            next.remove(victim.key)
+            unreadSince.remove(victim.id)
+        }
         for (entity in entities) {
-            if (next.size == MAX_ENTITIES && entity.key !in next) return tooManyEntities()
+            val existing = next[entity.key]
+            if (
+                existing != null &&
+                    (existing.seq > entity.seq || read && existing.seq == entity.seq)
+            )
+                continue
+            if (next.size == MAX_ENTITIES && existing == null) {
+                if (archived.isNotEmpty()) release()
+                else if (read || (entity.data as? EntityData.Session)?.archivedAt != null) continue
+                else return tooManyEntities()
+            }
+            if (!reset && entity.data is EntityData.Project && existing?.data != entity.data)
+                archiveRevision++
             if (entity.busy()) revision++
             val session = entity.data as? EntityData.Session
             if (session != null) {
-                val previous = next[entity.key]?.data as? EntityData.Session
+                val previous = existing?.data as? EntityData.Session
+                if (previous?.archivedAt != null) archived.remove(entity.id)
+                if (session.archivedAt != null) archived[entity.id] = entity
+                if (
+                    !read &&
+                        !reset &&
+                        (previous?.archivedAt != session.archivedAt ||
+                            session.archivedAt != null &&
+                                (previous?.title != session.title ||
+                                    previous.project != session.project))
+                )
+                    archiveRevision++
                 // The wire only carries a boolean. Marking activity unread by hand publishes
                 // a new session version with the same visible fields.
                 if (!session.unread) unreadSince.remove(entity.id)
@@ -322,6 +397,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     unreadSince[entity.id] = entity.seq
             }
             next[entity.key] = entity
+            if (archived.size > MAX_ARCHIVED_SESSIONS) release()
         }
         fun lostWork(entity: Entity): Boolean {
             if (!entity.busy()) return false
@@ -343,6 +419,8 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 cursor,
                 Collections.unmodifiableMap(next),
                 Collections.unmodifiableMap(unreadSince),
+                if (reset) old.reset + 1 else old.reset,
+                archiveRevision,
             )
         return null
     }

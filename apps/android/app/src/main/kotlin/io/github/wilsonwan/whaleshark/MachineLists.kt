@@ -173,6 +173,11 @@ internal fun MachinePane(
 ) {
     val project by machine.project.collectAsState()
     val state = machine.state()
+    val sessions = machine.sessions
+    if (sessions != null && sessions.archives.showing) {
+        ArchivePane(sessions, machine.directory(), machine.entry.name, selected, open)
+        return
+    }
     val panel = machine.server
     SessionPane(
         machine.entry.name,
@@ -250,27 +255,26 @@ internal fun SessionPane(
     }
     Column(Modifier.fillMaxSize().testTag("machine")) {
         Header(name, back, menu)
-        actions?.failure?.let { message ->
-            Row(
-                Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    message,
-                    Modifier.weight(1f)
-                        .heightIn(max = 88.dp)
-                        .verticalScroll(rememberScrollState())
-                        .semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Action("Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
+        RowFailure(actions)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ProjectFilter(list) {
+                    filter(it)
+                    listState.requestScrollToItem(0)
+                }
             }
-        }
-        ProjectFilter(list) {
-            filter(it)
-            listState.requestScrollToItem(0)
+            if (machine != null) {
+                val count =
+                    directory.entities.values.firstNotNullOfOrNull {
+                        (it.data as? EntityData.Machine)?.archivedSessions
+                    }
+                TextButton(
+                    onClick = machine.archives::open,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("archives"),
+                ) {
+                    Text("Archived sessions" + (count?.let { " ($it)" } ?: ""))
+                }
+            }
         }
         val hasProjects = list.projects.any { it.id != null }
         val action = newSession?.takeIf { hasProjects }
@@ -430,7 +434,7 @@ internal fun AgentLine(label: String, agent: String, style: TextStyle = LocalTex
 }
 
 @Composable
-private fun SessionItem(
+internal fun SessionItem(
     row: SessionRow,
     agent: String,
     now: Long,
@@ -447,7 +451,7 @@ private fun SessionItem(
             if (selected) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.surface
     ) {
-        val section = row.session.section(now) ?: return@Surface
+        val section = row.session.section(now)
         var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
         val busy = machine?.rowActions?.busy(row.id) == true
         val more = { if (!busy) expanded = true }
@@ -525,6 +529,28 @@ private fun SessionItem(
                 else null
             }
             RowMenu(row, section, name, target) { expanded = false }
+        }
+    }
+}
+
+@Composable
+internal fun RowFailure(actions: RowActions?) {
+    actions?.failure?.let { message ->
+        Row(
+            Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                message,
+                Modifier.weight(1f)
+                    .heightIn(max = 88.dp)
+                    .verticalScroll(rememberScrollState())
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                color = MaterialTheme.colorScheme.error,
+            )
+            Action("Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)
         }
     }
 }

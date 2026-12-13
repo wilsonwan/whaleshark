@@ -39,6 +39,7 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    val archives = ArchivedSessions(this)
     val rowActions = RowActions(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
@@ -85,11 +86,11 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
+                archives.observe()
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
-                fun session(key: String) =
-                    snapshot.entities[EntityKey("session", key)]?.data as? EntityData.Session
+                fun session(key: String) = snapshot.session(key)?.data as? EntityData.Session
                 composers.entries.removeAll { (key, controls) ->
                     val row = session(key)
                     val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
@@ -159,9 +160,7 @@ internal class MachineSessions(
                 opened.value = null
                 store?.close()
                 opened.value =
-                    if (id != null && EntityKey("session", id) in directory.entities)
-                        actions.open(id)
-                    else null
+                    if (id != null && directory.session(id) != null) actions.open(id) else null
             }
         }
     }
