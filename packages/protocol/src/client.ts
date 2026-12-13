@@ -201,7 +201,7 @@ export class ClientConnection {
         : [...supportedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
-    if (options.browserRead) this.hello.features.push("clientRequests");
+    if (options.browserRead && unsentBytes) this.hello.features.push("clientRequests");
     this.ready = new Promise<Hello>((resolve, reject) => {
       this.#resolveReady = resolve;
       this.#rejectReady = reject;
@@ -547,8 +547,12 @@ export class ClientConnection {
     if (this.#end) return;
     try {
       const bytes = encodeMessage(reply);
-      const held = () => this.#options.unsentBytes?.() ?? 0;
-      if (bytes.length > maxBrowserMessageBytes || held() + bytes.length > maxUploadUnsentBytes)
+      const held = this.#options.unsentBytes?.bind(this.#options);
+      if (
+        !held ||
+        bytes.length > maxBrowserMessageBytes ||
+        held() + bytes.length > maxUploadUnsentBytes
+      )
         return this.close();
       this.#write(bytes);
       if (held() > maxUploadUnsentBytes) this.close();

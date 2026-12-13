@@ -2,10 +2,11 @@ import type { SessionSource } from "../sessions/data";
 import type { DesktopBrowser, Row, Target, View } from "./desktop";
 
 export function sampleBrowser(source: SessionSource) {
-  const views = new Map<string, View>();
+  type SampleView = View & { sharedAgent?: string };
+  const views = new Map<string, SampleView>();
   const watchers = new Set<(view: View) => void>();
   const key = ({ machine, session }: Target) => machine + "/" + session;
-  function publish(view: View) {
+  function publish(view: SampleView) {
     if (view.state === "empty") views.delete(key(view));
     else views.set(key(view), view);
     for (const notify of watchers) notify(view);
@@ -45,7 +46,11 @@ export function sampleBrowser(source: SessionSource) {
       },
       share(view, agent) {
         if (views.get(key(view)) === view)
-          publish({ ...view, sharing: agent === null ? "stopped" : "shared" });
+          publish({
+            ...view,
+            sharedAgent: agent ?? undefined,
+            sharing: agent === null ? "stopped" : "shared",
+          });
       },
       control(view, action) {
         if (action === "dismiss" && views.get(key(view)) === view)
@@ -107,6 +112,10 @@ export function sampleBrowser(source: SessionSource) {
     },
   };
   source.subscribe(({ sessions, removedSessions }) => {
+    for (const session of sessions) {
+      const view = views.get(session.id);
+      if (view?.sharedAgent && view.sharedAgent !== session.agent) browser.pane?.share(view, null);
+    }
     for (const id of [
       ...removedSessions,
       ...sessions.filter((s) => s.archivedAt !== null).map((s) => s.id),

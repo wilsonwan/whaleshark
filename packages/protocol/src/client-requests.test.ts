@@ -285,3 +285,29 @@ test("announcement errors do not pass peer messages to callers", async () => {
   send({ type: "reply", id: 2, result: { extra: "x".repeat(16384) } });
   await expect(next).rejects.toMatchObject({ failure: { code: "browser_unavailable" } });
 });
+
+test("a carrier without an unsent byte count never advertises or answers client requests", () => {
+  const { client, send, messages } = setup({
+    browserRead: async () => page,
+    unsentBytes: undefined,
+  });
+  send({ type: "request", id: 0, method: "unknown" });
+  expect(client.hello.features).not.toContain("clientRequests");
+  expect(messages).toHaveLength(1);
+});
+
+test("a cancelled read finishing on an open connection sends no reply", async () => {
+  vi.useFakeTimers();
+  const done = deferredPage();
+  const read = vi.fn(() => done.promise);
+  const { send, client, messages } = setup({ browserRead: read });
+  send(request(0));
+  await Promise.resolve();
+  expect(read).toHaveBeenCalledOnce();
+  send(cancel(0));
+  done.resolve(page);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.end).toBeUndefined();
+  expect(messages).toHaveLength(1);
+  client.close();
+});

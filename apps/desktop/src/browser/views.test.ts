@@ -112,7 +112,7 @@ function fakeWindow() {
       focus: vi.fn(),
     }),
     isDestroyed: () => false,
-    isVisible: () => true,
+    isVisible: (): boolean => true,
     isMinimized: () => false,
     getContentSize: () => [100, 100],
     contentView: { addChildView: vi.fn((_view: Native) => {}), removeChildView: vi.fn() },
@@ -332,10 +332,10 @@ test("no reserved port, malformed load or stale connection reaches a view", asyn
   expect(contents).toEqual([]);
 });
 
-function defer() {
-  let resolve!: () => void;
+function defer<T = void>() {
+  let resolve!: (value: T) => void;
   let reject!: (reason: Error) => void;
-  const promise = new Promise<void>((yes, no) => {
+  const promise = new Promise<T>((yes, no) => {
     resolve = yes;
     reject = no;
   });
@@ -484,6 +484,8 @@ test("showing another native view hides the focused one and restores UI focus", 
   expect(b.win.webContents.focus).toHaveBeenCalledOnce();
 });
 
+const latePage = { text: "later", next: null, truncated: false };
+
 test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
   const scope = { ...target, machine: "aaaaaaaaaaaa" };
   const directory = {
@@ -552,14 +554,14 @@ test("Windows loads the session forward and tears it down when the machine withd
     truncated: false,
   });
   expect(await shared.read()).toMatchObject({ text: "Windows", url: origin + "/" });
-  const work = defer();
+  const work = defer<typeof latePage>();
   wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
   const pending = shared.read();
   directory.allowPortForwardStreams = false;
   changed();
   await expect(pending).rejects.toMatchObject({ code: "browser_not_shared" });
   expect(shared.withdraw).toHaveBeenCalledOnce();
-  work.resolve();
+  work.resolve(latePage);
   expect(server.close).toHaveBeenCalledOnce();
   expect(wc.dead).toBe(true);
   expect(await manager.request({ ...scope, action: "status" })).toMatchObject({ state: "offline" });
@@ -635,7 +637,7 @@ test.each([
   "evict",
 ])("a read cannot survive %s, even when its result arrives later", async (reason) => {
   const { b, wc, read, withdraw } = await shown();
-  const work = defer();
+  const work = defer<typeof latePage>();
   wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
   const controller = new AbortController();
   const pending = read(controller.signal);
@@ -689,13 +691,13 @@ test.each([
       break;
   }
   expect(withdraw).toHaveBeenCalledTimes(revoked ? 1 : 0);
-  work.resolve();
+  work.resolve(latePage);
   await check;
 });
 test("one read occupies the pane until Chromium returns or the view is retired", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { b, wc, read, withdraw } = await shown();
-  const work = defer();
+  const work = defer<typeof latePage>();
   wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
   const pending = read();
   const check = expect(pending).rejects.toMatchObject({ code: "timed_out" });
@@ -705,5 +707,33 @@ test("one read occupies the pane until Chromium returns or the view is retired",
   expect(b.last().state).toBe("timeout");
   expect(withdraw).toHaveBeenCalledOnce();
   expect(wc.dead).toBe(true);
-  work.resolve();
+  work.resolve(latePage);
+});
+
+test("a stale positive load cannot share the current view", async () => {
+  const offer = vi.fn(sharing().browser);
+  const b = setup(offer);
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  const previous = b.last().load;
+  await b.command("reload");
+  wc.finish();
+  expect(b.last().load).toBeGreaterThan(previous);
+  await b.command("place", { rect });
+  await b.command("share", { agent: "fixture", load: previous });
+  expect(offer).not.toHaveBeenCalled();
+  await b.command("share", { agent: "fixture" });
+  expect(offer).toHaveBeenCalledOnce();
+});
+
+test("a result rechecks current window visibility even without a hide event", async () => {
+  const { b, wc, read } = await shown();
+  const work = defer<typeof latePage>();
+  wc.executeJavaScriptInIsolatedWorld.mockReturnValueOnce(work.promise);
+  const pending = read();
+  vi.spyOn(b.win, "isVisible").mockReturnValue(false);
+  work.resolve(latePage);
+  await expect(pending).rejects.toMatchObject({ code: "browser_unavailable" });
 });

@@ -252,6 +252,25 @@ export async function browserSmoke(win: BrowserWindow, resolver: number) {
   assert.equal(first.title, "🦈".repeat(120));
   assert.equal(first.next, null);
   assert(!first.truncated);
+  await wc.executeJavaScript(`
+    document.body.innerHTML = '<p>shown</p><div style="clip-path:inset(100%)"><span>path</span></div><div style="overflow:hidden;height:0"><span>clipped</span></div><div style="color:transparent">transparent</div><div style="position:fixed;left:-10000px">outside</div><div style="position:absolute;clip:rect(0,0,0,0)">legacy</div><div style="opacity:0"><span>faded</span></div>'
+    true
+  `);
+  const painted = await readPage(wc, 0);
+  await wc.executeJavaScript(`document.body.textContent = ' '.repeat(5000) + 'later'; true`);
+  const spaced = await readPage(wc, 0);
+  await wc.executeJavaScript(`
+    document.body.innerHTML = '<div id="host"><span slot="last">last</span><span>middle</span><span slot="unused">unused</span></div>'
+    document.getElementById('host').attachShadow({mode:'open'}).innerHTML =
+      '<p>first</p><slot>fallback</slot><p>then</p><slot name="last"></slot><p><slot name="empty">end</slot></p>'
+    true
+  `);
+  const composed = await readPage(wc, 0);
+  assert.deepEqual(
+    [painted.text, spaced.text, composed.text],
+    ["shown", "later", "first middle then last end"],
+  );
+  assert(!spaced.truncated && !composed.truncated);
   await wc.executeJavaScript(`document.body.textContent = '🦈"'.repeat(6000); true`);
   const escaped = await readPage(wc, 0);
   assert(Buffer.byteLength(JSON.stringify(escaped)) <= 8192);

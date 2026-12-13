@@ -236,3 +236,16 @@ test("equal session suffixes on two machines never share consent or late results
   first.connection.close();
   second.connection.close();
 });
+
+test("Off discards an acknowledgement already received before its continuation runs", async () => {
+  const b = await setup();
+  await b.agents(true);
+  const stop = b.start()!;
+  const { generation } = b.params();
+  b.reply({});
+  stop();
+  await settle();
+  expect(b.update.mock.calls).toEqual([["stopped"]]);
+  expect(await b.request(1, generation)).toMatchObject({ error: { code: "browser_not_shared" } });
+  b.connection.close();
+});

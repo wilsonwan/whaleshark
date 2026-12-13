@@ -35,7 +35,7 @@ Every message is a JSON object with a string `type`. Unknown fields are ignored 
 
 ### Requests to a desktop
 
-A desktop with a browser reader offers `clientRequests` in its hello. When both peers offer it, the server may call methods from `clientMethods` on that connection. This is independent of `portForwardStreams`. The server chooses strictly increasing request ids from 0 through 2^53 − 1 and never wraps. Each direction matches replies independently. Ignore repeated or older requests and unsolicited or late replies.
+A desktop with a browser reader and a carrier that reports unsent bytes offers `clientRequests` in its hello. When both peers offer it, the server may call methods from `clientMethods` on that connection. This is independent of `portForwardStreams`. The server chooses strictly increasing request ids from 0 through 2^53 − 1 and never wraps. Each direction matches replies independently. Ignore repeated or older requests and unsolicited or late replies.
 
 - A desktop calls `browser.announce` with `{ session, shared, generation }` and expects `{}`. The session is local to this server. A new consent uses 32 random lowercase hexadecimal digits. Only its connection and generation can withdraw it. Sharing ends on disconnect. A second desktop gets `conflict` and an unnegotiated announcement gets `unsupported`.
 - The server calls `browser.read` with `{ session, generation, part: "text", from }`. The reply holds `{ part, url, title, text, next, truncated }`. Offsets count original Unicode code points from zero through 1,048,576. Resume at `next` unless it is null. A truncated result with null means the reader skipped content that cannot be paged through. The address omits credentials, query and fragment. All page content is untrusted data.

@@ -1,5 +1,5 @@
 import { encodeMessage, preamble, type Reply } from "@whaleshark/protocol";
-import { test, expect } from "vite-plus/test";
+import { test, expect, vi } from "vite-plus/test";
 import type { ClientRequester } from "./connection.ts";
 import { setupConnection, setupHandlers } from "./test-connection.ts";
 import { clientHello } from "./test-support.ts";
@@ -113,4 +113,42 @@ test("no negotiation, pre-abort and failed writes leave no wait", async () => {
   await expect(read()).rejects.toMatchObject({ code: "browser_unavailable" });
   expect(connection.state).toBe("closed");
   expect(clock.pending).toBe(0);
+});
+
+test("a valid small result cannot bypass the reply envelope limit", async () => {
+  const { read, connection } = setup();
+  for (const id of [0, 1]) {
+    const reply = { type: "reply" as const, id, result, future: "" };
+    reply.future = "x".repeat(16384 + id - encodeMessage(reply).length);
+    const call = read();
+    connection.receive(encodeMessage(reply));
+    if (id === 0) await expect(call).resolves.toEqual(result);
+    else await expect(call).rejects.toMatchObject({ code: "browser_unavailable" });
+  }
+});
+
+test("reverse ids stop at the last safe integer without wrapping", async () => {
+  const { read, reply, sent, connection } = setup();
+  const first = read();
+  reply({ type: "reply", id: 0, result });
+  await first;
+  const limited = Object.setPrototypeOf(Number.bind(null), Number);
+  Object.defineProperty(limited, "MAX_SAFE_INTEGER", { value: 1 });
+  function readAtLimit() {
+    vi.stubGlobal("Number", limited);
+    try {
+      return read();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+  const last = readAtLimit();
+  reply({ type: "reply", id: 1, result });
+  await expect(last).resolves.toEqual(result);
+  const excess = readAtLimit();
+  connection.closed();
+  await expect(excess).rejects.toMatchObject({ code: "limit_reached" });
+  expect(sent.filter((message) => message.type === "request").map((message) => message.id)).toEqual(
+    [0, 1],
+  );
 });
