@@ -10,8 +10,14 @@ import { useNoticeMachine } from "../machines/context";
 import { activeRecording, dictate, finishBeforeSend } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
-import { agentRunning } from "../sessions/current";
-import { useConnection, useSource, type Delivery, type QueueEntry } from "../sessions/data";
+import { agentRunning, openedSession } from "../sessions/current";
+import {
+  useConnection,
+  useSource,
+  useSourceState,
+  type Delivery,
+  type QueueEntry,
+} from "../sessions/data";
 import type { Session } from "../sessions/model";
 import { IconButton } from "../ui/IconButton";
 import { splitId } from "../sessions/whole-id";
@@ -22,6 +28,7 @@ import { isCurrentDraft, machineOf, readyFiles, uploaded, useDraft } from "./dra
 import { blockedBy } from "./attachments";
 import { MessageField, SendButton, type SendLabel } from "./MessageField";
 import { useQueue } from "./queue";
+import { families, runningBelow } from "../sessions/subagents";
 import { StopDialog } from "./StopDialog";
 import { QueueList } from "./QueueList";
 
@@ -75,6 +82,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     [draft],
   );
   const running = agentRunning(session);
+  const children = runningBelow(families(useSourceState()?.sessions), id);
   const capabilities = useCapabilities(source, session.agent);
   const message = messageText(text);
   const tree = session.worktree?.state;
@@ -209,7 +217,13 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
     !offline && !blocked && finishBeforeSend(draft, session.agent, () => send(delivery));
 
   const stop = () => {
-    runCommand(commandById("session.stop"));
+    const opened = openedSession();
+    if (
+      opened?.source === source &&
+      opened.session.id === id &&
+      source.getConnection() === connection
+    )
+      runCommand(commandById("session.stop"));
     field.current?.focus();
   };
 
@@ -265,14 +279,7 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
   return (
     <div className="flex flex-col gap-2">
       {session.limitWait && <LimitStop {...session.limitWait} />}
-      {session.hold ? (
-        <StopDialog
-          key={JSON.stringify([machine, id, session.hold.reason, session.hold.until])}
-          session={id}
-          machine={machine}
-          hold={session.hold}
-        />
-      ) : null}
+      <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       <QueueList
         entries={entries}
         failure={queueFailure}
@@ -330,7 +337,13 @@ export function Composer({ session, onSent }: { session: Session; onSent: () => 
                 onClick={() => submit(enterDelivery)}
               />
             ) : null}
-            {running ? <IconButton label="Stop" icon={<Square />} onClick={stop} /> : null}
+            {running || children.length ? (
+              <IconButton
+                label={children.length ? "Stop the agent and running subagents" : "Stop"}
+                icon={<Square />}
+                onClick={stop}
+              />
+            ) : null}
           </>
         }
       />

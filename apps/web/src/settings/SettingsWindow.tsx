@@ -10,6 +10,7 @@ import {
   useOverlays,
   type SettingsPage,
 } from "../shell/overlays";
+import { AgentTools } from "./AgentTools";
 import { UsagePage } from "../usage/UsagePage";
 import { AgentsPage } from "../agents/Agents";
 import { cx } from "../ui/classes";
@@ -57,6 +58,7 @@ export const settingsCategories: readonly Category[] = [
       { id: "connections", title: "Connections", render: () => <ConnectionsPage /> },
       { id: "agents", title: "Agents", render: () => <AgentsPage /> },
       { id: "mcp", title: "MCP Servers", render: () => <McpPage /> },
+      { id: "agent-tools", title: "Agent Tools", render: () => <AgentTools /> },
     ],
   },
   { title: "Activity", pages: [{ id: "usage", title: "Usage", render: () => <UsagePage /> }] },

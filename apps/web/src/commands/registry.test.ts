@@ -33,6 +33,7 @@ const issueCommands: ReadonlyArray<readonly [title: string, shortcut: string | u
   ["Open word list", undefined],
   ["Open agent settings", undefined],
   ["Open MCP Servers", undefined],
+  ["Open Agent Tools", undefined],
   ["Show browser", undefined],
   ["Show files", "Ctrl+Shift+E"],
   ["Go to file", "Ctrl+P"],

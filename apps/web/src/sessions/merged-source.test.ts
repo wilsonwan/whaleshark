@@ -932,6 +932,43 @@ test("a scoped switch uses the selected session's machine for its parent, agent 
   );
 });
 
+test("matching child ids route Stop, archive and limits only to the captured machine, even when filtered or replaced", async () => {
+  const { source, parts, machines, rows } = await mock();
+  for (const part of parts)
+    part.put({
+      sessions: [session(raw, { parent: "parent", state: "working" }), session("parent")],
+    });
+  machines.set([{ ...rows[0]!, selection: 1 }, rows[1]!]);
+  await tick();
+  const target = source.forMachine(forgeId);
+  const parent = forgeId + "/parent";
+  const localStop = vi.spyOn(parts[0]!, "stop");
+  const remoteStop = vi.spyOn(parts[1]!, "stop");
+  const remoteArchive = vi.spyOn(parts[1]!, "archive");
+  const update = vi.spyOn(parts[1]!, "updateSettings");
+  expect(target.getState()?.sessions.find((s) => s.id === key)?.parent).toBe(parent);
+  expect(target.getState()?.sessions.find((s) => s.id === "local/" + raw)?.parent).toBe(
+    "local/parent",
+  );
+  await target.stop(parent);
+  expect(remoteStop).toHaveBeenCalledExactlyOnceWith("parent");
+  expect(localStop).not.toHaveBeenCalled();
+  await target.archive(key);
+  expect(remoteArchive).toHaveBeenCalledExactlyOnceWith(raw);
+  await target.updateSettings({ subagentDepth: 7 });
+  expect(update).toHaveBeenCalledExactlyOnceWith({ subagentDepth: 7 });
+  expect(parts[0]!.getState()?.settings?.subagentDepth).toBe(4);
+  machines.set([rows[0]!]);
+  machines.set(rows);
+  await tick();
+  expect((await target.stop(key)).ok).toBe(false);
+  expect((await target.archive(key)).ok).toBe(false);
+  expect((await target.updateSettings({ subagentDepth: 3 })).ok).toBe(false);
+  expect(remoteStop).toHaveBeenCalledOnce();
+  expect(remoteArchive).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledOnce();
+});
+
 test("move binds the whole id to one machine across a filter change and rejects a retired route", async () => {
   const { source, parts, machines } = await mock();
   const id = "/" + "🐋".repeat(199);

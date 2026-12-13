@@ -36,6 +36,9 @@ import type { Failure, FolderListing, ListFolderParams, Outcome } from "./projec
 */
 
 export interface MachineSettings {
+  subagentFailures?: number;
+  subagentsRunning?: number;
+  subagentDepth?: number;
   /** An open string: a mode this app does not know is shown by its id. */
   defaultPermissionMode: string;
   defaultProjectTrust: ProjectTrust;
@@ -61,6 +64,9 @@ export type CleanupResult = Result<"worktrees.cleanUp">["results"][number];
 export type Copied = NonNullable<Result<"sessions.start">["copied"]>;
 
 export type SettingsChange =
+  | { subagentFailures: number }
+  | { subagentsRunning: number }
+  | { subagentDepth: number }
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { allowPortForwardStreams: boolean }
@@ -306,6 +312,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forMachine?: (id: string) => SessionSource;
   machineId?: string;
   routeKey?: string;
+  /** Read the owning machine before an action, without publishing the next merged frame. */
+  readOwner?: (
+    connection: ConnectionStatus,
+  ) => Pick<SourceState, "sessions" | "settings"> | undefined;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
   subscribeClones: (...args: [...T, listener: () => void]) => () => void;
@@ -464,6 +474,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
+}
+
+export function actionState(source: SessionSource, connection: ConnectionStatus) {
+  if (source.getConnection() !== connection) return;
+  return source.readOwner ? source.readOwner(connection) : source.getState();
 }
 
 const SourceContext = createContext<SessionSource | null>(null);

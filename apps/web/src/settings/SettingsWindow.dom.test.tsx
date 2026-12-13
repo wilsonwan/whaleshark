@@ -75,6 +75,7 @@ describe("settings window", () => {
       "Connections",
       "Agents",
       "MCP Servers",
+      "Agent Tools",
       "Usage",
     ]);
   });
