@@ -257,8 +257,10 @@ export interface SessionsOptions {
   /** Told the number of archived sessions at load and at each change of it. */
   archivedCount?: (count: number) => void;
   archived?: (id: string) => void;
+  jobSecretGiven?: (session: string) => void;
+  archiveJobs?: (session: string) => void;
   /** Closes the terminals of a session. It never rejects. */
-  closeTerminals?: (sessionId: string) => Promise<void>;
+  closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
 }
 
@@ -276,7 +278,7 @@ interface ModeChange {
 type TurnInput =
   | {
       kind: "message";
-      automatic?: "limit-reset" | "schedule";
+      automatic?: "limit-reset" | "schedule" | "job-ended";
       automaticId?: string;
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
@@ -632,7 +634,7 @@ export class Sessions implements ToolSessions {
   /** The errors escalated already. */
   #escalated = new WeakSet<object>();
   #reserved = 0;
-  #removals = new Map<string, Promise<void>>();
+  #removals = new Map<string, { done: Promise<void>; terminals: "close" | "preserve" }>();
   #worktreeWork = new Map<string, Promise<unknown>>();
   #presence: Pick<WorktreePresence, "present">;
 
@@ -1219,10 +1221,12 @@ export class Sessions implements ToolSessions {
    * reply. The agent is opened and the turn started after it. While a turn runs, a `start` fails
    * with `session_busy`, and a `queue` or `steer` adds an entry to the queue.
    */
-  send(params: ParsedParams<"sessions.send">): TurnStart {
+  send(params: ParsedParams<"sessions.send"> & { [jobDelivery]?: JobDelivery }): TurnStart {
+    const job = params[jobDelivery];
+    job?.check();
     this.#refuseClaim(params.session);
     const schedule = scheduled(params);
-    if (schedule && this.scheduleTarget(params.session).archivedAt !== null)
+    if ((schedule || job) && this.scheduleTarget(params.session).archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
     this.#refuseSource(live);
@@ -1269,7 +1273,7 @@ export class Sessions implements ToolSessions {
       lastActivity: now,
       continueAt: null,
       continueCount: 0,
-      ...(!origin && !schedule && { unread: null }),
+      ...(!origin && !schedule && !job && { unread: null }),
       ...((!origin || schedule) && { snoozedUntil: null }),
       archiveGroup: null,
       archivedAt: null,
@@ -1286,6 +1290,7 @@ export class Sessions implements ToolSessions {
           origin,
           report: source?.push?.id,
           ...scheduledInput(schedule),
+          ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
         },
         {
           ...written,
@@ -1311,11 +1316,19 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#checkRoom(live);
-    const entry: QueuedEntry = { id: randomUUID(), kind, at: now, origin, schedule: schedule?.id };
+    const entry: QueuedEntry = {
+      id: randomUUID(),
+      kind,
+      at: now,
+      origin,
+      schedule: schedule?.id,
+      job: job?.id,
+    };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text });
       this.#store.finishReport(source?.push?.id);
       schedule?.accepted();
+      job?.accepted();
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -1468,6 +1481,7 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+      if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     });
     publish?.();
@@ -1539,6 +1553,47 @@ export class Sessions implements ToolSessions {
       sessions: found.map((record) => this.#entity(record, seq)),
       next,
     };
+  }
+
+  checkTerminalCreation(session: string, job: boolean) {
+    if (this.#removals.get(folderOwner(this.#options.db, session))?.terminals === "close")
+      throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
+    if (job && this.isArchived(session))
+      throw new MethodError(errorCode.sessionArchived, "The session is archived");
+  }
+
+  async reportJob(session: string, job: JobDelivery) {
+    await this.inWorktree(
+      session,
+      () =>
+        this.send({
+          session,
+          get text() {
+            return job.message();
+          },
+          delivery: "queue",
+          [jobDelivery]: job,
+        }).pending,
+    );
+  }
+
+  #jobSecrets = new Map<string, GivenSecrets>();
+
+  retainJobSecrets(id: string) {
+    const secrets = this.#jobSecrets.get(id) ?? this.#find(id)?.secrets;
+    if (!secrets) return false;
+    secrets.retain();
+    this.#jobSecrets.set(id, secrets);
+    return secrets.hasValues;
+  }
+
+  releaseJobSecrets(id: string) {
+    this.#jobSecrets.get(id)?.release();
+    this.#jobSecrets.delete(id);
+  }
+
+  scrubJob(id: string, text: string) {
+    return (this.#jobSecrets.get(id) ?? this.#find(id)?.secrets)?.scrub(text) ?? text;
   }
 
   isArchived(id: string): boolean {
@@ -1699,7 +1754,10 @@ export class Sessions implements ToolSessions {
     if (request.kind === "secret") {
       this.#closeRequests(live, turn, [request], closing);
       const value = params.answer.kind === "secret" ? params.answer.value : null;
-      if (value !== null) live.secrets.add(live.generation, value);
+      if (value !== null) {
+        live.secrets.add(live.generation, value);
+        inTransaction(this.#options.db, () => this.#options.jobSecretGiven?.(live.record.id));
+      }
       request.settle(value);
       return {};
     }
@@ -3542,13 +3600,13 @@ export class Sessions implements ToolSessions {
             { kind: "user", text: input.text, automatic: input.automatic },
             now,
           ).seq;
-        } else if (input.automatic === "schedule") {
+        } else if (input.automatic === "schedule" || input.automatic === "job-ended") {
           firstSeq = live.timeline.addNow(
             randomUUID(),
             {
               kind: "user",
               text: input.text,
-              automatic: "schedule",
+              automatic: input.automatic,
               automaticId: input.automaticId,
               ...(input.origin && { from: { session: input.origin.session } }),
             },
@@ -3657,6 +3715,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments: this.#entryAttachments(live, entry),
         origin: entry.origin,
+        ...(entry.job && { automatic: "job-ended", automaticId: entry.job }),
         ...(entry.schedule && { automatic: "schedule", automaticId: entry.schedule }),
       },
       { lastActivity: live.record.lastActivity },
@@ -3760,7 +3819,7 @@ export class Sessions implements ToolSessions {
   #text(live: Live, entry: QueuedEntry): string {
     const text = this.#store.entryText(live.record.id, entry.id);
     if (text === undefined) throw new Error(`The text of queue entry ${entry.id} is missing`);
-    return text;
+    return entry.job ? live.secrets.scrub(text) : text;
   }
 
   #checkRoom(live: Live): void {
@@ -3934,7 +3993,7 @@ export class Sessions implements ToolSessions {
   }
 
   async whenRemoved(sessionId: string): Promise<void> {
-    while (this.#removals.has(sessionId)) await this.#removals.get(sessionId);
+    while (this.#removals.has(sessionId)) await this.#removals.get(sessionId)!.done;
   }
 
   /**
@@ -3977,17 +4036,21 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
     }
     let finished = () => {};
-    this.#removals.set(sessionId, new Promise<void>((settle) => (finished = settle)));
+    this.#removals.set(sessionId, {
+      terminals,
+      done: new Promise<void>((settle) => (finished = settle)),
+    });
     try {
       const result = await remove(project, worktree, async () => {
         for (const id of users) {
           await this.#closeAgent(this.#get(id), "its worktree is being removed");
-          if (terminals === "close") await this.#options.closeTerminals?.(id);
+          if (terminals === "close") await this.#options.closeTerminals?.(id, true);
         }
       });
       if (result.removed) {
         this.#setWorktreeState(this.#get(sessionId), "removed");
-        for (const id of users) if (terminals === "close") await this.#options.closeTerminals?.(id);
+        for (const id of users)
+          if (terminals === "close") await this.#options.closeTerminals?.(id, true);
       }
       return result;
     } finally {
@@ -4121,9 +4184,14 @@ export class Sessions implements ToolSessions {
     this.#notice(live, text);
   }
 
-  #notice(live: Live, text: string, report?: string) {
+  jobNotice(id: string, text: string, accepted: () => void) {
+    if (!this.isArchived(id)) this.#notice(this.#get(id), text, undefined, accepted);
+  }
+
+  #notice(live: Live, text: string, report?: string, accepted?: () => void) {
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
+      accepted?.();
       this.#store.finishReport(report);
       live.timeline.addNow(randomUUID(), { kind: "notice", text }, this.#clock.now());
       next.seq = live.timeline.seq;
@@ -4313,6 +4381,14 @@ export class Sessions implements ToolSessions {
     live.record = next;
     this.#put(live);
   }
+}
+
+const jobDelivery = Symbol("job-ended");
+interface JobDelivery {
+  message: () => string;
+  id: string;
+  accepted: () => void;
+  check: () => void;
 }
 
 export const sender = Symbol("sending session");
