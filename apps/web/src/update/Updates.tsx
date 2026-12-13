@@ -1,5 +1,4 @@
-import { compareVersions, parseVersion } from "@whaleshark/protocol";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect } from "react";
 import { useDesktop } from "../connection/ServerSetup";
 import { SettingsGroup, SettingsRow } from "../settings/SettingsGroup";
 import { Badge } from "../ui/Badge";
@@ -77,29 +76,13 @@ export function UpdateNotice() {
   const { update } = useDesktop();
   useLayoutEffect(() => observe(update), [update]);
   const state = useUpdate();
-  const [later, setLater] = useState<{ version: string; failure?: number }>();
-  if (
-    !state?.version ||
-    (later &&
-      ((state.kind === "available" &&
-        compareVersions(parseVersion(state.version)!, parseVersion(later.version)!) <= 0) ||
-        (state.kind === "failed" && later.failure === state.offerId)))
-  )
-    return null;
+  if (!state?.version || state.dismissed) return null;
   return (
     <section
       aria-label="Update"
       className="mx-2 mb-2 flex max-h-40 flex-col gap-2 overflow-auto rounded-lg border border-line bg-surface-2 p-3 text-small"
     >
-      <Details
-        state={state}
-        later={() =>
-          setLater({
-            version: state.version!,
-            failure: state.kind === "failed" ? state.offerId : undefined,
-          })
-        }
-      />
+      <Details state={state} later={() => update?.later(state.version!, state.offerId!)} />
     </section>
   );
 }

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { payload } from "../../../../scripts/release-manifest";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import { release, releaseFeed, Unsigned } from "./feed";
-import { releases, Requests, tags, type Connect } from "./requests";
+import { releases, Requests, tags, Unreadable, type Connect } from "./requests";
 
 const version = "1.2.3";
 const linux = payload(version)[0].name;
@@ -28,6 +28,7 @@ let transport: Requests;
 let replies: (string | ((socket: Socket) => void))[];
 let calls: string[];
 const connect = vi.fn<Connect>();
+let loopback: Connect;
 const signal = new AbortController().signal;
 const sockets = new Set<Socket>();
 
@@ -48,10 +49,11 @@ beforeEach(async () => {
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw Error();
-  connect.mockReset().mockImplementation((url, options) => {
+  loopback = (url, options) => {
     calls.push(url);
     return request({ ...options, agent: false, host: "127.0.0.1", port: address.port });
-  });
+  };
+  connect.mockReset().mockImplementation(loopback);
   transport = new Requests("1.0.0", connect);
 });
 afterEach(async () => {
@@ -89,7 +91,10 @@ test.each(["linux", "windows"] as const)(
         linux.length,
       );
     } else expect(() => api.image(offer!, signal, receive)).toThrow();
+    expect(new Set(connect.mock.calls.map(([, options]) => options.agent)).size).toBe(calls.length);
+    for (const { value } of connect.mock.results) expect(value.maxHeadersCount).toBe(0);
     for (const [, options] of connect.mock.calls) {
+      expect(options.agent).toMatchObject({ maxCachedSessions: 0 });
       expect(options.agent).toBeInstanceOf(Agent);
       expect((options.agent as Agent).options).toMatchObject({
         keepAlive: false,
@@ -337,4 +342,40 @@ test("cancellation closes an in-flight response before another hop", async () =>
   await disconnected.promise;
   expect(receive).toHaveBeenCalledOnce();
   expect(calls).toEqual([origin + linux]);
+});
+
+test("an asset redirect cycle stops before requesting a repeated URL", async () => {
+  replies.push(redirect(asset), redirect(asset + "2"), redirect(asset), text("ok"));
+  await expect(transport.file(origin + linux, signal, 4, async () => {})).rejects.toBeInstanceOf(
+    Unreadable,
+  );
+  expect(calls).toEqual([origin + linux, asset, asset + "2"]);
+});
+
+test.each([
+  ["content-encoding", "identity"],
+  ["transfer-encoding", "chunked"],
+])("duplicate %s fields are refused before the first byte", async (header, value) => {
+  const receive = vi.fn(async () => {});
+  connect.mockImplementationOnce((url, options) => {
+    const req = loopback(url, options);
+    req.on("response", (response) => {
+      response.headersDistinct[header] = [value, value];
+    });
+    return req;
+  });
+  replies.push("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nok");
+  await expect(transport.file(origin + linux, signal, 4, receive)).rejects.toBeInstanceOf(
+    Unreadable,
+  );
+  expect(receive).not.toHaveBeenCalled();
+});
+
+test("the header count cannot hide a field inside the byte limit", async () => {
+  replies.push(
+    "HTTP/1.1 200 OK\r\n" + "X: a\r\n".repeat(2001) + "Content-Range: bytes 1-2/3\r\n\r\nok",
+  );
+  await expect(transport.file(origin + linux, signal, 4, async () => {})).rejects.toBeInstanceOf(
+    Unreadable,
+  );
 });

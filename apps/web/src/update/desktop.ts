@@ -5,6 +5,7 @@ export interface DesktopUpdate {
   state(): Promise<UpdateState | undefined>;
   onChange(listener: (state: UpdateState) => void): () => void;
   check(): void;
+  later(version: string, offerId: number): void;
   download(version: string, offerId: number): void;
   cancel(): void;
   setAutomatic(on: boolean): void;
@@ -35,6 +36,7 @@ export interface UpdateState {
     | "failed";
   version?: string;
   offerId?: number;
+  dismissed?: true;
   received?: number;
   total?: number;
   checked?: number;
@@ -66,6 +68,7 @@ const fields = new Set([
   "kind",
   "version",
   "offerId",
+  "dismissed",
   "received",
   "total",
   "checked",
@@ -93,6 +96,7 @@ function valid(
     kind,
     version: name,
     offerId,
+    dismissed,
     received,
     total,
     checked,
@@ -102,6 +106,10 @@ function valid(
   } = value as UpdateState;
   if (
     !nonnegative(revision) ||
+    (dismissed !== undefined &&
+      (dismissed !== true ||
+        result !== "available" ||
+        (kind !== "failed" && kind !== "available"))) ||
     typeof automatic !== "boolean" ||
     canDownload !== linux ||
     (problem !== undefined && problem !== "storage" && problem !== "interrupted") ||
@@ -160,6 +168,7 @@ export function readUpdate(
     "onChange",
     "check",
     "download",
+    "later",
     "cancel",
     "setAutomatic",
     "busy",
@@ -198,6 +207,7 @@ export function readUpdate(
     check: () => void invoke(() => raw.check()),
     cancel: () => void invoke(() => raw.cancel()),
     setAutomatic: (on) => void invoke(() => raw.setAutomatic(on)),
+    later: (name, id) => void invoke(() => raw.later(name, id)),
     download: (name, id) => void invoke(() => raw.download(name, id)),
     busy(kind, on) {
       try {

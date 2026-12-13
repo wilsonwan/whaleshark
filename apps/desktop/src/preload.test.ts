@@ -375,6 +375,7 @@ test("only eligible pages expose update actions and subscribe for their own life
       "cancel",
       "check",
       "download",
+      "later",
       "onChange",
       "setAutomatic",
       "state",
@@ -382,6 +383,8 @@ test("only eligible pages expose update actions and subscribe for their own life
     expect(ipcRenderer.sendSync).toHaveBeenCalledWith(updates.attach);
     expect(update.busy("upload", true)).toBe(true);
     expect(ipcRenderer.sendSync).toHaveBeenCalledWith(updates.busy, 7, "upload", true);
+    await update.later("1.2.3", 5);
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(updates.action, 7, "later", "1.2.3", 5);
     await update.download("1.2.3", 5);
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(updates.action, 7, "download", "1.2.3", 5);
     const listener = vi.fn();

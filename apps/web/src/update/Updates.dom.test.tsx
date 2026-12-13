@@ -25,9 +25,17 @@ const releases = "https://github.com/wilsonwan/whaleshark/releases";
 function api(linux = true) {
   let send!: (state: UpdateState) => void;
   const initial = { ...available, canDownload: linux };
+  let revision = 1;
+  let current = initial;
+  let dismissed: string | undefined;
   const off = vi.fn();
   const raw = {
-    state: vi.fn(async () => initial),
+    state: vi.fn(async () => current),
+    later: vi.fn((version: string) => {
+      dismissed = version;
+      current = { ...current, revision: ++revision, dismissed: true };
+      send(current);
+    }),
     onChange: (listener: typeof send) => {
       send = listener;
       return off;
@@ -43,13 +51,17 @@ function api(linux = true) {
     app: { version: "1.0.0" },
     update: raw,
   });
-  let revision = 1;
   return {
     desktop,
     raw,
     off,
     emit: (change: Partial<UpdateState>) =>
-      act(() => send({ ...initial, revision: ++revision, ...change })),
+      act(() => {
+        current = { ...initial, revision: ++revision, ...change };
+        if (current.kind === "available" && dismissed && current.version === dismissed)
+          current.dismissed = true;
+        send(current);
+      }),
   };
 }
 afterEach(() => vi.restoreAllMocks());
@@ -178,6 +190,8 @@ test("the reader drops malformed, stale and retired events and a late initial re
   for (const change of [
     { revision: 1 },
     { revision: NaN },
+    { dismissed: "true" },
+    { kind: "waiting", dismissed: true },
     { offerId: 0 },
     { offerId: 1.1 },
     { offerId: Number.MAX_SAFE_INTEGER + 1 },
@@ -256,4 +270,17 @@ test("starting dictation reserves activity before microphone access and releases
   raw.busy.mockReturnValue(false);
   run();
   expect(start).toHaveBeenCalledOnce();
+});
+
+test("Later survives a renderer reload in the same desktop session", async () => {
+  const { desktop, raw } = api();
+  const first = renderApp({ desktop });
+  await first.user.click(await screen.findByRole("button", { name: "Later" }));
+  first.unmount();
+  const second = renderApp({ desktop });
+  await waitFor(() => expect(commandById("update.download").available()).toBe(true));
+  expect(screen.queryByLabelText("Update")).toBeNull();
+  expect(raw.later).toHaveBeenCalledExactlyOnceWith("1.0.1", 1);
+  await second.user.click(button("Settings"));
+  expect(await screen.findByText("Version 1.0.1 is available.")).toBeTruthy();
 });

@@ -5,7 +5,7 @@ import { updateBridge } from "./bridge";
 import { updates } from "./channels";
 import type { Updates } from "./controller";
 
-test("only the current attached main document of each live window may act", () => {
+function fixture() {
   const ipc = new EventEmitter();
   const handle = vi.fn();
   const busy = vi.fn(() => true);
@@ -14,6 +14,7 @@ test("only the current attached main document of each live window may act", () =
     page: vi.fn((_live: () => boolean, _notify: (state: unknown) => void) => ({ busy, detach })),
     check: vi.fn(),
     download: vi.fn(),
+    later: vi.fn(),
     cancel: vi.fn(),
     automatic: vi.fn(),
     snapshot: vi.fn(() => "state"),
@@ -39,6 +40,11 @@ test("only the current attached main document of each live window may act", () =
   expect(handle.mock.calls[0][0]).toBe(updates.action);
   const call = handle.mock.calls[0][1];
   const start = () => send(sender, updates.attach);
+  return { controller, window, contents, sender, send, start, call, detach, busy };
+}
+
+test("only the current attached main document of each live window may act", () => {
+  const { controller, window, contents, sender, send, start, call, detach, busy } = fixture();
   expect(start()).toBe(false);
   contents.emit("did-navigate");
   expect(send(sender, updates.attach, 0)).toBe(false);
@@ -61,6 +67,8 @@ test("only the current attached main document of each live window may act", () =
   for (const args of [
     ["check", 1],
     ["cancel", false],
+    ["later", "1.2.3"],
+    ["later", "1.2.3", 1, false],
     ["download"],
     ["download", "1.2.3", 1, 1],
     ["setAutomatic", 1],
@@ -73,6 +81,7 @@ test("only the current attached main document of each live window may act", () =
     controller.automatic,
     controller.check,
     controller.cancel,
+    controller.later,
     controller.download,
     busy,
   ])
@@ -82,6 +91,8 @@ test("only the current attached main document of each live window may act", () =
   call(sender, token, "check");
   call(sender, token, "cancel");
   call(sender, token, "setAutomatic", true);
+  call(sender, token, "later", "1.2.3", 1);
+  expect(controller.later).toHaveBeenCalledWith("1.2.3", 1);
   call(sender, token, "download", "1.2.3", 1);
   expect(controller.check).toHaveBeenCalledOnce();
   expect(controller.cancel).toHaveBeenCalledOnce();
@@ -112,4 +123,42 @@ test("only the current attached main document of each live window may act", () =
   expect(call(sender, second, "state")).toBeUndefined();
   contents.emit("destroyed");
   expect(detach).toHaveBeenCalledTimes(3);
+});
+
+test("a dead window or renderer receives no update events", () => {
+  const { controller, window, contents, start } = fixture();
+  contents.emit("did-navigate");
+  start();
+  contents.emit("did-finish-load");
+  const [, notify] = controller.page.mock.calls[0];
+  window.isDestroyed.mockReturnValueOnce(true);
+  notify("dead window");
+  contents.isDestroyed.mockReturnValueOnce(true);
+  notify("dead renderer");
+  contents.mainFrame = {};
+  notify("different frame");
+  expect(contents.send).not.toHaveBeenCalled();
+});
+
+test("main document navigation retires the previous update subscription", () => {
+  const { controller, contents, start, detach } = fixture();
+  contents.emit("did-navigate");
+  start();
+  contents.emit("did-finish-load");
+  const [live, notify] = controller.page.mock.calls[0];
+  contents.emit("did-start-navigation", {}, "", true, true);
+  contents.emit("did-start-navigation", {}, "", false, false);
+  expect(detach).not.toHaveBeenCalled();
+  contents.emit("did-start-navigation", {}, "", false, true);
+  expect(detach).toHaveBeenCalledOnce();
+  notify("in flight");
+  contents.emit("did-navigate");
+  const token = start();
+  contents.emit("did-finish-load");
+  expect(live()).toBe(false);
+  notify("late");
+  const [current, send] = controller.page.mock.calls[1];
+  expect(current()).toBe(true);
+  send("current");
+  expect(contents.send).toHaveBeenCalledExactlyOnceWith(updates.changed, token, "current");
 });

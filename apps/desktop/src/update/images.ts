@@ -93,7 +93,6 @@ export async function recover(
 ) {
   const { attempt } = store.read();
   if (!attempt) return "normal";
-  const temp = linuxPath(join(image.folder, attempt.name));
   const destination = target(image, attempt.version);
   if (attempt.pending && destination === image.path && attempt.version === running) {
     await verifyFile(image, destination, attempt);
@@ -107,7 +106,7 @@ export async function recover(
     image.directory === attempt.directory &&
     newer(attempt.version, running)
   ) {
-    cleanup(image, temp, attempt);
+    cleanup(image, linuxPath(join(image.folder, attempt.name)), attempt);
     if (attempt.pending) {
       const verified = await verifyFile(image, destination, attempt).catch(() => undefined);
       recorded(store, attempt);
@@ -144,11 +143,6 @@ export async function applyImage(
       throw Error();
   };
   eligible();
-  if (store.read().attempt) {
-    await recover(image, store, running, () => false);
-    if (store.read().attempt) throw Error();
-    eligible();
-  }
   const destination = target(image, offer.version);
   if (lstatSync(destination, { throwIfNoEntry: false })) throw new Collision();
   const name = ".whaleshark-" + randomUUID() + ".part";
@@ -188,7 +182,8 @@ export async function applyImage(
     store.save({ attempt });
     recorded(store, attempt);
     const final = match(image, temp, attempt);
-    if (final.nlink !== 1n || final.ctimeNs !== verified.ctimeNs) throw Error();
+    if (final.nlink !== 1n || final.size !== verified.size || final.ctimeNs !== verified.ctimeNs)
+      throw Error();
     const verifiedFile = openSync(
       temp,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,

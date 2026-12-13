@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -9,9 +10,26 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { testSignature } from "../../../../scripts/test-release-signature";
 import { installation, linuxImage, linuxPath, windowsInstalled } from "./installation";
+
+const probe = vi.hoisted(() => ({ foreign: "", mount: "", type: 0 }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    lstatSync(path: string, options: { bigint: true }) {
+      const stat = fs.lstatSync(path, options);
+      if (path === probe.foreign) stat.uid += 1n;
+      return stat;
+    },
+    statfsSync(path: string) {
+      if (path !== probe.mount) throw Error();
+      return { type: probe.type };
+    },
+  };
+});
 
 let root: string;
 let path: string;
@@ -62,7 +80,12 @@ test("requires the packaged default x64 release, matching list, mounted image an
     { env: { APPIMAGE: path, APPDIR: "" } },
   ])
     expect(read(change)).toBeUndefined();
+  probe.mount = copy.env.APPDIR;
+  probe.type = 0xef53;
   expect(installation(copy)).toBeUndefined();
+  probe.type = 0x65735546;
+  expect(installation({ ...copy, executable: join(root, "whaleshark") })).toBeUndefined();
+  expect(installation(copy)?.platform).toBe("linux");
   expect(
     installation(
       { ...copy, os: "win32", env: { LOCALAPPDATA: local }, executable: local + exe },
@@ -120,4 +143,19 @@ test("Windows requires the canonical per-user executable and bounds UTF-16 paths
   expect(windowsInstalled(largest + exe, largest, yes)).toBe(true);
   expect(windowsInstalled(largest + "a" + exe, largest + "a", yes)).toBe(false);
   expect(windowsInstalled("relative" + exe, "relative", yes)).toBe(false);
+});
+
+test("the AppImage and its folder must each belong to the user", () => {
+  for (const foreign of [root, path]) {
+    probe.foreign = foreign;
+    expect(() => linuxImage(path, uid)).toThrow();
+  }
+  probe.foreign = "";
+  expect(linuxImage(path, uid).path).toBe(path);
+});
+
+test("only the canonical path to a singly linked executable is eligible", () => {
+  expect(() => linuxImage(root + "/./example.AppImage", uid)).toThrow();
+  linkSync(path, join(root, "other"));
+  expect(() => linuxImage(path, uid)).toThrow();
 });

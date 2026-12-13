@@ -19,6 +19,7 @@ export interface UpdateState {
     | "failed";
   version?: string;
   offerId?: number;
+  dismissed?: true;
   received?: number;
   total?: number;
   checked?: number;
@@ -45,6 +46,7 @@ export class Updates {
   private state: UpdateState;
   private offer?: Offer;
   private next = 0;
+  private dismissed?: string;
   private checkAbort?: AbortController;
   private automaticCheck = false;
   private attempt?: AbortController;
@@ -68,13 +70,15 @@ export class Updates {
     } catch {
       this.state.problem = "storage";
     }
-    const tick = () => {
-      if (this.stopped) return;
-      this.timer = setTimeout(tick, 3600000);
-      void this.check(true);
-    };
-    this.timer = setTimeout(tick, 30000);
+    this.timer = setTimeout(this.tick, 30000);
   }
+
+  private tick = () => {
+    this.timer = undefined;
+    if (this.stopped || this.starting) return;
+    this.timer = setTimeout(this.tick, 3600000);
+    void this.check(true);
+  };
 
   async loaded(refresh: () => void) {
     const { image, store, version } = this.options;
@@ -88,6 +92,7 @@ export class Updates {
       this.change({ problem: "interrupted" });
     } finally {
       this.starting = false;
+      if (!this.timer) this.tick();
     }
   }
 
@@ -181,6 +186,7 @@ export class Updates {
     this.offer = undefined;
     this.change({
       kind: "checking",
+      dismissed: undefined,
       result: undefined,
       reason: undefined,
       version: undefined,
@@ -195,6 +201,7 @@ export class Updates {
         this.change({
           kind: "available",
           version: offer.version,
+          dismissed: this.hidden(offer),
           offerId: ++this.next,
           checked: Date.now(),
           result: "available",
@@ -220,12 +227,35 @@ export class Updates {
     }
   }
 
-  private async quiet(signal: AbortSignal) {
+  private hidden(offer: Offer): true | undefined {
+    return this.dismissed && !newer(offer.version, this.dismissed) ? true : undefined;
+  }
+
+  later(version: unknown, offerId: unknown) {
+    if (
+      this.stopped ||
+      this.attempt ||
+      !this.offer ||
+      this.offer.version !== version ||
+      this.state.offerId !== offerId
+    )
+      return;
+    this.dismissed = this.offer.version;
+    this.change({ dismissed: true });
+  }
+
+  private async quiet(signal: AbortSignal, start?: () => Promise<void>) {
     for (;;) {
       signal.throwIfAborted();
       if (!this.ready()) throw Error();
-      if (!this.busy()) return;
-      this.change({ kind: "waiting", reason: undefined, received: undefined, total: undefined });
+      if (!this.busy()) return start?.();
+      this.change({
+        kind: "waiting",
+        dismissed: undefined,
+        reason: undefined,
+        received: undefined,
+        total: undefined,
+      });
       await new Promise<void>((resolve) => {
         this.wake = resolve;
       });
@@ -259,9 +289,17 @@ export class Updates {
     try {
       await this.quiet(signal);
       signal.throwIfAborted();
-      this.change({ kind: "downloading", received: 0, reason: undefined });
       await applyImage(image, store, this.options.version, offer, signal, {
-        receive: (receive) => feed.image(offer, signal, receive),
+        receive: (receive) =>
+          this.quiet(signal, () => {
+            this.change({
+              kind: "downloading",
+              received: 0,
+              reason: undefined,
+              dismissed: undefined,
+            });
+            return feed.image(offer, signal, receive);
+          }),
         progress: (received, total) => {
           signal.throwIfAborted();
           this.change({ received, total });
@@ -286,6 +324,7 @@ export class Updates {
       const cancelled = signal.aborted && signal.reason !== "retired" && this.ready();
       this.change({
         kind: cancelled ? "available" : "failed",
+        dismissed: cancelled ? this.hidden(offer) : undefined,
         received: undefined,
         total: undefined,
         offerId: ++this.next,

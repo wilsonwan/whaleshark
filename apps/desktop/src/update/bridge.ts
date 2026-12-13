@@ -24,10 +24,21 @@ export function updateBridge(ipc: IpcMain, controller: Updates) {
       contents.mainFrame === frame &&
       !contents.isLoadingMainFrame();
     function register() {
-      return controller.page(live, (state) => {
-        if (alive() && id !== undefined && contents.mainFrame === frame)
-          contents.send(updates.changed, id, state);
-      });
+      let retired = false;
+      const subscription = controller.page(
+        () => !retired && live(),
+        (state) => {
+          if (!retired && alive() && id !== undefined && contents.mainFrame === frame)
+            contents.send(updates.changed, id, state);
+        },
+      );
+      return {
+        busy: subscription.busy,
+        detach() {
+          retired = true;
+          subscription.detach();
+        },
+      };
     }
     let page = register();
     const reset = () => {
@@ -78,6 +89,7 @@ export function updateBridge(ipc: IpcMain, controller: Updates) {
     if (action === "state" && !args.length) return controller.snapshot();
     if (!page.live()) return;
     if (action === "check" && !args.length) void controller.check();
+    if (action === "later" && args.length === 2) controller.later(args[0], args[1]);
     if (action === "download" && args.length === 2) void controller.download(args[0], args[1]);
     if (action === "cancel" && !args.length) controller.cancel();
     if (action === "setAutomatic" && args.length === 1 && typeof args[0] === "boolean")

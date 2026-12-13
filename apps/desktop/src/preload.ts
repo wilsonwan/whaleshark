@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       state: updateAction("state"),
       check: updateAction("check"),
       setAutomatic: updateAction("setAutomatic"),
+      later: updateAction("later"),
       download: updateAction("download"),
       cancel: updateAction("cancel"),
       busy: (...args: unknown[]) =>
