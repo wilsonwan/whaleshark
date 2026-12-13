@@ -519,7 +519,8 @@ class FakeMachine(
         fun refused(code: String) =
             Reply.Failure(call.id, ReplyError(code, "Fake machine refused the call."))
         fun ok(result: JsonObject = JsonObject(emptyMap())) = Reply.Success(call.id, result)
-        if (call.method.startsWith("forge.")) return ok(forge.answer(call.method, params))
+        if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
+            return ok(forge.answer(call.method, params))
         when (call.method) {
             "ping" -> return ok()
             "dictation.subscribe" -> return ok(dictation.state)

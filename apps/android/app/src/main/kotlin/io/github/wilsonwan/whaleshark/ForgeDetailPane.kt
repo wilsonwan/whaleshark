@@ -56,6 +56,7 @@ private fun Related(label: String, issue: ForgeRelated, store: ForgeStore, enabl
 
 @Composable
 internal fun ForgeDetailPane(
+    machine: MachineSessions,
     store: ForgeStore,
     view: Browser,
     enabled: Boolean,
@@ -69,6 +70,8 @@ internal fun ForgeDetailPane(
     val selection = view.selection
     val pull = selection.pull
     val run = selection.run
+    if (pull != null && selection.runId == null && !view.stale)
+        LaunchedEffect(store, pull, view.version, view.visit) { store.lookupLinked(view) }
     val row =
         when {
             view.tab == ForgeTab.ISSUES -> detail
@@ -248,6 +251,8 @@ internal fun ForgeDetailPane(
                     }
                     if (view.staleSummary != null && pull == null && run == null)
                         Text("Showing the previous summary. The refreshed list is incomplete.")
+                    if (row is ForgePull && pull != null && selection.runId == null)
+                        PullWatchRows(machine, store, view, row, interactive)
                     GitHub(row.url)
                     if (row is ForgePull)
                         row.sessions.forEachIndexed { index, id ->

@@ -24,9 +24,9 @@ import kotlinx.coroutines.plus
 
 internal class MachineSessions(
     val link: MachineLink,
-    name: String,
+    val name: String,
     parent: CoroutineScope,
-    project: MutableStateFlow<String?>,
+    val project: MutableStateFlow<String?>,
     val worker: CoroutineDispatcher = Dispatchers.Default,
     val machineId: String = name,
     val drafts: Drafts = Drafts(),
@@ -44,6 +44,7 @@ internal class MachineSessions(
     val forge = ForgeNavigation(this)
     val archives = ArchivedSessions(this)
     val fileRequests = FileRequests(clock)
+    val watching = PullWatchActions(this)
     val rowActions = RowActions(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
@@ -92,6 +93,7 @@ internal class MachineSessions(
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
                 drafts.forge.retire(link)
+                watching.observe()
                 archives.observe()
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()

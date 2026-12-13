@@ -32,21 +32,25 @@ internal fun Announcement(text: String) {
 private fun ForgeDestination.label() = "${repository.owner}/${repository.name} · $login"
 
 @Composable
-internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolean) {
+internal fun WatchForeground(
+    owner: Any?,
+    active: () -> Boolean,
+    bindGuard: ((() -> Boolean)?) -> Unit,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
     val guard = context.getSystemService(KeyguardManager::class.java)
     val current by rememberUpdatedState(active)
-    DisposableEffect(store, lifecycle, context) {
+    DisposableEffect(owner, lifecycle, context) {
         fun bind() {
             if (lifecycle.currentState == Lifecycle.State.RESUMED)
-                store.foreground {
+                bindGuard {
                     current() &&
                         lifecycle.currentStateFlow.value == Lifecycle.State.RESUMED &&
                         !guard.isDeviceLocked &&
                         !guard.isKeyguardLocked
                 }
-            else store.foreground(null)
+            else bindGuard(null)
         }
         val observer = LifecycleEventObserver { _, _ -> bind() }
         val receiver =
@@ -65,9 +69,14 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
         onDispose {
             context.unregisterReceiver(receiver)
             lifecycle.removeObserver(observer)
-            store.foreground(null)
+            bindGuard(null)
         }
     }
+}
+
+@Composable
+internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolean) {
+    WatchForeground(store, active, store::foreground)
     val pending by store.work.pending.collectAsState()
     val cooling by store.work.cooldown.collectAsState()
     val place = store.place(view)

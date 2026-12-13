@@ -27,7 +27,7 @@ private fun Fields.itemNumber() =
         }
         .toInt()
 
-private fun Fields.ref(key: String) =
+internal fun Fields.ref(key: String) =
     string(key).also {
         if (it.toByteArray().size > ProtocolLimits.MAX_BASE_NAME_BYTES)
             invalid(at(key), "reference too long")

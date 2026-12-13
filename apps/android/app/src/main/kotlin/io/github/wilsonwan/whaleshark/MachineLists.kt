@@ -13,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -469,15 +471,32 @@ internal fun SessionItem(
         val section = row.session.section(now)
         var expanded by remember(machine, epoch, section, connection) { mutableStateOf(false) }
         val busy = machine?.rowActions?.busy(row.id) == true
-        val more = { if (!busy) expanded = true }
+        val watch =
+            if (machine == null) row.session.pullRequest?.watch else machine.watching.rowWatch(row)
+        val rowFocus = remember { FocusRequester() }
+        val moreFocus = remember { FocusRequester() }
+        var origin by remember { mutableStateOf<FocusRequester?>(null) }
+        fun more(source: FocusRequester) {
+            if (!busy) {
+                origin = source
+                expanded = true
+            }
+        }
+        LaunchedEffect(expanded) {
+            if (!expanded) {
+                origin?.requestFocus()
+                origin = null
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.weight(1f)
                     .heightIn(min = 48.dp)
                     .testTag("session-${row.id}")
-                    .combinedClickable(onLongClick = more, onClick = { open(row.id) })
+                    .focusRequester(rowFocus)
+                    .combinedClickable(onLongClick = { more(rowFocus) }, onClick = { open(row.id) })
                     .semantics { this.selected = selected }
-                    .clearAndSetSemantics { contentDescription = row.label(agent) }
+                    .clearAndSetSemantics { contentDescription = row.label(agent, watch?.state) }
                     .padding(16.dp)
             ) {
                 val typography = MaterialTheme.typography
@@ -523,16 +542,20 @@ internal fun SessionItem(
                     if (row.session.unread) Text("● ", color = MaterialTheme.colorScheme.primary)
                     if (row.session.pinnedAt != null) Text("Pinned · ")
                     Text(row.status.words, Modifier.weight(1f), color = color)
+                    row.session.pullRequest?.let { Badge { Text("#${it.number}") } }
                     Text(ago(row.at, now), style = MaterialTheme.typography.labelMedium)
                 }
             }
             IconButton(
-                onClick = more,
+                onClick = { more(moreFocus) },
                 enabled = !busy,
                 modifier =
-                    Modifier.size(48.dp).testTag("more-${row.id}").semantics {
-                        contentDescription = "More actions for ${row.isolatedTitle}"
-                    },
+                    Modifier.size(48.dp)
+                        .focusRequester(moreFocus)
+                        .testTag("more-${row.id}")
+                        .semantics {
+                            contentDescription = "More actions for ${row.isolatedTitle}"
+                        },
             ) {
                 Text("⋮")
             }

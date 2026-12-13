@@ -173,22 +173,43 @@ private fun PageCard(
     }
 }
 
+internal fun ItemContent.User.watchAuthor(): String? {
+    if (automatic != "watch") return null
+    val id = automaticId
+    return if (
+        id != null &&
+            id.length <= 10 &&
+            id.toIntOrNull()?.let { it > 0 && it.toString() == id } == true
+    )
+        "From watching #$id"
+    else "From watching a pull request"
+}
+
 @Composable
 private fun UserText(message: ItemContent.User) {
-    val text = message.text
+    val author = message.watchAuthor()
+    val text =
+        if (author == null) message.text
+        else remember(message.text) { revealHidden(message.text.forgePlain()).text }
     val label =
         remember(message) {
             buildList {
                     if (text.isNotEmpty()) add(text)
                     message.attachments.forEach { add(revealHidden(it.description()).text) }
                 }
-                .joinToString("\n", prefix = "You: ")
+                .joinToString("\n", prefix = "${author ?: "You"}: ")
         }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
     @Composable
     fun Body() {
         Column(Modifier.background(MaterialTheme.colorScheme.secondaryContainer).padding(10.dp)) {
+            if (author != null)
+                Text(
+                    author,
+                    Modifier.testTag("wake-author-${message.automaticId}").clearAndSetSemantics {},
+                    style = MaterialTheme.typography.labelLarge,
+                )
             for ((index, file) in message.attachments.withIndex()) {
                 Box(
                     Modifier.clearAndSetSemantics {
@@ -212,7 +233,7 @@ private fun UserText(message: ItemContent.User) {
             if (!expanded && overflow) Action("Show more", "show-more") { expanded = true }
         }
     }
-    if (text.isEmpty()) Body() else Copyable(text) { Body() }
+    if (text.isEmpty()) Body() else Copyable(message.text) { Body() }
 }
 
 @Composable
