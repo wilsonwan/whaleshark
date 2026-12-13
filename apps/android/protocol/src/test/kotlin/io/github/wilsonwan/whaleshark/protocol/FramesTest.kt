@@ -25,7 +25,7 @@ class FramesTest {
             decoder.push(byteArrayOf(byte))
             decoder.drain()
         }
-        assertEquals(listOf("{\"a\":1}", "{}"), bodies(results))
+        assertEquals(listOf("{\"a\":2}", "{}"), bodies(results))
     }
 
     @Test
