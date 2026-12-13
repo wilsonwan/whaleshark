@@ -26,6 +26,7 @@ import {
   type KnownEvent,
   type Message,
 } from "@whaleshark/protocol";
+import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs } from "./paths.ts";
 
 const refusingProgram = `#!/bin/sh
@@ -111,6 +112,8 @@ export function removeIsolatedEnvironment(): void {
   process.off("exit", removeIsolatedEnvironment);
   process.off("SIGTERM", onTerminate);
   process.off("SIGINT", onTerminate);
+  for (const child of started) forceStop(child);
+  for (const child of stopping.keys()) forceStop(child);
   removeTree(isolated.root);
   isolated = undefined;
 }
@@ -128,6 +131,18 @@ export interface ServerProcess {
 }
 
 const started = new Set<ChildProcess>();
+const stopping = new Map<ChildProcess, Promise<void>>();
+const shutdownGraceMs = 4000;
+
+export function isStopping(child: ChildProcess): boolean {
+  return stopping.has(child);
+}
+
+function forceStop(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") child.kill("SIGKILL");
+  else if (child.pid !== undefined) killProcessGroup(child.pid);
+}
 
 export interface StartOptions {
   cwd?: string;
@@ -158,6 +173,7 @@ export function startProcess(
 ): ServerProcess {
   const child = spawn(process.execPath, nodeArgs, {
     cwd: options.cwd,
+    detached: process.platform !== "win32",
     env: { ...isolatedEnvironment(), ...options.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -174,6 +190,7 @@ export function startProcess(
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once("exit", (code, signal) => {
+      if (process.platform !== "win32" && child.pid !== undefined) killProcessGroup(child.pid);
       started.delete(child);
       resolve({ code, signal });
       for (const listener of listeners) listener();
@@ -218,7 +235,18 @@ export async function startListening(dataDir: string): Promise<ServerProcess> {
 
 /** Kills every server a test started and did not see exit. */
 export function killStartedServers(): void {
-  for (const child of started) child.kill("SIGKILL");
+  for (const child of started) {
+    const timer = setTimeout(() => forceStop(child), shutdownGraceMs);
+    const closed = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        clearTimeout(timer);
+        stopping.delete(child);
+        resolve();
+      });
+    });
+    stopping.set(child, closed);
+    child.kill("SIGTERM");
+  }
   started.clear();
 }
 
@@ -251,7 +279,13 @@ export function connectClient(path: string): Promise<Socket> {
 /** A temporary folder with a short path, so socket paths stay within Linux's limit. */
 export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
   const path = await mkdtemp(join(tmpdir(), "ws-"));
-  return { path, remove: () => rm(path, { recursive: true, force: true }) };
+  return {
+    path,
+    async remove() {
+      await Promise.all(stopping.values());
+      await rm(path, { recursive: true, force: true });
+    },
+  };
 }
 
 export function clientHello(protocol = protocolMajor): Hello {

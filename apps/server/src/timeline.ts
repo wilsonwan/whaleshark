@@ -72,6 +72,12 @@ export function closed(content: ItemContent, duration: number | null): ItemConte
   return content;
 }
 
+function isCompletedCommand(
+  content: ItemContent,
+): content is Extract<ItemContent, { kind: "tool" }> & { tool: { kind: "command" } } {
+  return content.kind === "tool" && content.tool.kind === "command" && content.status !== "running";
+}
+
 interface Entry {
   id: string;
   key: string | undefined;
@@ -80,6 +86,7 @@ interface Entry {
   content: ItemContent;
   size: number;
   open: boolean;
+  outputPending?: boolean;
   textBefore: number;
   lastWritten: number | undefined;
   pending: boolean;
@@ -210,6 +217,7 @@ export class Timeline {
     reported: ReportedContent,
     now: number,
     replacesSubagent?: string,
+    outputPending = false,
   ): string | undefined {
     if (this.#keys.has(key) || this.#subagents.has(key))
       return "an item added with a key already in use";
@@ -232,6 +240,7 @@ export class Timeline {
       if (!this.#trackable()) return "too many running subagents";
       this.#subagents.set(key, entry);
     }
+    entry.outputPending = outputPending && isCompletedCommand(content);
     this.#keys.set(key, entry);
     this.#mark(entry, now);
     return undefined;
@@ -246,11 +255,12 @@ export class Timeline {
     reported: ReportedContent,
     now: number,
     keepOutput = false,
+    outputPending = false,
   ): string | undefined {
     const tracked = this.#subagents.get(key);
     const entry = tracked ?? this.#keys.get(key);
     if (entry === undefined) return "a change for a key it does not know";
-    if (entry === finished || (!entry.open && !tracked)) {
+    if (entry === finished || (!entry.open && !tracked && !entry.outputPending)) {
       return "a change to an item that is no longer running or streaming";
     }
     const parsed = itemContentSchema.safeParse(reported);
@@ -280,6 +290,19 @@ export class Timeline {
       if (content.text.length < entry.textBefore) return "a change that takes back finished text";
       content = { ...content, text: content.text.slice(entry.textBefore) };
     }
+    if (entry.outputPending) {
+      if (!isCompletedCommand(current) || !isCompletedCommand(content))
+        return "a change that reopens a finished command";
+      content = {
+        ...current,
+        tool: {
+          ...current.tool,
+          output: content.tool.output,
+          outputTruncated: content.tool.outputTruncated,
+        },
+      };
+      entry.outputPending = false;
+    } else entry.outputPending = outputPending && isCompletedCommand(content);
     entry.content = this.#withDuration(content, entry.time, now);
     entry.open = isOpen(entry.content);
     entry.size = jsonBytes(entry.content);
@@ -562,7 +585,7 @@ export class Timeline {
         rest = part.rest;
       }
       if (entry.key !== undefined) {
-        this.#keys.set(entry.key, last.open ? last : finished);
+        this.#keys.set(entry.key, last.open || last.outputPending ? last : finished);
       }
     }
     return versions;

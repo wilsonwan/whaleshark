@@ -941,47 +941,49 @@ describe("the directory's snapshot", () => {
   }
 
   const kinds = ["future mode", "ordinary", "subagent", "scheduled"];
-  test.each(kinds)("the largest frames fit for %s sessions", (kind) => {
-    const child = kind === "subagent";
-    expect(maxSessions).toBe(2000);
-    expect(maxCatchUpSessions).toBe(maxSessions);
-    const max = Number.MAX_SAFE_INTEGER;
-    const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
-    const mcp = largestMcp(uuid, max);
-    const needsUser = {
-      state: "needs-you",
-      request: { id: uuid(0), kind: "question", at: max, seq: max },
-    };
-    const waitingForReset = {
-      state: "working",
-      request: null,
-      limitWait: { resetsAt: max, action: "continue" },
-    };
-    expect(Buffer.byteLength(JSON.stringify(waitingForReset))).toBeLessThan(
-      Buffer.byteLength(JSON.stringify(needsUser)),
-    );
-    const pullRequest = {
-      number: max,
-      state: "merged",
-      checks: "pending",
-      failed: 99_999,
-      pending: 99_999,
-      watch: { state: "paused", reason: "rate-limited", until: max, wakes: 5 },
-    };
-    expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
-    const settingsData = {
-      allowPortForwardStreams: false,
-      agentSettingsAccess: "widened",
-      agentAnswerScope: "started",
-      subagentDepth: 8,
-      subagentsRunning: 16,
-      subagentFailures: 10,
-      defaultPermissionMode: "m".repeat(maxModeIdLength),
-      defaultProjectTrust: "untrusted",
-    };
-    const settingsPadding = maxSettingsBytes - Buffer.byteLength(JSON.stringify(settingsData)) - 20;
-    const longestMode = permissionModes.reduce((a, b) => (a.length > b.length ? a : b));
-    for (const character of ["\\", '"', "🐋"]) {
+  test.each(kinds.flatMap((kind) => ["\\", '"', "🐋"].map((character) => ({ kind, character }))))(
+    "the largest frames fit for $kind sessions with $character",
+    ({ kind, character }) => {
+      const child = kind === "subagent";
+      expect(maxSessions).toBe(2000);
+      expect(maxCatchUpSessions).toBe(maxSessions);
+      const max = Number.MAX_SAFE_INTEGER;
+      const uuid = (index: number) => `3b9e1f4a-62c8-4d0e-a7b5-${String(index).padStart(12, "0")}`;
+      const mcp = largestMcp(uuid, max);
+      const needsUser = {
+        state: "needs-you",
+        request: { id: uuid(0), kind: "question", at: max, seq: max },
+      };
+      const waitingForReset = {
+        state: "working",
+        request: null,
+        limitWait: { resetsAt: max, action: "continue" },
+      };
+      expect(Buffer.byteLength(JSON.stringify(waitingForReset))).toBeLessThan(
+        Buffer.byteLength(JSON.stringify(needsUser)),
+      );
+      const pullRequest = {
+        number: max,
+        state: "merged",
+        checks: "pending",
+        failed: 99_999,
+        pending: 99_999,
+        watch: { state: "paused", reason: "rate-limited", until: max, wakes: 5 },
+      };
+      expect(Buffer.byteLength(JSON.stringify({ pullRequest })) - 1).toBeLessThanOrEqual(200);
+      const settingsData = {
+        allowPortForwardStreams: false,
+        agentSettingsAccess: "widened",
+        agentAnswerScope: "started",
+        subagentDepth: 8,
+        subagentsRunning: 16,
+        subagentFailures: 10,
+        defaultPermissionMode: "m".repeat(maxModeIdLength),
+        defaultProjectTrust: "untrusted",
+      };
+      const settingsPadding =
+        maxSettingsBytes - Buffer.byteLength(JSON.stringify(settingsData)) - 20;
+      const longestMode = permissionModes.reduce((a, b) => (a.length > b.length ? a : b));
       const path = longestPath(character);
       for (const [titleCharacter, holdCharacter, branchBytes] of [
         ["🐋", character, maxWorktreeBranchBytes],
@@ -1124,8 +1126,8 @@ describe("the directory's snapshot", () => {
         });
         expect(read.length, label).toBeLessThan(maxFrameLength);
       }
-    }
-  });
+    },
+  );
 });
 
 describe("stopping the server", () => {

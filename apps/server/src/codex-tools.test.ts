@@ -723,3 +723,90 @@ test("the log keeps the steer receipt without the item's content", () => {
     expect(JSON.parse(raw.at(-1)!)).toEqual({ method, params: { ...scope, item: receipt } });
   }
 });
+
+test.each([false, true])(
+  "a held reply precedes the next tool when the suffix matches: %s",
+  (matches) => {
+    const token = "e" + "x".repeat(42);
+    const output = new CodexOutput(token);
+    const events: AdapterEvent[] = [];
+    const send = (event: AdapterEvent) => events.push(event);
+    const reply = {
+      type: "item-added",
+      key: "reply",
+      content: { kind: "agent", streaming: false, text: "same" },
+    } as const;
+    const tool = {
+      type: "item-added",
+      key: "tool",
+      content: { kind: "tool", status: "running", tool: { kind: "command", output: null } },
+    } as const;
+    output.report(reply, send);
+    output.report(tool, send);
+    expect(events).toEqual([
+      { ...reply, content: { ...reply.content, streaming: true, text: "sam" } },
+      tool,
+    ]);
+    output.report(
+      {
+        ...reply,
+        key: "next",
+        content: { ...reply.content, text: matches ? token.slice(1) + "." : "next." },
+      },
+      send,
+    );
+    expect(events[2]).toEqual({
+      ...reply,
+      type: "item-changed",
+      content: { ...reply.content, text: matches ? "sam[secret]" : "same" },
+    });
+    expect(events[3]).toMatchObject({ content: { text: matches ? "[secret]." : "next." } });
+  },
+);
+
+test.each([false, true])(
+  "a command finishes before its output suffix resolves, match %s",
+  (matches) => {
+    const token = "o" + "x".repeat(42);
+    const output = new CodexOutput(token);
+    const events: AdapterEvent[] = [];
+    const send = (event: AdapterEvent) => events.push(event);
+    const tool = {
+      kind: "command",
+      command: "two",
+      output: "two",
+      outputTruncated: false,
+      exitCode: 0,
+    };
+    const completed = {
+      type: "item-changed",
+      key: "two",
+      content: { kind: "tool", status: "done", duration: 5, tool },
+    } as const;
+    output.report(completed, send);
+    expect(events).toEqual([
+      {
+        ...completed,
+        outputPending: true,
+        content: { ...completed.content, tool: { ...tool, output: "tw" } },
+      },
+    ]);
+    output.report(
+      {
+        type: "item-added",
+        key: "next",
+        content: {
+          kind: "agent",
+          streaming: false,
+          text: matches ? token.slice(1) + "." : "next.",
+        },
+      },
+      send,
+    );
+    expect(events[1]).toEqual({
+      ...completed,
+      content: { ...completed.content, tool: { ...tool, output: matches ? "tw[secret]" : "two" } },
+    });
+    expect(events[2]).toMatchObject({ content: { text: matches ? "[secret]." : "next." } });
+  },
+);
