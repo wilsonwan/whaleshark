@@ -509,21 +509,41 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-browser-act"(player, tools) {
+    await tools.call("find_tools", { query: "browser_read browser_act" });
+    const read = await tools.call("browser_read", { part: "outline" }, { redacted: true });
+    let outcome = read;
+    if (read.kind === "result" && !read.isError) {
+      const { document, items } = JSON.parse(read.text) as {
+        document: string;
+        items: { ref: string; role: string }[];
+      };
+      const ref = items.find((item) => item.role === "button")?.ref;
+      outcome = await tools.call(
+        "browser_act",
+        { action: "click", document, ref },
+        { redacted: true },
+      );
+    }
+    await say(player, describeOutcome(outcome));
+    await player.emit(done);
+  },
+
   async "tools-all"(player, tools) {
     for (const query of [
-      "browser_read show_page ask_for_secret settings_read settings_update",
+      "browser_read browser_act show_page ask_for_secret settings_read settings_update",
       "agent_list project_list worktree_list session_move_to_worktree",
       "session_list session_search session_read session_wait session_start",
-      "session_send session_stop session_update session_set_model",
-      "session_queue session_unqueue session_answer",
+      "session_send session_stop session_update session_set_model session_answer",
       "subagent schedule",
       "pull_request",
       "issue ci",
-      "terminal",
+      "terminal queue unqueue",
     ])
       await tools.call("find_tools", { query });
 
     await tools.call("browser_read");
+    await tools.call("browser_act", {});
     await tools.call("show_message", { text: "Hello" });
     await tools.call("keep_working", { reason: holdReason, minutes: 0 });
     await tools.call("show_page", { title: "Example", html: "<p>Hello</p>" });
