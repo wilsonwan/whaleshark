@@ -2,7 +2,7 @@ import { TokenStore } from "../apps/server/src/tools/tokens.ts";
 import { hash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
+import fs, { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
 import {
   start,
@@ -21,6 +21,7 @@ useSessionServers();
 test.each([
   "pi",
   "timeout",
+  "ended",
   "unexpected",
   "early",
   "setup",
@@ -39,9 +40,12 @@ test.each([
       await writeFile(join(home, "mcp.json"), '{"mcpServers":{"whaleshark":{}}}');
     if (setup === "disabled")
       await writeFile(join(home, "settings.json"), '{"extensions":["-builtin:mcp"]}');
-    const server = await start(setup.startsWith("pi") ? setup : "pi", {
-      PI_CODING_AGENT_SESSION_DIR: store,
-    });
+    const server = await start(
+      setup === "timeout" ? "titles-held" : setup.startsWith("pi") ? setup : "pi",
+      {
+        PI_CODING_AGENT_SESSION_DIR: store,
+      },
+    );
     const view = new CheckView(setup === "chosen" ? "other/reason/v2" : undefined);
     const connection = await connectToServer(socketPath, view, "pi-tools");
     const { client } = connection;
@@ -69,6 +73,12 @@ test.each([
             "lost contact\n" + issued.token + " " + dummy + " " + issued.token + "x".repeat(210),
           );
       });
+      if (setup === "ended") {
+        const original = fs.open;
+        vi.spyOn(fs, "open").mockImplementation((path, ...args) =>
+          original(String(path).startsWith("/proc/") ? join(root, "gone") : path, ...args),
+        );
+      }
       const run = exercisePiTools(
         { client, view },
         {
@@ -87,6 +97,10 @@ test.each([
         return;
       }
       const inspect = await run;
+      if (setup === "timeout") {
+        expect(lines).toContain("Passed session processes");
+        await writeFile(join(home, "release-title"), "");
+      }
       if (setup === "chosen") {
         const sessions = (await client.call("directory.subscribe", {})).entities.filter(
           (e) => e.kind === "session",
@@ -145,6 +159,13 @@ test.each([
         return;
       }
       await inspect();
+      if (setup === "ended") {
+        expect(lines).toContain(
+          "Session processes unverified: 0 of 2 inspected, the others had ended",
+        );
+        expect(lines).not.toContain("Passed session processes");
+        return;
+      }
       for (const name of ["session processes", "session count", "storage", "logs", "configuration"])
         expect(lines).toContain("Passed " + name);
       if (setup === "timeout") {
@@ -198,6 +219,7 @@ test.each([
         new Error("storage: Issued tool token in marker, field message.content[0].other."),
       );
     } finally {
+      vi.restoreAllMocks();
       connection.close();
       if (server.child.exitCode === null) await stop(server);
     }
@@ -242,17 +264,7 @@ test("Pi requires two distinct grants and checks arguments and environment by va
   expect(log.count).toBe(1);
   await expect(checkPiProcesses(dataDir, log, root)).rejects.toThrow("Missing issued token hashes");
   log.observer.receive(tokens.issue("b", 0).grant.hash.toString("hex"));
-  await mkdir(join(dataDir, "agents"), { recursive: true });
-  for (const pid of [1, 2]) {
-    await mkdir(join(root, String(pid)));
-    await writeFile(join(dataDir, "agents", String(pid)), JSON.stringify({ pid, start: "100" }));
-    await writeFile(
-      join(root, String(pid), "stat"),
-      pid + " (pi) S 0 " + pid + " " + "0 ".repeat(16) + "100",
-    );
-    for (const part of ["cmdline", "environ"])
-      await writeFile(join(root, String(pid), part), randomBytes(32).toString("base64url"));
-  }
+  await makeProcesses();
   await checkPiProcesses(dataDir, log, root);
   for (const part of ["cmdline", "environ"]) {
     const file = join(root, "2", part);
@@ -265,4 +277,79 @@ test("Pi requires two distinct grants and checks arguments and environment by va
   expect(() =>
     log.inspect("/scratch/" + one.token, JSON.stringify({ [one.token]: one.token })),
   ).toThrow(new Error("Issued tool token in [hidden], field [hidden]."));
+});
+
+async function makeProcesses() {
+  await mkdir(join(dataDir, "agents"), { recursive: true });
+  for (const pid of [2, 3]) {
+    await mkdir(join(root, String(pid)));
+    await writeFile(
+      join(dataDir, "agents", String(pid)),
+      JSON.stringify({ pid, group: pid, start: "100" }),
+    );
+    await writeFile(
+      join(root, String(pid), "stat"),
+      pid + " (pi) S 0 " + pid + " " + "0 ".repeat(16) + "100",
+    );
+    for (const part of ["cmdline", "environ"])
+      await writeFile(join(root, String(pid), part), randomBytes(32).toString("base64url"));
+  }
+}
+
+test.each([
+  "removed record",
+  "gone process",
+  "zombie",
+  "changed start",
+  "exit during read",
+  "gone during read",
+  "title helper",
+])("Pi leaves a short inspection unverified for a %s", async (scenario) => {
+  await makeProcesses();
+  const log = new PiCheckLog();
+  log.observer.receive(hash("sha256", "a"));
+  log.observer.receive(hash("sha256", "b"));
+  const record = join(dataDir, "agents", "2");
+  const proc = join(root, "2");
+  const stat = join(proc, "stat");
+  const zombie = "2 (pi) Z 0 2 " + "0 ".repeat(16) + "100";
+  const original = fs.open;
+  const spy = vi.spyOn(fs, "open").mockImplementation(async (path, ...args) => {
+    if (scenario === "removed record" && path === record) await unlink(record);
+    if (scenario === "gone during read" && path === join(proc, "environ")) {
+      await unlink(stat);
+      await unlink(path);
+    }
+    if (scenario === "exit during read" && path === join(proc, "environ")) {
+      await writeFile(stat, zombie);
+      await writeFile(path, "");
+    }
+    return original(path, ...args);
+  });
+  try {
+    if (scenario === "gone process") await unlink(stat);
+    if (scenario === "zombie") await writeFile(stat, zombie);
+    if (scenario === "changed start")
+      await writeFile(stat, "2 (pi) S 0 2 " + "0 ".repeat(16) + "101");
+    if (scenario === "title helper") await writeFile(join(proc, "cmdline"), "pi\0--no-session\0");
+    await expect(checkPiProcesses(dataDir, log, root)).resolves.toBe(
+      "Session processes unverified: 1 of 2 inspected, the others had ended",
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test.each(["record", "cmdline", "environ"])("Pi fails for an invalid live %s", async (part) => {
+  await makeProcesses();
+  const log = new PiCheckLog();
+  log.observer.receive(hash("sha256", "a"));
+  log.observer.receive(hash("sha256", "b"));
+  if (part === "record")
+    await writeFile(join(dataDir, "agents", "2"), JSON.stringify({ pid: 2, group: 2 }));
+  else if (part === "cmdline") await unlink(join(root, "2", part));
+  else await writeFile(join(root, "2", part), "");
+  await expect(checkPiProcesses(dataDir, log, root)).rejects.toThrow(
+    part === "record" ? "Invalid session process record" : "Unreadable process",
+  );
 });
