@@ -1,5 +1,5 @@
 import { Fish, Folder, Mic } from "lucide-react";
-import { useLayoutEffect, useState, useRef, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useState, useRef, type RefObject } from "react";
 import { findModel, keptLevel } from "../agent-line/choices";
 import { ModelPicker, ThinkingPicker } from "../agent-line/ModelPickers";
 import { Agents } from "../agents/Agents";
@@ -103,6 +103,34 @@ export function AgentPicker({
   );
 }
 
+function useRetryInputs(
+  draft: string,
+  project: string | null,
+  agent: string | null,
+  mode: StartRequest["mode"],
+  model: string | null,
+  level: string | null,
+  tree: ReturnType<typeof useWorktreeChoice>,
+  chips: ReturnType<typeof useDraft>["chips"],
+) {
+  return useMemo(
+    () =>
+      [
+        draft,
+        project,
+        agent,
+        mode,
+        model,
+        level,
+        tree.choice,
+        tree.connection,
+        tree.bases,
+        chips,
+      ] as const,
+    [draft, project, agent, mode, model, level, tree.choice, tree.connection, tree.bases, chips],
+  );
+}
+
 export function NewSessionView() {
   const source = useSource();
   const state = useSourceState();
@@ -158,24 +186,12 @@ export function NewSessionView() {
   const message = messageText(draft);
   const reason = blockedBy(chips, chosenAgent?.capabilities);
   const tree = useWorktreeChoice(project, starting);
-  const retryInputs = [
-    draft,
-    project,
-    agent,
-    mode,
-    model,
-    level,
-    tree.choice,
-    tree.connection,
-    tree.bases,
-    chips,
-  ] as const;
+  const retryInputs = useRetryInputs(draft, project, agent, mode, model, level, tree, chips);
   const [retry, setRetry] = useState<{
     request: StartRequest;
     retryInputs: typeof retryInputs;
   } | null>(null);
-  if (retry && retryInputs.some((value, index) => !Object.is(value, retry.retryInputs[index])))
-    setRetry(null);
+  if (retry && retryInputs !== retry.retryInputs) setRetry(null);
   const canStart =
     live &&
     !activeRecording(inputs) &&
