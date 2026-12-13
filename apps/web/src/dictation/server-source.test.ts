@@ -1,7 +1,7 @@
 import { record } from "./record";
 import type { DictationState } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { readServer } from "../desktop/server";
+import { readServer, readOutcome } from "../desktop/server";
 import { appFailures } from "../sessions/project-actions";
 import { connectedState, fakeServer, onLocal } from "../test/server";
 import { chooseDictationSource } from "./choose";
@@ -245,7 +245,9 @@ describe("choosing the source", () => {
 test("a recording gets only its own events on its original connection through ended", async () => {
   const { fake, source } = await subscribed();
   const listener = vi.fn();
-  const begin = source.begin(listener);
+  const target = { project: "p1", agent: "fake" };
+  const begin = source.begin(listener, target);
+  expect(fake.requests[0]?.params).toStrictEqual(target);
   fake.emit({
     kind: "event",
     connection: 1,
@@ -265,6 +267,11 @@ test("a recording gets only its own events on its original connection through en
   expect(listener).toHaveBeenCalledWith(
     expect.objectContaining({ name: "dictation.text", data: piece }),
   );
+  const revision = { ...piece, text: "Revised" };
+  fake.emit({ kind: "event", connection: 1, name: "dictation.revised", data: revision });
+  expect(listener).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: "dictation.revised", data: revision }),
+  );
   const params = { dictation: "ours", seq: 0, pcm: "AAA=" };
   const audio = source.audio(params);
   expect(fake.requests.at(-1)).toMatchObject({ method: "dictation.audio", params });
@@ -282,13 +289,13 @@ test("a recording gets only its own events on its original connection through en
     data: { dictation: "ours", reason: "finished", message: null },
   });
   send(1, "ours");
-  expect(listener).toHaveBeenCalledTimes(2);
+  expect(listener).toHaveBeenCalledTimes(3);
 });
 
 test("a new connection drops a recording even if the next server reuses the id", async () => {
   const { fake, source } = await subscribed();
   const listener = vi.fn();
-  const begin = source.begin(listener);
+  const begin = source.begin(listener, {});
   fake.replyTo("dictation.begin", {
     outcome: "result",
     connection: 1,
@@ -322,6 +329,7 @@ async function capturing() {
     { ...source, microphone: { ...source.microphone, start } },
     {
       machine: "forge",
+      params: { project: "p1", agent: "fake" },
       started,
       ended,
       preview: vi.fn(),
@@ -352,7 +360,12 @@ test("a failed end alongside the begin reply releases the microphone and reports
   });
   await vi.advanceTimersByTimeAsync(0);
   expect(started).toHaveBeenCalledExactlyOnceWith("nano");
-  expect(ended).toHaveBeenCalledExactlyOnceWith("error", "Cannot load the engine");
+  expect(ended).toHaveBeenCalledExactlyOnceWith(
+    "error",
+    "Cannot load the engine",
+    undefined,
+    undefined,
+  );
   expect(release).toHaveBeenCalledOnce();
 });
 
@@ -376,6 +389,8 @@ test.each(["begin", "outstanding", "next"])(
     expect(ended).toHaveBeenCalledExactlyOnceWith(
       "error",
       "Lost the connection to forge. Dictation stopped.",
+      undefined,
+      undefined,
     );
     expect(release).toHaveBeenCalledOnce();
   },
@@ -432,7 +447,7 @@ test("cloud actions send only the requested settings and never repeat a key or c
 test("only the current recording receives a fallback notice", async () => {
   const { fake, source } = await subscribed();
   const listener = vi.fn();
-  const begin = source.begin(listener);
+  const begin = source.begin(listener, {});
   fake.replyTo("dictation.begin", {
     outcome: "result",
     connection: 1,
@@ -475,4 +490,203 @@ test("older servers receive local changes only", async () => {
   void source.configure({ model: "cohere-2" });
   expect(fake.waiting()).toEqual(["dictation.configure"]);
   expect(fake.requests[0]?.params).toStrictEqual({ model: "cohere-2" });
+});
+
+test.each([true, false])(
+  "clean-up alone can be switched either way with cloud support %s",
+  async (supported) => {
+    const { source, fake } = await subscribed(machineState(supported ? {} : { cloud: undefined }));
+    for (const cleanUp of [true, false]) {
+      const saving = source.configure({ cleanUp });
+      expect(fake.requests[0]?.params).toStrictEqual({ cleanUp });
+      fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
+      expect((await saving).ok).toBe(true);
+    }
+  },
+);
+
+describe("per-machine word lists", () => {
+  const entry = { term: "Alpha", id: "shared", heardAs: ["Al pha"], updated: 10 };
+  const project = "p1";
+  const result = { project, limit: 500 as const, terms: [entry] };
+  const change = {
+    kind: "event",
+    connection: 1,
+    name: "dictation.wordListChanged",
+    data: { project },
+  } as const;
+
+  test("only active lists are read, readers share a pending request and changes coalesce", async () => {
+    const { source, fake } = await subscribed();
+    const first = source.wordList(project);
+    const second = source.wordList(project);
+    expect(fake.waiting()).toEqual([]);
+    const update = vi.fn();
+    const stop = first.subscribe(update);
+    const other = second.subscribe(vi.fn());
+    expect(fake.requests.map((request) => request.params)).toEqual([{ project }]);
+    fake.emit(change);
+    fake.emit(change);
+    expect(fake.waiting()).toEqual(["dictation.wordList"]);
+    fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { ...result, terms: [] },
+    });
+    await flush();
+    expect(update).not.toHaveBeenCalled();
+    expect(second.snapshot()).toBeNull();
+    expect(fake.waiting()).toEqual(["dictation.wordList"]);
+    fake.replyTo("dictation.wordList", { outcome: "result", connection: 1, result });
+    await flush();
+    expect(update).toHaveBeenCalledOnce();
+    expect(first.snapshot()).toEqual({ ok: true, value: result });
+    stop();
+    expect(second.snapshot()).toBe(first.snapshot());
+    fake.emit({ ...change, connection: 2 });
+    fake.emit({ ...change, data: { project: null } });
+    expect(fake.waiting()).toEqual([]);
+    fake.emit(change);
+    expect(fake.waiting()).toEqual(["dictation.wordList"]);
+    other();
+    expect(second.snapshot()).toBeNull();
+    fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { ...result, terms: [] },
+    });
+    await flush();
+    fake.emit(change);
+    expect(second.snapshot()).toBeNull();
+    expect(fake.waiting()).toEqual([]);
+  });
+
+  test("matching ids on two machines never share snapshots, pending replies or changes", async () => {
+    const first = await subscribed();
+    const second = await subscribed();
+    const left = first.source.wordList(project);
+    const right = second.source.wordList(project);
+    const stop = left.subscribe(vi.fn());
+    const off = right.subscribe(vi.fn());
+    stop();
+    first.fake.emit(change);
+    const again = left.subscribe(vi.fn());
+    first.fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { ...result, terms: [] },
+    });
+    second.fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { ...result, terms: [{ ...entry, term: "Other" }] },
+    });
+    await flush();
+    expect(left.snapshot()).toBeNull();
+    expect(first.fake.waiting()).toEqual(["dictation.wordList"]);
+    expect(second.fake.waiting()).toEqual([]);
+    first.fake.replyTo("dictation.wordList", { outcome: "result", connection: 1, result });
+    await flush();
+    expect(left.snapshot()).toEqual({ ok: true, value: result });
+    expect(right.snapshot()).toMatchObject({ value: { terms: [{ id: entry.id, term: "Other" }] } });
+    again();
+    off();
+  });
+
+  test("read failures, mismatched projects, retries and stale replies after reconnect", async () => {
+    const { source, fake } = await subscribed();
+    const list = source.wordList(null);
+    const stop = list.subscribe(vi.fn());
+    expect(fake.requests[0]?.params).toStrictEqual({ project: null });
+    fake.replyTo("dictation.wordList", {
+      outcome: "error",
+      code: "unknown_method",
+      message: "Update",
+    });
+    await flush();
+    expect(list.snapshot()).toEqual({
+      ok: false,
+      failure: { code: "unknown_method", message: "Update" },
+    });
+    list.refresh();
+    fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { ...result, terms: [] },
+    });
+    await flush();
+    expect(list.snapshot()).toEqual({ ok: false, failure: { message: appFailures.invalid } });
+    list.refresh();
+    fake.setState(withDictation(2));
+    fake.replyTo("dictation.subscribe", {
+      outcome: "result",
+      connection: 2,
+      result: machineState(),
+    });
+    await flush();
+    expect(fake.waiting()).toEqual(["dictation.wordList", "dictation.wordList"]);
+    fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 1,
+      result: { project: null, limit: 500, terms: [] },
+    });
+    await flush();
+    expect(list.snapshot()).toBeNull();
+    fake.replyTo("dictation.wordList", {
+      outcome: "result",
+      connection: 2,
+      result: { project: null, limit: 500, terms: [entry] },
+    });
+    await flush();
+    expect(list.snapshot()).toMatchObject({ ok: true, value: { terms: [entry] } });
+    list.refresh();
+    source.close();
+    await flush();
+    expect(list.snapshot()).toMatchObject({ ok: false });
+    stop();
+  });
+
+  test("writes send the specified fields and return the server result or failure", async () => {
+    const { source, fake } = await subscribed();
+    const add = { term: entry.term, heardAs: entry.heardAs, project };
+    const update = { id: entry.id, heardAs: [] };
+    const append = { project, term: entry.term, heardAs: entry.heardAs[0]! };
+    const remove = { id: entry.id };
+    const adding = source.addTerm(add);
+    const editing = source.updateTerm(update);
+    const learning = source.addHeardAs(append);
+    const deleting = source.removeTerm(remove);
+    expect(fake.requests.map(({ method, params }) => [method, params])).toEqual([
+      ["dictation.addTerm", add],
+      ["dictation.updateTerm", update],
+      ["dictation.addHeardAs", append],
+      ["dictation.removeTerm", remove],
+    ]);
+    fake.replyTo("dictation.addTerm", { outcome: "result", connection: 1, result: entry });
+    fake.replyTo("dictation.updateTerm", { outcome: "error", code: "not_found", message: "Gone" });
+    fake.replyTo("dictation.addHeardAs", { outcome: "result", connection: 1, result: entry });
+    await flush();
+    fake.setState(withDictation(2));
+    fake.replyTo("dictation.removeTerm", { outcome: "result", connection: 1, result: {} });
+    expect(await adding).toEqual({ ok: true, value: entry });
+    expect(await editing).toEqual({ ok: false, failure: { message: "Gone", code: "not_found" } });
+    expect(await learning).toEqual({ ok: true, value: entry });
+    expect(await deleting).toMatchObject({ ok: false, failure: { code: "connection_lost" } });
+  });
+
+  test("a fully escaped list with maximum-length ids, terms and spellings fits one reply", () => {
+    const terms = Array.from({ length: 500 }, (_, i) => ({
+      id: String(i).padStart(200, "界"),
+      term: String(i).padStart(64, "語"),
+      heardAs: Array.from({ length: 8 }, (_, j) => String(8 * i + j).padStart(64, "字")),
+      updated: i,
+    }));
+    const reply = { outcome: "result", connection: 1, result: { project, terms, limit: 500 } };
+    const escaped = JSON.stringify(reply).replace(
+      /[界語字]/gu,
+      (character) => "\\u" + character.charCodeAt(0).toString(16),
+    );
+    expect(escaped.length).toBeLessThan(3 * 1024 * 1024);
+    expect(readOutcome("dictation.wordList", JSON.parse(escaped))).toEqual(reply);
+  });
 });

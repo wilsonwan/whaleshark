@@ -16,6 +16,7 @@ export type SettingsPage =
   | "connections"
   | "projects"
   | "dictation"
+  | "word-list"
   | "agents";
 
 /** Where the Add project dialog was opened from: the Projects page, or anywhere else. */
@@ -28,6 +29,7 @@ export interface Overlays {
   fileMode: boolean;
   /** The settings page shown, or null when the settings window is closed. */
   settings: SettingsPage | null;
+  wordList?: { machine: string; project: string | null; route: string | undefined };
   /** Where the Add project dialog was opened from, or null when it is closed. */
   addProject: AddProjectFrom | null;
   /** A project the Projects page brings into view once it lists it. */
@@ -136,13 +138,17 @@ export function openSettings(page: SettingsPage) {
   publish({ ...closed, settings: page });
 }
 
+export function openWordList(machine: string, project: string | null, route: string | undefined) {
+  publish({ ...closed, settings: "word-list", wordList: { machine, project, route } });
+}
+
 export function showSettingsPage(page: SettingsPage) {
   if (current.settings !== null && current.settings !== page)
-    publish({ ...current, settings: page });
+    publish({ ...closed, settings: page });
 }
 
 export function closeSettings() {
-  if (current.settings !== null) publish({ ...current, settings: null, reveal: null });
+  if (current.settings !== null) publish(closed);
 }
 
 /**
