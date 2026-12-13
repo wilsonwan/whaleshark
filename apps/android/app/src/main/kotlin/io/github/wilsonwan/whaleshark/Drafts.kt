@@ -60,6 +60,12 @@ internal class Drafts {
     private var entries by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     val warnings = mutableStateMapOf<DraftKey, String>()
     private val empty = Draft()
+    private val newEdits = mutableMapOf<String, Long>()
+
+    fun editVersion(key: DraftKey) = newEdits[key.machine] ?: 0L
+
+    fun protected(key: DraftKey) = reserved(key) || sending(key) || starts.any { it.protects(key) }
+
     private val starts = mutableStateListOf<Start>()
     private var reserved by mutableStateOf(emptySet<DraftKey>())
     private var sending by mutableStateOf(emptySet<DraftKey>())
@@ -121,6 +127,7 @@ internal class Drafts {
             .forEach { it.chips.forEach(UploadChip::discard) }
         entries = entries.filterKeys { it.machine != id }
         warnings.keys.removeAll { it.machine == id }
+        newEdits.remove(id)
     }
 
     operator fun set(key: DraftKey, draft: Draft) {
@@ -140,6 +147,7 @@ internal class Drafts {
                 else -> next + (key to draft)
             }
         this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
+        if (key.session == null) newEdits[key.machine] = editVersion(key) + 1
         entries = updated
     }
 }

@@ -41,6 +41,7 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    val forge = ForgeNavigation(this)
     val archives = ArchivedSessions(this)
     val fileRequests = FileRequests(clock)
     val rowActions = RowActions(this)
