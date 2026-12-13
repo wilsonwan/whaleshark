@@ -1,0 +1,291 @@
+package io.github.wilsonwan.whaleshark
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.watch.HOUR
+import io.github.wilsonwan.whaleshark.watch.NoticeDelivery
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = ScriptedApp::class)
+class NoticesTest {
+    @get:Rule val storage = TemporaryFolder()
+    private val app
+        get() = RuntimeEnvironment.getApplication() as ScriptedApp
+
+    private val manager
+        get() = app.getSystemService(NotificationManager::class.java)
+
+    private val active
+        get() = manager.activeNotifications
+
+    private val notices
+        get() = app.watch.notices
+
+    private val row =
+        EntityData.Session(
+            "p",
+            "agent",
+            "private title",
+            SessionState.NEEDS_YOU,
+            1,
+            1,
+            SessionRequest("r", "approval", 1, 1),
+            null,
+            null,
+            unread = true,
+        )
+
+    private fun snapshot(session: String, data: EntityData.Session = row) =
+        DirectorySnapshot(
+            Cursor("epoch", 1),
+            listOf(
+                    Entity("p", 1, EntityData.Project("private project", "/home", null)),
+                    Entity(session, 1, data),
+                )
+                .associateBy { it.key },
+        )
+
+    private fun post(
+        session: String,
+        cause: String = "finished",
+        machine: String = "m",
+        screen: NoticeDestination? = null,
+    ) =
+        notices.show(
+            machine,
+            "private machine",
+            snapshot(session),
+            SessionNotice("$cause-$session", session, cause, NoticeRequest("r", "approval"), 1),
+            NoticeDelivery.ALERT,
+            screen,
+        )
+
+    private fun redacted(notification: Notification) {
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        val public = checkNotNull(notification.publicVersion)
+        assertTrue(public.actions.isNullOrEmpty())
+        assertEquals("Whaleshark", public.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertFalse(public.extras.toString().contains("private"))
+        assertFalse(notification.allowSystemGeneratedContextualActions)
+    }
+
+    @Test
+    fun channelsCausesActionsPrivacyAndTaps() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        for ((id, importance) in
+            mapOf("background" to 2, "turns" to 3, "needs-you" to 4)) assertEquals(
+            importance,
+            manager.getNotificationChannel(id).importance,
+        )
+        post("s", "other")
+        post("s", screen = NoticeDestination("m", "s"))
+        assertTrue(active.isEmpty())
+        val intents = mutableSetOf<android.app.PendingIntent>()
+        for (cause in listOf("needs-you", "finished", "failed")) {
+            post("s", cause)
+            assertEquals(2, active.size)
+            active.forEach { redacted(it.notification) }
+            val notification = active.single { it.id == 1 }.notification
+            assertEquals(if (cause == "needs-you") "needs-you" else "turns", notification.channelId)
+            assertEquals(1L, notification.`when`)
+            val tap = notification.contentIntent
+            assertTrue(tap.isImmutable)
+            assertEquals(NoticeDestination("m", "s"), shadowOf(tap).savedIntent.opening()?.target)
+            intents.add(tap)
+        }
+        post("s", machine = "another")
+        intents.add(
+            active
+                .single { it.tag == NoticeDestination("another", "s").tag }
+                .notification
+                .contentIntent
+        )
+        assertEquals(2, intents.size)
+        assertNull(
+            Intent(app, MainActivity::class.java)
+                .putExtra("machine", "m")
+                .putExtra("session", "s")
+                .opening()
+        )
+        val ongoing = notices.ongoing(Ongoing(2, listOf("private machine")), "run")
+        redacted(ongoing)
+        assertNull(ongoing.deleteIntent)
+        assertTrue(ongoing.actions.single().actionIntent.isImmutable)
+        assertEquals("Stop watching", ongoing.actions.single().title)
+        assertEquals("run", shadowOf(ongoing.actions.single().actionIntent).savedIntent.identifier)
+        assertTrue(ShadowLog.getLogsForTag("WhalesharkWatch").none { it.msg.contains("private") })
+        notices.retain(emptySet())
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun capSummaryRecreationReadAndDismissal() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        repeat(24) { post("s$it") }
+        assertEquals(24, active.count { it.id == 1 })
+        post("s24")
+        assertEquals(24, active.count { it.id == 1 })
+        assertFalse(active.any { it.tag == NoticeDestination("m", "s0").tag })
+        val summary = active.single { it.id == 3 }.notification
+        assertEquals(6, summary.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size)
+        val restored = Notices(app)
+        val last = active.single { it.tag == NoticeDestination("m", "s24").tag }
+        restored.dismiss(shadowOf(last.notification.deleteIntent).savedIntent.identifier)
+        assertEquals(23, active.count { it.id == 1 })
+        restored.reconcile(
+            "m",
+            snapshot("s1", row.copy(state = SessionState.WORKING, snoozedUntil = 20)),
+        )
+        assertEquals(2, active.size)
+        restored.reconcile("m", snapshot("s1", row.copy(unread = false)))
+        assertTrue(active.isEmpty())
+        post("s", "needs-you")
+        notices.reconcile("m", snapshot("s", row.copy(request = null)))
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun markedTextStaysWhole() {
+        val whale = "🐳"
+        assertEquals(whale.repeat(100), noticeText(whale.repeat(100)))
+        assertEquals(whale.repeat(99) + "…", noticeText(whale.repeat(101)))
+        assertEquals("x".repeat(88) + "…", noticeText("x".repeat(88) + "\u202e"))
+        val marked = noticeText("\u202e" + "x".repeat(2000))
+        assertTrue(marked.startsWith("hidden character U+202E"))
+        assertEquals(100, marked.length)
+        assertEquals(200, noticeText("x".repeat(201), 200).length)
+        assertNotEquals(NoticeDestination("a", "bc").tag, NoticeDestination("ab", "c").tag)
+    }
+
+    @Test
+    fun restartRecordsAreBoundedAndIndependent() {
+        val folder = storage.root
+        val files = WatchFiles(folder, 1)
+        val records =
+            (0 until 32).associate { it.toString().padStart(128, '\u0000') to it.toLong() }
+        files.save(records)
+        assertEquals(records, files.restore(31))
+        assertThrows(IllegalArgumentException::class.java) { files.save(records + ("x" to null)) }
+        for (id in listOf("", "a".repeat(129))) assertThrows(IllegalArgumentException::class.java) {
+            files.save(mapOf(id to null))
+        }
+        val flags = WatchFlags(true, 99, 5)
+        files.save(flags)
+        files.save(emptyMap())
+        assertEquals(flags, files.flags(5))
+        assertFalse(flags.canWarn(HOUR + 4))
+        assertTrue(flags.canWarn(HOUR + 5))
+        assertEquals(flags.copy(warned = null), WatchFiles(folder, 2).flags(0))
+        for (size in listOf(1, 32768, 32769)) {
+            val file = File(folder, "watch-links")
+            file.writeBytes(ByteArray(size))
+            assertTrue(files.restore(31).isEmpty())
+            assertFalse(file.exists())
+        }
+        for (size in listOf(1, 64, 65)) {
+            val file = File(folder, "watch-settings")
+            file.writeBytes(ByteArray(size))
+            assertEquals(WatchFlags(), files.flags(1))
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test
+    fun coldAndWarmTapsUseOnlyThePrivateAlias() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        post("s")
+        val cold = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
+        val controller =
+            org.robolectric.Robolectric.buildActivity(MainActivity::class.java, cold).create()
+        try {
+            assertEquals(NoticeDestination("m", "s"), app.watch.opening.value?.target)
+            assertTrue(active.isEmpty())
+            app.watch.opening.value = null
+            controller.newIntent(
+                Intent(app, MainActivity::class.java).putExtras(checkNotNull(cold.extras))
+            )
+            assertNull(app.watch.opening.value)
+            controller.newIntent(Intent(cold).putExtra("session", "x".repeat(201)))
+            assertNull(app.watch.opening.value)
+            post("second")
+            val warm = shadowOf(active.single { it.id == 1 }.notification.contentIntent).savedIntent
+            controller.newIntent(warm)
+            assertEquals(NoticeDestination("m", "second"), app.watch.opening.value?.target)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun blockedChannelDoesNotStopOtherAlertsOrEnterTheSummary() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val channel = manager.getNotificationChannel("needs-you")
+        channel.importance = NotificationManager.IMPORTANCE_NONE
+        manager.createNotificationChannel(channel)
+        post("s", "needs-you")
+        assertTrue(active.isEmpty())
+        assertTrue(notices.allowed)
+        post("s2")
+        assertEquals(
+            1,
+            active
+                .single { it.id == 3 }
+                .notification
+                .extras
+                .getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.size,
+        )
+        notices.reconcile("m", snapshot("s2", row.copy(archivedAt = 10)))
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun oldSummaryCannotDismissReplacement() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fun deletion() =
+            shadowOf(active.single { it.id == 3 }.notification.deleteIntent).savedIntent
+        post("s")
+        val old = deletion()
+        notices.retain(emptySet())
+        post("s", "failed")
+        NoticeDismissed().onReceive(app, old)
+        assertEquals("failed-s", active.single { it.id == 1 }.notification.extras.getString("id"))
+        post("other")
+        val overlapping = deletion()
+        post("s", "finished")
+        NoticeDismissed().onReceive(app, overlapping)
+        assertEquals("finished-s", active.single { it.id == 1 }.notification.extras.getString("id"))
+        NoticeDismissed().onReceive(app, deletion())
+        assertTrue(active.isEmpty())
+    }
+
+    @Test
+    fun thirtyThreeValidRestartRecordsAreRejectedOnRead() {
+        val file = File(storage.root, "watch-links")
+        java.io.DataOutputStream(file.outputStream()).use { data ->
+            data.writeInt(33)
+            repeat(33) {
+                val id = "machine-$it"
+                data.writeInt(id.length)
+                data.writeChars(id)
+                data.writeLong(-1)
+            }
+        }
+        assertTrue(WatchFiles(storage.root, 1).restore(0).isEmpty())
+        assertFalse(file.exists())
+    }
+}

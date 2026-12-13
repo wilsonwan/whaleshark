@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
+  entityListSchema,
   itemExamples,
   timelineItemSchema,
   type Entity,
@@ -691,6 +692,26 @@ describe("approvals through the directory", () => {
     return context;
   }
 
+  test("compact linked sessions show the same archive, parent and limit state", async () => {
+    const pullRequest = {
+      number: 42,
+      state: "open",
+      checks: "none",
+      pending: 0,
+      failed: 0,
+      watch: null,
+    };
+    const read = async (fields: object) => {
+      const [session] = entityListSchema.parse([
+        sessionEntity("s1", 1, { pullRequest, ...fields }),
+      ]);
+      const { source } = await withEntities(session!);
+      return source.getState()!.sessions[0]!;
+    };
+    const row = await read({});
+    expect(row).toMatchObject({ archivedAt: null, parent: null, pullRequest });
+    expect(row).toStrictEqual(await read({ parent: null, limitWait: null, archivedAt: null }));
+  });
   test("a needs-you session holds its request summary, its agent and its mode", async () => {
     const { source } = await withEntities(
       sessionEntity("s1", 1, { state: "needs-you", request: summary("approval"), mode: "ask" }),

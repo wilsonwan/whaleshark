@@ -199,6 +199,7 @@ val robolectricAndroidAll = configurations.create("robolectricAndroidAll") { isT
 dependencies {
     implementation(project(":connection"))
     implementation(project(":sessions"))
+    implementation(project(":watch"))
     implementation(project(":setup"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

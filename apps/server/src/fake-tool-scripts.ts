@@ -418,6 +418,16 @@ export const toolScripts: Record<string, ToolScript> = {
     await player.emit(done);
   },
 
+  async "tools-forge-watch"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_watch" });
+    await tools.call("pull_request_watch", { on: true });
+    await player.emit(done);
+  },
+  async "tools-forge-unwatch"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_watch" });
+    await tools.call("pull_request_watch", { on: false });
+    await player.emit(done);
+  },
   async "tools-forge-merge"(player, tools) {
     await tools.call("find_tools", { query: "pull_request_merge" });
     await tools.call("pull_request_merge", { number: 42, method: "squash" });

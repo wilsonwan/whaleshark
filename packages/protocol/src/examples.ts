@@ -301,7 +301,7 @@ const listedSession = (
   seq: number,
   id: string,
   state: string,
-  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest", unknown>>,
+  fields: Partial<Record<keyof typeof listFields | "worktree" | "pullRequest" | "parent", unknown>>,
   title = "",
 ) => ({
   ...session(seq, id, state, 1765451100000),
@@ -565,7 +565,15 @@ const directoryChanged = [
         "done",
         {
           pinnedAt: 1765451200000,
-          pullRequest: { number: 42, state: "draft", checks: "pending", failed: 0, pending: 1 },
+          parent: null,
+          pullRequest: {
+            number: 42,
+            state: "draft",
+            checks: "pending",
+            failed: 0,
+            pending: 1,
+            watch: { state: "on", wakes: 1 },
+          },
         },
         "Fix the build",
       ),
@@ -2382,6 +2390,21 @@ const timelineChanged = [
       },
     ],
   },
+  {
+    session: sessionId,
+    epoch,
+    previous: 78,
+    seq: 79,
+    items: [
+      {
+        ...envelope(79),
+        kind: "user",
+        automatic: "watch",
+        automaticId: "12",
+        text: "Pull request #12 needs attention (watching is on; wake 1 of 5).",
+      },
+    ],
+  },
 ];
 
 const reading = {
@@ -3430,7 +3453,37 @@ const linkedPull = {
     truncated: false,
   },
 };
+const watchRepository = { forge: "github", owner: "acme", name: "widget" };
+const activeWatch = {
+  state: "on",
+  wakes: 1,
+  on: true,
+  by: "person",
+  since: 100,
+  lastWakeAt: 200,
+  pending: 0,
+};
+const pullWatch = {
+  params: [true, false].map((on) => ({
+    session: sessionId,
+    repository: watchRepository,
+    number: 12,
+    on,
+  })),
+  result: [
+    { watch: activeWatch },
+    { watch: null },
+    ...["rate-limited", "signed-out", "unavailable"].map((reason) => ({
+      watch: { ...activeWatch, by: "agent", state: "paused", reason, until: 300 },
+    })),
+    ...["five-wakes", "merged", "closed"].map((reason) => ({
+      watch: { ...activeWatch, on: false, state: "stopped", reason, wakes: 5 },
+    })),
+  ],
+};
 const pullReading = {
+  linkedRepository: watchRepository,
+  watch: activeWatch,
   branch: "topic",
   upstream: true,
   suggestedBase: "main",
@@ -3441,7 +3494,15 @@ const pullGet = {
   params: [{ session: sessionId }],
   result: [
     pullReading,
-    { branch: null, upstream: false, repository: null, suggestedBase: null, pullRequest: null },
+    {
+      branch: null,
+      upstream: false,
+      repository: null,
+      suggestedBase: null,
+      pullRequest: null,
+      linkedRepository: null,
+      watch: null,
+    },
   ],
 };
 const pullRefresh = {
@@ -4120,6 +4181,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.resize", 770, terminalsResize.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
     ...requests("pullRequests.refresh", 1820, pullRefresh.params),
     ...requests("pullRequests.generate", 1840, pullGenerate.params),
@@ -4233,6 +4295,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(770, terminalsResize.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(3930, pullWatch.result),
+    refusal(
+      3939,
+      "pull_request_closed",
+      "This pull request is merged or closed, so it cannot be watched.",
+    ),
     ...replies(1810, pullGet.result),
     ...replies(1820, pullRefresh.result),
     ...replies(1840, pullGenerate.result),
@@ -5160,6 +5228,7 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,
   "pullRequests.refresh": pullRefresh,
   "pullRequests.generate": pullGenerate,

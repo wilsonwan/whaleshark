@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { pullRequestSummarySchema } from "./directory.ts";
+import { itemContentSchema } from "./timeline.ts";
+import { entityKinds, pullRequestSummarySchema } from "./directory.ts";
 import { encodeMessage } from "./messages.ts";
 import { methods } from "./methods.ts";
 import { pullRequestSchema } from "./pull-requests.ts";
@@ -75,7 +76,20 @@ const pullRequest = {
   checks,
 };
 const repository = { forge: "github", owner: "a".repeat(39), name: "a".repeat(100) };
+const watch = {
+  state: "paused",
+  reason: "rate-limited",
+  wakes: 5,
+  until: max,
+  lastWakeAt: max,
+  since: max,
+  by: "person",
+  pending: 50,
+  on: true,
+};
 const reading = {
+  linkedRepository: repository,
+  watch,
   pullRequest,
   branch: "🌊".repeat(4096),
   suggestedBase: '"'.repeat(255),
@@ -83,6 +97,65 @@ const reading = {
   upstream: false,
 };
 
+test("the linked session reads compact nullable fields and keeps future watch words", () => {
+  const schema = entityKinds.session.data;
+  const data = {
+    project: "p",
+    agent: "test",
+    title: "",
+    created: 1,
+    lastActivity: 1,
+    state: "working",
+    pullRequest: {
+      number: 42,
+      state: "draft",
+      checks: "none",
+      pending: 0,
+      failed: 0,
+      watch: { state: "next-state", reason: "another-reason", wakes: 5 },
+    },
+  };
+  expect(schema.parse(data)).toStrictEqual(
+    schema.parse({ ...data, parent: null, archivedAt: null, limitWait: null }),
+  );
+  expect(schema.parse(data).pullRequest?.watch).toEqual(data.pullRequest.watch);
+  expect(
+    schema.parse({ ...data, pullRequest: { ...data.pullRequest, watch: null } }).pullRequest?.watch,
+  ).toBeNull();
+});
+test("watch accepts only bounded targets, counts, times and canonical automatic numbers", () => {
+  const { params, result } = methods["pullRequests.watch"];
+  const valid = { session: "s".repeat(200), repository, number: 2147483647, on: false };
+  expect(params.parse(valid)).toEqual(valid);
+  for (const change of [
+    { session: "" },
+    { session: "s".repeat(201) },
+    { number: 0 },
+    { number: 2147483648 },
+    { number: 1.5 },
+    { on: "true" },
+    { repository: { ...repository, owner: "a".repeat(40) } },
+    { repository: { ...repository, name: "a".repeat(101) } },
+  ])
+    expect(params.safeParse({ ...valid, ...change }).success).toBe(false);
+  expect(result.parse({ watch })).toEqual({ watch });
+  expect(JSON.stringify(watch).length).toBeLessThan(1024);
+  for (const change of [
+    { state: "bad state" },
+    { reason: "a".repeat(17) },
+    { pending: 51 },
+    { wakes: 6 },
+    { until: max + 1 },
+    { since: -1 },
+    { lastWakeAt: 0.5 },
+  ])
+    expect(result.safeParse({ watch: { ...watch, ...change } }).success).toBe(false);
+  for (const automaticId of ["1", "2147483647", undefined, "0", "01", "-1", "1a", "2147483648"])
+    expect(
+      itemContentSchema.safeParse({ kind: "user", text: "x", automatic: "watch", automaticId })
+        .success,
+    ).toBe(automaticId === "1" || automaticId === "2147483647");
+});
 test("the three largest replies stay below 2 MiB with escaping, multibyte text and all four counts", () => {
   const name = "🌊".repeat(200);
   const published = {

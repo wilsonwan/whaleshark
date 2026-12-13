@@ -1,0 +1,124 @@
+package io.github.wilsonwan.whaleshark.watch
+
+import io.github.wilsonwan.whaleshark.protocol.*
+
+const val HOUR = 3_600_000L
+
+fun DirectorySnapshot.sessionData(id: String) = session(id)?.data as? EntityData.Session
+
+fun watched(snapshot: DirectorySnapshot, wall: Long): Set<String> = buildSet {
+    for (entity in snapshot.entities.values) {
+        val row = entity.data as? EntityData.Session ?: continue
+        if (
+            row.archivedAt == null &&
+                (row.snoozedUntil ?: 0) <= wall &&
+                (row.state == SessionState.WORKING || row.state == SessionState.NEEDS_YOU)
+        )
+            add(entity.id)
+    }
+}
+
+class Watch {
+    var sessions: Set<String> = emptySet()
+        private set
+
+    var outage: Long? = null
+        private set
+
+    var pending = false
+        private set
+
+    private val settling = mutableSetOf<String>()
+    private var until: Long? = null
+    val deadline
+        get() = until ?: outage?.plus(HOUR)
+
+    val active
+        get() = pending || sessions.isNotEmpty()
+
+    val held
+        get() = active || until != null
+
+    fun restore(since: Long) {
+        pending = true
+        outage = since
+    }
+
+    fun clear() {
+        pending = false
+        sessions = emptySet()
+        outage = null
+        finish()
+    }
+
+    private fun finish() {
+        settling.clear()
+        until = null
+    }
+
+    fun disconnected(now: Long): Boolean {
+        finish()
+        if (!active) return false
+        val start = outage ?: now
+        outage = start
+        if (now - start < HOUR) return false
+        clear()
+        return true
+    }
+
+    fun connected(now: Long) {
+        if (now >= (until ?: Long.MAX_VALUE)) finish()
+        outage = null
+    }
+
+    fun update(snapshot: DirectorySnapshot, wall: Long, now: Long, drain: Boolean) {
+        connected(now)
+        pending = false
+        val next = watched(snapshot, wall)
+        if (next.isNotEmpty() || !drain || now >= (until ?: Long.MAX_VALUE)) finish()
+        else {
+            settling.addAll(sessions)
+            settling.removeAll {
+                val row = snapshot.sessionData(it)
+                row == null || row.archivedAt != null || (row.snoozedUntil ?: 0) > wall
+            }
+            if (settling.isEmpty()) finish() else if (until == null) until = now + 30_000
+        }
+        sessions = next
+    }
+
+    fun delivered(notice: SessionNotice, snapshot: DirectorySnapshot) {
+        if (notice.cause !in setOf("finished", "failed")) return
+        if ((snapshot.sessionData(notice.session)?.queue?.count ?: 0) == 0L)
+            settling.remove(notice.session)
+        if (settling.isEmpty()) finish()
+    }
+}
+
+fun SessionNotice.matches(row: EntityData.Session?): Boolean {
+    if (row == null || !row.unread || row.archivedAt != null) return false
+    return when (cause) {
+        "finished",
+        "failed" -> true
+        "needs-you" ->
+            row.state == SessionState.NEEDS_YOU &&
+                request != null &&
+                request?.id == row.request?.id &&
+                request?.kind == row.request?.kind
+        else -> false
+    }
+}
+
+fun SessionNotice.words() =
+    when (cause) {
+        "finished" -> "Finished"
+        "failed" -> "Failed"
+        else ->
+            when (request?.kind) {
+                "approval" -> "Needs you: Approval"
+                "trust" -> "Needs you: Trust"
+                "question" -> "Needs you: Question"
+                "secret" -> "Needs you: Secret"
+                else -> "Needs you"
+            }
+    }

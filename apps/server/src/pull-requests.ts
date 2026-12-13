@@ -4,6 +4,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { untilAborted } from "./forge-run.ts";
 import { privateDataPath } from "./files-call.ts";
 import { compareBranch } from "./pull-request-comparison.ts";
 import { proposalInput } from "./pull-request-input.ts";
@@ -80,6 +81,24 @@ function failure(error: unknown, prefix = ""): MethodError {
 
 export class PullRequests {
   #options: Options;
+  watchReading?: (id: string) => Pick<Reading, "watch" | "linkedRepository">;
+  onRefresh?: (id: string) => void;
+  async beforeWatch(id: string, signal: AbortSignal) {
+    const current = this.#running.get(id);
+    if (current)
+      await untilAborted(
+        (current.next ?? current).result.catch((error: unknown) => {
+          if (!(error instanceof MethodError)) throw error;
+        }),
+        signal,
+      );
+    signal.throwIfAborted();
+    this.watchRead(id);
+  }
+  watchRead(id: string) {
+    this.#last.delete(id);
+    this.#last.set(id, this.#options.clock.now());
+  }
   #generating = new Map<string, { params: Generate; result: Promise<Proposal> }>();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
@@ -233,6 +252,7 @@ export class PullRequests {
     const stored = sessions.pullRequest(session);
     const pull = stored?.pullRequest;
     const result = {
+      ...this.watchReading?.(session),
       branch,
       upstream: upstream !== null,
       repository,
@@ -260,6 +280,7 @@ export class PullRequests {
     }
 
     try {
+      this.onRefresh?.(session);
       const read = forges.request(location.folders);
       read.scrub = refresh.filter?.scrub;
       let link: Parameters<Sessions["link"]>[1];
@@ -282,7 +303,11 @@ export class PullRequests {
         const { forge, repository, head } = lookup;
         const found = await forge.findPullRequest(repository, head, read);
         if (!found || (refresh.recovery && (found.state === "closed" || found.state === "merged")))
-          return { ...result, pullRequest: sessions.pullRequest(session)?.pullRequest ?? null };
+          return {
+            ...result,
+            ...this.watchReading?.(session),
+            pullRequest: sessions.pullRequest(session)?.pullRequest ?? null,
+          };
         if (!refresh.recovery) {
           const current = await forges.locate({ session }, forges.request());
           if ((await forges.branch(current)) !== head) return this.#read(session);
@@ -296,13 +321,17 @@ export class PullRequests {
         };
       }
       if (refresh.replaced)
-        return { ...result, pullRequest: sessions.pullRequest(session)?.pullRequest ?? null };
+        return {
+          ...result,
+          ...this.watchReading?.(session),
+          pullRequest: sessions.pullRequest(session)?.pullRequest ?? null,
+        };
       if (refresh.filter) {
         const { linkedBy, checkedAt } = link.pullRequest;
         link.pullRequest = { ...refresh.filter.clean(link.pullRequest), linkedBy, checkedAt };
       }
       sessions.link(session, link);
-      return { ...result, pullRequest: link.pullRequest };
+      return { ...result, ...this.watchReading?.(session), pullRequest: link.pullRequest };
     } finally {
       const now = clock.now();
       for (const [id, end] of this.#last) {

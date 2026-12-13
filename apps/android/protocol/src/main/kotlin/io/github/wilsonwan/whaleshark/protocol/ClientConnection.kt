@@ -50,6 +50,8 @@ sealed interface CallFailure {
 class CallException(val failure: CallFailure) : Exception(failure.toString())
 
 sealed interface KnownEvent {
+    data class NotificationSent(val sent: SentNotification) : KnownEvent
+
     data class SetupChanged(val run: SetupRun) : KnownEvent
 
     data class SetupOutput(val output: SetupOutputEvent) : KnownEvent
@@ -63,6 +65,10 @@ internal typealias OutsideLock = () -> Unit
 
 private val eventReaders: Map<String, (Fields) -> KnownEvent> =
     mapOf(
+        "notifications.sent" to
+            { data ->
+                KnownEvent.NotificationSent(readSentNotification(data.json))
+            },
         "agents.setupChanged" to { KnownEvent.SetupChanged(readSetupChange(it.json)) },
         "agents.setupOutput" to { KnownEvent.SetupOutput(readSetupOutput(it.json)) },
         "timeline.changed" to { data -> KnownEvent.TimelineChanged(readTimelineChange(data.json)) },

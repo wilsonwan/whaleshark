@@ -59,7 +59,14 @@ test("publish commits every change, pushes, links once and restores the summary 
   expect(creates).toHaveLength(1);
   expect(JSON.parse(creates[0]!.input)).toEqual({ ...input, head: "topic", base: "main" });
   await server.waitForLog(/pullRequests.refresh .*\(publish\) ended with ok/);
-  const summary = { number: 42, state: "draft", checks: "none", pending: 0, failed: 0 };
+  const summary = {
+    number: 42,
+    state: "draft",
+    checks: "none",
+    pending: 0,
+    failed: 0,
+    watch: null,
+  };
   expect(
     peer.events.flatMap((event) =>
       event.name === "directory.changed"
@@ -160,6 +167,39 @@ test("a turn without an upstream never runs gh, and a missing gh only logs the f
   expect(gh.calls()).toEqual([]);
 });
 
+test("migration 28 backs up existing links and starts them with no watch", async () => {
+  const { env } = prepare();
+  mkdirSync(dataDir, { mode: 0o700 });
+  const old = await openStorage({
+    dataDir,
+    uid: process.getuid!(),
+    stopRequested: () => false,
+    migrations: migrations.slice(0, 27),
+  });
+  old.db.prepare("INSERT INTO projects(id,name,path) VALUES('p','project',?)").run(folder);
+  old.db.exec(`
+ INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq) VALUES ('s','p','fake','','idle',1,1,0);
+ INSERT INTO session_pull_requests(session_id,forge,host,owner,name,number,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+ VALUES ('s','github','github.com','acme','widget',42,'Title','open','topic','main','${sha}','{"summary":"none","counts":{"failed":0,"pending":0,"passed":0,"skipped":0},"items":[],"truncated":false}','branch',1,1);
+ `);
+  old.db.close();
+  await start("sessions", env);
+  const { client } = await connect();
+  expect(await client.call("pullRequests.get", { session: "s" })).toMatchObject({
+    watch: null,
+    pullRequest: { number: 42 },
+    linkedRepository: { owner: "acme" },
+  });
+  const files = readdirSync(old.backupsFolder);
+  expect(files).toEqual([expect.stringContaining("server-v27-")]);
+  const backup = new DatabaseSync(join(old.backupsFolder, files[0]!), { readOnly: true });
+  try {
+    expect(backup.prepare("SELECT number FROM session_pull_requests").get()?.number).toBe(42);
+    expect(() => backup.prepare("SELECT * FROM pull_request_watches")).toThrow();
+  } finally {
+    backup.close();
+  }
+});
 const linkVersion = migrations.find((m) => m.name === "link sessions to pull requests")!.number;
 
 test(`migration ${linkVersion} backs up version ${linkVersion - 1}, keeps both word lists and leaves sessions unlinked`, async () => {
