@@ -103,7 +103,8 @@ async function settled(client: ProtocolClient, session: string, from: number): P
   );
 }
 
-async function settledAnswering(
+async function settleScript(
+  script: string,
   client: ProtocolClient,
   session: string,
   from: number,
@@ -113,7 +114,7 @@ async function settledAnswering(
     async () => {
       const last = states(client, session, from).at(-1);
       if (last !== undefined && last !== "working" && last !== "needs-you") return true;
-      if (last === "needs-you") {
+      if (last === "needs-you" && script !== "withdraw" && script !== "flood-requests") {
         for (const item of await fetchAll(client, session)) {
           if (item.kind !== "request" || item.outcome !== "open") continue;
           const answer =
@@ -349,7 +350,9 @@ describe("before the state", () => {
         if (!running) throw new Error("The running subagent was missing");
         await client.client.call("sessions.stopSubagent", { session, item: running.id });
       }
-      await settledAnswering(client, session, from);
+      await settleScript(script, client, session, from);
+      if (script === "withdraw") expect(states(client, session, from).at(-1)).toBe("done");
+      if (script === "flood-requests") expect(states(client, session, from).at(-1)).toBe("error");
       const final = await fetchAll(client, session);
       const seq = Math.max(...final.map((item) => item.rev));
       const { before, after } = turnChanges(client, session, from, script);
