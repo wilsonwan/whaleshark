@@ -176,7 +176,31 @@ test("the history report names a tool beyond the turn limit", () => {
   expect(output).toContain('Dropped tool "read" × 1');
 });
 
-test.each(["pi", "pi-old", "negative", "chosen", "ignored", "queued", "reopen", "vision"])(
+const compactionCases = {
+  before: "before=missing",
+  after: "after=missing",
+  refused: "Nothing to compact",
+  idle: "Nothing to compact",
+  failed: "Nothing to compact",
+  broken: "provider unavailable",
+  state: "state=error",
+  duplicate: "items=2",
+  absent: "items=0",
+  auto: "trigger=auto",
+  cancelled: "status=cancelled",
+  timeout: "wait expired",
+};
+test.each([
+  ...Object.keys(compactionCases),
+  "pi",
+  "pi-old",
+  "negative",
+  "chosen",
+  "ignored",
+  "queued",
+  "reopen",
+  "vision",
+])(
   "the separate conversation check uses %s and spends no turn on outdated Pi",
   async (setup) => {
     if (setup === "negative") await writeFile(join(home, "negative"), "");
@@ -189,6 +213,45 @@ test.each(["pi", "pi-old", "negative", "chosen", "ignored", "queued", "reopen", 
       vi.spyOn(view, "applyItems").mockImplementation((items) =>
         apply(items.filter((i) => i.kind !== "agent" || i.text !== "blue")),
       );
+    }
+    const expected = Object.entries(compactionCases).find(([name]) => name === setup)?.[1];
+    if (expected) {
+      const wait = view.waitFor.bind(view);
+      vi.spyOn(view, "waitFor").mockImplementation(async (name, ms, done) => {
+        await wait(name, ms, done);
+        if (name !== "compaction") return;
+        if (setup === "timeout") throw new Error("wait expired");
+        if (setup === "idle") vi.spyOn(view, "state", "get").mockReturnValueOnce("idle");
+        if (setup === "state" || setup === "failed")
+          vi.spyOn(view, "state", "get").mockReturnValueOnce("error");
+        const after = view.itemsAfter.bind(view);
+        vi.spyOn(view, "itemsAfter").mockImplementationOnce((seq) => {
+          const item = after(seq).find((i) => i.kind === "compaction");
+          if (!item || setup === "absent") return [];
+          switch (setup) {
+            case "duplicate":
+              return [item, item];
+            case "before":
+              return [{ ...item, tokensBefore: null }];
+            case "after":
+              return [{ ...item, tokensAfter: null }];
+            case "auto":
+              return [{ ...item, trigger: "auto" }];
+            case "cancelled":
+              return [{ ...item, status: "cancelled" }];
+            case "idle":
+            case "failed":
+            case "refused":
+              return [{ ...item, status: "failed", error: "Nothing to compact" }];
+            case "broken":
+              return [
+                { ...item, status: "failed", error: "provider unavailable\n" + "x".repeat(201) },
+              ];
+            default:
+              return [item];
+          }
+        });
+      });
     }
     const connection = await connectToServer(socketPath, view, "pi-conversation-check");
     const lines: string[] = [];
@@ -223,6 +286,25 @@ test.each(["pi", "pi-old", "negative", "chosen", "ignored", "queued", "reopen", 
         env: { HOME: home },
         store: join(home, "pi-sessions"),
       });
+      if (expected) {
+        const skipped = ["before", "after", "refused", "idle"].includes(setup);
+        if (skipped) await run;
+        else await expect(run).rejects.toThrow("conversation check failed");
+        const verdict = lines.at(-5)!;
+        expect(verdict).toContain(
+          skipped ? "unverified: Pi did not compact (" : "FAIL manual compaction:",
+        );
+        expect(verdict).toContain(expected);
+        expect(verdict).not.toContain("\n");
+        if (setup === "broken") expect(verdict).toHaveLength(200);
+        expect(lines.slice(-4)).toEqual([
+          "Reply model Reason",
+          "Context 200 of 2000",
+          "Commands example, quick, skill:demo",
+          "Passed image and file",
+        ]);
+        return;
+      }
       if (setup === "pi-old") {
         await expect(run).rejects.toThrow("outdated");
         expect(server.stderr()).not.toContain("Started the agent process");

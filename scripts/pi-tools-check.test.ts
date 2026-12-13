@@ -3,7 +3,7 @@ import { hash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, readFile, writeFile, unlink, readdir } from "node:fs/promises";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import {
   start,
   stop,
@@ -18,10 +18,23 @@ import { exercisePiTools, PiCheckLog, checkPiProcesses } from "./pi-tools-check.
 
 useSessionServers();
 
-test.each(["pi", "chosen", "pi-old", "pi-missing", "collision", "disabled"])(
+test.each([
+  "pi",
+  "timeout",
+  "unexpected",
+  "early",
+  "setup",
+  "config",
+  "chosen",
+  "pi-old",
+  "pi-missing",
+  "collision",
+  "disabled",
+])(
   "the person's tools check with %s",
   async (setup) => {
     const store = join(root, "sessions");
+    if (setup === "config") await writeFile(join(home, "settings.json"), "null");
     if (setup === "collision")
       await writeFile(join(home, "mcp.json"), '{"mcpServers":{"whaleshark":{}}}');
     if (setup === "disabled")
@@ -41,6 +54,21 @@ test.each(["pi", "chosen", "pi-old", "pi-missing", "collision", "disabled"])(
     const dummy = randomBytes(12).toString("hex");
     try {
       view.applyEntities((await client.call("directory.subscribe", {})).entities);
+      if (setup === "setup")
+        vi.spyOn(client, "call").mockRejectedValueOnce(new Error("project unavailable"));
+      const wait = view.waitFor.bind(view);
+      vi.spyOn(view, "waitFor").mockImplementation(async (name, ms, condition) => {
+        if (name === "title" && setup === "timeout")
+          throw new Error(`timed out after ${ms / 1000} seconds waiting for title`);
+        await wait(name, ms, condition);
+        if (
+          (name === "title" && setup === "unexpected") ||
+          (name === "length" && setup === "early")
+        )
+          throw new Error(
+            "lost contact\n" + issued.token + " " + dummy + " " + issued.token + "x".repeat(210),
+          );
+      });
       const run = exercisePiTools(
         { client, view },
         {
@@ -53,7 +81,7 @@ test.each(["pi", "chosen", "pi-old", "pi-missing", "collision", "disabled"])(
           ask: async () => dummy,
         },
       );
-      if (setup !== "pi" && setup !== "chosen") {
+      if (["pi-old", "pi-missing", "collision", "disabled"].includes(setup)) {
         await expect(run).rejects.toThrow("Skipped");
         expect(server.stderr()).not.toContain("Started the agent process");
         return;
@@ -68,9 +96,63 @@ test.each(["pi", "chosen", "pi-old", "pi-missing", "collision", "disabled"])(
       connection.close();
       await stop(server);
       log.push(server.stderr() + server.stdout());
+      if (setup === "config") {
+        await expect(inspect()).rejects.toThrow("Pi setup: Invalid Pi configuration.");
+        expect(lines).toContain("Configuration unverified: Pi setup: Invalid Pi configuration.");
+        return;
+      }
+      if (setup === "setup") {
+        await expect(inspect()).rejects.toThrow("Pi setup: project unavailable");
+        for (const name of [
+          "show_message",
+          "Session processes",
+          "Session count",
+          "configured tools",
+          "find_tools and ask_for_secret",
+          "title reply",
+          "title",
+        ])
+          expect(lines).toContain(name + " unverified: Pi setup: project unavailable");
+        for (const name of ["storage", "logs", "configuration"])
+          expect(lines).toContain("Passed " + name);
+        return;
+      }
+      if (setup === "unexpected" || setup === "early") {
+        const early = setup === "early";
+        const step = early ? "find_tools and ask_for_secret" : "title";
+        await expect(inspect()).rejects.toThrow(step + ": lost contact");
+        expect(lines.join("").includes(issued.token)).toBe(false);
+        expect(lines.join("").includes(dummy)).toBe(false);
+        const failure = lines.find((line) => line.startsWith("FAIL " + step))!;
+        expect(failure).toContain("lost contact [hidden] [hidden] [hidden]");
+        expect(failure).toHaveLength(200);
+        if (early) {
+          for (const name of ["title reply", "title"])
+            expect(
+              lines.some((line) =>
+                line.startsWith(name + " unverified: " + step + ": lost contact"),
+              ),
+            ).toBe(true);
+        }
+        for (const name of [
+          "session processes",
+          "session count",
+          "storage",
+          "logs",
+          "configuration",
+        ])
+          expect(lines).toContain("Passed " + name);
+        return;
+      }
       await inspect();
-
-      expect(lines).toContain("Passed session count, storage, logs and configuration checks");
+      for (const name of ["session processes", "session count", "storage", "logs", "configuration"])
+        expect(lines).toContain("Passed " + name);
+      if (setup === "timeout") {
+        expect(lines).toContain("Title unverified: no title within the wait");
+        expect(lines).not.toContain("Passed title");
+        return;
+      }
+      expect(lines).toContain("Passed title");
       expect(lines.join("").includes(dummy)).toBe(false);
       await writeFile(join(dataDir, "marker"), dummy);
       await expect(inspect()).rejects.toThrow("Dummy value");
@@ -113,7 +195,7 @@ test.each(["pi", "chosen", "pi-old", "pi-missing", "collision", "disabled"])(
       const content = { thinkingSignature: signature, other: "prefix" + issued.token + "suffix" };
       await writeFile(join(dataDir, "marker"), JSON.stringify({ message: { content: [content] } }));
       await expect(inspect()).rejects.toThrow(
-        new Error("Issued tool token in marker, field message.content[0].other."),
+        new Error("storage: Issued tool token in marker, field message.content[0].other."),
       );
     } finally {
       connection.close();
