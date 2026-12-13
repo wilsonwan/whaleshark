@@ -108,19 +108,33 @@ async function emit(event: Record<string, unknown>): Promise<void> {
 }
 
 async function play(
-  name: string,
-  script: Script | undefined,
-  toolScript?: ToolScript,
-  attachments: readonly FakeAttachment[] = [],
+  turn:
+    | { kind: "compact" }
+    | { kind: "turn"; text: string; attachments: readonly FakeAttachment[] },
 ): Promise<void> {
+  const first = turn.kind === "compact" ? "compact" : (turn.text.trim().split(/\s+/u)[0] ?? "");
+  const slash = turn.kind === "turn" ? slashScript(turn.text) : undefined;
+  const initialName =
+    turn.kind === "compact"
+      ? "compact"
+      : first.startsWith("tools-")
+        ? first
+        : slash
+          ? "slash"
+          : scriptName(turn.text);
   const controller = new AbortController();
-  const deaf = deafScripts.has(name);
-  running = { controller, deaf, name };
+  const deaf = deafScripts.has(initialName);
+  const current = { controller, deaf, name: initialName };
+  running = current;
   const signal = deaf ? undefined : controller.signal;
-  const keepSleep = paced || toolScript !== undefined || heldSleepScripts.has(name);
+  let keepSleep = paced || heldSleepScripts.has(initialName);
   const player: Player = {
     emit: async (event) => {
-      if (event.type === "turn-ended" && event.outcome === "done" && name !== noTakeScript) {
+      if (
+        event.type === "turn-ended" &&
+        event.outcome === "done" &&
+        current.name !== noTakeScript
+      ) {
         while (kept.length > 0) await player.take();
       }
       return emit(event);
@@ -147,6 +161,7 @@ async function play(
     waitForStop: (key) =>
       new Promise((resolve, reject) => {
         stopping = { key, resolve };
+        if (signal?.aborted) return reject(signal.reason);
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
       }),
     answer: (key) =>
@@ -166,9 +181,26 @@ async function play(
     compacted: () => {
       items = 0;
     },
-    attachments,
+    attachments: turn.kind === "turn" ? turn.attachments : [],
   };
   try {
+    let script: Script | undefined;
+    let toolScript: ToolScript | undefined;
+    if (turn.kind === "compact") {
+      script = compactScript;
+    } else if (first.startsWith("tools-")) {
+      const { toolScripts } = await loadToolModule();
+      if (Object.hasOwn(toolScripts, first)) {
+        toolScript = toolScripts[first];
+      } else {
+        const resolved = slash ? "slash" : scriptName(turn.text);
+        current.name = resolved;
+        script = slash ?? scripts[resolved];
+      }
+    } else {
+      script = slash ?? scripts[current.name];
+    }
+    keepSleep = paced || toolScript !== undefined || heldSleepScripts.has(current.name);
     if (!started) {
       started = true;
       if (reference?.startsWith("gone-")) {
@@ -178,13 +210,16 @@ async function play(
       const digest = createHash("sha256").update(sessionId).digest("hex");
       await emit({ type: "reference", reference: `fake-${digest}` });
     }
+    signal?.throwIfAborted();
     if (toolScript === undefined) await script?.(player);
     else {
       const loaded = loadTools();
       if (loaded === undefined) throw new Error("it was given no tools");
-      const interrupted = new Promise<void>((resolve) =>
-        controller.signal.addEventListener("abort", () => resolve(), { once: true }),
-      );
+      const interrupted = controller.signal.aborted
+        ? Promise.resolve()
+        : new Promise<void>((resolve) =>
+            controller.signal.addEventListener("abort", () => resolve(), { once: true }),
+          );
       await toolScript(player, await loaded, interrupted);
     }
   } catch (error) {
@@ -240,23 +275,13 @@ input.on("line", (line) => {
     if (process.env.WHALESHARK_FAKE_SINK !== undefined) void loadTools();
     process.once("SIGTERM", exitAfterToolCalls);
   } else if (command.type === "turn" && typeof command.text === "string" && running === undefined) {
-    const text = command.text;
-    const attachments = attachmentsOf(command.attachments);
-    const [first = ""] = text.trim().split(/\s+/u);
-    if (first.startsWith("tools-")) {
-      void loadToolModule().then(({ toolScripts }) => {
-        if (Object.hasOwn(toolScripts, first)) return play(first, undefined, toolScripts[first]);
-        const slash = slashScript(text);
-        const name = slash ? "slash" : scriptName(text);
-        return play(name, slash ?? scripts[name], undefined, attachments);
-      });
-    } else {
-      const slash = slashScript(text);
-      const name = slash ? "slash" : scriptName(text);
-      void play(name, slash ?? scripts[name], undefined, attachments);
-    }
+    void play({
+      kind: "turn",
+      text: command.text,
+      attachments: attachmentsOf(command.attachments),
+    });
   } else if (command.type === "compact" && running === undefined) {
-    void play("compact", compactScript);
+    void play({ kind: "compact" });
   } else if (command.type === "interrupt" && running !== undefined && !running.deaf) {
     kept = [];
     running.controller.abort();

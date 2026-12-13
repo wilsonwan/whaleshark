@@ -15,7 +15,7 @@
     "bundle:server": "node scripts/bundle-server.ts",
     "check:bundle": "node scripts/check-server-bundle.ts",
     "lint": "vp check --deny-warnings",
-    "test": "vp test run",
+    "test": "node scripts/test.ts",
     "test:windows": "node scripts/test-windows.ts",
     "check": "pnpm lint && pnpm test",
     "smoke": "node apps/desktop/smoke.ts",

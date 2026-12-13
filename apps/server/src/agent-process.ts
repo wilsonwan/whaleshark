@@ -241,7 +241,7 @@ export class AgentProcess {
     const deadline = this.#clock.now() + killGraceMs;
     await this.#waitForClose(killGraceMs);
     while (this.#groupAlive() && this.#clock.now() < deadline) {
-      await this.#waitForClose(Math.min(50, Math.max(1, deadline - this.#clock.now())));
+      await this.#wait(Math.min(50, Math.max(1, deadline - this.#clock.now())));
     }
     if (this.#groupAlive()) {
       this.#options.log(
@@ -250,6 +250,12 @@ export class AgentProcess {
       this.#signalGroup("SIGKILL");
     }
     await this.#ended;
+  }
+
+  #wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.#clock.setTimeout(resolve, ms);
+    });
   }
 
   async #waitForClose(ms: number): Promise<void> {

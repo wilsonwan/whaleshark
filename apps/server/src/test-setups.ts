@@ -1080,10 +1080,10 @@ export const testSetups: Record<string, ServerSetup> = {
     hostName: systemHostName,
   },
   ...Object.fromEntries(
-    (["limits", "limits-fail", "limits-slow", "spend-reset"] as const).map((limits) => {
-      const clock = limits === "limits-slow" ? scaledClock(10) : undefined;
-      return [limits, withFake(() => fakeAdapterWith({ limits, clock }), clock)];
-    }),
+    (["limits", "limits-fail", "limits-slow", "spend-reset"] as const).map((limits) => [
+      limits,
+      withFake(() => fakeAdapterWith({ limits })),
+    ]),
   ),
   "refusing-model": withFake(() => fakeAdapterWith({ models: [...fakeModels, refusedModel] })),
   "held-listing": withFake((dataDir) =>
@@ -1144,7 +1144,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "opencode-missing": onlyOpenCode("missing"),
   "opencode-nonloopback": onlyOpenCode("nonloopback"),
   "opencode-unprotected": onlyOpenCode("unprotected"),
-  "opencode-never": onlyOpenCode("never", "2.5.1", undefined, scaledClock(10)),
+  "opencode-never": onlyOpenCode("never"),
   "opencode-foreground": onlyOpenCode("foreground", "2.5.1", undefined, scaledClock(10)),
   "opencode-starting": onlyOpenCode("starting", "2.5.1", undefined, scaledClock(10)),
   "opencode-taken": onlyOpenCode("taken"),
@@ -1246,14 +1246,7 @@ export const testSetups: Record<string, ServerSetup> = {
   "acp-tools-no-origin": withAcpTools("no-origin"),
   "acp-tools-missing": withAcpTools("missing"),
   ...Object.fromEntries(
-    acpTitleAnswers.map((answer) => [
-      "acp-title-" + answer,
-      withAcpTitle(
-        answer,
-        titleHooks,
-        answer === "hang" || answer === "hang-delete" ? scaledClock(10) : undefined,
-      ),
-    ]),
+    acpTitleAnswers.map((answer) => ["acp-title-" + answer, withAcpTitle(answer)]),
   ),
   "acp-title-no-model": withAcpTitle("normal", { ...titleHooks, titleModel: undefined }),
   "acp-title-no-setup": withAcpTitle("normal", { ...titleHooks, titleSetup: undefined }),

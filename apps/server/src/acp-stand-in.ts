@@ -54,10 +54,12 @@ function turnsOf(sessionId: string): number | undefined {
 
 if (
   process.env.WHALESHARK_NO_FAST_PATH !== "1" &&
-  (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title")
+  hookArgs.length === 2 &&
+  (hookArgs[0] === "forget" || hookArgs[0] === "forget-stand-in-title") &&
+  safeId(hookArgs[1] ?? "")
 ) {
-  const id = hookArgs[1] ?? "";
-  if (!safeId(id) || (hookArgs[0] === "forget" && turnsOf(id) !== 0)) process.exit(1);
+  const id = hookArgs[1] as string;
+  if (hookArgs[0] === "forget" && turnsOf(id) !== 0) process.exit(1);
   unlinkSync(join(sessionsFolder, id));
   process.exit(0);
 }

@@ -8,25 +8,10 @@ import type {
   StandInResponse,
   StandInStart,
 } from "./claude-code-stand-in-scripts.ts";
+import { titleAnswers } from "./title-answers.ts";
 
 const authStatuses = ["signed-in", "signed-out", "unreadable", "hang"];
-const fastTitleAnswers = new Set([
-  "normal",
-  "plain",
-  "retry",
-  "long",
-  "empty",
-  "failure",
-  "hang",
-  "held",
-  "swap",
-  "number",
-  "negation",
-  "added",
-  "reply",
-  "boundary",
-  "overflow",
-]);
+const titleAnswerSet = new Set<string>(titleAnswers);
 const staticBehaviours = [
   "no-cancel",
   "keeps-queued",
@@ -77,7 +62,7 @@ if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
       index++;
     } else if (
       staticBehaviourSet.has(flag) ||
-      (flag.startsWith("title-") && fastTitleAnswers.has(flag.slice(6)))
+      (flag.startsWith("title-") && titleAnswerSet.has(flag.slice(6)))
     ) {
       index++;
     } else {
@@ -100,7 +85,7 @@ if (process.env.WHALESHARK_NO_FAST_PATH !== "1") {
 }
 
 const [
-  { testTitle, titleAnswers },
+  { testTitle },
   { once },
   { MessageChannel },
   { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync },
