@@ -39,7 +39,7 @@ function harness(options: Partial<AcpLinkOptions> = {}): Harness {
   made.link = new AcpLink({
     write: (text, written) => {
       made.written.push(text);
-      written();
+      written("written");
     },
     pauseOutput: () => {},
     resumeOutput: () => {},
@@ -576,7 +576,7 @@ test("a reply queued behind a full pipe reserves its RPC id until the write fini
   const callbacks: (() => void)[] = [];
   const made = harness({
     write: (_, done) => {
-      callbacks.push(done);
+      callbacks.push(() => done("written"));
     },
   });
   const call = (command: string) =>

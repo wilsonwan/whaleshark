@@ -18,11 +18,11 @@ import type { AcpHooks } from "./acp-hooks.ts";
 import { closingText } from "./acp-stand-in-scripts.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
-import { copilot } from "./copilot.ts";
+import { agentMode, copilot } from "./copilot.ts";
 import { AgentProcess } from "./agent-process.ts";
 import { grok } from "./grok.ts";
 import { formatVersion, readProgramVersion, type Version } from "./agent-versions.ts";
-import { conversationHooks, acpTest, simulatedCopilot } from "./test-acp-hooks.ts";
+import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
   acpOldStandInVersion,
@@ -146,7 +146,13 @@ describe("the adapter's members", () => {
               { mode: "auto", enforcedBy: "agent" },
             ]
           : []),
-        { mode: "full-access", enforcedBy: "app" },
+        ...(hooks === copilot
+          ? [
+              { mode: "ask", enforcedBy: "agent" },
+              { mode: "auto", enforcedBy: "agent" },
+              { mode: "full-access", enforcedBy: "agent" },
+            ]
+          : [{ mode: "full-access", enforcedBy: "app" }]),
       ]);
       expect(adapter.capabilities).toEqual({
         models: false,
@@ -351,7 +357,7 @@ async function openWith(
   const session = await adapter.open({
     sessionId: `s${sessions.length}`,
     folder,
-    mode: hooks.opening ? "ask" : "full-access",
+    mode: hooks.opening || hooks.permissionOption ? "ask" : "full-access",
     model: null,
     thinkingLevel: null,
     trusted: options.trusted ?? true,
@@ -1439,13 +1445,16 @@ describe("GitHub Copilot CLI", () => {
   test("with the statement a command reaches the adapter and a form is for a person only", async () => {
     const run = await openWith(copilot, { program: program() });
     await run.session.startTurn("ask", []);
+    const approval = () => run.events.find((e) => e.type === "request");
+    await vi.waitFor(() => expect(approval()).toBeDefined(), wait);
+    run.session.answer(approval()!.key, { kind: "approval", choice: "0" });
     await turnEnd(run);
     expect(agentTexts(run)).toEqual(["The permission was answered with allow_once."]);
     expect(run.raw.join("")).toContain("session/request_permission");
     await run.session.startTurn("question", []);
     await vi.waitFor(
       () =>
-        expect(run.events.find((e) => e.type === "request")).toMatchObject({
+        expect(run.events.findLast((e) => e.type === "request")).toMatchObject({
           personOnly: true,
           details: { kind: "question" },
         }),
@@ -1484,69 +1493,50 @@ describe("GitHub Copilot CLI", () => {
     }
   });
 
-  test.each([
-    "autopilot",
-    "mismatch",
-    "no-mode",
-    "no-config",
-    "sandbox",
-    "unknown-sandbox",
-    "sandbox-selected",
-    "missing-selected",
-  ])("%s cannot start work on new, resume or load", async (startScript) => {
-    const first = await openWith(copilot, { program: program() });
-    await first.session.startTurn("mode", []);
-    await turnEnd(first);
-    await first.session.close();
-    const reference = first.events.find((e) => e.type === "reference")!.reference;
-    for (const route of ["new", "resume", "load"] as const) {
-      const run = await openWith(copilot, {
-        startScript,
-        program: program([route === "load" ? "load" : "resume", "close"]),
-        reference: route === "new" ? undefined : reference,
-      });
-      expect(await failure(run, "ask")).toBe(acpTexts.modeUnavailable(copilot.name));
-      expect(sent(run, "session/" + route)).toHaveLength(1);
-      expect(sent(run, "session/prompt")).toEqual([]);
-      expect(run.raw.join("")).not.toContain('"outcome":"selected"');
-      await run.session.close();
-    }
-  });
-
-  test.each(["policy-change", "policy-change missing", "policy-change no-mode"])(
-    "%s withdraws advance permission",
-    async (text) => {
-      const run = await openWith(copilot, { program: program() });
-      await run.session.startTurn(text, []);
-      expect(await turnEnd(run)).toMatchObject({
-        outcome: "failed",
-        error: acpTexts.modeUnavailable(copilot.name),
-      });
-      await run.session.close();
-      expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+  test.each(["autopilot", "mismatch", "no-mode", "no-config", "missing", "missing-selected"])(
+    "%s cannot start work on new, resume or load",
+    async (startScript) => {
+      const first = await openWith(copilot, { program: program() });
+      await first.session.startTurn("mode", []);
+      await turnEnd(first);
+      await first.session.close();
+      const reference = first.events.find((e) => e.type === "reference")!.reference;
+      for (const route of ["new", "resume", "load"] as const) {
+        const run = await openWith(copilot, {
+          startScript,
+          program: program([route === "load" ? "load" : "resume", "close"]),
+          reference: route === "new" ? undefined : reference,
+        });
+        expect(await failure(run, "ask")).toBe(acpTexts.modeUnavailable(copilot.name));
+        expect(sent(run, "session/" + route)).toHaveLength(1);
+        expect(run.events.some((e) => e.type === "reference")).toBe(false);
+        expect(sent(run, "session/prompt")).toEqual([]);
+        expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+        await run.session.close();
+      }
     },
   );
 
-  test.each([false, true])("only interactive is selected from plan (legacy %s)", async (legacy) => {
+  test.each([false, true])("only Agent is selected from plan (legacy %s)", async (legacy) => {
     const run = await openWith(copilot, {
       program: program(legacy ? ["resume", "modes-only"] : ["resume"]),
       startScript: "plan",
     });
     await run.session.startTurn("mode", []);
     await turnEnd(run);
-    expect(agentTexts(run)).toEqual(["interactive"]);
+    expect(agentTexts(run)).toEqual([agentMode]);
     const selected = sent(run, legacy ? "session/set_mode" : "session/set_config_option");
     expect(selected).toHaveLength(1);
-    expect(selected[0]).toContain('"interactive"');
+    expect(selected[0]).toContain(JSON.stringify(agentMode));
     expect(selected[0]).not.toMatch(/plan|autopilot/);
   });
 
   test.each(["ask", "auto", "full-access"] as const)(
-    "the simulated %s policy is selected on new, resume and load",
+    "the %s policy is selected on new, resume and load",
     async (mode) => {
       let reference: string | undefined;
       for (const route of ["new", "resume", "load"] as const) {
-        const run = await openWith(simulatedCopilot, {
+        const run = await openWith(copilot, {
           program: program([route === "load" ? "load" : "resume", "judge", "close"]),
           reference,
           startScript: "plan",
@@ -1554,11 +1544,17 @@ describe("GitHub Copilot CLI", () => {
         expect(await run.session.setMode(mode)).toEqual({ outcome: "switched" });
         await run.session.startTurn("mode", []);
         await turnEnd(run);
-        const expected = mode === "auto" ? "assisted" : "interactive";
-        expect(agentTexts(run)).toEqual([expected]);
+        expect(agentTexts(run)).toEqual([agentMode]);
         expect(sent(run, "session/" + route)).toHaveLength(1);
         expect(sent(run, "session/set_config_option")).toEqual([
-          expect.stringContaining('"value":"' + expected + '"'),
+          expect.stringContaining('"value":"' + agentMode + '"'),
+          ...(mode !== "ask"
+            ? [
+                expect.stringContaining(
+                  '"configId":"allow_all","value":"' + (mode === "auto" ? "auto" : "on") + '"',
+                ),
+              ]
+            : []),
         ]);
         expect(sent(run, "session/set_mode")).toEqual([]);
         reference ??= run.events.find((e) => e.type === "reference")!.reference;
@@ -1566,6 +1562,127 @@ describe("GitHub Copilot CLI", () => {
       }
     },
   );
+
+  test.each([0, 1, 1024, 1025])("permission option ids and values of length %i", (length) => {
+    const value = "x".repeat(length);
+    for (const permissionOption of [
+      { id: value, values: { "full-access": "on", ask: "off", auto: "auto" } },
+      { id: "permissions", values: { "full-access": "on", ask: "off", auto: value } },
+    ]) {
+      const make = () => acpAdapter({ ...copilot, permissionOption });
+      if (length === 1 || length === 1024) expect(make).not.toThrow();
+      else expect(make).toThrow("Invalid ACP permission option");
+    }
+  });
+
+  test("the permission mapping must cover every mode", () => {
+    expect(() =>
+      acpAdapter({ ...copilot, permissionOption: { id: "allow_all", values: { ask: "off" } } }),
+    ).toThrow("Invalid ACP permission option");
+  });
+
+  describe.each(["ask", "auto", "full-access"] as const)("%s permission selection", (mode) => {
+    test.each([
+      "off",
+      "start-on",
+      "start-auto",
+      "missing",
+      "not-select",
+      "duplicate",
+      "no-off",
+      "no-on",
+      "modes-without-auto",
+      "sandbox",
+      "sandbox-off",
+      "autopilot-offered",
+    ])("%s", async (startScript) => {
+      const run = await openWith(copilot, { program: program(), startScript });
+      expect(await run.session.setMode(mode)).toEqual({ outcome: "switched" });
+      const refused =
+        ["missing", "not-select", "duplicate", "no-off"].includes(startScript) ||
+        (mode === "auto" && startScript === "modes-without-auto") ||
+        (mode === "full-access" && startScript === "no-on");
+      const error = await failure(run, "mode");
+      const changes = sent(run, "session/set_config_option").map(
+        (line) => JSON.parse(line.slice(14)).params.value,
+      );
+      if (refused) {
+        expect(error).toBe(acpTexts.modeUnavailable(copilot.name));
+        expect(changes).toEqual([]);
+        expect(sent(run, "session/prompt")).toEqual([]);
+        expect(run.events.some((e) => e.type === "reference")).toBe(false);
+      } else {
+        expect(error).toBeUndefined();
+        await turnEnd(run);
+        expect(agentTexts(run)).toEqual([agentMode]);
+        const initial =
+          startScript === "start-on" ? "on" : startScript === "start-auto" ? "auto" : "off";
+        const required = mode === "auto" ? "auto" : mode === "full-access" ? "on" : "off";
+        expect(changes).toEqual([
+          ...(startScript === "autopilot-offered" ? [agentMode] : []),
+          ...(initial === required ? [] : [required]),
+        ]);
+        expect(run.events.filter((e) => e.type === "reference")).toHaveLength(1);
+      }
+    });
+  });
+
+  describe.each([
+    ["ask", "off"],
+    ["auto", "auto"],
+    ["full-access", "on"],
+  ] as const)("%s confirmation", (mode, value) => {
+    test.each(["reply-only", "update-only", "unconfirmed"])(
+      "requires confirmation: %s",
+      async (script) => {
+        const startScript = mode === "ask" ? "on-" + script : script;
+        const run = await openWith(copilot, { program: program(), startScript });
+        await run.session.setMode(mode);
+        const error = await failure(run, "mode");
+        expect(sent(run, "session/set_config_option")).toEqual([
+          expect.stringContaining('"value":"' + value + '"'),
+        ]);
+        if (script === "unconfirmed") {
+          expect(error).toBe(acpTexts.modeUnavailable(copilot.name));
+          expect(sent(run, "session/prompt")).toEqual([]);
+        } else {
+          expect(error).toBeUndefined();
+          await turnEnd(run);
+          expect(agentTexts(run)).toEqual([agentMode]);
+        }
+      },
+    );
+    test.each(["missing", "no-mode"])("closes on a %s policy update", async (change) => {
+      const run = await openWith(copilot, { program: program() });
+      await run.session.setMode(mode);
+      await run.session.startTurn("policy-change " + change, []);
+      expect(await turnEnd(run)).toMatchObject({
+        outcome: "failed",
+        error: acpTexts.modeUnavailable(copilot.name),
+      });
+      expect(run.raw.join("")).not.toContain('"outcome":"selected"');
+      await run.session.close();
+    });
+    test.each(mode === "full-access" ? ["off", "auto"] : ["on"])(
+      "restores the selected permission after a change to %s",
+      async (drift) => {
+        const run = await openWith(copilot, { program: program() });
+        await run.session.setMode(mode);
+        await run.session.startTurn("policy-change " + drift, []);
+        await turnEnd(run);
+        const since = run.events.length;
+        await run.session.startTurn("mode", []);
+        await turnEnd(run, since);
+        expect(
+          sent(run, "session/set_config_option").map(
+            (line) => JSON.parse(line.slice(14)).params.value,
+          ),
+        ).toEqual(mode === "ask" ? [value] : [value, value]);
+        expect(itemsOf(run, "notice")).toHaveLength(1);
+        expect(agentTexts(run)).toEqual([agentMode]);
+      },
+    );
+  });
 
   test("a Copilot form tied to a tool is for a person only", async () => {
     const run = await openWith(copilot, { program: program() });

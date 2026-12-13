@@ -39,6 +39,7 @@ import {
 } from "./acp-stand-in-scripts.ts";
 import { clientCapabilities } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import { copilot } from "./copilot.ts";
 import { antigravity } from "./antigravity.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 import {
@@ -69,6 +70,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitForState,
   waitUntilGone,
 } from "./test-session-server.ts";
@@ -594,6 +596,38 @@ describe("the scripts of the stand-in with Antigravity", () => {
     expect(server.stderr()).not.toContain(`Starting ${hooks.id}`);
     expect(standInSessions()).toEqual([]);
   });
+});
+
+test.each([
+  ["ask", true, "allow_once"],
+  ["ask allow_always,reject_once", false, "reject_once"],
+  ["ask allow_always,reject_always", false, "reject_always"],
+] as const)("Copilot sends the person's choice for %s", async (text, allow, answer) => {
+  await begin();
+  const client = await connect();
+  const session = await startSession(client, copilot.id, undefined, "ask");
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text });
+  const [request] = await waitForOpenRequests(client, session);
+  if (request.details.kind !== "approval") throw new Error("Expected approval");
+  const choice = request.details.choices.find((option) => option.allows === allow)!;
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "approval", choice: choice.id },
+  });
+  await waitForState(client, session, "done", from);
+  const items = await itemsOf(client, session);
+  expect(kinds(items)).toEqual(["user", "tool:command", "request", "agent"]);
+  expect(items[1]).toMatchObject(
+    allow ? { status: "done", tool: { exitCode: 0 } } : { status: "declined" },
+  );
+  expect(items[2]).toMatchObject({
+    kind: "request",
+    outcome: "answered",
+    choice: { allows: allow },
+  });
+  expect(agentText(items[3])).toBe(askText(answer));
 });
 
 describe("the agent's mode", () => {

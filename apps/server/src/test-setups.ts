@@ -12,13 +12,7 @@ import { isObject } from "./acp-updates.ts";
 import { antigravity } from "./antigravity.ts";
 import { grok } from "./grok.ts";
 import { copilot } from "./copilot.ts";
-import {
-  acpTest,
-  acpTestMinimumVersion,
-  usageHooks,
-  conversationHooks,
-  simulatedCopilot,
-} from "./test-acp-hooks.ts";
+import { acpTest, acpTestMinimumVersion, usageHooks, conversationHooks } from "./test-acp-hooks.ts";
 import { formatVersion, minimumVersions } from "./agent-versions.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { checkCacheMs } from "./agent-checks.ts";
@@ -1118,7 +1112,13 @@ export const testSetups: Record<string, ServerSetup> = {
   "copilot-tools": withAdapters(
     [
       acpAdapter(
-        { ...simulatedCopilot, tools: true, relayedServers: true, mcpTool: toolsHooks.mcpTool },
+        {
+          ...copilot,
+          modeAllowed: undefined,
+          tools: true,
+          relayedServers: true,
+          mcpTool: toolsHooks.mcpTool,
+        },
         {
           locate: () =>
             acpStandIn({
@@ -1132,7 +1132,7 @@ export const testSetups: Record<string, ServerSetup> = {
     testTools,
   ),
   "copilot-modes": withScaledClock((clock) => [
-    acpAdapter(simulatedCopilot, {
+    acpAdapter(copilot, {
       clock,
       locate: () =>
         acpStandIn({ version: copilotStandInVersion, capabilities: ["resume", "close", "judge"] }),

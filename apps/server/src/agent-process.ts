@@ -97,6 +97,8 @@ export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
   return new AgentProcess(child, options);
 }
 
+export type AgentWriteCallback = (result: "written" | "skipped" | "failed") => void;
+
 export class AgentProcess {
   /** When requested, a duplex channel to file descriptor 3 of the child. */
   readonly extraPipe?: Duplex;
@@ -217,11 +219,12 @@ export class AgentProcess {
     this.#child.stdout?.resume();
   }
 
-  /** Writes text to the process's input. Nothing happens once it has ended. */
-  write(text: string, written?: () => void): void {
+  /** Reports a skipped write if the process has ended or its input is closed. */
+  write(text: string, written?: AgentWriteCallback): void {
     const stdin = this.#child.stdin;
-    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded) return written?.();
-    stdin.write(text, written);
+    if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded)
+      return written?.("skipped");
+    stdin.write(text, written && ((error) => written(error ? "failed" : "written")));
   }
 
   /**

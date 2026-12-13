@@ -62,7 +62,7 @@ test("Copilot reports live commands, context and corrected model names without o
   });
   expect((await refusal(client.client.call("agents.models", { agent }))).code).toBe("unsupported");
   expect(standInSessions()).toEqual([]);
-  const session = await startSession(client, agent);
+  const session = await startSession(client, agent, undefined, "ask");
   expect(await turn(client, session, "copilot-model-fix")).toBe("done");
   expect((await items(client, session)).filter((row) => row.kind === "agent")).toMatchObject([
     { text: "before", model: "Model one" },
