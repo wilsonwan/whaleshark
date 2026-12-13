@@ -161,6 +161,12 @@ export interface MockSource extends SessionSource {
     projects?: readonly Project[];
     sessions?: readonly Session[];
   }): void;
+  setGitLink(
+    this: void,
+    session: string,
+    summary: Session["pullRequest"],
+    repository: import("../git/source").PullRequestReading["repository"],
+  ): void;
   setPullRequest(session: string, pullRequest: Session["pullRequest"]): void;
   /** Removes entities by id. */
   remove(ids: { projects?: readonly string[]; sessions?: readonly string[] }): void;
@@ -384,6 +390,10 @@ interface Player {
   resume(request: string, record: ClosedRecord): boolean;
 }
 
+function keyForRepository(repo: import("../git/source").PullRequestReading["repository"]) {
+  return JSON.stringify([repo?.forge, repo?.owner.toLowerCase(), repo?.name.toLowerCase()]);
+}
+
 export function createMockSource(sample: SampleSet, options: MockOptions = {}): MockSource {
   const agent = options.agent ?? mockAgent;
   const agents = [...(options.agents ?? sampleAgents)];
@@ -393,6 +403,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     session.agentName === nameOf(session.agent)
       ? session
       : { ...session, agentName: nameOf(session.agent) };
+  const repositories = new Map<string, string>();
   const forges = new Map<string, ReturnType<typeof createMockForgeSource>>();
   const hidden = new Map<string, Session>();
   const userMarks = new Set<string>();
@@ -1626,12 +1637,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...mockSetup(agents),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
-    watch({ session, number, on }) {
+    watch({ session, number, on, repository }) {
       const row = find(session);
       if (!row) return refusal("Session not found.", "not_found");
       if (row.archivedAt !== null) return refusal("Session archived.", "session_archived");
       const link = row.pullRequest;
-      if (link?.number !== number) return refusal("The link changed.", "forge_conflict");
+      const stored = repositories.get(session);
+      if (
+        link?.number !== number ||
+        (stored !== undefined && stored !== keyForRepository(repository))
+      )
+        return refusal("The link changed.", "forge_conflict");
       if (link.state === "merged" || link.state === "closed")
         return refusal("The pull request is closed.", "pull_request_closed");
       const watch = on
@@ -1647,6 +1663,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         : null;
       publish({ sessions: [{ ...row, pullRequest: { ...link, watch } }] });
       return Promise.resolve(ok({ watch }));
+    },
+    setGitLink(id, summary, repository) {
+      const session = findAny(id);
+      if (!session) return;
+      const key = keyForRepository(repository);
+      const previous = session.pullRequest;
+      const same =
+        previous && summary && previous.number === summary.number && repositories.get(id) === key;
+      if (summary) repositories.set(id, key);
+      else repositories.delete(id);
+      const pullRequest = same ? { ...summary, watch: previous.watch } : summary;
+      publish({ sessions: [{ ...session, pullRequest }] });
     },
     setPullRequest(id, pullRequest) {
       const session = findAny(id);

@@ -9,7 +9,6 @@ import type { DictationSource } from "../dictation/source";
 import { createMockFilesSource, sampleFolder, sampleFilePaths } from "../files/mock-source";
 import { createFilesServerSource } from "../files/server-source";
 import type { FilesSource } from "../files/source";
-import { reportLink } from "../git/mock-pull-requests";
 import { createMockGitSource } from "../git/mock-source";
 import { sampleGitRepositories } from "../git/sample-repositories";
 import { createGitServerSource } from "../git/server-source";
@@ -129,7 +128,7 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
       listener();
     });
   const git = createMockGitSource({
-    onPullRequest: reportLink(source),
+    onPullRequest: source.setGitLink,
     repositories: sampleGitRepositories(sessions.map((s) => s.id)),
   });
   const move = source.moveToWorktree;

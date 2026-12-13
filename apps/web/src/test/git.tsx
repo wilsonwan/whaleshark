@@ -6,7 +6,6 @@ import { showToolsTab } from "../shell/tools-tab";
 import { renderApp } from "./app";
 import { project, session } from "./sessions";
 import type { MockFile, MockRepositoryInit } from "../git/mock-repository";
-import { reportLink } from "../git/mock-pull-requests";
 import { createMockGitSource, type MockGitOptions, type MockGitSource } from "../git/mock-source";
 
 export const head = "1".repeat(40);
@@ -56,7 +55,7 @@ export function startGit({
   const sessionSource = createMockSource({ projects: [project("p1")], sessions });
   const git = createMockGitSource({
     repositories,
-    onPullRequest: reportLink(sessionSource),
+    onPullRequest: sessionSource.setGitLink,
     ...options,
   });
   const rendered = renderApp({ source: sessionSource, git });

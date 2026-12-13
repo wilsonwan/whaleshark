@@ -1,5 +1,6 @@
 import { methods, type Params, type PullRequestSummary } from "@whaleshark/protocol";
 import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { type Outcome } from "../sessions/project-actions";
 import { viewVisit } from "../history/history";
 import { actionState, useSource } from "../sessions/data";
 import { ready } from "../sessions/merged-source";
@@ -15,6 +16,10 @@ import { Tooltip } from "../ui/Tooltip";
 type State = PullRequestSummary["watch"];
 const description =
   "Wake the session's agent when a check fails or someone comments. Stops after five wakes in a row that did not fix it.";
+function watchPosition(summary: Session["pullRequest"]) {
+  const watch = summary?.watch;
+  return JSON.stringify([summary?.state, watch?.state, watch?.reason, watch?.wakes, watch?.until]);
+}
 function line(watch: State) {
   if (!watch) return null;
   const { state, wakes, reason, until } = watch;
@@ -47,6 +52,8 @@ export interface WatchTarget {
   stale?: boolean;
   offline?: boolean;
   forge?: boolean;
+  verify: ((session: string) => Promise<Outcome<boolean>>) | null;
+  reading?: () => boolean;
   identity: object;
 }
 export function Watch({ session, target }: { session: Session; target: WatchTarget }) {
@@ -61,23 +68,30 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   const link = JSON.stringify([
     session.machine,
     session.project,
+    summary?.number,
+    session.archivedAt,
     repository?.owner,
     repository?.name,
     number,
   ]);
-  const active = useRef(false);
+  const space = useRef(false);
   const [reply, setReply] = useState<{ watch: State }>();
   const [error, showError] = useState<string>();
-  useLayoutEffect(() => showError(undefined), [link, visit, source, connection, session.id]);
   const generation = useRef(0);
+  const revision = useRef(0);
+  const position = watchPosition(summary);
   useLayoutEffect(() => {
-    active.current = true;
+    revision.current++;
     setReply(undefined);
-    return () => {
-      active.current = false;
+    showError(undefined);
+  }, [position, source, connection, session.id, link, identity, visit]);
+  useLayoutEffect(
+    () => () => {
+      space.current = false;
       generation.current++;
-    };
-  }, [source, connection, session.id, summary, link, identity, visit]);
+    },
+    [source, connection, session.id, link, identity, visit],
+  );
   if (
     !summary ||
     summary.number !== number ||
@@ -98,15 +112,19 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
   const open =
     (state === "open" || state === "draft") &&
     (summary.state === "open" || summary.state === "draft");
+  if (!params.success) return null;
+  const destination = params.data.repository;
   const valid =
-    params.success &&
     raw?.machine === session.machine &&
     (!source.forMachine || source.machineId === session.machine);
   const busy = pending.find(
     (p) => p.source === source && p.connection === connection && p.session.id === session.id,
   );
   const on = watch?.state === "on" || watch?.state === "paused";
-  const checked = busy && busy.link === link && busy.session.pullRequest === summary ? busy.on : on;
+  const checked =
+    busy && busy.link === link && watchPosition(busy.session.pullRequest) === position
+      ? busy.on
+      : on;
   const offline = target.offline || !ready(connection);
   const disabled =
     offline || !!busy || target.stale || (!!watch && !on && watch.state !== "stopped");
@@ -114,20 +132,47 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
     source.getState()?.machines.find((m) => m.id === session.machine)?.name ?? session.machine;
   async function change(next: boolean) {
     const version = generation.current;
+    const before = revision.current;
+    const owner = () =>
+      actionState(source, connection)?.sessions.find((row) => row.id === session.id);
     const current = () =>
-      active.current &&
-      generation.current === version &&
-      visit === viewVisit() &&
-      target.current() &&
-      actionState(source, connection)?.sessions.find((row) => row.id === session.id) === session;
-    if (!open || !valid || disabled || !current()) return;
+      generation.current === version && visit === viewVisit() && target.current();
+    if (!target.verify || disabled || !current() || owner() !== session) return;
     const finish = begin({ session, connection, source, link, on: next });
     if (!finish) return;
     showError(undefined);
     try {
-      const result = await source.watch({ ...params.data, session: session.id, on: next });
-      if (!current()) return;
-      if (result.ok) return setReply({ watch: result.value.watch });
+      const verified = await target.verify(session.id);
+      if (!current() || target.reading?.() || owner() !== session) return;
+      if (!verified.ok || !verified.value) {
+        showError(
+          verified.ok
+            ? "The linked pull request changed. Check it before trying again."
+            : verified.failure.message,
+        );
+        if (verified.ok) target.refresh();
+        return;
+      }
+      const result = await source.watch({
+        repository: destination,
+        number,
+        session: session.id,
+        on: next,
+      });
+      const row = owner();
+      if (
+        !current() ||
+        !row ||
+        row.archivedAt !== null ||
+        row.project !== session.project ||
+        row.pullRequest?.number !== number
+      )
+        return;
+      if (result.ok) {
+        if (before === revision.current && watchPosition(row.pullRequest) === position)
+          setReply({ watch: result.value.watch });
+        return;
+      }
       const { code, message } = result.failure;
       const error =
         code === "unknown_method"
@@ -158,11 +203,24 @@ export function Watch({ session, target }: { session: Session; target: WatchTarg
                 onClickCapture={(event) => {
                   if (event.detail > 1) event.stopPropagation();
                 }}
+                onBlur={() => {
+                  space.current = false;
+                }}
                 onKeyDownCapture={(event) => {
-                  if (event.repeat && (event.key === " " || event.key === "Enter")) {
+                  if (event.key !== " " && event.key !== "Enter") return;
+                  if (event.nativeEvent.isComposing || event.repeat) {
+                    if (event.nativeEvent.isComposing) space.current = false;
+                    event.preventDefault();
+                    event.stopPropagation();
+                  } else if (event.key === " ") space.current = !disabled;
+                }}
+                onKeyUpCapture={(event) => {
+                  if (event.key !== " ") return;
+                  if (!space.current || event.nativeEvent.isComposing) {
                     event.preventDefault();
                     event.stopPropagation();
                   }
+                  space.current = false;
                 }}
                 onCheckedChange={(next) => void change(next)}
               />

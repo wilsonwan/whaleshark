@@ -854,6 +854,7 @@ describe("sample pull requests", () => {
     expect(onPullRequest).toHaveBeenLastCalledWith(
       "a",
       expect.objectContaining({ checks: "passed", pending: 0 }),
+      { forge: "github", owner: "sample", name: "whaleshark" },
     );
     const result = value(
       await source.publish("b", { ...fields, commit: { message: "Save", all: false } }),
@@ -867,6 +868,7 @@ describe("sample pull requests", () => {
     expect(onPullRequest).toHaveBeenLastCalledWith(
       "b",
       expect.objectContaining({ state: "draft", number: result.pullRequest.number }),
+      { forge: "github", owner: "sample", name: "whaleshark" },
     );
     expect(value(await source.publish("b", { ...fields, title: "Other" }))).toMatchObject({
       created: false,
@@ -909,6 +911,7 @@ test("the sample summary caps pending and failed separately at 99,999", async ()
   expect(onPullRequest).toHaveBeenCalledWith(
     "s1",
     expect.objectContaining({ pending: 99_999, failed: 99_999 }),
+    { forge: "github", owner: "sample", name: "whaleshark" },
   );
   git.edit("s1", (repo) => {
     const checks = repo.pullRequest!.checks;
@@ -920,6 +923,7 @@ test("the sample summary caps pending and failed separately at 99,999", async ()
   expect(onPullRequest).toHaveBeenLastCalledWith(
     "s1",
     expect.objectContaining({ pending: 99_999, failed: 99_998 }),
+    { forge: "github", owner: "sample", name: "whaleshark" },
   );
 });
 

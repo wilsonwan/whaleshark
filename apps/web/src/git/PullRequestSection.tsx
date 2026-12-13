@@ -1,3 +1,4 @@
+import { ok } from "../sessions/project-actions";
 import { Watch } from "./Watch";
 import { showView } from "../history/history";
 import type { Session } from "../sessions/model";
@@ -150,11 +151,21 @@ export function PullRequestSection({
               state: link.state,
               identity: store,
               offline: !moment.connected,
-              stale: !!readError || snapshot.readingConnection !== connection,
-              current: () =>
-                store.isAttached() &&
-                store.getSnapshot().reading === reading &&
-                git.connection() === connection,
+              stale: snapshot.readingConnection !== connection,
+              current: () => store.isAttached() && git.connection() === connection,
+              verify: async (id) => {
+                const result = await git.getPullRequest(id);
+                if (!result.ok) return result;
+                const { linkedRepository: repo, pullRequest: pull } = result.value;
+                return ok(
+                  !!repo &&
+                    repo.forge === reading.linkedRepository?.forge &&
+                    repo.owner.toLowerCase() === reading.linkedRepository.owner.toLowerCase() &&
+                    repo.name.toLowerCase() === reading.linkedRepository.name.toLowerCase() &&
+                    pull?.number === link.number &&
+                    (pull.state === "open" || pull.state === "draft"),
+                );
+              },
               refresh: () => store.readPullRequest("force"),
             }}
           />
