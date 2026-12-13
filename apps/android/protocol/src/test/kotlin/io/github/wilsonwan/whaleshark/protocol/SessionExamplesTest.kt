@@ -167,6 +167,17 @@ class SessionExamplesTest {
         fun session() = p.str("session")
         fun mode() = PermissionMode.entries.single { it.wire == p.str("mode") }
         return when (name) {
+            "dictation.subscribe" -> subscribeDictation()
+            "dictation.begin" ->
+                beginDictation(
+                    p["project"]?.jsonPrimitive?.content,
+                    p["agent"]?.jsonPrimitive?.content,
+                )
+            "dictation.audio" -> dictationAudio(p.str("dictation"), p.num("seq"), p.str("pcm"))
+            "dictation.finish" -> finishDictation(p.str("dictation"))
+            "dictation.cancel" -> cancelDictation(p.str("dictation"))
+            "dictation.download" -> downloadDictation(p.str("model"))
+            "dictation.cancelDownload" -> cancelDictationDownload(p.str("model"))
             "attachments.upload" ->
                 uploadAttachment(p.str("name"), p.num("size"), p.num("transfer").toInt())
             "folders.list" ->
@@ -323,6 +334,13 @@ class SessionExamplesTest {
     fun allMethodExamples() {
         val expected =
             setOf(
+                "dictation.subscribe",
+                "dictation.begin",
+                "dictation.audio",
+                "dictation.finish",
+                "dictation.cancel",
+                "dictation.download",
+                "dictation.cancelDownload",
                 "attachments.upload",
                 "folders.list",
                 "projects.add",
@@ -376,6 +394,42 @@ class SessionExamplesTest {
             assertTrue(name, calls.isNotEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is DictationBegin -> compareFields(raw, result)
+                    is DictationState -> {
+                        assertEquals(raw.str("model"), result.model)
+                        assertEquals(raw.flag("dictating"), result.dictating)
+                        assertEquals(raw.flag("cleanUp"), result.cleanUp)
+                        assertEquals(
+                            raw["cloud"]?.jsonObject?.str("provider") ?: "local",
+                            result.provider,
+                        )
+                        assertEquals(
+                            raw.obj("engine")["message"]?.jsonPrimitive?.content,
+                            result.engineFailure,
+                        )
+                        val models = raw.objects("models")
+                        assertEquals(models.size, result.models.size)
+                        result.models.forEachIndexed { index, model ->
+                            val source = models[index]
+                            val download = source.obj("download")
+                            assertEquals(source.str("id"), model.id)
+                            assertEquals(source.str("name"), model.name)
+                            assertEquals(source.num("bytes"), model.bytes)
+                            assertEquals(download.str("state"), model.download.state)
+                            assertEquals(
+                                download["message"]?.jsonPrimitive?.content,
+                                model.download.message,
+                            )
+                            assertEquals(
+                                download["received"]?.jsonPrimitive?.long ?: 0L,
+                                model.download.received,
+                            )
+                            assertEquals(
+                                download["total"]?.jsonPrimitive?.long ?: 0L,
+                                model.download.total,
+                            )
+                        }
+                    }
                     is StandingNotifications -> compareFields(raw, result)
                     is TimelinePage -> {
                         compareItems(raw, result.items)
@@ -475,6 +529,8 @@ class SessionExamplesTest {
         val other = FakeServer().apply { accept() }
         for (method in
             listOf(
+                "dictation.subscribe",
+                "dictation.begin",
                 "sessions.queue",
                 "timeline.fetch",
                 "timeline.subscribe",
