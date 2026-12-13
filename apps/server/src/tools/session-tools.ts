@@ -54,6 +54,7 @@ import {
   maxResultBytes,
   textInput,
   type ToolEntry,
+  type ToolSessions,
 } from "./catalogue.ts";
 import {
   encode,
@@ -67,6 +68,7 @@ import {
 } from "./session-results.ts";
 
 export interface ConversationMethods {
+  schedules: Pick<NonNullable<Sessions["schedules"]>, "create" | "visible" | "delete" | "runNow">;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
@@ -96,6 +98,19 @@ export interface ConversationMethods {
 export type Conversation = ConversationMethods & ReturnType<Sessions["conversation"]>;
 
 function toolMessage(name: string, error: MethodError): string {
+  if (name.startsWith("schedule_")) {
+    if (error.code === errorCode.limitReached)
+      return (
+        error.message +
+        (!(error instanceof ActionError)
+          ? ". Delete one you made with schedule_delete or ask the user to remove one."
+          : ". Start from a session closer to the top.")
+      );
+    if (error.code === errorCode.notFound) return "No such schedule";
+    if (error.code === errorCode.busy)
+      return "Wait for the run to start and allow 60 seconds between manual runs";
+    if (error.code === errorCode.notAllowed) return error.message;
+  }
   if (name === "session_move_to_worktree" || name === "worktree_list") return error.message;
   if (
     error instanceof SettingsError ||
@@ -155,7 +170,7 @@ export function tool<Input, Output>(entry: {
   title: string;
   description: string;
   input: z.ZodType<Input>;
-  area?: "subagents" | "settings";
+  area?: "subagents" | "settings" | "schedules";
   askFirst?: boolean;
   needsTurn?: boolean;
   run: (
@@ -165,6 +180,7 @@ export function tool<Input, Output>(entry: {
     signal: AbortSignal,
     logDetail: (detail: string) => void,
     started: number,
+    sessions: ToolSessions,
   ) => Output | Promise<Output>;
 }): ToolEntry {
   return defineTool({
@@ -179,7 +195,7 @@ export function tool<Input, Output>(entry: {
     ...(entry.area === "settings" && {
       invalidInput: "invalid_input: The input does not fit this settings tool",
     }),
-    async run({ conversation: server, session, input, signal, logDetail, started }) {
+    async run({ conversation: server, sessions, session, input, signal, logDetail, started }) {
       if (!server) throw new Error("Session tools need the conversation methods");
       let target: string | undefined;
       const resolved = (id: string) => {
@@ -214,6 +230,7 @@ export function tool<Input, Output>(entry: {
           signal,
           resolved,
           started ?? server.clock.now(),
+          sessions,
         );
         const text = JSON.stringify(result);
         return { text };
@@ -257,7 +274,11 @@ function scrub(server: Conversation, caller: string, target: string | undefined,
   return server.scrub(caller, target ? server.scrub(target, value) : value);
 }
 
-function checkValues(server: Conversation, caller: string, values: (string | null | undefined)[]) {
+export function checkValues(
+  server: Pick<Conversation, "scrub">,
+  caller: string,
+  values: (string | null | undefined)[],
+) {
   if (values.some((value) => value != null && server.scrub(caller, value) !== value))
     throw new ActionError("invalid_input", "Give a different identifier or choice");
 }
@@ -280,7 +301,7 @@ function failure(
 const id = textInput(maxEntityIdLength);
 const paths = z.array(z.string().min(1).max(4096)).min(1).max(maxMessageAttachments).optional();
 const titleInput = sessionTitleSchema.meta({ maxLength: maxTitleInputLength }).optional();
-const branchName = (bytes: number) =>
+export const branchName = (bytes: number) =>
   z
     .string()
     .min(1)
@@ -343,9 +364,16 @@ export function startMode(
   return mode;
 }
 
-function countStart(server: Conversation, caller: string) {
+export function checkDepth(server: Pick<Conversation, "depth">, caller: string) {
   if (server.depth(caller) >= 4)
     throw new ActionError(errorCode.limitReached, "A session can be started at most 4 levels deep");
+}
+
+export function countStart(
+  server: Pick<Conversation, "depth" | "starts" | "clock">,
+  caller: string,
+) {
+  checkDepth(server, caller);
   const now = server.clock.now();
   const since = now - 3_600_000;
   for (const [id, times] of server.starts) {
@@ -427,6 +455,27 @@ function refusedStart(code: string) {
   );
 }
 
+export function resolveWorktree(
+  server: Conversation,
+  project: string,
+  input: { worktree?: boolean; baseBranch?: string; branch?: string },
+  child = false,
+) {
+  const { baseBranch, branch } = input;
+  const settings = server.projects.get(project) && server.projects.worktreeSettings(project);
+  const worktree = input.worktree ?? (!child && settings?.worktreeByDefault);
+  if (!worktree && (branch !== undefined || baseBranch !== undefined)) {
+    throw new ActionError("invalid_input", "A branch or base branch needs a new worktree");
+  }
+  const base =
+    baseBranch === undefined
+      ? (settings?.defaultBase ?? { kind: "current" as const })
+      : { kind: "local" as const, branch: baseBranch };
+  if (!worktreeBaseSchema.safeParse(base).success)
+    throw new ActionError("invalid_input", "Give a valid local base branch");
+  return { settings, worktree, base };
+}
+
 async function startSession(
   server: Conversation,
   caller: string,
@@ -443,17 +492,7 @@ async function startSession(
   const agent = input.agent ?? data.agent;
   const { model, thinkingLevel, baseBranch, branch } = input;
   checkValues(server, caller, [input.project, input.agent, model, thinkingLevel, input.mode]);
-  const settings = server.projects.get(project) && server.projects.worktreeSettings(project);
-  const worktree = input.worktree ?? (!child && settings?.worktreeByDefault);
-  if (!worktree && (branch !== undefined || baseBranch !== undefined)) {
-    throw new ActionError("invalid_input", "A branch or base branch needs a new worktree");
-  }
-  const base =
-    baseBranch === undefined
-      ? (settings?.defaultBase ?? { kind: "current" as const })
-      : { kind: "local" as const, branch: baseBranch };
-  if (!worktreeBaseSchema.safeParse(base).success)
-    throw new ActionError("invalid_input", "Give a valid local base branch");
+  const { settings, worktree, base } = resolveWorktree(server, project, input, child);
   const text = server.forwarded(caller, input.text);
   if (
     (branch !== undefined && server.scrub(caller, branch) !== branch) ||
@@ -762,7 +801,8 @@ export const sessionTools = [
       "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. Returns the session and whether the message was sent. Read or wait for progress.",
     input: startInput,
     askFirst: true,
-    run: startSession,
+    run: (server, caller, input, signal, log, started) =>
+      startSession(server, caller, input, signal, log, started),
   }),
   tool({
     name: "session_list",

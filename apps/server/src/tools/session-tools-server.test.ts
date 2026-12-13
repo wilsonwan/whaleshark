@@ -499,3 +499,27 @@ test("archive revokes the token but reopening keeps the session's hourly count",
     10,
   );
 });
+
+test("a fake discovers schedules and continues itself after deleting the schedule", async () => {
+  await serve();
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "tools-schedules" });
+  await waitForAgentItem(client, session);
+  const { id } = outcome("schedule_create") as { id: string };
+  for (const name of ["schedule_create", "schedule_list", "schedule_run_now", "schedule_delete"])
+    expect(sink.ended("find_tools")[0]!.outcome).toContain(name);
+  expect(outcome("schedule_list")).toMatchObject({
+    schedules: [{ id, madeByThisSession: true }],
+    next: null,
+  });
+  expect(outcome("schedule_run_now")).toMatchObject({ outcome: "sent" });
+  expect(outcome("schedule_delete")).toEqual({ deleted: true });
+  expect((await timeline(client, session)).slice(1, 5)).toMatchObject([
+    ...["Set", "Ran", "Deleted"].map((action) => ({
+      kind: "notice",
+      text: expect.stringContaining(action + ' the schedule "Morning review"'),
+    })),
+    { kind: "user", text: "folder", automatic: "schedule", automaticId: id, from: { session } },
+  ]);
+});

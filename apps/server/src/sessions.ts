@@ -1251,7 +1251,14 @@ export class Sessions implements ToolSessions {
     }
     const origin =
       source &&
-      (source.push?.origin ?? this.#message(source.session, this.#mode(live), source.ceiling));
+      (source.push?.origin ??
+        (schedule && source.session === params.session
+          ? {
+              session: source.session,
+              ceiling: this.#ceiling(source.session, this.#mode(live), source.ceiling),
+              hops: live.hops,
+            }
+          : this.#message(source.session, this.#mode(live), source.ceiling)));
     if (source?.push) {
       const mode = this.#mode(live);
       this.#ceiling(source.session, mode);
@@ -3651,7 +3658,10 @@ export class Sessions implements ToolSessions {
     };
     if (input.kind === "message") this.#options.attachments.hold(turn, ids(input.attachments));
     if (input.kind === "message" && (!input.automatic || input.origin))
-      live.hops = input.origin?.hops ?? 0;
+      live.hops =
+        input.automatic === "schedule" && input.origin?.session === live.record.id
+          ? Math.max(live.hops, input.origin.hops)
+          : (input.origin?.hops ?? 0);
     live.turn = turn;
     live.usageTurn = { seq: firstSeq, at: null };
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")

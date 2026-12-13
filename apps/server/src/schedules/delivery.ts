@@ -1,4 +1,4 @@
-import type { PermissionMode } from "@whaleshark/protocol";
+import type { PermissionMode, Schedule } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 
 export class DeliveryBlockedByMove extends MethodError {
@@ -25,4 +25,19 @@ export function scheduled(params: object) {
   if (delivery?.signal.aborted) throw new MethodError("cancelled", "The server is stopping");
   delivery?.guard?.();
   return delivery;
+}
+
+export function scheduleChoices(target: Schedule["target"]) {
+  if (target.kind === "self") return ["self", target.session];
+  const base = target.worktree?.base;
+  return [
+    target.project,
+    target.agent,
+    target.model,
+    target.thinkingLevel,
+    target.mode,
+    target.worktree?.hint,
+    base && base.kind !== "current" ? base.branch : undefined,
+    base?.kind === "remote" ? base.remote : undefined,
+  ];
 }

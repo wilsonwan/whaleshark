@@ -540,6 +540,25 @@ describe("the checks", () => {
     expect((await client.client.call("pages.list", { session })).pages).toHaveLength(1);
   });
 
+  test("schedule creation shares the 256 KiB request limit", async () => {
+    const { port } = await startWithSink();
+    const client = await connect();
+    const { token } = await startWithToolsMessage(client);
+    const id = await rawSession(port, token);
+    const headers = { ...json(token), "mcp-session-id": id };
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 101,
+      method: "tools/call",
+      params: {
+        name: "schedule_create",
+        arguments: { name: "Review", prompt: "Review", target: "self", when: { everyMinutes: 15 } },
+      },
+    }).padEnd(256 * 1024);
+    expect((await send(port, { headers, body })).body).toContain("nextDueAt");
+    expect((await send(port, { headers, body: body + " " })).status).toBe(413);
+  });
+
   test("a body declared over 256 KiB gets 413 before it is read", async () => {
     const { port } = await startWithSink();
     const client = await connect();

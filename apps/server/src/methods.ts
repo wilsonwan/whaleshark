@@ -296,6 +296,7 @@ function serverHandlers(
     forge: () => reads,
     conversation: () => ({
       ...sessions.conversation(),
+      schedules,
       projects,
       agents: conversation()["agents.list"],
       models: conversation()["agents.models"],
