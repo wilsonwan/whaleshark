@@ -739,8 +739,12 @@ test.each(["plan", "autopilot"])(
 );
 
 test("a withdrawn Copilot trust request grants nothing", async () => {
-  const { client, session, items } = await openSession("full-access", "acp", copilot);
-  expect(await turn(client, session, "trust-ask withdraw")).toBe("done");
+  const { client, session, items, ask } = await openSession("full-access", "acp", copilot);
+  chooseStartScript("held-withdraw");
+  await ask("trust-ask withdraw");
+  releaseStartScript();
+  await waitForState(client, session, "done");
+  expect(states(client, session).at(-1)).toBe("done");
   const all = await items();
   expect(all.filter((i) => i.kind === "request")).toMatchObject([{ outcome: "cancelled" }]);
   expect(permissionReplies(session)).toEqual([{ outcome: { outcome: "cancelled" } }]);
