@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,13 @@ abstract class ConversationFixture {
     @get:Rule val compose = ConversationClock.rule()
     internal lateinit var sessions: MachineSessions
     internal val visible = mutableStateOf(true)
+
+    @Before
+    fun completedNotificationSetup() {
+        val watch = (compose.activity.application as ScriptedApp).watch
+        compose.waitUntil(10000) { watch.settingsLoaded }
+        compose.runOnIdle { watch.updateSetup { copy(shown = true) } }
+    }
 
     internal fun row(i: Int, rev: Int = i) = buildJsonObject {
         put("kind", "user")
