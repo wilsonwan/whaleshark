@@ -14,13 +14,31 @@ internal data class SessionList(
     val chosen: ProjectChoice,
     val needsYou: List<SessionRow>,
     val others: List<SessionRow>,
+    val snoozed: List<SessionRow>,
 ) {
     fun emptyText(machine: String) =
         if (chosen.id == null) "No sessions on $machine yet." else "No sessions in ${chosen.name}."
 }
 
-internal fun DirectorySnapshot.sessionList(project: String?): SessionList {
-    val rows = sessions()
+internal enum class Section {
+    NEEDS_YOU,
+    SESSIONS,
+    SNOOZED,
+}
+
+internal fun EntityData.Session.section(now: Long) =
+    when {
+        archivedAt != null -> null
+        state == SessionState.NEEDS_YOU -> Section.NEEDS_YOU
+        (snoozedUntil ?: 0) > now -> Section.SNOOZED
+        else -> Section.SESSIONS
+    }
+
+internal fun DirectorySnapshot.sessionList(
+    project: String?,
+    now: Long = System.currentTimeMillis(),
+): SessionList {
+    val rows = sessions().filter { it.session.archivedAt == null }
     val counts = rows.groupingBy { it.session.project }.eachCount()
     val all = ProjectChoice(null, "All projects", rows.size)
     val projects =
@@ -39,5 +57,15 @@ internal fun DirectorySnapshot.sessionList(project: String?): SessionList {
     val (waiting, others) = filtered.partition { it.session.state == SessionState.NEEDS_YOU }
     val (requests, missing) = waiting.partition { it.session.request != null }
     val oldest = requests.sortedWith(compareBy<SessionRow> { it.at }.thenBy { it.id })
-    return SessionList(projects, chosen, oldest + missing, others)
+    val (asleep, awake) = others.partition { it.session.section(now) == Section.SNOOZED }
+    val (pinned, ordinary) = awake.partition { it.session.pinnedAt != null }
+    return SessionList(
+        projects,
+        chosen,
+        oldest + missing,
+        pinned.sortedWith(
+            compareByDescending<SessionRow> { it.session.pinnedAt }.thenBy { it.id }
+        ) + ordinary,
+        asleep.sortedWith(compareBy<SessionRow> { it.session.snoozedUntil }.thenBy { it.id }),
+    )
 }

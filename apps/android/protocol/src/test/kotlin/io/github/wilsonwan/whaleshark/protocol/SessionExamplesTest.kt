@@ -206,6 +206,11 @@ class SessionExamplesTest {
                     p["model"]?.jsonPrimitive?.contentOrNull,
                     p["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
                 )
+            "sessions.rename" -> renameSession(session(), p.str("title"))
+            "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
+            "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
+            "sessions.markUnread" -> markUnread(session())
             "sessions.stop" -> stopSession(session())
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.send" ->
@@ -295,6 +300,11 @@ class SessionExamplesTest {
                 "sessions.queue",
                 "sessions.unqueue",
                 "sessions.answer",
+                "sessions.rename",
+                "sessions.pin",
+                "sessions.snooze",
+                "sessions.markRead",
+                "sessions.markUnread",
                 "sessions.stop",
                 "sessions.setMode",
                 "timeline.subscribe",
@@ -332,7 +342,17 @@ class SessionExamplesTest {
                         assertEquals(project.str("id"), result.id)
                         compareFields(project, result.data)
                     }
-                    is StartedSession -> compareFields(raw["session"], result)
+                    is StartedSession -> {
+                        val session = raw.obj("session")
+                        val data = session.obj("data")
+                        compareFields(
+                            session.with(
+                                "data",
+                                data.with("unread", data["unread"] ?: JsonPrimitive(false)),
+                            ),
+                            result,
+                        )
+                    }
                     is SessionCommands,
                     is FoundFiles,
                     is PageRead -> compareFields(raw, result)
