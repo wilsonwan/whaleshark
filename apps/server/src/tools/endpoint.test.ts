@@ -1,10 +1,11 @@
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { setup } from "./test-session-tools.ts";
 import { watchTool } from "./watch-tool.ts";
 import type { Conversation } from "./session-tools.ts";
 import type { ForgeTools } from "./forge-tools.ts";
 import { FakeTools } from "../fake-tool-scripts.ts";
-import { Catalogue, encodedBytes, listed } from "./catalogue.ts";
-import { catalogueOf } from "./find-tools.ts";
+import { encodedBytes, listed } from "./catalogue.ts";
+import { catalogueOf, searchOnlyDescription } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
 import { testOnlyTools, lookupResult } from "./test-catalogue.ts";
 import { needsTurnText, tooLargeText } from "./calls.ts";
@@ -215,28 +216,47 @@ test("a full listing fits at the byte limit and one more tool refuses only a lis
     name: "tool_" + i,
     description: "🐋".repeat(100),
   }));
-  const room = maxBodyBytes - encodedBytes({ tools: entries.map(listed) });
+  const find = catalogueOf(entries).listing("find_tools")!;
+  const full = () => ({
+    tools: [{ ...find, description: searchOnlyDescription }, ...entries.map(listed)],
+  });
+  const room = maxBodyBytes - encodedBytes(full());
   for (const tool of entries) tool.description += "x".repeat(Math.floor(room / entries.length));
   entries[0]!.description += "x".repeat(room % entries.length);
-  expect(encodedBytes({ tools: entries.map(listed) })).toBe(maxBodyBytes);
+  expect(encodedBytes(full())).toBe(maxBodyBytes);
+  const { optionsForTools } = setup();
   const serve = () =>
     endpoint.serve({
-      catalogue: new Catalogue(entries),
-      clock: new TestClock(),
-      sessions: () => {
-        throw new Error("No call expected");
-      },
+      ...optionsForTools,
+      catalogue: catalogueOf(entries),
     });
   try {
     const exact = serve().grant("exact");
     expect(() => exact.tools.listToolsOnce!()).not.toThrow();
-    exact.revoke();
+    const exactClient = await new FakeTools(exact.tools).client();
+    try {
+      expect(await exactClient.listTools()).toEqual(full());
+    } finally {
+      await exactClient.close();
+      exact.revoke();
+    }
     entries.push(entry);
     const server = serve();
+    const dynamic = new FakeTools(server.grant("dynamic").tools);
+    const client = await dynamic.client();
     const over = server.grant("over");
     expect(() => over.tools.listToolsOnce!()).toThrow(/full tool list.*262144/);
     expect(endpoint.containsToken(over.tools.token)).toBe(false);
-    expect(() => server.grant("dynamic")).not.toThrow();
+    try {
+      expect(await dynamic.names()).toEqual(["find_tools"]);
+      expect(await dynamic.call("find_tools", { query: "tool_0" })).toMatchObject({
+        isError: false,
+      });
+      expect(await dynamic.names()).toContain("tool_0");
+      expect(await dynamic.call("tool_0")).toMatchObject({ text: lookupResult });
+    } finally {
+      await client.close();
+    }
   } finally {
     await endpoint.stop();
   }

@@ -28,7 +28,7 @@ function check(ok: unknown, reason = "dummy value was found or could not be chec
 }
 
 export class CodexToolsLog extends ServerLog {
-  resumed = false;
+  resumed?: "passed" | "failed";
   #forms: string[] = [];
   #tail = "";
   #leaked = false;
@@ -242,9 +242,10 @@ export async function checkTools(run: Run) {
     try {
       checkResume(await run.read(), session);
     } catch {
+      log.resumed = "failed";
       throw new AssertionFailure("no matching thread/resume request and reply");
     }
-    log.resumed = true;
+    log.resumed = "passed";
   });
   await step("discovery", async () => {
     check(discovery && "items" in discovery, "the discovery turn did not finish");

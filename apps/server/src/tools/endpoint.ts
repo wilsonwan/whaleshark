@@ -263,6 +263,10 @@ export class ToolsEndpoint {
             url: this.url,
             token,
             listToolsOnce: () => {
+              if (grant.listsOnce === false)
+                throw new Error(
+                  "The first tools connection already started with on-demand loading.",
+                );
               if (listBytes > maxBodyBytes) {
                 revoke();
                 throw new Error(
@@ -460,9 +464,10 @@ export class ToolsEndpoint {
     const served = this.#served;
     if (served === undefined) return undefined;
     const { catalogue, calls } = served;
+    const listsOnce = (grant.listsOnce ??= false);
     const server = new Server(
       { name: serverName, version: this.#options.version },
-      { capabilities: { tools: { listChanged: !grant.listsOnce } } },
+      { capabilities: { tools: { listChanged: !listsOnce } } },
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
@@ -479,7 +484,7 @@ export class ToolsEndpoint {
         grant.links.set(id, link);
       },
     });
-    const loaded: string[] = [];
+    const loaded = listsOnce ? undefined : new Set(catalogue.core.map((entry) => entry.name));
     const link: McpLink = {
       handle: (req, res, body) => transport.handleRequest(req, res, body),
       initialised: () => transport.sessionId !== undefined,
@@ -490,11 +495,7 @@ export class ToolsEndpoint {
       if (id !== undefined && grant.links.get(id) === link) grant.links.delete(id);
     };
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: grant.listsOnce
-        ? served.fullList
-        : [...catalogue.core.map((entry) => entry.name), ...loaded].flatMap(
-            (name) => catalogue.listing(name) ?? [],
-          ),
+      tools: loaded ? [...loaded].map((name) => catalogue.listing(name)!) : served.fullList,
     }));
     server.setRequestHandler(
       strictToolRequestSchema,
@@ -508,11 +509,10 @@ export class ToolsEndpoint {
           signal,
           ...(ends && { answered: ends.answered, scrubGrant: ends.scrubGrant }),
           load: (names) => {
-            if (grant.listsOnce) return;
-            const listed = new Set([...catalogue.core.map((entry) => entry.name), ...loaded]);
-            const added = names.filter((name) => !listed.has(name) && catalogue.entries.has(name));
-            if (added.length === 0) return;
-            loaded.push(...added);
+            if (!loaded) return;
+            const previous = loaded.size;
+            for (const name of names) if (catalogue.entries.has(name)) loaded.add(name);
+            if (loaded.size === previous) return;
             void extra.sendNotification({ method: "notifications/tools/list_changed" });
           },
         });

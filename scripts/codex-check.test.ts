@@ -1532,7 +1532,7 @@ describe("the owner approvals selection", () => {
 });
 
 describe("the tools check", () => {
-  test.each(["search", "direct", "no-secret", "miss"])(
+  test.each(["search", "direct", "no-secret", "miss", "missing-resume"])(
     "checks discovery, resume and secret independently with the %s stand-in",
     async (mode) => {
       vi.stubEnv("CHECK_MODEL", mode === "direct" ? "small" : undefined);
@@ -1552,14 +1552,25 @@ describe("the tools check", () => {
           env: run.env,
           root: run.base,
           timing,
-          out: (line) => lines.push(line),
+          out: (line) => {
+            lines.push(line);
+            if (mode === "missing-resume" && line === "Pass server restart.") {
+              const [folder] = readdirSync(run.base);
+              writeFileSync(join(run.base, folder!, "data", "logs", "agents.log"), "");
+            }
+          },
           ask: async () => value,
         });
         const report = lines.join("\n");
         expect(report.includes(value)).toBe(false);
         expect(report).not.toMatch(/probe|Call Whaleshark|Bearer|stand-in-secret|approval policy/u);
         expect(report).toContain("Pass show_message");
-        expect(report).toContain("Pass resume after restart");
+        if (mode === "missing-resume") {
+          expect(report).toContain(
+            "FAIL resume after restart, no matching thread/resume request and reply",
+          );
+          expect(report).not.toContain("Unverified resume");
+        } else expect(report).toContain("Pass resume after restart");
         expect(report).toContain("Pass one-minute hold and release");
         expect(report).toContain("Unverified title isolation");
         expect(report).toContain("Unverified coexistence");
@@ -1578,7 +1589,7 @@ describe("the tools check", () => {
           expect(report).toContain("Pass dummy value in storage and logs");
         }
         expect(lines.every((line) => line.length <= 2000)).toBe(true);
-        expect(code).toBe(mode === "miss" || mode === "no-secret" ? 1 : 0);
+        expect(code).toBe(["miss", "no-secret", "missing-resume"].includes(mode) ? 1 : 0);
         const dir = join(run.home, ".codex-stand-in", "threads");
         expect(readdirSync(dir)).toHaveLength(1);
         expect(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8"))).toEqual({
