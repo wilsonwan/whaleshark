@@ -180,7 +180,8 @@ describe("the adapter's members", () => {
   });
 });
 
-describe.each(hookSets)("the check of $name", (hooks) => {
+describe("the check of Antigravity", () => {
+  const hooks = antigravity;
   const signal = () => new AbortController().signal;
 
   function checker(program: AcpProgram | undefined, clock = new TestClock()) {
@@ -189,7 +190,6 @@ describe.each(hookSets)("the check of $name", (hooks) => {
   }
 
   const name = hooks.name;
-  const hasSignIn = hooks.signedIn !== undefined;
 
   test("no program is missing", async () => {
     expect(await checker(undefined).check()).toEqual({
@@ -248,16 +248,13 @@ describe.each(hookSets)("the check of $name", (hooks) => {
     expect(await result).toMatchObject({ state: "unknown", version: null });
   });
 
-  test.runIf(hasSignIn)(
-    "exit code 0 of the sign-in check is ready, and what it printed shows nowhere",
-    async () => {
-      const result = await checker(acpStandIn()).check();
-      expect(result).toEqual({ state: "ready", version: acpStandInVersion });
-      expect(JSON.stringify(result)).not.toContain("secret");
-    },
-  );
+  test("exit code 0 of the sign-in check is ready, and what it printed shows nowhere", async () => {
+    const result = await checker(acpStandIn()).check();
+    expect(result).toEqual({ state: "ready", version: acpStandInVersion });
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
 
-  test.runIf(hasSignIn)("exit code 1 is signed out", async () => {
+  test("exit code 1 is signed out", async () => {
     const result = await checker(acpStandIn({ signInExit: 1 })).check();
     expect(result).toEqual({
       state: "signed-out",
@@ -267,26 +264,23 @@ describe.each(hookSets)("the check of $name", (hooks) => {
     expect(JSON.stringify(result)).not.toContain("secret");
   });
 
-  test.runIf(hasSignIn)(
-    "any other code, a program that cannot run and a hang are unknown",
-    async () => {
-      const result = await checker(acpStandIn({ signInExit: 2 })).check();
-      expect(result).toEqual({
-        state: "unknown",
-        version: acpStandInVersion,
-        message: `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[hooks.program.file, ...(hooks.signedIn?.args ?? [])].join(" ")}\` runs, then check again.`,
-      });
-      const clock = new CountingClock();
-      const made = checker(acpStandIn({ signInExit: "hang" }), clock);
-      const hung = made.check();
-      await vi.waitFor(() => expect(clock.started).toBe(2));
-      expect(clock.pending).toBe(1);
-      clock.advance(10_000);
-      expect(await hung).toMatchObject({ state: "unknown", version: acpStandInVersion });
-    },
-  );
+  test("any other code, a program that cannot run and a hang are unknown", async () => {
+    const result = await checker(acpStandIn({ signInExit: 2 })).check();
+    expect(result).toEqual({
+      state: "unknown",
+      version: acpStandInVersion,
+      message: `Whaleshark could not tell whether you are signed in to ${name}. Check that \`${[hooks.program.file, ...(hooks.signedIn?.args ?? [])].join(" ")}\` runs, then check again.`,
+    });
+    const clock = new CountingClock();
+    const made = checker(acpStandIn({ signInExit: "hang" }), clock);
+    const hung = made.check();
+    await vi.waitFor(() => expect(clock.started).toBe(2));
+    expect(clock.pending).toBe(1);
+    clock.advance(10_000);
+    expect(await hung).toMatchObject({ state: "unknown", version: acpStandInVersion });
+  });
 
-  test.runIf(hasSignIn)("the sign-in check gives the program nowhere to print to", async () => {
+  test("the sign-in check gives the program nowhere to print to", async () => {
     const body = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 9.9.9; exit; fi
 [ /dev/stdout -ef /dev/null ] && [ /dev/stderr -ef /dev/null ] || exit 7
@@ -294,16 +288,18 @@ if [ "$1" = "--version" ]; then echo 9.9.9; exit; fi
     const program = { command: install(onPath, "silent", body), args: [] };
     expect(await checker(program).check()).toEqual({ state: "ready", version: "9.9.9" });
   });
+});
 
-  test.runIf(!hasSignIn)(
-    "with no sign-in check, ready once the version is good, whatever the program says",
-    async () => {
-      expect(await checker(acpStandIn({ signInExit: 1 })).check()).toEqual({
-        state: "ready",
-        version: acpStandInVersion,
-      });
-    },
-  );
+test("the check of ACP test agent is ready once the version is good, whatever the sign-in exit is", async () => {
+  const adapter = acpAdapter(acpTest, {
+    locate: () => acpStandIn({ signInExit: 1 }),
+    clock: new TestClock(),
+    versions: acpVersions,
+  });
+  expect(await adapter.check({ env: env(), signal: new AbortController().signal })).toEqual({
+    state: "ready",
+    version: acpStandInVersion,
+  });
 });
 
 interface Opened {
@@ -418,7 +414,8 @@ function failure(run: Opened, text: string) {
   );
 }
 
-describe.each([...hookSets, copilot])("opening a session of $name", (hooks) => {
+describe("opening a session of Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("a program that is not found fails the open with the text, and starts nothing", async () => {
@@ -489,7 +486,8 @@ describe.each([...hookSets, copilot])("opening a session of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("the client's offer to $name", (hooks) => {
+describe("the client's offer to Antigravity", () => {
+  const hooks = antigravity;
   test("initialize carries the protocol version, the client information and exactly the capabilities", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("env", []);
@@ -560,7 +558,8 @@ const itemsOf = (run: Opened, kind: string) =>
     event.type === "item-added" && event.content.kind === kind ? [event.content] : [],
   );
 
-describe.each(hookSets)("a turn of $name", (hooks) => {
+describe("a turn of Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("the reference is reported once, with the session's id, and the exit once after a close", async () => {
@@ -777,7 +776,8 @@ describe.each(hookSets)("a turn of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("permission requests to $name", (hooks) => {
+describe("permission requests to Antigravity", () => {
+  const hooks = antigravity;
   test("a request with an allow-once option is answered with it", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("ask", []);
@@ -864,7 +864,8 @@ function acpTextsAsked(outcome: string): string {
   return `The permission was answered with ${outcome}.`;
 }
 
-describe.each(hookSets)("failing to open the process of $name", (hooks) => {
+describe("failing to open the process of Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("an error answer to initialize fails the turn with the agent's text, and the exit comes after", async () => {
@@ -965,7 +966,8 @@ describe.each(hookSets)("failing to open the process of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("closing during a turn of $name", (hooks) => {
+describe("closing during a turn of Antigravity", () => {
+  const hooks = antigravity;
   test("a close while a prompt is unanswered reports no end of the turn, and the exit once", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("slow", []);
@@ -976,7 +978,8 @@ describe.each(hookSets)("closing during a turn of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("stopping a turn of $name", (hooks) => {
+describe("stopping a turn of Antigravity", () => {
+  const hooks = antigravity;
   test("a stop sends session/cancel once, and the agent's answer ends the turn as interrupted", async () => {
     const run = await openWith(hooks);
     await run.session.startTurn("slow", []);
@@ -1009,7 +1012,8 @@ describe.each(hookSets)("stopping a turn of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("setting the mode of $name", (hooks) => {
+describe("setting the mode of Antigravity", () => {
+  const hooks = antigravity;
   test("full access is switched before the process starts, and while it runs", async () => {
     const run = await openWith(hooks);
     expect(await run.session.setMode("full-access")).toEqual({ outcome: "switched" });
@@ -1056,7 +1060,8 @@ describe.each(hookSets)("setting the mode of $name", (hooks) => {
   });
 });
 
-describe.each(hookSets)("the conversation of $name", (hooks) => {
+describe("the conversation of Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   async function earlier(capabilities: readonly AcpStandInCapability[]) {
@@ -1142,6 +1147,30 @@ describe.each(hookSets)("the conversation of $name", (hooks) => {
     await closing;
     expect(exits(run)).toHaveLength(1);
   });
+});
+
+test("ACP test agent opens a session, runs a turn, stops and resumes", async () => {
+  const program = acpStandIn({ capabilities: ["resume", "close"] });
+  const run = await openWith(acpTest, { program });
+  await run.session.startTurn("default", []);
+  expect(await turnEnd(run)).toEqual({ type: "turn-ended", outcome: "done" });
+  expect(itemsOf(run, "agent")[0]).toMatchObject({ author: acpTest.name, model: null });
+  const reference = run.events.find((event) => event.type === "reference")?.reference;
+  expect(reference).toMatch(/^stand-in-session-\d+$/u);
+
+  const beforeStop = run.events.length;
+  await run.session.startTurn("slow", []);
+  await vi.waitFor(() => expect(agentTexts(run).length).toBeGreaterThan(2), wait);
+  run.session.interrupt();
+  expect(await turnEnd(run, beforeStop)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+  expect(sent(run, "session/cancel")).toHaveLength(1);
+  await run.session.close();
+
+  const resumed = await openWith(acpTest, { program, reference });
+  await resumed.session.startTurn("history", []);
+  await turnEnd(resumed);
+  expect(agentTexts(resumed)).toEqual(["Earlier turns in this session: 2."]);
+  expect(sent(resumed, "session/resume")).toHaveLength(1);
 });
 
 test.each(["resume", "load"] as const)(

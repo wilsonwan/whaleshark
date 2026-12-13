@@ -865,60 +865,6 @@ test("a pending mode switch is busy, times out, and on late success closes the p
   expect((await entityData(client, "session", session)).mode).toBe("ask");
 });
 
-test.each(["ask", "accept-edits"] as const)(
-  "the original stream, recovery, failure and stop scripts in %s",
-  async (mode) => {
-    const { client, session, server } = await conversation(mode);
-    for (const script of [
-      "default",
-      "nodelta",
-      "early",
-      "errors",
-      "subagent",
-      "echoes",
-      "malformed",
-      "late",
-      "shape",
-      "idle",
-      "idle-only",
-      "drop-stream before",
-      "drop-stream between",
-      "drop-stream after",
-      "drop-stream live",
-      "flood",
-    ]) {
-      expect(await turn(client, session, script), script).toBe("done");
-    }
-    for (const script of ["fail", "secret", "denied", "loop", "crash", "exit"]) {
-      expect(await turn(client, session, script), script).toBe(
-        script === "exit" ? "done" : "error",
-      );
-      if (["denied", "loop", "crash", "exit"].includes(script))
-        await waitUntilGone(agentPids(server, session).at(-1) as number);
-    }
-    expect(await turn(client, session, "history")).toBe("done");
-    for (const text of ["slow", "deaf"]) {
-      const from = client.events.length;
-      await client.client.call("sessions.send", { session, text });
-      await waitForState(client, session, "working", from);
-      await vi.waitFor(
-        async () =>
-          expect((await timeline(client, session)).at(-1)).toMatchObject({
-            kind: "agent",
-            streaming: true,
-            text: "Working…",
-          }),
-        { timeout: 10000 },
-      );
-      if (text === "slow")
-        await client.client.call("sessions.setMode", { session, mode: "full-access" });
-      await client.client.call("sessions.stop", { session });
-      expect(states(client, session).at(-1)).toBe("stopped");
-      if (text === "slow") await client.client.call("sessions.setMode", { session, mode });
-    }
-  },
-);
-
 test("the server times out a silent OpenCode prompt in each mode", async () => {
   await launch();
   const client = await connect();

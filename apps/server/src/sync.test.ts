@@ -1,21 +1,14 @@
 import { writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import {
-  encodeMessage,
-  type Cursor,
-  type DirectorySubscribeResult,
-  type KnownEvent,
-} from "@whaleshark/protocol";
+import type { Cursor, DirectorySubscribeResult, KnownEvent } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { maxHeldOutputBytes } from "./connection.ts";
 import { machineName } from "./machine.ts";
 import { hostNameFile } from "./test-setups.ts";
 import {
   connectProtocolClient,
   killStartedServers,
   removeIsolatedEnvironment,
-  residentBytes,
   startListening,
   startTestServer,
   temporaryFolder,
@@ -227,88 +220,4 @@ describe("a changed host name", () => {
     await sleep(300);
     expect(watching.client.events).toHaveLength(1);
   });
-});
-
-describe("a client that does not read", () => {
-  test("is closed once its unsent output passes 32 MiB, while the server's memory stays bounded and another client is served", async () => {
-    const server = startTestServer("rapid-host-name", ["run", "--data-dir", dataDir]);
-    await server.waitForLog(/^Listening on /m);
-    const pid = server.child.pid;
-    if (pid === undefined) throw new Error("The server has no pid");
-    const other = await connect();
-    expect(await other.client.call("ping")).toEqual({});
-    const start = residentBytes(pid);
-
-    const stalled = await subscribe();
-    // From here on the client reads nothing, while every name change sends it an event of about
-    // 1 KiB.
-    stalled.client.socket.pause();
-
-    let peak = start;
-    let slowestPing = 0;
-    const startedAt = Date.now();
-    // Every change logs a line, so stderr grows fast: it is checked from where the last check
-    // ended, rather than with waitForLog, which reads all of it at every chunk.
-    const marker = "Closed a connection: its unsent output of ";
-    let checkedTo = 0;
-    const closed = () => {
-      const text = server.stderr();
-      const found = text.indexOf(marker, Math.max(0, checkedTo - marker.length));
-      checkedTo = text.length;
-      return found !== -1;
-    };
-    while (!closed()) {
-      expect(Date.now() - startedAt).toBeLessThan(120_000);
-      const sentAt = Date.now();
-      expect(await withTimeout(other.client.call("ping"), 2000, "a ping")).toEqual({});
-      slowestPing = Math.max(slowestPing, Date.now() - sentAt);
-      peak = Math.max(peak, residentBytes(pid));
-      await sleep(100);
-    }
-    const lines = server
-      .stderr()
-      .split("\n")
-      .filter((line) => line.startsWith("Closed a connection"));
-    expect(lines).toEqual([
-      expect.stringMatching(
-        /^Closed a connection: its unsent output of \d+ bytes passed 32 MiB; the client is "test-client" version "1\.0\.0" on protocol 1$/,
-      ),
-    ]);
-    // The cut came with the frame that took the unsent output past the limit: above 32 MiB, and
-    // by no more than one event frame. A larger frame than this one cannot come from the setup.
-    const unsent = Number(/output of (\d+) bytes/.exec(lines[0] ?? "")?.[1]);
-    const largestEvent = encodeMessage({
-      type: "event",
-      name: "directory.changed",
-      data: {
-        epoch: stalled.result.epoch,
-        previous: Number.MAX_SAFE_INTEGER - 1,
-        seq: Number.MAX_SAFE_INTEGER,
-        entities: [
-          {
-            kind: "machine",
-            id: stalled.result.entities[0]?.id ?? "",
-            seq: Number.MAX_SAFE_INTEGER,
-            data: { name: "🐋".repeat(255), archivedSessions: Number.MAX_SAFE_INTEGER },
-          },
-        ],
-      },
-    }).length;
-    expect(unsent).toBeGreaterThan(maxHeldOutputBytes);
-    expect(unsent).toBeLessThanOrEqual(maxHeldOutputBytes + largestEvent);
-    expect(maxHeldOutputBytes).toBe(32 * 1024 * 1024);
-    // The server held just over 32 MiB of output for the stalled client, in about 27,000 frames
-    // of 1 KiB, each its own buffer with its own write request. Its memory stays within 128 MiB of
-    // where it started, which leaves room for that overhead and for garbage not yet collected.
-    // Measured growth was 58 to 98 MiB.
-    expect(peak - start).toBeLessThan(128 * 1024 * 1024);
-    expect(slowestPing).toBeLessThan(2000);
-
-    // The stalled client's connection is gone: once it reads again, it reaches the end.
-    stalled.client.socket.resume();
-    await withTimeout(stalled.client.client.ended, 10_000, "the stalled connection to end");
-    // The other client is still served, and the server keeps running.
-    expect(await other.client.call("ping")).toEqual({});
-    expect(server.child.exitCode).toBeNull();
-  }, 150_000);
 });

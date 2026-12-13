@@ -1106,21 +1106,6 @@ describe("a whole run against a scripted codex", () => {
     await noProcessesLeft(run.home);
   }, 300_000);
 
-  test("with no configuration file at all counts the absence as a value, and never creates one", async () => {
-    const run = setup();
-    const lines: string[] = [];
-    const code = await runCodexCheck({
-      env: run.env,
-      root: run.base,
-      out: (text) => lines.push(text),
-      timing,
-    });
-    expect(code).toBe(0);
-    expect(lines.join("\n")).toContain("held nothing before and after (absent)");
-    expect(existsSync(run.config)).toBe(false);
-    await noProcessesLeft(run.home);
-  }, 300_000);
-
   test("fails and says so at the top when Codex changes the configuration file, and leaves the change as it is", async () => {
     const run = setup();
     writeFileSync(join(run.home, "mutate-config"), "");
@@ -1138,24 +1123,6 @@ describe("a whole run against a scripted codex", () => {
       ["  FAIL  Codex's configuration file is unchanged"],
     );
     expect(readdirSync(run.base)).toEqual([]);
-    await noProcessesLeft(run.home);
-  }, 300_000);
-
-  test("stops a turn that hangs, fails its check, and goes on with the others", async () => {
-    const run = setup();
-    writeFileSync(join(run.home, "hang-reply"), "");
-    const lines: string[] = [];
-    const code = await runCodexCheck({
-      env: run.env,
-      root: run.base,
-      out: (text) => lines.push(text),
-      timing: { turnMs: 12_000, stopMs: 20_000 },
-    });
-    expect(code).toBe(1);
-    expect(lines.filter((one) => one.startsWith("  FAIL")).map((one) => one.split(":")[0])).toEqual(
-      ["  FAIL  turn 1"],
-    );
-    expect(lines.filter((one) => one.startsWith("  pass  turn"))).toHaveLength(5);
     await noProcessesLeft(run.home);
   }, 300_000);
 

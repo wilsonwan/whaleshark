@@ -213,7 +213,8 @@ async function itemsOf(client: ProtocolClient, session: string) {
   return known(await timeline(client, session));
 }
 
-describe.each(hookSets)("the scripts of the stand-in with $name", (hooks) => {
+describe("the scripts of the stand-in with Antigravity", () => {
+  const hooks = antigravity;
   const name = hooks.name;
 
   test("messages: four agent items, told apart by their id and by a tool call between them", async () => {
@@ -677,7 +678,8 @@ describe("the agent's mode", () => {
 const floodHeapLimitMiB = 80;
 const floodMemoryBound = 160 * 1024 * 1024;
 
-describe.each(hookSets)("flood with $name", (hooks) => {
+describe("flood with Antigravity", () => {
+  const hooks = antigravity;
   test("memory stays bounded, another connection is served, the text goes on with nothing lost, the output keeps its end, and the 2 MiB diff has no hunks", async () => {
     const server = await begin("acp", {
       NODE_OPTIONS: `--max-old-space-size=${floodHeapLimitMiB}`,
