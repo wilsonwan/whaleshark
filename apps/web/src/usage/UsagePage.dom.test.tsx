@@ -48,6 +48,8 @@ test("Activity opens with the keyboard, joins sample readings in agent order and
   const usage = await screen.findByRole("button", { name: "Usage" });
   button("Agents").focus();
   await user.tab();
+  expect(document.activeElement).toBe(button("MCP Servers"));
+  await user.tab();
   expect(document.activeElement).toBe(button("Agent Tools"));
   await user.tab();
   expect(document.activeElement).toBe(usage);

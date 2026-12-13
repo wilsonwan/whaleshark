@@ -1245,6 +1245,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
               spendReset: true,
               subagents: true,
               stopSubagent: true,
+              relayedServers: true,
             },
           },
           { ...base, id: "b", name: "B", capabilities: { steer: true } },
@@ -1267,6 +1268,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         spendReset: true,
         subagents: true,
         stopSubagent: true,
+        relayedServers: true,
       },
       {
         steer: true,
@@ -1281,6 +1283,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
         spendReset: false,
         subagents: false,
         stopSubagent: false,
+        relayedServers: false,
       },
       noCapabilities,
     ]);

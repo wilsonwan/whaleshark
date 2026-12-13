@@ -241,7 +241,7 @@ export function createWorkspace(desktop: Desktop) {
       return part.source;
     }
     const server = store.desktop.server(id);
-    const source = createServerSource(server, true, slots, id);
+    const source = createServerSource(server, true, slots, id, desktop.mcpSignIn);
     const git = createGitServerSource(server);
     const dictation = chooseDictationSource({ ...desktop, server }, () => {
       throw Error("No server");
