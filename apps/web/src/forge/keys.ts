@@ -18,11 +18,7 @@ export function formKey(e: KeyboardEvent, submit: () => void, dismiss: () => voi
     e.stopPropagation();
     dismiss();
   }
-  if (
-    e.ctrlKey &&
-    e.key === "Enter" &&
-    (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
-  ) {
+  if (e.ctrlKey && e.key === "Enter") {
     e.preventDefault();
     submit();
   }

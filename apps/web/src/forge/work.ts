@@ -16,6 +16,7 @@ export type Edit = Editing | PullEdit;
 export interface Work {
   drafts: Map<Edit["form"], Edit>;
   pending?: Promise<void>;
+  head?: string;
   notice?: string;
   stale?: boolean;
 }
@@ -80,6 +81,6 @@ export function classifyFailure({ code, message }: Failure) {
     uncertain,
     commented,
     blocked,
-    conflict: !blocked && code === "forge_conflict",
+    conflict: code === "forge_conflict" && !confirmed && !uncertain,
   };
 }

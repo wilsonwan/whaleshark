@@ -6,7 +6,15 @@ import { RadioGroup } from "../ui/RadioGroup";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
 import { BodyField, TitleField } from "./Fields";
-import { compare, latest, type PullEdit, type PullDraft } from "./pull-draft";
+import {
+  submittedLine,
+  matchesSelection,
+  retired,
+  compare,
+  latest,
+  type PullEdit,
+  type PullDraft,
+} from "./pull-draft";
 
 export function Place({ anchor }: { anchor: LineSelection }) {
   return (
@@ -34,8 +42,7 @@ export function PullFields({
 }) {
   const { draft, form, pull } = edit;
   const { method, body, title, event, comments, anchor } = draft;
-  const change = (values: Partial<PullDraft>) =>
-    save({ ...edit, draft: { ...draft, ...values }, retired: false });
+  const change = (values: Partial<PullDraft>) => save({ ...edit, draft: { ...draft, ...values } });
   const merge = form === "merge";
   const auto = form === "setAutoMerge";
   const editing = form === "editPullRequest";
@@ -127,9 +134,9 @@ export function PullFields({
                 label={"Pending comment " + (i + 1)}
                 body={comment.body}
                 comment
-                change={(body) => replace({ ...comment, body, uncertain: false })}
+                change={(body) => replace({ ...comment, body })}
               />
-              {comment.uncertain && (
+              {submittedLine(edit, comment) && (
                 <p role="status">
                   This comment may have posted. Check it before editing or discarding it.
                 </p>
@@ -153,7 +160,7 @@ export function PullFields({
             </fieldset>
           );
         })}
-      {compare(edit, p) && (
+      {(compare(edit, p) || !matchesSelection(edit, selection)) && (
         <>
           <p role="status">
             Compare your draft to the current version before continuing.{" "}
@@ -174,7 +181,7 @@ export function PullFields({
           </Button>
         </>
       )}
-      {edit.retired && (
+      {retired(edit) && (
         <p role="status">Check the latest version and edit this draft before submitting again.</p>
       )}
     </>

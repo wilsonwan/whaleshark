@@ -1,6 +1,9 @@
 import { forgeCommentFooter, methodExamples, methods } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import {
+  submission,
+  retireSubmission,
+  pullTerms,
   canStage,
   compare,
   latest,
@@ -32,7 +35,7 @@ test("the fiftieth pending line fits and a different head, a retired review or a
   review.draft.comments = Array.from({ length: 49 }, () => comment);
   expect(canStage(review, commit)).toBe(true);
   expect(canStage(review, "other")).toBe(false);
-  expect(canStage({ ...review, retired: true }, commit)).toBe(false);
+  expect(canStage({ ...review, retired: new Set([submission(review)]) }, commit)).toBe(false);
   review.draft.comments.push(comment);
   expect(ready(review)).toBeTruthy();
   expect(canStage(review, commit)).toBe(false);
@@ -133,5 +136,131 @@ test("a destination mismatch is blocked even when the server calls it a conflict
       code: "forge_conflict",
       message: "The repository or sign-in changed. Load it again, then make your change.",
     }),
-  ).toMatchObject({ blocked: true, conflict: false });
+  ).toMatchObject({ blocked: true, conflict: true });
 });
+
+test.each([
+  "updatedAt",
+  "title",
+  "body",
+  "headCommit",
+  "base",
+  "state",
+  "mergeable",
+  "autoMerge",
+  "mergeMethods",
+  "viewer",
+  "locked",
+  "cut",
+  "headline",
+  "thread",
+  "canReply",
+  "canResolve",
+  "resolved",
+] as const)("preflight detects a change to %s alone", (key) => {
+  const before = structuredClone(p);
+  before.commits = [{ ...p.commits[0]!, id: commit, headline: "original" }];
+  const next = structuredClone(before);
+  switch (key) {
+    case "updatedAt":
+      next.updatedAt++;
+      break;
+    case "title":
+    case "body":
+    case "base":
+      next[key] += "!";
+      break;
+    case "headCommit":
+      next.headCommit = "b".repeat(64);
+      break;
+    case "state":
+      Object.assign(next, { state: "closed" });
+      break;
+    case "mergeable":
+      Object.assign(next, { mergeable: "blocked" });
+      break;
+    case "autoMerge":
+    case "locked":
+    case "cut":
+      next[key] = !next[key];
+      break;
+    case "mergeMethods":
+      next.mergeMethods = [];
+      break;
+    case "viewer":
+      next.viewer.canMerge = false;
+      break;
+    case "headline":
+      next.commits[0]!.headline = "changed";
+      break;
+    case "thread":
+      next.threads[0]!.id = "new";
+      break;
+    default:
+      next.threads[0]![key] = !next.threads[0]![key];
+  }
+  expect(pullTerms(next)).not.toEqual(pullTerms(before));
+});
+test("editing checks trimmed changes and protects a cut description even if the timestamp is unchanged", () => {
+  const edit = newPullEdit("editPullRequest", p);
+  edit.draft.title = " " + p.title + " ";
+  expect(ready(edit)).toBeUndefined();
+  edit.draft.body = "different";
+  expect(ready(edit)?.params).not.toHaveProperty("title");
+  const cut = { ...p, cut: true };
+  expect(compare(edit, cut)).toBe(true);
+  const next = latest(edit, cut);
+  expect(ready(next, cut)).toBeUndefined();
+  next.draft.body = cut.body;
+  next.draft.title = "keep";
+  expect(ready(next, cut)).toBeUndefined();
+  const clean = newPullEdit("editPullRequest", cut);
+  clean.draft.title = " title ";
+  expect(ready(clean, cut)?.params).toEqual({
+    ...destination,
+    expectedUpdatedAt: cut.updatedAt,
+    title: "title",
+  });
+  clean.draft.body = "replace";
+  expect(ready(clean, cut)).toBeUndefined();
+});
+test.each(["merge", "setAutoMerge"] as const)(
+  "%s needs a selected offered method on an open pull",
+  (form) => {
+    expect(ready(newPullEdit(form, p))).toBeUndefined();
+    const edit = newPullEdit(form, p, "merge");
+    expect(pullRequestFor(edit, { ...p, state: "closed" }, destination, "project")).toBeUndefined();
+    expect(compare(edit, { ...p, mergeMethods: ["rebase"] })).toBe(true);
+    expect(compare(edit, { ...p, base: "another" })).toBe(true);
+    expect(compare({ ...edit, conflict: true }, p)).toBe(true);
+    expect(ready(edit)).toBeTruthy();
+  },
+);
+test.each(["The change may have happened.", "The pull request may have merged."])(
+  "an ambiguous outcome prevents conflict retries for %s",
+  (message) => {
+    expect(classifyFailure({ message, code: "forge_conflict" })).toMatchObject({
+      uncertain: true,
+      blocked: true,
+      conflict: false,
+    });
+    expect(
+      classifyFailure({ message: "Posted the line comment. " + message, code: "uncertain" }),
+    ).toMatchObject({ uncertain: false, confirmed: true });
+  },
+);
+test.each(["merge", "editPullRequest", "lineComment", "reply:t", "pullComment"] as const)(
+  "a retired %s draft stays retired by value only",
+  (form) => {
+    const edit = newPullEdit(form, p, "merge", form === "lineComment" ? anchor : undefined);
+    edit.draft.body = "first";
+    const current = { ...p, threads: [{ ...p.threads[0]!, id: "t", canReply: true }] };
+    expect(ready(edit, current)).toBeTruthy();
+    retireSubmission(edit, edit, true);
+    expect(ready(edit, current)).toBeUndefined();
+    edit.draft.body = "other";
+    expect(ready(edit, current)).toBeTruthy();
+    edit.draft.body = "first";
+    expect(ready(edit, current)).toBeUndefined();
+  },
+);

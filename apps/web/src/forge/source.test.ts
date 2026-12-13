@@ -1,4 +1,4 @@
-import { verifyItem, checkedSource } from "./identity";
+import { verifyItem, checkedSource, inspect } from "./identity";
 import { methods, forgeCommentFooter, maxFrameLength, encodeMessage } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { project as sampleProject } from "../test/sessions";
@@ -122,6 +122,7 @@ test.each(Object.keys(requests) as (Read | Write)[])(
         ...p,
         ...(key === "account" ? { forge: "github" } : { target }),
       });
+      if (key === "account") expect(fake.requests[0]!.params).not.toHaveProperty("target");
       fake.replyTo(method, result(value));
       expect(await pending).toEqual(sample);
       for (const code of ["unknown_method", "forge_rate_limited"]) {
@@ -992,3 +993,71 @@ test("the server source rejects invalid pull fields before any dispatch", async 
   await invalid(f.editPullRequest({ ...pull, expectedUpdatedAt: 0 }));
   await invalid(f.merge({ ...pullRequests.merge, method: "rebase" }));
 });
+
+test("a stale sample edit and a merge on a closed pull leave the original data intact", async () => {
+  const f = createMockForgeSource(project);
+  const before = await f.pullRequest({ number: 101 });
+  expect(
+    await f.editPullRequest({ ...pullRequests.editPullRequest, expectedUpdatedAt: 0 }),
+  ).toMatchObject({ failure: { code: "forge_conflict" } });
+  expect(await f.pullRequest({ number: 101 })).toEqual(before);
+  await f.setPullRequestState(pullRequests.setPullRequestState);
+  const closed = await f.pullRequest({ number: 101 });
+  expect(await f.merge(pullRequests.merge)).toMatchObject({ failure: { code: "merge_refused" } });
+  expect(await f.pullRequest({ number: 101 })).toEqual(closed);
+});
+
+test.each([
+  "inactive",
+  "changed login",
+  "sign-in failure",
+  "different number",
+  "different repository",
+  "read failure",
+])("checking a pull stops on %s", async (mode) => {
+  const f = createMockForgeSource(project);
+  const result = await f.pullRequest({ number: 101 });
+  if (!result.ok) throw Error();
+  const read = vi.spyOn(f, "pullRequest");
+  const account = vi.spyOn(f, "account");
+  if (mode === "sign-in failure")
+    account.mockResolvedValueOnce(failed("No access", "forge_signed_out"));
+  if (mode === "changed login")
+    account.mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
+  if (mode === "different number")
+    read.mockResolvedValueOnce(
+      ok({ ...result.value, pullRequest: { ...result.value.pullRequest, number: 102 } }),
+    );
+  if (mode === "different repository")
+    read.mockResolvedValueOnce(
+      ok({ ...result.value, repository: { ...result.value.repository, name: "elsewhere" } }),
+    );
+  if (mode === "read failure") read.mockResolvedValueOnce(failed("Gone", "not_found"));
+  const checked = await inspect(f, result.value, "ada", () => mode !== "inactive");
+  expect(checked.ok).toBe(false);
+  expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+  if (mode === "inactive" || mode === "changed login" || mode === "sign-in failure")
+    expect(read).not.toHaveBeenCalled();
+  else expect(read).toHaveBeenCalledExactlyOnceWith({ number: 101, refresh: true });
+  if (mode === "read failure") expect(checked).toEqual(failed("Gone", "not_found"));
+  if (mode === "sign-in failure") expect(checked).toEqual(failed("No access", "forge_signed_out"));
+});
+
+test.each(["changed login", "failed account", "matching login"] as const)(
+  "a pull conflict refreshes both checks exactly once with a %s",
+  async (mode) => {
+    const f = createMockForgeSource(project);
+    const target = await f.pullRequest({ number: 101 });
+    if (!target.ok) throw Error();
+    const account = vi.spyOn(f, "account");
+    const read = vi.spyOn(f, "pullRequest");
+    if (mode === "changed login")
+      account.mockResolvedValueOnce(ok({ state: "signed-in", login: "other" }));
+    if (mode === "failed account")
+      account.mockResolvedValueOnce(failed("No access", "forge_signed_out"));
+    const checked = await inspect(f, target.value, "ada", () => true, undefined, true);
+    expect(account).toHaveBeenCalledExactlyOnceWith({ refresh: true });
+    expect(read).toHaveBeenCalledExactlyOnceWith({ number: 101, refresh: true });
+    expect(checked.ok).toBe(mode === "matching login");
+  },
+);

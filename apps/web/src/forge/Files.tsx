@@ -40,7 +40,6 @@ export function Files({
   renderThread: (thread: ForgeThread) => ReactNode;
 }) {
   const tools = useContext(PullTools);
-  const refresh = revision > 1;
   const load = useRead();
   const diff = useRead();
   const [page, setPage] = useState<Page>();
@@ -53,7 +52,7 @@ export function Files({
         forge.changedFiles({
           number,
           ...(cursor && { cursor }),
-          ...((refresh || restarted) && { refresh: true }),
+          refresh: true,
         }),
       (value) => {
         const next = appendFiles(previous, value);
@@ -91,7 +90,7 @@ export function Files({
       const response = await forge.fileDiff({
         number,
         path: next,
-        ...(refresh && { refresh: true }),
+        refresh: true,
       });
       return response.ok && response.value.diff.path !== next
         ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
@@ -101,6 +100,10 @@ export function Files({
   useLayoutEffect(() => {
     if (file?.shown === true) tools?.viewed();
   }, [file]);
+  useLayoutEffect(() => {
+    tools?.loading(load.stale);
+  }, [load.stale]);
+  useLayoutEffect(() => () => tools?.clear(), []);
   const placed = threads.filter((t) => !t.outdated && t.path === path && t.line !== null);
   return (
     <>

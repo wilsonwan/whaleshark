@@ -88,16 +88,21 @@ export async function inspect(
   login: string,
   active: () => boolean,
   list?: () => ReturnType<ForgeSource["issues"]>,
+  conflict = false,
 ) {
   const repo = repositoryKey(target.repository);
   const issue = "issue" in target ? target.issue : undefined;
   const run = "run" in target ? target.run : undefined;
-  const signed = await account(forge, true);
+  const pull = "pullRequest" in target ? target.pullRequest : undefined;
+  const readPull = (number: number) => forge.pullRequest({ number, refresh: true });
+  const [signed, refreshed] = await Promise.all([
+    account(forge, true),
+    conflict && pull ? readPull(pull.number) : undefined,
+  ]);
   if (!signed.ok) return signed;
   if (!active() || signed.value !== login) return failed<never>("The sign-in changed. Load again.");
-  const pull = "pullRequest" in target ? target.pullRequest : undefined;
   const reply = pull
-    ? await forge.pullRequest({ number: pull.number, refresh: true })
+    ? (refreshed ?? (await readPull(pull.number)))
     : issue
       ? await forge.issue({ number: issue.number, refresh: true })
       : run

@@ -93,25 +93,28 @@ let history: ViewHistory = initialHistory;
 const listeners = new Set<() => void>();
 
 type LeaveGuard = (proceed: () => void) => void;
-let onLeave: LeaveGuard | undefined;
+const guards = new Set<LeaveGuard>();
 
 export function blockViewChange(ask: LeaveGuard) {
-  onLeave = ask;
+  const guard: LeaveGuard = (proceed) => ask(proceed);
+  guards.add(guard);
   return () => {
-    if (onLeave === ask) onLeave = undefined;
+    guards.delete(guard);
   };
 }
 
-function publish(next: ViewHistory) {
+function publish(change: (history: ViewHistory) => ViewHistory, approved: LeaveGuard[] = []) {
+  const next = change(history);
   if (next === history) return;
-  if (onLeave && !sameView(currentView(history), currentView(next))) {
-    const before = history;
-    const guard = onLeave;
-    return guard(() => {
-      if (history !== before || guard !== onLeave) return;
-      onLeave = undefined;
-      publish(next);
-    });
+  if (!sameView(currentView(history), currentView(next))) {
+    const guard = Array.from(guards).findLast((ask) => !approved.includes(ask));
+    if (guard) {
+      const before = visit;
+      return guard(() => {
+        if (visit !== before || !guards.has(guard)) return;
+        publish(change, [...approved, guard]);
+      });
+    }
   }
   if (currentView(history) !== currentView(next)) visit++;
   history = next;
@@ -134,13 +137,15 @@ export function useHistory(): ViewHistory {
 }
 
 export function showView(view: View) {
-  publish(withView(history, view));
+  publish((current) => withView(current, view));
 }
 
 export function replaceView(view: View) {
-  const views = history.views.slice();
-  views[history.index] = view;
-  publish({ ...history, views });
+  publish((current) => {
+    const views = current.views.slice();
+    views[current.index] = view;
+    return { ...current, views };
+  });
 }
 
 export function canGoBack() {
@@ -152,11 +157,11 @@ export function canGoForward() {
 }
 
 export function goBack() {
-  publish(withBack(history));
+  publish(withBack);
 }
 
 export function goForward() {
-  publish(withForward(history));
+  publish(withForward);
 }
 
 /** Drops the views of sessions the source no longer has. */
@@ -164,9 +169,9 @@ export function dropMissingViews(
   exists: (id: string) => boolean,
   keepForge?: (view: ForgeView) => boolean,
 ) {
-  publish(withoutMissing(history, exists, keepForge));
+  publish((current) => withoutMissing(current, exists, keepForge));
 }
 
 export function resetHistory() {
-  publish(initialHistory);
+  publish(() => initialHistory);
 }

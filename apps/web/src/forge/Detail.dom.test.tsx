@@ -243,8 +243,8 @@ test("changed files restart once, count skipped records and hold only the select
   expect(pages).not.toHaveBeenCalled();
   await tab("Files changed");
   expect(pages.mock.calls.map(([v]) => v)).toEqual([
-    { number: 100 },
-    { number: 100, cursor: page.next },
+    { number: 100, refresh: true },
+    { number: 100, cursor: page.next, refresh: true },
     { number: 100, refresh: true },
     { number: 100, cursor: page.next, refresh: true },
   ]);
@@ -255,7 +255,7 @@ test("changed files restart once, count skipped records and hold only the select
   expect(content()).toContain("renamed +2 −1");
   expect(diff).not.toHaveBeenCalled();
   await click(button("new[U+202E]"));
-  expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path });
+  expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 100, path: file.path, refresh: true });
   await click(button("second"));
   await act(async () => held.resolve(failed("late")));
   expect(content()).not.toContain("late");
@@ -466,7 +466,7 @@ test("5,000 changed files stop at 3,000 source records and the longest path is u
   expect(pages).toHaveBeenCalledTimes(30);
   expect(content()).toContain("Unreadable files: 2970");
   await click(button(path));
-  expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 101, path });
+  expect(diff).toHaveBeenCalledExactlyOnceWith({ number: 101, path, refresh: true });
   expect(appendFiles(undefined, { ...page, items: [], unreadable: 0 }).next).toBeNull();
 });
 test("files and checks have empty states and a same-file refusal keeps the diff", async () => {

@@ -12,7 +12,7 @@ export type PullForm =
   | `reply:${string}`
   | "merge"
   | "setAutoMerge";
-type Pending = Request<"review">["comments"][number] & { commit: string; uncertain?: boolean };
+type Pending = Request<"review">["comments"][number] & { commit: string };
 export interface PullDraft {
   title: string;
   body: string;
@@ -30,7 +30,8 @@ export interface PullEdit {
   >;
   draft: PullDraft;
   conflict?: boolean;
-  retired?: boolean;
+  retired?: Set<string>;
+  submittedLines?: Set<string>;
 }
 
 function version({ number, title, body, cut, updatedAt, headCommit, base }: ForgePullRequest) {
@@ -58,6 +59,8 @@ export function newPullEdit(
 }
 export function pullTerms(p: ForgePullRequest) {
   return JSON.stringify([
+    p.title,
+    p.body,
     p.updatedAt,
     p.headCommit,
     p.base,
@@ -74,7 +77,13 @@ export function pullTerms(p: ForgePullRequest) {
 }
 export function compare(edit: PullEdit, p: ForgePullRequest) {
   const { form, pull, draft } = edit;
-  if (form === "editPullRequest" && (pull.updatedAt !== p.updatedAt || pull.cut !== p.cut))
+  if (
+    form === "editPullRequest" &&
+    (pull.updatedAt !== p.updatedAt ||
+      pull.cut !== p.cut ||
+      pull.title !== p.title ||
+      pull.body !== p.body)
+  )
     return true;
   if (
     (form === "merge" || form === "setAutoMerge") &&
@@ -128,7 +137,7 @@ export function pullRequestFor(
         : params;
     return { kind, params: trimmed, send: (forge: ForgeSource) => forge[kind](trimmed) };
   }
-  if (edit.retired || compare(edit, p)) return;
+  if (retired(edit) || compare(edit, p)) return;
   switch (form) {
     case "pullComment":
       return check("addComment", { ...destination, body });
@@ -146,7 +155,7 @@ export function pullRequestFor(
     case "review":
       if (
         (event !== "comment" && !p.viewer.canReview) ||
-        comments.some((c) => c.uncertain || c.commit !== commit)
+        comments.some((c) => submittedLine(edit, c) || c.commit !== commit)
       )
         return;
       return check(form, {
@@ -191,6 +200,63 @@ export function pullRequestFor(
 export function canStage(review: PullEdit | undefined, head: string) {
   return (
     !review ||
-    (!review.retired && review.pull.headCommit === head && review.draft.comments.length < 50)
+    (!retired(review) && review.pull.headCommit === head && review.draft.comments.length < 50)
   );
+}
+
+function coordinates(line: LineSelection) {
+  return [line.path, line.side, line.startLine, line.line];
+}
+export function matchesSelection(edit: PullEdit, selection?: LineSelection) {
+  return (
+    edit.form !== "lineComment" ||
+    !!(
+      selection &&
+      edit.draft.anchor &&
+      JSON.stringify(coordinates(selection)) === JSON.stringify(coordinates(edit.draft.anchor))
+    )
+  );
+}
+function pendingValue(comment: Pending) {
+  return [comment.commit, ...coordinates(comment), comment.body];
+}
+export function submission(edit: PullEdit) {
+  const { form, draft, pull } = edit;
+  const { title, body, event, comments, anchor, method } = draft;
+  switch (form) {
+    case "lineComment":
+      return JSON.stringify([pull.headCommit, anchor && coordinates(anchor), body]);
+    case "review":
+      return JSON.stringify([pull.headCommit, event, body, comments.map(pendingValue)]);
+    case "editPullRequest":
+      return JSON.stringify([pull.updatedAt, title.trim(), body]);
+    case "merge":
+      return JSON.stringify([
+        pull.headCommit,
+        method,
+        ...(method === "rebase" ? [] : [title.trim(), body]),
+      ]);
+    case "setAutoMerge":
+      return JSON.stringify([pull.headCommit, method]);
+    default:
+      return body;
+  }
+}
+export function retired(edit: PullEdit) {
+  return edit.retired?.has(submission(edit)) ?? false;
+}
+export function submittedLine(edit: PullEdit, comment: Pending) {
+  return edit.submittedLines?.has(JSON.stringify(pendingValue(comment))) ?? false;
+}
+export function retireSubmission(latest: PullEdit, sent: PullEdit, uncertain: boolean) {
+  (latest.retired ??= new Set()).add(submission(sent));
+  if (sent.form !== "review") return;
+  const submitted = (latest.submittedLines ??= new Set());
+  for (const comment of sent.draft.comments) submitted.add(JSON.stringify(pendingValue(comment)));
+  if (!uncertain) {
+    latest.draft = {
+      ...latest.draft,
+      comments: latest.draft.comments.filter((c) => !submittedLine(latest, c)),
+    };
+  }
 }

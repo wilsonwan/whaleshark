@@ -5,17 +5,26 @@ import { splitId } from "../sessions/whole-id";
 import { Button } from "../ui/Button";
 import { registerWrites, repositoryKey } from "./navigation";
 import { useForge } from "./reads";
+import { useReviewGuard } from "./review-guard";
 import { remember, type Work } from "./work";
 import type { Action } from "./Writes";
 import { formKey } from "./keys";
 import type { Request } from "./source";
-import { canStage, newPullEdit, pullRequestFor, type PullEdit, type PullForm } from "./pull-draft";
+import {
+  matchesSelection,
+  canStage,
+  newPullEdit,
+  pullRequestFor,
+  type PullEdit,
+  type PullForm,
+} from "./pull-draft";
 import { Place, PullFields } from "./PullFields";
 
 export const PullTools = createContext<{
   select?: (anchor: LineSelection) => void;
   viewed: () => void;
   clear: () => void;
+  loading: (busy: boolean) => void;
   thread: (thread: ForgeThread) => ReactNode;
 } | null>(null);
 
@@ -57,8 +66,10 @@ export function PullActions({
   children: ReactNode;
 }) {
   const { work, forge, view, current } = useForge();
+  useReviewGuard(workKey);
   const [form, choose] = useState<PullForm>();
   const [selection, select] = useState<LineSelection>();
+  const [loading, setLoading] = useState(false);
   const [seen, viewed] = useState(false);
   const selected = useRef<PullForm>(undefined);
   const trigger = useRef<HTMLElement | null>(null);
@@ -74,7 +85,9 @@ export function PullActions({
   const edit = saved && "pull" in saved ? saved : undefined;
   const review = entry.drafts.get("review");
   const pending = review && "pull" in review ? review : undefined;
-  const request = edit && pullRequestFor(edit, p, destination, project);
+  const anchored =
+    edit && matchesSelection(edit, selection) && (edit.form !== "lineComment" || !loading);
+  const request = anchored ? pullRequestFor(edit, p, destination, project) : undefined;
   const [primary, success] =
     edit && edit.form in labels ? labels[edit.form as keyof typeof labels] : labels.reply;
   useLayoutEffect(() => {
@@ -87,10 +100,26 @@ export function PullActions({
   useLayoutEffect(() => {
     const used = work!.methods;
     const method = used.get(repo);
-    if (method && !p.mergeMethods.includes(method)) used.delete(repo);
-  }, [work, repo, p]);
+    if (method && (!p.mergeMethods.includes(method) || (entry.head && entry.head !== p.headCommit)))
+      used.delete(repo);
+    entry.head = p.headCommit;
+    for (const kind of ["merge", "setAutoMerge"] as const) {
+      const saved = entry.drafts.get(kind);
+      if (!saved || !("pull" in saved) || !saved.draft.method) continue;
+      if (
+        saved.pull.headCommit !== p.headCommit ||
+        saved.pull.base !== p.base ||
+        !p.mergeMethods.includes(saved.draft.method)
+      ) {
+        entry.drafts.set(kind, { ...saved, draft: { ...saved.draft, method: undefined } });
+        update();
+      }
+    }
+  }, [work, repo, p, entry]);
   useLayoutEffect(() => {
-    selected.current = form;
+    selected.current = anchored ? form : undefined;
+  }, [form, anchored]);
+  useLayoutEffect(() => {
     if (form)
       (
         editor.current?.querySelector<HTMLElement>("[role=combobox],textarea,input") ??
@@ -119,6 +148,15 @@ export function PullActions({
       setFull(true);
       return;
     }
+    const line = entry.drafts.get("lineComment");
+    if (
+      next === "lineComment" &&
+      line?.form === "lineComment" &&
+      !line.draft.body &&
+      !matchesSelection(line, selection)
+    ) {
+      save(newPullEdit(next, p, undefined, selection));
+    }
     setFull(false);
     trigger.current = document.activeElement as HTMLElement;
     choose(next);
@@ -141,7 +179,7 @@ export function PullActions({
     ),
   );
   function submit() {
-    if (!request || !edit || disabled || asking) return;
+    if (!request || disabled || asking) return;
     const action: Action = {
       edit,
       active: () => selected.current === form,
@@ -172,19 +210,11 @@ export function PullActions({
         .join("\n"),
     });
   }
-  function stage() {
-    if (
-      !edit ||
-      !request ||
-      request.kind !== "lineComment" ||
-      disabled ||
-      entry.pending ||
-      !current()
-    )
-      return;
+  function stage(params: Request<"lineComment">) {
+    if (entry.pending || !current()) return;
     const next = pending ?? newPullEdit("review", p);
     if (!canStage(next, p.headCommit)) return;
-    const { path, side, line, startLine, body, commit } = request.params;
+    const { path, side, line, startLine, body, commit } = params;
     const comment = { path, side, line, ...(startLine && { startLine }), body, commit };
     entry.drafts.delete("lineComment");
     save({ ...next, draft: { ...next.draft, comments: [...next.draft.comments, comment] } });
@@ -234,6 +264,7 @@ export function PullActions({
         select: disabled ? undefined : select,
         thread,
         clear: () => select(undefined),
+        loading: setLoading,
         viewed: () => viewed(true),
       }}
     >
@@ -352,7 +383,9 @@ export function PullActions({
                 {form === "lineComment" && (
                   <Button
                     disabled={disabled || !request || !canStage(pending, p.headCommit)}
-                    onClick={stage}
+                    onClick={
+                      request?.kind === "lineComment" ? () => stage(request.params) : undefined
+                    }
                   >
                     {pending ? "Add to review" : "Start a review"}
                   </Button>

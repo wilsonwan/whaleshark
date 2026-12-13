@@ -147,6 +147,7 @@ export function Item() {
       {detail && (
         <Writes
           target={detail.source}
+          readVersion={load.version}
           stale={load.stale}
           reload={refresh}
           accept={(source) => {

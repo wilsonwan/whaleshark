@@ -14,7 +14,7 @@ import { account, inspect, type Target } from "./identity";
 import type { Reply, Write } from "./source";
 import { classifyFailure, advice, createdNotices, remember, type Edit, type Work } from "./work";
 import { PullActions } from "./PullActions";
-import { pullTerms } from "./pull-draft";
+import { pullTerms, submission, retireSubmission } from "./pull-draft";
 type Item = Reply<"issue" | "run" | "pullRequest">;
 
 export type Action = {
@@ -45,6 +45,7 @@ export function Writes({
   target,
   stale,
   reload,
+  readVersion,
   accept,
   list,
   children,
@@ -54,6 +55,7 @@ export function Writes({
   target: Target;
   stale: boolean;
   reload: () => void;
+  readVersion?: () => number;
   accept?: (item: Item) => void;
 }) {
   const { forge, current, view, work, reads } = useForge();
@@ -159,12 +161,12 @@ export function Writes({
     trigger.current?.focus();
   }
   function send(action: Action) {
-    if (disabled || entry.pending || !current() || active.current !== target || entry.stale) return;
-    ask(undefined);
-    entry.notice = undefined;
     const here = () => mounted.current === entry && current();
     const canSend = () =>
       here() && active.current === target && !entry.stale && (action.active?.() ?? true);
+    if (disabled || entry.pending || !canSend()) return;
+    ask(undefined);
+    entry.notice = undefined;
     const unchanged = () => !action.edit || entry.drafts.get(action.edit.form) === action.edit;
     async function perform() {
       if (!canSend()) return;
@@ -221,27 +223,31 @@ export function Writes({
         for (const cancel of reads ?? []) cancel();
       }
       const refreshList = conflict && !issue && !run && !pull;
-      const after =
-        here() && !blocked && !refreshList && (result.ok || conflict || partial)
-          ? await inspect(forge, target, login, here, latestList.current?.read)
+      const version = readVersion?.();
+      const fresh = () => here() && readVersion?.() === version;
+      const followUp =
+        here() && !refreshList && (result.ok || conflict || (partial && !blocked))
+          ? await inspect(forge, target, login, fresh, latestList.current?.read, conflict)
           : undefined;
-      if (failure?.uncertain && submitted && unchanged()) submitted.retired = true;
-      if (submitted?.form === "review" && (result.ok || failure?.uncertain || failure?.confirmed)) {
-        const latest = entry.drafts.get("review");
-        if (latest?.form === "review" && (failure?.uncertain || latest !== submitted)) {
-          const posted = new Set(submitted.draft.comments);
-          latest.draft.comments = latest.draft.comments.flatMap((comment) =>
-            !posted.has(comment)
-              ? [comment]
-              : failure?.uncertain
-                ? [{ ...comment, uncertain: true }]
-                : [],
-          );
-        }
-      }
-      if ((result.ok || failure?.confirmed) && submitted && unchanged()) {
+      const after = fresh() ? followUp : undefined;
+      const latest = submitted && entry.drafts.get(submitted.form);
+      const same =
+        unchanged() ||
+        !!(
+          latest &&
+          "pull" in latest &&
+          submitted &&
+          "pull" in submitted &&
+          submission(latest) === submission(submitted)
+        );
+      const confirmed = result.ok || failure?.confirmed;
+      if (confirmed && submitted && same) {
         entry.drafts.delete(submitted.form);
         if (here() && selected.current === submitted.form) setForm(undefined);
+      } else if (submitted && latest && (confirmed || failure?.uncertain)) {
+        if ("pull" in latest && "pull" in submitted)
+          retireSubmission(latest, submitted, !!failure?.uncertain);
+        else if (same) latest.retired = true;
       }
       if (partial && submitted && !failure?.confirmed) {
         const latest = entry.drafts.get(submitted.form);
@@ -252,29 +258,36 @@ export function Writes({
         result.ok && submitted?.form === "createIssue"
           ? (result.value as Reply<"createIssue">)
           : undefined;
-      entry.notice = created
-        ? [`Created issue #${created.issue.number}.`, created.metadataFailed, created.parentFailed]
-            .filter(Boolean)
-            .join(" ")
-        : result.ok
-          ? "merged" in result.value && result.value.commit
-            ? action.success + " " + result.value.commit
-            : "autoMerge" in result.value
-              ? result.value.autoMerge.enabled
-                ? "Automatic merging enabled by " + result.value.autoMerge.method + "."
-                : "Automatic merging disabled."
-              : action.success
-          : [pull && result.failure.code, advice(result.failure)].filter(Boolean).join(" ");
-      entry.stale ||= !here() || blocked || refreshList || (after !== undefined && !after.ok);
-      if (conflict && submitted) {
-        const latest = entry.drafts.get(submitted.form);
-        if (latest) latest.conflict = true;
-      }
+      const report = here() && (!pull || same);
+      if (report)
+        entry.notice = created
+          ? [
+              `Created issue #${created.issue.number}.`,
+              created.metadataFailed,
+              created.parentFailed,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : result.ok
+            ? "merged" in result.value && result.value.commit
+              ? action.success + " " + result.value.commit
+              : "autoMerge" in result.value
+                ? result.value.autoMerge.enabled
+                  ? "Automatic merging enabled by " + result.value.autoMerge.method + "."
+                  : "Automatic merging disabled."
+                : action.success
+            : [pull && result.failure.code, advice(result.failure)].filter(Boolean).join(" ");
+      entry.stale ||=
+        (!here() && (!pull || confirmed)) ||
+        blocked ||
+        refreshList ||
+        (after !== undefined && !after.ok);
+      if (report && conflict && latest) latest.conflict = true;
       if (!here()) return;
       if (refreshList) return reload();
       if (!after) return;
       if (!after.ok) {
-        entry.notice += " " + advice(after.failure);
+        if (report) entry.notice += " " + advice(after.failure);
         return;
       }
       if ("pullRequest" in after.value || "issue" in after.value || "run" in after.value) {
@@ -289,7 +302,7 @@ export function Writes({
           editor.current?.contains(document.activeElement))
       ) {
         const next = { ...view, item: String(created.issue.number), repository: repo };
-        createdNotices.set(next, entry.notice);
+        createdNotices.set(next, entry.notice!);
         showView(next);
       } else latestList.current?.accept(after.value);
     }

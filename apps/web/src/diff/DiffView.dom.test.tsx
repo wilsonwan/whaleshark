@@ -304,6 +304,28 @@ describe("line selection", () => {
     }
   });
 
+  test.each([-1, 0, 1.5, 2147483648, NaN, Infinity])(
+    "a coordinate of %s never offers either side for selection",
+    (coordinate) => {
+      const onSelectLine = vi.fn();
+      render(
+        <DiffView
+          path={path}
+          hunks={[
+            hunk(coordinate, coordinate, [" bad"]),
+            hunk(1, 1, ["-removed"]),
+            hunk(2, 2, ["+added"]),
+          ]}
+          onSelectLine={onSelectLine}
+        />,
+      );
+      expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Select old line 1",
+        "Select new line 2",
+      ]);
+    },
+  );
+
   test("selects across rendering blocks only after the lines are displayed", async () => {
     const onSelectLine = vi.fn();
     render(<DiffView path={path} hunks={many(21)} linesOmitted={1} onSelectLine={onSelectLine} />);
