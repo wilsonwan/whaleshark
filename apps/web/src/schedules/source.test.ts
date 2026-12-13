@@ -103,3 +103,19 @@ test.each(["schedule", "job-ended", "limit-reset"] as const)(
     expect(timelineItem(item)).toMatchObject(item);
   },
 );
+test("a schedule read rejects a different returned id", async () => {
+  const { store, fake } = await setup();
+  const read = store.get(store.snapshot().rows.get(id)!, signal);
+  fake.replyTo("schedules.get", result({ schedule: { ...sample, id: "b".repeat(22) } }));
+  await expect(read).rejects.toThrow("Unexpected schedule");
+});
+test("a completion summary arriving before the starting reply wins", async () => {
+  const { store, fake } = await setup();
+  const request = store.write(store.snapshot().rows.get(id), "schedules.runNow", { id });
+  const done = summary(2);
+  done.data.lastRun = { at: 1, outcome: "sent" };
+  fake.changed(1, "e", 1, 2, [done]);
+  fake.replyTo("schedules.runNow", result({ run: run(1) }));
+  await request;
+  expect(store.snapshot().starting.has(id)).toBe(false);
+});

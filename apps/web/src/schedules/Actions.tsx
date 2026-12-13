@@ -21,12 +21,14 @@ const titles = {
 export function Actions({
   store,
   action,
+  unavailable,
   machine,
   close,
   focus,
 }: {
   store: Schedules;
   action: Action;
+  unavailable: boolean;
   machine: string;
   close: () => void;
   focus: () => HTMLElement | null;
@@ -43,7 +45,7 @@ export function Actions({
   const schedule =
     loaded?.row === row && loaded?.version === version ? loaded?.schedule : undefined;
   const changed = base !== current;
-  const busy = pending.has(current?.id ?? "");
+  const busy = unavailable || pending.has(current?.id ?? "");
   useEffect(() => {
     if (!row || kind === "delete") return;
     const controller = new AbortController();
@@ -101,11 +103,12 @@ export function Actions({
         if (!open) close();
       }}
     >
-      {kind !== "new" && !current ? (
+      {unavailable && <p role="status">Schedules are unavailable. Saving is disabled.</p>}
+      {kind !== "new" && !current && !unavailable ? (
         <p role="alert">This schedule was removed.</p>
       ) : (
         <>
-          {changed && kind !== "review" && (
+          {!unavailable && changed && kind !== "review" && (
             <p role="alert">
               This schedule changed in another window.{" "}
               {kind === "edit" && (

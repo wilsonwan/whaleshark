@@ -34,6 +34,7 @@ function ScheduleRow({
   store,
   row,
   disabled,
+  starting,
   selected,
   select,
   open,
@@ -43,6 +44,7 @@ function ScheduleRow({
   store: Schedules;
   row: Row;
   disabled: boolean;
+  starting: boolean;
   selected: boolean;
   select: () => void;
   open: (action: Action, trigger?: HTMLElement | null) => void;
@@ -96,7 +98,8 @@ function ScheduleRow({
               ]?.focus();
             } else if (!disabled && (key === "Enter" || key === "Delete" || key === "r")) {
               event.preventDefault();
-              if (!event.repeat) (key === "Enter" ? edit : key === "Delete" ? remove : run)();
+              if (!event.repeat && !(key === "r" && starting))
+                (key === "Enter" ? edit : key === "Delete" ? remove : run)();
             }
           }}
         >
@@ -116,7 +119,9 @@ function ScheduleRow({
           }
         >
           <MenuItem onClick={() => open({ kind: "edit", row, name }, menu.current)}>Edit</MenuItem>
-          <MenuItem onClick={run}>Run now</MenuItem>
+          <MenuItem disabled={starting} onClick={run}>
+            Run now
+          </MenuItem>
           {value.waiting && (
             <MenuItem onClick={() => open({ kind: "review", row, name }, menu.current)}>
               Review script
@@ -150,7 +155,9 @@ function ScheduleRow({
 }
 
 function List({ store, machine, linked }: { store: Schedules; machine: string; linked?: string }) {
-  const { rows, old, pending, notice, connection, generation } = useSyncExternalStore(
+  const status = useConnection();
+  const source = useSource();
+  const { rows, old, pending, starting, notice, connection, generation } = useSyncExternalStore(
     store.subscribe,
     store.snapshot,
     store.snapshot,
@@ -159,26 +166,34 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
   const [manual, show] = useState<{ run: ScheduleRun; generation: number }>();
   const [action, change] = useState<Action>();
   const [error, report] = useState("");
+  const navigation = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const list = useRef<HTMLElement>(null);
   function open(value: Action, trigger?: HTMLElement | null) {
+    navigation.current++;
     opener.current =
       trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     change(value);
   }
   async function perform(row: Row, enabled?: boolean) {
+    const visit = enabled === undefined ? ++navigation.current : navigation.current;
     report("");
     try {
       if (enabled !== undefined)
         await store.write(row, "schedules.update", { id: row.id, enabled });
       else {
         const { run } = await store.write(row, "schedules.runNow", { id: row.id });
-        if (store.snapshot().rows.has(row.id) && run.schedule === row.id) {
+        if (
+          visit === navigation.current &&
+          store.snapshot().rows.has(row.id) &&
+          run.schedule === row.id
+        ) {
           show({ run, generation });
           select(row.id);
         }
       }
     } catch (problem) {
+      if (visit !== navigation.current) return;
       if (
         enabled === undefined &&
         problem instanceof ScheduleError &&
@@ -197,61 +212,80 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
     }
   }
   const current = selection ? rows.get(selection) : undefined;
-  if (old) return <p>{updateAdvice}</p>;
-  if (connection === undefined) return <p>Disconnected. {notice}</p>;
+  const offline = status.source === "server" && !status.live;
+  const unavailable = old || offline || connection === undefined;
   return (
     <>
-      <div className="flex items-center gap-2 p-2">
-        <Button
-          disabled={pending.has("") || rows.size >= 100}
-          onClick={() => open({ kind: "new" })}
-        >
-          New schedule
-        </Button>
-        {(notice || error) && (
-          <p role="alert">
-            <Revealed text={notice || error} controls />
-          </p>
-        )}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-wrap overflow-auto">
-        <section
-          ref={list}
-          tabIndex={-1}
-          aria-label="Schedules"
-          className="min-w-0 flex-1 overflow-y-auto"
-        >
-          {!rows.size && <p>No schedules on this machine yet.</p>}
-          {[...rows.values()].map((row) => (
-            <ScheduleRow
-              key={generation + row.id}
-              row={row}
-              store={store}
-              selected={row === current}
-              select={() => select(row.id)}
-              disabled={pending.has(row.id) || !!action}
-              open={open}
-              run={() => void perform(row)}
-              toggle={(enabled) => void perform(row, enabled)}
-            />
-          ))}
-        </section>
-        {current && (
-          <Runs
-            key={generation + current.id}
-            store={store}
-            row={current}
-            manual={
-              manual?.generation === generation && manual.run.schedule === current.id
-                ? manual.run
-                : undefined
-            }
-          />
-        )}
-      </div>
-      {action && (
+      {old || (offline && status.tooOld) ? (
+        <p>{updateAdvice}</p>
+      ) : offline && status.syncFailed ? (
+        <p role="alert">
+          Could not load schedules. <Button onClick={() => source.retryConnection()}>Retry</Button>
+        </p>
+      ) : unavailable ? (
+        <p role="status">
+          {offline && status.state.state === "connected" ? "Loading schedules…" : "Disconnected."}{" "}
+          {notice}
+        </p>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 p-2">
+            <Button
+              disabled={pending.has("") || rows.size >= 100}
+              onClick={() => open({ kind: "new" })}
+            >
+              New schedule
+            </Button>
+            {(notice || error) && (
+              <p role="alert">
+                <Revealed text={notice || error} controls />
+              </p>
+            )}
+          </div>
+          <div className="flex min-h-0 flex-1 flex-wrap overflow-auto">
+            <section
+              ref={list}
+              tabIndex={-1}
+              aria-label="Schedules"
+              className="min-w-0 flex-1 overflow-y-auto"
+            >
+              {!rows.size && <p>No schedules on this machine yet.</p>}
+              {[...rows.values()].map((row) => (
+                <ScheduleRow
+                  key={generation + row.id}
+                  row={row}
+                  store={store}
+                  selected={row === current}
+                  select={() => {
+                    navigation.current++;
+                    select(row.id);
+                  }}
+                  starting={starting.has(row.id)}
+                  disabled={pending.has(row.id) || !!action}
+                  open={open}
+                  run={() => void perform(row)}
+                  toggle={(enabled) => void perform(row, enabled)}
+                />
+              ))}
+            </section>
+            {current && (
+              <Runs
+                key={generation + current.id}
+                store={store}
+                row={current}
+                manual={
+                  manual?.generation === generation && manual.run.schedule === current.id
+                    ? manual.run
+                    : undefined
+                }
+              />
+            )}
+          </div>
+        </>
+      )}
+      {action && (!unavailable || action.kind === "edit" || action.kind === "new") && (
         <Actions
-          key={generation}
+          unavailable={unavailable}
           store={store}
           action={action}
           machine={machine}
@@ -265,29 +299,14 @@ function List({ store, machine, linked }: { store: Schedules; machine: string; l
 export function SchedulesView({ machine, linked }: { machine: string; linked?: string }) {
   const source = useSource();
   const state = useSourceState();
-  const status = useConnection();
   const name = state?.machines.find((m) => m.id === machine)?.name ?? "This computer";
   return (
     <div className="flex min-h-0 flex-1 flex-col p-3">
       <MachineChoice onChoose={(machine) => showView({ kind: "schedules", machine })} />
-      {status.source === "server" && !status.live ? (
-        status.tooOld ? (
-          <p>{updateAdvice}</p>
-        ) : status.syncFailed ? (
-          <p role="alert">
-            Could not load schedules.{" "}
-            <Button onClick={() => source.retryConnection()}>Retry</Button>
-          </p>
-        ) : (
-          <p role="status">
-            {status.state.state === "connected" ? "Loading schedules…" : "Disconnected."}{" "}
-            {source.schedules?.snapshot().notice}
-          </p>
-        )
-      ) : source.schedules ? (
+      {source.schedules ? (
         <List key={linked} store={source.schedules} machine={name} linked={linked} />
       ) : (
-        <p>{updateAdvice}</p>
+        <p>Disconnected.</p>
       )}
     </div>
   );

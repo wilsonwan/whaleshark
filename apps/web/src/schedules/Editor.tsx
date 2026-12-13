@@ -163,9 +163,23 @@ export function Editor({
   const [kind, setKind] = useState<"new" | "self">(initial?.kind ?? "new");
   const [selected, select] = useState(start ? whole(source, start.project) : undefined);
   const project = selected ?? projects[0]?.id;
-  const [chosen, choose] = useState(
-    initial?.kind === "self" ? whole(source, initial.session) : undefined,
+  const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
+  useSessionReference(saved === creator ? undefined : saved);
+  const [chosen, choose] = useState(saved);
+  const archived = state?.sessions.find(
+    (s) => s.id === saved && chosen === saved && here(s) && s.archivedAt !== null,
   );
+  const sessionItems = sessions.map((s) => ({
+    value: s.id,
+    label: displayTitle(s.title),
+    disabled: false,
+  }));
+  if (archived)
+    sessionItems.push({
+      value: archived.id,
+      label: displayTitle(archived.title) + " (archived)",
+      disabled: true,
+    });
   const session = chosen ?? sessions[0]?.id;
   const { list, reload } = useAgentList(source);
   useListAgentsWhenShown(source, "schedules");
@@ -276,7 +290,7 @@ export function Editor({
         <Select
           aria-label="Session"
           placeholder="Choose a session"
-          items={sessions.map((s) => ({ value: s.id, label: displayTitle(s.title) }))}
+          items={sessionItems}
           value={session ?? null}
           onValueChange={(v) => {
             markTarget(true);

@@ -19,7 +19,7 @@ export const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function Runs({ store, row, manual }: { store: Schedules; row: Row; manual?: ScheduleRun }) {
-  const [page, set] = useState<{ runs: ScheduleRun[]; more: boolean }>({ runs: [], more: false });
+  const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>({ runs: [] });
   const [request, load] = useState<{ row?: Row; before?: string }>({});
   const [error, fail] = useState("");
   const [busy, wait] = useState(true);
@@ -34,7 +34,7 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
         const batch = runs.filter((r) => r.schedule === row.id);
         set((old) => ({
           runs: mergeRuns(before ? old.runs : [], batch),
-          more: more && batch.length > 0,
+          cursor: more ? runs.at(-1)?.id : undefined,
         }));
         wait(false);
       },
@@ -90,9 +90,9 @@ export function Runs({ store, row, manual }: { store: Schedules; row: Row; manua
       ) : !runs.length ? (
         <p>No runs yet.</p>
       ) : (
-        page.more &&
+        page.cursor &&
         runs.length < 200 && (
-          <Button onClick={() => load({ row, before: runs.at(-1)?.id })}>Show more</Button>
+          <Button onClick={() => load({ row, before: page.cursor })}>Show more</Button>
         )
       )}
     </section>

@@ -12,7 +12,7 @@ import { renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "../sessions/mock";
 import { result, flush } from "../test/server";
-import { id, run, sample, setup, summary } from "./fixtures";
+import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { outcomes } from "./Runs";
 import { updateAdvice } from "./source";
 
@@ -150,6 +150,7 @@ test("only the row shortcut starts a run, and a busy or refused request has no o
   const row = button(sample.name);
   const toggle = screen.getByRole("switch", { name: "Run Review builds on schedule" });
   for (const target of [toggle, button(/Actions for/)]) fireEvent.keyDown(target, { key: "r" });
+  row.focus();
   fireEvent.keyDown(row, { key: "r", ctrlKey: true });
   fireEvent.keyDown(row, { key: "r", isComposing: true });
   expect(requests()).toEqual([]);
@@ -264,7 +265,7 @@ test("the command pins the filtered machine across filter changes, qualifying li
       sessions: [
         session("same/id", { title }),
         session("child", { parent: "same/id", title: "Child" }),
-        session("hidden", { archivedAt: 1 }),
+        session("hidden", { title: "Archived fixture", archivedAt: 1 }),
       ],
     });
   const a = part("Local session"),
@@ -283,10 +284,23 @@ test("the command pins the filtered machine across filter changes, qualifying li
     await waitFor(() => expect(merged.root.getState()?.filter).toBe("local"));
     expect(view()).toEqual({ kind: "schedules", machine: forgeId });
     await user.click(button("New schedule"));
+    await act(async () => {
+      b.put({ sessions: [session("hidden", { title: "Archived fixture", archivedAt: 1 })] });
+      await flush();
+    });
+    await waitFor(() =>
+      expect(
+        merged.root
+          .getState()
+          ?.sessions.some((s) => s.title === "Archived fixture" && s.machine === forgeId),
+      ).toBe(true),
+    );
     await user.type(screen.getByLabelText("Name"), "Continue");
     await user.type(screen.getByLabelText(/Prompt/), "Work");
     await user.click(screen.getByText("Continue a session"));
     await user.click(screen.getByLabelText("Session"));
+    await screen.findByRole("option", { name: "Remote session" });
+    expect(screen.queryByRole("option", { name: /Archived fixture/ })).toBeNull();
     expect(screen.queryByRole("option", { name: "Child" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Local session" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "Remote session" }));
@@ -528,4 +542,143 @@ test("a menu can open delete and Escape restores its trigger without deleting", 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(actions));
   expect(requests()).toEqual([]);
+});
+test("a late run refusal leaves a new schedule draft open", async () => {
+  const { user, fake } = await start();
+  button(sample.name).focus();
+  await user.keyboard("r");
+  await user.click(button("New schedule"));
+  await user.type(screen.getByLabelText("Name"), "My draft");
+  await act(async () =>
+    fake.replyTo("schedules.runNow", { outcome: "error", code: "not_allowed", message: "Review" }),
+  );
+  expect(screen.getByRole("dialog").textContent).toContain("New schedule");
+  expect(screen.getByDisplayValue("My draft")).toBeTruthy();
+});
+test("a late manual run leaves the newly selected history open", async () => {
+  const { user, fake, reply, requests } = await start();
+  const other = "b".repeat(22);
+  act(() => fake.changed(1, "e", 1, 2, [summary(2, other)]));
+  await reply({ ...sample, id: other, name: "Other" });
+  button(sample.name).focus();
+  await user.keyboard("r");
+  await user.click(button("Other"));
+  await act(async () => fake.replyTo("schedules.runNow", result({ run: run(1) })));
+  expect(button("Other").getAttribute("aria-pressed")).toBe("true");
+  expect(
+    requests()
+      .filter((r) => r.method === "schedules.runs")
+      .map((r) => r.params),
+  ).toEqual([{ id: other, limit: 50 }]);
+});
+test.each(["reply", "summary"])("a starting %s blocks Run now until completion", async (origin) => {
+  const { user, fake, reply, requests } = await start();
+  if (origin === "reply") {
+    button(sample.name).focus();
+    await user.keyboard("r");
+    await act(async () => fake.replyTo("schedules.runNow", result({ run: run(1) })));
+  } else {
+    const row = summary(2);
+    row.data.lastRun = { outcome: "starting", at: 1 };
+    act(() => fake.changed(1, "e", 1, 2, [row]));
+    await reply();
+  }
+  button(sample.name).focus();
+  await user.keyboard("r");
+  expect(requests().filter((r) => r.method === "schedules.runNow")).toEqual([]);
+  await user.click(button(/Actions for/));
+  expect(
+    (await screen.findByRole("menuitem", { name: "Run now" })).getAttribute("aria-disabled"),
+  ).toBe("true");
+  await user.keyboard("{Escape}");
+  const previous = origin === "reply" ? 1 : 2;
+  const done = summary(previous + 1);
+  done.data.lastRun = { outcome: "sent", at: 1 };
+  act(() => fake.changed(1, "e", previous, previous + 1, [done]));
+  await reply();
+  button(sample.name).focus();
+  await user.keyboard("r");
+  expect(requests().filter((r) => r.method === "schedules.runNow")).toHaveLength(1);
+});
+test("reconnecting preserves unsaved edits and requires live data to save", async () => {
+  const { user, fake, reply, requests } = await start();
+  button(sample.name).focus();
+  await user.keyboard("{Enter}");
+  await reply();
+  await user.type(screen.getByLabelText("Name"), " draft");
+  act(() => fake.setState(connected(2)));
+  expect(screen.queryByDisplayValue(sample.name + " draft")).toBeTruthy();
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  await act(async () => {
+    fake.subscribed(2, { epoch: "e", seq: 2, reset: false, entities: [summary(2)] });
+    await flush();
+  });
+  expect(screen.getByDisplayValue(sample.name + " draft")).toBeTruthy();
+  expect(button("Reload")).toBeTruthy();
+  expect(requests().map((r) => r.method)).toEqual(["schedules.get"]);
+  await act(async () =>
+    fake.replyTo("schedules.get", result({ schedule: { ...sample, name: "Other edit" } }, 2)),
+  );
+  await user.click(button("Save"));
+  expect(requests()[0]?.params).toEqual({ id, name: sample.name + " draft" });
+});
+test.each(["clock rollback", "older manual reply"])(
+  "paging follows the server cursor after %s",
+  async (scenario) => {
+    const { user, fake, requests } = await start();
+    if (scenario === "clock rollback") await user.click(button(sample.name));
+    else {
+      button(sample.name).focus();
+      await user.keyboard("r");
+      await act(async () => fake.replyTo("schedules.runNow", result({ run: run(1) })));
+    }
+    const runs = Array.from({ length: 50 }, (_, n) =>
+      run(scenario === "clock rollback" ? n + 1 : 60 - n),
+    );
+    await act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
+    await user.click(button("Show more"));
+    expect(requests()[0]?.params).toEqual({ id, before: runs.at(-1)?.id, limit: 50 });
+  },
+);
+test("an expired once schedule can be renamed but cannot be enabled in Edit", async () => {
+  const { user, reply, requests } = await start();
+  button(sample.name).focus();
+  await user.keyboard("{Enter}");
+  await reply({ ...sample, trigger: { kind: "time", time: { kind: "once", at: 1 } } });
+  const enabled = screen.getByRole("switch", { name: "Enabled" });
+  await user.click(enabled);
+  await user.click(button("Save"));
+  expect(requests()).toEqual([]);
+  expect(screen.getByText(/time has passed/)).toBeTruthy();
+  await user.click(enabled);
+  await user.type(screen.getByLabelText("Name"), " renamed");
+  await user.click(button("Save"));
+  expect(requests()[0]?.params).toEqual({ id, name: sample.name + " renamed" });
+});
+test("Edit names the saved archived session without offering it as a new target", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s", { title: "Saved" })],
+  });
+  const { user } = renderApp({ source });
+  open();
+  const row = await screen.findByRole("button", { name: "Daily project check" });
+  act(() => source.put({ sessions: [session("s", { title: "Saved", archivedAt: 1 })] }));
+  row.focus();
+  await user.keyboard("{Enter}");
+  const target = await screen.findByRole("combobox", { name: "Session" });
+  expect(target.textContent).toBe("Saved (archived)");
+  await user.click(target);
+  expect(
+    (await screen.findByRole("option", { name: "Saved (archived)" })).getAttribute("aria-disabled"),
+  ).toBe("true");
+});
+test("a changed schedule disables an open delete confirmation", async () => {
+  const { user, fake, requests } = await start();
+  button(sample.name).focus();
+  await user.keyboard("{Delete}");
+  expect(button("Delete").hasAttribute("disabled")).toBe(false);
+  act(() => fake.changed(1, "e", 1, 2, [summary(2)]));
+  expect(button("Delete").hasAttribute("disabled")).toBe(true);
+  expect(requests().some((r) => r.method === "schedules.delete")).toBe(false);
 });

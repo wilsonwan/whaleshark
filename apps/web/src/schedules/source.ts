@@ -37,8 +37,21 @@ export function createSchedules(request: Request, sample = false) {
   let generation = 0;
   const listeners = new Set<() => void>();
   const pending = new Set<string>();
+  const awaitingSummary = new Set<string>();
   let notice = "";
-  const read = () => ({ rows, connection, old, generation, notice, pending: new Set(pending) });
+  const read = () => ({
+    rows,
+    connection,
+    old,
+    generation,
+    notice,
+    pending: new Set(pending),
+    starting: new Set(
+      [...rows.values()]
+        .filter((row) => awaitingSummary.has(row.id) || row.data.lastRun?.outcome === "starting")
+        .map((row) => row.id),
+    ),
+  });
   let snapshot = read();
   function publish() {
     snapshot = read();
@@ -54,6 +67,7 @@ export function createSchedules(request: Request, sample = false) {
     generation++;
     for (const entry of shared.values()) entry.controller.abort();
     shared.clear();
+    awaitingSummary.clear();
     if (pending.size) notice = uncertain;
     pending.clear();
   }
@@ -86,11 +100,15 @@ export function createSchedules(request: Request, sample = false) {
       if (before && before.seq >= entity.seq) continue;
       if (!changed) rows = new Map(rows);
       changed = true;
+      awaitingSummary.delete(entity.id);
       if ("removed" in entity.data) rows.delete(entity.id);
       else rows.set(entity.id, { ...entity, data: entity.data });
     }
     if (changed) {
-      if (rows.size > 100) rows = new Map([...rows].slice(-100));
+      if (rows.size > 100) {
+        rows = new Map([...rows].slice(-100));
+        for (const id of awaitingSummary) if (!rows.has(id)) awaitingSummary.delete(id);
+      }
       publish();
     }
   }
@@ -181,6 +199,8 @@ export function createSchedules(request: Request, sample = false) {
     params: Params<M>,
   ) {
     const key = row?.id ?? "";
+    if (method === "schedules.runNow" && snapshot.starting.has(key))
+      throw new ScheduleError("A run is starting.", "busy");
     if ((row && rows.get(key) !== row) || ("id" in params && params.id !== key) || pending.has(key))
       throw new ScheduleError("Schedule changed or busy.");
     const version = generation;
@@ -188,7 +208,15 @@ export function createSchedules(request: Request, sample = false) {
     notice = "";
     publish();
     try {
-      return await call(method, params);
+      const result = await call(method, params);
+      if (
+        "run" in result &&
+        result.run.schedule === key &&
+        result.run.outcome === "starting" &&
+        rows.get(key) === row
+      )
+        awaitingSummary.add(key);
+      return result;
     } catch (error) {
       if (error instanceof ScheduleError && error.code === "lost") {
         notice = uncertain;
