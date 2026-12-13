@@ -483,13 +483,13 @@ class FakeMachine(
                     }
                 )
             }
-            "agents.list" -> return ok(agents)
             "agents.setupRuns" -> return ok(buildJsonObject { put("runs", JsonArray(setupRuns)) })
             "agents.setupStart" ->
                 return setupStart?.let { run -> ok(buildJsonObject { put("run", run) }) }
                     ?: refused("unsupported")
             "agents.setupInput",
             "agents.setupStop" -> return ok()
+            "agents.list" -> return ok(agents)
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)
