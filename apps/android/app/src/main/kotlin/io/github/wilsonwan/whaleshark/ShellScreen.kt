@@ -217,7 +217,13 @@ internal fun ShellScreen(shell: Shell) {
         when {
             management != null -> {
                 val projects = machines?.find { it.entry.id == selected }?.sessions?.projects
-                if (management != "projects" || projects?.back() != true) management = null
+                val handled =
+                    when (management) {
+                        "projects" -> projects?.back()
+                        "forge" -> source?.forge?.back()
+                        else -> false
+                    }
+                if (handled != true) management = null
             }
             over != null -> over = null
             session != null -> session = null
@@ -303,6 +309,28 @@ internal fun ShellScreen(shell: Shell) {
                             val current = machine
                             when (route) {
                                 "machines" -> list()
+                                "forge" ->
+                                    if (current != null && management == "forge")
+                                        ForgeScreen(
+                                            current,
+                                            wide,
+                                            back,
+                                            {
+                                                management == "forge" &&
+                                                    shell.machines.value.orEmpty().any {
+                                                        it.sessions === current.sessions
+                                                    } &&
+                                                    selected == current.entry.id
+                                            },
+                                            {
+                                                management = null
+                                                over = "new"
+                                            },
+                                            {
+                                                management = null
+                                                openSession(current, it)
+                                            },
+                                        )
                                 "projects" -> current?.let { ProjectsScreen(it, back) }
                                 "agents" -> current?.let { AgentsScreen(it, back) }
                                 "server" -> current?.let { ServerScreen(it, dialogs, back) }
@@ -366,6 +394,7 @@ internal fun ShellScreen(shell: Shell) {
                                                     { over = "server" },
                                                     { management = "projects" },
                                                     { management = "agents" },
+                                                    { management = "forge" },
                                                 ) {
                                                     openSession(current, it)
                                                 }
@@ -404,7 +433,7 @@ internal fun ShellScreen(shell: Shell) {
 }
 
 @Composable
-private fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composable () -> Unit) {
+internal fun Panes(wide: Boolean, list: @Composable () -> Unit, detail: @Composable () -> Unit) {
     Row(Modifier.fillMaxSize()) {
         if (wide) {
             Box(Modifier.weight(0.42f)) { list() }
